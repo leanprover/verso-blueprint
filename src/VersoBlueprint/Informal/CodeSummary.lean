@@ -239,7 +239,7 @@ deriving Inhabited
 
 private def codeEntryVisual (hasSource : Bool) (statusMark : BlockStatusMark) : CodeEntryVisual :=
   if !hasSource then
-    { classSuffix := "absent", symbol := "X", absent := true }
+    { classSuffix := "absent", symbol := "○", absent := true }
   else
     { classSuffix := statusMark.classSuffix, symbol := statusMark.symbol }
 
@@ -316,21 +316,32 @@ private def renderCodeEntryWrap (href : Option String) (title previewTitle : Str
 
 /-- Heading completion is read only from the admitted realization assessment.
 Declaration snapshots remain useful for the code panel, but are not a fallback
-source of proof or dependency completion. -/
-private def statusMarkFromAssessment (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
+source of proof or dependency completion. `missingDeclaration` is a resolution fact,
+not completion: it reports a named declaration that does not exist, which the
+assessment cannot tell apart from an unfinished statement, and it never marks a
+heading complete. -/
+private def statusMarkFromAssessment (missingDeclaration : Bool)
+    (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
   let some assessment := assessment?
     | return {
         classSuffix := "warning", symbol := "?"
         title := "Validation unavailable: this occurrence has no captured realization assessment" }
+  let details := assessment.nativeStatusMessage
+  if missingDeclaration then
+    return { classSuffix := "missing", symbol := "!", title := "Lean declaration not found. " ++ details }
   if !assessment.hasNativeDeclarations then
     return {
       classSuffix := "warning", symbol := "?", title := assessment.leanRequirementMessage }
-  let title := assessment.nativeStatusMessage
   if assessment.hasAxiomLike then
-    return { classSuffix := "axiom", symbol := "A", title }
+    return { classSuffix := "axiom", symbol := "A"
+             title := "Uses an axiom-like declaration, so it is assumed, not proved. " ++ details }
   if assessment.nativeLocallyComplete && assessment.requiredComplete then
-    return { classSuffix := "proved", symbol := "✓", title }
-  return { classSuffix := "warning", symbol := "⚠", title }
+    return { classSuffix := "proved", symbol := "✓"
+             title := "Complete: this block's Lean code and its requirements check. " ++ details }
+  if assessment.nativeLocallyComplete then
+    return { classSuffix := "requirements_open", symbol := "◐"
+             title := "Lean code complete; prerequisites or other requirements unfinished. " ++ details }
+  return { classSuffix := "warning", symbol := "⚠", title := "Lean code unfinished. " ++ details }
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>
@@ -578,7 +589,8 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
-  let statusMark := statusMarkFromAssessment data.assessment
+  let missingDeclaration := source.externalDecls.any fun decl => !decl.present || decl.provedStatus.any (·.isMissing)
+  let statusMark := statusMarkFromAssessment missingDeclaration data.assessment
   let title := if source.isEmpty then "No associated Lean declarations" else
     appendRenderHealthSummary (statusMark.title) renderHealth
   { statusMark := if source.isEmpty then none else some statusMark
