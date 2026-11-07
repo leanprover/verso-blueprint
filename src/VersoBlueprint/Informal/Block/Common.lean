@@ -53,6 +53,9 @@ def appendExternalRenderFailureSummary (title : String) (count : Nat) : String :
 structure BlockStatusMark where
   classSuffix : String
   symbol : String
+  /-- One plain sentence saying what the status means for this block. -/
+  lead : String := ""
+  /-- The lead followed by the validation details, for tooltips. -/
   title : String
 deriving Repr, Inhabited
 
@@ -129,6 +132,19 @@ def declarationStatusPresentation (status : Option Data.ProvedStatus) (present :
     externalHeaderText := "awaiting capture"
     codeDeclClass := "bp_code_decl_status_awaiting"
     externalDeclClass := "bp_external_decl_awaiting" }
+
+/-- The mark a declaration row shows: its status class suffix and symbol, matching
+the heading marks. -/
+def declarationStatusMark (status : Option Data.ProvedStatus) (present : Bool) : String × String :=
+  match present, status with
+  | false, _ => ("missing", "!")
+  | true, none => ("awaiting", "…")
+  | true, some status =>
+    if status.isMissing then ("missing", "!")
+    else match status with
+      | .proved => ("proved", "✓")
+      | .axiomLike => ("axiom", "A")
+      | _ => ("warning", "⚠")
 
 def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
   if missing > 0 then
