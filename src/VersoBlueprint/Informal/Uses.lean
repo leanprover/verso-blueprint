@@ -26,7 +26,7 @@ open Lean Lean.Elab
 namespace Informal
 
 def usesAssetBundle : Informal.Commands.BlueprintAssetBundle :=
-  Informal.Commands.inlinePreviewAssetBundle
+  Informal.Commands.previewPanelAssetBundle
 
 /--
 Arguments accepted by the inline `{uses ...}` role.
