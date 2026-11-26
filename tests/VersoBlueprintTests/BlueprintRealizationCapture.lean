@@ -1351,7 +1351,7 @@ run_cmd liftTermElabM do
     rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
     "The forward-reference panel must agree with the declaration index and capture"
   let html ← renderPreviewBlocksHtmlWithSnapshot forwardDoc.toPart.content snapshot
-  ensure (html.render.contains "bp_external_status_missing" && html.render.contains "declaration not found")
+  ensure (html.render.contains "bp_code_link_status_missing" && html.render.contains "missing declaration")
     "The rendered forward-reference panel must display the missing declaration"
 
 -- Another label registers the same spelling after its declaration exists.
