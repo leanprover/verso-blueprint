@@ -369,6 +369,24 @@
  * @property {BlueprintRealizationDocument[]} documents The selected documents.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
+ * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
+ */
+
+/**
+ * Something that must hold for a realization to count, with its current result.
+ * Fields that do not apply to its kind are empty strings.
+ *
+ * @typedef {Object} BlueprintRealizationRequirement
+ * @property {string} name Requirement name.
+ * @property {"check"|"review"|"proof"|"proves"} kind What satisfies it.
+ * @property {string} declaration Native name of the declaration a requirement on one declaration concerns.
+ * @property {string} validator Checker of a `check`.
+ * @property {string} criterion Criterion of a `review`.
+ * @property {string} reviewer Reviewer of a `review`.
+ * @property {string} witness Declaration proving a `proof` or `proves` requirement.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} reviewOutOfDate Whether the selected review was made for different content.
+ * @property {string[]} problems Why the requirement is not met, as the registry explains it.
  */
 
 /**
@@ -844,6 +862,7 @@
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintManifestEntry>>} loadManifest
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintHtmlCacheEntry>>} loadHtmlCache
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestEntry | null)>} loadManifestEntry
+ * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestNode | null)>} loadManifestNode
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintGroupRelation[]>} loadGroups
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintGroupRelation | null)>} loadGroup
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintSourceDocument[]>} loadSourceDocuments
@@ -871,6 +890,7 @@
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintManifestEntry>>} loadManifest
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintHtmlCacheEntry>>} loadHtmlCache
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestEntry | null)>} loadManifestEntry
+ * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestNode | null)>} loadManifestNode
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintGroupRelation[]>} loadGroups
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintGroupRelation | null)>} loadGroup
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintSourceDocument[]>} loadSourceDocuments

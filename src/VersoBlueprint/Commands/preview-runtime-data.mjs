@@ -471,6 +471,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       await loadBlueprintManifestForApi(options);
       return blueprintManifestStoreForApi.decodedFile || {
         previews: new Map(),
+        nodesByLabel: new Map(),
         defaultPreviewsByLabel: new Map(),
         groups: [],
         groupsByLabel: new Map(),
@@ -523,6 +524,12 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
         return entryMap.get(previewKey) || null;
       }
       return null;
+    }
+
+    async function loadBlueprintManifestNodeForApi(label, options) {
+      if (typeof label !== "string" || label.length === 0) return null;
+      const file = await loadBlueprintManifestFileForApi(options);
+      return file.nodesByLabel.get(label) || null;
     }
 
     async function loadBlueprintManifestEntryForApi(previewKey, options) {
@@ -635,6 +642,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       resolveDeclaration: resolveBlueprintDeclarationForApi,
       loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
+      loadManifestNode: loadBlueprintManifestNodeForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
       setDataBaseUrl: setBlueprintDataBaseUrlForApi,
@@ -889,8 +897,11 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
         defaultPreviewsByLabel.set(entry.authoredLabel, entry);
       }
     }
+    const nodesByLabel = new Map();
+    for (const row of data.nodes) nodesByLabel.set(row.label, row);
     return {
       previews: previewMap,
+      nodesByLabel,
       defaultPreviewsByLabel,
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,

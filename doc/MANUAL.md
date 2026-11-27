@@ -124,23 +124,27 @@ one another render as one card: the proof is then titled `Proof.` and the code
 panel `Lean`. A proof or code panel placed elsewhere keeps its own card and its
 full title, such as `Proof of Theorem 1.` or `Lean code for Theorem 1`.
 
-A node with more than its Lean code and prose (a realization in another
+A node with more than its Lean code and informal text (a realization in another
 language, or a link between realizations such as a correspondence) ends its
 card with a Realizations section. Each language gets a row with its statement
 and proof status, as captured: `checked` or `complete`, `waiting on
-prerequisites`, `unfinished`, or `not assessed`. Prose gets a row only when a
-link touches it. Each link then shows its ends, its claims, and whether it is
+prerequisites`, `unfinished`, or `not assessed`. Informal text (the block's
+prose, or TeX or Markdown it was imported from) gets a row only when a link
+touches it. Each link then shows its ends, its claims, and whether it is
 checked, awaiting review, or has a review made for content that has since
 changed (`review out of date`). Documents cannot write links yet; they come from
 `Informal.Realizations.Authoring`.
 
-Selecting a link's ends opens its comparison: each claim with its assumptions and
-review state, above the realizations the link relates, side by side. Prose shows
-its rendered block, Lean the code block that defines its declarations, and other
-languages the captured text of their documents; realizations with the same
-content, such as a statement and proof in one file, share a side. An open
-comparison has an address, `#bp-compare=<label>/<link>`, and a page opened at
-that address opens it.
+Selecting a status opens its realization: its content, its requirements with
+their results (a Lean check, a named review, a proof), and the links that touch
+it. A realization with no requirements is `not assessed` because nothing checks
+it yet. Selecting a link's ends opens its comparison: each claim with its
+assumptions and review state, above the realizations the link relates, side by
+side. Prose shows its rendered block, Lean the code block that defines its
+declarations, and other languages the captured text of their documents;
+realizations with the same content, such as a statement and proof in one file,
+share a side. An open popup has an address, `#bp-realization=<label>/<slug>` or
+`#bp-compare=<label>/<link>`, and a page opened at that address opens it.
 
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible

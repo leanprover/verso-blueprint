@@ -777,21 +777,84 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   text-decoration-color: currentColor;
 }
 
-/* Comparisons: the link's claims and review state, then its realizations side by
-   side. Wider than a relation popup, since each side holds code or prose. */
-.bp_preview_panel.bp_realization_comparison_panel {
+/* Realization popups: a realization's content, requirements and links, or a
+   comparison: a link's claims and review state, then its realizations side by side.
+   Wider than a relation popup, since they hold code or prose. */
+.bp_preview_panel.bp_realization_popup_panel {
   position: fixed;
   z-index: 60;
   width: min(64rem, calc(100vw - 1.5rem));
   max-height: min(40rem, 85vh);
 }
 
-.bp_realization_comparison_panel:not([data-bp-placed]) {
+.bp_realization_popup_panel:not([data-bp-placed]) {
   visibility: hidden;
 }
 
-.bp_realization_comparison_panel .bp_preview_panel_body {
+.bp_realization_popup_panel .bp_preview_panel_body {
   overflow: auto;
+}
+
+.bp_preview_panel.bp_realization_popup_realization {
+  width: min(44rem, calc(100vw - 1.5rem));
+}
+
+/* A status opens its realization. */
+.bp_realization_open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bp_realization_open .bp_realization_status {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--bp-color-border-soft);
+  text-underline-offset: 0.25em;
+}
+
+.bp_realization_open:hover .bp_realization_status,
+.bp_realization_open[aria-expanded="true"] .bp_realization_status {
+  text-decoration-color: currentColor;
+}
+
+.bp_realization_detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  font-size: 0.9rem;
+}
+
+.bp_realization_detail_part {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.bp_realization_requirements,
+.bp_realization_popup_links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_realization_requirement,
+.bp_realization_popup_links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+.bp_realization_requirement_problem {
+  flex-basis: 100%;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
 }
 
 .bp_comparison {
