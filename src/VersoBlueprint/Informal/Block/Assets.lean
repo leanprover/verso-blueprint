@@ -676,6 +676,154 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   text-transform: uppercase;
 }
 
+/* Realizations: a light section like the Lean code, one row per language with its
+   statement and proof status, then the links between realizations. */
+.bp_realizations_wrapper {
+  background: var(--bp-color-surface-muted);
+}
+
+.bp_realizations {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.bp_realizations_eyebrow {
+  color: var(--bp-color-text-faint);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp_realizations_table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.bp_realizations_table th,
+.bp_realizations_table td {
+  padding: 0.15rem 0.9rem 0.15rem 0;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.bp_realizations_table thead th {
+  color: var(--bp-color-text-faint);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.bp_realizations_table tbody th {
+  width: 4.5rem;
+  color: var(--bp-color-text-strong);
+  font-weight: 600;
+}
+
+.bp_realizations_table th:nth-child(3),
+.bp_realizations_table th:nth-child(4),
+.bp_realizations_table td:nth-child(3),
+.bp_realizations_table td:nth-child(4) {
+  width: 11rem;
+}
+
+.bp_realization_source {
+  color: var(--bp-color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.bp_realization_source code {
+  color: var(--bp-color-link);
+  font-size: 0.8rem;
+}
+
+.bp_realization_status {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bp_realization_status_complete {
+  color: var(--bp-color-status-success-text);
+}
+
+.bp_realization_status_open,
+.bp_realization_status_unfinished,
+.bp_realization_status_stale {
+  color: var(--bp-color-status-warning-text);
+}
+
+.bp_realization_status_unassessed,
+.bp_realization_status_none {
+  color: var(--bp-color-text-faint);
+  font-weight: 500;
+}
+
+.bp_realization_links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0.2rem 0 0;
+  padding: 0.45rem 0 0;
+  border-top: 1px dashed var(--bp-color-border-soft);
+  list-style: none;
+}
+
+.bp_realization_link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+.bp_realization_link_ends {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_realization_claim {
+  flex-basis: 100%;
+  color: var(--bp-color-text-muted);
+  font-style: italic;
+}
+
+.bp_visually_hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .bp_realizations_table th:nth-child(2),
+  .bp_realizations_table td:nth-child(2) {
+    display: none;
+  }
+
+  .bp_realizations_table th:nth-child(3),
+  .bp_realizations_table th:nth-child(4),
+  .bp_realizations_table td:nth-child(3),
+  .bp_realizations_table td:nth-child(4) {
+    width: auto;
+  }
+
+  .bp_realization_status {
+    white-space: normal;
+  }
+}
+
+/* A library declaration in a code panel is a row of the panel, not a card inside it. */
+.bp_code_panel .bp_external_decl_rendered .declaration {
+  --bp-box-border-width: 0;
+  --bp-box-border-left-width: 0;
+  --bp-box-background: transparent;
+  --bp-box-header-background: transparent;
+  --bp-box-header-border-bottom-width: 0;
+  --bp-box-radius: 0;
+  --bp-box-shadow: none;
+}
+
 .bp_code_panel_wrapper .bp_code_block > summary {
   align-items: baseline;
   cursor: pointer;

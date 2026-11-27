@@ -1,0 +1,111 @@
+import Verso
+import VersoManual
+import VersoBlueprint
+import VersoBlueprint.Realizations.Authoring
+
+open Verso.Genre
+open Verso.Genre.Manual
+open Informal
+open Informal.Realizations Informal.Validation Informal.Translations
+
+namespace VisualInspection.Realizations
+
+private def project : Lean.Name := `VisualInspection
+private def node : Lean.Name := Lean.Name.mkSimple "realization_sort_perm"
+private def account (base role : Lean.Name) : RealizationKey := (⟨node, base⟩ : RealizationKey).forRole role
+private def rocqDocument : DocumentKey := ⟨⟨`rocq, project⟩, "Rocq/Insertion.v"⟩
+private def leanStatement := account `lean `statement
+private def proseStatement := account `verso `statement
+private def rocqStatement := account `rocq `statement
+private def rocqProof := account `rocq `proof
+private def proseClaim : ClaimKey := ⟨⟨project, `proseStatement⟩, `statement⟩
+private def rocqClaim : ClaimKey := ⟨⟨project, `rocqStatement⟩, `statement⟩
+private def proseReview : RequirementKey := ⟨.claim proseClaim, `aliceReview⟩
+private def rocqReview : RequirementKey := ⟨.claim rocqClaim, `bobReview⟩
+
+run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
+
+-- MOCK links, claims and reviews: nobody reviewed anything here.
+run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizations {
+  sources := #[rocqDocument]
+  realizations := #[
+    { key := rocqStatement, context := rocqDocument.context, role := `statement, documents := #[rocqDocument] },
+    { key := rocqProof, context := rocqDocument.context, role := `proof, documents := #[rocqDocument] }]
+  translations := #[
+    { key := ⟨project, `rocqProof⟩, kind := `proves,
+      source := #[{ realization := rocqProof }], target := #[{ realization := rocqStatement }] },
+    { key := proseClaim.translation, kind := `correspondence,
+      source := #[{ realization := proseStatement }], target := #[{ realization := leanStatement }] },
+    { key := rocqClaim.translation, kind := `correspondence,
+      source := #[{ realization := rocqStatement }], target := #[{ realization := leanStatement }] }]
+  claims := #[
+    { key := proseClaim, required := #[proseReview]
+      interpretation := "The prose statement says what the Lean statement says." },
+    { key := rocqClaim, required := #[rocqReview]
+      interpretation := "The Rocq statement is the Lean statement for lists of positive numbers, read through Pos.to_nat."
+      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] }]
+  requirements := #[
+    { key := proseReview, expected := .review `mathematicalCorrespondence `AliceMock },
+    { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock }]
+  -- Recorded for other content, so it shows as out of date.
+  reviews := #[{
+    id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v3:0000"
+    observation := {
+      criterion := `mathematicalCorrespondence, reviewer := `AliceMock, outcome := .passed
+      explanation := "MOCK judgment; not a human review" } }]
+  reviewSelections := #[{ requirement := proseReview, judgment := some `aliceMockReview }] }
+
+end VisualInspection.Realizations
+
+#doc (Manual) "Realizations" =>
+
+A node can have several realizations: its prose, Lean code, and code in other
+languages, linked by claims that one corresponds to another.
+
+The links, claims and reviews in this chapter are MOCK data staged through
+`Informal.Realizations.Authoring`, since Blueprint documents cannot write them
+yet. Nobody reviewed anything here. The Rocq code is shown, not checked.
+
+What to check:
+
+* The card lists each realization with its statement and proof status.
+* Each link says what it relates and whether its review is current.
+* A node with only Lean code looks the same as in the other chapters.
+
+:::definition "realization_insertion_sort"
+Insertion sort inserts each element of a list into the sorted rest.
+:::
+
+```lean "realization_insertion_sort"
+def orderedInsert (a : Nat) : List Nat → List Nat
+  | [] => [a]
+  | b :: l => if a ≤ b then a :: b :: l else b :: orderedInsert a l
+
+def insertionSort : List Nat → List Nat
+  | [] => []
+  | b :: l => orderedInsert b (insertionSort l)
+```
+
+:::theorem "realization_sort_perm" (uses := "realization_insertion_sort")
+For every list $`l`, insertion sort returns a permutation of $`l`.
+:::
+
+:::proof "realization_sort_perm"
+Induct on $`l`; inserting one element into a list permutes it.
+:::
+
+```lean "realization_sort_perm"
+theorem orderedInsert_perm (a : Nat) (l : List Nat) : (orderedInsert a l).Perm (a :: l) := by
+  induction l with
+  | nil => exact List.Perm.refl _
+  | cons b l ih =>
+    unfold orderedInsert
+    split
+    · exact List.Perm.refl _
+    · exact (ih.cons b).trans (List.Perm.swap a b l)
+
+theorem insertionSort_perm (l : List Nat) : (insertionSort l).Perm l := by
+  induction l with
+  | nil => exact List.Perm.refl _
+  | cons b l ih => exact (orderedInsert_perm b _).trans (ih.cons b)
+```

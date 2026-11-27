@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import Verso.Output.Html
 import VersoBlueprint.Informal.Block.RelatedPanel
+import VersoBlueprint.Informal.Block.RealizationsSection
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.PreviewManifest
@@ -218,7 +219,9 @@ def renderWithRenderedContent
         (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)
       content := #[content.body]
-      companionPanels := #[codePanel]
+      companionPanels := #[codePanel,
+        if entry.facet == .proof then .empty
+        else Informal.RealizationsSection.render s!"{entry.label}" blockData.realizations]
       wrapperClass? := some cfg.wrapperClass
       showHeader := opts.showHeader
     }

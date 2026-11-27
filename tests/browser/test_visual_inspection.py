@@ -384,4 +384,32 @@ def test_block_parts_join_into_one_card(named_site, page: Page):
     # The next node starts its own card.
     corollary = page.locator('.bp_kind_corollary_wrapper[data-bp-owner="anatomy_corollary"]').first
     expect(corollary).not_to_have_class(re.compile(r"\bbp_part_joined\b"))
+    # A node with only Lean code and prose has no realizations section.
+    expect(page.locator('.bp_realizations_wrapper[data-bp-owner="anatomy_theorem"]')).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_realizations_section_ends_the_card(named_site, page: Page):
+    """A node with other realizations and links lists them as the last part of its card."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    owner = '[data-bp-owner="realization_sort_perm"]'
+    section = page.locator(f".bp_realizations_wrapper{owner}")
+    expect(section).to_have_count(1)
+    expect(section).to_have_class(re.compile(r"\bbp_part_joined\b"))
+    # It moved after the proof and the Lean code, ending the node's run of parts.
+    code = page.locator(f".bp_code_panel_wrapper{owner}").last
+    assert code.evaluate("(code, section) => code.nextElementSibling === section", section.element_handle())
+
+    rows = section.locator(".bp_realizations_table tbody tr")
+    expect(rows.locator("th")).to_have_text(["Lean", "Rocq", "Prose"])
+    expect(rows.nth(0).locator(".bp_realization_status")).to_have_text(["✓ checked", "✓ complete"])
+    expect(rows.nth(1).locator(".bp_realization_status")).to_have_text(["not assessed", "not assessed"])
+
+    links = section.locator(".bp_realization_link")
+    expect(links).to_have_count(3)
+    expect(links.filter(has_text="Prose statement → Lean statement")).to_contain_text("review out of date")
+    expect(links.filter(has_text="Rocq statement → Lean statement")).to_contain_text(
+        "awaiting review by BobMock"
+    )
     assert_no_runtime_errors(errors)

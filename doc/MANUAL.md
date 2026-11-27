@@ -164,6 +164,16 @@ and declaration rows:
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
 
+A node with more than its Lean code and prose (a realization in another
+language, or a link between realizations such as a correspondence) ends its
+card with a Realizations section. Each language gets a row with its statement
+and proof status, as captured: `checked` or `complete`, `waiting on
+prerequisites`, `unfinished`, or `not assessed`. Prose gets a row only when a
+link touches it. Each link then shows its ends, its claims, and whether it is
+checked, awaiting review, or has a review made for content that has since
+changed (`review out of date`). Documents cannot write links yet; they come from
+`Informal.Realizations.Authoring`.
+
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
 in the status even when an associated literate block is complete. Each code
