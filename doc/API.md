@@ -749,7 +749,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 21. Manifest readers check the
+The internal manifest schema is version 22. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -2012,6 +2012,15 @@ requirements, observations and per-edge diagnostics without raw source or conten
 bindings. Graph colors summarize the native track; use the explicit assessment
 for claims about other contracts. Source-only producer previews are uncaptured
 and cannot infer completion from retained declaration snapshots.
+
+Each manifest node row also carries `realizations`, a display projection built by
+`Informal.RealizationDisplay.Index` from the same admitted registry: the node's
+realizations (language, project, role, selected declarations, status) and the
+links that touch them (kind, source and target addresses, status, claims). Each
+realization has a provisional slug, `<language>.<role>` with `-2`, `-3`… for
+repeats, until the realization model provides readable addresses. A link or
+claim marks `reviewOutOfDate` when its selected review was made for different
+content. The projection copies registry results and evaluates nothing itself.
 
 Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
 and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.

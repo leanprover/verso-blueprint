@@ -345,6 +345,59 @@
  */
 
 /**
+ * A realization's address: its node's label and its slug within that node.
+ *
+ * @typedef {Object} BlueprintRealizationAddress
+ * @property {string} node Node label.
+ * @property {string} slug Realization slug, unique within the node.
+ */
+
+/**
+ * One realization of a node, as the registry evaluated it.
+ *
+ * @typedef {Object} BlueprintRealization
+ * @property {string} slug Provisional readable address within the node: `<language>.<role>`, then `-2`, `-3`… for repeats.
+ * @property {string} language Realization language, such as `lean` or `verso`.
+ * @property {string} project Logical project of the realization.
+ * @property {string} role Mathematical role, such as `statement` or `proof`.
+ * @property {string[]} declarations Native names of the selected declarations.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
+ */
+
+/**
+ * A named claim of a link.
+ *
+ * @typedef {Object} BlueprintRealizationClaim
+ * @property {string} name Claim name within its link.
+ * @property {string} interpretation What the claim asserts.
+ * @property {string[]} assumptions Stated assumptions.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ */
+
+/**
+ * A directed relation between realizations.
+ *
+ * @typedef {Object} BlueprintRealizationLink
+ * @property {string} name Link name.
+ * @property {string} kind Link kind, such as `proves` or `correspondence`.
+ * @property {BlueprintRealizationAddress[]} source Source realizations.
+ * @property {BlueprintRealizationAddress[]} target Target realizations.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {BlueprintRealizationClaim[]} claims The link's claims.
+ */
+
+/**
+ * A node's realizations and the links that touch them.
+ *
+ * @typedef {Object} BlueprintRealizationDisplay
+ * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
+ * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
+ */
+
+/**
  * Rendered-fragment cache entry.
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
@@ -413,6 +466,7 @@
  * @property {string} label Canonical label, listed once per included node.
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
+ * @property {BlueprintRealizationDisplay} realizations The node's realizations and their links, shaped for display; empty lists when nothing was captured.
  * @property {BlueprintNodeAssessment | null} assessment Captured assessment, independent of graph and preview occurrences.
  */
 

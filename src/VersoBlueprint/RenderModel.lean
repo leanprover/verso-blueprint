@@ -49,7 +49,9 @@ elab "blueprint_render_model%" : term => do
     match assessments.get? label with
     | some assessment => assessment
     | none => snapshot.assessmentFor label
+  let realizations := RealizationDisplay.Index.build snapshot.registry
   let nodes := TraversalIndex.Nodes.capture state (some snapshot) (fun label => some (assessmentFor label))
+    realizations.node
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
