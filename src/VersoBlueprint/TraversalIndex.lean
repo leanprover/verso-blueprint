@@ -305,7 +305,8 @@ Without a capture, checks are absent and adopted statement bodies stay hidden. -
 def capture (state : Informal.Environment.State)
     (snapshot? : Option Informal.Realizations.Capture.Snapshot := none)
     (assessmentFor? : Name → Option Informal.Realizations.NodeAssessment :=
-      fun label => snapshot?.map (·.assessmentFor label)) :
+      fun label => snapshot?.map (·.assessmentFor label))
+    (realizationsFor : Name → Informal.RealizationDisplay.Node := fun _ => {}) :
     Array Informal.RenderNode :=
   let nativeChecks : Std.HashMap Informal.Realizations.ObjectKey
       Informal.Validation.NativeLean.CheckedDeclaration :=
@@ -321,7 +322,7 @@ def capture (state : Informal.Environment.State)
           else statuses
         | none => statuses
     let rendered := Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
-      (assessmentFor? label) acceptedChecks
+      (assessmentFor? label) acceptedChecks (realizationsFor label)
     if let some snapshot := snapshot? then
       if let some source := node.sources.find? (·.adoption.isSome) then
         { rendered with adoptedStatementAvailable := some (adoptedStatementVerified snapshot source) }

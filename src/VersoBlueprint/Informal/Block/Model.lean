@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.Realizations.Projection
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
 
@@ -338,6 +339,9 @@ structure RenderNode extends BlockMetadata where
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
   assessment : Option Realizations.NodeAssessment := none
+  /-- The node's realizations and their links, shaped for display. Empty when
+  this rendering projection has no captured snapshot. -/
+  realizations : RealizationDisplay.Node := {}
   kind : Data.NodeKind := .lemma
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
@@ -354,6 +358,9 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
   assessment : Option Realizations.NodeAssessment := none
+  /-- The node's realizations and their links, shaped for display. Empty when
+  this rendering projection has no captured snapshot. -/
+  realizations : RealizationDisplay.Node := {}
   /-- Mathematical kind, independent of the rendered facet. -/
   kind : Data.NodeKind := .lemma
   isProof : Bool := false
@@ -389,7 +396,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (author : Option Data.AuthorInfo := none)
     (assessment : Option Realizations.NodeAssessment := none)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
-      none) : RenderNode := {
+      none)
+    (realizations : RealizationDisplay.Node := {}) : RenderNode := {
   label
   kind := node.kind
   initialCount := node.count
@@ -412,6 +420,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
   prUrl := node.prUrl
   issueUrl := node.issueUrl
   assessment
+  realizations
 }
 
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
@@ -422,6 +431,7 @@ def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
 
 def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : BlockData := {
   assessment := node.assessment
+  realizations := node.realizations
   toBlockMetadata := node.toBlockMetadata
   kind := node.kind
   isProof := occurrence.isProof
@@ -443,6 +453,7 @@ def BlockData.foldInformalShell (data : BlockData) : Bool :=
 /-- Build a synthetic rendering node explicitly, without requiring a Lean environment. -/
 def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
   assessment := data.assessment
+  realizations := data.realizations
   toBlockMetadata := data.toBlockMetadata
   kind := data.kind
   externalRefs := if data.isProof then #[] else data.codeData.map (·.externalDecls) |>.getD #[]
