@@ -758,6 +758,156 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-style: italic;
 }
 
+/* A link's ends open its comparison. */
+.bp_realization_compare {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bp-color-link);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--bp-color-border-soft);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.bp_realization_compare:hover,
+.bp_realization_compare[aria-expanded="true"] {
+  text-decoration-color: currentColor;
+}
+
+/* Comparisons: the link's claims and review state, then its realizations side by
+   side. Wider than a relation popup, since each side holds code or prose. */
+.bp_preview_panel.bp_realization_comparison_panel {
+  position: fixed;
+  z-index: 60;
+  width: min(64rem, calc(100vw - 1.5rem));
+  max-height: min(40rem, 85vh);
+}
+
+.bp_realization_comparison_panel:not([data-bp-placed]) {
+  visibility: hidden;
+}
+
+.bp_realization_comparison_panel .bp_preview_panel_body {
+  overflow: auto;
+}
+
+.bp_comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  font-size: 0.9rem;
+}
+
+.bp_comparison_claims {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.bp_comparison_claim {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bp_comparison_claim_text,
+.bp_comparison_review {
+  margin: 0;
+}
+
+.bp_comparison_claim_text {
+  color: var(--bp-color-text-strong);
+  font-style: italic;
+}
+
+.bp_comparison_review {
+  color: var(--bp-color-text-muted);
+}
+
+.bp_comparison_label {
+  color: var(--bp-color-text-faint);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp_comparison_assumptions ul {
+  margin: 0.15rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.bp_comparison_sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.bp_comparison_side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: 6px;
+  background: var(--bp-color-surface);
+}
+
+.bp_comparison_side_header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--bp-color-border-soft);
+  background: var(--bp-color-surface-muted);
+  font-size: 0.85rem;
+}
+
+.bp_comparison_side_name {
+  color: var(--bp-color-text-strong);
+  font-weight: 600;
+}
+
+.bp_comparison_side_body {
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
+}
+
+.bp_comparison_side_body > :first-child {
+  margin-top: 0;
+}
+
+.bp_comparison_side_body > :last-child {
+  margin-bottom: 0;
+}
+
+.bp_comparison_note {
+  color: var(--bp-color-text-muted);
+}
+
+.bp_comparison_document {
+  margin: 0;
+}
+
+.bp_comparison_document figcaption {
+  margin-bottom: 0.3rem;
+  color: var(--bp-color-text-faint);
+  font-size: 0.75rem;
+}
+
+.bp_comparison_document pre {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre;
+}
+
 .bp_visually_hidden {
   position: absolute;
   width: 1px;

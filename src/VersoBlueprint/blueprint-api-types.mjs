@@ -350,6 +350,14 @@
  */
 
 /**
+ * A document a realization selects.
+ *
+ * @typedef {Object} BlueprintRealizationDocument
+ * @property {string} name File name, without its directories.
+ * @property {string} text Captured text, for languages other than Lean and prose; otherwise empty, since their content has its own previews.
+ */
+
+/**
  * One realization of a node, as the registry evaluated it.
  *
  * @typedef {Object} BlueprintRealization
@@ -358,7 +366,7 @@
  * @property {string} project Logical project of the realization.
  * @property {string} role Mathematical role, such as `statement` or `proof`.
  * @property {string[]} declarations Native names of the selected declarations.
- * @property {string[]} documentNames File names of the selected documents, without their directories.
+ * @property {BlueprintRealizationDocument[]} documents The selected documents.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
  */

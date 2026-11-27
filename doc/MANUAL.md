@@ -134,6 +134,14 @@ checked, awaiting review, or has a review made for content that has since
 changed (`review out of date`). Documents cannot write links yet; they come from
 `Informal.Realizations.Authoring`.
 
+Selecting a link's ends opens its comparison: each claim with its assumptions and
+review state, above the realizations the link relates, side by side. Prose shows
+its rendered block, Lean the code block that defines its declarations, and other
+languages the captured text of their documents; realizations with the same
+content, such as a statement and proof in one file, share a side. An open
+comparison has an address, `#bp-compare=<label>/<link>`, and a page opened at
+that address opens it.
+
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
 in the status even when an associated literate block is complete. Each code

@@ -26,6 +26,16 @@ structure Address where
   slug : String
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- A document a realization selects. -/
+structure Document where
+  /-- The file name, such as `Insertion.v`. The full path is left out: it can hold
+  build directories. -/
+  name : String
+  /-- The captured text, for languages Blueprint has no rendered preview of: not
+  Lean, whose code renders from its code blocks, nor prose, which is the block. -/
+  text : String := ""
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- One realization of a node. -/
 structure Realization where
   /-- Unique within the node: `<language>.<role>`, then `-2`, `-3`… for repeats,
@@ -36,9 +46,7 @@ structure Realization where
   role : String
   /-- Native names of the selected declarations. -/
   declarations : Array String := #[]
-  /-- File names of the selected documents, such as `Insertion.v`. Full paths are
-  left out: they hold build directories. -/
-  documentNames : Array String := #[]
+  documents : Array Document := #[]
   /-- `complete`, `pending`, `blocked` or `unassessed`, as the registry evaluated it. -/
   status : String
   /-- Local evidence passed, whatever the prerequisites' state. -/
@@ -137,6 +145,15 @@ private def documentName (path : String) : String :=
   let file := (path.splitOn "#").headD path
   (file.splitOn "/").getLastD file
 
+/-- Languages whose content Blueprint renders itself, so their text is not copied. -/
+private def rendersOwnContent (language : Name) : Bool :=
+  language == `lean || language == `verso
+
+private def Index.document (index : Index) (key : Realizations.DocumentKey) : Document :=
+  let text := if rendersOwnContent key.context.language then "" else
+    (index.registry.document? key).map (·.text) |>.getD ""
+  { name := documentName key.path, text }
+
 private def Index.realization (index : Index) (value : Realizations.Realization) : Realization :=
   let result := index.registry.resultFor (.realization value.key)
   {
@@ -145,7 +162,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     project := (value.context.project.toString (escape := false))
     role := (value.role.toString (escape := false))
     declarations := value.declarations.map (·.object.native)
-    documentNames := value.documents.map (documentName ·.path)
+    documents := value.documents.map index.document
     status := statusText result.status
     localComplete := result.localComplete
   }

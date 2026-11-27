@@ -658,6 +658,9 @@ private def relationPanelModuleMjs : String := include_str "Informal/Block/relat
 
 private def blockPartsModuleMjs : String := include_str "Informal/Block/block-parts.mjs"
 
+private def realizationComparisonModuleMjs : String :=
+  include_str "Informal/Block/realization-comparison.mjs"
+
 private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.mjs"
 
 private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.mjs"
@@ -713,7 +716,8 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
   ("Commands/graph.mjs", graphRuntimeModuleMjs),
   ("Informal/Block/block-parts.mjs", blockPartsModuleMjs),
-  ("Informal/Block/relation-panel.mjs", relationPanelModuleMjs)
+  ("Informal/Block/relation-panel.mjs", relationPanelModuleMjs),
+  ("Informal/Block/realization-comparison.mjs", realizationComparisonModuleMjs)
 ]
 
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do

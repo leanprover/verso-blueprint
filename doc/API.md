@@ -2000,12 +2000,15 @@ and cannot infer completion from retained declaration snapshots.
 
 Each manifest node row also carries `realizations`, a display projection built by
 `Informal.RealizationDisplay.Index` from the same admitted registry: the node's
-realizations (language, project, role, selected declarations, status) and the
+realizations (language, project, role, selected declarations and documents,
+status) and the
 links that touch them (kind, source and target addresses, status, claims). Each
 realization has a provisional slug, `<language>.<role>` with `-2`, `-3`… for
 repeats, until the realization model provides readable addresses. A link or
 claim marks `reviewOutOfDate` when its selected review was made for different
-content. The projection copies registry results and evaluates nothing itself.
+content. A document carries its captured text only for languages other than Lean
+and prose, whose content has its own previews. The projection copies registry
+results and evaluates nothing itself.
 
 Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
 and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.
