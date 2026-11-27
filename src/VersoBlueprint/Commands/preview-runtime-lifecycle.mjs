@@ -212,6 +212,12 @@ import { normalizePanelBehavior, readElementOption, readFunctionOption, readNumb
       top = Math.max(top, rect.top);
       right = Math.min(right, rect.right);
       bottom = Math.min(bottom, rect.bottom);
+    } else {
+      // The page's fixed header (Verso's `body > header`) is drawn above popups.
+      const header = document.querySelector("body > header");
+      if (header instanceof Element && getComputedStyle(header).position === "fixed") {
+        top = Math.max(top, header.getBoundingClientRect().bottom);
+      }
     }
     return { left: left + margin, top: top + margin, right: right - margin, bottom: bottom - margin };
   }

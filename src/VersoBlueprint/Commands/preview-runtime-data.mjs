@@ -415,6 +415,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       await loadBlueprintManifestForApi(options);
       return blueprintManifestStoreForApi.decodedFile || {
         previews: new Map(),
+        nodesByLabel: new Map(),
         defaultPreviewsByLabel: new Map(),
         virIndex: {
           defaultByLabel: Object.create(null),
@@ -473,6 +474,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         return entryMap.get(previewKey) || null;
       }
       return null;
+    }
+
+    async function loadBlueprintManifestNodeForApi(label, options) {
+      if (typeof label !== "string" || label.length === 0) return null;
+      const file = await loadBlueprintManifestFileForApi(options);
+      return file.nodesByLabel.get(label) || null;
     }
 
     async function loadBlueprintManifestEntryForApi(previewKey, options) {
@@ -584,6 +591,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
       loadDefaultPreviewEntry: loadBlueprintDefaultPreviewEntryForApi,
+      loadManifestNode: loadBlueprintManifestNodeForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
       setDataBaseUrl: setBlueprintDataBaseUrlForApi,
@@ -866,8 +874,11 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         defaultByLabel[entry.authoredLabel] = entry;
       }
     }
+    const nodesByLabel = new Map();
+    for (const row of data.nodes) nodesByLabel.set(row.label, row);
     return {
       previews: previewMap,
+      nodesByLabel,
       defaultPreviewsByLabel,
       virIndex: { defaultByLabel, entriesByKey, entriesByLabel, declsByLabel },
       groups: groupData.groups,

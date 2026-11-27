@@ -421,7 +421,7 @@ def test_link_opens_its_comparison(named_site, page: Page):
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     button = page.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
     button.click()
-    panel = page.locator(".bp_realization_comparison_panel")
+    panel = page.locator(".bp_realization_popup_compare")
     expect(panel).to_be_visible()
     expect(button).to_have_attribute("aria-expanded", "true")
     expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Compare · Correspondence")
@@ -445,16 +445,51 @@ def test_comparison_sides_share_content_and_open_from_their_address(named_site, 
     """A statement and proof in one file share a side; a comparison's address opens it."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FrocqProof")
-    panel = page.locator(".bp_realization_comparison_panel")
+    panel = page.locator(".bp_realization_popup_compare")
     expect(panel).to_be_visible()
     expect(panel.locator(".bp_comparison_side_name")).to_have_text(["Rocq proof and Rocq statement"])
     page.keyboard.press("Escape")
 
     # Prose shows its rendered statement.
     page.locator("button.bp_realization_compare", has_text="Prose statement → Lean statement").click()
-    panel = page.locator(".bp_realization_comparison_panel").filter(visible=True)
+    panel = page.locator(".bp_realization_popup_compare").filter(visible=True)
     expect(panel.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
     expect(panel.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
         "insertion sort returns a permutation"
     )
+    assert_no_runtime_errors(errors)
+
+
+def test_status_opens_its_realization(named_site, page: Page):
+    """A status opens its realization: content, requirements, and links into comparisons."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    section = page.locator('.bp_realizations_wrapper[data-bp-owner="realization_sort_perm"]')
+    rows = section.locator(".bp_realizations_table tbody tr")
+
+    # Lean's checks are its requirements, each met.
+    rows.nth(0).locator("button.bp_realization_open").first.click()
+    panel = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    expect(panel.locator(".bp_preview_panel_title")).to_have_text("Lean statement")
+    expect(panel.locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    requirements = panel.locator(".bp_realization_requirement")
+    expect(requirements.first).to_contain_text("Lean checks the statement of orderedInsert_perm")
+    for index in range(requirements.count()):
+        expect(requirements.nth(index).locator(".bp_realization_status")).to_have_text("✓ met")
+    assert page.evaluate("location.hash") == "#bp-realization=realization_sort_perm%2Flean.statement"
+    page.keyboard.press("Escape")
+
+    # Nothing checks Rocq, so it is not assessed; its links open their comparisons.
+    rows.nth(1).locator("button.bp_realization_open").first.click()
+    panel = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    expect(panel.locator(".bp_preview_panel_title")).to_have_text("Rocq statement")
+    expect(panel).to_contain_text("Nothing checks this realization yet")
+    expect(panel.locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insert")
+    links = panel.locator(".bp_realization_popup_links button")
+    expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement → Lean statement"])
+    links.nth(1).click()
+    expect(panel).to_be_hidden()
+    comparison = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(comparison.locator(".bp_preview_panel_title")).to_have_text("Rocq statement → Lean statement")
+    assert page.evaluate("location.hash") == "#bp-compare=realization_sort_perm%2FrocqStatement"
     assert_no_runtime_errors(errors)

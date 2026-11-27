@@ -679,7 +679,7 @@ sourced Blueprint nodes that share the same rendered Lean preview.
 
 Generated browser APIs expose the same split. Data-only clients should use
 `api/data.mjs` when they only need manifest facts: `loadManifestEntry`,
-`loadGroup`, `loadGroups`, `loadSourceDocument`, `loadSourceDocuments`, and
+`loadManifestNode`, `loadGroup`, `loadGroups`, `loadSourceDocument`, `loadSourceDocuments`, and
 `resolveSourceMetadata` do not import DOM rendering code. Render-capable clients
 should use `api/preview.mjs`
 when they also need `resolvePreview`, `renderNode`, canonical node loading, or
@@ -1704,6 +1704,7 @@ signature and type reference.
 | `api.loadManifest(options)` / `api.loadHtmlCache(options)` | Load the generated `Map` values keyed by preview key. `options.fetchJson` can override the renderer's default JSON loader for that call. |
 | `api.readManifestStatus()` / `api.readHtmlCacheStatus()` | Inspect diagnostics such as `idle`, `loading`, `ready`, and `error`. |
 | `api.loadManifestEntry(key, options)` / `api.loadHtmlCacheEntry(key, options)` | Read one generated entry by key. `options.fetchJson` can override the renderer's default JSON loader for that call. |
+| `api.loadManifestNode(label, options)` | Read the node row for a Blueprint label: its captured `assessment` and `realizations`, listed once per included node. |
 | `api.loadGroups(options)` / `api.loadGroup(label, options)` | Read the shared group catalog or one group by its label. Manifest entries join to this catalog through `entry.parent`. |
 | `api.loadSourceDocuments(options)` / `api.loadSourceDocument(id, options)` | Read declared source-document metadata from the manifest, either as the full list or by source-document id. |
 | `api.dataApiModuleUrl()` | Resolve the generated ESM data API module URL for dynamic imports from custom clients. |
@@ -2016,7 +2017,7 @@ and cannot infer completion from retained declaration snapshots.
 Each manifest node row also carries `realizations`, a display projection built by
 `Informal.RealizationDisplay.Index` from the same admitted registry: the node's
 realizations (language, project, role, selected declarations and documents,
-status) and the
+status, and requirements with their results) and the
 links that touch them (kind, source and target addresses, status, claims). Each
 realization has a provisional slug, `<language>.<role>` with `-2`, `-3`… for
 repeats, until the realization model provides readable addresses. A link or

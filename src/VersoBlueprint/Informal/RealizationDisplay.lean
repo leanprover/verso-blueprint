@@ -36,6 +36,27 @@ structure Document where
   text : String := ""
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- Something that must hold for a realization to count, with its current result. -/
+structure Requirement where
+  name : String
+  /-- `check`, `review`, `proof` or `proves`. -/
+  kind : String
+  /-- The declaration a requirement on one declaration concerns. -/
+  declaration : String := ""
+  /-- The checker of a `check`. -/
+  validator : String := ""
+  /-- The criterion and reviewer of a `review`. -/
+  criterion : String := ""
+  reviewer : String := ""
+  /-- The declaration proving a `proof` or `proves` requirement. -/
+  witness : String := ""
+  status : String
+  /-- The selected review was made for different content. -/
+  reviewOutOfDate : Bool := false
+  /-- Why the requirement is not met, as the registry explains it. -/
+  problems : Array String := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- One realization of a node. -/
 structure Realization where
   /-- Unique within the node: `<language>.<role>`, then `-2`, `-3`… for repeats,
@@ -51,6 +72,7 @@ structure Realization where
   status : String
   /-- Local evidence passed, whatever the prerequisites' state. -/
   localComplete : Bool := false
+  requirements : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
@@ -154,6 +176,27 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
     (index.registry.document? key).map (·.text) |>.getD ""
   { name := documentName key.path, text }
 
+private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
+  let name (n : Name) := n.toString (escape := false)
+  let result := index.registry.resultForRequirement key
+  let declaration := match key.subject with
+    | .declaration _ object => object.native
+    | _ => ""
+  let base : Requirement := {
+    name := name key.name, kind := "", declaration
+    status := statusText result.status
+    reviewOutOfDate := index.reviewOutOfDate #[key]
+    problems := if result.status == .complete then #[] else result.diagnostics.map (·.message)
+  }
+  let expected : Option Validation.Expectation := (index.registry.requirement? key).map (·.expected)
+  match expected with
+  | some (.check validator) => { base with kind := "check", validator := name validator }
+  | some (.review criterion reviewer) =>
+    { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
+  | some (.proof _ witness) => { base with kind := "proof", witness := witness.native }
+  | some (.proves witness) => { base with kind := "proves", witness := witness.native }
+  | none => base
+
 private def Index.realization (index : Index) (value : Realizations.Realization) : Realization :=
   let result := index.registry.resultFor (.realization value.key)
   {
@@ -165,6 +208,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     documents := value.documents.map index.document
     status := statusText result.status
     localComplete := result.localComplete
+    requirements := (index.registry.requiredFor (.realization value.key)).map index.requirement
   }
 
 private def Index.link (index : Index) (value : Translations.Translation) : Link :=
