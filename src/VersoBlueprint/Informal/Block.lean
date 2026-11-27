@@ -146,7 +146,17 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             (folded := data.foldInformalShell)
           content
           companionPanels := #[externalPanel,
-            if data.isProof then .empty else RealizationsSection.render s!"{data.label}" data.realizations]
+            if data.isProof then .empty else
+              RealizationsSection.render s!"{data.label}" data.realizations (some {
+                leanCode := fun decl =>
+                  (Informal.TraversalIndex.InlineCode.forDecl? s data.label decl.toName).map
+                    (Informal.LeanCodePreviewKey.inlineLookupKey ·.blockId)
+                prose := fun node role => match role with
+                  | "statement" => some (PreviewCache.statementKey node.toName)
+                  | "proof" => some (PreviewCache.proofKey node.toName)
+                  | _ => none
+                render := renderPreview
+              })]
         }
 
 /- Informal custom blocks -/

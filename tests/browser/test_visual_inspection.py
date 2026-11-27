@@ -413,3 +413,48 @@ def test_realizations_section_ends_the_card(named_site, page: Page):
         "awaiting review by BobMock"
     )
     assert_no_runtime_errors(errors)
+
+
+def test_link_opens_its_comparison(named_site, page: Page):
+    """A link's ends open its claims and the realizations it relates, side by side."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    button = page.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    button.click()
+    panel = page.locator(".bp_realization_comparison_panel")
+    expect(panel).to_be_visible()
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Compare · Correspondence")
+    expect(panel.locator(".bp_comparison_assumptions li")).to_contain_text("Nat, which also contains 0")
+    expect(panel.locator(".bp_comparison_review")).to_contain_text("Needs a review by BobMock")
+
+    sides = panel.locator(".bp_comparison_side")
+    expect(sides.locator(".bp_comparison_side_name")).to_have_text(["Rocq statement", "Lean statement"])
+    # Rocq shows its captured file; Lean the rendered code block defining its declarations.
+    expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insertion_sort")
+    expect(sides.nth(1).locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    assert page.evaluate("location.hash") == "#bp-compare=realization_sort_perm%2FrocqStatement"
+
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    assert page.evaluate("location.hash") == ""
+    assert_no_runtime_errors(errors)
+
+
+def test_comparison_sides_share_content_and_open_from_their_address(named_site, page: Page):
+    """A statement and proof in one file share a side; a comparison's address opens it."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FrocqProof")
+    panel = page.locator(".bp_realization_comparison_panel")
+    expect(panel).to_be_visible()
+    expect(panel.locator(".bp_comparison_side_name")).to_have_text(["Rocq proof and Rocq statement"])
+    page.keyboard.press("Escape")
+
+    # Prose shows its rendered statement.
+    page.locator("button.bp_realization_compare", has_text="Prose statement → Lean statement").click()
+    panel = page.locator(".bp_realization_comparison_panel").filter(visible=True)
+    expect(panel.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
+    expect(panel.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
+        "insertion sort returns a permutation"
+    )
+    assert_no_runtime_errors(errors)
