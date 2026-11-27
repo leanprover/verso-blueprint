@@ -21,6 +21,7 @@ import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Block.RelatedPanel
+import VersoBlueprint.Informal.Block.RealizationsSection
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.Block.Traversal
@@ -141,7 +142,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             (headerExtras := headerExtras)
             (folded := data.foldInformalShell)
           content
-          companionPanels := #[externalPanel]
+          companionPanels := #[externalPanel,
+            if data.isProof then .empty else RealizationsSection.render s!"{data.label}" data.realizations]
         }
 
 /- Informal custom blocks -/

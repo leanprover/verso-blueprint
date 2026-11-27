@@ -358,6 +358,7 @@
  * @property {string} project Logical project of the realization.
  * @property {string} role Mathematical role, such as `statement` or `proof`.
  * @property {string[]} declarations Native names of the selected declarations.
+ * @property {string[]} documentNames File names of the selected documents, without their directories.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
  */
@@ -371,6 +372,7 @@
  * @property {string[]} assumptions Stated assumptions.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {string[]} reviewers Reviewers named by the claim's required reviews.
  */
 
 /**
@@ -383,6 +385,7 @@
  * @property {BlueprintRealizationAddress[]} target Target realizations.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {string[]} reviewers Reviewers named by the link's own required reviews.
  * @property {BlueprintRealizationClaim[]} claims The link's claims.
  */
 

@@ -34,9 +34,11 @@ structure Realization where
   language : String
   project : String
   role : String
-  /-- Native names of the selected declarations. Document selections are left
-  out: their keys hold build paths, and a prose realization is shown by its block. -/
+  /-- Native names of the selected declarations. -/
   declarations : Array String := #[]
+  /-- File names of the selected documents, such as `Insertion.v`. Full paths are
+  left out: they hold build directories. -/
+  documentNames : Array String := #[]
   /-- `complete`, `pending`, `blocked` or `unassessed`, as the registry evaluated it. -/
   status : String
   /-- Local evidence passed, whatever the prerequisites' state. -/
@@ -51,6 +53,8 @@ structure Claim where
   status : String
   /-- A selected review no longer matches the current content. -/
   reviewOutOfDate : Bool := false
+  /-- Reviewers named by the claim's required reviews. -/
+  reviewers : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A directed relation between realizations, such as a proof proving a statement. -/
@@ -62,6 +66,8 @@ structure Link where
   target : Array Address := #[]
   status : String
   reviewOutOfDate : Bool := false
+  /-- Reviewers named by the link's own required reviews. -/
+  reviewers : Array String := #[]
   claims : Array Claim := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
@@ -117,6 +123,20 @@ private def Index.reviewOutOfDate (index : Index) (required : Array Realizations
     let some binding := index.registry.bindingFor key | return false
     return evidence.mismatch? requirement binding == some "stale-content"
 
+/-- Reviewers named by required reviews. -/
+private def Index.reviewers (index : Index) (required : Array Realizations.RequirementKey) :
+    Array String :=
+  required.filterMap fun key => do
+    let requirement ← index.registry.requirement? key
+    match requirement.expected with
+    | .review _ reviewer => some (reviewer.toString (escape := false))
+    | _ => none
+
+/-- The file name in a document path, before any `#` selection suffix. -/
+private def documentName (path : String) : String :=
+  let file := (path.splitOn "#").headD path
+  (file.splitOn "/").getLastD file
+
 private def Index.realization (index : Index) (value : Realizations.Realization) : Realization :=
   let result := index.registry.resultFor (.realization value.key)
   {
@@ -125,6 +145,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     project := (value.context.project.toString (escape := false))
     role := (value.role.toString (escape := false))
     declarations := value.declarations.map (·.object.native)
+    documentNames := value.documents.map (documentName ·.path)
     status := statusText result.status
     localComplete := result.localComplete
   }
@@ -137,6 +158,7 @@ private def Index.link (index : Index) (value : Translations.Translation) : Link
       assumptions := claim.assumptions
       status := statusText (index.registry.resultFor (.claim claim.key)).status
       reviewOutOfDate := index.reviewOutOfDate claim.required
+      reviewers := index.reviewers claim.required
     }
   {
     name := (value.key.name.toString (escape := false))
@@ -145,6 +167,7 @@ private def Index.link (index : Index) (value : Translations.Translation) : Link
     target := value.target.map (index.address ·.realization)
     status := statusText (index.registry.resultFor (.translation value.key)).status
     reviewOutOfDate := index.reviewOutOfDate value.required
+    reviewers := index.reviewers value.required
     claims
   }
 
