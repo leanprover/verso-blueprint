@@ -144,9 +144,6 @@ structure UseDeclaration where
   reference : Data.UseRef
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
-private def useRoleAccepts (axis ownerRole : Name) : Bool :=
-  axis == ownerRole || (ownerRole == `implementation && (axis == `statement || axis == `proof))
-
 private def useNameSelects (name : Name) (owner : RealizationKey) (ownerRole : Name) : Bool :=
   name == owner.name || (RealizationKey.forRole ⟨owner.node, name⟩ ownerRole) == owner
 
@@ -155,7 +152,7 @@ definition, both ordinary axes constrain its single implementation realization.
 Exact current keys and ordinary producer base-name shorthand use the same rule. -/
 def useSelectsRealization (node : Name) (realization : Option Name) (role : Name)
     (model : Realization) : Bool :=
-  model.key.node == node && useRoleAccepts role model.role &&
+  model.key.node == node && Validation.NativeLean.roleOwnsAxis model.role role &&
     realization.all fun name => useNameSelects name model.key model.role
 
 /-- Registration precedes capture. A scoped use and its producer shorthand must
@@ -167,7 +164,7 @@ def UseDeclaration.scopesOverlap (left right : UseDeclaration) : Bool :=
       | some a, some b =>
         let overlapsAt (role : Name) := useNameSelects a ⟨left.node, b⟩ role ||
           useNameSelects b ⟨left.node, a⟩ role
-        overlapsAt left.role || (useRoleAccepts left.role `implementation && overlapsAt `implementation)
+        overlapsAt left.role || (Validation.NativeLean.roleOwnsAxis `implementation left.role && overlapsAt `implementation)
       | _, _ => false)
 
 /-- One registration in the existing Blueprint entry/transaction. Metadata is

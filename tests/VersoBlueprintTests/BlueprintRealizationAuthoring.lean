@@ -119,7 +119,8 @@ run_cmd liftTermElabM do
   ensure (decide (before.authoringRecords = after.authoringRecords) &&
     decide (before.localAuthoringRecords = after.localAuthoringRecords) &&
     before.authoringProject? == after.authoringProject?) "Query persists no evidence or authoring changes"
-  ensure ((← obtain (Json.parse (Report.ofRegistry r).compress)) == Report.ofRegistry r)
+  let report := toJson (Report.ofRegistry r)
+  ensure ((← obtain (Json.parse report.compress)) == report)
     "Normal consumer reports its combined imported model without assembling Input/admit"
   logInfo "Authoring/import: native proof complete; prose unassessed; Verso link complete under explicit MOCK review; Rocq link blocked"
 

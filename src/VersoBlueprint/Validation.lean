@@ -64,6 +64,16 @@ def roleSpecs : List (Name × RoleSpec) :=
   , (`implementation, ⟨.implementation, bodyValidator, sourceContext⟩)
   ]
 
+/-- Select the native role that supplies a dependency on the given axis. -/
+def roleForAxis (roles : Array Name) (axis : Name) : Name :=
+  if roles.contains `implementation then `implementation
+  else if axis == `proof && roles.contains `proof then `proof
+  else `statement
+
+/-- A computational implementation owns dependencies on both ordinary axes. -/
+def roleOwnsAxis (ownerRole axis : Name) : Bool :=
+  axis == ownerRole || (ownerRole == `implementation && (axis == `statement || axis == `proof))
+
 def roleSpec? (role : Name) : Option RoleSpec :=
   roleSpecs.lookup role
 

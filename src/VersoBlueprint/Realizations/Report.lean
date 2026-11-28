@@ -13,40 +13,83 @@ namespace Informal.Realizations.Report
 
 open Lean Validation Translations
 
-private def assessed [ToJson α] (value : α) (result : Result) : Json :=
-  Json.mkObj [("value", toJson value), ("result", toJson result)]
+structure Assessed (α : Type) where
+  value : α
+  result : Result
+  deriving Repr, Inhabited, BEq, ToJson
 
-private def realization (registry : Registry) (value : Realization) : Json :=
-  Json.mkObj [
-    ("value", toJson value),
-    ("result", toJson (registry.resultFor (.realization value.key))),
-    ("declarations", toJson (value.declarations.map fun declaration => Json.mkObj [
-      ("value", toJson declaration), ("subject", toJson (Subject.declaration value.key declaration.object)),
-      ("result", toJson (registry.resultFor (.declaration value.key declaration.object)))]))]
+structure DeclarationReport where
+  value : Declaration
+  subject : Subject
+  result : Result
+  deriving Repr, Inhabited, BEq, ToJson
 
-private def requirement (registry : Registry) (value : Requirement) : Json :=
-  Json.mkObj [
-    ("value", toJson value),
-    ("localResult", toJson (registry.localResult value.key)),
-    ("result", toJson (registry.resultForRequirement value.key))]
+structure RealizationReport where
+  value : Realization
+  result : Result
+  declarations : Array DeclarationReport
+  deriving Repr, Inhabited, BEq, ToJson
 
-private def evidence (registry : Registry) (value : Evidence) : Json := Id.run do
+structure RequirementReport where
+  value : Requirement
+  localResult : Result
+  result : Result
+  deriving Repr, Inhabited, BEq, ToJson
+
+structure EvidenceSuitability where
+  matchesCurrentRequirement : Bool
+  mismatch : Option String
+  deriving Repr, Inhabited, BEq, ToJson
+
+structure EvidenceReport where
+  id : Name
+  requirement : RequirementKey
+  observation : Observation
+  suitability : Option EvidenceSuitability
+  selectedCurrentReview : Bool
+  deriving Repr, Inhabited, BEq, ToJson
+
+structure SnapshotReport where
+  nodes : Array Node
+  documents : Array DocumentKey
+  objects : Array ObjectObservation
+  realizations : Array RealizationReport
+  translations : Array (Assessed Translation)
+  claims : Array (Assessed Claim)
+  requirements : Array RequirementReport
+  reviewSelections : Array ReviewSelection
+  evidence : Array EvidenceReport
+  unfinished : Array TranslationKey
+  actionable : Array TranslationKey
+  deriving Repr, Inhabited, BEq, ToJson
+
+private def realization (registry : Registry) (value : Realization) : RealizationReport := {
+  value
+  result := registry.resultFor (.realization value.key)
+  declarations := value.declarations.map fun declaration =>
+    let subject := Subject.declaration value.key declaration.object
+    { value := declaration, subject, result := registry.resultFor subject } }
+
+private def requirement (registry : Registry) (value : Requirement) : RequirementReport := {
+  value
+  localResult := registry.localResult value.key
+  result := registry.resultForRequirement value.key }
+
+private def evidence (registry : Registry) (value : Evidence) : EvidenceReport :=
   -- Structural admission guarantees the referenced requirement. Keep this
-  -- lookup total and never infer suitability from any other evidence's result.
-  let suitability := do
+  -- lookup total and evaluate suitability against this evidence's own contract.
+  let suitability : Option EvidenceSuitability := do
     let contract ← registry.requirement? value.requirement
     let binding ← registry.bindingFor value.requirement
     let mismatch := value.mismatch? contract binding
-    pure <| Json.mkObj [
-      ("matchesCurrentRequirement", toJson mismatch.isNone),
-      ("mismatch", toJson mismatch)]
-  return Json.mkObj [
-    ("id", toJson value.id), ("requirement", toJson value.requirement),
-    ("observation", toJson value.observation), ("suitability", toJson suitability),
-    ("selectedCurrentReview", toJson (match registry.selectedReview value.requirement with
-      | .ok selected => selected == some value.id | .error _ => false))]
+    return { matchesCurrentRequirement := mismatch.isNone, mismatch }
+  { id := value.id
+    requirement := value.requirement
+    observation := value.observation
+    suitability
+    selectedCurrentReview := (registry.selectedReview value.requirement).toOption == some (some value.id) }
 
-private def selectedReport (registry : Registry) (node : Option Name) : Json := Id.run do
+private def selectedReport (registry : Registry) (node : Option Name) : SnapshotReport :=
   let models := registry.realizations.filter fun value => node.all (· == value.key.node)
   let translations := registry.translations.filter fun value => node.all fun node =>
     (value.source ++ value.target).any (·.realization.node == node)
@@ -59,29 +102,29 @@ private def selectedReport (registry : Registry) (node : Option Name) : Json := 
     model.declarations.any (·.object == value.key)
   let documents := models.flatMap (·.documents) ++ objects.filterMap (·.document) ++
     requirements.flatMap fun value => match value.expected with | .proof goal _ => goal.documents | _ => #[]
-  return Json.mkObj [
-    ("nodes", toJson (registry.nodes.filter fun value => node.all (· == value.label))),
-    ("documents", toJson (registry.documents.filter (fun value => node.isNone || documents.contains value.key) |>.map (·.key))),
-    ("objects", toJson objects),
-    ("realizations", toJson (models.map (realization registry))),
-    ("translations", toJson (translations.map fun value =>
-      assessed value (registry.resultFor (.translation value.key)))),
-    ("claims", toJson (registry.claims.filter (fun value => selected (.claim value.key)) |>.map fun value =>
-      assessed value (registry.resultFor (.claim value.key)))),
-    ("requirements", toJson (requirements.map (requirement registry))),
-    ("reviewSelections", toJson (registry.reviewSelections.filter (selected ·.requirement.subject))),
-    ("evidence", toJson (registry.evidence.filter (selected ·.requirement.subject) |>.map (evidence registry))),
-    ("unfinished", toJson (registry.unfinished.filter (fun value => selected (.translation value.key)) |>.map (·.key))),
-    ("actionable", toJson (registry.actionable.filter (fun value => selected (.translation value.key)) |>.map (·.key)))]
+  {
+    nodes := registry.nodes.filter fun value => node.all (· == value.label)
+    documents := registry.documents.filter (fun value => node.isNone || documents.contains value.key) |>.map (·.key)
+    objects
+    realizations := models.map (realization registry)
+    translations := translations.map fun value => { value, result := registry.resultFor (.translation value.key) }
+    claims := registry.claims.filter (fun value => selected (.claim value.key)) |>.map fun value =>
+      { value, result := registry.resultFor (.claim value.key) }
+    requirements := requirements.map (requirement registry)
+    reviewSelections := registry.reviewSelections.filter (selected ·.requirement.subject)
+    evidence := registry.evidence.filter (selected ·.requirement.subject) |>.map (evidence registry)
+    unfinished := registry.unfinished.filter (fun value => selected (.translation value.key)) |>.map (·.key)
+    actionable := registry.actionable.filter (fun value => selected (.translation value.key)) |>.map (·.key)
+  }
 
 /-- Inspect supplied admitted contracts through the existing evaluator/query
 methods. Provider observations and exact-current-binding suitability are distinct;
 neither authenticates the provider or implies aggregate readiness. Source bytes,
 bindings and raw contributions are not exported. There is no report import path. -/
-def ofRegistry (registry : Registry) : Json := selectedReport registry none
+def ofRegistry (registry : Registry) : SnapshotReport := selectedReport registry none
 
 /-- The same safe assessment projection restricted to a concept and its incident
 correspondences. This filters output; it never admits or evaluates a partial model. -/
-def ofNode (registry : Registry) (node : Name) : Json := selectedReport registry (some node)
+def ofNode (registry : Registry) (node : Name) : SnapshotReport := selectedReport registry (some node)
 
 end Informal.Realizations.Report

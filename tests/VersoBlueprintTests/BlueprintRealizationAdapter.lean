@@ -27,6 +27,14 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 
 private def witness (name : Name) : ObjectKey := ⟨⟨`lean, `adapterFixture⟩, name.toString⟩
 
+-- Exhaust the checked classifier's inputs, including the unknown-kind case.
+example (kind : Option ConstantKind) (proofValued propositionValued : Bool) :
+    (NativeLean.CheckedDeclaration.ofClassification (witness `classificationFixture)
+      (NativeLean.classifyDeclarationKind kind proofValued propositionValued) .proved #[]).rolesAgree = true := by
+  cases kind with
+  | none => rfl
+  | some kind => cases kind <;> cases proofValued <;> cases propositionValued <;> decide
+
 private def rejected : Except ε α → Bool
   | .error _ => true
   | .ok _ => false

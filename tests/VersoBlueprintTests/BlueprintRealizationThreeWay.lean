@@ -190,7 +190,7 @@ run_cmd liftTermElabM do
     "Blocked work stays in unfinished inventory while actionable work excludes it"
   let checkReport (registry : Registry) : TermElabM Json := do
     let saved := registry.contributions
-    let report := Report.ofRegistry registry
+    let report := toJson (Report.ofRegistry registry)
     ensure ((← obtain (Json.parse report.compress)) == report && !hasPrivatePayload report)
       "Report is structured JSON without source bytes, bindings or contribution dump"
     ensure ((← reportStatus (← reportEntry report "requirements" (toJson proof))) == toJson Status.complete &&
@@ -252,10 +252,10 @@ run_cmd liftTermElabM do
     bindingInputs := input.bindingInputs ++ input.bindingInputs }
   for candidate in #[reordered, replayed] do
     let replayRegistry ← obtain (admit candidate)
-    ensure ((Report.ofRegistry replayRegistry).compress == report.compress)
+    ensure ((toJson (Report.ofRegistry replayRegistry)).compress == report.compress)
       "Identical replay/top-level reordering preserves report without reordering authored contracts"
   let emptyRegistry ← obtain (admit {})
-  let emptyReport := Report.ofRegistry emptyRegistry
+  let emptyReport := toJson (Report.ofRegistry emptyRegistry)
   for name in #["nodes", "documents", "objects", "realizations", "translations", "claims", "requirements", "evidence", "unfinished", "actionable"] do
     ensure ((← entries emptyReport name).isEmpty) "An empty registry invents no report assessment"
 
@@ -267,7 +267,7 @@ run_cmd liftTermElabM do
       { record with value := { record.value with content := record.value.content ++ "-changed-statement" } }
     else record }
   let staleRegistry ← obtain (admit staleInput)
-  let staleReport := Report.ofRegistry staleRegistry
+  let staleReport := toJson (Report.ofRegistry staleRegistry)
   let staleEvidence ← reportEvidence staleReport actualEvidence.id
   ensure ((← field staleEvidence "observation") == toJson actualEvidence.observation &&
     (← field (← field staleEvidence "suitability") "matchesCurrentRequirement") == toJson false &&

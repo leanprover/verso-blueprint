@@ -547,7 +547,7 @@ run_cmd liftTermElabM do
   ensure (reviewed.evidence.any fun item => item.requirement == aliceReview &&
       item.id == judgmentId && item.binding == binding)
     "Source-authoring must preserve the explicit mock review binding"
-  let report := Realizations.Report.ofNode reviewed label
+  let report := toJson (Realizations.Report.ofNode reviewed label)
   ensure (report.compress.contains "AliceMock" && report.compress.contains "nativeSupport" &&
       report.compress.contains "\"selectedCurrentReview\":true" &&
       !report.compress.contains binding && !report.compress.contains "The proposition is true")

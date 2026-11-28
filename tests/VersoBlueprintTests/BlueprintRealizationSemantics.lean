@@ -75,7 +75,7 @@ run_cmd liftTermElabM do
     else
       unless result.complete do
         throwError s!"Exact current inputs should accept the MOCK test review for {repr key}: {repr result}"
-  let report := Report.ofRegistry reviewed
+  let report := toJson (Report.ofRegistry reviewed)
   ensure (!(report.compress.contains "providerSources") && !(report.compress.contains "semanticInputs"))
     "Reports must not export private semantic/build inputs"
   if mode == "proof-hole" then

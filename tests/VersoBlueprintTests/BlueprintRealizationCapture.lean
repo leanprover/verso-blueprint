@@ -1448,4 +1448,41 @@ run_cmd liftTermElabM do
       "An identical authored copy of a native proof contract must not block downstream selection"
   finally setEnv env
 
+-- `selectNativeTarget` must enforce the role-spec projection check on both axes.
+run_cmd liftTermElabM do
+  let target := Name.mkSimple "capture.wrongProjection"
+  let context : Realizations.Context := ⟨`lean, `blueprintFixtures⟩
+  let object : ObjectKey := ⟨context, "RealizationCaptureFixture.wrongProjectionDef"⟩
+  let realization := (⟨target, `lean⟩ : RealizationKey).forRole `implementation
+  let implKey : RequirementKey := ⟨.declaration realization object, `implementation⟩
+  let generated : Realizations.Origin := {
+    id := `wrongProjectionGenerated, moduleName := `VersoBlueprint.Realizations.Capture
+    source := "ordinary Blueprint source collection", generated := true }
+  let mkInput (projection : ContentScope) : Translations.Input := {
+    nodes := #[⟨generated, { label := target, title := "Wrong projection fixture" }⟩]
+    realizations := #[⟨generated, {
+      key := realization, context, role := `implementation
+      declarations := #[{ object, projection, required := #[implKey] }] }⟩]
+    requirements := #[⟨generated, {
+      key := implKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure }⟩] }
+  let checked : NativeLean.CheckedDeclaration := {
+    declaration := object
+    classification := some ⟨.definition, #[`implementation]⟩
+    status := .proved, assumptions := #[] }
+  let checks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration :=
+    ({} : Std.HashMap ObjectKey NativeLean.CheckedDeclaration).insert object checked
+  for axis in #[`statement, `proof] do
+    match Capture.selectNativeTarget (mkInput .implementation) checks context axis target with
+    | .ok keys =>
+      ensure (keys == #[implKey])
+        s!"Valid implementation projection must select the implementation contract on {axis}"
+    | .error issue =>
+      throwError "Valid implementation projection rejected on {axis}: {repr issue}"
+    match Capture.selectNativeTarget (mkInput .statement) checks context axis target with
+    | .ok keys =>
+      throwError "Malformed statement projection on implementation realization was accepted on {axis}: {repr keys}"
+    | .error issue =>
+      ensure (issue.code == DiagnosticCode.invalidNativeContract)
+        s!"Expected invalid-native-contract for wrong projection on {axis}, got {repr issue}"
+
 end RealizationCaptureFixture

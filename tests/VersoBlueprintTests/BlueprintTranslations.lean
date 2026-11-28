@@ -274,7 +274,7 @@ def mockOwnType : Observation := .check {
   expect "blockedBy: aggregate deduplicates shared prerequisites"
     ((r.requiredFor (.translation translationKey)).size == 2 &&
       (r.resultFor (.translation translationKey)).blockedBy == #[proofKey])
-  let report := Informal.Realizations.Report.ofNode r leanKey.node
+  let report := toJson (Report.ofNode r leanKey.node)
   let .ok entries := report.getObjValAs? (Array Json) "requirements"
     | throw <| IO.userError "Missing report requirements"
   let some entry := entries.find? fun entry =>
@@ -289,6 +289,35 @@ def mockOwnType : Observation := .check {
   let unknown := r.resultForRequirement { proofKey with name := `unknown }
   expect "blockedBy: absent requirements are blocked locally"
     (unknown.status == .blocked && unknown.blockedBy.isEmpty)
+
+-- A typed report can join blockers even when distinct keys share a JSON spelling.
+#eval show IO Unit from do
+  let awaited : RequirementKey := ⟨proofKey.subject, Name.mkSimple "foo.bar»"⟩
+  let satisfied : RequirementKey := ⟨proofKey.subject, Name.str (Name.mkSimple "foo") "bar»"⟩
+  expect "typed report: distinct requirement keys collide on the wire"
+    (awaited != satisfied && toJson awaited == toJson satisfied)
+  let requirements := fixture.requirements.map fun record =>
+    if record.value.key == proofKey then { record with value.prerequisites := #[awaited] } else record
+  let input : Input := { fixture with
+    requirements := requirements ++ #[
+      contribution `awaited { key := awaited, expected := .check `lint },
+      contribution `satisfied { key := satisfied, expected := .check `lint }] }
+  let input ← withMockEvidence input `satisfiedCheck satisfied (.check { validator := `lint, outcome := .passed })
+  let r ← registry (← withMockEvidence input `locallyCheckedProof proofKey mockProof)
+  let report : Report.SnapshotReport := Report.ofNode r leanKey.node
+  let some proof := report.requirements.find? (·.value.key == proofKey)
+    | throw <| IO.userError "Missing owner proof in typed report"
+  let blockers := report.requirements.filter (proof.result.blockedBy.contains ·.value.key)
+  expect "typed report: lossless join resolves only the unfinished blocker"
+    (proof.localResult.complete && proof.result.status == .blocked &&
+      blockers.map (·.value.key) == #[awaited] && blockers.all (·.result.status == .pending) &&
+      report.requirements.any (fun entry => entry.value.key == satisfied && entry.result.complete))
+  let some evidence := report.evidence.find? (·.requirement == satisfied)
+    | throw <| IO.userError "Missing evidence in typed report"
+  expect "typed report: uncomputed suitability serializes as an explicit null"
+    (((toJson { evidence with suitability := none }).getObjVal? "suitability").toOption == some .null)
+  expect "typed report: a suitable observation includes a null mismatch"
+    (((toJson evidence).getObjVal? "suitability" >>= (·.getObjVal? "mismatch")).toOption == some .null)
 
 -- P12/P13: prerequisite cycles cannot manufacture closure; correspondence can cycle.
 #eval show IO Unit from do
@@ -1117,7 +1146,7 @@ def withMissingProofHelper : IO Input := do
       hasIssue claimResult DiagnosticCode.contentUnavailable &&
       translationResult.status == .blocked && translationResult.blockedBy == #[proofKey] &&
       hasIssue translationResult DiagnosticCode.contentUnavailable)
-  let report := Report.ofNode combined leanKey.node
+  let report := toJson (Report.ofNode combined leanKey.node)
   let claimBlockedByOk := match report.getObjVal? "claims" with
     | .ok (.arr #[claimRow]) =>
       match claimRow.getObjVal? "result" >>= (·.getObjVal? "blockedBy") with

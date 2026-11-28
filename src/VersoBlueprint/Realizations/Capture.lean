@@ -213,7 +213,7 @@ def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment
     statementDependenciesComplete := dependenciesComplete (selected.filter fun use => statementOwners.any (selects use))
     proofDependenciesComplete := dependenciesComplete selected
     details := Json.mkObj [
-      ("assessment", Report.ofNode registry label),
+      ("assessment", toJson (Report.ofNode registry label)),
       ("nativeLocalSummary", Json.mkObj [
         ("declarations", toJson objects),
         ("statementComplete", toJson statementComplete),
@@ -390,18 +390,18 @@ def plan (raw : Raw) : Plan := Id.run do
       let mut sourceSteps := #[]
       for source in sources do
         let mut documented : Option (Except Diagnostic NativeRequest) := none
-        let selectedStatementAssociations (owners : Array Contributions.Record) (canonical : Name) :
-            Array NativeAssociation :=
+        let selectedStatementAssociations (producer moduleName canonical : Name)
+            (subject : Option Name := none) : Array NativeAssociation :=
+          let owners := records.filter fun record =>
+            record.id.producer == producer && record.id.moduleName == moduleName &&
+              subject.all (· == record.id.subject) &&
+              record.source.isSome && record.source == source.source.location
           ((owners.flatMap (·.nativeAssociations)).filter fun association =>
             association.reference.canonical == canonical && association.placement == `statement &&
               association.realization == ⟨label, `lean⟩ &&
               association.context == ⟨`lean, source.context.project⟩).toList.eraseDups.toArray
         if let some adoption := source.adoption then
-          let owners := records.filter fun record =>
-            record.id.producer == `blueprint.directive && record.id.moduleName == adoption.consumerModule &&
-              record.source.isSome && record.source == source.source.location
-          let selected := selectedStatementAssociations owners adoption.canonical
-          match selected with
+          match selectedStatementAssociations `blueprint.directive adoption.consumerModule adoption.canonical with
           | #[association] =>
             if association.reference.provenance.moduleName? != some adoption.moduleName then
               documented := some (.error {
@@ -414,10 +414,7 @@ def plan (raw : Raw) : Plan := Id.run do
               code := DiagnosticCode.ambiguousDocstring, subject := label.toString
               message := "An adopted docstring requires its own directive's unique selected native attachment" })
         else if let some owner := source.ownDocstring then
-          let owners := records.filter fun record => record.id.producer == `blueprint.attribute &&
-            record.id.moduleName == owner.moduleName && record.id.subject == owner.canonical &&
-            record.source.isSome && record.source == source.source.location
-          match selectedStatementAssociations owners owner.canonical with
+          match selectedStatementAssociations `blueprint.attribute owner.moduleName owner.canonical (some owner.canonical) with
           | #[association] => documented := some (.ok { NativeRequest.ofAssociation association.context association with
               moduleName? := some owner.moduleName })
           | _ =>
@@ -821,9 +818,10 @@ definition's statement on either axis; a theorem's proof on the proof axis, and
 only its statement on the statement axis, since a statement mentioning a theorem
 is meaningful once that theorem is stated. Alternatives are explicit
 realizations and cannot rescue the default. -/
-private def selectTarget (collected : Collected) (context : Context) (axis : Name) (target : Name) :
+def selectNativeTarget (input : Input)
+    (nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration)
+    (context : Context) (axis : Name) (target : Name) :
     Except Diagnostic (Array RequirementKey) := do
-  let input := collected.input
   let fail (code message : String) : Except Diagnostic (Array RequirementKey) := .error {
     code, subject := target.toString, message }
   unless input.nodes.any (·.value.label == target) do
@@ -838,13 +836,13 @@ private def selectTarget (collected : Collected) (context : Context) (axis : Nam
     exactNativeOwners candidates context role (some object)
   let mut required := #[]
   for object in objects do
-    let some checked := collected.nativeChecks[object]?
+    let some checked := nativeChecks[object]?
       | return ← fail DiagnosticCode.unavailableNativeContract s!"No current checked classification for '{object.native}'"
     if checked.status.isMissing then
       return ← fail DiagnosticCode.missingDeclaration s!"'{object.native}' is absent from the current checked environment"
-    let role := if !(owners `implementation object).isEmpty then `implementation
-      else if axis == `proof && !(owners `proof object).isEmpty then `proof
-      else `statement
+    let availableRoles := (NativeLean.roleSpecs.map (·.1)).toArray.filter fun role =>
+      !(owners role object).isEmpty
+    let role := NativeLean.roleForAxis availableRoles axis
     let selectedOwners := owners role object
     if selectedOwners.size > 1 then
       return ← fail DiagnosticCode.ambiguousNativeContract
@@ -897,7 +895,7 @@ private def selectUses (collected : Collected) : Array SelectedUse := Id.run do
         for context in contexts do
           selected := selected.push {
             source, realization, role, reference, context := some context
-            selected := selectTarget collected context role reference.label }
+            selected := selectNativeTarget collected.input collected.nativeChecks context role reference.label }
   return selected
 
 /-- A mechanical check of contract selection, not a proof checker. Only this

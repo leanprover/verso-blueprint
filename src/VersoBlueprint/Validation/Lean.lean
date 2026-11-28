@@ -133,17 +133,14 @@ private def declarationClassification (info : ConstantInfo) : CoreM (Option Decl
 def declarationRoles (info : ConstantInfo) : CoreM (Array Name) := do
   return ((← declarationClassification info).map (·.roles)).getD #[]
 
-private def validClassifications : Array DeclarationClassification :=
-  #[.axiom, .defn, .thm].flatMap fun kind =>
-    #[true, false].flatMap fun proofValued =>
-      #[true, false].filterMap fun propValued =>
-        classifyDeclarationKind (some kind) proofValued propValued
-
 /-- Check the role inventory before a native answer can supply contracts to the evaluator. -/
 def CheckedDeclaration.rolesAgree (value : CheckedDeclaration) : Bool :=
+  let roles := value.roles
   match value.kind with
-  | none => value.roles.isEmpty
-  | some kind => validClassifications.contains ⟨kind, value.roles⟩
+  | none => roles.isEmpty
+  | some .theorem => roles == #[`statement] || roles == #[`statement, `proof]
+  | some .definition => roles == #[`statement] || roles == #[`implementation]
+  | some _ => false
 
 /-- Prepare shared closure coverage for trusted native candidates. Request
 identity, kernel checks, roles and assumptions are still checked separately

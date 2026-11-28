@@ -127,8 +127,8 @@ private def inferUses (label decl : Name) (info : ConstantInfo) : CoreM (Array S
   let refs ← infer decl info
   if refs.type.isEmpty && refs.body.isEmpty then return #[]
   let roles ← Validation.NativeLean.declarationRoles info
-  let typeOwner := if roles.contains `implementation then `implementation else `statement
-  let bodyOwner := if roles.contains `proof then `proof else typeOwner
+  let typeOwner := Validation.NativeLean.roleForAxis roles `statement
+  let bodyOwner := Validation.NativeLean.roleForAxis roles `proof
   let uses (owner axis : Name) (targets : Array Data.Label) :=
     let source := (Realizations.RealizationKey.forRole ⟨label, `lean⟩ owner).name
     SourceData.usesFor label (some source) axis ((targets.filter (· != label)).map automaticUseRef)
