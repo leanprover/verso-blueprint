@@ -131,7 +131,7 @@ private def nodeLeanSummary (snapshot : Realizations.Capture.Snapshot) (label : 
     checks.any fun check => check.object == declaration.object &&
       check.required.any fun (key, _) => !(snapshot.registry.localResult key).complete
   let missing (declaration : Realizations.Declaration) :=
-    declaration.sourceIssues.any (·.code == "missing-declaration")
+    declaration.sourceIssues.any (·.code == DiagnosticCode.missingDeclaration)
   let incompleteDetails := snapshot.nativeChecks.foldl (init := #[]) fun items checked =>
     if !checked.status.isIncomplete || !checks.any (snapshot.acceptsNativeCheck · checked) ||
         !declarations.any (fun d => d.object == checked.declaration && !missing d) ||

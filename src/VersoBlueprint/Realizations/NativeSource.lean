@@ -23,9 +23,9 @@ in or mutate any accepted record. -/
 def checkedSourceRanges (label : Name) (snapshotRange snapshotSelection : Option DeclarationRange)
     (native : Option DeclarationRanges) : Except Diagnostic DeclarationRanges := do
   let some ranges := native
-    | throw <| issue "source-association-unavailable" label "Accepted declaration has no native source ranges"
+    | throw <| issue DiagnosticCode.sourceAssociationUnavailable label "Accepted declaration has no native source ranges"
   if snapshotRange.any (· != ranges.range) || snapshotSelection.any (· != ranges.selectionRange) then
-    throw <| issue "source-association-unavailable" label "Accepted snapshot and current native ranges disagree"
+    throw <| issue DiagnosticCode.sourceAssociationUnavailable label "Accepted snapshot and current native ranges disagree"
   return ranges
 
 /-- Declaration metadata supplied by the owning producer, not a node or display
@@ -60,17 +60,17 @@ structure Documented extends Prepared where
 private def checkOwner (request : Request) : CoreM (Except Diagnostic ConstantInfo) := do
   let name := request.canonical
   if request.project.isAnonymous || name.isAnonymous || request.moduleName.isAnonymous then
-    return .error <| issue "invalid-source-request" name "Expected explicit project, typed declaration and owning module"
+    return .error <| issue DiagnosticCode.invalidSourceRequest name "Expected explicit project, typed declaration and owning module"
   unless name.toString.toName == name do
-    return .error <| issue "unsupported-identity" name "Canonical Lean name cannot be represented losslessly by this adapter"
+    return .error <| issue DiagnosticCode.unsupportedIdentity name "Canonical Lean name cannot be represented losslessly by this adapter"
   let env ← getEnv
   let some info := env.checked.get.find? name |
-    return .error <| issue "missing-declaration" name "Declaration is not in the current checked environment"
+    return .error <| issue DiagnosticCode.missingDeclaration name "Declaration is not in the current checked environment"
   if ExternalModuleSource.moduleNameForDecl? env name != some request.moduleName then
-    return .error <| issue "source-association-unavailable" name "Source module disagrees with current declaration owner"
+    return .error <| issue DiagnosticCode.sourceAssociationUnavailable name "Source module disagrees with current declaration owner"
   if let some package := request.package? then
     unless (env.getModuleIdxFor? name).bind env.getModulePackageByIdx? == some package do
-      return .error <| issue "source-association-unavailable" name
+      return .error <| issue DiagnosticCode.sourceAssociationUnavailable name
         "Compiled declaration belongs to a different package"
   return .ok info
 
@@ -87,9 +87,9 @@ private def ownDocstringMetadata (name : Name) : CoreM (Except Diagnostic (Strin
   let direct ← match Docstring.directCompiled env name with
     | .ok direct => pure direct
     | .error .missing =>
-      return .error <| issue "unsupported-docstring" name "No direct own native docstring metadata"
+      return .error <| issue DiagnosticCode.unsupportedDocstring name "No direct own native docstring metadata"
     | .error .ambiguous =>
-      return .error <| issue "ambiguous-docstring" name "Conflicting own native docstring formats"
+      return .error <| issue DiagnosticCode.ambiguousDocstring name "Conflicting own native docstring formats"
   -- Note: `Lean.findInternalDocString?` is partial without fuel and loops on
   -- self-inheritance (`attribute [inherit_doc foo] foo`) or ≥3-cycles accepted
   -- by `addInheritedDocString`; see UPC-0022 for a direct, non-recursive query.
@@ -98,15 +98,15 @@ private def ownDocstringMetadata (name : Name) : CoreM (Except Diagnostic (Strin
   | .inl markdown, some (.inl effective) =>
     if unsafe ptrEq markdown effective && markdown == effective then return .ok direct
     else
-      return .error <| issue "inherited-docstring" name
+      return .error <| issue DiagnosticCode.inheritedDocstring name
         "Compiled docstring is inherited from another declaration"
   | .inr verso, some (.inr effective) =>
     if unsafe ptrEq verso effective then return .ok direct
     else
-      return .error <| issue "inherited-docstring" name
+      return .error <| issue DiagnosticCode.inheritedDocstring name
         "Compiled Verso docstring is inherited from another declaration"
   | _, _ =>
-    return .error <| issue "inherited-docstring" name
+    return .error <| issue DiagnosticCode.inheritedDocstring name
       "Compiled docstring is inherited from another declaration"
 
 private def preparedAt (request : Request) (ranges : DeclarationRanges) (info : ConstantInfo)
@@ -151,7 +151,7 @@ def prepareDocumented (request : Request)
   let doc ← match ← ownDocstringMetadata request.canonical with
     | .ok doc => pure doc
     | .error diagnostic => return .error diagnostic
-  let empty := issue "missing-docstring" request.canonical "Empty compiled docstring"
+  let empty := issue DiagnosticCode.missingDocstring request.canonical "Empty compiled docstring"
   let (format, content) ← match doc with
     | .inl markdown =>
       if blank markdown then return .error empty

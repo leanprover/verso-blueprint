@@ -108,7 +108,7 @@ def authoringRecordIssues (records : Array AuthoringRecord) : Array Realizations
       issues := issues.push (authoringIssue "invalid-authoring" "Invalid source authoring envelope" #[record.origin])
     let bucket := records.filter (·.origin.id == record.origin.id)
     if bucket.any (fun other => decide (other ≠ record)) then
-      issues := issues.push (authoringIssue "producer-collision" "Conflicting raw authoring envelopes" (bucket.map (·.origin)))
+      issues := issues.push (authoringIssue Realizations.DiagnosticCode.producerCollision "Conflicting raw authoring envelopes" (bucket.map (·.origin)))
   return Realizations.canonical issues
 
 /-- Every registration of one Blueprint label and its provenance. These are the

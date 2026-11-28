@@ -146,7 +146,7 @@ def Session.sizes (session : Session) : IO (Nat × Nat) := do
   return (state.expressions.expressions.size, state.declarations.size)
 
 private def unavailable (name : Name) (message : String) : Diagnostic :=
-  { code := "semantic-context-unavailable", subject := name.toString, message }
+  { code := DiagnosticCode.semanticContextUnavailable, subject := name.toString, message }
 
 initialize registerTraceClass `blueprint.capture.semantic
 

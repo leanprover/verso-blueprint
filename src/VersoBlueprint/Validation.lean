@@ -48,7 +48,6 @@ def ownTypeValidator : Name := `lean.ownTypeProof
 def sourceContext : Name := `source.semanticContext
 def statementContext : Name := `source.statementContext
 def expectedContext : Name := `lean.expectedContext
-def expectedContextFor (key : RequirementKey) : Name := expectedContext ++ key.name
 
 /-- Single source of truth for ordinary Lean declaration roles: which content
 scope they project, which native check validator they require, and which
@@ -80,7 +79,6 @@ selected. The descriptor records other nodes' target selection, so it binds
 only its own selection contract, never the declaration it is attached to. -/
 def dependencySelectionValidator : Name := `blueprint.dependencySelection
 def selectedUses : Name := `blueprint.selectedUses
-def selectedUsesFor (key : RequirementKey) : Name := selectedUses ++ key.name
 def mathematicalProofCriterion : Name := `mathematicalProof
 
 def Expectation.isNativeDeclarationCheck : Expectation → Bool
@@ -192,41 +190,41 @@ def Coverage.covers (actual required : Coverage) : Bool :=
 provider observation fits this contract, not that this function checked a proof. -/
 def Evidence.mismatch? (evidence : Evidence) (requirement : Requirement)
     (currentBinding : ContentBinding) : Option String := do
-  if evidence.requirement != requirement.key then return "wrong-subject"
-  if blank evidence.binding || evidence.binding != currentBinding then return "stale-content"
+  if evidence.requirement != requirement.key then return DiagnosticCode.wrongSubject
+  if blank evidence.binding || evidence.binding != currentBinding then return DiagnosticCode.staleContent
   match requirement.expected, evidence.observation with
   | .proof goal witness, .proof observation =>
-    if observation.witness != witness then return "wrong-proof"
-    if observation.outcome == .unavailable then return "validation-unavailable"
-    if observation.outcome == .notApplicable then return "not-applicable"
-    if !observation.actualType.any (·.sameProposition goal) then return "wrong-proof"
-    if observation.coverage != .dependencyClosure then return "insufficient-coverage"
-    if observation.outcome != .passed then return "proof-not-complete"
+    if observation.witness != witness then return DiagnosticCode.wrongProof
+    if observation.outcome == .unavailable then return DiagnosticCode.validationUnavailable
+    if observation.outcome == .notApplicable then return DiagnosticCode.notApplicable
+    if !observation.actualType.any (·.sameProposition goal) then return DiagnosticCode.wrongProof
+    if observation.coverage != .dependencyClosure then return DiagnosticCode.insufficientCoverage
+    if observation.outcome != .passed then return DiagnosticCode.proofNotComplete
     none
   | .proves witness, .check observation =>
     if observation.validator != NativeLean.ownTypeValidator || observation.declaration != some witness then
-      return "wrong-proof"
-    if observation.outcome == .unavailable then return "validation-unavailable"
-    if observation.outcome != .passed then return "proof-not-complete"
-    if !observation.proposition then return "non-proposition"
-    if observation.coverage != .dependencyClosure then return "insufficient-coverage"
+      return DiagnosticCode.wrongProof
+    if observation.outcome == .unavailable then return DiagnosticCode.validationUnavailable
+    if observation.outcome != .passed then return DiagnosticCode.proofNotComplete
+    if !observation.proposition then return DiagnosticCode.nonProposition
+    if observation.coverage != .dependencyClosure then return DiagnosticCode.insufficientCoverage
     none
   | .review criterion reviewer, .review observation =>
-    if observation.criterion != criterion || observation.reviewer != reviewer then return "wrong-review"
-    if observation.outcome == .unavailable then return "validation-unavailable"
-    if !observation.coverage.covers requirement.coverage then return "insufficient-coverage"
-    if observation.outcome != .passed then return "review-not-accepted"
+    if observation.criterion != criterion || observation.reviewer != reviewer then return DiagnosticCode.wrongReview
+    if observation.outcome == .unavailable then return DiagnosticCode.validationUnavailable
+    if !observation.coverage.covers requirement.coverage then return DiagnosticCode.insufficientCoverage
+    if observation.outcome != .passed then return DiagnosticCode.reviewNotAccepted
     none
   | .check validator, .check observation =>
-    if observation.validator != validator then return "wrong-validator"
+    if observation.validator != validator then return DiagnosticCode.wrongValidator
     if requirement.expected.isNativeDeclarationCheck then
-      let .declaration _ object := requirement.key.subject | return "wrong-native-subject"
-      if observation.declaration != some object then return "wrong-check-object"
-    if observation.outcome == .unavailable then return "validation-unavailable"
-    if !observation.coverage.covers requirement.coverage then return "insufficient-coverage"
-    if observation.outcome != .passed then return "check-not-passed"
+      let .declaration _ object := requirement.key.subject | return DiagnosticCode.wrongNativeSubject
+      if observation.declaration != some object then return DiagnosticCode.wrongCheckObject
+    if observation.outcome == .unavailable then return DiagnosticCode.validationUnavailable
+    if !observation.coverage.covers requirement.coverage then return DiagnosticCode.insufficientCoverage
+    if observation.outcome != .passed then return DiagnosticCode.checkNotPassed
     none
-  | _, _ => return "wrong-evidence-kind"
+  | _, _ => return DiagnosticCode.wrongEvidenceKind
 
 inductive Status where
   | unassessed
@@ -239,6 +237,9 @@ structure Result where
   status : Status
   /-- Independent local evidence survives failure of prerequisite closure. -/
   localComplete : Bool := false
+  /-- Cycle members and immediate unfinished prerequisites (across the
+  component when cyclic) blocking closure. -/
+  blockedBy : Array RequirementKey := #[]
   diagnostics : Array Diagnostic := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 

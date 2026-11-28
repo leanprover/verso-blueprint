@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintRealizations
+import VersoBlueprint.Realizations.Report
 
 /-! Additional pure P01-P22 controls. All provider/check/review facts are MOCKS;
 these are not end-to-end Flag, MaxNat, source import, or browser tests. -/
@@ -136,7 +137,8 @@ def mockOwnType : Observation := .check {
           key := blockedClaim, interpretation := "Provider assessment", required := #[blockedReview] },
         contribution `uncontractedClaim { key := uncontractedClaim, interpretation := "Unassessed claim" }]
       requirements := fixture.requirements.push <| contribution `blockedReview {
-        key := blockedReview, expected := .review `statement_correspondence `MockReviewer } }
+        key := blockedReview, expected := .review `statement_correspondence `MockReviewer
+        prerequisites := #[proofKey] } }
     let input ← withMockEvidence input `rejectedClaimReview reviewKey
       (.review { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .failed })
     let input ← withMockEvidence input `unavailableClaimReview blockedReview
@@ -148,10 +150,12 @@ def mockOwnType : Observation := .check {
       let result := r.resultFor (.translation translationKey)
       expect "mixed claims: sibling review outcomes remain independent"
         (rejected.status == .pending && hasIssue rejected "review-not-accepted" &&
-          blocked.status == .blocked && hasIssue blocked "validation-unavailable" &&
+          blocked.status == .blocked && blocked.blockedBy == #[proofKey] &&
+          hasIssue blocked "validation-unavailable" &&
           (r.resultFor (.claim uncontractedClaim)).status == .unassessed)
       expect "mixed claims: unassessed translation includes both sibling reasons"
         (result.status == .unassessed && !result.localComplete &&
+          result.blockedBy == #[proofKey] &&
           result.diagnostics == canonical (rejected.diagnostics ++ blocked.diagnostics))
 
 -- P05/P06: independent MaxNat-shaped goal descriptors, not actual project checks.
@@ -252,18 +256,62 @@ def mockOwnType : Observation := .check {
       expect "mixed declarations: unassessed realization includes the sibling reason"
         (result.status == .unassessed && !result.localComplete && result.diagnostics == contracted.diagnostics)
 
+-- Shared prerequisites appear once in an aggregate and are serialized by the report.
+#eval show IO Unit from do
+  let input : Input := { fixture with
+    translations := fixture.translations.map fun record => { record with value.required := #[relationReviewKey] }
+    requirements := fixture.requirements.map fun record =>
+      if record.value.key == reviewKey || record.value.key == relationReviewKey then
+        { record with value.prerequisites := #[proofKey] }
+      else record }
+  let input ← withMockEvidence input `blockedClaimApproval reviewKey mockReview
+  let input ← withMockEvidence input `blockedRelationApproval relationReviewKey mockReview
+  let r ← registry input
+  let result := r.resultForRequirement reviewKey
+  expect "blockedBy: an unfinished prerequisite blocks a locally complete review"
+    (result.status == .blocked && result.localComplete && result.blockedBy == #[proofKey] &&
+      (r.localResult reviewKey).blockedBy.isEmpty)
+  expect "blockedBy: aggregate deduplicates shared prerequisites"
+    ((r.requiredFor (.translation translationKey)).size == 2 &&
+      (r.resultFor (.translation translationKey)).blockedBy == #[proofKey])
+  let report := Informal.Realizations.Report.ofNode r leanKey.node
+  let .ok entries := report.getObjValAs? (Array Json) "requirements"
+    | throw <| IO.userError "Missing report requirements"
+  let some entry := entries.find? fun entry =>
+      ((entry.getObjVal? "value").bind (·.getObjVal? "key")).toOption == some (toJson reviewKey)
+    | throw <| IO.userError "Missing blocked review in node report"
+  expect "blockedBy: node report exposes the exact requirement key"
+    (((entry.getObjVal? "result").bind (·.getObjVal? "blockedBy")).toOption == some (toJson #[proofKey]))
+  let completed ← registry (← withMockEvidence input `completedPrerequisite proofKey mockProof)
+  let results := #[completed.resultForRequirement reviewKey, completed.resultFor (.translation translationKey)]
+  expect "blockedBy: complete results have no blockers"
+    (results.all fun result => result.complete && result.blockedBy.isEmpty)
+  let unknown := r.resultForRequirement { proofKey with name := `unknown }
+  expect "blockedBy: absent requirements are blocked locally"
+    (unknown.status == .blocked && unknown.blockedBy.isEmpty)
+
 -- P12/P13: prerequisite cycles cannot manufacture closure; correspondence can cycle.
 #eval show IO Unit from do
-  let cyclic : Input := { fixture with requirements := fixture.requirements.map fun c =>
-    { c with value := { c.value with prerequisites :=
-      if c.value.key == proofKey then #[reviewKey] else #[proofKey] } } }
-  let input ← withMockEvidence cyclic `proof proofKey mockProof
+  let passed : RequirementKey := ⟨proofKey.subject, `alreadyComplete⟩
+  let requirements := fixture.requirements.map fun c =>
+    if c.value.key == proofKey then
+      { c with value.prerequisites := #[reviewKey, relationReviewKey, passed] }
+    else if c.value.key == reviewKey then { c with value.prerequisites := #[proofKey] }
+    else c
+  let cyclic : Input := { fixture with
+    requirements := requirements.push <| contribution `cycleExternalCheck {
+      key := passed, expected := .check `lint } }
+  let input ← withMockEvidence cyclic `externalPassed passed (.check { validator := `lint, outcome := .passed })
+  let input ← withMockEvidence input `proof proofKey mockProof
   let input ← withMockEvidence input `review reviewKey mockReview
   let r ← registry input
   for key in #[proofKey, reviewKey] do
     let result := r.resultForRequirement key
     expect "P12: local validation retained" result.localComplete
-    expect "P12: cycle blocks closure" (result.status == Status.blocked && hasIssue result "requirement-cycle")
+    expect "P12: cycle blockers include its members and unfinished external prerequisites"
+      (result.status == .blocked && (r.resultForRequirement passed).complete &&
+        result.blockedBy == canonical #[proofKey, reviewKey, relationReviewKey] &&
+        hasIssue result "requirement-cycle")
   let reverseKey : TranslationKey := ⟨`fixture, `lean_to_rocq⟩
   let reverseClaim : ClaimKey := ⟨reverseKey, `reverse_correspondence⟩
   let reverseReview : RequirementKey := ⟨.claim reverseClaim, `correspondence_review⟩
@@ -881,6 +929,41 @@ def withMissingProofHelper : IO Input := do
   expect "pilot: conflicting bytes under one identity reject atomically"
     (rejectsWith conflicting "semantic-conflict")
 
+-- Names are descriptive. The typed key alone determines a provider input's owner.
+#eval show IO Unit from do
+  let gate : RequirementKey := ⟨reviewKey.subject, `firstSelection⟩
+  let sibling : RequirementKey := ⟨reviewKey.subject, `secondSelection⟩
+  let base : Input := { fixture with requirements := fixture.requirements ++ #[
+    contribution `firstGate { key := gate, expected := .check dependencySelectionValidator },
+    contribution `secondGate { key := sibling, expected := .check dependencySelectionValidator }] }
+  let original ← registry base
+  for name in #[`lean.expectedContext.foo, `blueprint.selectedUses.foo] do
+    let input : BindingInput := { subject := reviewKey.subject, name, content := "Subject descriptor" }
+    let changed ← registry { base with bindingInputs := base.bindingInputs.push (contribution `subjectInput input) }
+    expect "binding input: a contract-like name still binds the subject review"
+      (original.bindingFor reviewKey != changed.bindingFor reviewKey)
+  let first : BindingInput := {
+    subject := reviewKey.subject, name := selectedUses, requirement := some gate, content := "First target" }
+  let second := { first with requirement := some sibling, content := "Second target" }
+  let withScopedInputs (first : BindingInput) : Input := { base with bindingInputs := base.bindingInputs ++ #[
+    contribution `firstInput first, contribution `secondInput second] }
+  let before ← registry (withScopedInputs first)
+  let after ← registry (withScopedInputs { first with content := "Changed first target" })
+  expect "binding input: scoped content binds only the owning contract"
+    (before.bindingFor gate != after.bindingFor gate &&
+      original.bindingFor sibling != before.bindingFor sibling && before.bindingFor sibling == after.bindingFor sibling &&
+      before.bindingFor reviewKey == original.bindingFor reviewKey && after.bindingFor reviewKey == original.bindingFor reviewKey)
+  expect "binding input: encoding distinguishes the owner at identical content"
+    (BindingEncoding.bindingInput first != BindingEncoding.bindingInput { first with requirement := some sibling } &&
+      BindingEncoding.bindingInput first != BindingEncoding.bindingInput { first with requirement := none })
+  for key in #[{ gate with name := `absent }, proofKey] do
+    let invalid := withScopedInputs { first with requirement := some key }
+    expect "binding input: dangling and cross-subject owners fail admission"
+      (match admit invalid with
+      | .ok _ => false
+      | .error issues => issues.any fun issue =>
+          issue.code == DiagnosticCode.invalidBindingInput && issue.subject == (toJson key).compress)
+
 -- Direct selected content controls review identity. A proof used only as a
 -- completion prerequisite is checked independently; selecting that proof as an
 -- endpoint makes its content part of the reviewed claim. All facts are MOCKS.
@@ -901,7 +984,7 @@ def withMissingProofHelper : IO Input := do
     ((before.localResult reviewKey).complete && (before.resultFor (.translation translationKey)).complete)
   let proofOnly : Input := { input with bindingInputs := input.bindingInputs.map fun c =>
     if (c.value.subject == .declaration leanProofKey leanObject && c.value.name == NativeLean.sourceContext) ||
-        (c.value.subject == proofKey.subject && c.value.name == NativeLean.expectedContextFor proofKey) then
+        (c.value.requirement == some proofKey && c.value.name == NativeLean.expectedContext) then
       { c with value := { c.value with content := c.value.content ++ " own proof changed" } } else c }
   let after ← registry proofOnly
   expect "selection: proof-only prerequisite change preserves statement review binding"
@@ -949,7 +1032,7 @@ def withMissingProofHelper : IO Input := do
     requirements := input.requirements.push <| contribution `selectionContract {
       key := selectionKey, expected := .check dependencySelectionValidator }
     bindingInputs := input.bindingInputs.push <| contribution `selectionDescriptor {
-      subject := selectionKey.subject, name := selectedUsesFor selectionKey, content } }
+      subject := selectionKey.subject, name := selectedUses, requirement := some selectionKey, content } }
   let selectedTheorem ← registry (selection "MOCK dependency selects a theorem")
   let selectedDefinition ← registry (selection "MOCK dependency selects a definition")
   expect "selection: a dependency's selected target does not stale the statement review"
@@ -960,7 +1043,8 @@ def withMissingProofHelper : IO Input := do
   -- A subject cannot publish a reference to a contract nobody supplied. In the
   -- base fixture only the proof declaration's `required` list names `proofKey`.
   let noProofContract : Input := { fixture with
-    requirements := fixture.requirements.filter (·.value.key != proofKey) }
+    requirements := fixture.requirements.filter (·.value.key != proofKey)
+    bindingInputs := fixture.bindingInputs.filter (·.value.requirement != some proofKey) }
   expect "selection: the removed contract is referenced by no prerequisite"
     (!(noProofContract.requirements.any (·.value.prerequisites.contains proofKey)))
   expect "selection: a required contract must exist in the same admitted input"
@@ -994,5 +1078,52 @@ def withMissingProofHelper : IO Input := do
   let proofBinding ← registry explicitProofSelection
   expect "selection: direct proof endpoint binds proof content"
     (proofBinding.bindingFor reviewKey != before.bindingFor reviewKey)
+
+-- Batch 2 regressions: every contract-scoped input binds its exact requirement,
+-- and unavailable subject sources preserve prerequisite blockers.
+#eval show IO Unit from do
+  let withContractInput (mapping : String) : Input := { fixture with
+    bindingInputs := fixture.bindingInputs.push <| contribution `customContractInput {
+      subject := reviewKey.subject, name := `provider.mapping
+      requirement := some reviewKey, content := mapping } }
+  let approved ← withMockEvidence (withContractInput "MOCK mapping A") `contractMappingReview reviewKey mockReview
+  let before ← registry approved
+  expect "contract input: initial review completes"
+    ((before.localResult reviewKey).complete && (before.resultFor (.claim claimKey)).complete)
+  let edited : Input := { approved with bindingInputs := approved.bindingInputs.map fun c =>
+    if c.value.requirement == (some reviewKey) && c.value.name == `provider.mapping then
+      { c with value := { c.value with content := "MOCK mapping B" } } else c }
+  let after ← registry edited
+  expect "contract input: editing custom contract input changes binding and stales saved approval"
+    (after.bindingFor reviewKey != before.bindingFor reviewKey &&
+      !(after.localResult reviewKey).complete &&
+      hasIssue (after.localResult reviewKey) DiagnosticCode.staleContent)
+  let emptyEndpoint : Input := { fixture with documents := fixture.documents.map fun c =>
+    if c.value.key == rocqDoc then { c with value := { c.value with text := "" } } else c }
+  let pureUnavailable ← registry emptyEndpoint
+  expect "unavailable source: pure source failure keeps empty blockedBy"
+    ((pureUnavailable.resultFor (.claim claimKey)).status == .blocked &&
+      (pureUnavailable.resultFor (.claim claimKey)).blockedBy.isEmpty &&
+      (pureUnavailable.resultFor (.translation translationKey)).status == .blocked &&
+      (pureUnavailable.resultFor (.translation translationKey)).blockedBy.isEmpty)
+  let unavailableWithPrereq : Input := { emptyEndpoint with requirements := emptyEndpoint.requirements.map fun c =>
+    if c.value.key == reviewKey then { c with value := { c.value with prerequisites := #[proofKey] } } else c }
+  let combined ← registry unavailableWithPrereq
+  let claimResult := combined.resultFor (.claim claimKey)
+  let translationResult := combined.resultFor (.translation translationKey)
+  expect "unavailable source: prerequisite blockers survive subject source unavailability"
+    ((combined.resultForRequirement reviewKey).blockedBy == #[proofKey] &&
+      claimResult.status == .blocked && claimResult.blockedBy == #[proofKey] &&
+      hasIssue claimResult DiagnosticCode.contentUnavailable &&
+      translationResult.status == .blocked && translationResult.blockedBy == #[proofKey] &&
+      hasIssue translationResult DiagnosticCode.contentUnavailable)
+  let report := Report.ofNode combined leanKey.node
+  let claimBlockedByOk := match report.getObjVal? "claims" with
+    | .ok (.arr #[claimRow]) =>
+      match claimRow.getObjVal? "result" >>= (·.getObjVal? "blockedBy") with
+      | .ok (.arr #[blocker]) => blocker == toJson proofKey
+      | _ => false
+    | _ => false
+  expect "unavailable source: Report.ofNode serializes preserved claim blockedBy" claimBlockedByOk
 
 end VersoBlueprintTests.BlueprintTranslations

@@ -33,7 +33,7 @@ private def nativeName (project : Name) (witness : ObjectKey) : Except Diagnosti
     throw <| issue "wrong-context" witness "Witness is outside the selected Lean project"
   let name := witness.native.toName
   if name.isAnonymous || name.toString != witness.native then
-    throw <| issue "unsupported-identity" witness "Native object spelling is not a supported canonical Lean name"
+    throw <| issue DiagnosticCode.unsupportedIdentity witness "Native object spelling is not a supported canonical Lean name"
   return name
 
 /-- A provider tied to one immutable checked environment. Scope is explicit. -/
@@ -86,7 +86,7 @@ private def CheckedDeclaration.observation (checked : CheckedDeclaration) (valid
   let (outcome, coverage, explanation) := match disposition with
     | some (outcome, coverage) => (outcome, coverage, checked.status.reportJson.compress)
     | none =>
-      let reason := if checked.status.isMissing then "missing-declaration: no current checked declaration"
+      let reason := if checked.status.isMissing then s!"{DiagnosticCode.missingDeclaration}: no current checked declaration"
         else "unknown-declaration-kind: original declaration kind unavailable"
       (.unavailable, .subject, reason)
   { validator, declaration := some checked.declaration, proposition, assumptions := checked.assumptions
@@ -221,7 +221,7 @@ private def checkExpected (project : Name) (witness : ObjectKey) (expected : Ter
       return .error <| issue "admitted-expectation" witness "Expected proposition contains an admission"
     checkWithKernel proposition
     unless ← isProp proposition do
-      return .error <| issue "non-proposition" witness "Expected term is not a proposition"
+      return .error <| issue DiagnosticCode.nonProposition witness "Expected term is not a proposition"
     let session ← match session with
       | some session => pure session
       | none => liftM Data.newSorryInspectionSession

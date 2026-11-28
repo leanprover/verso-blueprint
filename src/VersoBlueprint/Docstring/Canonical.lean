@@ -62,7 +62,7 @@ private def metadataValue : DataValue → Json
   | .ofSyntax value => tagged "syntax" #[syntaxData value]
 
 private def unsupported (subject message : String) : Realizations.Diagnostic :=
-  { code := "unsupported-docstring-extension", subject, message }
+  { code := Realizations.DiagnosticCode.unsupportedDocstringExtension, subject, message }
 
 -- An ID found in two contexts at different positions cannot identify a binder
 -- for a highlight with no context of its own.

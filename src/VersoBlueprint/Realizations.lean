@@ -104,6 +104,184 @@ structure Diagnostic where
   origins : Array Origin := #[]
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
+/-! Shared identifiers for validation, source and capture diagnostics. -/
+namespace DiagnosticCode
+
+/-- More than one direct docstring format or eligible source was found. -/
+def ambiguousDocstring : String := "ambiguous-docstring"
+/-- More than one native realization owns the selected declaration and role. -/
+def ambiguousNativeContract : String := "ambiguous-native-contract"
+/-- An independent proposition has no unique ordinary proof realization. -/
+def ambiguousNativeExpectation : String := "ambiguous-native-expectation"
+/-- A prerequisite selector matches multiple contracts. -/
+def ambiguousPrerequisite : String := "ambiguous-prerequisite"
+/-- Distinct typed labels share a public spelling. -/
+def ambiguousPublicLabel : String := "ambiguous-public-label"
+/-- Competing owning sources disagree about a native declaration. -/
+def ambiguousSource : String := "ambiguous-source"
+/-- Capture raised an exception during observation. -/
+def captureFailed : String := "capture-failed"
+/-- The current executable check did not pass. -/
+def checkNotPassed : String := "check-not-passed"
+/-- Several distinct judgments are selected for one review slot. -/
+def conflictingReviewSelections : String := "conflicting-review-selections"
+/-- A selected source or subject has no canonical content. -/
+def contentUnavailable : String := "content-unavailable"
+/-- A realization lists the same declaration twice. -/
+def duplicateDeclaration : String := "duplicate-declaration"
+/-- The replay batch answers one request twice. -/
+def duplicateObservation : String := "duplicate-observation"
+/-- Imported source registrations disagree. -/
+def importedConflict : String := "imported-conflict"
+/-- The effective docstring comes from another declaration. -/
+def inheritedDocstring : String := "inherited-docstring"
+/-- The evidence covers less than the contract requires. -/
+def insufficientCoverage : String := "insufficient-coverage"
+/-- A semantic input lacks content or a valid owner. -/
+def invalidBindingInput : String := "invalid-binding-input"
+/-- A claim lacks an owner, name or interpretation. -/
+def invalidClaim : String := "invalid-claim"
+/-- A document has an invalid source identity. -/
+def invalidDocument : String := "invalid-document"
+/-- A translation has invalid identity or endpoint membership. -/
+def invalidEndpoints : String := "invalid-endpoints"
+/-- An observation lacks an identity or an admitted contract. -/
+def invalidEvidence : String := "invalid-evidence"
+/-- An independent Lean specification is unsuitable for checking. -/
+def invalidExpectation : String := "invalid-expectation"
+/-- An external document path is outside the allowed logical source scope. -/
+def invalidExternalSource : String := "invalid-external-source"
+/-- The exact selected native role lacks a matching check contract. -/
+def invalidNativeContract : String := "invalid-native-contract"
+/-- A node has an invalid identity. -/
+def invalidNode : String := "invalid-node"
+/-- A declaration or external object has an invalid identity. -/
+def invalidObject : String := "invalid-object"
+/-- A realization lacks a valid context or enclosing node. -/
+def invalidRealization : String := "invalid-realization"
+/-- A validation contract lacks a valid subject, name or expectation. -/
+def invalidRequirement : String := "invalid-requirement"
+/-- A current review selection does not name a reviewer obligation. -/
+def invalidReviewSelection : String := "invalid-review-selection"
+/-- A realization lacks its mathematical role. -/
+def invalidRole : String := "invalid-role"
+/-- A native source request lacks explicit typed identity or ownership. -/
+def invalidSourceRequest : String := "invalid-source-request"
+/-- A replay answer disagrees with the request it names. -/
+def mismatchedObservation : String := "mismatched-observation"
+/-- A collected observation has no binding for its admitted contract. -/
+def missingBinding : String := "missing-binding"
+/-- The selected review judgment is unavailable. -/
+def missingCurrentReview : String := "missing-current-review"
+/-- The requested declaration is absent from the checked environment or attachment. -/
+def missingDeclaration : String := "missing-declaration"
+/-- The declaration's compiled own docstring is empty. -/
+def missingDocstring : String := "missing-docstring"
+/-- A proves relation lacks a formal or mathematical review contract. -/
+def missingMathematicalSupport : String := "missing-mathematical-support"
+/-- A dependency has no eligible ordinary native declaration contracts. -/
+def missingNativeContract : String := "missing-native-contract"
+/-- The replay batch lacks an answer the capture plan requested. -/
+def missingObservation : String := "missing-observation"
+/-- A prerequisite selector matches no contract. -/
+def missingPrerequisite : String := "missing-prerequisite"
+/-- An accepted concept lacks its retained source registrations. -/
+def missingSourceEnvelope : String := "missing-source-envelope"
+/-- A dependency's target label has no accepted concept. -/
+def missingTarget : String := "missing-target"
+/-- There is no usable realization to own a declared dependency. -/
+def missingUseOwner : String := "missing-use-owner"
+/-- Source preparation and native checking classified a declaration differently. -/
+def nativeRoleDisagreement : String := "native-role-disagreement"
+/-- No current review judgment was selected. -/
+def noCurrentReview : String := "no-current-review"
+/-- The selected term or witness does not establish a proposition. -/
+def nonProposition : String := "non-proposition"
+/-- The proof provider marked this contract inapplicable. -/
+def notApplicable : String := "not-applicable"
+/-- The selected object lacks a usable source resolution. -/
+def objectUnavailable : String := "object-unavailable"
+/-- One producer identity names incompatible records. -/
+def producerCollision : String := "producer-collision"
+/-- The proof provider did not establish completeness. -/
+def proofNotComplete : String := "proof-not-complete"
+/-- Validation requirements depend recursively on one another. -/
+def requirementCycle : String := "requirement-cycle"
+/-- The current review judgment did not approve the selected content. -/
+def reviewNotAccepted : String := "review-not-accepted"
+/-- Producers give incompatible definitions for the same semantic key. -/
+def semanticConflict : String := "semantic-conflict"
+/-- The selected content lacks its required semantic descriptor. -/
+def semanticContextUnavailable : String := "semantic-context-unavailable"
+/-- The native source owner or its checked ranges cannot be verified. -/
+def sourceAssociationUnavailable : String := "source-association-unavailable"
+/-- A source registration disagrees with its composed realization context. -/
+def sourceContextMismatch : String := "source-context-mismatch"
+/-- The current docstring format disagrees with the selected realization. -/
+def sourceFormatUnavailable : String := "source-format-unavailable"
+/-- An external source is empty or cannot be read. -/
+def sourceUnavailable : String := "source-unavailable"
+/-- Evidence was bound to different content. -/
+def staleContent : String := "stale-content"
+/-- A dependency declaration lacks a current checked classification. -/
+def unavailableNativeContract : String := "unavailable-native-contract"
+/-- A selected prerequisite does not complete. -/
+def unfinishedPrerequisite : String := "unfinished-prerequisite"
+/-- The selected realization lacks the requested declaration. -/
+def unknownDeclaration : String := "unknown-declaration"
+/-- A source document is absent or belongs to another context. -/
+def unknownDocument : String := "unknown-document"
+/-- The requested owned realization is absent. -/
+def unknownRealization : String := "unknown-realization"
+/-- An assessment references an absent validation contract. -/
+def unknownRequirement : String := "unknown-requirement"
+/-- The requested assessment subject is absent. -/
+def unknownSubject : String := "unknown-subject"
+/-- The requested translation relation is absent. -/
+def unknownTranslation : String := "unknown-translation"
+/-- The declaration has no direct own docstring metadata. -/
+def unsupportedDocstring : String := "unsupported-docstring"
+/-- A compiled docstring payload has no safe canonical encoding. -/
+def unsupportedDocstringExtension : String := "unsupported-docstring-extension"
+/-- A native name cannot be represented by the current object-key codec. -/
+def unsupportedIdentity : String := "unsupported-identity"
+/-- A label cannot round-trip through its public identity codec. -/
+def unsupportedPublicLabel : String := "unsupported-public-label"
+/-- The current provider could not validate the contract. -/
+def validationUnavailable : String := "validation-unavailable"
+/-- The selected proof witness has no current source resolution. -/
+def witnessUnavailable : String := "witness-unavailable"
+/-- A native check observation names another declaration. -/
+def wrongCheckObject : String := "wrong-check-object"
+/-- A claim contract names a subject outside that claim. -/
+def wrongClaimSubject : String := "wrong-claim-subject"
+/-- A declaration-local contract attempts to validate another declaration. -/
+def wrongDeclarationSubject : String := "wrong-declaration-subject"
+/-- The observation kind differs from the contract's validator kind. -/
+def wrongEvidenceKind : String := "wrong-evidence-kind"
+/-- A compiled specification belongs to another module. -/
+def wrongExpectationOwner : String := "wrong-expectation-owner"
+/-- A native source or contract uses a non-Lean context. -/
+def wrongNativeContext : String := "wrong-native-context"
+/-- An own-declaration check lacks an exact declaration subject. -/
+def wrongNativeSubject : String := "wrong-native-subject"
+/-- A declaration or proof goal is outside its owner's context. -/
+def wrongProject : String := "wrong-project"
+/-- The proof observation concerns another witness or proposition. -/
+def wrongProof : String := "wrong-proof"
+/-- Own-type support lacks exact proof and statement endpoints. -/
+def wrongProofEndpoints : String := "wrong-proof-endpoints"
+/-- The review observation names another criterion or reviewer. -/
+def wrongReview : String := "wrong-review"
+/-- The contract or observation belongs to another subject. -/
+def wrongSubject : String := "wrong-subject"
+/-- An executable observation names another validator. -/
+def wrongValidator : String := "wrong-validator"
+/-- A declaration-local proof contract names another witness. -/
+def wrongWitness : String := "wrong-witness"
+
+end DiagnosticCode
+
 /-- Every listed declaration is required; alternatives belong in another realization. -/
 structure Declaration where
   object : ObjectKey
@@ -152,6 +330,8 @@ structure BindingInput where
   subject : Subject
   name : Name
   content : String
+  /-- `some key` scopes this input exclusively to that contract. -/
+  requirement : Option RequirementKey := none
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-- Canonical set order uses structural `Ord`, never display JSON or `Repr`.

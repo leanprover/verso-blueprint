@@ -263,8 +263,7 @@ run_cmd liftTermElabM do
   -- Raw Lean file bytes are provenance, not the selected proposition's content.
   -- Change the exact expected-goal descriptor owned by this proof requirement.
   let staleInput := { input with bindingInputs := input.bindingInputs.map fun record =>
-    if record.value.subject == proof.subject &&
-        record.value.name == NativeLean.expectedContextFor proof then
+    if record.value.requirement == some proof && record.value.name == NativeLean.expectedContext then
       { record with value := { record.value with content := record.value.content ++ "-changed-statement" } }
     else record }
   let staleRegistry ← obtain (admit staleInput)

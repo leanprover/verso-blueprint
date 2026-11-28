@@ -250,7 +250,7 @@ def Raw.ofState (state : Environment.State) : Raw := {
   facts := state.factRecords
   authored := state.authoringRecords
   initialIssues := Environment.authoringRecordIssues state.authoringRecords ++ state.importedConflicts.map fun conflict =>
-    { code := "imported-conflict", subject := conflict.label.toString, message := conflict.message } }
+    { code := DiagnosticCode.importedConflict, subject := conflict.label.toString, message := conflict.message } }
 
 /-- A request for a declaration in the compiled environment. Presentation paths are excluded. -/
 structure NativeRequest where
@@ -405,13 +405,13 @@ def plan (raw : Raw) : Plan := Id.run do
           | #[association] =>
             if association.reference.provenance.moduleName? != some adoption.moduleName then
               documented := some (.error {
-                code := "source-association-unavailable", subject := label.toString
+                code := DiagnosticCode.sourceAssociationUnavailable, subject := label.toString
                 message := "Adopted docstring and native attachment disagree on the owning module" })
             else
               documented := some (.ok { NativeRequest.ofAssociation association.context association with
                 package? := adoption.package })
           | _ => documented := some (.error {
-              code := "ambiguous-docstring", subject := label.toString
+              code := DiagnosticCode.ambiguousDocstring, subject := label.toString
               message := "An adopted docstring requires its own directive's unique selected native attachment" })
         else if let some owner := source.ownDocstring then
           let owners := records.filter fun record => record.id.producer == `blueprint.attribute &&
@@ -422,7 +422,7 @@ def plan (raw : Raw) : Plan := Id.run do
               moduleName? := some owner.moduleName })
           | _ =>
             documented := some (.error {
-              code := "ambiguous-docstring", subject := label.toString,
+              code := DiagnosticCode.ambiguousDocstring, subject := label.toString,
               message := "Attribute prose requires one exact owning native association" })
         sourceSteps := sourceSteps.push { source, documented }
       let mut declarations := #[]
@@ -485,38 +485,38 @@ private def readDocument (reader : System.FilePath → IO String) (key : Documen
   if key.context.language == `lean || path.isAbsolute || key.path.startsWith "module:" ||
       (key.path.splitOn "/").contains ".." || leanArtifactPath key.path then
     return ({ key, text := "" }, #[{
-      code := "invalid-external-source", subject := key.path
+      code := DiagnosticCode.invalidExternalSource, subject := key.path
       message := "Authored external sources require a relative non-Lean file path" }])
   try
     let text ← reader key.path
     if blank text then
-      return ({ key, text }, #[{ code := "source-unavailable", subject := key.path, message := "Canonical source is empty" }])
+      return ({ key, text }, #[{ code := DiagnosticCode.sourceUnavailable, subject := key.path, message := "Canonical source is empty" }])
     return ({ key, text }, #[])
   catch _ =>
     -- An unavailable document is explicit empty content, never invented source.
     -- The pure evaluator blocks a required subject that needs these bytes.
-    return ({ key, text := "" }, #[{ code := "source-unavailable", subject := key.path, message := "Cannot read canonical source" }])
+    return ({ key, text := "" }, #[{ code := DiagnosticCode.sourceUnavailable, subject := key.path, message := "Cannot read canonical source" }])
 
 private def request (job : NativeRequest) : CoreM (Except Diagnostic NativeSource.Request) := do
   let name := job.name
   unless job.present do return .error {
-    code := "missing-declaration", subject := name.toString
+    code := DiagnosticCode.missingDeclaration, subject := name.toString
     message := "This attachment did not resolve in its authoring environment" }
   if job.moduleName?.any (·.isAnonymous) then return .error {
-    code := "source-association-unavailable", subject := name.toString
+    code := DiagnosticCode.sourceAssociationUnavailable, subject := name.toString
     message := "Inline Lean attachment has no owning module" }
   let env ← getEnv
   unless (env.checked.get.find? name).isSome do
     return .error {
-      code := "missing-declaration", subject := name.toString
+      code := DiagnosticCode.missingDeclaration, subject := name.toString
       message := "Declaration is not in the current checked environment" }
   let some owner := ExternalModuleSource.moduleNameForDecl? env name
     | return .error {
-      code := "source-association-unavailable", subject := name.toString
+      code := DiagnosticCode.sourceAssociationUnavailable, subject := name.toString
       message := "Cannot determine the current declaration owner" }
   if let some moduleName := job.moduleName? then
     if moduleName != owner then return .error {
-      code := "source-association-unavailable", subject := name.toString
+      code := DiagnosticCode.sourceAssociationUnavailable, subject := name.toString
       message := "Stored native module disagrees with current declaration owner" }
   return .ok {
     project := job.context.project, canonical := name, moduleName := owner
@@ -533,29 +533,29 @@ private def prepareNative [Monad m] (providers : Providers m) (step : Declaratio
     | .ok value => prepared := prepared.push value
   if !issues.isEmpty then return .error (canonical issues)
   let some first := prepared[0]?
-    | return .error #[{ code := "source-association-unavailable", subject := name.toString, message := "No owning source association" }]
+    | return .error #[{ code := DiagnosticCode.sourceAssociationUnavailable, subject := name.toString, message := "No owning source association" }]
   if prepared.any (fun other => other.ranges.range != first.ranges.range ||
       other.ranges.selectionRange != first.ranges.selectionRange ||
       other.moduleName != first.moduleName || other.declaration != first.declaration ||
       other.roles != first.roles || other.statementContext != first.statementContext ||
       other.semanticContext != first.semanticContext ||
       canonical other.semanticDiagnostics != canonical first.semanticDiagnostics) then
-    return .error #[{ code := "ambiguous-source", subject := name.toString, message := "Competing owning sources for the same declaration" }]
+    return .error #[{ code := DiagnosticCode.ambiguousSource, subject := name.toString, message := "Competing owning sources for the same declaration" }]
   return .ok first
 
 private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic :=
   if !raw.registered.contains node.label then
-    some { code := "missing-source-envelope", subject := node.label.toString
+    some { code := DiagnosticCode.missingSourceEnvelope, subject := node.label.toString
            message := "Accepted concept has no retained source registrations" }
   else if let .error diagnostics := Contributions.resolve node.label raw.facts then
-    some { code := "producer-collision", subject := node.label.toString, message := reprStr diagnostics }
+    some { code := DiagnosticCode.producerCollision, subject := node.label.toString, message := reprStr diagnostics }
   else none
 
 private def realizationContext (label : Name) (step : RealizationStep) : Except Diagnostic Context :=
   let contexts := canonical (step.sources.map (·.source.context) ++ step.associations.map (·.context))
   match contexts with
   | #[context] => .ok context
-  | _ => .error { code := "source-context-mismatch", subject := label.toString
+  | _ => .error { code := DiagnosticCode.sourceContextMismatch, subject := label.toString
                   message := "A realization requires one agreed stored source context" }
 
 /-- Schedule only the prefix that the ordinary recipe can reach. The recipe
@@ -593,13 +593,13 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
       for declarationStep in step.declarations do
         let prepared ← prepareNative providers declarationStep
         let checked ← if declarationStep.hasCheck then providers.check declarationStep.check else pure (.error {
-          code := "missing-declaration", subject := declarationStep.name.toString
+          code := DiagnosticCode.missingDeclaration, subject := declarationStep.name.toString
           message := "No resolved native attachment to check" })
         let result : NativeDeclarationResult := { name := declarationStep.name, prepared, checked }
         if let (.ok source, .ok check) := (prepared, checked) then
           if source.roles != check.roles then
             let issue : Diagnostic := {
-              code := "native-role-disagreement", subject := declarationStep.name.toString
+              code := DiagnosticCode.nativeRoleDisagreement, subject := declarationStep.name.toString
               message := "Owning-source and native-check classifications disagree" }
             -- Retain the source's intrinsic roles, but no passing check or
             -- usable source selection can be borrowed for this owner.
@@ -624,7 +624,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
         let source := sourceStep.source
         if let some reason := source.source.error then
           collected := { collected with sourceDiagnostics := collected.sourceDiagnostics.addNode label #[{
-            code := "source-association-unavailable", subject := s!"{label}/{base.name}/{source.destination.role.getD `compiled}", message := reason }] }
+            code := DiagnosticCode.sourceAssociationUnavailable, subject := s!"{label}/{base.name}/{source.destination.role.getD `compiled}", message := reason }] }
         if let some role := source.destination.role then
           let selectedKey := source.selectedDocumentKey
           let selectedText ← match sourceStep.documented with
@@ -638,7 +638,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
               | .ok documented =>
                 if documented.format != source.context.language then
                   let diagnostic : Diagnostic := {
-                    code := "source-format-unavailable"
+                    code := DiagnosticCode.sourceFormatUnavailable
                     subject := (toJson source.destination.subject).compress
                     message := "Direct native docstring format does not match its authored realization context" }
                   pure (.error diagnostic)
@@ -737,7 +737,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
     let value : ObjectObservation := match association with
       | .ok () => { key, resolution := .resolved }
       | .error issues => {
-        key, resolution := if issues.any (·.code == "missing-declaration") then .missing else .unsupported
+        key, resolution := if issues.any (·.code == DiagnosticCode.missingDeclaration) then .missing else .unsupported
         explanation := (toJson (canonical issues)).compress }
     contribution `object (BindingEncoding.objectKey key) value
   return { collected with input.objects := objects }
@@ -745,13 +745,13 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
 private def ownedDefinition (name : Name) (origin : Origin) : CaptureM Unit := do
   let env ← getEnv
   let some (.defnInfo info) := env.checked.get.find? name
-    | reject "invalid-expectation" name.toString "Expected a checked owned Prop definition, not an axiom" #[origin]
+    | reject DiagnosticCode.invalidExpectation name.toString "Expected a checked owned Prop definition, not an axiom" #[origin]
   unless info.safety == .safe do
-    reject "invalid-expectation" name.toString "Expected a safe proposition definition" #[origin]
+    reject DiagnosticCode.invalidExpectation name.toString "Expected a safe proposition definition" #[origin]
   unless ExternalModuleSource.moduleNameForDecl? env name == some origin.moduleName do
-    reject "wrong-expectation-owner" name.toString "Specification belongs to another module" #[origin]
+    reject DiagnosticCode.wrongExpectationOwner name.toString "Specification belongs to another module" #[origin]
   unless (← findDeclarationRanges? name).isSome do
-    reject "source-association-unavailable" name.toString "Specification has no native declaration ranges" #[origin]
+    reject DiagnosticCode.sourceAssociationUnavailable name.toString "Specification has no native declaration ranges" #[origin]
 
 private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
     (collected : Collected) : ExceptT (Array Diagnostic) m Collected := do
@@ -764,7 +764,7 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
       let key := key.forRole `proof
       let models := (ordinaryNativeRealizations collected.input node).filter (·.key == key)
       let noOwner : ExceptT (Array Diagnostic) m Unit :=
-        reject "ambiguous-native-expectation" node.toString
+        reject DiagnosticCode.ambiguousNativeExpectation node.toString
           "Expected proposition requires one exact ordinary proof realization in its stored context" #[record.origin]
       let #[(model, declaration)] := exactNativeOwners models ⟨`lean, record.project⟩ `proof none
         | noOwner
@@ -783,7 +783,7 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
           key := expectedKey, expected := .proof checked.goal witness, coverage := .dependencyClosure })
         bindingInputs := collected.input.bindingInputs ++ (checked.semanticContext.toArray.map fun content =>
           authoredContribution record.origin `expectedContext index {
-            subject := expectedKey.subject, name := NativeLean.expectedContextFor expectedKey, content }) }
+            subject := expectedKey.subject, name := NativeLean.expectedContext, requirement := some expectedKey, content }) }
       collected := { collected with
         input := input
         sourceDiagnostics := collected.sourceDiagnostics.addNode node
@@ -827,49 +827,49 @@ private def selectTarget (collected : Collected) (context : Context) (axis : Nam
   let fail (code message : String) : Except Diagnostic (Array RequirementKey) := .error {
     code, subject := target.toString, message }
   unless input.nodes.any (·.value.label == target) do
-    return ← fail "missing-target" "No accepted dependency target"
+    return ← fail DiagnosticCode.missingTarget "No accepted dependency target"
   let candidates := (ordinaryNativeRealizations input target).filter fun model =>
     model.context == context && NativeLean.isNativeRole model.role
   let statements := candidates.filter (·.role == `statement)
   let objects := canonical (candidates.flatMap (·.declarations.map (·.object)))
   if objects.isEmpty then
-    return ← fail "missing-native-contract" "Dependency has no ordinary native declarations"
+    return ← fail DiagnosticCode.missingNativeContract "Dependency has no ordinary native declarations"
   let owners (role : Name) (object : ObjectKey) : Array (Realization × Declaration) :=
     exactNativeOwners candidates context role (some object)
   let mut required := #[]
   for object in objects do
     let some checked := collected.nativeChecks[object]?
-      | return ← fail "unavailable-native-contract" s!"No current checked classification for '{object.native}'"
+      | return ← fail DiagnosticCode.unavailableNativeContract s!"No current checked classification for '{object.native}'"
     if checked.status.isMissing then
-      return ← fail "missing-declaration" s!"'{object.native}' is absent from the current checked environment"
+      return ← fail DiagnosticCode.missingDeclaration s!"'{object.native}' is absent from the current checked environment"
     let role := if !(owners `implementation object).isEmpty then `implementation
       else if axis == `proof && !(owners `proof object).isEmpty then `proof
       else `statement
     let selectedOwners := owners role object
     if selectedOwners.size > 1 then
-      return ← fail "ambiguous-native-contract"
+      return ← fail DiagnosticCode.ambiguousNativeContract
         "Dependency declaration belongs to several ordinary native realizations of the selected role"
     let some (model, declaration) := selectedOwners[0]?
-      | return ← fail "invalid-native-contract" "Dependency declaration has no contract for its selected role"
+      | return ← fail DiagnosticCode.invalidNativeContract "Dependency declaration has no contract for its selected role"
     let some spec := NativeLean.roleSpec? role
-      | return ← fail "invalid-native-contract" "Dependency declaration has no contract for its selected role"
+      | return ← fail DiagnosticCode.invalidNativeContract "Dependency declaration has no contract for its selected role"
     let validator := spec.validator
     let key : RequirementKey := ⟨.declaration model.key object, role⟩
     let contracts := canonical ((input.requirements.filter fun record =>
       record.origin.generated && record.value.key == key).map (·.value))
     let #[contract] := contracts
-      | return ← fail "invalid-native-contract" "Dependency requires its exact selected native role and completeness contract"
+      | return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
     unless checked.roles.contains role &&
         contract.expected == .check validator && contract.coverage == .dependencyClosure &&
         declaration.required.contains key do
-      return ← fail "invalid-native-contract" "Dependency requires its exact selected native role and completeness contract"
+      return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
     if role == `proof then
       let hasStatement := contract.prerequisites.any fun prerequisite =>
         statements.any fun statementModel =>
           prerequisite == ⟨.declaration statementModel.key object, `statement⟩ &&
           statementModel.declarations.any (·.object == object)
       unless hasStatement do
-        return ← fail "invalid-native-contract" "A proof role must depend on its selected proposition type"
+        return ← fail DiagnosticCode.invalidNativeContract "A proof role must depend on its selected proposition type"
     required := required.push key
   return canonical required
 
@@ -889,7 +889,7 @@ private def selectUses (collected : Collected) : Array SelectedUse := Id.run do
         selected := selected.push {
           source, realization, role, reference, context := none
           selected := .error {
-            code := "missing-use-owner", subject := Data.Label.publicString source
+            code := DiagnosticCode.missingUseOwner, subject := Data.Label.publicString source
             message := if role == `proof then
               s!"'{Data.Label.publicString source}' has no proof or implementation to own the proof dependency on '{Data.Label.publicString reference.label}'. Attach a proof or use the statement axis for a dependency of the statement."
             else s!"'{Data.Label.publicString source}' has no {role} or implementation to own the dependency on '{Data.Label.publicString reference.label}'." } }
@@ -940,7 +940,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
         requirements := collected.input.requirements.push (contribution `requirement (BindingEncoding.requirementKey selectionKey) {
           key := selectionKey, expected := .check dependencySelectionValidator })
         bindingInputs := collected.input.bindingInputs.push (contribution `dependencySelection (BindingEncoding.requirementKey selectionKey) {
-          subject, name := selectedUsesFor selectionKey
+          subject, name := selectedUses, requirement := some selectionKey
           content := (Json.arr (relevant.map SelectedUse.bindingData)).compress }) } }
       collected := recordObservation collected selectionKey (.check {
         validator := dependencySelectionValidator
@@ -991,14 +991,14 @@ private def publicLabelIssues (labels : Array Name) : Array Diagnostic := Id.run
     let spelling := Data.Label.publicString label
     if label.isAnonymous || spelling.trimAscii.isEmpty || label.toString.toName != label then
       issues := issues.push {
-        code := "unsupported-public-label", subject := label.toString
+        code := DiagnosticCode.unsupportedPublicLabel, subject := label.toString
         message := "Blueprint public labels must be nonempty and round-trip through Lean name JSON; choose an explicit string label" }
     else
       match seen[spelling]? with
       | some previous =>
         if previous != label then
           issues := issues.push {
-            code := "ambiguous-public-label", subject := spelling
+            code := DiagnosticCode.ambiguousPublicLabel, subject := spelling
             message := s!"Distinct labels '{previous}' and '{label}' share the public spelling '{spelling}'; use distinct explicit labels" }
       | none => seen := seen.insert spelling label
   return canonical issues
@@ -1018,7 +1018,7 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
     collected.observations.mapM fun (origin, key, observation) => do
       let some binding := bindingFor key
         | throw #[{
-            code := "missing-binding", subject := key.name.toString,
+            code := DiagnosticCode.missingBinding, subject := key.name.toString,
             message := "Complete candidate has no contract binding", origins := canonical #[origin] }]
       return { origin, value := { id := origin.id, requirement := key, binding, observation } }
   return {
@@ -1039,7 +1039,7 @@ private def indexResults [BEq κ] [Hashable κ] (family : String) (subject : κ 
   let mut table := {}
   for entry in entries do
     if table.contains entry.request then
-      throw (batchIssue "duplicate-observation" family (subject entry.request))
+      throw (batchIssue DiagnosticCode.duplicateObservation family (subject entry.request))
     table := table.insert entry.request entry.result
   return table
 
@@ -1047,8 +1047,8 @@ private def indexResults [BEq κ] [Hashable κ] (family : String) (subject : κ 
 private def answerFor [BEq κ] [Hashable κ] (family subject : String) (table : Std.HashMap κ α)
     (request : κ) (agrees : α → Bool := fun _ => true) : ExceptT (Array Diagnostic) Id α := do
   let some result := table.get? request
-    | full (.error (batchIssue "missing-observation" family subject))
-  unless agrees result do full (.error (batchIssue "mismatched-observation" family subject))
+    | full (.error (batchIssue DiagnosticCode.missingObservation family subject))
+  unless agrees result do full (.error (batchIssue DiagnosticCode.mismatchedObservation family subject))
   return result
 
 /-- Content checks apply to successful answers; provider failures carry no content. -/
@@ -1104,7 +1104,7 @@ def withObservationState (action : TermElabM (Except (Array Diagnostic) α)) :
   try
     action
   catch exception =>
-    return .error #[{ code := "capture-failed", subject := "Blueprint", message := ← exception.toMessageData.toString }]
+    return .error #[{ code := DiagnosticCode.captureFailed, subject := "Blueprint", message := ← exception.toMessageData.toString }]
   finally
     saved.restore (restoreInfo := true)
 

@@ -106,6 +106,9 @@ def claim (key : ClaimKey) (interpretation : String) (assumptions : Array String
   tagged "claim" #[claimKey key, Json.str interpretation, Json.arr (assumptions.map Json.str)]
 
 def bindingInput (value : BindingInput) : Json :=
-  tagged "binding-input" #[subject value.subject, name value.name, Json.str value.content]
+  -- Subject inputs keep their existing shape. The extra field identifies a
+  -- contract input and binds its exact owner.
+  tagged "binding-input" (#[subject value.subject, name value.name, Json.str value.content] ++
+    value.requirement.toArray.map requirementKey)
 
 end Informal.Validation.BindingEncoding

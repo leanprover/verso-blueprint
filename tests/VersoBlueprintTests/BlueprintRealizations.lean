@@ -97,7 +97,7 @@ def fixture : Input := {
       subject := .declaration rocqKey rocqObject
       name := NativeLean.sourceContext, content := "MOCK current Rocq semantic closure/provider context" },
     contribution `mockExpectedSemantics {
-      subject := proofKey.subject, name := NativeLean.expectedContextFor proofKey
+      subject := proofKey.subject, name := NativeLean.expectedContext, requirement := some proofKey
       content := "MOCK independently expected proposition semantic closure/provider context" }]
 }
 
@@ -117,11 +117,10 @@ def withMockEvidence (input : Input) (id : Name) (key : RequirementKey) (observa
   for record in input.requirements do
     if let .proof .. := record.value.expected then
       let proof := record.value.key
-      let tag := NativeLean.expectedContextFor proof
-      unless input.bindingInputs.any (fun record => record.value.subject == proof.subject &&
-          record.value.name == tag) do
+      unless input.bindingInputs.any (fun record =>
+          record.value.requirement == some proof && record.value.name == NativeLean.expectedContext) do
         let context := contribution (id ++ `mockExpectedContext ++ Name.num .anonymous input.bindingInputs.size) {
-          subject := proof.subject, name := tag
+          subject := proof.subject, name := NativeLean.expectedContext, requirement := some proof
           content := "MOCK expected-goal semantic context" }
         input := { input with bindingInputs := input.bindingInputs.push context }
   for record in input.objects do
@@ -351,16 +350,18 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
       if c.value.key == rocqObject then { c with value := { c.value with resolution } } else c }
     let r ← registry input
     let result := r.resultFor (.translation translationKey)
-    expect "P21: source provider unavailable" (result.status == Status.blocked && hasIssue result "object-unavailable")
+    expect "P21: source provider unavailable"
+      (result.status == Status.blocked && result.blockedBy.isEmpty && hasIssue result "object-unavailable")
     expect "P21: unfinished translation retained" (r.unfinished.size == 1 && r.actionable.isEmpty)
   let unavailableProof : Observation := .proof {
     witness := leanObject, outcome := .unavailable
     explanation := "MOCK checker unavailable" }
   let input ← withMockEvidence fixture `unavailable proofKey unavailableProof
   let r ← registry input
-  expect "P21: validation provider unavailable"
-    ((r.resultForRequirement proofKey).status == Status.blocked &&
-      hasIssue (r.resultForRequirement proofKey) "validation-unavailable")
+  let result := r.resultForRequirement proofKey
+  expect "P21: validation provider unavailable without prerequisite blockers"
+    (result.status == Status.blocked && result.blockedBy.isEmpty &&
+      r.localResult proofKey == result && hasIssue result "validation-unavailable")
 
 -- Open named executable validators accommodate lint/tests without declaring
 -- either result to be a proof or a correspondence review. Still ALL MOCKS.

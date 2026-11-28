@@ -344,21 +344,21 @@ run_cmd liftTermElabM do
     ensure ((registry.localResult key).complete && !(registry.resultForRequirement key).complete)
       s!"A failed selection alone did not gate the closure of {repr key}"
 
-  -- The selection record is attached under its own check's name. Every other
-  -- binding input on a using declaration is a native descriptor or names one of
-  -- that subject's own contracts.
+  -- The selection record names its exact check. Each other input either
+  -- describes the native declaration or names one of its own contracts.
   let selectionChecks := registry.requirements.filter (·.expected == .check dependencySelectionValidator)
   ensure (selectionChecks.any (·.key == gate) && selectionChecks.any (·.key == unresolvedGate))
     "Capture did not create the expected selection checks"
   for check in selectionChecks do
     let subjectInputs := registry.bindingInputs.filter (·.subject == check.key.subject)
-    ensure (subjectInputs.any (·.name == selectedUsesFor check.key))
-      s!"The selection record of {repr check.key} is not attached under its check's name"
-    let contractScoped := (registry.requirements.filter (·.key.subject == check.key.subject)).flatMap
-      fun requirement => #[NativeLean.expectedContextFor requirement.key, selectedUsesFor requirement.key]
-    ensure (subjectInputs.all fun input => input.name == NativeLean.sourceContext ||
-        input.name == NativeLean.statementContext || contractScoped.contains input.name)
-      s!"A declaration-wide binding input on {repr check.key.subject} may carry its selection record"
+    ensure (subjectInputs.any (fun input => input.name == selectedUses && input.requirement == some check.key))
+      s!"The selection record of {repr check.key} must name its exact contract"
+    ensure (subjectInputs.all fun input =>
+      match input.requirement with
+      | none => input.name == NativeLean.sourceContext || input.name == NativeLean.statementContext
+      | some key => (registry.requirement? key).isSome && key.subject == check.key.subject &&
+        (input.name == NativeLean.expectedContext || input.name == selectedUses))
+      s!"Binding inputs on {repr check.key.subject} must name their proper owners"
 
   -- Changing what the uses selected re-binds the selection check only, never a
   -- review of the using statement or its native statement check.
@@ -367,8 +367,8 @@ run_cmd liftTermElabM do
   let withReview : Input := { captured with requirements := captured.requirements.push {
     origin := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
     value := { key := review, expected := .review `statementCorrespondence `MockReviewer } } }
-  let selectionRecord (input : BindingInput) : Bool := input.subject == sourceStatement.subject &&
-    input.name != NativeLean.sourceContext && input.name != NativeLean.statementContext
+  let selectionRecord (input : BindingInput) : Bool :=
+    input.requirement == some gate && input.name == selectedUses
   ensure (withReview.bindingInputs.any (selectionRecord ·.value))
     "The using statement carries no selection record to change"
   let reselect (input : Contribution BindingInput) : Contribution BindingInput :=

@@ -212,7 +212,7 @@ def NativeAssociation.rawIssues (association : NativeAssociation) (node : Name) 
     issues := issues.push (diagnostic "source-destination-mismatch"
       "Native association destination must retain its enclosing concept")
   if !association.context.valid || association.context.language != `lean then
-    issues := issues.push (diagnostic "wrong-native-context"
+    issues := issues.push (diagnostic DiagnosticCode.wrongNativeContext
       "Native association requires an explicit Lean project context")
   if association.placement.isAnonymous then
     issues := issues.push (diagnostic "unknown-native-placement" "Native association requires an explicit placement")
@@ -229,7 +229,7 @@ private def destinationIssues (node : Name) (key : RealizationKey) (context : Co
     issues := issues.push (issue "source-destination-mismatch" subject
       "Enclosing concept, source destination and composed realization must agree")
   if !context.valid || context != model.context then
-    issues := issues.push (issue "source-context-mismatch" subject
+    issues := issues.push (issue DiagnosticCode.sourceContextMismatch subject
       "Source context must equal its composed realization context")
   return issues
 
@@ -364,7 +364,7 @@ def nativeMembershipIssues (node : Name) (model : Realization)
         "Source belongs to a different direct realization")
     return found
   if model.context.language != `lean then
-    issues := issues.push (issue "wrong-native-context" subject
+    issues := issues.push (issue DiagnosticCode.wrongNativeContext subject
       "Native membership checking requires an ordinary Lean realization")
   match Validation.NativeLean.roleSpec? model.role with
   | none =>

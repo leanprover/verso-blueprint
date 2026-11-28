@@ -142,7 +142,7 @@ private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
   let mut diagnostics := #[]
   for (k, bucket) in buckets do
     if (values bucket).size > 1 || extraConflict bucket then
-      diagnostics := diagnostics.push <| issue "semantic-conflict" k
+      diagnostics := diagnostics.push <| issue DiagnosticCode.semanticConflict k
         s!"Incompatible {family} definitions" (bucket.map (·.origin))
   return diagnostics
 
@@ -183,7 +183,7 @@ private def producerIssues (buckets : ProducerBuckets) : Array Diagnostic := Id.
   for (id, bucket) in buckets do
     if id.isAnonymous || bucket.any (·.2.1.moduleName.isAnonymous) || bucket.any (! ·.2.2) ||
         bucket.any (fun entry => entry.1 != bucket[0]!.1) then
-      diagnostics := diagnostics.push <| issue "producer-collision" id
+      diagnostics := diagnostics.push <| issue DiagnosticCode.producerCollision id
         "Producer-site identity is empty or has incompatible records" (bucket.map (·.2.1))
   return diagnostics
 
@@ -210,116 +210,120 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
   let mut diagnostics := #[]
   for node in r.nodes do
     if node.label.isAnonymous then
-      diagnostics := diagnostics.push <| issue "invalid-node" node.label "Empty node label"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidNode node.label "Empty node label"
   for doc in r.documents do
     if !doc.key.valid then
-      diagnostics := diagnostics.push <| issue "invalid-document" doc.key "Invalid document identity"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidDocument doc.key "Invalid document identity"
   for object in r.objects do
     if !object.key.valid then
-      diagnostics := diagnostics.push <| issue "invalid-object" object.key "Invalid object identity"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidObject object.key "Invalid object identity"
     if let some doc := object.document then
       if doc.context != object.key.context || !r.documentIndex.contains doc then
-        diagnostics := diagnostics.push <| issue "unknown-document" object.key "Missing/wrong-context source"
+        diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument object.key "Missing/wrong-context source"
   for realization in r.realizations do
     if !realization.key.valid || !realization.context.valid ||
         !r.nodeIndex.contains realization.key.node then
-      diagnostics := diagnostics.push <| issue "invalid-realization" realization.key "Missing node/context"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key "Missing node/context"
     if realization.role.isAnonymous then
-      diagnostics := diagnostics.push <| issue "invalid-role" realization.key "Missing mathematical role"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRole realization.key "Missing mathematical role"
     if (canonical (realization.declarations.map (·.object))).size != realization.declarations.size then
-      diagnostics := diagnostics.push <| issue "duplicate-declaration" realization.key "Duplicate declaration"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.duplicateDeclaration realization.key "Duplicate declaration"
     for doc in realization.documents do
       if doc.context != realization.context || !r.documentIndex.contains doc then
-        diagnostics := diagnostics.push <| issue "unknown-document" realization.key "Missing/wrong-context owned source"
+        diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument realization.key "Missing/wrong-context owned source"
     for decl in realization.declarations do
       if !decl.object.valid || decl.object.context != realization.context then
-        diagnostics := diagnostics.push <| issue "wrong-project" decl.object "Declaration is outside realization context"
+        diagnostics := diagnostics.push <| issue DiagnosticCode.wrongProject decl.object "Declaration is outside realization context"
       for key in decl.required do
         if key.subject.realization? != some realization.key then
-          diagnostics := diagnostics.push <| issue "wrong-subject" key "Declaration requirement belongs elsewhere"
+          diagnostics := diagnostics.push <| issue DiagnosticCode.wrongSubject key "Declaration requirement belongs elsewhere"
         if let .declaration _ object := key.subject then
           if object != decl.object then
-            diagnostics := diagnostics.push <| issue "wrong-declaration-subject" key
+            diagnostics := diagnostics.push <| issue DiagnosticCode.wrongDeclarationSubject key
               "A declaration-local requirement cannot validate a sibling declaration"
         if let .realization _ := key.subject then
           if let some req := r.requirement? key then
             if let .proof _ witness := req.expected then
               if witness != decl.object then
-                diagnostics := diagnostics.push <| issue "wrong-witness" key "Declaration requires its own checked witness"
+                diagnostics := diagnostics.push <| issue DiagnosticCode.wrongWitness key "Declaration requires its own checked witness"
     for key in realization.requirements do
       if key.subject.realization? != some realization.key then
-        diagnostics := diagnostics.push <| issue "wrong-subject" key "Realization requirement belongs elsewhere"
+        diagnostics := diagnostics.push <| issue DiagnosticCode.wrongSubject key "Realization requirement belongs elsewhere"
   for translation in r.translations do
     if translation.kind.isAnonymous || !translation.key.valid || translation.source.isEmpty || translation.target.isEmpty ||
         (canonical translation.source).size != translation.source.size ||
         (canonical translation.target).size != translation.target.size then
-      diagnostics := diagnostics.push <| issue "invalid-endpoints" translation.key "Translation needs nonempty endpoints"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidEndpoints translation.key "Translation needs nonempty endpoints"
     for endpoint in translation.source ++ translation.target do
       match r.realization? endpoint.realization with
-      | none => diagnostics := diagnostics.push <| issue "unknown-realization" endpoint "Missing translation endpoint"
+      | none => diagnostics := diagnostics.push <| issue DiagnosticCode.unknownRealization endpoint "Missing translation endpoint"
       | some _ => pure ()
   for claim in r.claims do
     if (r.translation? claim.key.translation).isNone || claim.key.name.isAnonymous || blank claim.interpretation then
-      diagnostics := diagnostics.push <| issue "invalid-claim" claim.key "Claim needs owner/name/interpretation"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidClaim claim.key "Claim needs owner/name/interpretation"
     for key in claim.required do
       if key.subject != .claim claim.key then
-        diagnostics := diagnostics.push <| issue "wrong-claim-subject" claim.key
+        diagnostics := diagnostics.push <| issue DiagnosticCode.wrongClaimSubject claim.key
           "Claim validation must name this claim; link external obligations through prerequisites"
           ((r.contributions.claims.filter (·.value.key == claim.key)).map (·.origin))
   for requirement in r.requirements do
     if !r.hasSubject requirement.key.subject || requirement.key.name.isAnonymous || !requirement.expected.valid then
-      diagnostics := diagnostics.push <| issue "invalid-requirement" requirement.key "Invalid subject/name/expectation"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
     if let .proves witness := requirement.expected then
       let valid : Bool := match requirement.key.subject with
         | .translation key => (r.translation? key).any fun relation =>
             relation.kind == `proves && r.ownTypeEndpoints relation witness
         | _ => false
       unless valid do
-        diagnostics := diagnostics.push <| issue "wrong-proof-endpoints" requirement.key
+        diagnostics := diagnostics.push <| issue DiagnosticCode.wrongProofEndpoints requirement.key
           "Own-type proof support requires exact P/S selections of the same declaration"
     if requirement.expected.isNativeDeclarationCheck then
       match requirement.key.subject with
       | .declaration _ object =>
         if object.context.language != `lean then
-          diagnostics := diagnostics.push <| issue "wrong-native-context" requirement.key
+          diagnostics := diagnostics.push <| issue DiagnosticCode.wrongNativeContext requirement.key
             "Native Lean checks require a Lean declaration subject"
       | _ =>
-        diagnostics := diagnostics.push <| issue "wrong-native-subject" requirement.key
+        diagnostics := diagnostics.push <| issue DiagnosticCode.wrongNativeSubject requirement.key
           "An own-declaration native check must name the exact declaration it checks"
     if let .proof goal witness := requirement.expected then
       if let .declaration _ object := requirement.key.subject then
         if witness != object then
-          diagnostics := diagnostics.push <| issue "wrong-witness" requirement.key
+          diagnostics := diagnostics.push <| issue DiagnosticCode.wrongWitness requirement.key
             "Declaration requires its own checked witness"
       if let some key := requirement.key.subject.realization? then
         if !(r.realization? key).any (·.context == goal.context) then
-          diagnostics := diagnostics.push <| issue "wrong-project" requirement.key "Proof goal is outside realization context"
+          diagnostics := diagnostics.push <| issue DiagnosticCode.wrongProject requirement.key "Proof goal is outside realization context"
       for doc in goal.documents do
         if doc.context != goal.context || !r.documentIndex.contains doc then
-          diagnostics := diagnostics.push <| issue "unknown-document" requirement.key "Missing expected-goal source"
+          diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument requirement.key "Missing expected-goal source"
     for key in requirement.prerequisites do
       if (r.requirement? key).isNone then
-        diagnostics := diagnostics.push <| issue "unknown-requirement" key "Missing prerequisite"
+        diagnostics := diagnostics.push <| issue DiagnosticCode.unknownRequirement key "Missing prerequisite"
   let required := r.realizations.flatMap (·.requirements) ++
     r.translations.flatMap (·.required) ++ r.claims.flatMap (·.required)
   for key in required do
     if (r.requirement? key).isNone then
-      diagnostics := diagnostics.push <| issue "unknown-requirement" key "Missing contract requirement"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.unknownRequirement key "Missing contract requirement"
   for selection in r.reviewSelections do
     unless (r.requirement? selection.requirement).any (fun req => match req.expected with
         | .review .. => true | _ => false) do
-      diagnostics := diagnostics.push <| issue "invalid-review-selection" selection.requirement
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidReviewSelection selection.requirement
         "Current review selections require an existing named-reviewer obligation"
   for input in r.bindingInputs do
     if !r.hasSubject input.subject || input.name.isAnonymous || blank input.content then
-      diagnostics := diagnostics.push <| issue "invalid-binding-input" input.subject "Missing semantic subject/name/content"
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidBindingInput input.subject "Missing semantic subject/name/content"
+    if let some key := input.requirement then
+      unless key.subject == input.subject && (r.requirement? key).isSome do
+        diagnostics := diagnostics.push <| issue DiagnosticCode.invalidBindingInput key
+          "A contract input must name an existing requirement of its subject"
   return diagnostics
 
 private def Registry.evidenceIssues (r : Registry) (records : Array (Contribution Evidence))
     (evidence : Array Evidence) : Array Diagnostic :=
   familyIssues "evidence" (·.id) records ++ evidence.filterMap fun item =>
     if item.id.isAnonymous || (r.requirement? item.requirement).isNone then
-      some (issue "invalid-evidence" item.id "Missing evidence identity/requirement")
+      some (issue DiagnosticCode.invalidEvidence item.id "Missing evidence identity/requirement")
     else none
 
 private def Registry.computeRequiredFor (r : Registry) : Subject → Array RequirementKey
@@ -341,17 +345,13 @@ private def fingerprint (domain : String) (value : Json) : String :=
 private def sourceTag (scope : ContentScope) : Name :=
   if scope == .statement then NativeLean.statementContext else NativeLean.sourceContext
 
-/-- Descriptors owned by one contract of the subject, not by the subject. -/
-private def contractInput (name : Name) : Bool :=
-  NativeLean.expectedContext.isPrefixOf name || selectedUses.isPrefixOf name
-
 /-- Only the native provider's two known content descriptors are scope-selected.
 Other supplied inputs remain conservative. Expected-goal and dependency-selection
 descriptors belong to individual contracts, never to every review of their
 containing realization: a proof binds its expected-goal semantic context and a
 selection check binds its selection record. -/
 private def selectedInput (scope : ContentScope) (native : Bool) (input : BindingInput) : Bool :=
-  !contractInput input.name &&
+  input.requirement.isNone &&
     (!(native && (input.name == NativeLean.sourceContext || input.name == NativeLean.statementContext)) ||
       input.name == sourceTag scope)
 
@@ -367,22 +367,22 @@ private def ContentAvailability.issues (availability : ContentAvailability)
 private def selectDocument (documents : Std.HashMap DocumentKey SelectedContent)
     (key : DocumentKey) : SelectedContent :=
   documents[key]?.getD {
-    availability.sourceIssues := #[issue "content-unavailable" key "Selected canonical source is missing"] }
+    availability.sourceIssues := #[issue DiagnosticCode.contentUnavailable key "Selected canonical source is missing"] }
 
 /-- A foreign declaration binds the identity and bytes of its source document.
 Lean declarations instead use current compiled semantics. -/
 private def Registry.selectObject (r : Registry) (documents : Std.HashMap DocumentKey SelectedContent)
     (key : ObjectKey) : SelectedContent := Id.run do
   let some observation := r.objectIndex[key]? | return {
-    availability.sourceIssues := #[issue "object-unavailable" key "No source resolution observation"] }
+    availability.sourceIssues := #[issue DiagnosticCode.objectUnavailable key "No source resolution observation"] }
   let native := key.context.language == `lean
   let source := if native then {} else match observation.document with
     | some document => selectDocument documents document
     | none => {
-      availability.sourceIssues := #[issue "object-unavailable" key "No canonical source document for selected declaration"] }
+      availability.sourceIssues := #[issue DiagnosticCode.objectUnavailable key "No canonical source document for selected declaration"] }
   if observation.resolution != .resolved then
     return { source with availability.sourceIssues := #[
-      issue "object-unavailable" key s!"{repr observation.resolution}: {observation.explanation}"] }
+      issue DiagnosticCode.objectUnavailable key s!"{repr observation.resolution}: {observation.explanation}"] }
   return source
 
 private def bindingInputPart (input : BindingInput) : String :=
@@ -428,7 +428,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
         availability := {
           sourceIssues := declaration.sourceIssues ++ source.availability.sourceIssues
           semanticIssues := if native && !(inputs.any (·.name == sourceTag declaration.projection)) then
-            #[issue "semantic-context-unavailable" object
+            #[issue DiagnosticCode.semanticContextUnavailable object
               "Selected native content lacks its requested semantic descriptor"] else #[] } }
       declarations := declarations.push selection
       associationIssues := associationIssues ++ declaration.sourceIssues
@@ -437,7 +437,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     let selectedDocuments := model.documents.map (selectDocument documents)
     let sourceIssues := associationIssues ++
       if model.documents.isEmpty && declarations.isEmpty then
-        #[issue "content-unavailable" subject "Selected subject has no associated source content"]
+        #[issue DiagnosticCode.contentUnavailable subject "Selected subject has no associated source content"]
       else selectedDocuments.flatMap (·.availability.sourceIssues) ++ observationIssues
     content := content.insert subject {
       parts := if !boundModels.contains subject then #[] else
@@ -481,8 +481,9 @@ private def Registry.selectRequirementContent (r : Registry)
     (inputs : Array BindingInput) (requirement : Requirement) : SelectedContent := Id.run do
   let key := requirement.key
   let selected := content[key.subject]?.getD {}
+  let contractInputs := inputs.filter (·.requirement == some key)
   let parts := #[(BindingEncoding.requirement requirement).compress] ++ selected.parts ++
-    (inputs.filter (·.name == selectedUsesFor key)).map bindingInputPart
+    contractInputs.map bindingInputPart
   let .proof goal witness := requirement.expected
     | return { parts, availability := {
         sourceIssues := selected.availability.sourceIssues
@@ -493,14 +494,14 @@ private def Registry.selectRequirementContent (r : Registry)
       let subject := Subject.declaration owner witness
       match content[subject]? with
       | some selection => { selection with parts := #[] }
-      | none => { availability.sourceIssues := #[issue "unknown-declaration" subject
+      | none => { availability.sourceIssues := #[issue DiagnosticCode.unknownDeclaration subject
           "Declaration is not owned by the selected realization"] }
     | none => r.selectObject documents witness
   let witnessIssues := witnessSelection.availability.sourceIssues
   let witnessIssues := if witnessIssues.isEmpty then witnessIssues else
-    witnessIssues.push (issue "witness-unavailable" witness "No current resolved witness source")
+    witnessIssues.push (issue DiagnosticCode.witnessUnavailable witness "No current resolved witness source")
   let goalSources := (goal.documents.filter (·.context.language != `lean)).map (selectDocument documents)
-  let descriptors := inputs.filter (·.name == NativeLean.expectedContextFor key)
+  let descriptors := contractInputs.filter (·.name == NativeLean.expectedContext)
   -- For a proof of an exact Lean declaration, the independent provider's
   -- descriptor covers that witness. Whole models and endpoints select the
   -- other declarations' semantic content as well.
@@ -509,11 +510,11 @@ private def Registry.selectRequirementContent (r : Registry)
     | _ => selected.availability.semanticIssues
   return {
     parts := parts ++ #[(BindingEncoding.objectKey witness).compress] ++
-      descriptors.map bindingInputPart ++ goalSources.flatMap (·.parts) ++ witnessSelection.parts
+      goalSources.flatMap (·.parts) ++ witnessSelection.parts
     availability := {
       sourceIssues := selected.availability.sourceIssues ++ witnessIssues ++ goalSources.flatMap (·.availability.sourceIssues)
       semanticIssues := subjectSemantics ++ if descriptors.isEmpty then
-        #[issue "semantic-context-unavailable" key
+        #[issue DiagnosticCode.semanticContextUnavailable key
           "Expected proposition/witness lacks current provider/build semantic inputs"] else #[] } }
 
 /-- Prerequisite identities are in the requirement encoding. Their contents
@@ -523,7 +524,7 @@ private def Registry.deriveBindings (r : Registry) : Registry := Id.run do
     out.insert document.key {
       parts := #[fingerprint "vbp.document.v3" (BindingEncoding.document document)]
       availability.sourceIssues := if blank document.text then
-        #[issue "content-unavailable" document.key "Selected canonical source is empty"] else #[] })
+        #[issue DiagnosticCode.contentUnavailable document.key "Selected canonical source is empty"] else #[] })
     ({} : Std.HashMap DocumentKey SelectedContent)
   let subjectInputs := r.bindingInputs.foldl (fun out input =>
     out.insert input.subject ((out[input.subject]?.getD #[]).push input))
@@ -548,9 +549,9 @@ private def Registry.subjectContentIssues (r : Registry) (subject : Subject) : A
   if subject.translation?.isSome then #[] else
   match r.contentAvailability[subject]?, subject with
   | some selected, _ => selected.sourceIssues
-  | none, .realization key => #[issue "unknown-realization" key "Missing source realization"]
+  | none, .realization key => #[issue DiagnosticCode.unknownRealization key "Missing source realization"]
   | none, .declaration .. =>
-      #[issue "unknown-declaration" subject "Declaration is not owned by the selected realization"]
+      #[issue DiagnosticCode.unknownDeclaration subject "Declaration is not owned by the selected realization"]
   | none, _ => #[]
 
 private def Registry.availabilityIssues (r : Registry) (subject : Subject)
@@ -558,7 +559,7 @@ private def Registry.availabilityIssues (r : Registry) (subject : Subject)
   match r.contentAvailability[subject]? with
   | some available => available.issues includeSemantics
   | none => match subject.translation? with
-    | some key => #[issue "unknown-translation" key "Missing relation"]
+    | some key => #[issue DiagnosticCode.unknownTranslation key "Missing relation"]
     | none => r.subjectContentIssues subject
 
 /-- Selection is resolved before suitability. No old matching approval is searched.
@@ -567,12 +568,12 @@ def Registry.selectedReview (r : Registry) (key : RequirementKey) : Except Strin
   match (r.reviewSelectionIndex[key]?.getD #[]).toList with
   | [] => .ok none
   | [selection] => .ok selection.judgment
-  | _ => .error "conflicting-review-selections"
+  | _ => .error DiagnosticCode.conflictingReviewSelections
 
 /-- Independent local suitability, before prerequisite traversal. -/
 private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : Result := Id.run do
   let some req := r.requirement? key
-    | return { status := .blocked, diagnostics := #[issue "unknown-requirement" key "Missing requirement"] }
+    | return { status := .blocked, diagnostics := #[issue DiagnosticCode.unknownRequirement key "Missing requirement"] }
   let mut candidates := r.evidenceForRequirement key
   let mut reviewIssues := #[]
   if let .review .. := req.expected then
@@ -580,11 +581,11 @@ private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : 
     | .error code =>
       reviewIssues := #[issue code key "Select one current judgment explicitly"]
     | .ok none =>
-      reviewIssues := #[issue "no-current-review" key "No current approval selected"]
+      reviewIssues := #[issue DiagnosticCode.noCurrentReview key "No current approval selected"]
     | .ok (some id) =>
       candidates := candidates.filter (·.id == id)
       if candidates.isEmpty then
-        reviewIssues := #[issue "missing-current-review" id "Selected judgment is unavailable"]
+        reviewIssues := #[issue DiagnosticCode.missingCurrentReview id "Selected judgment is unavailable"]
   let unavailable := r.requirementAvailability[key]?.getD #[]
   if !unavailable.isEmpty then
     return { status := .blocked, diagnostics := canonical (unavailable ++ reviewIssues) }
@@ -594,7 +595,7 @@ private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : 
     return { status := .complete, localComplete := true }
   -- An old or unrelated unavailable observation cannot block current work.
   let providerUnavailable := candidates.any fun evidence =>
-    evidence.mismatch? req binding == some "validation-unavailable"
+    evidence.mismatch? req binding == some DiagnosticCode.validationUnavailable
   return {
     status := if providerUnavailable then .blocked else .pending
     diagnostics := candidates.filterMap fun evidence =>
@@ -623,30 +624,33 @@ private def Registry.computeResults (r : Registry) : Std.HashMap RequirementKey 
     if !cyclic && prerequisiteResults.all (·.complete) then
       results := results.insert first (localResult first)
       continue
+    let unfinishedExternal := external.filter fun key =>
+      !(results[key]?.getD { status := .blocked }).complete
+    let blockedBy := canonical ((if cyclic then component else #[]) ++ unfinishedExternal)
     -- Share cycle reasons across members and deduplicate prerequisite reasons
     -- as they are collected. The ordered set uses the same order as `canonical`.
     let mut diagnostics : Std.TreeSet Diagnostic := {}
     for key in component do
       diagnostics := diagnostics.insertMany (localResult key).diagnostics
       if cyclic then
-        diagnostics := diagnostics.insert (issue "requirement-cycle" key "Recursive validation requirement")
+        diagnostics := diagnostics.insert (issue DiagnosticCode.requirementCycle key "Recursive validation requirement")
     for prerequisite in prerequisiteResults do
       diagnostics := diagnostics.insertMany prerequisite.diagnostics
     for key in component do
-      let unfinished := issue "unfinished-prerequisite" key "A selected prerequisite requirement is unfinished"
+      let unfinished := issue DiagnosticCode.unfinishedPrerequisite key "A selected prerequisite requirement is unfinished"
       results := results.insert key { localResult key with
-        status := .blocked, diagnostics := (diagnostics.insert unfinished).toArray }
+        status := .blocked, blockedBy, diagnostics := (diagnostics.insert unfinished).toArray }
   return results
 
 /-- Cached local suitability and closure are derived from the same immutable
 admitted snapshot; querying performs no graph traversal or provider operation. -/
 def Registry.localResult (r : Registry) (key : RequirementKey) : Result :=
   r.localValues[key]?.getD {
-    status := .blocked, diagnostics := #[issue "unknown-requirement" key "Missing requirement"] }
+    status := .blocked, diagnostics := #[issue DiagnosticCode.unknownRequirement key "Missing requirement"] }
 
 def Registry.resultForRequirement (r : Registry) (key : RequirementKey) : Result :=
   r.resultValues[key]?.getD {
-    status := .blocked, diagnostics := #[issue "unknown-requirement" key "Missing requirement"] }
+    status := .blocked, diagnostics := #[issue DiagnosticCode.unknownRequirement key "Missing requirement"] }
 
 /-- Validate the input and derive its structural bindings once. The pure
 callback can only read those bindings; its evidence is validated together
@@ -692,7 +696,8 @@ def admitWithEvidence (input : Input)
     familyIssues "object" (·.key) input.objects ++ familyIssues "realization" (·.key) input.realizations ++
     familyIssues "translation" (·.key) input.translations ++ familyIssues "claim" (·.key) input.claims ++
     requirementIssues ++ r.evidenceIssues input.evidence evidence ++
-    familyIssues "binding input" (fun value => (value.subject, value.name)) input.bindingInputs ++ r.referenceIssues
+    familyIssues "binding input" (fun value => (value.subject, value.name, value.requirement)) input.bindingInputs ++
+    r.referenceIssues
   unless diagnostics.isEmpty do throw (canonical diagnostics)
   let subjects := r.realizations.flatMap (fun value => #[Subject.realization value.key] ++
       value.declarations.map (fun decl => .declaration value.key decl.object)) ++
@@ -724,16 +729,17 @@ def admit (input : Input) : Except (Array Diagnostic) Registry :=
 
 def Registry.resultFor (r : Registry) (subject : Subject) : Result := Id.run do
   if !r.hasSubject subject then
-    return { status := .blocked, diagnostics := #[issue "unknown-subject" subject "Missing subject"] }
-  let unavailable := if subject.translation?.isSome then r.availabilityIssues subject (includeSemantics := false)
-    else r.subjectContentIssues subject
-  if !unavailable.isEmpty then return { status := .blocked, diagnostics := unavailable }
+    return { status := .blocked, diagnostics := #[issue DiagnosticCode.unknownSubject subject "Missing subject"] }
   let keys := canonical (r.requiredFor subject)
   let results := keys.map (r.resultForRequirement ·)
+  let blockedBy := canonical (results.flatMap (·.blockedBy))
+  let unavailable := if subject.translation?.isSome then r.availabilityIssues subject (includeSemantics := false)
+    else r.subjectContentIssues subject
+  if !unavailable.isEmpty then return { status := .blocked, blockedBy, diagnostics := unavailable }
   -- A missing contract changes the aggregate status, but existing contracts
   -- still report their own validation failures.
   let diagnostics := canonical (results.flatMap (·.diagnostics))
-  let unassessed : Result := { status := .unassessed, diagnostics }
+  let unassessed : Result := { status := .unassessed, blockedBy, diagnostics }
   -- Every required declaration needs its own explicit validation contract.
   if let .realization key := subject then
     if (r.realization? key).any (·.declarations.any (·.required.isEmpty)) then
@@ -749,7 +755,7 @@ def Registry.resultFor (r : Registry) (subject : Subject) : Result := Id.run do
           | _ => false
       unless supported do
         return { unassessed with diagnostics := canonical (diagnostics.push (issue
-          "missing-mathematical-support" key "A proves contract requires exact formal or mathematical review support")) }
+          DiagnosticCode.missingMathematicalSupport key "A proves contract requires exact formal or mathematical review support")) }
     else if !(r.claims.any (·.key.translation == key)) then
       return unassessed
     -- Native support establishes the P/S connection, not additional authored
@@ -761,6 +767,7 @@ def Registry.resultFor (r : Registry) (subject : Subject) : Result := Id.run do
     status := if results.all (·.complete) then .complete
       else if results.any (·.status == .blocked) then .blocked else .pending
     localComplete := results.all (·.localComplete)
+    blockedBy
     diagnostics }
 
 /-- Select by identity and validation name, never by which alternative is complete.
@@ -784,8 +791,8 @@ def Registry.selectRequirement (r : Registry) (selection : Selection) : Except D
         (r.realization? key).any (fun model => selection.role.all (· == model.role))
   match candidates.toList with
   | [req] => .ok req.key
-  | [] => .error (issue "missing-prerequisite" selection.node "No matching selected requirement")
-  | _ => .error (issue "ambiguous-prerequisite" selection.node "Select one realization and requirement")
+  | [] => .error (issue DiagnosticCode.missingPrerequisite selection.node "No matching selected requirement")
+  | _ => .error (issue DiagnosticCode.ambiguousPrerequisite selection.node "Select one realization and requirement")
 
 /-- Inventory does not depend on rendered graph nodes or external task status. -/
 def Registry.unfinished (r : Registry) : Array Translation :=
