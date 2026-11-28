@@ -42,32 +42,36 @@ private def topologyNode
   let node := { topologyNode `checked with
     assessment := some assessment, statementStatus, proofStatus
     actionableStage := actionableStageForAssessment? assessment }
-  let graph := ({ nodes := #[node] } : GraphModel).finish "captured-work" {}
+  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "captured-work" {}
+  let graph := finish { node with
+    statementStatus := .ready
+    proofStatus := .formalized
+    actionableStage := some "statement" }
   let decode (wireNode : NodeData) := fromJson? (α := GraphData) <|
     (toJson graph).setObjVal! "nodes" (toJson #[wireNode])
-  (decode node).isOk &&
+  toJson graph == toJson (finish node) && (fromJson? (α := GraphData) (toJson graph)).isOk &&
     !(decode { node with proofStatus := .formalized }).isOk &&
     !(decode { node with statementStatus := .ready }).isOk &&
     !(decode { node with actionableStage := some "statement" }).isOk &&
     !(decode { node with assessment := none, actionableStage := some "spurious" }).isOk
 
-/- A finalized graph cannot publish assessment statuses or work without a capture. -/
+/- Finalization normalizes uncaptured nodes while the wire decoder enforces that shape. -/
 /-- info: true -/
 #guard_msgs in
 #eval
   let node := topologyNode `uncaptured
-  let decode (node : NodeData) := fromJson? (α := GraphData) <|
-    toJson (({ nodes := #[node] } : GraphModel).finish "uncaptured" {})
-  let rejected (node : NodeData) := match decode node with
-    | .error message => message.contains "require a captured assessment"
-    | .ok _ => false
-  (decode node).isOk &&
-    node.statementStatus == .unassessed && node.proofStatus == .unassessed &&
+  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "uncaptured" {}
+  let clean := toJson (finish node)
+  (fromJson? (α := GraphData) clean).isOk &&
     (#[{ node with actionableStage := some "statement" },
        { node with actionableStage := some "proof" },
        { node with statementStatus := .ready },
        { node with statementStatus := .mathlib },
-       { node with proofStatus := .none }]).all rejected
+       { node with proofStatus := .none }]).all fun invalid =>
+      toJson (finish invalid) == clean &&
+        match fromJson? (α := GraphData) (clean.setObjVal! "nodes" (toJson #[invalid])) with
+        | .error message => message.contains "require a captured assessment"
+        | .ok _ => false
 
 /- Every assessment field is present in the wire shape, including nullable fields. -/
 /-- info: true -/

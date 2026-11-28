@@ -295,11 +295,10 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
     saveObjectData state domainName occurrence.label.toString
       (object.data.setObjVal! "occurrence" (toJson (some occurrence)))
 
-/-- Capture only populates the exact selected document after checking its owner and bytes. -/
+/-- Capture verified the exact adopted docstring for display. -/
 def adoptedStatementVerified (snapshot : Informal.Realizations.Capture.Snapshot)
     (source : Informal.SourceData.SourceSelection) : Bool :=
-  source.adoption.isSome &&
-    (snapshot.registry.document? source.selectedDocumentKey).any (! ·.text.trimAscii.isEmpty)
+  source.adoption.isSome && snapshot.verifiedDocstrings.contains source.selectedDocumentKey
 
 /-- Project an optional completed capture into the node records used by rendering.
 Without a capture, checks are absent and adopted statement bodies stay hidden. -/

@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintExternalDocstring.Consumer
 import VersoBlueprintTests.BlueprintExternalDocstring.ConflictOwner
 import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprint.Widget
 
@@ -27,6 +28,15 @@ private def versoMarker : String := "<strong>upstream Verso marker</strong>"
 private def proofMarker : String := "<strong>consumer proof marker</strong>"
 private def checkedMarker : String := "bp_external_status_ok"
 private def awaitingMarker : String := "bp_external_status_awaiting"
+
+private def unsupportedAdoptions : Array (Name × Name × String) := #[
+  (Name.mkSimple "external.docstring.bareLocal", ``ExternalDocstringFixture.bareLocal,
+    "<strong>bare local marker</strong>"),
+  (Name.mkSimple "external.docstring.snippetBinder", ``ExternalDocstringFixture.snippetBinder,
+    "<strong>snippet binder marker</strong>")]
+
+private def adoptedReview (label : Name) : RequirementKey :=
+  ⟨.realization ((⟨label, `verso⟩ : RealizationKey).forRole `statement), `adoptedReview⟩
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure
@@ -55,6 +65,18 @@ private def hasNativeProof (snapshot : Capture.Snapshot) (label : Name) (declara
     model.context == ⟨`lean, project⟩ && model.role == `proof &&
       model.declarations.any (·.object.native == declaration.toString) &&
       (snapshot.registry.resultFor (.realization model.key)).complete
+
+private def ensureAdoptedBody (state : Environment.State) (nodes : Array RenderNode)
+    (label : Name) (available : Bool) : TermElabM Unit := do
+  let some source := (state.inventory.get? label).bind (·.sources.find? (·.adoption.isSome))
+    | throwError "Missing adoption for {label}"
+  let .prose body _ := source.payload | throwError "Expected adopted prose for {label}"
+  let some node := nodes.find? (·.label == label) | throwError "Missing rendered node for {label}"
+  let data := node.toBlockData
+  ensure (data.adoptedStatementAvailable == some available &&
+    (data.visibleBody body.blocks).size == (if available then 1 else 0) &&
+    (data.visibleBody #[()]).size == (if available then 1 else 0))
+    s!"Unexpected adopted body visibility for {label}"
 
 private def ensureWidgetPreview (label : Name) (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
@@ -95,7 +117,12 @@ private def ensureNestedWidgetPreview (capture : Except (Array Realizations.Diag
   ensure (hasSubstr html checkedMarker == checked && hasSubstr html awaitingMarker == !checked)
     s!"Nested widget did not preserve the captured external declaration status (checked={checked})"
 
+run_cmd liftCoreM <| Authoring.configureProject project
+
 run_cmd liftTermElabM do
+  liftM (m := TermElabM) (α := Unit) <| Authoring.stage `adoptedReviewRequirements {
+    requirements := unsupportedAdoptions.map fun (label, _, _) =>
+      { key := adoptedReview label, expected := .review `correspondence `MockReviewer } }
   let env ← getEnv
   let state := Environment.informalExt.getState env
   let raw := Capture.Raw.ofState state
@@ -103,7 +130,8 @@ run_cmd liftTermElabM do
   let capture (plan : Capture.Plan) (readFile : System.FilePath → IO String := IO.FS.readFile) := do
     let observations ← obtain (← Capture.observe plan readFile)
     obtain (Capture.evaluate plan observations)
-  let valid ← capture plan
+  let valid ← obtain (← Capture.capture)
+  let validNodes := TraversalIndex.Nodes.capture state (some valid)
   for (label, marker) in #[(one, markdownMarker), (two, markdownMarker),
       (verso, versoMarker), (versoWithProof, versoMarker)] do
     ensureWidgetPreview label (.ok valid) (some (.statement, marker))
@@ -136,35 +164,75 @@ run_cmd liftTermElabM do
     model.key.node == one && model.context == ⟨`verso, project⟩ && model.role == `proof &&
       !model.documents.isEmpty)
     "The consumer proof did not retain its independently addressable realization"
-  for (label, name, code) in #[
-      ("external.docstring.undocumented", ``ExternalDocstringFixture.undocumented, "unsupported-docstring"),
-      ("external.docstring.empty", ``ExternalDocstringFixture.emptyComment, "missing-docstring"),
-      ("external.docstring.inherited", ``ExternalDocstringFixture.inherited, "unsupported-docstring")] do
-    let label := Name.mkSimple label
+  let reviews ← unsupportedAdoptions.mapM fun (label, declaration, marker) => do
+    ensureAdoptedBody state validNodes label true
+    ensureWidgetPreview label (.ok valid) (some (.statement, marker))
+    let #[document] := statementDocuments valid label `verso
+      | throwError "Expected one canonical document selection for {label}"
+    ensure (document.text.isEmpty && valid.verifiedDocstrings.contains document.key &&
+      (valid.assessmentFor label).requiredComplete && hasNativeProof valid label declaration &&
+      valid.sourceDiagnostics.nodes.any (fun (owner, issue) =>
+        owner == label && issue.code == "unsupported-docstring-extension"))
+      s!"Expected verified adopted prose without canonical review content for {label}"
+    let requirement := adoptedReview label
+    let some binding := valid.registry.bindingFor requirement
+      | throwError "Missing review binding for {label}"
+    return ({
+      id := Name.str label "mockApproval", requirement, binding
+      observation := {
+        criterion := `correspondence
+        reviewer := `MockReviewer
+        outcome := .passed
+        explanation := "Mock approval for the current fixture binding" } } : Validation.ReviewJudgment)
+  liftM (m := TermElabM) (α := Unit) <| Authoring.stage `adoptedReviewApprovals {
+    reviews
+    reviewSelections := reviews.map fun review => { requirement := review.requirement, judgment := some review.id } }
+  let reviewed ← obtain (← Capture.capture)
+  for review in reviews do
+    let result := reviewed.registry.localResult review.requirement
+    ensure ((reviewed.registry.selectedReview review.requirement).toOption == some (some review.id))
+      "Expected the explicit mock approval to be selected"
+    ensure (reviewed.registry.bindingFor review.requirement == some review.binding &&
+      !result.complete && result.diagnostics.any (·.code == "content-unavailable"))
+      "A passing review must still require available canonical content"
+
+  for (suffix, name, format, code) in #[
+      ("undocumented", ``ExternalDocstringFixture.undocumented, `markdown, "unsupported-docstring"),
+      ("empty", ``ExternalDocstringFixture.emptyComment, `markdown, "missing-docstring"),
+      ("inherited", ``ExternalDocstringFixture.inherited, `markdown, "unsupported-docstring"),
+      ("inheritedWithOwnComment", ``ExternalDocstringFixture.inheritedWithOwnComment, `markdown, "inherited-docstring"),
+      ("ambiguous", ``ExternalDocstringFixture.ambiguous, `verso, "ambiguous-docstring")] do
+    let label := Name.mkSimple ("external.docstring." ++ suffix)
     let scopedIssues := valid.sourceDiagnostics.nodes.filter (·.1 == label)
-    ensure (hasNoMarkdown valid label && hasNativeProof valid label name && scopedIssues.countP (·.2.code == code) == 1)
-      s!"Unavailable own Markdown for {label} must retain native completion and issue {code}; got {repr scopedIssues}"
+    let #[document] := statementDocuments valid label format | throwError "Missing docstring slot for {label}"
+    ensure (document.text.isEmpty && !valid.verifiedDocstrings.contains document.key &&
+      hasNativeProof valid label name && scopedIssues.countP (·.2.code == code) == 1)
+      s!"Unavailable own docstring for {label} must retain native completion and issue {code}; got {repr scopedIssues}"
+    ensureAdoptedBody state validNodes label false
     ensureWidgetPreview label (.ok valid) none
   ensure (!(valid.sourceDiagnostics.nodes.any (fun (label, _) => label == one || label == two)))
     "A valid sibling selection acquired the missing declaration's source diagnostic"
 
   let compiled ← capture plan (fun _ => throw (IO.userError "Unexpected source read"))
-  ensure (compiled.registry.documents == valid.registry.documents && compiled.sourceDiagnostics == valid.sourceDiagnostics)
+  ensure (compiled.registry.documents == valid.registry.documents && compiled.sourceDiagnostics == valid.sourceDiagnostics &&
+    compiled.verifiedDocstrings == valid.verifiedDocstrings)
     "Adoption must use the loaded artifacts independently of the source reader"
   ensureNestedWidgetPreview (.ok compiled) (adopted := true) (checked := true)
 
   -- Isolate one registration before replanning. The sibling shares the same
   -- declaration but must not authorize a forged owner.
-  let wrongOwner (alter : SourceData.AdoptedDocstring → SourceData.AdoptedDocstring) : Capture.Plan :=
-    Capture.plan { raw with nodes := raw.nodes.map fun (label, node) =>
-      (label, if label != one then node else
-        { node with sources := node.sources.map fun source =>
-            match source.payload with
-            | .prose body (.adopted adoption) => { source with payload := .prose body (.adopted (alter adoption)) }
-            | _ => source }) }
+  let some original := state.inventory.get? one | throwError "Missing protected adoption"
   for alter in #[(fun adoption : SourceData.AdoptedDocstring => { adoption with moduleName := `WrongModule }),
       fun adoption : SourceData.AdoptedDocstring => { adoption with package := some "WrongPackage" }] do
-    let wrong ← capture (wrongOwner alter)
+    let forged := { original with sources := original.sources.map fun source =>
+      match source.payload with
+      | .prose body (.adopted adoption) => { source with payload := .prose body (.adopted (alter adoption)) }
+      | _ => source }
+    let wrongState := { state with inventory := state.inventory.insert one forged }
+    let wrong ← capture (Capture.plan (Capture.Raw.ofState wrongState))
+    let wrongNodes := TraversalIndex.Nodes.capture wrongState (some wrong)
+    ensureAdoptedBody wrongState wrongNodes one false
+    ensureAdoptedBody wrongState wrongNodes two true
     ensure (hasNoMarkdown wrong one && hasNativeProof wrong one canonical && hasStatement wrong two &&
       wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == one) &&
       !(wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == two)))

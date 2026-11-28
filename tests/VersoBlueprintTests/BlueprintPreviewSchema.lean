@@ -279,11 +279,11 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
   let mentionsMathlib (legend : Informal.Graph.Legend) :=
     legend.groups.any (·.items.any (·.label == "In Mathlib"))
   let graph := model.finish "legend" {}
-  let uncaptured := ({ nodes := #[{ node with statementStatus := .unassessed }] } :
-    Informal.Graph.GraphModel).finish "legend" {}
-  graph.legends.any mentionsMathlib && !mentionsMathlib ordinary.fullLegend &&
-    (fromJson? (α := Informal.Graph.GraphData) (toJson uncaptured)).isOk &&
-    match (toJson uncaptured).getObj? with
+  model.legends == graph.legends &&
+    !mentionsMathlib model.fullLegend && !mentionsMathlib ordinary.fullLegend &&
+    !graph.legends.any mentionsMathlib &&
+    (fromJson? (α := Informal.Graph.GraphData) (toJson graph)).isOk &&
+    match (toJson graph).getObj? with
     | .error _ => false
     | .ok fields =>
       let forged := Json.obj (fields.insert "legends" (.arr #[]))

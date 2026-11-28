@@ -518,12 +518,23 @@ def groupGraphLegendGroups : Array LegendGroup :=
     }
   ]
 
+private def NodeData.normalizeAssessment (node : NodeData) : NodeData :=
+  let (statementStatus, proofStatus) :=
+    (node.assessment.map statusesForAssessment).getD (.unassessed, .unassessed)
+  { node with
+    statementStatus
+    proofStatus
+    actionableStage := node.assessment.bind actionableStageForAssessment? }
+
+private def GraphModel.normalizeAssessments (model : GraphModel) : GraphModel :=
+  { model with nodes := model.nodes.map NodeData.normalizeAssessment }
+
 /-- The editor and the finalized browser graph select this legend from the
-typed statement status. -/
+assessment-derived statement status. -/
 def GraphModel.fullLegend (model : GraphModel) : Legend := {
   kind := "full"
   note := graphLegendFullViewNote
-  groups := graphLegendGroups (model.nodes.any (·.statementStatus == .mathlib)) }
+  groups := graphLegendGroups (model.normalizeAssessments.nodes.any (·.statementStatus == .mathlib)) }
 
 private def groupLegend : Legend := {
   kind := "group"
@@ -750,7 +761,7 @@ def GraphModel.canonicalize (model : GraphModel) : GraphModel := {
 
 /-- The legends for the available views, without generating their DOT. -/
 def GraphModel.legends (model : GraphModel) : Array Legend :=
-  let model := model.canonicalize
+  let model := model.canonicalize.normalizeAssessments
   model.legendsFor !(groupViewParents model.toGraph).isEmpty
 
 /--
@@ -1354,9 +1365,12 @@ private def mkGraphVariants (graph : Graph String) (parents : Array Name) (optio
       }
     #[fullVariant, groupVariant] ++ parentVariants
 
-/-- Finish a semantic model by materializing every public projection and render variant once. -/
+/-- Finish a semantic model by materializing every public projection and render
+variant once. Assessment-derived statuses and actionability are normalized from
+`node.assessment`, so models with wire-valid assessments round-trip through
+`FromJson GraphData`. -/
 def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOptions) : GraphData :=
-  let model := model.canonicalize
+  let model := model.canonicalize.normalizeAssessments
   let graph := model.toGraph
   let groups := groupDataForGraphFromMetadata graph model.groupMetadata
   let groupTitles := groups.foldl (init := ({} : Lean.NameMap String)) fun acc group =>

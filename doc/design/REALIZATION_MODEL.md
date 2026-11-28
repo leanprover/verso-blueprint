@@ -44,8 +44,9 @@ checkout path. The document key encodes the typed module name losslessly.
 Markdown docstrings bind Lean's stored string. Verso docstrings bind the
 elaborated tree and supported decoded extension data. Local references bind
 through stable binder positions, and resolved global names retain their identity.
-Unsupported extensions leave the prose selection unavailable. Rebuilding updates
-compiled content. Proof-only changes leave statement bindings current when the
+An unsupported extension leaves the canonical review content unavailable. A
+verified adopted docstring can still supply the displayed prose. Rebuilding
+updates compiled content. Proof-only changes leave statement bindings current when the
 selected statement and its meaning stay the same. A change to a selected
 statement, prose body or compiled docstring changes its binding. Directive
 header options can change dependency selection independently of the local

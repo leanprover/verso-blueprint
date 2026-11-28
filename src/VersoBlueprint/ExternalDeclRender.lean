@@ -27,17 +27,15 @@ def ConstantInfo.originalKind (env : Environment) (info : ConstantInfo) : Option
   else
     some (ConstantKind.ofConstantInfo info)
 
-/-- Shared presentation descriptor for an exported `.axiomInfo` view recovered
-from its original `ConstantKind`. Covers `.thm`, `.defn`, `.opaque`, and genuine
-`.axiom`; returns `none` for missing or non-axiom-exported kinds so callers fall
-back conservatively. -/
-structure ExportedAxiomPresentation where
+/-- The CSS class, kind marker and keyword shown for a Lean declaration. -/
+structure ExternalDeclPresentation where
   kindClass : String
   kindMarker : String
   keywordText : String
 deriving Repr, DecidableEq, Inhabited
 
-def ConstantKind.exportedAxiomPresentation? : ConstantKind → Option ExportedAxiomPresentation
+/-- Recover the presentation of a declaration exported as an `.axiomInfo` view. -/
+def ConstantKind.exportedAxiomPresentation? : ConstantKind → Option ExternalDeclPresentation
   | .thm => some { kindClass := "theorem", kindMarker := "theorem", keywordText := "theorem" }
   | .defn => some { kindClass := "def", kindMarker := "def", keywordText := "def" }
   | .opaque => some { kindClass := "opaque", kindMarker := "opaque", keywordText := "opaque" }
@@ -371,11 +369,6 @@ private def kindMarkerOfDeclType : Verso.Genre.Manual.Block.Docstring.DeclType �
   | .quotPrim _ => "primitive"
   | .other => "def"
 
-private structure ExternalDeclPresentation where
-  kindClass : String
-  kindMarker : String
-  keywordText : String
-
 structure ExternalDeclHeaderBadge where
   className : String
   text : String
@@ -415,7 +408,7 @@ private def keywordTextOfDefinitionSafety (safety : DefinitionSafety) (base : St
 private def externalDeclPresentation
     (env : Environment)
     (declType : Verso.Genre.Manual.Block.Docstring.DeclType) (cinfo : ConstantInfo) :
-    ExternalDeclPresentation :=
+    Data.ExternalDeclPresentation :=
   let kindMarker := kindMarkerOfDeclType declType
   match cinfo with
   | .defnInfo defn =>
@@ -436,8 +429,7 @@ private def externalDeclPresentation
     -- opaques as `.axiomInfo`; recover their original declaration presentation
     -- while keeping genuine axioms and unrecovered views conservative.
     match (Data.ConstantInfo.originalKind env cinfo).bind Data.ConstantKind.exportedAxiomPresentation? with
-    | some pres =>
-      { kindClass := pres.kindClass, kindMarker := pres.kindMarker, keywordText := pres.keywordText }
+    | some presentation => presentation
     | none => { kindClass := kindMarker, kindMarker, keywordText := kindMarker }
   | _ =>
       {

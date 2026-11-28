@@ -34,6 +34,18 @@ A separate *consumer proof marker*.
 A separate *consumer proof marker*.
 :::
 
+:::theorem "external.docstring.bareLocal" (lean := "ExternalDocstringFixture.bareLocal") (leanDocstring := "ExternalDocstringFixture.bareLocal")
+:::
+
+:::theorem "external.docstring.snippetBinder" (lean := "ExternalDocstringFixture.snippetBinder") (leanDocstring := "ExternalDocstringFixture.snippetBinder")
+:::
+
+:::theorem "external.docstring.ambiguous" (lean := "ExternalDocstringFixture.ambiguous") (leanDocstring := "ExternalDocstringFixture.ambiguous")
+:::
+
+:::theorem "external.docstring.inheritedWithOwnComment" (lean := "ExternalDocstringFixture.inheritedWithOwnComment") (leanDocstring := "ExternalDocstringFixture.inheritedWithOwnComment")
+:::
+
 :::theorem "external.docstring.undocumented" (lean := "ExternalDocstringFixture.undocumented") (leanDocstring := "ExternalDocstringFixture.undocumented")
 :::
 

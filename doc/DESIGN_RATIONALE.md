@@ -298,10 +298,11 @@ The same flow can be read as four contracts:
    `Node.proseView`, `usesOn`, and `nativeRefsOn` are derived presentation
    helpers, not alternate semantic storage or completion authority.
 
-   Fenced Rust and markup realizations bind the original body bytes. Capture
-   verifies that the enclosing fence matches the current file at its recorded
-   UTF-16 range. An edit that moves or changes the fence requires rebuilding
-   the owning module before capture can use it again.
+   Capture takes Lean declarations and docstrings from the loaded compiled
+   artifacts. The owning module also retains the authored bodies of Verso
+   directives and Rust and markup fences at elaboration time. Rebuilding that
+   module updates those selections. Only explicitly authored external files
+   use the disk provider. Recorded source ranges support presentation.
 
    Pure `Validation` and `Translations` functions check contract shape, subject,
    content binding and observation suitability. They do not authenticate who
@@ -327,7 +328,11 @@ The same flow can be read as four contracts:
    proof bodies; implementation identity also includes the selected declaration's
    own body. Prerequisite completion remains a separate gate, so a proof becoming
    admitted preserves its statement review without completing a proof-dependent
-   claim. Selected prose and foreign sources remain conservatively byte-bound.
+   claim. Authored prose, foreign sources and compiled Markdown docstrings bind
+   their selected text. Compiled Verso docstrings bind a structural encoding of the
+   elaborated tree and its supported extension payloads. Capture can verify an
+   adopted docstring for display even when its canonical content is unavailable.
+   In that case, the visible prose cannot discharge a review requirement.
    The [freshness contract](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
    specifies exact scope, structural-equality limits and binding migration.
 

@@ -70,7 +70,7 @@ run_cmd liftTermElabM do
     "A proposition definition supplies statement content without an artificial proof role"
   let documented ← obtain (← NativeSource.prepareDocumented
     { request with canonical := `RealizationAdapterFixture.number })
-  ensure (documented.format == `markdown && documented.content == "An unsupported definition. " &&
+  ensure (documented.format == `markdown && documented.content.toOption == some "An unsupported definition. " &&
       documented.toPrepared.roles == #[`implementation])
     "Compiled Markdown source must support definitions"
   let moduleIdx ← match (← getEnv).getModuleIdxFor? request.canonical with
@@ -80,9 +80,10 @@ run_cmd liftTermElabM do
     | throwError "Missing imported package identity"
   let documentedRequest := { request with canonical := `RealizationAdapterFixture.versoDocstring }
   let verso ← obtain (← NativeSource.prepareDocumented { documentedRequest with package? := some package })
-  ensure (verso.format == `verso && verso.content.contains "é 😀" &&
-    verso.content.contains (Vir.nameKey ``Lean.Doc.Data.Const) && verso.content.contains (Vir.nameKey ``Lean.Doc.Data.LeanTerm) &&
-    verso.content.contains (Vir.nameKey ``Lean.Doc.Data.Atom))
+  let content ← obtain verso.content
+  ensure (verso.format == `verso && content.contains "é 😀" &&
+    content.contains (Vir.nameKey ``Lean.Doc.Data.Const) && content.contains (Vir.nameKey ``Lean.Doc.Data.LeanTerm) &&
+    content.contains (Vir.nameKey ``Lean.Doc.Data.Atom))
     "Compiled Verso must retain the name, term and keyword payloads"
   match ← NativeSource.prepareDocumented { documentedRequest with package? := some "wrong-package" } with
   | .error diagnostic => ensure (diagnostic.code == "source-association-unavailable") "Wrong package diagnostic"
@@ -301,8 +302,9 @@ run_cmd liftTermElabM do
     `adapterFixture `RealizationAdapterFixture.«état😀»)
   ensure (documented.format == `verso)
     "Own native format metadata must select Verso"
-  ensure (documented.content.contains "texte" && documented.content.contains "😀 λ" &&
-    documented.content.contains (Vir.nameKey ``Lean.Doc.Data.Const))
+  let content ← obtain documented.content
+  ensure (content.contains "texte" && content.contains "😀 λ" &&
+    content.contains (Vir.nameKey ``Lean.Doc.Data.Const))
     "Exact own source body includes authored whitespace, markup and Unicode"
   ensure (documented.moduleName == `VersoBlueprintTests.BlueprintRealizationAdapter.Provider &&
     documented.declaration == witness (Name.str `RealizationAdapterFixture "état😀"))
@@ -342,7 +344,7 @@ run_cmd liftTermElabM do
     RealizationAdapterFixture.prepareOwnDocstring `adapterFixture `RealizationAdapterFixture.reflexivity
   let markdown ← obtain markdown
   ensure (markdown.format == `markdown &&
-    markdown.content == "Every natural number equals itself. Raw Markdown, with **emphasis**. ")
+    markdown.content.toOption == some "Every natural number equals itself. Raw Markdown, with **emphasis**. ")
     "Markdown retains its exact own raw body and native format"
 
 run_cmd liftTermElabM do
@@ -359,7 +361,7 @@ run_cmd liftTermElabM do
   let documented ← obtain (← RealizationAdapterFixture.prepareOwnDocstring
     `adapterFixture `RealizationAdapterFixture.noOriginalComment)
   ensure (documented.format == `markdown &&
-    documented.content == "Injected metadata is not an original modifier comment.")
+    documented.content.toOption == some "Injected metadata is not an original modifier comment.")
     "A direct compiled docstring needs no literal source comment"
 
 -- Exercise the pilot's actual involution and package-specific statements, beyond
@@ -372,8 +374,9 @@ run_cmd liftTermElabM do
     RealizationAdapterFixture.toggle (RealizationAdapterFixture.toggle flag) = flag)
   let checked ← obtain (← NativeLean.check `adapterFixture documented.declaration expected)
   ensure (checked.observation.outcome == .passed) "Actual two-case involution must complete"
-  ensure (documented.format == `verso && documented.content.contains "two-state" &&
-    documented.content.contains "é 😀" && documented.content.contains "Flag")
+  let content ← obtain documented.content
+  ensure (documented.format == `verso && content.contains "two-state" &&
+    content.contains "é 😀" && content.contains "Flag")
     "The compiled Flag account retains its structure, Unicode and name link"
   let selectedPackage ← `(term| RealizationAdapterFixture.Involutive RealizationAdapterFixture.togglePackage)
   let selected ← obtain (← NativeLean.check `adapterFixture documented.declaration selectedPackage)
@@ -411,7 +414,7 @@ run_cmd liftTermElabM do
   ensure (documented.format == `markdown && documented.roles == #[`statement, `proof] &&
     documented.declaration == witness `RealizationAdapterFixture.reflexivity &&
     documented.moduleName == `VersoBlueprintTests.BlueprintRealizationAdapter.Provider &&
-    documented.content.contains "**emphasis**")
+    documented.content.toOption.any (·.contains "**emphasis**"))
     "Standalone source preserves the exact roles, owner and Markdown"
   let expected ← `(term| ∀ n : Nat, n = n)
   let semanticDiagnostic : Diagnostic := {
@@ -693,7 +696,9 @@ run_cmd liftTermElabM do
     moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.ParserSource }
   let nat ← obtain (← select ``RealizationParserFixture.versoLinkNat)
   let int ← obtain (← select ``RealizationParserFixture.versoLinkDirect)
-  ensure (nat.content != int.content && nat.format == `verso && int.format == `verso)
+  let natContent ← obtain nat.content
+  let intContent ← obtain int.content
+  ensure (natContent != intContent && nat.format == `verso && int.format == `verso)
     "Compiled docstrings must bind the distinct targets of identical link text"
   for inherited in #[``RealizationParserFixture.standaloneInherited,
       ``RealizationParserFixture.renamedInherited,

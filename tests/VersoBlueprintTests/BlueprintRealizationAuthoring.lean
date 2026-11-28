@@ -511,9 +511,8 @@ run_cmd liftTermElabM do
         | .error _ => false
         | .ok prepared => prepared.declaration == witness)
       "A plain native declaration must not depend on reading its owning source file"
-    ensure (expectedResult.request.documents.isEmpty &&
-      expectedResult.request.witness == witness)
-      "A compiled expected goal needs no disk document and must retain its witness"
+    ensure (expectedResult.request.witness == witness)
+      "A compiled expected goal request must retain its witness"
     let .ok checked := expectedResult.result
       | throwError "Independent expected goal did not run with an unreadable owning file"
     ensure (checked.observation.outcome == .passed && checked.goal.documents.isEmpty)

@@ -99,6 +99,8 @@ private def canonicalDiagnostics [Ord α] [BEq α] (issues : Array (α × Diagno
 structure Snapshot where
   registry : Registry
   uses : Array SelectedUse
+  /-- Verified own docstring selections, including those without canonical review content. -/
+  verifiedDocstrings : Array DocumentKey := #[]
   /-- Source/provider diagnostics are distinct from native proof outcomes. -/
   sourceDiagnostics : SourceDiagnostics := {}
   /-- Fresh native classification for inventory only; Registry remains completion authority. -/
@@ -248,6 +250,7 @@ def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment
 private structure Collected where
   input : Input := {}
   observations : Array (Origin × RequirementKey × Observation) := #[]
+  verifiedDocstrings : Array DocumentKey := #[]
   sourceDiagnostics : SourceDiagnostics := {}
   uses : Array UseDeclaration := #[]
   nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
@@ -319,13 +322,12 @@ def ExpectedRequest.expected (request : ExpectedRequest) : Name :=
 def ExpectedRequest.origin (request : ExpectedRequest) : Origin :=
   request.specification.origin
 
-/-- What an expected-goal answer answers. The recipe resolves its witness and
-documents from earlier results, so they belong to its identity. -/
+/-- An expected-goal observation is keyed by its proposition, project and the
+witness resolved by the capture recipe. -/
 structure ExpectedKey where
   project : Name
   expected : Name
   witness : ObjectKey
-  documents : Array DocumentKey
   deriving BEq, Hashable
 
 /-- A compiled registration and its optional docstring request. -/
@@ -662,7 +664,9 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
                     subject := (toJson source.destination.subject).compress
                     message := "Direct native docstring format does not match its authored realization context" }
                   pure (.error diagnostic)
-                else pure (.ok documented.content)
+                else
+                  collected := { collected with verifiedDocstrings := collected.verifiedDocstrings.push selectedKey }
+                  pure documented.content
           let selectedValue ← match selectedText with
             | .ok text => pure text
             | .error diagnostic => do
@@ -791,7 +795,7 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
       let some updated := model.attachDeclarationRequirement? expectedKey | noOwner
       full (← providers.specification goalRequest.specification)
       let checked ← one (← providers.expected {
-        project := goalRequest.project, expected := goalRequest.expected, witness, documents := #[] })
+        project := goalRequest.project, expected := goalRequest.expected, witness })
       let input := { collected.input with
         realizations := collected.input.realizations.map fun contribution =>
           if contribution.value == model && isOrdinaryRealization contribution then
@@ -1039,6 +1043,7 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
       return { origin, value := { id := origin.id, requirement := key, binding, observation } }
   return {
     registry, uses
+    verifiedDocstrings := canonical collected.verifiedDocstrings
     sourceDiagnostics := {
       nodes := canonicalDiagnostics collected.sourceDiagnostics.nodes
       documents := canonicalDiagnostics collected.sourceDiagnostics.documents }
@@ -1104,7 +1109,7 @@ def evaluate (p : Plan) (observations : Observations) : Except (Array Diagnostic
       answerFor "specification" request.expected.toString specifications request
     expected := fun request =>
       answerFor "expected" request.expected.toString expected request (whenOk fun checked =>
-        checked.observation.witness == request.witness && checked.goal.documents == request.documents &&
+        checked.observation.witness == request.witness && checked.goal.documents.isEmpty &&
           checked.goal.context == request.witness.context) }
   let collected ← (assemble providers p).run
   finish collected
@@ -1181,7 +1186,7 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
       specification := fun key => answerOnce specifications key
         (ownedDefinition key.expected key.origin).run
       expected := fun key => answerOnce expected key
-        (NativeLean.checkSpecification key.project key.witness key.expected key.documents semantics inspection) }
+        (NativeLean.checkSpecification key.project key.witness key.expected #[] semantics inspection) }
     -- Shared pure recipe resolves dependent arguments and ordered fatal checks.
     -- Its temporary input is not admitted and never escapes this boundary.
     match ← (assemble providers p).run with

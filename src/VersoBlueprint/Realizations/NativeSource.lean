@@ -51,10 +51,11 @@ structure Prepared where
   statementContext : Option String := none
   semanticDiagnostics : Array Diagnostic := #[]
 
-/-- An owned declaration and its compiled docstring content. -/
+/-- An owned declaration with a verified direct, nonempty docstring. -/
 structure Documented extends Prepared where
   format : Name
-  content : String
+  /-- Canonical review content, which may be unavailable for a displayable docstring. -/
+  content : Except Diagnostic String
 
 private def checkOwner (request : Request) : CoreM (Except Diagnostic ConstantInfo) := do
   let name := request.canonical
@@ -150,17 +151,15 @@ def prepareDocumented (request : Request)
   let doc ← match ← ownDocstringMetadata request.canonical with
     | .ok doc => pure doc
     | .error diagnostic => return .error diagnostic
-  let encoded : Except Diagnostic (Name × String) := match doc with
+  let empty := issue "missing-docstring" request.canonical "Empty compiled docstring"
+  let (format, content) ← match doc with
     | .inl markdown =>
-      if blank markdown then .error (issue "missing-docstring" request.canonical "Empty compiled docstring")
-      else .ok (`markdown, markdown)
+      if blank markdown then return .error empty
+      pure (`markdown, .ok markdown)
     | .inr verso =>
-      if verso.text.isEmpty && verso.subsections.isEmpty then
-        .error (issue "missing-docstring" request.canonical "Empty compiled docstring")
-      else (Docstring.canonicalVersoDocstring verso).map (`verso, ·)
-  match encoded with
-  | .error diagnostic => return .error { diagnostic with subject := request.canonical.toString }
-  | .ok (format, content) =>
-    return .ok { toPrepared := ← preparedAt request ranges info semantics, format, content }
+      if verso.text.isEmpty && verso.subsections.isEmpty then return .error empty
+      pure (`verso, (Docstring.canonicalVersoDocstring verso).mapError fun diagnostic =>
+        { diagnostic with subject := request.canonical.toString })
+  return .ok { toPrepared := ← preparedAt request ranges info semantics, format, content }
 
 end Informal.Realizations.NativeSource

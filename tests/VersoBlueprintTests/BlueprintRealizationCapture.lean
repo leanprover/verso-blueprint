@@ -352,7 +352,7 @@ run_cmd liftTermElabM do
   let some leftProvider := docObservations.documented.find? (·.request == leftRequest)
     | throwError "Missing native docstring provider observation"
   let expectedDocText ← match leftProvider.result with
-    | .ok documented => pure documented.content
+    | .ok documented => obtain documented.content
     | .error issue => throwError "Native docstring provider failed: {repr issue}"
   ensure (generatedSelections.size == 2 && !expectedDocText.trimAscii.isEmpty &&
     leftSelectionKey != rightSelectionKey &&
@@ -389,7 +389,7 @@ run_cmd liftTermElabM do
         let some provider := observations.documented.find? (·.request == request)
           | throwError "Selected native docstring lost its provider observation"
         match provider.result with
-        | .ok documented => pure documented.content
+        | .ok documented => obtain documented.content
         | .error issue => throwError "Selected native docstring provider failed: {repr issue}"
     ensure (document.text == expectedText) "Selected document differs from the compiled content"
   for evidence in registry.evidence do
@@ -769,7 +769,7 @@ run_cmd liftTermElabM do
     message := "Injected failure for diagnostic propagation control" }
   let failingSemantics : NativeLean.SemanticContext := fun _ _ _ => pure (.error semanticDiagnostic)
   let checkedWithoutContext ← obtain (← NativeLean.check `blueprintFixtures
-    originalChecked.observation.witness (mkCIdent expected.request.expected) expected.request.documents failingSemantics)
+    originalChecked.observation.witness (mkCIdent expected.request.expected) #[] failingSemantics)
   ensure (checkedWithoutContext.semanticContext.isNone &&
     checkedWithoutContext.semanticDiagnostics == #[semanticDiagnostic])
     "Native expected-goal check dropped its semantic-context failure"
@@ -805,10 +805,11 @@ run_cmd liftTermElabM do
     { observations with expected := observations.expected.push unrequestedAnswer })
   ensure (unrequested.registry.contributions == snapshot.registry.contributions)
     "An unrequested expected-goal answer changed the snapshot"
-  -- Compiled expectations are identified by owner and witness.
-  let unrelated : DocumentKey := ⟨⟨`rocq, `unrequested⟩, "foreign.v"⟩
+  -- The request identifies its witness. Compiled goal answers carry no documents.
+  let wrongWitness := { expected.request.witness with native := "Other.witness" }
   rejects "missing-observation" { observations with expected := observations.expected.modify 0 fun entry =>
-    { entry with request := { entry.request with documents := #[unrelated] } } }
+    { entry with request := { entry.request with witness := wrongWitness } } }
+  let unrelated : DocumentKey := ⟨⟨`rocq, `unrequested⟩, "foreign.v"⟩
   rejects "mismatched-observation" { observations with expected := observations.expected.modify 0 fun entry =>
     { entry with result := .ok { originalChecked with goal := { originalChecked.goal with documents := #[unrelated] } } } }
   rejects "missing-observation" { observations with specifications := observations.specifications.modify 0 fun entry =>
