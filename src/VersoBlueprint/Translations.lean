@@ -133,14 +133,15 @@ private def issue [ToJson α] (code : String) (subject : α) (message : String)
   { code, subject := (toJson subject).compress, message, origins := canonical origins }
 
 private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
-    (family : String) (key : α → κ) (records : Array (Contribution α)) : Array Diagnostic := Id.run do
+    (family : String) (key : α → κ) (records : Array (Contribution α))
+    (extraConflict : Array (Contribution α) → Bool := fun _ => false) : Array Diagnostic := Id.run do
   let mut buckets : Std.HashMap κ (Array (Contribution α)) := {}
   for record in records do
     let k := key record.value
     buckets := buckets.insert k ((buckets[k]?.getD #[]).push record)
   let mut diagnostics := #[]
   for (k, bucket) in buckets do
-    if (values bucket).size > 1 then
+    if (values bucket).size > 1 || extraConflict bucket then
       diagnostics := diagnostics.push <| issue "semantic-conflict" k
         s!"Incompatible {family} definitions" (bucket.map (·.origin))
   return diagnostics
@@ -681,11 +682,16 @@ def admitWithEvidence (input : Input)
   let structureProducers := producerBuckets input.structuralProducers
   let evidenceProducers := producerBuckets (producerRecords "evidence" input.evidence) structureProducers
   let allProducers := evidenceProducers.fold (fun out id bucket => out.insert id bucket) structureProducers
+  -- Capture owns dependency-selection gates, even if an authored contract
+  -- with the same key happens to describe the identical check.
+  let requirementIssues := familyIssues "requirement" (·.key) requirementRecords fun bucket =>
+    bucket.any (! ·.origin.generated) && bucket.any fun record =>
+      record.origin.generated && record.value.expected == .check dependencySelectionValidator
   let diagnostics := producerIssues allProducers ++
     familyIssues "node" (·.label) input.nodes ++ familyIssues "document" (·.key) input.documents ++
     familyIssues "object" (·.key) input.objects ++ familyIssues "realization" (·.key) input.realizations ++
     familyIssues "translation" (·.key) input.translations ++ familyIssues "claim" (·.key) input.claims ++
-    familyIssues "requirement" (·.key) requirementRecords ++ r.evidenceIssues input.evidence evidence ++
+    requirementIssues ++ r.evidenceIssues input.evidence evidence ++
     familyIssues "binding input" (fun value => (value.subject, value.name)) input.bindingInputs ++ r.referenceIssues
   unless diagnostics.isEmpty do throw (canonical diagnostics)
   let subjects := r.realizations.flatMap (fun value => #[Subject.realization value.key] ++

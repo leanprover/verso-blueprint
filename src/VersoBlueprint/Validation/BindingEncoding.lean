@@ -53,6 +53,30 @@ def subject : Subject → Json
 def requirementKey (value : RequirementKey) : Json :=
   tagged "requirement-key" #[subject value.subject, name value.name]
 
+def origin (value : Origin) : Json :=
+  tagged "origin" #[name value.id, name value.moduleName, .str value.source, .bool value.generated]
+
+private def useOriginTag : Data.UseOrigin → String
+  | .manual => "manual"
+  | .automatic => "automatic"
+
+private def useIntentTag : Data.UseIntent → String
+  | .regular => "regular"
+  | .auxiliary => "auxiliary"
+  | .technical => "technical"
+
+/-- Bind exact use targets and resolved contracts. Unresolved selections retain
+their diagnostic code and producer identities independently of display text. -/
+def selectedUse (source : Name) (targetContext : Option Context) (realization : Option Name)
+    (role : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
+  let selection := match selected with
+    | .ok keys => tagged "selected" #[.arr (keys.map requirementKey)]
+    | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.origins.map origin)]
+  tagged "selected-use" #[
+    name source, (targetContext.map context).getD .null, (realization.map name).getD .null,
+    name role, name reference.label, .str (useOriginTag reference.origin),
+    .str (useIntentTag reference.intent), selection]
+
 def document (value : Document) : Json :=
   tagged "document" #[documentKey value.key, Json.str value.text]
 

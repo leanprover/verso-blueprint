@@ -839,8 +839,9 @@ dependencies and its proof contributes proof dependencies. The value of a
 proposition definition such as `def Derived : Prop := S ∧ True` supplies its
 statement, so a reference to `S` contributes a statement dependency. A data
 definition owns both kinds of dependency through its implementation. Blueprint
-assigns these roles per checked declaration, including in blocks that contain
-several declarations. At an unassociated
+classifies each checked declaration's dependencies by role, including in blocks
+that contain several declarations. Inferred uses on a label gate every checked
+declaration in that label's corresponding role model. At an unassociated
 definition, theorem, or opaque declaration, when helper expansion is enabled,
 each walk follows both its type and body, keeping the axis of the walk that
 reached it. For example, a helper's type can introduce a proof dependency when
@@ -1036,6 +1037,9 @@ declarations, declaration lookup, summaries, and progress. A declaration mention
 on both facets is counted once in inventory. Capture checks every selected native
 declaration independently against its own current source and contracts. An
 incomplete or missing proof attachment cannot borrow a sibling's successful check.
+Custom native bases on the same label are conjoined. A dependency selects one
+owner per declaration and role, so custom bases must avoid duplicating a
+declaration under the same role.
 
 With `autoDeps := true`, dependencies inferred from declarations attached to a
 proof contribute to the proof-side dependency track. Authored dependencies can

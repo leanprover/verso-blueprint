@@ -100,7 +100,8 @@ private def authoringIssue (code message : String) (origins : Array Realizations
 def authoringRecordIssues (records : Array AuthoringRecord) : Array Realizations.Diagnostic := Id.run do
   let mut issues := #[]
   for record in records do
-    if record.origin.id.isAnonymous || record.origin.moduleName.isAnonymous || record.project.isAnonymous ||
+    if record.origin.generated || record.origin.id.isAnonymous ||
+        record.origin.moduleName.isAnonymous || record.project.isAnonymous ||
         Realizations.blank record.origin.source || record.authored.sources.any (! ·.valid) ||
         record.authored.references.any (fun (key, doc) => !key.valid || doc.any (! ·.valid)) ||
         record.nativeGoals.any (fun (node, expected) => node.isAnonymous || expected.isAnonymous) then

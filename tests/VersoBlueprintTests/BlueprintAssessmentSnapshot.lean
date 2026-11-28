@@ -103,15 +103,13 @@ private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Boo
     (registry.resultForRequirement customDependentStatementCheck).complete &&
     (registry.resultForRequirement customDependentProofCheck).complete
 
-private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
+private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot)
+    (expectAdmittedProof : Bool := false) : Bool := Id.run do
   let registry := snapshot.registry
   let selectedUses := snapshot.uses.filter fun use =>
     use.source == mainDependentLabel && use.reference.label == label
-  let selectedDefault := match selectedUses[0]? with
-    | some use => match use.selected with
-      | .ok keys => keys.contains proofCheck && !keys.contains unfinishedAlternativeCheck
-      | .error _ => false
-    | none => false
+  let selects (role : Name) (requirement : RequirementKey) := selectedUses.any fun use =>
+    use.role == role && use.selected.toOption == some #[requirement]
   let some alternative := registry.realization? unfinishedAlternativeProof | return false
   let some alternativeRequirement := registry.requirement? unfinishedAlternativeCheck | return false
   let some alternativeDocument := registry.documents.find? (·.key == unfinishedAlternativeDocument) | return false
@@ -120,17 +118,19 @@ private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot) : 
   let some dependentProofRequirement := registry.requirement? mainDependentProofCheck | return false
   let defaultComplete := (registry.resultForRequirement proofCheck).complete
   let downstreamComplete := (registry.resultForRequirement mainDependentProofCheck).complete
-  return selectedUses.size == 1 && selectedDefault && alternative.role == `proof &&
+  let statementSelection : RequirementKey := ⟨mainDependentStatementCheck.subject, `statement.dependencySelection⟩
+  let proofSelection : RequirementKey := ⟨mainDependentProofCheck.subject, `proof.dependencySelection⟩
+  return selectedUses.size == 2 && selects `statement statementCheck && selects `proof proofCheck &&
+    alternative.role == `proof &&
     alternative.required.contains unfinishedAlternativeCheck &&
     alternativeRequirement.expected == .check `blueprint.unfinishedAlternative &&
     !alternativeDocument.text.isEmpty && !alternativeResult.localComplete &&
     alternativeResult.status == .pending &&
     (registry.resultFor (.realization unfinishedAlternativeProof)).status == .pending &&
-    !dependentStatementRequirement.prerequisites.contains unfinishedAlternativeCheck &&
-    dependentProofRequirement.prerequisites.contains proofCheck &&
-    dependentProofRequirement.prerequisites.contains mainDependentStatementCheck &&
-    !dependentProofRequirement.prerequisites.contains unfinishedAlternativeCheck &&
-    downstreamComplete == defaultComplete
+    dependentStatementRequirement.prerequisites == canonical #[statementCheck, statementSelection] &&
+    dependentProofRequirement.prerequisites == canonical #[mainDependentStatementCheck, proofCheck, proofSelection] &&
+    (registry.resultForRequirement mainDependentStatementCheck).complete &&
+    (if expectAdmittedProof then !defaultComplete && !downstreamComplete else defaultComplete && downstreamComplete)
 
 private def defaultUseSelectionDetails (snapshot : Realizations.Capture.Snapshot) : String := Id.run do
   let registry := snapshot.registry
@@ -406,7 +406,7 @@ run_cmd liftTermElabM do
       "A proof-valued def must retain statement and proof roles from one real native check"
     ensure (hasCustomNativeBase reviewedSnapshot)
       "A selected non-default native base must resolve its own proof and statement prerequisites"
-    ensure (hasDefaultUseSelection reviewedSnapshot)
+    ensure (hasDefaultUseSelection reviewedSnapshot (expectAdmittedProof := mode == "hole"))
       ("The native use must select its ordinary default proof while preserving the pending authored alternative: " ++
         defaultUseSelectionDetails reviewedSnapshot)
     let some currentBinding := reviewed.bindingFor aliceReview

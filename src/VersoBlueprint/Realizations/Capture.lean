@@ -36,10 +36,12 @@ private def contribution (family : Name) (key : Json) (value : α) : Contributio
   { origin := {
       id := Name.mkSimple (toJson (Vir.nameKey family, key)).compress
       moduleName := `VersoBlueprint.Realizations.Capture
-      source := "ordinary Blueprint source collection" }, value }
+      source := "ordinary Blueprint source collection", generated := true }, value }
 
 private def authoredContribution (origin : Origin) (family : Name) (index : Nat) (value : α) : Contribution α :=
-  { origin := { origin with id := Name.mkSimple (toJson (Vir.nameKey origin.id, Vir.nameKey family, index)).compress }, value }
+  { origin := { origin with
+      id := Name.mkSimple (toJson (Vir.nameKey origin.id, Vir.nameKey family, index)).compress
+      generated := false }, value }
 
 /-- Resolution failure stays an edge diagnostic, never a manufactured theorem status. -/
 structure SelectedUse where
@@ -52,32 +54,8 @@ structure SelectedUse where
   selected : Except Diagnostic (Array RequirementKey)
   deriving Repr
 
-private def useOriginTag : Data.UseOrigin → String
-  | .manual => "manual"
-  | .automatic => "automatic"
-
-private def useIntentTag : Data.UseIntent → String
-  | .regular => "regular"
-  | .auxiliary => "auxiliary"
-  | .technical => "technical"
-
-/-- Identity-bearing fields of the selected use, including the exact target
-contracts. Public display spellings and human-readable diagnostic wording are
-excluded from structural bindings. -/
 def SelectedUse.bindingData (edge : SelectedUse) : Json :=
-  let selection := match edge.selected with
-    | .ok keys => Json.arr #[Json.str "selected", Json.arr (keys.map BindingEncoding.requirementKey)]
-    | .error d => Json.arr #[Json.str "unresolved", Json.str d.code, Json.arr (d.origins.map fun (origin : Origin) =>
-        Json.arr #[Json.str (Vir.nameKey origin.id), Json.str (Vir.nameKey origin.moduleName), Json.str origin.source])]
-  Json.arr #[
-    Json.str (Vir.nameKey edge.source),
-    match edge.context with | some ctx => BindingEncoding.context ctx | none => .null,
-    match edge.realization with | some r => Json.str (Vir.nameKey r) | none => .null,
-    Json.str (Vir.nameKey edge.role),
-    Json.str (Vir.nameKey edge.reference.label),
-    Json.str (useOriginTag edge.reference.origin),
-    Json.str (useIntentTag edge.reference.intent),
-    selection]
+  BindingEncoding.selectedUse edge.source edge.context edge.realization edge.role edge.reference edge.selected
 
 /-- Provider errors retain their request's identity independently of the
 human-readable diagnostic subject, which may name a transitive dependency.
@@ -114,7 +92,7 @@ def Snapshot.diagnostics (snapshot : Snapshot) : Array Diagnostic :=
 /-- Ordinary native models retain their generated origin; authored alternatives
 do not silently join the default native summary or dependency contract. -/
 private def isOrdinaryRealization (record : Contribution Realization) : Bool :=
-  record.origin == (contribution `realization (BindingEncoding.realizationKey record.value.key) ()).origin
+  record.origin.generated
 
 private def ordinaryNativeRealizations (input : Input) (label : Name) : Array Realization :=
   canonical ((input.realizations.filter fun record =>
@@ -877,7 +855,8 @@ private def selectTarget (collected : Collected) (context : Context) (axis : Nam
       | return ← fail "invalid-native-contract" "Dependency declaration has no contract for its selected role"
     let validator := spec.validator
     let key : RequirementKey := ⟨.declaration model.key object, role⟩
-    let contracts := canonical ((input.requirements.filter (·.value.key == key)).map (·.value))
+    let contracts := canonical ((input.requirements.filter fun record =>
+      record.origin.generated && record.value.key == key).map (·.value))
     let #[contract] := contracts
       | return ← fail "invalid-native-contract" "Dependency requires its exact selected native role and completeness contract"
     unless checked.roles.contains role &&
@@ -933,7 +912,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
     (init := ({} : Std.HashMap RequirementKey Name)) fun out record =>
       if record.value.coverage == .dependencyClosure &&
           record.value.expected.isNativeDeclarationCheck &&
-          record.origin == (contribution `requirement (BindingEncoding.requirementKey record.value.key) ()).origin then
+          record.origin.generated then
         match record.value.expected with
         | .check validator => out.insert record.value.key validator
         | _ => out
@@ -962,7 +941,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
           key := selectionKey, expected := .check dependencySelectionValidator })
         bindingInputs := collected.input.bindingInputs.push (contribution `dependencySelection (BindingEncoding.requirementKey selectionKey) {
           subject, name := selectedUsesFor selectionKey
-          content := (toJson (relevant.map SelectedUse.bindingData)).compress }) } }
+          content := (Json.arr (relevant.map SelectedUse.bindingData)).compress }) } }
       collected := recordObservation collected selectionKey (.check {
         validator := dependencySelectionValidator
         outcome := if failures.isEmpty then .passed else .unavailable
@@ -970,6 +949,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
           else (toJson failures).compress })
   if additions.isEmpty then return collected
   return { collected with input.requirements := collected.input.requirements.map fun record =>
+    if !record.origin.generated then record else
     match additions[record.value.key]? with
     | none => record
     | some keys => { record with value.prerequisites := canonical (record.value.prerequisites ++ keys) } }

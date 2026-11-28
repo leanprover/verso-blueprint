@@ -19,6 +19,53 @@ namespace VersoBlueprintTests.BlueprintSemanticFingerprint
 private def ensure (condition : Bool) (message : String) : CoreM Unit :=
   unless condition do throwError message
 
+open Informal Realizations Validation in
+run_cmd liftCoreM do
+  let producer {α : Type} (id : Name) (value : α) : Contribution α :=
+    { origin := { id, moduleName := `BindingGolden }, value }
+  let node := `golden
+  let leanContext : Realizations.Context := ⟨`lean, `goldenProject⟩
+  let proseContext : Realizations.Context := ⟨`verso, `goldenProject⟩
+  let native : RealizationKey := ⟨node, `nativeStatement⟩
+  let prose : RealizationKey := ⟨node, `proseStatement⟩
+  let object : ObjectKey := ⟨leanContext, "Golden.witness"⟩
+  let document : DocumentKey := ⟨proseContext, "golden.md"⟩
+  let check : RequirementKey := ⟨.declaration native object, `statement⟩
+  let review : RequirementKey := ⟨.realization prose, `review⟩
+  let input : Translations.Input := {
+    nodes := #[producer `node { label := node, title := "Binding golden vectors" }]
+    documents := #[producer `doc { key := document, text := "Fixed statement prose (λ)." }]
+    objects := #[producer `object { key := object, resolution := .resolved }]
+    realizations := #[
+      producer `native {
+        key := native, context := leanContext, role := `statement
+        declarations := #[{ object, projection := .statement, required := #[check] }] },
+      producer `prose {
+        key := prose, context := proseContext, role := `statement
+        documents := #[document], required := #[review] }]
+    requirements := #[
+      producer `check { key := check, expected := .check statementValidator, coverage := .dependencyClosure },
+      producer `review { key := review, expected := .review `statementAgreement `mockReviewer, prerequisites := #[check] }]
+    bindingInputs := #[producer `context {
+      subject := check.subject, name := statementContext, content := "fixed compiled statement descriptor" }] }
+  let .ok registry := Translations.admit input | throwError "Binding golden model was rejected"
+  let reference : Data.UseRef := { label := node, origin := .automatic, intent := .technical }
+  let encode := BindingEncoding.selectedUse `dependent (some leanContext) (some `customBase) `statement reference
+  let selected := (encode (.ok #[check])).compress
+  let unresolved := (encode (.error {
+    code := "unavailable-native-contract", subject := "display subject", message := "display message"
+    origins := #[{ id := `site, moduleName := `Producer.Module, source := "module:producer", generated := true }] })).compress
+  ensure (registry.bindingFor review == some
+    "vbp-binding-sha256-v3:503b371f9df740fc6392924e0b5b29ee565eaa14fd59072b402b0f1af593f33d")
+    "Admitted review binding golden vector changed unexpectedly"
+  ensure (registry.bindingFor check == some
+    "vbp-binding-sha256-v3:ec0f908c4fea12fd7db2218947708a28d49e2d640a41e853ffd49952e2157d09")
+    "Admitted native check binding golden vector changed unexpectedly"
+  ensure (SHA256.text selected == "1914568cb7ed190ad7a35ceed807209c31790f6f0f24cb0add2bc4929ba0c84a")
+    "Resolved selected-use encoding golden vector changed unexpectedly"
+  ensure (SHA256.text unresolved == "e1b67e4ea384ae071a80460fa5926f46acc0c605905e354c79c4075bd4be058f")
+    "Unresolved selected-use encoding golden vector changed unexpectedly"
+
 private def sharedTree (depth : Nat) (leaf : Expr) : Expr :=
   match depth with
   | 0 => leaf
@@ -101,11 +148,11 @@ run_cmd liftCoreM do
   let requirementB : Informal.Realizations.RequirementKey := ⟨.realization keyB, `review⟩
   let makeInput (key : Informal.Realizations.RealizationKey)
       (requirement : Informal.Realizations.RequirementKey) : Informal.Translations.Input := {
-    nodes := #[⟨⟨`node, `MOCK_NAME_TEST, ""⟩, { label := `node, title := "Mock name test" }⟩]
-    documents := #[⟨⟨`doc, `MOCK_NAME_TEST, ""⟩, { key := document, text := "MOCK prose" }⟩]
-    realizations := #[⟨⟨`realization, `MOCK_NAME_TEST, ""⟩, {
+    nodes := #[⟨{ id := `node, moduleName := `MOCK_NAME_TEST }, { label := `node, title := "Mock name test" }⟩]
+    documents := #[⟨{ id := `doc, moduleName := `MOCK_NAME_TEST }, { key := document, text := "MOCK prose" }⟩]
+    realizations := #[⟨{ id := `realization, moduleName := `MOCK_NAME_TEST }, {
       key, role := `statement, context, documents := #[document], required := #[requirement] }⟩]
-    requirements := #[⟨⟨`requirement, `MOCK_NAME_TEST, ""⟩, {
+    requirements := #[⟨{ id := `requirement, moduleName := `MOCK_NAME_TEST }, {
       key := requirement, expected := .review `MOCK_REVIEW `MOCK_REVIEWER }⟩] }
   let .ok firstRegistry := Informal.Translations.admit (makeInput keyA requirementA)
     | throwError "First name-collision model rejected"

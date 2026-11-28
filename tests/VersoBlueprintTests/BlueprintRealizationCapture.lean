@@ -656,10 +656,8 @@ run_cmd liftTermElabM do
     duplicateSnapshot.sourceDiagnostics.nodes.any (·.1 == mirror))
     "One shared native check must retain owner-specific source availability and completion"
 
--- A plain native declaration never asks for its owning source path, so a
--- dependency whose module source is not on the source search path is still
--- captured. Under `lake build` the search path holds only the toolchain sources;
--- the control records no path, so locating the file would need that search.
+-- A plain native declaration is captured using only its compiled owner and
+-- ranges, even with a reader that rejects every path.
 run_cmd liftTermElabM do
   let state := Environment.informalExt.getState (← getEnv)
   let label := Name.mkSimple "storage.native"
@@ -669,19 +667,16 @@ run_cmd liftTermElabM do
     reference := { association.reference with provenance := .outWorkspace owner none } }
   ensure (!associations.isEmpty && associations.all (·.reference.provenance.sourcePath?.isNone))
     "The control must record no owning source path"
-  -- Without a source search path entry for the owner the old file lookup failed;
-  -- with one (an editor session) the control still holds but proves less.
-  if (← (← getSrcSearchPath).findModuleWithExt "lean" owner).isSome then return
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources := #[], uses := #[], nativeAssociations := associations })]
     registered := ({} : NameSet).insert label, facts := [], authored := #[], initialIssues := #[] }
   let plan := Capture.plan raw
-  let observations ← obtain (← Capture.observe plan)
+  let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
   let snapshot ← obtain (Capture.evaluate plan observations)
   let implementation := (⟨label, `lean⟩ : RealizationKey).forRole `implementation
   ensure (observations.native.all (·.result.isOk) && snapshot.diagnostics.isEmpty &&
     (snapshot.registry.resultFor (.realization implementation)).complete)
-    "A plain native declaration whose module source is not on the search path must still be captured"
+    "A plain native declaration must complete without a source read"
 
 -- Docstrings from Lean fences and incremental documents come from the same
 -- compiled metadata as top-level declarations.
@@ -898,6 +893,91 @@ run_cmd liftTermElabM do
     ensure (first.sourceDiagnostics == second.sourceDiagnostics &&
       first.registry.bindingFor proofKey == second.registry.bindingFor proofKey)
       "Reordering conflicting siblings selected a different native source"
+
+-- A dependency cannot choose between two ordinary custom bases for the same role.
+run_cmd liftTermElabM do
+  let state := Environment.informalExt.getState (← getEnv)
+  let target := Name.mkSimple "capture.complete"
+  let source := Name.mkSimple "capture.dependent"
+  let some targetNode := state.inventory.get? target | throwError "Missing complete declaration"
+  let some sourceNode := state.inventory.get? source | throwError "Missing proof dependent"
+  let #[association] := targetNode.nativeAssociations | throwError "Expected one native attachment"
+  let bases : Array RealizationKey := #[⟨target, `firstCustom⟩, ⟨target, `secondCustom⟩]
+  let targetNode := { targetNode with
+    sources := #[]
+    nativeAssociations := bases.map fun realization => { association with realization } }
+  let sourceNode := { sourceNode with
+    sources := #[]
+    uses := SourceData.usesFor source none `proof #[{ label := target }] }
+  let plan := Capture.plan { (Capture.Raw.ofState state) with
+    nodes := #[(target, targetNode), (source, sourceNode)], authored := #[] }
+  let observations ← obtain (← Capture.observe plan)
+  let snapshot ← obtain (Capture.evaluate plan observations)
+  for base in bases do
+    let some proof := snapshot.registry.realization? (base.forRole `proof)
+      | throwError "Missing custom proof realization"
+    ensure (proof.declarations.map (·.object.native) == #[toString ``complete])
+      "Both ordinary custom bases must own the same checked declaration"
+  let #[use] := snapshot.uses | throwError "Expected one dependent proof use"
+  let .error diagnostic := use.selected | throwError "Selected one of the competing custom bases"
+  let proof := key "capture.dependent" ``dependent
+  ensure (use.source == source && use.role == `proof && diagnostic.code == "ambiguous-native-contract" &&
+    diagnostic.subject == target.toString && (snapshot.assessmentFor target).requiredComplete &&
+    (snapshot.registry.localResult proof).complete && !(snapshot.registry.resultForRequirement proof).complete)
+    "Competing owners must block the dependency without invalidating either local proof"
+
+-- Authored contracts cannot take over a generated dependency-selection gate.
+run_cmd liftTermElabM do
+  let env ← getEnv
+  try
+    let nativeProof := key "capture.dependent" ``dependent
+    let selection := { nativeProof with name := `proof.dependencySelection }
+    let baseline ← obtain (← Capture.capture)
+    let some contract := baseline.registry.requirement? selection
+      | throwError "Missing generated dependency-selection gate"
+    ensure (contract.expected == .check dependencySelectionValidator)
+      "Expected a generated selection check"
+    Authoring.stage `dependencyGateCollision { requirements := #[contract] }
+    let rejectsCollision (result : Except (Array Diagnostic) Capture.Snapshot) : TermElabM Unit := do
+      let .error issues := result
+        | throwError "An authored duplicate took ownership of a generated dependency gate"
+      ensure (issues.any fun issue =>
+        issue.code == "semantic-conflict" && issue.subject == (toJson selection).compress &&
+        issue.origins.size == 2 && issue.origins.any (·.generated) && issue.origins.any (! ·.generated))
+        s!"Expected a collision naming both producers, got {repr issues}"
+    rejectsCollision (← Capture.capture)
+    let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+    let forged := raw.authored.map fun record =>
+      if record.authored.requirements.contains contract then
+        { record with origin.generated := true }
+      else record
+    ensure ((Environment.authoringRecordIssues forged).any (·.code == "invalid-authoring"))
+      "A persisted authoring record cannot mark itself generated"
+    let plan := Capture.plan { raw with authored := forged }
+    let observations ← obtain (← Capture.observe plan)
+    rejectsCollision (Capture.evaluate plan observations)
+  finally setEnv env
+
+-- A Lean source may only contribute a recognized native role.
+run_cmd liftTermElabM do
+  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let label := Name.mkSimple "capture.complete"
+  let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing native role control"
+  let #[association] := node.nativeAssociations | throwError "Expected one native attachment"
+  let raw := { raw with nodes := #[(label, { node with sources := #[], uses := #[] })], authored := #[] }
+  let observations ← obtain (← Capture.observe (Capture.plan raw))
+  let source : SourceData.SourceSelection := {
+    destination := ⟨association.realization, some `unexpected⟩
+    document := ⟨association.context, "invalid-role-control"⟩
+    source := .unavailable "This role control has no presentation range"
+    payload := .text "This source claims an unrecognized Lean role." }
+  let plan := Capture.plan { raw with nodes := #[(label, { node with sources := #[source], uses := #[] })] }
+  let rejectsUnknownRole {α : Type} (result : Except (Array Diagnostic) α) : TermElabM Unit := do
+    let .error #[issue] := result | throwError "Expected a single unknown native role diagnostic"
+    ensure (issue.code == "unknown-native-role" && issue.subject == (toJson source.destination.subject).compress)
+      s!"Wrong native role rejection: {repr issue}"
+  rejectsUnknownRole (← Capture.observe plan)
+  rejectsUnknownRole (Capture.evaluate plan observations)
 
 -- A proposition definition genuinely has one statement contract.
 @[blueprint "capture.propositionOnly"]
@@ -1322,5 +1402,50 @@ run_cmd liftTermElabM do
     ensure (rejected == unsupported && document.text.isEmpty == unsupported &&
       (snapshot.assessmentFor label).requiredComplete)
       s!"Expected exact local-context identity for {label} with native checks complete"
+
+-- Staging an exact authored copy of a native proof contract must not break
+-- downstream target selection before `connectUses` wires prerequisites.
+@[blueprint "capture.chainBottom"]
+theorem chainBottom : True := trivial
+
+@[blueprint "capture.chainMiddle" (proofUses := ["capture.chainBottom"])]
+theorem chainMiddle : True := chainBottom
+
+@[blueprint "capture.chainTop" (proofUses := ["capture.chainMiddle"])]
+theorem chainTop : True := chainMiddle
+
+run_cmd liftTermElabM do
+  let env ← getEnv
+  try
+    let bottom := Name.mkSimple "capture.chainBottom"
+    let middle := Name.mkSimple "capture.chainMiddle"
+    let top := Name.mkSimple "capture.chainTop"
+    let middleProof := key "capture.chainMiddle" ``chainMiddle
+    let topProof := key "capture.chainTop" ``chainTop
+    let baseline ← obtain (← Capture.capture)
+    let some middleContract := baseline.registry.requirement? middleProof
+      | throwError "Missing generated proof contract for middle theorem"
+    let topSelectedMiddle (snapshot : Capture.Snapshot) : Bool :=
+      match snapshot.uses.find? fun use =>
+          use.source == top && use.role == `proof && use.reference.label == middle with
+      | some use => match use.selected with
+        | .ok keys => keys == #[middleProof]
+        | .error _ => false
+      | none => false
+    ensure ((baseline.assessmentFor bottom).requiredComplete &&
+      (baseline.assessmentFor middle).requiredComplete &&
+      (baseline.assessmentFor top).requiredComplete &&
+      (baseline.registry.resultForRequirement topProof).complete &&
+      topSelectedMiddle baseline)
+      "Three-theorem chain baseline must select middle proof and complete"
+    Authoring.stage `authoredMiddleProofCopy { requirements := #[middleContract] }
+    let staged ← obtain (← Capture.capture)
+    ensure (staged.registry.requirement? middleProof == some middleContract &&
+      (staged.assessmentFor middle).requiredComplete &&
+      (staged.assessmentFor top).requiredComplete &&
+      (staged.registry.resultForRequirement topProof).complete &&
+      topSelectedMiddle staged)
+      "An identical authored copy of a native proof contract must not block downstream selection"
+  finally setEnv env
 
 end RealizationCaptureFixture

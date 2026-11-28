@@ -139,7 +139,8 @@ theorem customWitness : True := True.intro
 @[blueprint "assessment.customDependent" (proofUses := ["assessment.customBase"])]
 theorem customDependent : True := True.intro
 
-@[blueprint "assessment.mainDependent" (proofUses := ["assessment.statementProof"])]
+@[blueprint "assessment.mainDependent" (uses := ["assessment.statementProof"])
+  (proofUses := ["assessment.statementProof"])]
 theorem mainDependent : True := True.intro
 
 @[blueprint "assessment.docDependencyA"]
