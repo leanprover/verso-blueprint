@@ -66,11 +66,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Resolve release metadata
         id: resolve
+        env:
+          BP_EVENT_NAME: ${{ github.event_name }}
         run: |
+          extra_args=()
+          if [ "$BP_EVENT_NAME" = "pull_request" ]; then
+            extra_args+=(--skip-on-newer-checkout-release)
+          fi
           python3 ./scripts/emit_reference_release_matrix.py \
             --manifest "${{ steps.controller.outputs.manifest_path }}" \
             --controller-policy "${{ steps.controller.outputs.controller_policy }}" \
             --release "${{ steps.controller.outputs.release_id }}" \
+            "${extra_args[@]}" \
             --github-output >> "$GITHUB_OUTPUT"
 
   build-reference-blueprints:
@@ -222,6 +229,12 @@ jobs:
           python3 --version
       - name: Generate test blueprints
         run: ./scripts/generate-test-blueprints.sh
+      - name: Install browser test dependencies
+        run: |
+          python3 -m pip install uv
+          uv run --project tests/browser --extra test playwright install --with-deps chromium
+      - name: Validate test blueprints and browser regressions
+        run: ./scripts/validate-test-blueprints.sh --skip-generate --pytest-arg=--ignore=tests/browser/test_vir_client.py
       - name: Upload test blueprint artifact
         uses: actions/upload-artifact@v7
         with:

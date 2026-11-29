@@ -5,7 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.emit_reference_release_matrix import load_catalog
+from scripts.emit_reference_release_matrix import (
+    load_catalog,
+    maybe_skip_for_newer_checkout_release,
+)
 from scripts.blueprint_harness_projects import reference_release_payload
 
 
@@ -43,6 +46,31 @@ class ControllerReleasePolicyTests(unittest.TestCase):
             policy.write_text(json.dumps({**local_policy, "release_targets": [target35]}))
             with self.assertRaisesRegex(ValueError, "unknown release target `v4.34.0`"):
                 load_catalog(manifest, policy)
+
+    def test_newer_checkout_release_skips_incompatible_reference_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            base_payload = {
+                "manifest_path": "tests/harness/projects.json",
+                "release_id": "v4.35.0",
+                "rc": "",
+                "toolchain": "v4.35.0",
+                "verso_ref": "v4.35.0-patch1",
+                "branch": "v4.35.0",
+                "deploy_pages": True,
+                "reference_project_count": 2,
+                "reference_matrix": {"include": [{"project_id": "verso-flt"}]},
+            }
+            skipped = maybe_skip_for_newer_checkout_release(base_payload, root)
+            self.assertEqual(skipped["reference_project_count"], 0)
+            self.assertEqual(skipped["reference_matrix"], {"include": []})
+            self.assertFalse(skipped["deploy_pages"])
+
+            same_payload = {**base_payload, "release_id": "v4.36.0", "toolchain": "v4.36.0"}
+            unchanged = maybe_skip_for_newer_checkout_release(same_payload, root)
+            self.assertEqual(unchanged["reference_project_count"], 2)
+            self.assertTrue(unchanged["deploy_pages"])
 
 
 if __name__ == "__main__":

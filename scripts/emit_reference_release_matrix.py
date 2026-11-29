@@ -9,6 +9,7 @@ import sys
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.blueprint_harness_branches import active_release_branch
 from scripts.blueprint_harness_paths import detect_harness_layout
 from scripts.blueprint_harness_projects import (
     load_project_catalog,
@@ -16,6 +17,7 @@ from scripts.blueprint_harness_projects import (
     reference_release_payload,
     resolve_manifest_path,
 )
+from scripts.blueprint_harness_releases import release_branch_version
 
 
 def parse_args() -> argparse.Namespace:
@@ -38,6 +40,15 @@ def parse_args() -> argparse.Namespace:
         help="Release target id. Defaults to the current checkout release line.",
     )
     parser.add_argument(
+        "--skip-on-newer-checkout-release",
+        action="store_true",
+        help=(
+            "Skip external reference builds when the checked-out `lean-toolchain` targets a "
+            "strictly newer release line than `--release` (for release-line bootstrap PRs opened "
+            "before the new release branch exists)."
+        ),
+    )
+    parser.add_argument(
         "--github-output",
         action="store_true",
         help="Print GitHub Actions step outputs instead of plain JSON.",
@@ -56,12 +67,37 @@ def load_catalog(manifest_path: Path, controller_policy: Path | None = None):
     return load_project_catalog_data(raw, manifest_path)
 
 
+def maybe_skip_for_newer_checkout_release(
+    data: dict[str, object],
+    package_root: Path,
+) -> dict[str, object]:
+    checkout_release = active_release_branch(package_root)
+    target_release = str(data["release_id"])
+    if release_branch_version(checkout_release) <= release_branch_version(target_release):
+        return data
+    print(
+        f"[reference-release-matrix] checkout toolchain resolves to `{checkout_release}`, "
+        f"which is newer than target release `{target_release}`; skipping incompatible "
+        f"external reference builds (retarget this PR once branch `{checkout_release}` exists).",
+        file=sys.stderr,
+    )
+    return {
+        **data,
+        "deploy_pages": False,
+        "reference_project_count": 0,
+        "reference_matrix": {"include": []},
+    }
+
+
 def payload(args: argparse.Namespace) -> dict[str, object]:
     layout = detect_harness_layout(Path(__file__))
     manifest_path = resolve_manifest_path(args.manifest, layout.package_root)
     policy = Path(args.controller_policy).resolve() if args.controller_policy else None
     catalog = load_catalog(manifest_path, policy)
-    return reference_release_payload(manifest_path, catalog, args.release, layout.package_root)
+    data = reference_release_payload(manifest_path, catalog, args.release, layout.package_root)
+    if args.skip_on_newer_checkout_release:
+        data = maybe_skip_for_newer_checkout_release(data, layout.package_root)
+    return data
 
 
 def emit_github_output(data: dict[str, object]) -> None:
