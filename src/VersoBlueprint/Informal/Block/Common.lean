@@ -51,15 +51,10 @@ def appendExternalRenderFailureSummary (title : String) (count : Nat) : String :
     s!"{title}; {externalRenderFailureSummaryText count}"
 
 structure BlockStatusMark where
-  status : Data.ProvedStatus := .incomplete {}
+  classSuffix : String
+  symbol : String
   title : String
-  symbolOverride? : Option String := none
 deriving Repr, Inhabited
-
-def BlockStatusMark.text (s : BlockStatusMark) : String :=
-  match s.symbolOverride? with
-  | some txt => txt
-  | none => s.status.presentation.statusMarkSymbol
 
 def codeHoverListItem (body : Output.Html) : Output.Html :=
   open Verso.Output.Html in
@@ -133,10 +128,7 @@ def declarationStatusPresentation (status : Option Data.ProvedStatus) (present :
     externalPanelText := "awaiting capture"
     externalHeaderText := "awaiting capture"
     codeDeclClass := "bp_code_decl_status_awaiting"
-    externalDeclClass := "bp_external_decl_awaiting"
-    codeEntryClassSuffix := "awaiting"
-    codeEntrySymbol := "…"
-    statusMarkSymbol := "…" }
+    externalDeclClass := "bp_external_decl_awaiting" }
 
 def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
   if missing > 0 then

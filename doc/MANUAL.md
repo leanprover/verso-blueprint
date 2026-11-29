@@ -1580,7 +1580,7 @@ contract and examples.
 The graph uses two orthogonal status tracks:
 
 - statement border:
-  `Unassessed`, `Blocked`, `Ready to formalize`, `Formalized`, `In Mathlib`
+  `Unassessed`, `Blocked`, `Ready to formalize`, `Formalized`
 - proof fill:
   `Unassessed`, `No proof status`, `Lean code incomplete`,
   `Locally formalized`, `Locally formalized + dependencies complete`

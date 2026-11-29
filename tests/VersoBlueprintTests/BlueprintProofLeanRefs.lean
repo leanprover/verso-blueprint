@@ -83,7 +83,7 @@ theorem dependentAttachedResult : True := True.intro
     let data : BlockData := { label := `overlap, kind := .theorem, count := 1, codeData := some source }
     let rendered := CodeSummary.renderParts data { source := some source } (fun _ => none)
     unless rendered.statusMark.any (fun mark =>
-        mark.title.contains "Validation unavailable" && mark.symbolOverride? == some "?") do
+        mark.title.contains "Validation unavailable" && mark.symbol == "?") do
       throw <| IO.userError "Provider display status supplied a missing realization assessment"
   let code : Data.Code := { definedTheorems := #[{
     name := good.canonical, provedStatus := .proved }] }

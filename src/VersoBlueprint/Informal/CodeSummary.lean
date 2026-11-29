@@ -241,9 +241,7 @@ private def codeEntryVisual (hasSource : Bool) (statusMark : BlockStatusMark) : 
   if !hasSource then
     { classSuffix := "absent", symbol := "X", absent := true }
   else
-    let view := statusMark.status.presentation
-    { classSuffix := view.codeEntryClassSuffix
-      symbol := statusMark.symbolOverride?.getD view.codeEntrySymbol }
+    { classSuffix := statusMark.classSuffix, symbol := statusMark.symbol }
 
 private structure ExternalRenderHealth where
   failureCount : Nat := 0
@@ -322,20 +320,17 @@ source of proof or dependency completion. -/
 private def statusMarkFromAssessment (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
   let some assessment := assessment?
     | return {
-        status := .incomplete {}
-        title := "Validation unavailable: this occurrence has no captured realization assessment"
-        symbolOverride? := some "?" }
+        classSuffix := "warning", symbol := "?"
+        title := "Validation unavailable: this occurrence has no captured realization assessment" }
   if !assessment.hasNativeDeclarations then
     return {
-      status := .incomplete {}
-      title := assessment.leanRequirementMessage
-      symbolOverride? := some "?" }
-  let complete := assessment.nativeLocallyComplete && assessment.requiredComplete && !assessment.hasAxiomLike
-  let status := if assessment.hasAxiomLike then .axiomLike else if complete then .proved else .incomplete {}
-  return {
-    status
-    title := assessment.nativeStatusMessage
-    symbolOverride? := if complete || assessment.hasAxiomLike then none else some "⚠" }
+      classSuffix := "warning", symbol := "?", title := assessment.leanRequirementMessage }
+  let title := assessment.nativeStatusMessage
+  if assessment.hasAxiomLike then
+    return { classSuffix := "axiom", symbol := "A", title }
+  if assessment.nativeLocallyComplete && assessment.requiredComplete then
+    return { classSuffix := "proved", symbol := "✓", title }
+  return { classSuffix := "warning", symbol := "⚠", title }
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>

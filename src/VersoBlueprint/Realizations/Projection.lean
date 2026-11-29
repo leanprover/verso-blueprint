@@ -41,10 +41,13 @@ structure NodeAssessment where
   details : Lean.Json := .null
   deriving Inhabited, BEq, Lean.ToJson
 
-/-- The persisted assessment always supplies every field, including nullable
-proof-role coverage and the public inspection details. -/
+/-- The persisted assessment supplies exactly the public fields, including
+nullable proof-role coverage and the inspection details. -/
 instance : Lean.FromJson NodeAssessment where
   fromJson? json := do
+    let fields ← json.getObj?
+    unless fields.size == 11 do
+      throw "assessment must contain exactly its eleven public fields"
     let details ← json.getObjVal? "details"
     unless details == .null || details.getObj?.isOk do
       throw "assessment details must be a JSON object or null"
@@ -114,7 +117,6 @@ inductive StatementStatus where
   | blocked
   | ready
   | formalized
-  | mathlib
 deriving Inhabited, Repr, DecidableEq, ToJson, FromJson, Quote
 
 /-- Upstream-aligned background status (proof-track for theorem-like nodes). -/

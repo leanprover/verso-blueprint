@@ -146,6 +146,10 @@ export function readGraphJsonScript(root, selector) {
 }
 
 const graphDataSchemaVersion = 8;
+const statementStatuses = Object.freeze(/** @type {const} */ (["unassessed", "blocked", "ready", "formalized"]));
+const proofStatuses = Object.freeze(/** @type {const} */ (
+  ["unassessed", "none", "incomplete", "formalized", "formalizedWithAncestors"]
+));
 
 /**
  * @param {unknown} value
@@ -181,7 +185,7 @@ function isNaturalNumber(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** @param {unknown} value @param {string[]} choices @returns {boolean} */
+/** @param {unknown} value @param {readonly string[]} choices @returns {boolean} */
 function isChoice(value, choices) {
   return typeof value === "string" && choices.includes(value);
 }
@@ -194,10 +198,21 @@ function isGraphNodeIdPair(value) {
   return Array.isArray(value) && value.length === 2 && value.every(isTrimmedNonemptyString);
 }
 
+/**
+ * @param {Record<string, unknown>} record
+ * @param {readonly string[]} expectedKeys
+ * @returns {boolean}
+ */
+function hasExactOwnKeys(record, expectedKeys) {
+  const keys = Object.keys(record);
+  return keys.length === expectedKeys.length &&
+    expectedKeys.every((key) => keys.includes(key));
+}
+
 /** @param {unknown} value @returns {boolean} */
 function isNodeAssessment(value) {
   if (!isRecord(value)) return false;
-  const fields = [
+  const booleanFields = [
     "hasNativeDeclarations",
     "hasAxiomLike",
     "nativeStatementComplete",
@@ -207,7 +222,14 @@ function isNodeAssessment(value) {
     "statementDependenciesComplete",
     "proofDependenciesComplete"
   ];
-  return fields.every((field) => typeof value[field] === "boolean") &&
+  const allFields = [
+    ...booleanFields,
+    "proofRoleComplete",
+    "selectedLeanUseCount",
+    "details"
+  ];
+  return hasExactOwnKeys(value, allFields) &&
+    booleanFields.every((field) => typeof value[field] === "boolean") &&
     (value.proofRoleComplete === null || typeof value.proofRoleComplete === "boolean") &&
     isNaturalNumber(value.selectedLeanUseCount) &&
     (value.details === null || isRecord(value.details));
@@ -282,8 +304,7 @@ function isGraphNode(value) {
     ["definition", "proposition", "lemma", "theorem", "corollary"])) return false;
   if (!Array.isArray(value.statementUses) || !value.statementUses.every(isUseRef) ||
       !Array.isArray(value.proofUses) || !value.proofUses.every(isUseRef) || !isNodeVisual(value.visual)) return false;
-  if (!isChoice(value.statementStatus, ["unassessed", "blocked", "ready", "formalized", "mathlib"]) ||
-      !isChoice(value.proofStatus, ["unassessed", "none", "incomplete", "formalized", "formalizedWithAncestors"])) return false;
+  if (!isChoice(value.statementStatus, statementStatuses) || !isChoice(value.proofStatus, proofStatuses)) return false;
   if (value.actionableStage !== null &&
       value.actionableStage !== "statement" && value.actionableStage !== "proof") return false;
   if (value.assessment === null) {
@@ -303,9 +324,9 @@ function isGraphNode(value) {
       return false;
     }
   }
-  return isRecord(value.warnings) && typeof value.warnings.unknownRef === "boolean" &&
-    !Object.prototype.hasOwnProperty.call(value.warnings, "leanOnlyNoStatement") &&
-    !Object.prototype.hasOwnProperty.call(value.warnings, "missingExternalDecl");
+  return Object.prototype.hasOwnProperty.call(value, "warnings") &&
+    isRecord(value.warnings) && hasExactOwnKeys(value.warnings, ["unknownRef"]) &&
+    typeof value.warnings.unknownRef === "boolean";
 }
 
 /** @param {unknown} value @returns {boolean} */
@@ -560,6 +581,6 @@ export const graphCore = {
   loadGraphs
 };
 
-export { version };
+export { version, graphDataSchemaVersion, statementStatuses, proofStatuses, isNodeAssessment };
 
 export default graphCore;

@@ -42,8 +42,8 @@ private def renderFailedExternalRef (name : Lean.Name) : Data.ExternalRef :=
 
 private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   match rendered.statusMark with
-  | some mark => mark.status == .incomplete {} &&
-      mark.title.contains "Validation unavailable" && mark.symbolOverride? == some "?"
+  | some mark => mark.classSuffix == "warning" &&
+      mark.title.contains "Validation unavailable" && mark.symbol == "?"
   | none => false
 
 -- A cached declaration status alone cannot fill an occurrence's assessment.
@@ -70,7 +70,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   }
   let rendered := CodeSummary.renderParts data { source := data.codeData } (fun _ => none)
   rendered.statusMark.any fun mark =>
-    mark.title == "Native Lean requirements: unassessed" && mark.symbolOverride? == some "?"
+    mark.title == "Native Lean requirements: unassessed" && mark.symbol == "?"
 
 -- Empty source data stays distinct from a source-backed but unassessed heading.
 /-- info: true -/

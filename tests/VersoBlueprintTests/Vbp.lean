@@ -554,8 +554,11 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
             rows.size == 2, rows.all (fun row =>
               (jsonField? row "sourceSnapshotStatus").isSome && (jsonField? row "status").isNone),
             (match heading.statusMark with
-             | some mark => mark.title.contains "Selected Lean prerequisites unfinished" &&
-                 mark.status == (if (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) && requiredComplete then .proved else .incomplete {})
+             | some mark =>
+                 let complete := (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) &&
+                   requiredComplete
+                 mark.title.contains "Selected Lean prerequisites unfinished" &&
+                   (mark.classSuffix, mark.symbol) == (if complete then ("proved", "✓") else ("warning", "⚠"))
              | none => false),
             (match heading.statusMark with
              | some mark => mark.title.contains "Native statement: passed" == nativeStatementComplete

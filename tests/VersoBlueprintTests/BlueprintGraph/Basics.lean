@@ -181,13 +181,11 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
     sorryView.externalHeaderText == "contains sorry" &&
     sorryView.codeDeclClass == "bp_code_decl_status_warning" &&
     sorryView.externalDeclClass == "bp_external_decl_sorry" &&
-    sorryView.codeEntryClassSuffix == "warning" &&
     missingView.summaryText == "missing declaration" &&
     missingView.externalHeaderText == "missing" &&
-    missingView.codeEntryClassSuffix == "missing" &&
+    missingView.codeDeclClass == "bp_code_decl_status_missing" &&
     axiomView.summaryText == "axiom-like (no body)" &&
-    axiomView.codeEntryClassSuffix == "axiom" &&
-    axiomView.statusMarkSymbol == "⚠"
+    axiomView.codeDeclClass == "bp_code_decl_status_axiom"
 
 /-- info: true -/
 #guard_msgs in

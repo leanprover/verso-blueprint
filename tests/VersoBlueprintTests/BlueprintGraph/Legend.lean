@@ -19,19 +19,15 @@ def legendGroupByKey (groups : Array LegendGroup) (key : String) : Option Legend
 def legendItemByLabel (group : LegendGroup) (label : String) : Option LegendItem :=
   group.items.find? (·.label == label)
 
-def defaultLegend : Array LegendGroup := graphLegendGroups false
-def legendWithMathlib : Array LegendGroup := graphLegendGroups true
+def defaultLegend : Array LegendGroup := graphLegendGroups
 def groupLegend : Array LegendGroup := groupGraphLegendGroups
 
 /-- info: true -/
 #guard_msgs in
 #eval
-  let hasMathlibLabel : Bool :=
-    defaultLegend.any fun group => (group.items.any (·.label == "In Mathlib"))
+  let statementLabels := (legendGroupByKey defaultLegend "statement").map (·.items.map (·.label))
   let hasIncompleteProofLabel : Bool :=
     defaultLegend.any fun group => (group.items.any (·.label == proofStatusIncompleteText))
-  let hasUnassessedStatementLabel : Bool :=
-    defaultLegend.any fun group => (group.items.any (·.label == statementStatusUnassessedText))
   let hasUnassessedProofLabel : Bool :=
     defaultLegend.any fun group => (group.items.any (·.label == proofStatusUnassessedText))
   let hasUpdatedProofLabel : Bool :=
@@ -41,14 +37,10 @@ def groupLegend : Array LegendGroup := groupGraphLegendGroups
       group.items.map (·.label) == #["Unknown reference"]
   let hasUpdatedDashedText : Bool :=
     defaultLegend.any fun group => (group.items.any (·.label == "Dashed: statement deps from box-shaped sources"))
-  !hasMathlibLabel && hasIncompleteProofLabel && hasUnassessedStatementLabel &&
+  statementLabels == some #["Unassessed", "Blocked", "Ready to formalize", "Formalized"] &&
+    hasIncompleteProofLabel &&
     hasUnassessedProofLabel && hasUpdatedProofLabel &&
     warningHasOnlyUnknownReference && hasUpdatedDashedText
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  legendWithMathlib.any fun group => (group.items.any (·.label == "In Mathlib"))
 
 /-- info: true -/
 #guard_msgs in

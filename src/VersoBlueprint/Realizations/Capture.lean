@@ -151,6 +151,29 @@ def Snapshot.acceptsNativeCheck (snapshot : Snapshot) (contract : NativeCheckCon
     let observation := checked.observationFor spec
     (snapshot.registry.evidenceForRequirement key).any (·.observation == .check observation)
 
+private structure NativeLocalSummary where
+  declarations : Array ObjectKey
+  statementComplete : Bool
+  bodyComplete : Bool
+  requiredComplete : Bool
+  deriving ToJson
+
+private structure SelectedUseReport where
+  source : Name
+  targetContext : Option Context
+  realization : Option Name
+  role : Name
+  reference : Data.UseRef
+  selection : Except Diagnostic (Array RequirementKey)
+  deriving ToJson
+
+private structure NodeAssessmentDetails where
+  assessment : Report.SnapshotReport
+  nativeLocalSummary : NativeLocalSummary
+  uses : Array SelectedUseReport
+  sourceDiagnostics : Array Diagnostic
+  deriving ToJson
+
 /-- Derive a consumer view from the same admitted snapshot. No source/status
 fallbacks, new checker invocation or second dependency evaluator occur here. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do
@@ -212,18 +235,17 @@ def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment
     selectedLeanUseCount := selected.size
     statementDependenciesComplete := dependenciesComplete (selected.filter fun use => statementOwners.any (selects use))
     proofDependenciesComplete := dependenciesComplete selected
-    details := Json.mkObj [
-      ("assessment", toJson (Report.ofNode registry label)),
-      ("nativeLocalSummary", Json.mkObj [
-        ("declarations", toJson objects),
-        ("statementComplete", toJson statementComplete),
-        ("bodyComplete", toJson bodyComplete),
-        ("requiredComplete", toJson requiredComplete)]),
-      ("uses", toJson (uses.map fun use => Json.mkObj [
-        ("source", toJson use.source), ("targetContext", toJson use.context),
-        ("realization", toJson use.realization), ("role", toJson use.role),
-        ("reference", toJson use.reference), ("selection", toJson use.selected)])),
-      ("sourceDiagnostics", toJson diagnostics)] }
+    details := toJson ({
+      assessment := Report.ofNode registry label
+      nativeLocalSummary := { declarations := objects, statementComplete, bodyComplete, requiredComplete }
+      uses := uses.map fun use => {
+        source := use.source
+        targetContext := use.context
+        realization := use.realization
+        role := use.role
+        reference := use.reference
+        selection := use.selected }
+      sourceDiagnostics := diagnostics } : NodeAssessmentDetails) }
 
 private structure Collected where
   input : Input := {}

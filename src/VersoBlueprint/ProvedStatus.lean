@@ -161,12 +161,6 @@ structure ProvedStatusPresentation where
   codeDeclClass : String
   /-- CSS class used by external declaration badges. -/
   externalDeclClass : String
-  /-- CSS class suffix used by heading-level code-entry icons. -/
-  codeEntryClassSuffix : String
-  /-- Symbol used by heading-level code-entry icons. -/
-  codeEntrySymbol : String
-  /-- Default symbol used by statement-heading status marks. -/
-  statusMarkSymbol : String
 deriving Repr, Inhabited
 
 /--
@@ -183,9 +177,6 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
     externalHeaderText := "missing"
     codeDeclClass := "bp_code_decl_status_missing"
     externalDeclClass := "bp_external_decl_missing"
-    codeEntryClassSuffix := "missing"
-    codeEntrySymbol := "!"
-    statusMarkSymbol := "✗"
   }
   if !present || status.isMissing then
     missingView
@@ -198,9 +189,6 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
         externalHeaderText := "complete"
         codeDeclClass := "bp_code_decl_status_ok"
         externalDeclClass := "bp_external_decl_ok"
-        codeEntryClassSuffix := "proved"
-        codeEntrySymbol := "✓"
-        statusMarkSymbol := "✓"
       }
     | .missing =>
       missingView
@@ -211,9 +199,6 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
         externalHeaderText := "axiom-like"
         codeDeclClass := "bp_code_decl_status_axiom"
         externalDeclClass := "bp_external_decl_sorry"
-        codeEntryClassSuffix := "axiom"
-        codeEntrySymbol := "A"
-        statusMarkSymbol := "⚠"
       }
     | .incomplete _ =>
       let locationText := status.sorryLocationText
@@ -226,9 +211,6 @@ def ProvedStatus.presentation (status : ProvedStatus) (present : Bool := true) :
         externalHeaderText := if direct then "contains sorry" else if dependency then "depends on sorry" else status.statusLabel
         codeDeclClass := "bp_code_decl_status_warning"
         externalDeclClass := "bp_external_decl_sorry"
-        codeEntryClassSuffix := "warning"
-        codeEntrySymbol := "⚠"
-        statusMarkSymbol := "✗"
       }
 
 /-- Aggregate observed per-axis source counts. Zero alone never certifies absence. -/

@@ -23,7 +23,14 @@ status/completion and warning/color mapping rationale.
 
 structure WarningFlags where
   unknownRef : Bool := false
-deriving Inhabited, Repr, DecidableEq, ToJson, FromJson, Quote
+deriving Inhabited, Repr, DecidableEq, ToJson, Quote
+
+instance : FromJson WarningFlags where
+  fromJson? json := do
+    let fields ← json.getObj?
+    unless fields.size == 1 do
+      throw "warnings must contain exactly the boolean field unknownRef"
+    return { unknownRef := ← json.getObjValAs? Bool "unknownRef" }
 
 structure GraphNode (Ref : Type) where
   label : Name
@@ -393,7 +400,6 @@ def statementBorderBlockedColor : String := "#f59e0b"
 def statementBorderUnassessedColor : String := "#6b7280"
 def statementBorderReadyColor : String := "#2563eb"
 def statementBorderFormalizedColor : String := "#16a34a"
-def statementBorderMathlibColor : String := "#14532d"
 
 def proofBackgroundNeutralColor : String := "#f8fafc"
 def proofBackgroundIncompleteColor : String := "#fef3c7"
@@ -410,7 +416,6 @@ def statementStatusBlockedText : String := "blocked"
 def statementStatusUnassessedText : String := "unassessed"
 def statementStatusReadyText : String := "ready to formalize"
 def statementStatusFormalizedText : String := "formalized"
-def statementStatusMathlibText : String := "in Mathlib"
 
 def proofStatusNoneText : String := "no proof status"
 def proofStatusUnassessedText : String := "unassessed"
@@ -427,19 +432,7 @@ def graphLegendFullViewNote : String :=
 private def legendItem (label : String) (swatch? : Option LegendSwatch := none) : LegendItem :=
   { label, swatch? }
 
-def graphLegendGroups (includeMathlib : Bool := false) : Array LegendGroup :=
-  let statementItems :=
-    #[
-      legendItem "Unassessed" (some { borderColor := statementBorderUnassessedColor }),
-      legendItem "Blocked" (some { borderColor := statementBorderBlockedColor }),
-      legendItem "Ready to formalize" (some { borderColor := statementBorderReadyColor }),
-      legendItem "Formalized" (some { borderColor := statementBorderFormalizedColor })
-    ]
-  let statementItems :=
-    if includeMathlib then
-      statementItems.push (legendItem "In Mathlib" (some { borderColor := statementBorderMathlibColor }))
-    else
-      statementItems
+def graphLegendGroups : Array LegendGroup :=
   #[
     {
       key := "shape"
@@ -454,7 +447,12 @@ def graphLegendGroups (includeMathlib : Bool := false) : Array LegendGroup :=
       key := "statement"
       title := "Statement Border"
       summary? := some "Border color tracks unassessed, blocked, ready, or natively checked statements."
-      items := statementItems
+      items := #[
+        legendItem "Unassessed" (some { borderColor := statementBorderUnassessedColor }),
+        legendItem "Blocked" (some { borderColor := statementBorderBlockedColor }),
+        legendItem "Ready to formalize" (some { borderColor := statementBorderReadyColor }),
+        legendItem "Formalized" (some { borderColor := statementBorderFormalizedColor })
+      ]
     },
     {
       key := "proof"
@@ -466,7 +464,7 @@ def graphLegendGroups (includeMathlib : Bool := false) : Array LegendGroup :=
         legendItem proofStatusIncompleteText (some { background := proofBackgroundIncompleteColor }),
         legendItem proofStatusFormalizedText (some { background := proofBackgroundFormalizedColor }),
         legendItem proofStatusFormalizedAncestorsText
-          (some { background := proofBackgroundFormalizedAncColor, borderColor := statementBorderMathlibColor })
+          (some { background := proofBackgroundFormalizedAncColor, borderColor := "#14532d" })
       ]
     },
     {
@@ -529,12 +527,11 @@ private def NodeData.normalizeAssessment (node : NodeData) : NodeData :=
 private def GraphModel.normalizeAssessments (model : GraphModel) : GraphModel :=
   { model with nodes := model.nodes.map NodeData.normalizeAssessment }
 
-/-- The editor and the finalized browser graph select this legend from the
-assessment-derived statement status. -/
-def GraphModel.fullLegend (model : GraphModel) : Legend := {
+/-- Full-graph legend shared by the editor and browser graph. -/
+def GraphModel.fullLegend : Legend := {
   kind := "full"
   note := graphLegendFullViewNote
-  groups := graphLegendGroups (model.normalizeAssessments.nodes.any (·.statementStatus == .mathlib)) }
+  groups := graphLegendGroups }
 
 private def groupLegend : Legend := {
   kind := "group"
@@ -546,7 +543,6 @@ def statementStatusBorderColor : StatementStatus → String
   | .blocked => statementBorderBlockedColor
   | .ready => statementBorderReadyColor
   | .formalized => statementBorderFormalizedColor
-  | .mathlib => statementBorderMathlibColor
 
 def proofStatusFillColor (kind : Data.NodeKind) : ProofStatus → String
   | .unassessed => proofBackgroundNeutralColor
@@ -568,7 +564,6 @@ def StatementStatus.toText : StatementStatus → String
   | .blocked => statementStatusBlockedText
   | .ready => statementStatusReadyText
   | .formalized => statementStatusFormalizedText
-  | .mathlib => statementStatusMathlibText
 
 def ProofStatus.toText : ProofStatus → String
   | .unassessed => proofStatusUnassessedText
@@ -694,8 +689,8 @@ private def groupViewParents (graph : Graph Ref) : Array Name :=
   (graphParentChildren graph).toArray.filterMap fun (parent, children) =>
     if children.size > 1 then some parent else none
 
-private def GraphModel.legendsFor (model : GraphModel) (hasGroupView : Bool) : Array Legend :=
-  if hasGroupView then #[model.fullLegend, groupLegend] else #[model.fullLegend]
+private def GraphModel.legendsFor (hasGroupView : Bool) : Array Legend :=
+  if hasGroupView then #[fullLegend, groupLegend] else #[fullLegend]
 
 private def graphNodeParents (graph : Graph Ref) : Lean.NameMap Name :=
   graph.foldl (init := ({} : Lean.NameMap Name)) fun acc node =>
@@ -761,8 +756,7 @@ def GraphModel.canonicalize (model : GraphModel) : GraphModel := {
 
 /-- The legends for the available views, without generating their DOT. -/
 def GraphModel.legends (model : GraphModel) : Array Legend :=
-  let model := model.canonicalize.normalizeAssessments
-  model.legendsFor !(groupViewParents model.toGraph).isEmpty
+  legendsFor !(groupViewParents model.canonicalize.toGraph).isEmpty
 
 /--
 Merge two semantic graph models, selecting the preferred model's complete node
@@ -1381,7 +1375,7 @@ def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOption
     | none => acc
   let parents := groupViewParents graph
   let variants := mkGraphVariants graph parents options groupTitles previewKeys.get?
-  let legends := model.legendsFor !parents.isEmpty
+  let legends := GraphModel.legendsFor !parents.isEmpty
   {
     schemaVersion := graphDataSchemaVersion
     key
