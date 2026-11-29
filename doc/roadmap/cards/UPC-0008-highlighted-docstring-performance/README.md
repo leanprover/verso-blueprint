@@ -1,15 +1,15 @@
 # UPC-0008 Highlighted Docstring Performance
 
-Status: open
+Status: resolved
 Kind: performance
 Priority: high
 Origin: upstream-verso
-Last reviewed: 2026-08-09
+Last reviewed: 2026-11-29
 Owner: none
 Issue: none linked
-PR: none linked
-Upstream timing: as soon as possible
-Removal target: the required docstring rewrite in `patchHighlightedStartupJs`
+PR: https://github.com/leanprover/verso/pull/1103
+Upstream timing: landed in Verso v4.36.0
+Removal target: the required docstring rewrite in `patchHighlightedStartupJs` (removed on v4.36.0)
 Related cards: UPC-0009
 
 ## Summary
@@ -60,8 +60,11 @@ Verso highlighted-code startup reads `code.docstring, pre.docstring` source via
   - `src/verso/Verso/Code/Highlighted.lean#L1377-L1384`
   - `src/verso/Verso/Code/Highlighted.lean#L1460-L1467`
 
-## Current Workaround
+## Resolution
 
-`PreviewManifest.patchHighlightedStartupJs` performs a required rewrite of the
-generated highlighted-code JavaScript to read docstring source via
-`textContent`.
+Resolved upstream in [Verso #1103](https://github.com/leanprover/verso/pull/1103)
+(shipped in Verso `v4.36.0`), which renders Markdown hover docstrings at build
+time and removes the runtime `code.docstring, pre.docstring` `innerText` loop.
+The local `d.innerText` rewrite in `PreviewManifest.patchHighlightedStartupJs`
+was removed on `v4.36.0`; the remaining tactic-state guards remain tracked by
+`UPC-0009`.

@@ -70,7 +70,7 @@ export LAKE_RESTORE_ARTIFACTS=false
 ```
 
 Cache-in-place artifacts are supported by `lake lean` and `lake exe vbp build`
-on the maintained v4.35 release line. The `lean-beam` language-server
+on the maintained v4.36 and v4.35 release lines. The `lean-beam` language-server
 workflow was also validated on the former v4.33 line. Explicit
 `LAKE_CACHE_DIR`, `LAKE_ARTIFACT_CACHE`, and `LAKE_RESTORE_ARTIFACTS` values
 take precedence. Use
@@ -601,9 +601,12 @@ receive this metadata update.
 
 For the branch-start PR, run `prepare-pr --release-line-bootstrap`. This emits
 `Backport ...: release-line bootstrap` for each resulting maintenance line.
-The scaffold targets the first resulting maintenance line, which is the
-previous default-development branch, rather than the new default recorded by
-the PR head.
+Create the new release branch (for example `v4.36.0`) from the previous
+default-development branch and target it when opening or retargeting the
+bootstrap PR. If a contributor opens a bootstrap PR against the previous
+default-development branch before the new branch exists, `reference-blueprints.yml`
+skips incompatible old-release external reference builds while still building
+and validating test blueprints on the new toolchain.
 The paired-backport check accepts that status in draft and ready PRs only after
 comparing the PR base with the head checkout and verifying that the Lean
 toolchain and branch policy advance coherently. The previous default and an

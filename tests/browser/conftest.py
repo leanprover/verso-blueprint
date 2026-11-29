@@ -1,3 +1,4 @@
+import os
 import pytest
 from contextlib import ExitStack, contextmanager
 import random
@@ -137,14 +138,47 @@ def serve_site(site_dir: Path, port: int | None = None):
 
 
 @pytest.fixture(scope="session")
-def named_site():
-    """Build and serve each requested fixture once, sharing lifecycle cleanup."""
+def named_site(request, tmp_path_factory):
+    """Serve prebuilt fixtures when available, or build into an isolated temp root."""
+    site_dir_opt = request.config.getoption("--site-dir")
+    prebuilt_root: Path | None = None
+    if site_dir_opt is not None:
+        resolved_site = Path(site_dir_opt)
+        if not resolved_site.is_absolute():
+            resolved_site = (Path(__file__).parent / resolved_site).resolve()
+        # `<test-blueprints-root>/<slug>/html-multi` -> `<test-blueprints-root>`
+        if resolved_site.name == "html-multi":
+            prebuilt_root = resolved_site.parent.parent
+
     with ExitStack() as stack:
         sites = {}
 
         def get_site(name: str) -> str:
             if name not in sites:
-                sites[name] = stack.enter_context(serve_site(build_test_blueprint_site(name)))
+                prebuilt_site = (
+                    prebuilt_root / name / "html-multi"
+                    if prebuilt_root is not None
+                    else None
+                )
+                if prebuilt_site is not None and (prebuilt_site / "index.html").is_file():
+                    target_site = prebuilt_site
+                else:
+                    isolated_root = tmp_path_factory.mktemp(f"named-site-{name}")
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-m",
+                            "scripts.blueprint_test_blueprints",
+                            "generate-all",
+                            "--output-root",
+                            str(isolated_root),
+                            name,
+                        ],
+                        cwd=PACKAGE_ROOT,
+                        check=True,
+                    )
+                    target_site = isolated_root / name / "html-multi"
+                sites[name] = stack.enter_context(serve_site(target_site))
             return sites[name]
 
         yield get_site
@@ -166,6 +200,10 @@ def browser(request, playwright_instance):
     try:
         browser = launcher.launch()
     except Exception as err:
+        if os.environ.get("CI"):
+            raise RuntimeError(
+                f"Playwright-managed {browser_type} failed to launch in CI: {err}"
+            ) from err
         executable = browser_executable(browser_type)
         if executable is None:
             pytest.skip(f"no Playwright-managed or system browser available for {browser_type}: {err}")

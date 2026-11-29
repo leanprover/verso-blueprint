@@ -37,7 +37,13 @@ structure sameModuleRenderPackage where
   hsum : x + y = y + x
 
 /--
-Given a counterexample-shaped input `x + y = y + x`, produce a package.
+# Counterexample Notes
+
+Given a counterexample-shaped input `x + y = y + x` with $x \le y$ and
+
+$$x + y = y + x$$
+
+produce a package.
 -/
 theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     Nonempty sameModuleRenderPackage := by
@@ -59,12 +65,12 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     let missing? ← (Informal.renderDeclHtmlNodeDirect? `No.Such.Declaration).run'
     let natAddHasPayload :=
       match natAdd? with
-      | some html => html.asString.length > 0
+      | some html => html.render.length > 0
       | none => false
     let natAddHasLocalHover :=
       match natAdd? with
       | some html =>
-        let out := html.asString
+        let out := html.render
         out.contains "class=\"hover-info\"" && !out.contains "data-verso-hover="
       | none => false
     let externalWrapperHtmlOk :=
@@ -75,17 +81,17 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         let badUnsafeDef := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">unsafe def</span> <div class=\"wide-only\">"
         let badUnsafeAbbrev := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">unsafe abbrev</span> <div class=\"wide-only\">"
         let badTheorem := "<pre class=\"bp_external_decl_signature signature hl lean block\"><span class=\"keyword token\">theorem</span> <div class=\"wide-only\">"
-        !natAdd.asString.contains badWide &&
-        !sameDef.asString.contains badWide &&
-        !sameAbbrev.asString.contains badAbbrev &&
-        !sameUnsafeDef.asString.contains badUnsafeDef &&
-        !sameUnsafeAbbrev.asString.contains badUnsafeAbbrev &&
-        !sameThm.asString.contains badTheorem
+        !natAdd.render.contains badWide &&
+        !sameDef.render.contains badWide &&
+        !sameAbbrev.render.contains badAbbrev &&
+        !sameUnsafeDef.render.contains badUnsafeDef &&
+        !sameUnsafeAbbrev.render.contains badUnsafeAbbrev &&
+        !sameThm.render.contains badTheorem
       | _, _, _, _, _, _ => false
     let abbrevUsesAbbrevRendering :=
       match sameAbbrev? with
       | some sameAbbrev =>
-        let out := sameAbbrev.asString
+        let out := sameAbbrev.render
         out.contains "sameModuleRenderAbbrev" &&
           out.contains "class=\"declaration decl def abbrev\"" &&
           out.contains "data-kind=\"abbrev\"" &&
@@ -96,7 +102,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     let unsafeDefUsesUniformDefinitionRendering :=
       match sameUnsafeDef? with
       | some sameUnsafeDef =>
-        let out := sameUnsafeDef.asString
+        let out := sameUnsafeDef.render
         out.contains "sameModuleRenderUnsafeDef" &&
           out.contains "class=\"declaration decl def\"" &&
           out.contains "data-kind=\"def\"" &&
@@ -107,7 +113,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     let unsafeAbbrevUsesUniformAbbrevRendering :=
       match sameUnsafeAbbrev? with
       | some sameUnsafeAbbrev =>
-        let out := sameUnsafeAbbrev.asString
+        let out := sameUnsafeAbbrev.render
         out.contains "sameModuleRenderUnsafeAbbrev" &&
           out.contains "class=\"declaration decl def abbrev\"" &&
           out.contains "data-kind=\"abbrev\"" &&
@@ -119,7 +125,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     let structureUsesFieldFirstRendering :=
       match samePackage? with
       | some samePackage =>
-        let out := samePackage.asString
+        let out := samePackage.render
         out.contains "class=\"declaration decl structure\"" &&
           out.contains "data-kind=\"structure\"" &&
           out.contains "<span class=\"bp_external_decl_kind\">structure</span>" &&
@@ -129,12 +135,28 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
           !out.contains "sameModuleRenderPackage.mk" &&
           !out.contains "Constructor"
       | none => false
-    let theoremDocstringAvailableForRuntimeMarkdown :=
+    let theoremDocstringRenderedAtBuildTime :=
       match samePackageExists? with
       | some samePackageExists =>
-        let out := samePackageExists.asString
-        out.contains "<pre class=\"docstring\">Given a counterexample-shaped input `x + y = y + x`" &&
-          out.contains "produce a package." &&
+        let out := samePackageExists.render
+        let bodyOut :=
+          match out.splitOn "<div class=\"bp_external_decl_body\">" with
+          | _ :: rest :: _ => rest
+          | _ => ""
+        let preludeMath :=
+          (Informal.Docstring.rewriteMathHtml "\\newcommand{\\R}{\\mathbb{R}}" <|
+            Verso.Output.Html.Markdown.toHtml "$\\R$" (math := true) (topLevel := 7)).render
+        bodyOut.contains "<div class=\"docstring\">" &&
+          bodyOut.contains "<p><strong>Counterexample Notes</strong></p>" &&
+          !bodyOut.contains "<h1" &&
+          bodyOut.contains "Given a counterexample-shaped input <code>x + y = y + x</code>" &&
+          bodyOut.contains "<code class=\"bp_math inline\">x \\le y</code>" &&
+          bodyOut.contains "<code class=\"bp_math display\">x + y = y + x</code>" &&
+          !bodyOut.contains "class=\"math inline\"" &&
+          !bodyOut.contains "class=\"math display\"" &&
+          preludeMath.contains "class=\"bp_math inline\"" &&
+          preludeMath.contains "data-bp-tex-prelude=\"\\newcommand{\\R}{\\mathbb{R}}\"" &&
+          bodyOut.contains "produce a package." &&
           !out.contains "<span class=\"bp_external_decl_header_meta\">(docstring)</span>"
       | none => false
     pure
@@ -145,7 +167,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         unsafeDefUsesUniformDefinitionRendering &&
         unsafeAbbrevUsesUniformAbbrevRendering &&
         structureUsesFieldFirstRendering &&
-        theoremDocstringAvailableForRuntimeMarkdown &&
+        theoremDocstringRenderedAtBuildTime &&
         prod?.isSome &&
         sameDef?.isSome &&
         sameAbbrev?.isSome &&
@@ -221,10 +243,10 @@ private def htmlTestContext :
           none
       | .error _ => none)
       | return false
-    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] |>.asString
+    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] |>.render
     let (cacheHtml, cacheHoverState) :=
       Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {}
-    let cacheHtml := cacheHtml.asString
+    let cacheHtml := cacheHtml.render
     let renderPage (decls : Array Informal.Data.ExternalRef) :
         Verso.Doc.Html.HtmlT Verso.Genre.Manual Id Verso.Output.Html :=
       Informal.ExternalCode.renderPanelWithPageHovers
@@ -237,7 +259,7 @@ private def htmlTestContext :
         Verso.Output.Html × Verso.Code.Hover.State Verso.Output.Html :=
       Id.run <| (renderPage #[ref, ref] htmlTestContext).run {}
     let hoverState := result.snd
-    let pageHtml := result.fst.asString
+    let pageHtml := result.fst.render
     let failedRef : Informal.Data.ExternalRef := {
       (Informal.Data.ExternalRef.ofName `Ext.external.strategy_render_fail) with
         present := true
@@ -247,13 +269,13 @@ private def htmlTestContext :
     let expectedError :=
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
     let previewErrorHtml :=
-      Informal.ExternalCode.renderPreviewHtml #[failedRef] |>.asString
+      Informal.ExternalCode.renderPreviewHtml #[failedRef] |>.render
     let (cacheErrorHtml, _) :=
       Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {}
-    let cacheErrorHtml := cacheErrorHtml.asString
+    let cacheErrorHtml := cacheErrorHtml.render
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
-    let pageErrorHtml := pageErrorHtml.asString
+    let pageErrorHtml := pageErrorHtml.render
     pure <|
       payloadCount > 0 &&
       hoverState.dedup.contentId.size == payloadCount &&

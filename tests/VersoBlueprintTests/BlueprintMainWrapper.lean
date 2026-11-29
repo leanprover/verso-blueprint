@@ -51,7 +51,7 @@ This tiny document exercises highlighted-code startup asset normalization.
   let cfg : RenderConfig := {}
   let cfg := Informal.PreviewManifest.withBlueprintAssets cfg
   cfg.toHtmlConfig.extraHead.any fun html =>
-    let source := html.asString
+    let source := html.render
     hasSubstr source "type=\"module\"" &&
       hasSubstr source "-verso-data/blueprint-page-runtime.mjs"
 
@@ -62,7 +62,7 @@ This tiny document exercises highlighted-code startup asset normalization.
   let cfg := Informal.PreviewManifest.withBlueprintAssets cfg
   let cfg := Informal.PreviewManifest.withBlueprintAssets cfg
   (cfg.toHtmlConfig.extraHead.filter fun html =>
-    hasSubstr html.asString "-verso-data/blueprint-page-runtime.mjs").size == 1
+    hasSubstr html.render "-verso-data/blueprint-page-runtime.mjs").size == 1
 
 /-- info: true -/
 #guard_msgs in
@@ -132,24 +132,18 @@ private partial def freshBlueprintMainWrapperRoot (testName : String) : IO Syste
 private def freshPdfSmokeRoot : IO System.FilePath :=
   freshBlueprintMainWrapperRoot "verso-blueprint-pdf-smoke-test"
 
-private def highlightedStartupWithoutTacticsJs : JS := r#"/* Render docstrings */
-for (const d of document.querySelectorAll("code.docstring, pre.docstring")) {
-  const str = d.innerText;
-}
-const defaultTippyProps = {
-  allowHTML: true
-};
-"#
-
 /-- info: true -/
 #guard_msgs in
 #eval
   show IO Bool from do
     let root ← freshBlueprintMainWrapperRoot "verso-blueprint-highlighted-startup-patch-test"
     let outDir := root / "site"
+    -- Test against upstream Verso's actual `highlightingJs` so upstream JS changes fail loudly
+    -- instead of silently turning `patchHighlightedStartupJs` into a no-op.
+    let upstreamHighlightingJs : JS := Verso.Code.highlightingJs
     let config : RenderConfig := Informal.PreviewManifest.withBlueprintAssets {
       toHtmlConfig := {
-        extraJs := [highlightedStartupWithoutTacticsJs]
+        extraJs := [upstreamHighlightingJs]
       }
     }
     let code ←
@@ -164,8 +158,9 @@ const defaultTippyProps = {
     let html ← IO.FS.readFile (outDir / "html-multi" / "index.html")
     pure <|
       code == 0 &&
-        hasSubstr html "const str = d.textContent || \"\";" &&
-        !hasSubstr html "const str = d.innerText;"
+        hasSubstr html "if (!ref.querySelector(\":scope > .tactic-state\"))" &&
+        hasSubstr html "const stateSource = tgt.querySelector(\":scope > .tactic-state\");" &&
+        !hasSubstr html "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
 
 private def fakePdfEngineScript : String := r#"#!/bin/sh
 set -eu
@@ -326,7 +321,7 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   for (mode, changed) in #[(Mode.single, cfg), (.multi, { cfg with htmlDepth := 1 }),
       (.multi, { cfg with draft := true }), (.multi, { cfg with features := {.KaTeX} }),
       (.multi, { cfg with extraJs := ["console.log('changed asset');"] }),
-      (.multi, { cfg with extraHead := #[.text false "changed head"] })] do
+      (.multi, { cfg with extraHead := #[.raw "changed head"] })] do
     let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load mode changed path)
     unless result.isNone && errors.any (hasSubstr · "layout/configuration") do
       throw <| IO.userError "Resume accepted an incompatible layout/configuration"
