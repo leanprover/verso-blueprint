@@ -50,7 +50,8 @@ private def blockToHtml
       {} () () {} {} {} (show Verso.Doc.Block elaboratedDocstringGenre from block)
   (action.run .empty).1
 
-private def rewriteMathHtml
+/-- Rewrite Verso math elements (`code.math`) into Blueprint math elements with TeX prelude metadata. -/
+def rewriteMathHtml
     (texPrelude : String) (html : Verso.Output.Html) : Verso.Output.Html :=
   html.visitM (m := Id) (tag := fun name attrs contents =>
     if name == "code" && attrs.contains ("class", "math inline") then

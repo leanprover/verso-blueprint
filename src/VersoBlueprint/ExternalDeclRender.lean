@@ -282,13 +282,19 @@ private def signatureToHtml (keywordText : String) (sig : Verso.Genre.Manual.Sig
 /--
 Render a Markdown docstring at build time, as Verso does for hovers. Since Verso v4.36 no page
 script converts `pre.docstring` elements, so raw Markdown would stay visible.
+`topLevel := 7` renders Markdown headings as `<p><strong>...</strong></p>`, matching
+`versoDocstringToHtml` and avoiding stray `<h1>` elements inside declaration panels.
+`rewriteMathHtml` attaches Blueprint math classes and `texPrelude` so math renders in
+both static declaration panels and dynamically hydrated web previews.
 -/
-private def plainDocstringHtml (docs? : Option String) : ExternalDeclHtml :=
+private def plainDocstringHtml
+    (docs? : Option String) (texPrelude : String) : ExternalDeclHtml :=
   match docs? with
   | none => .empty
   | some docs =>
-    .element "div" #[("class", "docstring")]
-      (Verso.Output.Html.Markdown.toHtml docs (math := true))
+    .element "div" #[("class", "docstring")] <|
+      Informal.Docstring.rewriteMathHtml texPrelude <|
+        Verso.Output.Html.Markdown.toHtml docs (math := true) (topLevel := 7)
 
 private def structuralDocstringHtml
     (doc : Lean.VersoDocString) (texPrelude : String) : ExternalDeclHtml :=
@@ -300,9 +306,9 @@ private def internalDocstringHtml
     (fallback? : Option String)
     (texPrelude : String) : ExternalDeclHtml :=
   match doc? with
-  | some (.inl doc) => plainDocstringHtml (some doc)
+  | some (.inl doc) => plainDocstringHtml (some doc) texPrelude
   | some (.inr doc) => structuralDocstringHtml doc texPrelude
-  | none => plainDocstringHtml fallback?
+  | none => plainDocstringHtml fallback? texPrelude
 
 private def docstringHtmlForDecl
     (env : Lean.Environment) (decl : Name)
@@ -583,7 +589,7 @@ private def renderDeclHtmlDocstringFromInfoE
         | some ctor =>
           let title := if isClass then "Instance Constructor" else "Constructor"
           let ctorHtml ← renderDocNameCtor ctor <|
-            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring?)
+            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
           pure <| renderTitledSection? decl title #[ctorHtml]
         | none => pure none
       | _ => pure none
@@ -594,7 +600,7 @@ private def renderDeclHtmlDocstringFromInfoE
         let rows ←
           fieldInfo.filter (fun f => f.subobject?.isNone) |>.mapM fun field =>
             renderFieldSignature field <|
-              nestedDocstrings.getD field.projFn (plainDocstringHtml field.docString?)
+              nestedDocstrings.getD field.projFn (plainDocstringHtml field.docString? texPrelude)
         pure <| renderTitledSection? decl (if isClass then "Methods" else "Fields") rows
       | _ => pure none
 
@@ -608,7 +614,7 @@ private def renderDeclHtmlDocstringFromInfoE
       | .inductive ctors _ _ =>
         let rows ← ctors.mapM fun ctor =>
           renderDocNameCtor ctor <|
-            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring?)
+            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
         pure <| renderTitledSection? decl "Constructors" rows
       | _ => pure none
 

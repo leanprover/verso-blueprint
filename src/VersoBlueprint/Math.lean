@@ -73,7 +73,7 @@ private def lintWarningRef? [Monad m]
 
 /-- Run the KaTeX lint check during elaboration and log a warning immediately instead of waiting for final HTML render. -/
 private def lintBpMathTerm [Monad m] [MonadLiftT IO m] [MonadOptions m]
-    [MonadRef m] [MonadLog m] [AddMessageContext m] [MonadFileMap m]
+    [MonadRef m] [MonadLog m] [AddMessageContext m]
     (code : Lean.Doc.VersoCode) (mode : MathMode) (source texPrelude : String) : m Unit := do
   unless Informal.MathLint.enabled (← getOptions) do
     return
@@ -150,7 +150,6 @@ def mkBpMathInlineTerm [Monad m] [MonadEnv m] [MonadQuotation m]
 /-- Same as `mkBpMathInlineTerm`, but emits an immediate warning before packaging the node. -/
 def mkBpMathInlineTermLinted [Monad m] [MonadEnv m] [MonadQuotation m]
     [MonadLiftT IO m] [MonadOptions m] [MonadRef m] [MonadLog m] [AddMessageContext m]
-    [MonadFileMap m]
     (code : Lean.Doc.VersoCode) (mode : MathMode) (source : String) : m (TSyntax `term) := do
   let texPrelude ← Informal.Macros.getTexPrelude
   lintBpMathTerm code mode source texPrelude

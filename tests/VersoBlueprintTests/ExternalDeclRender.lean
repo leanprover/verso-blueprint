@@ -37,7 +37,13 @@ structure sameModuleRenderPackage where
   hsum : x + y = y + x
 
 /--
-Given a counterexample-shaped input `x + y = y + x`, produce a package.
+# Counterexample Notes
+
+Given a counterexample-shaped input `x + y = y + x` with $x \le y$ and
+
+$$x + y = y + x$$
+
+produce a package.
 -/
 theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
     Nonempty sameModuleRenderPackage := by
@@ -133,9 +139,24 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
       match samePackageExists? with
       | some samePackageExists =>
         let out := samePackageExists.render
-        out.contains "<div class=\"docstring\">" &&
-          out.contains "Given a counterexample-shaped input <code>x + y = y + x</code>" &&
-          out.contains "produce a package." &&
+        let bodyOut :=
+          match out.splitOn "<div class=\"bp_external_decl_body\">" with
+          | _ :: rest :: _ => rest
+          | _ => ""
+        let preludeMath :=
+          (Informal.Docstring.rewriteMathHtml "\\newcommand{\\R}{\\mathbb{R}}" <|
+            Verso.Output.Html.Markdown.toHtml "$\\R$" (math := true) (topLevel := 7)).render
+        bodyOut.contains "<div class=\"docstring\">" &&
+          bodyOut.contains "<p><strong>Counterexample Notes</strong></p>" &&
+          !bodyOut.contains "<h1" &&
+          bodyOut.contains "Given a counterexample-shaped input <code>x + y = y + x</code>" &&
+          bodyOut.contains "<code class=\"bp_math inline\">x \\le y</code>" &&
+          bodyOut.contains "<code class=\"bp_math display\">x + y = y + x</code>" &&
+          !bodyOut.contains "class=\"math inline\"" &&
+          !bodyOut.contains "class=\"math display\"" &&
+          preludeMath.contains "class=\"bp_math inline\"" &&
+          preludeMath.contains "data-bp-tex-prelude=\"\\newcommand{\\R}{\\mathbb{R}}\"" &&
+          bodyOut.contains "produce a package." &&
           !out.contains "<span class=\"bp_external_decl_header_meta\">(docstring)</span>"
       | none => false
     pure

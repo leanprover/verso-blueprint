@@ -4,12 +4,12 @@ Status: candidate
 Kind: bug
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-07-16
+Last reviewed: 2026-11-29
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: none
-Removal target: optional tactic-state guards in `patchHighlightedStartupJs`
+Removal target: tactic-state guards in `patchHighlightedStartupJs` (and `patchHighlightedStartupJs` itself)
 Related cards: UPC-0008
 
 ## Summary
@@ -43,9 +43,9 @@ still needs a focused test.
 
 ## Scope Boundary
 
-This card owns only the two missing-tactic-state guards. The required docstring
-source-read performance rewrite in the same local patch function is tracked by
-UPC-0008 and can be upstreamed and removed independently.
+This card owns only the two missing-tactic-state guards. The former docstring
+source-read performance rewrite in the same local patch function was tracked by
+`UPC-0008` and removed on `v4.36.0` after Verso `#1103` landed.
 
 ## Expected Behavior
 
@@ -60,5 +60,6 @@ not require downstream packages to patch the emitted asset.
 
 ## Current Workaround
 
-`PreviewManifest.patchHighlightedStartupJs` optionally inserts guards before
-reading or cloning a direct child `.tactic-state` node.
+`PreviewManifest.patchHighlightedStartupJs` inserts required guards before
+reading or cloning a direct child `.tactic-state` node, tested against upstream
+`Verso.Code.highlightingJs` in `BlueprintMainWrapper.lean`.

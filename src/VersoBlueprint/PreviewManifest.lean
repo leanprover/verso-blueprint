@@ -593,20 +593,14 @@ private def writeBuildMetadataHtml
   | some html => IO.FS.writeFile path html
   | none => Verso.reportError s!"Blueprint build metadata: could not find title page heading in {path}"
 
-private def highlightedDocstringInnerTextRead : String :=
-  "const str = d.innerText;"
-
-private def highlightedDocstringTextContentRead : String :=
-  "const str = d.textContent || \"\";"
-
 private def highlightedTacticShowToggleRead : String :=
-  "const toggle = inst.reference.querySelector(\":scope > input.tactic-toggle\");"
+  "const toggle = ref.querySelector(\":scope > input.tactic-toggle\");"
 
 private def highlightedTacticShowGuardedToggleRead : String :=
-  "if (!inst.reference.querySelector(\":scope > .tactic-state\")) {
+  "if (!ref.querySelector(\":scope > .tactic-state\")) {
             return false;
           }
-          const toggle = inst.reference.querySelector(\":scope > input.tactic-toggle\");"
+          const toggle = ref.querySelector(\":scope > input.tactic-toggle\");"
 
 private def highlightedTacticContentCloneRead : String :=
   "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
@@ -619,9 +613,8 @@ private def highlightedTacticContentGuardedCloneRead : String :=
           const state = stateSource.cloneNode(true);"
 
 private def isHighlightedStartupJs (source : String) : Bool :=
-  source.contains "/* Render docstrings */" &&
-    source.contains "const str = d.innerText;" &&
-    source.contains "const defaultTippyProps = {"
+  source.contains "const defaultTippyProps = {" &&
+    source.contains "const versoDocData = await ("
 
 private def replaceFirstHighlightedJs?
     (beforeOptions : List String)
@@ -641,12 +634,6 @@ private def replaceRequiredHighlightedJs
   | none =>
     panic! s!"Blueprint highlighted-code JS patch `{label}` did not apply; upstream Verso highlight startup JS likely changed"
 
-private def replaceOptionalHighlightedJs
-    (beforeOptions : List String) (after source : String) : String :=
-  match replaceFirstHighlightedJs? beforeOptions after source with
-  | some source => source
-  | none => source
-
 private def patchHighlightedStartupJs (js : JS) : JS :=
   if !isHighlightedStartupJs js.js then
     js
@@ -654,13 +641,11 @@ private def patchHighlightedStartupJs (js : JS) : JS :=
   let patched :=
     js.js
       |> replaceRequiredHighlightedJs
-          "docstring textContent read"
-          [highlightedDocstringInnerTextRead]
-          highlightedDocstringTextContentRead
-      |> replaceOptionalHighlightedJs
+          "tactic show state guard"
           [highlightedTacticShowToggleRead]
           highlightedTacticShowGuardedToggleRead
-      |> replaceOptionalHighlightedJs
+      |> replaceRequiredHighlightedJs
+          "tactic content state guard"
           [highlightedTacticContentCloneRead]
           highlightedTacticContentGuardedCloneRead
   { js with js := patched }

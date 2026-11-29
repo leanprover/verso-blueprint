@@ -132,24 +132,18 @@ private partial def freshBlueprintMainWrapperRoot (testName : String) : IO Syste
 private def freshPdfSmokeRoot : IO System.FilePath :=
   freshBlueprintMainWrapperRoot "verso-blueprint-pdf-smoke-test"
 
-private def highlightedStartupWithoutTacticsJs : JS := r#"/* Render docstrings */
-for (const d of document.querySelectorAll("code.docstring, pre.docstring")) {
-  const str = d.innerText;
-}
-const defaultTippyProps = {
-  allowHTML: true
-};
-"#
-
 /-- info: true -/
 #guard_msgs in
 #eval
   show IO Bool from do
     let root ← freshBlueprintMainWrapperRoot "verso-blueprint-highlighted-startup-patch-test"
     let outDir := root / "site"
+    -- Test against upstream Verso's actual `highlightingJs` so upstream JS changes fail loudly
+    -- instead of silently turning `patchHighlightedStartupJs` into a no-op.
+    let upstreamHighlightingJs : JS := Verso.Code.highlightingJs
     let config : RenderConfig := Informal.PreviewManifest.withBlueprintAssets {
       toHtmlConfig := {
-        extraJs := [highlightedStartupWithoutTacticsJs]
+        extraJs := [upstreamHighlightingJs]
       }
     }
     let code ←
@@ -164,8 +158,9 @@ const defaultTippyProps = {
     let html ← IO.FS.readFile (outDir / "html-multi" / "index.html")
     pure <|
       code == 0 &&
-        hasSubstr html "const str = d.textContent || \"\";" &&
-        !hasSubstr html "const str = d.innerText;"
+        hasSubstr html "if (!ref.querySelector(\":scope > .tactic-state\"))" &&
+        hasSubstr html "const stateSource = tgt.querySelector(\":scope > .tactic-state\");" &&
+        !hasSubstr html "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
 
 private def fakePdfEngineScript : String := r#"#!/bin/sh
 set -eu
