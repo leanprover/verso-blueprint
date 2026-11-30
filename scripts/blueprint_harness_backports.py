@@ -15,6 +15,13 @@ EXEMPT_PATHS = frozenset(
 EXEMPT_PATH_PREFIXES = (".github/", "doc/", "LICENSES/")
 RELEASE_LINE_BOOTSTRAP_STATUS = "release-line bootstrap"
 RELEASE_LINE_RETIREMENT_STATUS = "release-line retirement"
+RELEASE_LINE_RETIREMENT_ALLOWED_FILES = frozenset(
+    {
+        "branch-policy.json",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "tests/harness/projects.json",
+    }
+)
 
 
 def backport_exemption_violations(paths: Iterable[str]) -> tuple[str, ...]:

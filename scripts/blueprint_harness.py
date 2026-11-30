@@ -10,10 +10,13 @@ from pathlib import Path
 
 from scripts.blueprint_harness_backports import (
     RELEASE_LINE_BOOTSTRAP_STATUS,
+    RELEASE_LINE_RETIREMENT_ALLOWED_FILES,
     RELEASE_LINE_RETIREMENT_STATUS,
     backport_exemption_violations,
 )
 from scripts.blueprint_harness_branches import (
+    BRANCH_POLICY_FILENAME,
+    BranchPolicy,
     BranchPolicyReleaseTarget,
     CHECKOUT_ROLE_CHOICES,
     RefSyncStatus,
@@ -26,9 +29,12 @@ from scripts.blueprint_harness_branches import (
     dedupe_release_branches,
     is_ancestor,
     load_branch_policy,
+    load_branch_policy_text,
     local_release_ref,
     release_sync_status,
     preferred_release_ref,
+    ref_exists,
+    remote_head_ref,
     require_checkout_role,
     ref_oid,
     ref_sync_status,
@@ -310,15 +316,71 @@ def source_commit_series(repo_root: Path, source_branch: str) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
-def source_changed_files(repo_root: Path, source_branch: str) -> list[str]:
+def source_changed_files(repo_root: Path, source_branch: str, *, base_ref: str | None = None) -> list[str]:
+    diff_base = base_ref or preferred_release_ref(repo_root)
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{preferred_release_ref(repo_root)}...{source_branch}"],
+        ["git", "diff", "--name-only", f"{diff_base}...{source_branch}"],
         cwd=repo_root,
         check=True,
         text=True,
         capture_output=True,
     )
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def load_branch_policy_at_ref(repo_root: Path, git_ref: str) -> BranchPolicy | None:
+    if not repo_root.exists():
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{git_ref}:{BRANCH_POLICY_FILENAME}"],
+        cwd=repo_root,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        return load_branch_policy_text(result.stdout, source_path=branch_policy_path(repo_root))
+    except SystemExit:
+        return None
+
+
+def load_bootstrap_base_policy(
+    repo_root: Path,
+    head_policy: BranchPolicy,
+    source_branch: str,
+) -> BranchPolicy | None:
+    if not repo_root.exists():
+        return None
+    rev_list = subprocess.run(
+        ["git", "rev-list", "--max-count=32", source_branch, "--", BRANCH_POLICY_FILENAME],
+        cwd=repo_root,
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+    if rev_list.returncode == 0:
+        for commit in (line.strip() for line in rev_list.stdout.splitlines() if line.strip()):
+            candidate = load_branch_policy_at_ref(repo_root, commit)
+            if candidate is not None and candidate.default_dev_branch != head_policy.default_dev_branch:
+                return candidate
+    remote_head = remote_head_ref(repo_root)
+    if remote_head is not None:
+        candidate = load_branch_policy_at_ref(repo_root, remote_head)
+        if candidate is not None and candidate.default_dev_branch != head_policy.default_dev_branch:
+            return candidate
+    return None
+
+
+def bootstrap_diff_base_ref(repo_root: Path, base_branch: str) -> str | None:
+    if not repo_root.exists():
+        return None
+    if ref_exists(repo_root, f"refs/remotes/origin/{base_branch}"):
+        return f"origin/{base_branch}"
+    if ref_exists(repo_root, f"refs/heads/{base_branch}"):
+        return base_branch
+    return None
 
 
 def resolve_backport_source(repo_root: Path, args: argparse.Namespace) -> tuple[str, list[str]]:
@@ -620,65 +682,100 @@ def command_retire_release_line(args: argparse.Namespace) -> int:
     require_checkout_role(layout.package_root, required_role="default_dev", operation="retire-release-line")
     old_policy = load_branch_policy(layout.package_root)
     release_id = release_branch_from_lean_ref(args.release)
-    if not old_policy.required_backport_branches or release_id != old_policy.required_backport_branches[-1]:
-        raise SystemExit(
-            f"[blueprint-harness] `{release_id}` is not the oldest required maintenance line"
-        )
     if old_policy.version < 2:
         raise SystemExit("[blueprint-harness] retire-release-line requires version 2 branch policy")
+    if release_id == old_policy.default_dev_branch:
+        raise SystemExit(
+            f"[blueprint-harness] cannot retire the active default development line `{release_id}`"
+        )
+    keep_release_target = bool(getattr(args, "keep_release_target", False))
     matching_targets = [target for target in old_policy.release_targets if target.release_id == release_id]
-    if len(matching_targets) != 1:
-        raise SystemExit(f"[blueprint-harness] expected one release target for `{release_id}`")
+
+    retiring_required_backport = release_id in old_policy.required_backport_branches
+    if retiring_required_backport:
+        if release_id != old_policy.required_backport_branches[-1]:
+            raise SystemExit(
+                f"[blueprint-harness] `{release_id}` is not the oldest required maintenance line"
+            )
+        if len(matching_targets) != 1:
+            raise SystemExit(f"[blueprint-harness] expected one release target for `{release_id}`")
+        remaining_backports = old_policy.required_backport_branches[:-1]
+    else:
+        if not matching_targets:
+            raise SystemExit(
+                f"[blueprint-harness] `{release_id}` is not the oldest required maintenance line "
+                "or a retained non-default release target"
+            )
+        if len(matching_targets) != 1:
+            raise SystemExit(f"[blueprint-harness] expected one release target for `{release_id}`")
+        if keep_release_target:
+            raise SystemExit(
+                f"[blueprint-harness] `{release_id}` is already outside required backports; "
+                "omit `--keep-release-target` to remove its release target"
+            )
+        remaining_backports = old_policy.required_backport_branches
 
     manifest_path = resolve_manifest_path(None, layout.package_root)
-    catalog = load_project_catalog_manifest(manifest_path)
-    unmigrated = sorted(
-        project.project_id
-        for project in catalog.projects
-        if project.git_checkout and project.target_for_release(release_id) is not None
-    )
-    if unmigrated:
-        raise SystemExit(
-            f"[blueprint-harness] migrate reference projects off `{release_id}` first: "
-            + ", ".join(unmigrated)
-        )
-    try:
-        manifest = load_json_object(manifest_path)
-    except ValueError as err:
-        raise SystemExit(f"[blueprint-harness] invalid project manifest: {err}") from err
     manifest_changed = False
-    for project in manifest["projects"]:
-        if project["source"]["kind"] == "in_repo_project":
-            retained_targets = [
-                target for target in project["targets"] if target["release"] != release_id
-            ]
-            if not retained_targets:
-                raise SystemExit(
-                    f"[blueprint-harness] project `{project['id']}` has no target after retiring `{release_id}`"
-                )
-            if retained_targets != project["targets"]:
-                project["targets"] = retained_targets
-                manifest_changed = True
+    manifest: dict[str, object] | None = None
+    if not keep_release_target:
+        catalog = load_project_catalog_manifest(manifest_path)
+        unmigrated = sorted(
+            project.project_id
+            for project in catalog.projects
+            if project.git_checkout and project.target_for_release(release_id) is not None
+        )
+        if unmigrated:
+            hint = (
+                " (or pass `--keep-release-target` to stop requiring backports while keeping Pages targets)"
+                if retiring_required_backport
+                else ""
+            )
+            raise SystemExit(
+                f"[blueprint-harness] migrate reference projects off `{release_id}` first{hint}: "
+                + ", ".join(unmigrated)
+            )
+        try:
+            manifest = load_json_object(manifest_path)
+        except ValueError as err:
+            raise SystemExit(f"[blueprint-harness] invalid project manifest: {err}") from err
+        for project in manifest["projects"]:
+            if project["source"]["kind"] == "in_repo_project":
+                retained_targets = [
+                    target for target in project["targets"] if target["release"] != release_id
+                ]
+                if not retained_targets:
+                    raise SystemExit(
+                        f"[blueprint-harness] project `{project['id']}` has no target after retiring `{release_id}`"
+                    )
+                if retained_targets != project["targets"]:
+                    project["targets"] = retained_targets
+                    manifest_changed = True
 
-    remaining_backports = old_policy.required_backport_branches[:-1]
     template_path = layout.package_root / ".github" / "PULL_REQUEST_TEMPLATE.md"
-    if not template_path.exists():
-        raise SystemExit(f"[blueprint-harness] missing pull request template: {template_path}")
-    original_template = template_path.read_text(encoding="utf-8")
-    updated_template = pull_request_template_with_backports(original_template, remaining_backports)
+    original_template: str | None = None
+    updated_template: str | None = None
+    if retiring_required_backport:
+        if not template_path.exists():
+            raise SystemExit(f"[blueprint-harness] missing pull request template: {template_path}")
+        original_template = template_path.read_text(encoding="utf-8")
+        updated_template = pull_request_template_with_backports(original_template, remaining_backports)
 
+    release_targets = (
+        old_policy.release_targets
+        if keep_release_target
+        else tuple(target for target in old_policy.release_targets if target.release_id != release_id)
+    )
     new_policy = write_branch_policy(
         layout.package_root,
         default_dev_branch=old_policy.default_dev_branch,
         required_backport_branches=remaining_backports,
-        release_targets=tuple(
-            target for target in old_policy.release_targets if target.release_id != release_id
-        ),
+        release_targets=release_targets,
         version=old_policy.version,
     )
-    if updated_template != original_template:
+    if updated_template is not None and updated_template != original_template:
         template_path.write_text(updated_template, encoding="utf-8")
-    if manifest_changed:
+    if manifest_changed and manifest is not None:
         write_json(manifest_path, manifest)
 
     print(f"branch_policy={new_policy.source_path}")
@@ -687,10 +784,19 @@ def command_retire_release_line(args: argparse.Namespace) -> int:
     print(f"retired_release={release_id}")
     print(f"default_dev_branch={new_policy.default_dev_branch}")
     print(f"required_backports={','.join(new_policy.required_backport_branches)}")
-    print(
-        "[blueprint-harness] next: python3 -m scripts.blueprint_harness prepare-pr "
-        f"--release-line-retirement {release_id}"
-    )
+    if retiring_required_backport:
+        print(
+            "[blueprint-harness] next: python3 -m scripts.blueprint_harness prepare-pr "
+            f"--release-line-retirement {release_id}"
+        )
+    elif new_policy.required_backport_branches:
+        exempt_flags = " ".join(
+            f"--exempt {branch}='release-target metadata cleanup'"
+            for branch in new_policy.required_backport_branches
+        )
+        print(f"[blueprint-harness] next: python3 -m scripts.blueprint_harness prepare-pr {exempt_flags}")
+    else:
+        print("[blueprint-harness] next: python3 -m scripts.blueprint_harness prepare-pr")
     return 0
 
 
@@ -751,13 +857,14 @@ def command_start_release_line(args: argparse.Namespace) -> int:
     keep_maintenance = args.keep_maintenance
     if keep_maintenance is None:
         keep_maintenance = len(inherited_backports)
-    if keep_maintenance < 1 or keep_maintenance > len(inherited_backports):
+    if keep_maintenance < 0 or keep_maintenance > len(inherited_backports):
         raise SystemExit(
-            "[blueprint-harness] `--keep-maintenance` must retain the previous default-development branch "
-            "and cannot exceed the inherited maintenance count"
+            "[blueprint-harness] `--keep-maintenance` must be between 0 and the inherited maintenance count"
         )
     required_backports = inherited_backports[:keep_maintenance]
     retired_releases = inherited_backports[keep_maintenance:]
+    keep_release_targets = bool(getattr(args, "keep_release_targets", False))
+    removed_target_releases = () if keep_release_targets else retired_releases
 
     result = bump_toolchain_checkout(
         layout.package_root,
@@ -773,7 +880,7 @@ def command_start_release_line(args: argparse.Namespace) -> int:
     release_verso_ref = release_branch_from_lean_ref(result.verso_ref)
     rc = release_candidate_name_or_none(result.lean_ref)
 
-    retired_release_set = set(retired_releases)
+    retired_release_set = set(removed_target_releases)
     retained_release_targets = tuple(
         target
         for target in old_policy.release_targets
@@ -805,7 +912,7 @@ def command_start_release_line(args: argparse.Namespace) -> int:
         manifest_path,
         release_id=release_id,
         rc=rc,
-        retired_releases=retired_releases,
+        retired_releases=removed_target_releases,
     )
 
     print(f"package_root={layout.package_root}")
@@ -827,12 +934,14 @@ def command_start_release_line(args: argparse.Namespace) -> int:
     print(f"retired_releases={','.join(retired_releases)}")
     print(f"project_manifest={manifest_path}")
     print(f"deploy_pages={str(args.deploy_pages).lower()}")
-    print("[blueprint-harness] next: commit this branch-start change, ensure the GitHub backport label exists:")
     if new_policy.required_backport_branches:
         prev_default = new_policy.required_backport_branches[0]
+        print("[blueprint-harness] next: commit this branch-start change, ensure the GitHub backport label exists:")
         print(
             f'gh label create backport-{prev_default} --description "Required backport to the {prev_default} release line" --color 0366D6'
         )
+    else:
+        print("[blueprint-harness] next: commit this branch-start change.")
     print("[blueprint-harness] then update retained maintenance branches with:")
     print(f"python3 -m scripts.blueprint_harness set-default-dev-branch {result.lean_ref}")
     return 0
@@ -1233,24 +1342,45 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
                 "paired backports are required for: " + ", ".join(violations)
             )
     if release_line_bootstrap:
-        if not policy.required_backport_branches:
-            raise SystemExit(
-                "[blueprint-harness] release-line bootstrap PRs require the previous default branch "
-                "as the first required backport"
-            )
-        changed_files = set(source_changed_files(layout.package_root, source_branch))
+        if policy.required_backport_branches:
+            bootstrap_branches = policy.required_backport_branches
+        else:
+            base_policy = load_bootstrap_base_policy(layout.package_root, policy, source_branch)
+            if base_policy is None:
+                raise SystemExit(
+                    "[blueprint-harness] release-line bootstrap PRs require the previous default branch "
+                    "from the base branch policy"
+                )
+            bootstrap_branches = (base_policy.default_dev_branch,)
+        diff_base = bootstrap_diff_base_ref(layout.package_root, bootstrap_branches[0])
+        changed_files = set(
+            source_changed_files(layout.package_root, source_branch, base_ref=diff_base)
+            if diff_base is not None
+            else source_changed_files(layout.package_root, source_branch)
+        )
         missing = sorted({"branch-policy.json", "lean-toolchain"} - changed_files)
         if missing:
             raise SystemExit(
                 "[blueprint-harness] release-line bootstrap PRs must change both release identity files; missing: "
                 + ", ".join(missing)
             )
-    if retired_release is not None and "branch-policy.json" not in source_changed_files(layout.package_root, source_branch):
-        raise SystemExit("[blueprint-harness] release-line retirement PRs must change branch-policy.json")
+    else:
+        bootstrap_branches = policy.required_backport_branches
+    if retired_release is not None:
+        changed_files = {path.removeprefix("./") for path in source_changed_files(layout.package_root, source_branch)}
+        if "branch-policy.json" not in changed_files:
+            raise SystemExit("[blueprint-harness] release-line retirement PRs must change branch-policy.json")
+        unexpected_files = sorted(changed_files - RELEASE_LINE_RETIREMENT_ALLOWED_FILES)
+        if unexpected_files:
+            raise SystemExit(
+                "[blueprint-harness] release-line retirement PRs may only change "
+                "branch-policy.json, .github/PULL_REQUEST_TEMPLATE.md, and tests/harness/projects.json; "
+                "unexpected: " + ", ".join(unexpected_files)
+            )
 
     title = validate_public_pr_title(args.title or current_commit_subject(layout.package_root))
     pull_request_base = (
-        policy.required_backport_branches[0]
+        bootstrap_branches[0]
         if release_line_bootstrap
         else policy.default_dev_branch
     )
@@ -1262,7 +1392,7 @@ def command_prepare_pr(args: argparse.Namespace) -> int:
             [f"Backport {retired_release}: {RELEASE_LINE_RETIREMENT_STATUS}"]
             if retired_release is not None
             else backport_plan_lines(
-                policy.required_backport_branches,
+                bootstrap_branches,
                 exemptions,
                 release_line_bootstrap=release_line_bootstrap,
             )
@@ -1733,7 +1863,12 @@ def add_release_management_commands(subparsers) -> None:
         type=int,
         default=None,
         metavar="COUNT",
-        help="Keep COUNT inherited maintenance lines and retire the remaining oldest suffix.",
+        help="Keep COUNT inherited maintenance lines requiring backports (0 drops all backport requirements).",
+    )
+    start_release_line.add_argument(
+        "--keep-release-targets",
+        action="store_true",
+        help="Preserve existing release targets in branch-policy.json and projects.json even when retired from backports.",
     )
     start_release_line.add_argument(
         "--skip-validation",
@@ -1744,12 +1879,17 @@ def add_release_management_commands(subparsers) -> None:
 
     retire_release_line = subparsers.add_parser(
         "retire-release-line",
-        help="Retire the oldest maintenance line after its external references have migrated.",
+        help="Retire the oldest maintenance line (or stop requiring paired backports with --keep-release-target).",
     )
     retire_release_line.add_argument(
         "release",
         metavar="RELEASE",
         help="Oldest required maintenance release, such as `v4.33.0`.",
+    )
+    retire_release_line.add_argument(
+        "--keep-release-target",
+        action="store_true",
+        help="Remove the release from required backports while keeping its Pages release target and project manifest entries.",
     )
     retire_release_line.set_defaults(func=command_retire_release_line)
 
