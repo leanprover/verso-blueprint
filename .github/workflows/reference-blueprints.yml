@@ -189,8 +189,10 @@ jobs:
           path: ${{ matrix.artifact_path }}
 
   build-test-blueprints:
-    name: Build Test Blueprints
+    name: Stage Test Blueprints for Site
     runs-on: ubuntu-latest
+    needs: resolve-reference-release
+    if: ${{ needs.resolve-reference-release.outputs.deploy_pages == 'true' }}
     steps:
       - uses: actions/checkout@v5
       - name: Install elan
