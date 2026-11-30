@@ -508,6 +508,49 @@ Backport v4.24.0: release-line retirement
                 head_targets=[release_target(oldest), release_target(DEFAULT_DEV_RELEASE)],
             )
 
+    def test_run_accepts_retirement_keeping_frozen_pages_release_target(self) -> None:
+        base_targets = [
+            release_target("v4.35.0", deploy_pages=True),
+            release_target("v4.36.0", deploy_pages=False),
+        ]
+        self.assertEqual(
+            run_release_transition(
+                body=backport_line("v4.35.0", backport_mod.RELEASE_LINE_RETIREMENT_STATUS),
+                base_default="v4.36.0",
+                base_backports=("v4.35.0",),
+                head_default="v4.36.0",
+                head_backports=(),
+                changed_files=("branch-policy.json", ".github/PULL_REQUEST_TEMPLATE.md"),
+                base_toolchain="v4.36.0",
+                head_toolchain="v4.36.0",
+                base_targets=base_targets,
+                head_targets=base_targets,
+            ),
+            0,
+        )
+
+    def test_run_accepts_bootstrap_with_zero_required_backports(self) -> None:
+        base_targets = [release_target("v4.36.0", deploy_pages=True)]
+        head_targets = [
+            release_target("v4.36.0", deploy_pages=True),
+            release_target("v4.37.0", deploy_pages=False),
+        ]
+        self.assertEqual(
+            run_release_transition(
+                body=backport_line("v4.36.0", backport_mod.RELEASE_LINE_BOOTSTRAP_STATUS),
+                base_default="v4.36.0",
+                base_backports=(),
+                head_default="v4.37.0",
+                head_backports=(),
+                changed_files=("branch-policy.json", "lean-toolchain"),
+                base_toolchain="v4.36.0",
+                head_toolchain="v4.37.0-rc1",
+                base_targets=base_targets,
+                head_targets=head_targets,
+            ),
+            0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1730,13 +1730,13 @@ class BlueprintHarnessCliTests(unittest.TestCase):
             self.assertEqual(manifest_path.read_text(encoding="utf-8"), manifest_text)
             self.assertEqual(pull_request_template.read_text(encoding="utf-8"), template_text)
 
-    def test_start_release_line_rejects_retiring_previous_default_before_mutation(self) -> None:
+    def test_start_release_line_rejects_negative_keep_maintenance_before_mutation(self) -> None:
         args = argparse.Namespace(
             toolchain="4.30-rc2",
             verso_ref=None,
             verso_slides_ref=None,
             deploy_pages=False,
-            keep_maintenance=0,
+            keep_maintenance=-1,
             skip_validation=True,
         )
         layout = SimpleNamespace(package_root=Path("/tmp/package"))
@@ -1756,10 +1756,82 @@ class BlueprintHarnessCliTests(unittest.TestCase):
             ),
             bump_toolchain_checkout=unexpected_bump,
         ):
-            with self.assertRaisesRegex(SystemExit, "retain the previous default-development branch"):
+            with self.assertRaisesRegex(SystemExit, "between 0 and the inherited maintenance count"):
                 harness_mod.command_start_release_line(args)
 
         self.assertFalse(called)
+
+    def test_retire_release_line_keep_release_target_stops_backports_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (root / "branch-policy.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "default_dev_branch": "v4.36.0",
+                        "required_backport_branches": ["v4.35.0"],
+                        "release_targets": [
+                            {
+                                "id": "v4.35.0",
+                                "toolchain": "v4.35.0",
+                                "verso_ref": "v4.35.0-patch1",
+                                "branch": "v4.35.0",
+                                "deploy_pages": True,
+                            },
+                            {
+                                "id": "v4.36.0",
+                                "toolchain": "v4.36.0",
+                                "verso_ref": "v4.36.0",
+                                "branch": "v4.36.0",
+                                "deploy_pages": False,
+                            },
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            manifest_path = root / "tests" / "harness" / "projects.json"
+            manifest_path.parent.mkdir(parents=True)
+            original_manifest = json.dumps(
+                {
+                    "version": 2,
+                    "projects": [
+                        {
+                            "id": "project-template",
+                            "source": {"kind": "in_repo_project", "project_root": "project_template"},
+                            "targets": [{"release": "v4.35.0"}, {"release": "v4.36.0"}],
+                        },
+                        {
+                            "id": "verso-flt",
+                            "source": {
+                                "kind": "git_checkout",
+                                "repository": "https://github.com/ejgallego/verso-flt.git",
+                                "project_root": ".",
+                            },
+                            "targets": [{"release": "v4.35.0", "ref": "abc", "publish_reference": True}],
+                        },
+                    ],
+                },
+                indent=2,
+            ) + "\n"
+            manifest_path.write_text(original_manifest, encoding="utf-8")
+            template_path = root / ".github" / "PULL_REQUEST_TEMPLATE.md"
+            template_path.parent.mkdir(parents=True)
+            template_path.write_text("Summary.\n\nBackport v4.35.0: pending\n", encoding="utf-8")
+
+            args = argparse.Namespace(release="v4.35.0", keep_release_target=True)
+            layout = SimpleNamespace(package_root=root)
+            with patched_attrs(harness_mod, detect_harness_layout=lambda _start=None: layout):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(harness_mod.command_retire_release_line(args), 0)
+
+            policy = json.loads((root / "branch-policy.json").read_text(encoding="utf-8"))
+            self.assertEqual(policy["required_backport_branches"], [])
+            self.assertEqual([t["id"] for t in policy["release_targets"]], ["v4.35.0", "v4.36.0"])
+            self.assertEqual(manifest_path.read_text(encoding="utf-8"), original_manifest)
+            self.assertNotIn("Backport v4.35.0", template_path.read_text(encoding="utf-8"))
 
     def test_retire_release_line_requires_migrated_references_and_updates_managed_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
