@@ -2028,6 +2028,17 @@ prefixes with document-order block counts.
 - `verso.blueprint.externalCode.strictResolve`
   - default: `false`
   - upgrades unresolved or ambiguous external Lean names from warnings to errors
+- `verso.blueprint.warnRealizationMigration`
+  - default: `true`
+  - emits `[v4.37 migration]` warnings for Blueprint constructs that change
+    behavior or are rejected in the v4.37 realization model (such as
+    `proofUses` or proof-block `(lean := ...)` attachments on statement-only
+    declarations, `@[inherit_doc]` on `@[blueprint]` declarations,
+    non-round-trippable Lean declaration names, and the v4.36
+    `(leanDocstring := ...)` forward-compatibility stub); whole-site
+    advisory warnings are also reported in `lake exe vbp check` under
+    `migrationWarnings`
+  - set this option to `false` to silence elaboration-time migration warnings
 - `verso.blueprint.externalCode.sourceLinkTemplate`
   - default: `""` (automatic GitHub links when the source file belongs to a
     Git checkout with a GitHub `origin` remote)

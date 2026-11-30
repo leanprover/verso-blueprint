@@ -376,6 +376,7 @@ def append (left right : BlueprintAssetBundle) : BlueprintAssetBundle :=
 def withCss (assets : BlueprintAssetBundle) (extras : List String) : BlueprintAssetBundle :=
   { assets with css := assets.css ++ extras }
 
+@[deprecated "Removed in the v4.37 realization model; compose asset bundles explicitly via 'append'." (since := "2026-11-30")]
 def withJs (assets : BlueprintAssetBundle) (before after : List String) : BlueprintAssetBundle :=
   { assets with js := before ++ assets.js ++ after }
 

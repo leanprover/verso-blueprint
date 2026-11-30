@@ -14,6 +14,7 @@ import VersoBlueprint.Informal.ExternalCode
 import VersoBlueprint.Informal.LabelArg
 import VersoBlueprint.Informal.UseConfig
 import VersoBlueprint.LabelNameParsing
+import VersoBlueprint.MigrationWarnings
 
 namespace Informal
 
@@ -39,6 +40,8 @@ structure Config where
   labelSyntax : Syntax := Syntax.missing
   /-- Optional Lean/external-code references associated with either facet. -/
   lean : Option String := none
+  /-- Forward-compatible v4.36 stub for v4.37 imported docstring adoption. -/
+  leanDocstring : Option String := none
   /-- Optional local override for automatic dependency inference. -/
   autoDeps : Option Bool := none
   /-- Optional parent node label. -/
@@ -91,7 +94,7 @@ variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [
     [MonadError m] [MonadFileMap m] [MonadLog m] [AddMessageContext m] [MonadOptions m]
 
 def Config.parse : ArgParse m Config :=
-  (fun (labelArg : Verso.ArgParse.WithSyntax String) lean autoDeps parent priority owner tags effort prUrl
+  (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner tags effort prUrl
       issueUrl uses usesOrigin usesIntent =>
     let (externalCode, invalidExternalCode) := ExternalCode.parseExternalCodeList lean
     let parsedLabel := LabelArg.parse labelArg
@@ -100,6 +103,7 @@ def Config.parse : ArgParse m Config :=
       label := parsedLabel.label
       labelSyntax := parsedLabel.labelSyntax
       lean := lean
+      leanDocstring := leanDocstring
       autoDeps := autoDeps
       parent := parent.map LabelNameParsing.parse
       priority := priority
@@ -114,7 +118,7 @@ def Config.parse : ArgParse m Config :=
       externalCode := externalCode
       invalidExternalCode := invalidExternalCode
     }) <$> .positional `label (.withSyntax .string) <*> .named `lean .string true
-        <*> .named' `autoDeps true
+        <*> .named `leanDocstring .string true <*> .named' `autoDeps true
         <*> .named `parent .string true <*> .named `priority .string true <*> .named `owner .string true
         <*> .named `tags .string true <*> .named `effort .string true <*> .named `pr_url .string true
         <*> .named `issue_url .string true
@@ -242,6 +246,21 @@ def Config.resolveForDirective {m}
   let resolvedExternalCode ←
     ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax kind cfg.externalCode
   let hasExternalRaw := !resolvedExternalCode.isEmpty
+  if let some docTarget := cfg.leanDocstring then
+    if isProof then
+      logErrorAt cfg.labelSyntax "'leanDocstring' belongs on a statement directive"
+    else
+      MigrationWarnings.warnAt cfg.labelSyntax
+        m!"Label '{MigrationWarnings.formatLabel cfg.label}': '(leanDocstring := \"{docTarget}\")' is accepted as a v4.36 compatibility stub; in v4.37 it adopts the compiled docstring of a present imported declaration listed in '(lean := ...)' when the statement body is empty."
+  for ref in resolvedExternalCode do
+    if MigrationWarnings.hasUnsupportedNativeIdentity ref.canonical then
+      MigrationWarnings.warnAt cfg.labelSyntax
+        m!"Label '{MigrationWarnings.formatLabel cfg.label}': Lean declaration '{ref.canonical}' does not round-trip through 'Name.toString.toName' and will be rejected as 'unsupported-native-identity' in v4.37."
+    if isProof then
+      if let some info := (← getEnv).find? ref.canonical then
+        if ← liftM (MigrationWarnings.isStatementOnlyDecl info) then
+          MigrationWarnings.warnAt cfg.labelSyntax
+            m!"Label '{MigrationWarnings.formatLabel cfg.label}': proof block attaches '{ref.canonical}', which is statement-only in v4.37 (no proof or implementation role). Attach it on the statement block instead."
   if !cfg.invalidExternalCode.isEmpty then
     logWarningAt cfg.labelSyntax m!"Label {cfg.label}: ignoring malformed names in '(lean := ...)' ({String.intercalate ", " cfg.invalidExternalCode.toList})"
   if let some raw := cfg.invalidMetadataUseOrigin then

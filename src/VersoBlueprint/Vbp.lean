@@ -564,12 +564,110 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   let errors := checkManifestGroupIntegrity manifest errors
   manifest.graphs.foldl (fun errors graph => checkGraphPreviewKeys index graph errors) errors
 
-def checkJsonFromErrors (data : PersistedGeneratedData) (errors : Array String) : Json :=
+private def entryHasLeanDeclarations (entry : Entry) : Bool :=
+  match entry.codeData with
+  | none => false
+  | some code =>
+      !code.externalDecls.isEmpty || !code.literateDeclarations.declarations.isEmpty
+
+private def entryHasTheoremLeanDeclarations (entry : Entry) : Bool :=
+  match entry.codeData with
+  | none => false
+  | some code =>
+      !code.literateDeclarations.definedTheorems.isEmpty ||
+        code.externalDecls.any (fun decl => decl.kind.isTheoremLike)
+
+private def relatedEntryResolved (rel : RelatedEntry) : Bool :=
+  rel.href.isSome || rel.previewKey.isSome
+
+private def graphNodeHasLeanStatus (node : Informal.Graph.NodeData) : Bool :=
+  node.statementStatus == .formalized || node.statementStatus == .mathlib ||
+    node.proofStatus == .formalized || node.proofStatus == .formalizedWithAncestors ||
+    node.proofStatus == .incomplete
+
+/-- Whole-blueprint migration warnings for constructs that behave differently
+or block assessment in the v4.37 realization model. These are advisory only
+and never cause `vbp check` to fail. -/
+def checkMigrationWarnings (data : PersistedGeneratedData) : Array String := Id.run do
+  let manifest := data.manifest
+  let mut knownLabels : NameSet := {}
+  let mut previewLabels : NameSet := {}
+  let mut leanBackedLabels : NameSet := {}
+  let mut theoremBackedLabels : NameSet := {}
+  for entry in manifest.previews do
+    if entry.targetKind == .block || entry.targetKind == .externalMarkup then
+      if entry.label != .anonymous then
+        knownLabels := knownLabels.insert entry.label
+        previewLabels := previewLabels.insert entry.label
+        if entryHasLeanDeclarations entry then
+          leanBackedLabels := leanBackedLabels.insert entry.label
+        if entryHasTheoremLeanDeclarations entry then
+          theoremBackedLabels := theoremBackedLabels.insert entry.label
+      for rel in entry.uses do
+        if rel.label != .anonymous && relatedEntryResolved rel then
+          knownLabels := knownLabels.insert rel.label
+      for rel in entry.usedBy do
+        if rel.label != .anonymous then
+          knownLabels := knownLabels.insert rel.label
+  for group in manifest.groups do
+    for member in group.entries do
+      if member.label != .anonymous then
+        knownLabels := knownLabels.insert member.label
+  for graph in manifest.graphs do
+    for node in graph.nodes do
+      if node.label != .anonymous && !node.warnings.unknownRef then
+        knownLabels := knownLabels.insert node.label
+        if graphNodeHasLeanStatus node then
+          leanBackedLabels := leanBackedLabels.insert node.label
+  let mut warnings : Array String := #[]
+  let pushUnique (arr : Array String) (msg : String) : Array String :=
+    if arr.contains msg then arr else arr.push msg
+  for entry in manifest.previews do
+    if entry.targetKind != .block && entry.targetKind != .externalMarkup then
+      continue
+    let sourceLeanBacked := leanBackedLabels.contains entry.label
+    let sourceTheoremBacked := theoremBackedLabels.contains entry.label
+    if let some code := entry.codeData then
+      for decl in code.externalDecls do
+        if !decl.present then
+          warnings := pushUnique warnings <|
+            s!"[v4.37 migration] {entry.key} attaches missing Lean declaration '{decl.canonical}' (blocks assessment as 'missing-declaration' in v4.37)"
+    for useRef in entry.statementUses do
+      let targetStr := Informal.PreviewManifest.labelString useRef.label
+      if !knownLabels.contains useRef.label then
+        warnings := pushUnique warnings <|
+          s!"[v4.37 migration] {entry.key} references unknown dependency label '{targetStr}' (fails target selection as 'missing-target' in v4.37)"
+      else if sourceLeanBacked && previewLabels.contains useRef.label && !leanBackedLabels.contains useRef.label then
+        warnings := pushUnique warnings <|
+          s!"[v4.37 migration] {entry.key} depends on prose-only node '{targetStr}' (blocks native completion as 'missing-native-contract' in v4.37)"
+    for useRef in entry.proofUses do
+      let targetStr := Informal.PreviewManifest.labelString useRef.label
+      if !knownLabels.contains useRef.label then
+        warnings := pushUnique warnings <|
+          s!"[v4.37 migration] {entry.key} references unknown dependency label '{targetStr}' (fails target selection as 'missing-target' in v4.37)"
+      else if previewLabels.contains useRef.label && !leanBackedLabels.contains useRef.label then
+        if sourceTheoremBacked then
+          warnings := pushUnique warnings <|
+            s!"[v4.37 migration] {entry.key} depends on prose-only node '{targetStr}' (blocks native completion as 'missing-native-contract' in v4.37)"
+        else if sourceLeanBacked then
+          warnings := pushUnique warnings <|
+            s!"[v4.37 migration] {entry.key} has a proof dependency on prose-only node '{targetStr}' (in v4.37, if the attached Lean definition is a value-level implementation or proof-valued definition rather than a proposition definition, this blocks native completion as 'missing-native-contract')"
+  for graph in manifest.graphs do
+    for node in graph.nodes do
+      if node.statementStatus == .mathlib then
+        let labelStr := Informal.PreviewManifest.labelString node.label
+        warnings := pushUnique warnings <|
+          s!"[v4.37 migration] graph '{graph.key}' node '{labelStr}' uses StatementStatus.mathlib, which is removed in v4.37"
+  return warnings
+
+def checkJsonFromErrors (data : PersistedGeneratedData) (errors : Array String)
+    (migrationWarnings : Array String := checkMigrationWarnings data) : Json :=
   responseJson [
     ("ok", Json.bool errors.isEmpty),
     ("manifestEntries", Json.num data.manifest.previews.size),
     ("htmlCacheEntries", Json.num data.htmlCache.entries.size),
-    ("errors", Json.arr (errors.map Json.str))
+    ("errors", Json.arr (errors.map Json.str)),
+    ("migrationWarnings", Json.arr (migrationWarnings.map Json.str))
   ]
 
 def checkJson (data : PersistedGeneratedData) : Json :=

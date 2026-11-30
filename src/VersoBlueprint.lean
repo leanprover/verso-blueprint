@@ -25,6 +25,7 @@ import VersoBlueprint.Math
 import VersoBlueprint.Rust
 import VersoBlueprint.Source
 import VersoBlueprint.Environment
+import VersoBlueprint.MigrationWarnings
 import VersoBlueprint.DependencyAnalysis
 import VersoBlueprint.Attribute
 import VersoBlueprint.Cite

@@ -248,6 +248,7 @@ def BlockData.displayTitle (data : BlockData) (st : TraverseState)
   let display := data.display st fallbackPrefix?
   if data.isProof then display.proofTitle else display.title
 
+@[deprecated "Removed in the v4.37 realization model; use '(data.display st fallbackPrefix?).proofTitle'." (since := "2026-11-30")]
 def BlockData.displayProofTitle (data : BlockData) (st : TraverseState)
     (fallbackPrefix? : Option String := none) : String :=
   (data.display st fallbackPrefix?).proofTitle

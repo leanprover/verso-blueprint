@@ -12,6 +12,7 @@ import VersoBlueprint.Docstring.Manual
 import VersoBlueprint.Environment
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.LabelNameParsing
+import VersoBlueprint.MigrationWarnings
 
 namespace Informal
 
@@ -229,6 +230,15 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let current? ← Environment.getNode? label
   let docstring? ← if current?.isNone then statementFromDocstring? decl ref else pure none
   let deps ← resolveAutoDeps decl label info cfg (docstring?.map Prod.snd |>.getD #[])
+  if deps.proof.any (·.origin == .manual) && (← MigrationWarnings.isStatementOnlyDecl info) then
+    MigrationWarnings.warnAt ref
+      m!"Label '{MigrationWarnings.formatLabel label}' declares proof-axis dependencies on '{decl}', which is statement-only in v4.37 (no proof or implementation role). Move these dependencies to 'uses' on the statement axis."
+  if current?.isNone && (← MigrationWarnings.usesInheritedDocstring decl) then
+    MigrationWarnings.warnAt ref
+      m!"Label '{MigrationWarnings.formatLabel label}' on '{decl}' relies on an inherited docstring (@[inherit_doc]). In v4.37, bound prose requires an own docstring on '{decl}' (or explicit '(leanDocstring := ...)' adoption on a statement directive)."
+  if MigrationWarnings.hasUnsupportedNativeIdentity decl then
+    MigrationWarnings.warnAt ref
+      m!"Lean declaration '{decl}' does not round-trip through 'Name.toString.toName' and will be rejected as 'unsupported-native-identity' in v4.37."
   let opts ← getOptions
   let extRef ←
     externalRefSnapshotAtCurrentDir opts (Data.ExternalRef.ofName decl .blueprintAttr)

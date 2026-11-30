@@ -100,6 +100,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintMainWrapper,
     `VersoBlueprintTests.BlueprintPreviewResources,
     `VersoBlueprintTests.BlueprintMathLint,
+    `VersoBlueprintTests.BlueprintMigrationWarnings,
     `VersoBlueprintTests.BlueprintMetadataPanel,
     `VersoBlueprintTests.BlueprintIssueUrl,
     `VersoBlueprintTests.BlueprintNumbering,
