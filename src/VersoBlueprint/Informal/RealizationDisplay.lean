@@ -3,17 +3,18 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Translations
+import VersoBlueprint.Realizations.Report
 
 /-!
 A node's realizations and the links between them, shaped for display: cards,
 popups, the graph, and the comparison view.
 
-This is a presentation projection of the admitted registry. It copies results
-the registry already computed and never evaluates anything itself. Each
-realization gets a provisional readable slug (`lean.statement`), because
-realization keys from `RealizationKey.forRole` are not readable; a slug from the
-realization model will replace it.
+This is a presentation projection of the registry's typed assessment report
+(`Realizations.Report.ofRegistry`). It copies results the report already holds
+and never evaluates anything itself. Each realization gets a provisional
+readable slug (`lean.statement`), because realization keys from
+`RealizationKey.forRole` are not readable; a slug from the realization model
+will replace it.
 -/
 
 namespace Informal.RealizationDisplay
@@ -125,40 +126,47 @@ private def slugPart (text : String) : String := Id.run do
       out := out.push '-'
   return if out.endsWith "-" then (out.dropEnd 1).toString else out
 
-/-- Slugs for every realization in the registry, computed once per capture. -/
+/-- The registry's assessment report, indexed for display, built once per capture. -/
 structure Index where
+  /-- Document text only: the report exports document keys, not their contents. -/
   registry : Translations.Registry
+  report : Realizations.Report.SnapshotReport
   slugs : Std.HashMap Realizations.RealizationKey String := {}
+  requirements : Std.HashMap Realizations.RequirementKey Realizations.Report.RequirementReport := {}
+  /-- Requirements whose selected review was made for different content. -/
+  staleReviews : Std.HashSet Realizations.RequirementKey := {}
 
 def Index.build (registry : Translations.Registry) : Index := Id.run do
-  let sorted := registry.realizations.qsort (fun a b => compare a.key b.key == .lt)
+  let report := Realizations.Report.ofRegistry registry
+  let sorted := report.realizations.qsort (fun a b => compare a.value.key b.value.key == .lt)
   let mut slugs : Std.HashMap Realizations.RealizationKey String := {}
   let mut used : Std.HashMap (Name × String) Nat := {}
   for realization in sorted do
+    let realization := realization.value
     let base := s!"{slugPart (realization.context.language.toString (escape := false))}.{slugPart (realization.role.toString (escape := false))}"
     let count := used.getD (realization.key.node, base) 0 + 1
     used := used.insert (realization.key.node, base) count
     slugs := slugs.insert realization.key (if count == 1 then base else s!"{base}-{count}")
-  return { registry, slugs }
+  let requirements := report.requirements.foldl (fun map value => map.insert value.value.key value) {}
+  let staleReviews := report.evidence.foldl (init := {}) fun stale evidence =>
+    let mismatch := evidence.suitability.bind (·.mismatch)
+    if evidence.selectedCurrentReview && mismatch == some Realizations.DiagnosticCode.staleContent then
+      stale.insert evidence.requirement
+    else stale
+  return { registry, report, slugs, requirements, staleReviews }
 
 private def Index.address (index : Index) (key : Realizations.RealizationKey) : Address :=
   { node := key.node.toString (escape := false), slug := index.slugs.getD key "" }
 
-/-- A required review whose selected judgment was made for different content. -/
 private def Index.reviewOutOfDate (index : Index) (required : Array Realizations.RequirementKey) : Bool :=
-  required.any fun key => Id.run do
-    let some requirement := index.registry.requirement? key | return false
-    let .ok (some judgment) := index.registry.selectedReview key | return false
-    let some evidence := index.registry.evidence.find? (·.id == judgment) | return false
-    let some binding := index.registry.bindingFor key | return false
-    return evidence.mismatch? requirement binding == some "stale-content"
+  required.any index.staleReviews.contains
 
 /-- Reviewers named by required reviews. -/
 private def Index.reviewers (index : Index) (required : Array Realizations.RequirementKey) :
     Array String :=
   required.filterMap fun key => do
-    let requirement ← index.registry.requirement? key
-    match requirement.expected with
+    let report ← index.requirements[key]?
+    match report.value.expected with
     | .review _ reviewer => some (reviewer.toString (escape := false))
     | _ => none
 
@@ -178,27 +186,29 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
 
 private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
   let name (n : Name) := n.toString (escape := false)
-  let result := index.registry.resultForRequirement key
   let declaration := match key.subject with
     | .declaration _ object => object.native
     | _ => ""
-  let base : Requirement := {
-    name := name key.name, kind := "", declaration
-    status := statusText result.status
-    reviewOutOfDate := index.reviewOutOfDate #[key]
-    problems := if result.status == .complete then #[] else result.diagnostics.map (·.message)
-  }
-  let expected : Option Validation.Expectation := (index.registry.requirement? key).map (·.expected)
-  match expected with
-  | some (.check validator) => { base with kind := "check", validator := name validator }
-  | some (.review criterion reviewer) =>
-    { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
-  | some (.proof _ witness) => { base with kind := "proof", witness := witness.native }
-  | some (.proves witness) => { base with kind := "proves", witness := witness.native }
-  | none => base
+  match index.requirements[key]? with
+  | none => { name := name key.name, kind := "", declaration, status := statusText .unassessed }
+  | some report =>
+    let result := report.result
+    let base : Requirement := {
+      name := name key.name, kind := "", declaration
+      status := statusText result.status
+      reviewOutOfDate := index.staleReviews.contains key
+      problems := if result.complete then #[] else result.diagnostics.map (·.message)
+    }
+    match report.value.expected with
+    | .check validator => { base with kind := "check", validator := name validator }
+    | .review criterion reviewer =>
+      { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
+    | .proof _ witness => { base with kind := "proof", witness := witness.native }
+    | .proves witness => { base with kind := "proves", witness := witness.native }
 
-private def Index.realization (index : Index) (value : Realizations.Realization) : Realization :=
-  let result := index.registry.resultFor (.realization value.key)
+private def Index.realization (index : Index) (report : Realizations.Report.RealizationReport) :
+    Realization :=
+  let value := report.value
   {
     slug := index.slugs.getD value.key ""
     language := (value.context.language.toString (escape := false))
@@ -206,27 +216,29 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     role := (value.role.toString (escape := false))
     declarations := value.declarations.map (·.object.native)
     documents := value.documents.map index.document
-    status := statusText result.status
-    localComplete := result.localComplete
-    requirements := (index.registry.requiredFor (.realization value.key)).map index.requirement
+    status := statusText report.result.status
+    localComplete := report.result.localComplete
+    requirements := value.requirements.map index.requirement
   }
 
-private def Index.link (index : Index) (value : Translations.Translation) : Link :=
-  let claims := index.registry.claims.filter (·.key.translation == value.key) |>.map fun claim =>
+private def Index.link (index : Index) (assessed : Realizations.Report.Assessed Translations.Translation) :
+    Link :=
+  let value := assessed.value
+  let claims := index.report.claims.filter (·.value.key.translation == value.key) |>.map fun claim =>
     {
-      name := (claim.key.name.toString (escape := false))
-      interpretation := claim.interpretation
-      assumptions := claim.assumptions
-      status := statusText (index.registry.resultFor (.claim claim.key)).status
-      reviewOutOfDate := index.reviewOutOfDate claim.required
-      reviewers := index.reviewers claim.required
+      name := (claim.value.key.name.toString (escape := false))
+      interpretation := claim.value.interpretation
+      assumptions := claim.value.assumptions
+      status := statusText claim.result.status
+      reviewOutOfDate := index.reviewOutOfDate claim.value.required
+      reviewers := index.reviewers claim.value.required
     }
   {
     name := (value.key.name.toString (escape := false))
     kind := (value.kind.toString (escape := false))
     source := value.source.map (index.address ·.realization)
     target := value.target.map (index.address ·.realization)
-    status := statusText (index.registry.resultFor (.translation value.key)).status
+    status := statusText assessed.result.status
     reviewOutOfDate := index.reviewOutOfDate value.required
     reviewers := index.reviewers value.required
     claims
@@ -234,10 +246,10 @@ private def Index.link (index : Index) (value : Translations.Translation) : Link
 
 /-- The display projection for one node label. -/
 def Index.node (index : Index) (label : Name) : Node :=
-  let own := index.registry.realizations.filter (·.key.node == label)
-    |>.qsort (fun a b => compare a.key b.key == .lt)
-  let links := index.registry.translations.filter fun translation =>
-    (translation.source ++ translation.target).any (·.realization.node == label)
+  let own := index.report.realizations.filter (·.value.key.node == label)
+    |>.qsort (fun a b => compare a.value.key b.value.key == .lt)
+  let links := index.report.translations.filter fun translation =>
+    (translation.value.source ++ translation.value.target).any (·.realization.node == label)
   { realizations := own.map index.realization, links := links.map index.link }
 
 end Informal.RealizationDisplay
