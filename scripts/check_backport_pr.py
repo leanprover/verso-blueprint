@@ -24,6 +24,7 @@ from scripts.blueprint_harness_branches import (
 )
 from scripts.blueprint_harness_backports import (
     RELEASE_LINE_BOOTSTRAP_STATUS,
+    RELEASE_LINE_RETIREMENT_ALLOWED_FILES,
     RELEASE_LINE_RETIREMENT_STATUS,
     backport_exemption_violations,
 )
@@ -417,9 +418,16 @@ def verify_release_line_retirement(
             "release-line retirement may remove only retired release targets and must preserve every remaining target"
         )
 
-    changed_files = set(api.pull_request_files(source_pr_number))
+    changed_files = {path.removeprefix("./") for path in api.pull_request_files(source_pr_number)}
     if "branch-policy.json" not in changed_files:
         raise BackportCheckError("release-line retirement must change branch-policy.json")
+    unexpected_files = sorted(changed_files - RELEASE_LINE_RETIREMENT_ALLOWED_FILES)
+    if unexpected_files:
+        raise BackportCheckError(
+            "release-line retirement PRs may only change branch-policy.json, "
+            ".github/PULL_REQUEST_TEMPLATE.md, and tests/harness/projects.json; unexpected: "
+            + ", ".join(unexpected_files)
+        )
     return head_policy, retired_branches
 
 
