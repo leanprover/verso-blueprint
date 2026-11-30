@@ -185,8 +185,9 @@ class TestPreviewRuntimeRegressions:
             html = response.read().decode("utf-8")
 
         assert "const str = d.innerText;" not in html
-        assert 'if (!ref.querySelector(":scope > .tactic-state"))' in html
-        assert 'const stateSource = tgt.querySelector(":scope > .tactic-state");' in html
+        assert "if (toggle && toggle.checked)" in html
+        assert 'tgt.querySelector(":scope > .tactic-state")?.cloneNode(true)' in html
+        assert "if (state instanceof HTMLElement)" in html
 
     def test_external_declaration_docstrings_render_markdown(self, server: str, page: Page):
         page.goto(f"{server}/Code-Panels/")

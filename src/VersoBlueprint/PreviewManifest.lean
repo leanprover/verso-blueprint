@@ -593,70 +593,6 @@ private def writeBuildMetadataHtml
   | some html => IO.FS.writeFile path html
   | none => Verso.reportError s!"Blueprint build metadata: could not find title page heading in {path}"
 
-private def highlightedTacticShowToggleRead : String :=
-  "const toggle = ref.querySelector(\":scope > input.tactic-toggle\");"
-
-private def highlightedTacticShowGuardedToggleRead : String :=
-  "if (!ref.querySelector(\":scope > .tactic-state\")) {
-            return false;
-          }
-          const toggle = ref.querySelector(\":scope > input.tactic-toggle\");"
-
-private def highlightedTacticContentCloneRead : String :=
-  "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
-
-private def highlightedTacticContentGuardedCloneRead : String :=
-  "const stateSource = tgt.querySelector(\":scope > .tactic-state\");
-          if (!stateSource) {
-            return content;
-          }
-          const state = stateSource.cloneNode(true);"
-
-private def isHighlightedStartupJs (source : String) : Bool :=
-  source.contains "const defaultTippyProps = {" &&
-    source.contains "const versoDocData = await ("
-
-private def replaceFirstHighlightedJs?
-    (beforeOptions : List String)
-    (after source : String) : Option String :=
-  match beforeOptions with
-  | [] => none
-  | before :: rest =>
-      if source.contains before then
-        some (source.replace before after)
-      else
-        replaceFirstHighlightedJs? rest after source
-
-private def replaceRequiredHighlightedJs
-    (label : String) (beforeOptions : List String) (after source : String) : String :=
-  match replaceFirstHighlightedJs? beforeOptions after source with
-  | some source => source
-  | none =>
-    panic! s!"Blueprint highlighted-code JS patch `{label}` did not apply; upstream Verso highlight startup JS likely changed"
-
-private def patchHighlightedStartupJs (js : JS) : JS :=
-  if !isHighlightedStartupJs js.js then
-    js
-  else
-  let patched :=
-    js.js
-      |> replaceRequiredHighlightedJs
-          "tactic show state guard"
-          [highlightedTacticShowToggleRead]
-          highlightedTacticShowGuardedToggleRead
-      |> replaceRequiredHighlightedJs
-          "tactic content state guard"
-          [highlightedTacticContentCloneRead]
-          highlightedTacticContentGuardedCloneRead
-  { js with js := patched }
-
-private def patchBlueprintHtmlAssets (assets : HtmlAssets) : HtmlAssets :=
-  { assets with
-    extraJs :=
-      Std.HashSet.ofArray <|
-        assets.extraJs.toArray.map patchHighlightedStartupJs
-  }
-
 def manifestFilename : String := "blueprint-manifest.json"
 
 def htmlCacheFilename : String := "blueprint-html-cache.json"
@@ -1208,11 +1144,11 @@ structure PreparedRendererState where private mk ::
   /-- Prepared once before HTML emission, then reused for export. -/
   previewFiles? : Option Files := none
 
-/-- Apply renderer patches to a checked document. Retain its text and output
+/-- Prepare preview state for a checked document. Retain its text and output
 configuration so emission and post-render steps cannot receive a different pair. -/
 def PreparedRendererState.prepare (document : HtmlDocument) : PreparedRendererState :=
   PreparedRendererState.mk
-    (PreparedPreviewState.prepare (document.state.modifyHtmlAssets patchBlueprintHtmlAssets))
+    (PreparedPreviewState.prepare document.state)
     document.text document.config document.mode none
 
 /-- The underlying traversal state used by Verso's HTML emitters. -/

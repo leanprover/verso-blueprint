@@ -201,27 +201,29 @@ private def templateVersoHoverAttrs
     (html : ExternalDeclHtml) (hoverDedup : Verso.Code.Hover.Dedup ExternalDeclHtml) :
     ExternalDeclHtml :=
   Id.run <|
-    html.visitM (tag := fun name attrs contents => do
-      let mut marker? : Option Nat := none
-      let mut attrs' : Array (String × String) := #[]
-      for attr in attrs do
-        match attr with
-        | ("data-verso-hover", value) =>
-            match value.toNat? with
-            | some localId =>
-                if (hoverDedup.get? localId).isSome then
-                  marker? := some localId
-                  attrs' := attrs'.push (externalDeclHoverLocalAttrName, value)
-                else
-                  attrs' := attrs'.push attr
-            | none => attrs' := attrs'.push attr
-        | attr => attrs' := attrs'.push attr
-      let contents :=
-        match marker? with
-        | some localId =>
-            contents ++ .element "span" #[(externalDeclHoverInlineMarkerAttrName, toString localId)] .empty
-        | none => contents
-      pure <| some <| .element name attrs' contents)
+    html.rewritePostM fun
+      | .element name attrs contents => do
+        let mut marker? : Option Nat := none
+        let mut attrs' : Array (String × String) := #[]
+        for attr in attrs do
+          match attr with
+          | ("data-verso-hover", value) =>
+              match value.toNat? with
+              | some localId =>
+                  if (hoverDedup.get? localId).isSome then
+                    marker? := some localId
+                    attrs' := attrs'.push (externalDeclHoverLocalAttrName, value)
+                  else
+                    attrs' := attrs'.push attr
+              | none => attrs' := attrs'.push attr
+          | attr => attrs' := attrs'.push attr
+        let contents :=
+          match marker? with
+          | some localId =>
+              contents ++ .element "span" #[(externalDeclHoverInlineMarkerAttrName, toString localId)] .empty
+          | none => contents
+        pure <| .element name attrs' contents
+      | other => pure other
 
 private def hoverPayloads
     (hoverDedup : Verso.Code.Hover.Dedup ExternalDeclHtml) : Array ExternalDeclHoverPayload :=

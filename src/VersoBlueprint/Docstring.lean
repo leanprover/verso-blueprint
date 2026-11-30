@@ -53,13 +53,15 @@ private def blockToHtml
 /-- Rewrite Verso math elements (`code.math`) into Blueprint math elements with TeX prelude metadata. -/
 def rewriteMathHtml
     (texPrelude : String) (html : Verso.Output.Html) : Verso.Output.Html :=
-  html.visitM (m := Id) (tag := fun name attrs contents =>
-    if name == "code" && attrs.contains ("class", "math inline") then
-      some (.element name (mathAttrs .inline texPrelude) contents)
-    else if name == "code" && attrs.contains ("class", "math display") then
-      some (.element name (mathAttrs .display texPrelude) contents)
-    else
-      none)
+  Id.run <| html.rewritePostM fun
+    | .element name attrs contents =>
+      if name == "code" && attrs.contains ("class", "math inline") then
+        pure (.element name (mathAttrs .inline texPrelude) contents)
+      else if name == "code" && attrs.contains ("class", "math display") then
+        pure (.element name (mathAttrs .display texPrelude) contents)
+      else
+        pure (.element name attrs contents)
+    | other => pure other
 
 /--
 Render the standard structural subset of an elaborated Verso docstring as
