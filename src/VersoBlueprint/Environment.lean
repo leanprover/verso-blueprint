@@ -373,7 +373,7 @@ def sourceProject : CoreM Name := do
   let value := (verso.blueprint.project.get (← getOptions)).trimAscii.toString
   let project := value.toName
   unless !project.isAnonymous && project.toString == value do
-    throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option"
+    throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
   return project
 
 /-- Capture the owning source identity at production time. Missing ranges stay

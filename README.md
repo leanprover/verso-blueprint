@@ -24,7 +24,9 @@ If you want to start a Blueprint project today, start here:
 1. [project_template/README.md](./project_template/README.md)
 2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md)
 3. [doc/MANUAL.md](./doc/MANUAL.md)
-4. [doc/API.md](./doc/API.md) when you need documented Lean, generated-data, or
+4. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md) if you are upgrading an
+   existing Blueprint project from `v4.36` to `v4.37`
+5. [doc/API.md](./doc/API.md) when you need documented Lean, generated-data, or
    browser integration APIs; start with
    [Choosing an API](./doc/API.md#choosing-an-api)
 

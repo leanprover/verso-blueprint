@@ -138,7 +138,7 @@ elab "#native_registration_unchanged " command:command : command => do
     unless reprStr before == reprStr (Environment.informalExt.getState (← getEnv)) do
       throwError "Rejected ordinary native attribute changed a Blueprint store"
 
-/-- error: Blueprint sources require an explicit canonical 'verso.blueprint.project' option -/
+/-- error: Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, "<ProjectName>"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project "<ProjectName>"') -/
 #guard_msgs in
 #native_registration_unchanged
 set_option verso.blueprint.project "" in
