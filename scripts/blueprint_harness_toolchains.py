@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from scripts.blueprint_harness_releases import (
@@ -234,13 +235,73 @@ def rewrite_pinned_lean_vir_dependency(project_dir: Path, ref: str) -> tuple[Pat
     return rewrite_pinned_release_dependency(project_dir, LEAN_VIR_DEPENDENCY, ref)
 
 
+def verify_remote_commit_oid(
+    dependency: ManagedReleaseDependency,
+    sha: str,
+) -> str | None:
+    normalized_sha = sha.lower()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo_dir = Path(tmp)
+        subprocess.run(
+            ["git", "init", "-q"],
+            cwd=repo_dir,
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+        fetch = subprocess.run(
+            ["git", "fetch", "--no-tags", "--depth=1", dependency.repository_url, normalized_sha],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if fetch.returncode != 0:
+            detail = fetch.stderr.strip() or fetch.stdout.strip() or f"exit code {fetch.returncode}"
+            detail_lower = detail.lower()
+            if any(
+                marker in detail_lower
+                for marker in (
+                    "not our ref",
+                    "couldn't find remote ref",
+                    "unadvertised object",
+                    "no such ref",
+                    "not a valid object",
+                )
+            ):
+                return None
+            raise SystemExit(
+                f"[blueprint-harness] failed to verify `{dependency.package_name}` commit `{sha}` "
+                f"in `{dependency.repository_url}`: {detail}"
+            )
+        obj_type = subprocess.run(
+            ["git", "cat-file", "-t", "FETCH_HEAD"],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if obj_type.returncode != 0 or obj_type.stdout.strip() != "commit":
+            return None
+        resolved = subprocess.run(
+            ["git", "rev-parse", "FETCH_HEAD"],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if resolved.returncode != 0 or resolved.stdout.strip().lower() != normalized_sha:
+            return None
+        return normalized_sha
+
+
 def resolve_remote_tag_oid(
     package_root: Path,
     dependency: ManagedReleaseDependency,
     ref: str,
 ) -> str | None:
     if COMMIT_SHA_PATTERN.fullmatch(ref):
-        return ref
+        return verify_remote_commit_oid(dependency, ref)
     result = subprocess.run(
         ["git", "ls-remote", "--exit-code", "--refs", "--tags", dependency.repository_url, f"refs/tags/{ref}"],
         cwd=package_root,
@@ -253,9 +314,12 @@ def resolve_remote_tag_oid(
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
         raise SystemExit(f"[blueprint-harness] failed to query `{dependency.package_name}` tag `{ref}`: {detail}")
-    line = result.stdout.strip().splitlines()[0]
-    oid = line.split()[0]
-    return oid
+    expected_ref = f"refs/tags/{ref}"
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == expected_ref:
+            return parts[0]
+    return None
 
 
 def resolve_remote_verso_tag_oid(package_root: Path, ref: str) -> str | None:

@@ -427,6 +427,15 @@ def worktree_path_exists(path: Path) -> bool:
     return path.exists()
 
 
+def worktree_attached_release_branch(branch: str | None, base_ref: str) -> str | None:
+    if not branch:
+        return None
+    base_branch = base_ref.removeprefix("origin/")
+    if branch == base_ref or branch == base_branch:
+        return branch
+    return None
+
+
 def ref_merged_into_worktree_base(repo_root: Path, ref: str, worktree_path: Path) -> bool:
     base_ref = preferred_worktree_base_ref(worktree_path)
     if ref_oid(repo_root, ref) is None or ref_oid(repo_root, base_ref) is None:
@@ -445,6 +454,10 @@ def merged_clean_worktree_candidates(repo_root: Path, current_path: Path) -> lis
         if record.locked:
             continue
         if record.branch is None or record.branch == release_branch:
+            continue
+        if worktree_path_exists(path) and worktree_attached_release_branch(
+            record.branch, preferred_worktree_base_ref(path)
+        ):
             continue
         if not record.merged_into_main or record.dirty:
             continue
@@ -1609,6 +1622,10 @@ def command_worktree_retire(args: argparse.Namespace) -> int:
         if records[name].locked:
             raise SystemExit(f"[blueprint-harness] worktree `{name}` is locked; unlock it before retiring")
         base_ref = preferred_worktree_base_ref(path)
+        if worktree_attached_release_branch(branch, base_ref):
+            raise SystemExit(
+                f"[blueprint-harness] cannot retire a linked worktree attached to release branch `{branch}`"
+            )
         merged_by_ancestry = ref_merged_into_worktree_base(layout.repo_root, merge_subject, path)
     else:
         if merged_pr is None:
@@ -1620,6 +1637,10 @@ def command_worktree_retire(args: argparse.Namespace) -> int:
         if validation_error is not None:
             raise SystemExit(f"[blueprint-harness] cannot retire worktree `{name}`: {validation_error}")
         assert base_ref is not None
+        if worktree_attached_release_branch(branch, base_ref):
+            raise SystemExit(
+                f"[blueprint-harness] cannot retire a linked worktree attached to release branch `{branch}`"
+            )
         merged_by_ancestry = ref_merged_into_base(layout.repo_root, merge_subject, base_ref)
         merge_mode = f"recovered-github-pr-{merged_pr}"
         if not merged_by_ancestry:

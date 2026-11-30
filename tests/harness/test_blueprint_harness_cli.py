@@ -2686,6 +2686,76 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         )
         self.assertEqual(sync_calls, [layout.repo_root])
 
+    def test_worktree_retire_rejects_unpublished_local_release_branch(self) -> None:
+        args = argparse.Namespace(name="v437-line", dry_run=False)
+        layout = SimpleNamespace(
+            repo_root=Path("/tmp/repo"),
+            package_root=Path("/tmp/repo"),
+            worktree_name=None,
+            reference_source_cache_root=Path("/tmp/cache"),
+            reference_dependency_cache_root=Path("/tmp/deps"),
+            reference_project_root=Path("/tmp/reference-root"),
+        )
+        release_worktree = GitWorktree(
+            name="v437-line",
+            path=Path("/tmp/repo/.worktrees/v437-line"),
+            head="abc123",
+            branch="v4.37.0",
+            root_checkout=False,
+        )
+        commands: list[list[str]] = []
+        with patched_attrs(
+            harness_mod,
+            detect_harness_layout=lambda _start=None: layout,
+            worktree_record_map=lambda _repo_root: (
+                {"v437-line": SimpleNamespace(name="v437-line", locked=False)},
+                Path("/tmp/repo/.worktrees/registry.json"),
+            ),
+            git_worktree_map=lambda _repo_root: {"v437-line": release_worktree},
+            worktree_path_exists=lambda _path: True,
+            preferred_worktree_base_ref=lambda _path: "v4.37.0",
+            ref_merged_into_worktree_base=lambda _repo_root, _ref, _path: True,
+            worktree_is_clean=lambda _path: True,
+            local_release_ref=lambda _repo_root: "v4.35.0",
+            run=lambda command, *, cwd: commands.append(command),
+        ):
+            with self.assertRaisesRegex(SystemExit, "attached to release branch `v4.37.0`"):
+                harness_mod.command_worktree_retire(args)
+        self.assertEqual(commands, [])
+
+    def test_worktree_prune_candidates_excludes_local_release_branch(self) -> None:
+        release_path = Path("/tmp/repo/.worktrees/v437-line")
+        topic_path = Path("/tmp/repo/.worktrees/topic-demo")
+        records = {
+            "v437-line": SimpleNamespace(
+                name="v437-line",
+                path=str(release_path),
+                branch="v4.37.0",
+                root_checkout=False,
+                locked=False,
+                merged_into_main=True,
+                dirty=False,
+            ),
+            "topic-demo": SimpleNamespace(
+                name="topic-demo",
+                path=str(topic_path),
+                branch="feat/topic-demo",
+                root_checkout=False,
+                locked=False,
+                merged_into_main=True,
+                dirty=False,
+            ),
+        }
+        with patched_attrs(
+            harness_mod,
+            worktree_record_map=lambda _repo_root: (records, Path("/tmp/repo/.worktrees/registry.json")),
+            local_release_ref=lambda _repo_root: "v4.35.0",
+            worktree_path_exists=lambda _path: True,
+            preferred_worktree_base_ref=lambda path: "v4.37.0" if path == release_path else "origin/v4.36.0",
+        ):
+            candidates = harness_mod.merged_clean_worktree_candidates(Path("/tmp/repo"), Path("/tmp/repo"))
+        self.assertEqual(candidates, [("topic-demo", topic_path, "feat/topic-demo")])
+
     def test_worktree_retire_validates_cleanup_inputs_before_removal(self) -> None:
         args = argparse.Namespace(name="demo", dry_run=False)
         layout = SimpleNamespace(

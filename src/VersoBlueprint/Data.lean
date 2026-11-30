@@ -516,11 +516,11 @@ instance {ε α : Type} [ToJson ε] [ToJson α] : ToJson (Except ε α) where
 
 instance {ε α : Type} [FromJson ε] [FromJson α] : FromJson (Except ε α) where
   fromJson? json := do
-    if let .ok value := json.getObjVal? "ok" then
-      return .ok (← fromJson? value)
-    if let .ok err := json.getObjVal? "error" then
-      return .error (← fromJson? err)
-    throw s!"expected `ok` or `error` field in Except JSON, got: {json.compress}"
+    match json.getTag? with
+    | some "ok" => return .ok (← fromJson? (← json.getObjVal? "ok"))
+    | some "error" => return .error (← fromJson? (← json.getObjVal? "error"))
+    | some tag => throw s!"expected `ok` or `error` field in Except JSON, got: {tag}"
+    | none => throw s!"expected single-field `ok` or `error` object in Except JSON, got: {json.compress}"
 
 instance [Quote ε] [Quote α] : Quote (Except ε α) where
   quote

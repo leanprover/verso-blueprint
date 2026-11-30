@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -443,6 +444,53 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
         self.assertEqual(subverso_ref, manifest_refs["subverso"])
         self.assertEqual(proofwidgets_ref, manifest_refs["proofwidgets"])
         self.assertEqual(lean_vir_ref, manifest_refs["lean_vir"])
+
+    def test_resolve_remote_tag_oid_preflights_commit_sha_and_requires_exact_tag_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            remote_dir = Path(tmp) / "remote"
+            remote_dir.mkdir()
+            git = lambda *args: subprocess.run(
+                ["git", "-c", "commit.gpgsign=false", *args],
+                cwd=remote_dir,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            git("init", "-b", "main")
+            git("config", "user.name", "Test User")
+            git("config", "user.email", "test@example.com")
+            (remote_dir / "README.md").write_text("demo\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "initial")
+            commit_sha = git("rev-parse", "HEAD").stdout.strip()
+            tree_sha = git("rev-parse", "HEAD^{tree}").stdout.strip()
+            git("tag", "v4.36.0")
+            git("tag", "v4.36.0-extra")
+
+            dependency = toolchains_mod.ManagedReleaseDependency(
+                package_name="demo",
+                require_name="demo",
+                repository_url=str(remote_dir),
+                official_url_patterns=(),
+                require_pattern=toolchains_mod.VERSO_REQUIRE_PATTERN,
+            )
+            self.assertEqual(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, commit_sha),
+                commit_sha,
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "0" * 40),
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, tree_sha),
+            )
+            self.assertEqual(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "v4.36.0"),
+                commit_sha,
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "v4.36.0*"),
+            )
 
 
 if __name__ == "__main__":
