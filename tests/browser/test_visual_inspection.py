@@ -131,6 +131,39 @@ def test_block_popups_stay_inside_the_viewport(named_site, page: Page, width: in
     assert_no_runtime_errors(errors)
 
 
+def test_relation_popup_rows_stay_still_while_hovered(named_site, page: Page):
+    """Hovering rows swaps the preview without resizing the popup, so rows never move."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    chip = page.locator('.bp_wrapper[title="large_g00_n07"] .bp_extra_slot_used_by .bp_relation_chip').first
+    # At the bottom of the viewport the popup opens above its chip, anchored by its
+    # bottom edge: the case where a resize would move every row.
+    chip.evaluate("(chip) => chip.scrollIntoView({ block: 'end' })")
+    chip.click()
+    panel = page.locator(".bp_relation_panel_placed:not([hidden])").first
+    rows = panel.locator(".bp_relation_item:not(.bp_relation_item_current)")
+    expect(rows).to_have_count(6)
+    page.wait_for_timeout(300)
+    opened = panel.bounding_box()
+    assert opened["y"] + opened["height"] <= chip.bounding_box()["y"]
+    def unmoved(step):
+        box = panel.bounding_box()
+        assert all(abs(box[key] - opened[key]) < 1 for key in ("x", "y", "width", "height")), (step, opened, box)
+
+    for index in range(rows.count()):
+        rows.nth(index).hover()
+        page.wait_for_timeout(250)
+        unmoved(index)
+    # Previews of different heights must not resize it either.
+    panel.locator(".bp_relation_preview_body").evaluate(
+        "(body) => body.insertAdjacentHTML('beforeend', '<div style=\"height: 40rem\"></div>')"
+    )
+    page.wait_for_timeout(250)
+    unmoved("taller preview")
+    assert_no_runtime_errors(errors)
+
+
 def test_block_parts_join_into_one_card(named_site, page: Page):
     """A statement, its proof and its Lean code, placed together, read as one card."""
     errors = record_runtime_errors(page)

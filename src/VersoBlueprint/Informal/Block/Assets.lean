@@ -872,6 +872,14 @@ button.bp_relation_chip:focus-visible {
   max-height: min(32rem, 80vh);
 }
 
+/* A popup listing rows keeps one height while open. Hovering a row swaps the
+   preview; if the panel resized with it, a panel opened above its chip would move
+   every row under the pointer, which then selects another row and resizes it back.
+   The placement engine still caps the height when the room is smaller. */
+.bp_preview_panel.bp_relation_panel:not(.bp_relation_panel_single) {
+  height: min(32rem, 80vh);
+}
+
 .bp_preview_panel.bp_relation_panel_single {
   width: min(34rem, calc(100vw - 1.5rem));
 }
