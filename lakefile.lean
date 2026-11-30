@@ -6,7 +6,7 @@ require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc1"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc1"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc1"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.121"
-require lean_vir from git "https://github.com/ejgallego/lean-vir"@"9a03969fed7068d277be4c9cfebd8e10c8a8c9ba"
+require lean_vir from git "https://github.com/ejgallego/lean-vir"@"v4.37.0-rc1"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
