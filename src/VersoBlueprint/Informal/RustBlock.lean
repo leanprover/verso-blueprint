@@ -68,13 +68,13 @@ private def rustImpl : CodeBlockExpanderOf Informal.CodeConfig
   | cfg, contents => do
     let data : Informal.Rust.InlineCodeData := {
       label := cfg.label
-      raw := contents.getString
+      raw := contents.getVersoCodeBlock
       foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
     }
     let fenceRef ← getRef
-    let sourceText := SourceData.originalSourceText? contents.raw
+    let sourceText := SourceData.originalCodeBlockText? contents
     let source ← liftM <| Environment.sourceAt cfg.label `rust (some `implementation) `rust
-      (.text contents.getString sourceText) fenceRef
+      (.text contents.getVersoCodeBlock sourceText) fenceRef
     let some _ ← Environment.contribute cfg.label { sources := #[source] }
       | ``(Block.concat #[])
     ``(Block.other (Block.informalRustCode $(quote data)) #[])

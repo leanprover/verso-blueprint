@@ -180,12 +180,14 @@ class TestPreviewRuntimeRegressions:
         for name in excluded:
             assert name not in find_html
 
-    def test_highlighted_docstrings_read_text_content_without_layout_flush(self, server: str):
+    def test_highlighted_startup_js_guards_tactic_state_and_avoids_inner_text(self, server: str):
         with urllib.request.urlopen(f"{server}/Blueprint-Summary/") as response:
             html = response.read().decode("utf-8")
 
         assert "const str = d.innerText;" not in html
-        assert 'const str = d.textContent || "";' in html
+        assert "if (toggle && toggle.checked)" in html
+        assert 'tgt.querySelector(":scope > .tactic-state")?.cloneNode(true)' in html
+        assert "if (state instanceof HTMLElement)" in html
 
     def test_external_declaration_docstrings_render_markdown(self, server: str, page: Page):
         page.goto(f"{server}/Code-Panels/")

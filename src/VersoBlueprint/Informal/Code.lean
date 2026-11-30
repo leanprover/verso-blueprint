@@ -26,7 +26,6 @@ open Verso Doc Elab
 open Verso.Genre Manual
 open Verso.ArgParse
 open Lean Lean.Elab
-open Lean.Doc.Syntax
 
 namespace Informal
 open CodeSummary
@@ -357,7 +356,7 @@ def internal : CodeBlockExpanderOf Unit
 
 private def rocqImpl : CodeBlockExpanderOf Unit
   | _cfg, contents => do
-    ``(Block.code $contents)
+    ``(Block.code $(quote contents.getVersoCodeBlock))
 
 @[code_block]
 def rocq : CodeBlockExpanderOf Unit
@@ -389,7 +388,7 @@ private def externalMarkupImpl
     (language : Data.ExternalMarkupLanguage) : CodeBlockExpanderOf ExternalMarkupConfig
   | cfg, contents => do
     let location? ← cfg.location?
-    let raw := contents.getString
+    let raw := contents.getVersoCodeBlock
     let markup : Data.ExternalMarkup := {
       language
       slot := cfg.slot
@@ -399,7 +398,7 @@ private def externalMarkupImpl
     match cfg.label? with
     | some label =>
       let fenceRef ← getRef
-      let sourceText := SourceData.originalSourceText? contents.raw
+      let sourceText := SourceData.originalCodeBlockText? contents
       let source ← liftM <| Environment.sourceAt label
         (Name.str (Name.mkSimple language.key) cfg.slot) (some `statement) (Name.mkSimple language.key)
         (.markup markup sourceText) fenceRef

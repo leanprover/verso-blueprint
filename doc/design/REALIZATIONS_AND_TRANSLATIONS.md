@@ -178,7 +178,8 @@ specifications bind checked semantic inputs from their compiled environment.
 Inline Lean uses the same declaration path as plain native references. Direct
 Markdown docstrings bind Lean's stored string. Verso docstrings bind their
 elaborated tree and decoded supported extension data. An opaque extension makes
-the prose selection unavailable. Rebuilding the owning modules updates these
+canonical review content unavailable, while verified adopted prose remains
+displayable. Rebuilding the owning modules updates these
 inputs. Only explicitly authored external documents use the disk reader.
 
 Earlier binding versions are stale; no automatic review migration is performed.
@@ -211,12 +212,10 @@ run_cmd liftCoreM <| Informal.Realizations.Authoring.configureProject `MyProject
 Configure each module that calls `Authoring.stage id batch`. Staging retains raw
 source records; it does not admit a fragment or mutate query state. `expectNative`
 names a proposition definition owned by that specification module. If two modules
-state the same proposition for one ordinary proof, capture compares the checked
-definition bodies, retains both origins and includes both source documents in
-the shared expected-goal contract. Capture compares each specification with
-the current compiler buffer or, for an import, the source input recorded by
-the loaded module's build. If a supplying file is unreadable or its text no
-longer matches, the shared expected proof cannot complete. Different structural
+state the same proposition for one ordinary proof, capture checks each
+specification's ownership in the loaded environment, compares the checked
+compiled goals, retains both origins, and binds the expected proposition/witness
+semantic descriptor. Rebuilding updates the compiled input. Different structural
 goals still conflict. An ordinary proof
 dependency selects the target's native proof check regardless of the result of
 an independently authored expected goal.

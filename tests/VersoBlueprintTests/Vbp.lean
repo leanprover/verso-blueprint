@@ -1746,10 +1746,36 @@ open Verso Genre Manual in
   let embeddedHtml ← IO.FS.readFile (html / "Old-Chapter" / "index.html")
   IO.FS.createDirAll (html / "embedded" / "chapter")
   IO.FS.writeFile embedded embeddedHtml
+  -- Cross-version rebuild controls: stock v4.35 (indented) and v4.36 (compact)
+  -- manual pages at depth 1 must be reported stale, while copies at depth 2 must not.
+  let legacyV435Html :=
+    "<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
+    "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;\n" ++
+    "})();\n    </script>\n    <base href=\"./../\">\n    <title>Legacy v4.35</title>\n  </head>\n</html>\n"
+  let legacyV435 := html / "Legacy-V435" / "index.html"
+  IO.FS.createDirAll (html / "Legacy-V435")
+  IO.FS.writeFile legacyV435 legacyV435Html
+  let embeddedLegacyV435 := html / "embedded" / "legacy-v435" / "index.html"
+  IO.FS.createDirAll (html / "embedded" / "legacy-v435")
+  IO.FS.writeFile embeddedLegacyV435 legacyV435Html
+  let legacyV436Html :=
+    "<!DOCTYPE html>\n<html><head><script>(function(){\n" ++
+    "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;\n" ++
+    "})()</script><base href=\"./../\"/><title>Legacy v4.36</title></head></html>\n"
+  let legacyV436 := html / "Legacy-V436" / "index.html"
+  IO.FS.createDirAll (html / "Legacy-V436")
+  IO.FS.writeFile legacyV436 legacyV436Html
+  let embeddedLegacyV436 := html / "embedded" / "legacy-v436" / "index.html"
+  IO.FS.createDirAll (html / "embedded" / "legacy-v436")
+  IO.FS.writeFile embeddedLegacyV436 legacyV436Html
   let check := fun path => IO.FS.withIsolatedStreams <|
     VersoBlueprint.Vbp.Main.main ["check", "--site", path.toString]
   let (initial, code) ← check site
-  unless code == 0 do throw <| IO.userError s!"Current generated routes failed the CLI audit: {initial}"
+  let initialReports := Json.parse initial >>= (·.getObjValAs? (Array String) "errors")
+  unless code == 1 && initialReports.toOption == some #[
+      "stale generated HTML route: /Legacy-V435/",
+      "stale generated HTML route: /Legacy-V436/"] do
+    throw <| IO.userError s!"Initial cross-version route audit failed: {initial}"
   let (_, code) ← IO.FS.withIsolatedStreams <|
     generate rebuiltRouteDoc.toPart
   unless code == 0 && (← (html / "Renamed-Chapter" / "index.html").pathExists) do
@@ -1758,11 +1784,17 @@ open Verso Genre Manual in
     let (result, code) ← check path
     let reports := Json.parse result >>= (·.getObjValAs? (Array String) "errors")
     unless code == 1 && reports.toOption == some #[
+        "stale generated HTML route: /Legacy-V435/",
+        "stale generated HTML route: /Legacy-V436/",
         "stale generated HTML route: /Old-Chapter/",
         "stale generated HTML route: /Old-Chapter/Old-Section/",
         "stale generated HTML route: /Removed-Chapter/"] do
       throw <| IO.userError s!"Wrong stale-route CLI result: {result}"
   unless (← IO.FS.readFile custom) == userHtml && (← IO.FS.readFile embedded) == embeddedHtml &&
+      (← IO.FS.readFile legacyV435) == legacyV435Html &&
+      (← IO.FS.readFile embeddedLegacyV435) == legacyV435Html &&
+      (← IO.FS.readFile legacyV436) == legacyV436Html &&
+      (← IO.FS.readFile embeddedLegacyV436) == legacyV436Html &&
       (← (html / "Old-Chapter" / "index.html").pathExists) &&
       (← (html / "Removed-Chapter" / "index.html").pathExists) do
     throw <| IO.userError "Route audit modified site content"

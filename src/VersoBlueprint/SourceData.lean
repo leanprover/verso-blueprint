@@ -104,6 +104,21 @@ def originalSourceSpan? (first last : Syntax) : Option String := do
 def originalSourceText? (stx : Syntax) : Option String :=
   originalSourceSpan? stx stx
 
+/-- Copy the per-line physical body bytes from a `VersoCodeBlock`, keeping each
+line's parsed body span and excluding inter-line fence-indentation trivia. -/
+def originalCodeBlockText? (contents : Lean.Doc.VersoCodeBlock) : Option String := do
+  let mut out := ""
+  for line in contents.getVersoCodeBlockLines do
+    let chunk ← originalSourceText? line.raw
+    out := out ++ chunk
+  return out
+
+private def interpretedOrPhysical (interpreted : String) (physical? : Option String) : String :=
+  match physical? with
+  | some physical =>
+    if physical.replace "\r\n" "\n" == interpreted.replace "\r\n" "\n" then physical else interpreted
+  | none => interpreted
+
 /-- Text retained by the compiled source registration. Direct docstrings are
 selected separately from the compiled declaration's metadata. -/
 def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic String :=
@@ -113,8 +128,8 @@ def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic 
     | none => .error {
       code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
       message := "No original prose text was retained when the module was elaborated" }
-  | .text raw text => .ok (text.getD raw)
-  | .markup markup text => .ok (text.getD markup.raw)
+  | .text raw text => .ok (interpretedOrPhysical raw text)
+  | .markup markup text => .ok (interpretedOrPhysical markup.raw text)
   | .leanInline _ => .error {
       code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
       message := "Inline Lean content is a compiled declaration" }

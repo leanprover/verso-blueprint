@@ -15,7 +15,6 @@ import VersoBlueprint.Profiling
 open Verso Doc Elab
 open Verso.Genre Manual
 open Verso.ArgParse
-open Lean.Doc.Syntax
 open Lean Elab
 
 namespace Informal

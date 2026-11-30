@@ -78,7 +78,7 @@ run_cmd liftTermElabM do
     "A proposition definition supplies statement content without an artificial proof role"
   let documented ← obtain (← NativeSource.prepareDocumented
     { request with canonical := `RealizationAdapterFixture.number })
-  ensure (documented.format == `markdown && documented.content.toOption == some "An unsupported definition. " &&
+  ensure (documented.format == `markdown && documented.content.toOption == some "An unsupported definition." &&
       documented.toPrepared.roles == #[`implementation])
     "Compiled Markdown source must support definitions"
   let moduleIdx ← match (← getEnv).getModuleIdxFor? request.canonical with
@@ -352,7 +352,7 @@ run_cmd liftTermElabM do
     RealizationAdapterFixture.prepareOwnDocstring `adapterFixture `RealizationAdapterFixture.reflexivity
   let markdown ← obtain markdown
   ensure (markdown.format == `markdown &&
-    markdown.content.toOption == some "Every natural number equals itself. Raw Markdown, with **emphasis**. ")
+    markdown.content.toOption == some "Every natural number equals itself. Raw Markdown, with **emphasis**.")
     "Markdown retains its exact own raw body and native format"
 
 run_cmd liftTermElabM do

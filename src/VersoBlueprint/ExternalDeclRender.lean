@@ -8,6 +8,7 @@ import Lean
 import Verso
 import VersoManual
 import VersoBlueprint.Docstring
+import Verso.Output.Html.Markdown
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Macros
 
@@ -229,32 +230,34 @@ private def templateVersoHoverAttrs
     (html : ExternalDeclHtml) (hoverDedup : Verso.Code.Hover.Dedup ExternalDeclHtml) :
     ExternalDeclHtml :=
   Id.run <|
-    html.visitM (tag := fun name attrs contents => do
-      let mut marker? : Option Nat := none
-      let mut attrs' : Array (String × String) := #[]
-      for attr in attrs do
-        match attr with
-        | ("data-verso-hover", value) =>
-            match value.toNat? with
-            | some localId =>
-                if (hoverDedup.get? localId).isSome then
-                  marker? := some localId
-                  attrs' := attrs'.push (externalDeclHoverLocalAttrName, value)
-                else
-                  attrs' := attrs'.push attr
-            | none => attrs' := attrs'.push attr
-        | attr => attrs' := attrs'.push attr
-      let contents :=
-        match marker? with
-        | some localId =>
-            contents ++ .tag "span" #[(externalDeclHoverInlineMarkerAttrName, toString localId)] .empty
-        | none => contents
-      pure <| some <| .tag name attrs' contents)
+    html.rewritePostM fun
+      | .element name attrs contents => do
+        let mut marker? : Option Nat := none
+        let mut attrs' : Array (String × String) := #[]
+        for attr in attrs do
+          match attr with
+          | ("data-verso-hover", value) =>
+              match value.toNat? with
+              | some localId =>
+                  if (hoverDedup.get? localId).isSome then
+                    marker? := some localId
+                    attrs' := attrs'.push (externalDeclHoverLocalAttrName, value)
+                  else
+                    attrs' := attrs'.push attr
+              | none => attrs' := attrs'.push attr
+          | attr => attrs' := attrs'.push attr
+        let contents :=
+          match marker? with
+          | some localId =>
+              contents ++ .element "span" #[(externalDeclHoverInlineMarkerAttrName, toString localId)] .empty
+          | none => contents
+        pure <| .element name attrs' contents
+      | other => pure other
 
 private def hoverPayloads
     (hoverDedup : Verso.Code.Hover.Dedup ExternalDeclHtml) : Array ExternalDeclHoverPayload :=
   hoverDedup.contentId.fold (init := #[]) (fun out localId html =>
-    out.push { localId, html := html.asString })
+    out.push { localId, html := html.render })
   |>.qsort (fun a b => a.localId < b.localId)
 
 /--
@@ -276,7 +279,7 @@ private def renderWithHoverPayloads
     (html : ExternalDeclHighlightRender ExternalDeclHtml) : ExternalDeclRenderedHtml :=
   let (html, hoverState) := html.run {}
   {
-    html := (templateVersoHoverAttrs html hoverState.dedup).asString
+    html := (templateVersoHoverAttrs html hoverState.dedup).render
     hoverPayloads := hoverPayloads hoverState.dedup
   }
 
@@ -291,7 +294,7 @@ private def renderExternalDeclSignatureVariant
   let signatureHtml ← highlightedToHtml signature
   pure {{
     <pre class="bp_external_decl_signature signature hl lean block">
-      <span class="keyword token">{{.text true keywordText}}</span> " " {{signatureHtml}}
+      <span class="keyword token">{{.text keywordText}}</span> " " {{signatureHtml}}
     </pre>
   }}
 
@@ -307,16 +310,26 @@ private def signatureToHtml (keywordText : String) (sig : Verso.Genre.Manual.Sig
     </div>
   }}
 
-private def plainDocstringHtml (docs? : Option String) : ExternalDeclHtml :=
-  open Verso.Output.Html in
+/--
+Render a Markdown docstring at build time, as Verso does for hovers. Since Verso v4.36 no page
+script converts `pre.docstring` elements, so raw Markdown would stay visible.
+`topLevel := 7` renders Markdown headings as `<p><strong>...</strong></p>`, matching
+`versoDocstringToHtml` and avoiding stray `<h1>` elements inside declaration panels.
+`rewriteMathHtml` attaches Blueprint math classes and `texPrelude` so math renders in
+both static declaration panels and dynamically hydrated web previews.
+-/
+private def plainDocstringHtml
+    (docs? : Option String) (texPrelude : String) : ExternalDeclHtml :=
   match docs? with
   | none => .empty
   | some docs =>
-    {{<pre class="docstring">{{.text true docs}}</pre>}}
+    .element "div" #[("class", "docstring")] <|
+      Informal.Docstring.rewriteMathHtml texPrelude <|
+        Verso.Output.Html.Markdown.toHtml docs (math := true) (topLevel := 7)
 
 private def structuralDocstringHtml
     (doc : Lean.VersoDocString) (texPrelude : String) : ExternalDeclHtml :=
-  .tag "div" #[("class", "docstring")]
+  .element "div" #[("class", "docstring")]
     (Informal.Docstring.versoDocstringToHtml doc texPrelude)
 
 private def internalDocstringHtml
@@ -324,9 +337,9 @@ private def internalDocstringHtml
     (fallback? : Option String)
     (texPrelude : String) : ExternalDeclHtml :=
   match doc? with
-  | some (.inl doc) => plainDocstringHtml (some doc)
+  | some (.inl doc) => plainDocstringHtml (some doc) texPrelude
   | some (.inr doc) => structuralDocstringHtml doc texPrelude
-  | none => plainDocstringHtml fallback?
+  | none => plainDocstringHtml fallback? texPrelude
 
 private def docstringHtmlForDecl
     (env : Lean.Environment) (decl : Name)
@@ -351,7 +364,7 @@ private def renderTitledSection? (decl : Name) (title : String) (rows : Array Ex
     let labelId := externalDeclSectionLabelId decl title
     some {{
       <div class="bp_external_decl_section" role="group" aria-labelledby={{labelId}}>
-        <p class="bp_external_decl_section_label" id={{labelId}}>{{.text true title}}</p>
+        <p class="bp_external_decl_section_label" id={{labelId}}>{{.text title}}</p>
         {{rows}}
       </div>
     }}
@@ -385,8 +398,8 @@ def ExternalDeclRenderedHtml.withHeaderBadge (rendered : ExternalDeclRenderedHtm
   | none => rendered
   | some slot =>
     let status : ExternalDeclHtml :=
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className}"}}>{{.text true badge.text}}</span>}}
-    { rendered with html := html.extract html.startPos slot ++ status.asString ++
+      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className}"}}>{{.text badge.text}}</span>}}
+    { rendered with html := html.extract html.startPos slot ++ status.render ++
         html.extract (slot.nextn externalDeclHeaderBadgeSlot.length) html.endPos }
 
 structure ExternalDeclHeaderSource where
@@ -449,7 +462,7 @@ private def renderExternalDeclWrapper
     if headerMeta.isEmpty then
       .empty
     else
-      {{<span class="bp_external_decl_header_meta">{{.text true s!"({String.intercalate ", " headerMeta.toList})"}}</span>}}
+      {{<span class="bp_external_decl_header_meta">{{.text s!"({String.intercalate ", " headerMeta.toList})"}}</span>}}
   let headerSourceHtml : ExternalDeclHtml :=
     match headerSource? with
     | none => .empty
@@ -457,9 +470,9 @@ private def renderExternalDeclWrapper
       let sourceNode : ExternalDeclHtml :=
         match source.href? with
         | some href =>
-          {{<a class="bp_external_decl_source_path" href={{href}}>{{.text true source.text}}</a>}}
+          {{<a class="bp_external_decl_source_path" href={{href}}>{{.text source.text}}</a>}}
         | none =>
-          {{<span class="bp_external_decl_source_path">{{.text true source.text}}</span>}}
+          {{<span class="bp_external_decl_source_path">{{.text source.text}}</span>}}
       {{
         <span class="bp_external_decl_source">
           "defined in " {{sourceNode}}
@@ -469,12 +482,12 @@ private def renderExternalDeclWrapper
     <div class={{s!"declaration decl {kindClass}"}} data-decl={{decl.toString}} data-kind={{kindMarker}}>
       <div class="bp_external_decl_kicker">
         <div class="bp_external_decl_kicker_main">
-          <span class="bp_external_decl_kind">{{.text true kindMarker}}</span>
+          <span class="bp_external_decl_kind">{{.text kindMarker}}</span>
           {{headerMetaHtml}}
           {{headerSourceHtml}}
         </div>
         <div class="bp_external_decl_kicker_status">
-          {{if hasHeaderBadge then .text false externalDeclHeaderBadgeSlot else .empty}}
+          {{if hasHeaderBadge then .raw externalDeclHeaderBadgeSlot else .empty}}
         </div>
       </div>
       {{signature}}
@@ -513,7 +526,7 @@ private def renderFieldSignature
     else
       let inheritedRows : Array ExternalDeclHtml :=
         field.fieldFrom.toArray.map fun parent =>
-          {{<li><code>{{.text true parent.name.toString}}</code></li>}}
+          {{<li><code>{{.text parent.name.toString}}</code></li>}}
       {{
         <div class="inheritance docs">
           "Inherited from "
@@ -624,7 +637,7 @@ private def renderDeclHtmlDocstringFromInfoE
         | some ctor =>
           let title := if isClass then "Instance Constructor" else "Constructor"
           let ctorHtml ← renderDocNameCtor ctor <|
-            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring?)
+            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
           pure <| renderTitledSection? decl title #[ctorHtml]
         | none => pure none
       | _ => pure none
@@ -635,7 +648,7 @@ private def renderDeclHtmlDocstringFromInfoE
         let rows ←
           fieldInfo.filter (fun f => f.subobject?.isNone) |>.mapM fun field =>
             renderFieldSignature field <|
-              nestedDocstrings.getD field.projFn (plainDocstringHtml field.docString?)
+              nestedDocstrings.getD field.projFn (plainDocstringHtml field.docString? texPrelude)
         pure <| renderTitledSection? decl (if isClass then "Methods" else "Fields") rows
       | _ => pure none
 
@@ -649,7 +662,7 @@ private def renderDeclHtmlDocstringFromInfoE
       | .inductive ctors _ _ =>
         let rows ← ctors.mapM fun ctor =>
           renderDocNameCtor ctor <|
-            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring?)
+            nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
         pure <| renderTitledSection? decl "Constructors" rows
       | _ => pure none
 
@@ -699,7 +712,7 @@ def renderDeclHtmlNodeDirect? (decl : Name) : MetaM (Option ExternalDeclHtml) :=
     let some cinfo := env.find? decl
       | return none
     match ← renderDeclHtmlDirectFromInfoE decl cinfo with
-    | .ok html => return some (.text false html.selfContained)
+    | .ok html => return some (.raw html.selfContained)
     | .error err =>
       logError m!"External declaration rendering failed for {decl}: {err.message}"
       return none

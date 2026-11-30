@@ -457,9 +457,126 @@ run_cmd liftTermElabM do
   let real ← captureWith raw IO.FS.readFile
   ensure (real.diagnostics.isEmpty && real.registry.documents.size == sources.size &&
     selectedText real firstTex == some "\\forall x,\\;𝒫(x)\n" &&
-    selectedText real secondTex == some "  A second TeX source in the same file.\n" &&
+    selectedText real secondTex == some "A second TeX source in the same file.\n" &&
     selectedText real rust == some "fn example() -> &'static str { \"𝒫::bad»name\" }\n")
     s!"Fenced selections did not retain their exact authored bytes: {repr real.registry.documents}"
+
+-- Indented vs column-0 fenced Markdown/Rust blocks with identical unindented
+-- first lines must bind their parser-interpreted per-line indentation so a
+-- saved approval cannot survive a prose-to-code meaning change.
+set_option doc.verso true in
+open Verso.Genre in
+#docs (Manual) fenceIndentIndentedDoc "Indented Fence Fixture" :=
+:::::::
+  ```md "capture.fence.indent.indented"
+  # Heading
+    second
+  ```
+
+  ```rust "capture.fence.indent.indented"
+  fn example() {
+    let x = 1;
+  }
+  ```
+:::::::
+
+set_option doc.verso true in
+open Verso.Genre in
+#docs (Manual) fenceIndentColumnZeroDoc "Column-Zero Fence Fixture" :=
+:::::::
+```md "capture.fence.indent.colzero"
+# Heading
+    second
+```
+
+```rust "capture.fence.indent.colzero"
+fn example() {
+    let x = 1;
+}
+```
+:::::::
+
+run_cmd liftTermElabM do
+  let state := Environment.informalExt.getState (← getEnv)
+  let indentedLabel := Name.mkSimple "capture.fence.indent.indented"
+  let colZeroLabel := Name.mkSimple "capture.fence.indent.colzero"
+  let sharedLabel := Name.mkSimple "capture.fence.indent.shared"
+  let some indentedNode := state.inventory.get? indentedLabel
+    | throwError "Missing indented fence regression node"
+  let some colZeroNode := state.inventory.get? colZeroLabel
+    | throwError "Missing column-zero fence regression node"
+  let rebase (node : Data.NodeInventory) : Data.NodeInventory :=
+    { node with
+      sources := node.sources.map fun source =>
+        { source with
+          destination := { source.destination with
+            realization := { source.destination.realization with node := sharedLabel } } }
+      uses := #[]
+      nativeAssociations := #[] }
+  let build1 := rebase indentedNode
+  let build2 := rebase colZeroNode
+  let review (source : SourceData.SourceSelection) : RequirementKey :=
+    ⟨source.destination.subject, `review⟩
+  let captureBuild (node : Data.NodeInventory)
+      (reviews : Array Validation.ReviewJudgment := #[])
+      (reviewSelections : Array Validation.ReviewSelection := #[]) : TermElabM Capture.Snapshot := do
+    let raw : Capture.Raw := {
+      nodes := #[(sharedLabel, node)]
+      registered := ({} : NameSet).insert sharedLabel
+      facts := []
+      initialIssues := #[]
+      authored := #[{
+        origin := { id := `fenceIndentReview, moduleName := ← getMainModule, source := ← getFileName }
+        project := `blueprintFixtures
+        authored := {
+          requirements := node.sources.map fun source =>
+            { key := review source, expected := .review `statementCorrespondence `MockReviewer }
+          reviews
+          reviewSelections } }] }
+    let plan := Capture.plan raw
+    let observations ← obtain (← Capture.observe plan IO.FS.readFile)
+    obtain (Capture.evaluate plan observations)
+  let selectedText (snapshot : Capture.Snapshot) (source : SourceData.SourceSelection) : Option String :=
+    (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
+  let snap1 ← captureBuild build1
+  let some md1 := build1.sources.find? (·.context.language == `markdown) | throwError "Missing build 1 md source"
+  let some rust1 := build1.sources.find? (·.context.language == `rust) | throwError "Missing build 1 rust source"
+  let some md2 := build2.sources.find? (·.context.language == `markdown) | throwError "Missing build 2 md source"
+  let some rust2 := build2.sources.find? (·.context.language == `rust) | throwError "Missing build 2 rust source"
+  ensure (selectedText snap1 md1 == some "# Heading\n  second\n" &&
+    selectedText snap1 rust1 == some "fn example() {\n  let x = 1;\n}\n")
+    s!"Indented fence build selected wrong body: {repr snap1.registry.documents}"
+  let mut approvals : Array Validation.ReviewJudgment := #[]
+  let mut selections : Array Validation.ReviewSelection := #[]
+  for source in #[md1, rust1] do
+    let req := review source
+    let some binding := snap1.registry.bindingFor req
+      | throwError "Missing build 1 review binding for {repr req}"
+    let id := Name.str source.context.language "indentApproval"
+    approvals := approvals.push {
+      id, requirement := req, binding
+      observation := {
+        criterion := `statementCorrespondence
+        reviewer := `MockReviewer
+        outcome := .passed
+        explanation := "Approved indented fence build" } }
+    selections := selections.push { requirement := req, judgment := some id }
+  let approved1 ← captureBuild build1 approvals selections
+  for source in #[md1, rust1] do
+    let res := approved1.registry.localResult (review source)
+    ensure res.complete s!"Saved approval did not complete indented fence build: {repr res}"
+  let snap2 ← captureBuild build2 approvals selections
+  ensure (selectedText snap2 md2 == some "# Heading\n    second\n" &&
+    selectedText snap2 rust2 == some "fn example() {\n    let x = 1;\n}\n")
+    s!"Column-zero fence build selected wrong body: {repr snap2.registry.documents}"
+  for (s1, s2) in #[(md1, md2), (rust1, rust2)] do
+    let req := review s2
+    let some b1 := snap1.registry.bindingFor (review s1) | throwError "Missing build 1 binding"
+    let some b2 := snap2.registry.bindingFor req | throwError "Missing build 2 binding"
+    let res := snap2.registry.localResult req
+    ensure (b1 != b2 && !res.complete && res.diagnostics.any (·.code == DiagnosticCode.staleContent))
+      s!"Saved approval from indented fence survived indentation change on {s2.context.language}: b1={b1}, b2={b2}, res={repr res}"
+
 -- Display paths cannot grant a module ownership of an inline declaration.
 run_cmd liftTermElabM do
   let env ← getEnv
@@ -1234,7 +1351,7 @@ run_cmd liftTermElabM do
     rendered.statementExternalChecks == #[(``declaredLater, some .missing)])
     "The forward-reference panel must agree with the declaration index and capture"
   let html ← renderPreviewBlocksHtmlWithSnapshot forwardDoc.toPart.content snapshot
-  ensure (html.asString.contains "bp_external_status_missing" && html.asString.contains "declaration not found")
+  ensure (html.render.contains "bp_external_status_missing" && html.render.contains "declaration not found")
     "The rendered forward-reference panel must display the missing declaration"
 
 -- Another label registers the same spelling after its declaration exists.

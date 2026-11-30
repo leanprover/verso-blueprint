@@ -185,7 +185,7 @@ This imported statement association also has a proof-facet occurrence.
       (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .theorem &&
         ref.range?.isSome && ref.selectionRange?.isSome && ref.render.isOk) do
     throwError "Registration lost source facts or inspected a proof body"
-  let preview := (ExternalCode.renderPreviewHtml refs).asString
+  let preview := (ExternalCode.renderPreviewHtml refs).render
   unless countSubstr preview "awaiting capture" == 2 &&
       hasSubstr preview "declaration not found" && !hasSubstr preview "unverified" do
     throwError "Uncaptured display confused waiting, missing and unverified declarations"
@@ -307,12 +307,12 @@ run_meta do
   let some proofBody := files.htmlCache.findHtml? (PreviewCache.proofKey label)
     | throw <| IO.userError "Missing cached proof HTML"
   let rendered := PreviewManifest.BlockRender.renderWithRenderedContent {} proof {
-    body := .text false proofBody
-    codeBodies := #[.text false "Supporting declaration preview"]
+    body := .raw proofBody
+    codeBodies := #[.raw "Supporting declaration preview"]
     codeData := proof.codeData.getD {}
   }
-  unless hasSubstr rendered.asString "Lean declarations attached to this proof" &&
-      hasSubstr rendered.asString "Supporting declaration preview" do
+  unless hasSubstr rendered.render "Lean declarations attached to this proof" &&
+      hasSubstr rendered.render "Supporting declaration preview" do
     throw <| IO.userError "Cached proof rendering dropped its supporting declarations"
   let .ok (some query) := VersoBlueprint.Vbp.parseQueryPlan ["node", "proof.references"]
     | throw <| IO.userError "Node query failed to parse"

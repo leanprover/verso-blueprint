@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import argparse
 import base64
+from contextlib import redirect_stdout
+import io
 import json
+import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
+import scripts.blueprint_harness as harness_mod
 from scripts.blueprint_harness_branches import load_branch_policy
 import scripts.check_backport_pr as backport_mod
 from tests.harness.release_fixtures import (
@@ -506,6 +512,149 @@ Backport v4.24.0: release-line retirement
                 changed_files=("branch-policy.json",),
                 base_targets=base_targets,
                 head_targets=[release_target(oldest), release_target(DEFAULT_DEV_RELEASE)],
+            )
+
+    def test_run_accepts_retirement_keeping_frozen_pages_release_target(self) -> None:
+        base_targets = [
+            release_target("v4.35.0", deploy_pages=True),
+            release_target("v4.36.0", deploy_pages=False),
+        ]
+        self.assertEqual(
+            run_release_transition(
+                body=backport_line("v4.35.0", backport_mod.RELEASE_LINE_RETIREMENT_STATUS),
+                base_default="v4.36.0",
+                base_backports=("v4.35.0",),
+                head_default="v4.36.0",
+                head_backports=(),
+                changed_files=("branch-policy.json", ".github/PULL_REQUEST_TEMPLATE.md"),
+                base_toolchain="v4.36.0",
+                head_toolchain="v4.36.0",
+                base_targets=base_targets,
+                head_targets=base_targets,
+            ),
+            0,
+        )
+
+    def test_run_rejects_retirement_with_unrelated_source_changes(self) -> None:
+        base_targets = [
+            release_target("v4.35.0", deploy_pages=True),
+            release_target("v4.36.0", deploy_pages=False),
+        ]
+        with self.assertRaisesRegex(backport_mod.BackportCheckError, "unexpected: src/VersoBlueprint/Data.lean"):
+            run_release_transition(
+                body=backport_line("v4.35.0", backport_mod.RELEASE_LINE_RETIREMENT_STATUS),
+                base_default="v4.36.0",
+                base_backports=("v4.35.0",),
+                head_default="v4.36.0",
+                head_backports=(),
+                changed_files=("branch-policy.json", "src/VersoBlueprint/Data.lean"),
+                base_toolchain="v4.36.0",
+                head_toolchain="v4.36.0",
+                base_targets=base_targets,
+                head_targets=base_targets,
+            )
+
+    def test_run_accepts_bootstrap_with_zero_required_backports(self) -> None:
+        base_targets = [release_target("v4.36.0", deploy_pages=True)]
+        head_targets = [
+            release_target("v4.36.0", deploy_pages=True),
+            release_target("v4.37.0", deploy_pages=False),
+        ]
+        self.assertEqual(
+            run_release_transition(
+                body=backport_line("v4.36.0", backport_mod.RELEASE_LINE_BOOTSTRAP_STATUS),
+                base_default="v4.36.0",
+                base_backports=(),
+                head_default="v4.37.0",
+                head_backports=(),
+                changed_files=("branch-policy.json", "lean-toolchain"),
+                base_toolchain="v4.36.0",
+                head_toolchain="v4.37.0-rc1",
+                base_targets=base_targets,
+                head_targets=head_targets,
+            ),
+            0,
+        )
+
+    def test_prepare_pr_zero_backport_bootstrap_matches_checker_with_pages_only_target(self) -> None:
+        base_targets = [
+            release_target("v4.35.0", deploy_pages=True),
+            release_target("v4.36.0", deploy_pages=False),
+        ]
+        head_targets = [
+            release_target("v4.35.0", deploy_pages=True),
+            release_target("v4.37.0", deploy_pages=False),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *args: subprocess.run(
+                ["git", "-c", "commit.gpgsign=false", *args],
+                cwd=repo,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            git("init", "-b", "v4.36.0")
+            git("config", "user.name", "Test User")
+            git("config", "user.email", "test@example.com")
+            (repo / "lean-toolchain").write_text(lean_toolchain("v4.36.0"), encoding="utf-8")
+            (repo / "branch-policy.json").write_text(
+                branch_policy_json(
+                    default_dev="v4.36.0",
+                    required_backports=(),
+                    release_targets=base_targets,
+                ),
+                encoding="utf-8",
+            )
+            git("add", "lean-toolchain", "branch-policy.json")
+            git("commit", "-m", "chore: base v4.36.0 policy")
+
+            git("checkout", "-b", "v4.37.0")
+            (repo / "lean-toolchain").write_text(lean_toolchain("v4.37.0-rc1"), encoding="utf-8")
+            (repo / "branch-policy.json").write_text(
+                branch_policy_json(
+                    default_dev="v4.37.0",
+                    required_backports=(),
+                    release_targets=head_targets,
+                ),
+                encoding="utf-8",
+            )
+            git("add", "lean-toolchain", "branch-policy.json")
+            git("commit", "-m", "chore: start Lean 4.37.0-rc1 release line")
+
+            args = argparse.Namespace(
+                title=None,
+                summary=None,
+                change=None,
+                source_branch=None,
+                exempt=None,
+                release_line_bootstrap=True,
+                release_line_retirement=None,
+            )
+            out = io.StringIO()
+            with patch.object(harness_mod, "detect_harness_layout", return_value=SimpleNamespace(package_root=repo)):
+                with redirect_stdout(out):
+                    self.assertEqual(harness_mod.command_prepare_pr(args), 0)
+
+            output = out.getvalue()
+            self.assertIn("base=v4.36.0\n", output)
+            self.assertIn("Backport v4.36.0: release-line bootstrap\n", output)
+            self.assertNotIn("Backport v4.35.0:", output)
+            body = output.split("## PR Body\n", 1)[1]
+            self.assertEqual(
+                run_release_transition(
+                    body=body,
+                    base_default="v4.36.0",
+                    base_backports=(),
+                    head_default="v4.37.0",
+                    head_backports=(),
+                    changed_files=("branch-policy.json", "lean-toolchain"),
+                    base_toolchain="v4.36.0",
+                    head_toolchain="v4.37.0-rc1",
+                    base_targets=base_targets,
+                    head_targets=head_targets,
+                ),
+                0,
             )
 
 

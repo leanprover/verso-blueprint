@@ -34,14 +34,14 @@ private def graphMarker := "verso-blueprint-graph-ref"
 /-- A cached graph block retains its key and presentation until default
 resource selection has finished. -/
 def deferredGraph (key presentation : String) : Html :=
-  .tag graphMarker #[("key", key), ("presentation", presentation)] (.seq #[])
+  .element graphMarker #[("key", key), ("presentation", presentation)] (.seq #[])
 
 /-- Retain both presentations until resource availability is known. There is no
 mutable session, side table, or function stored in the resulting fragment. -/
 def deferred (key : PreviewKey) (present absent : Unit → Html) (defaultOnly : Bool) : Html :=
   let attrs := #[("key", key.value)]
   let attrs := if defaultOnly then attrs.push ("default", "true") else attrs
-  .tag marker attrs (.seq #[present (), absent ()])
+  .element marker attrs (.seq #[present (), absent ()])
 
 private def choiceKey? : Array (String × String) → Option (String × Bool)
   | #[("key", key)] => some (key, false)
@@ -60,9 +60,9 @@ def textIsBlank (text : String) : Bool :=
 /-- Recognize blank fragments structurally, without serializing choices.
 Finalization rejects choices whose branches disagree about body presence. -/
 partial def htmlIsBlank : Html → Bool
-  | .text _ text => textIsBlank text
+  | .text text | .raw text => textIsBlank text
   | .seq children => children.all htmlIsBlank
-  | .tag name attrs contents =>
+  | .element name attrs contents =>
     if name != marker then false
     else
       match choiceKey? attrs, contents with
@@ -80,9 +80,10 @@ partial def finish (available : PreviewKey → Bool) (html : Html)
     (resolveGraph : String → String → Except String Html :=
       fun key _ => .error s!"Missing prepared Blueprint graph {key}") : Except String Html :=
   match html with
-  | .text escape text => pure (.text escape text)
+  | .text text => pure (.text text)
+  | .raw text => pure (.raw text)
   | .seq children => .seq <$> children.mapM (fun child => finish available child defaultAvailable resolveGraph)
-  | .tag name attrs contents => do
+  | .element name attrs contents => do
     if name == marker then
       let (some (key, defaultOnly), .seq #[present, absent]) := (choiceKey? attrs, contents)
         | throw "Malformed Blueprint preview choice"
@@ -97,6 +98,6 @@ partial def finish (available : PreviewKey → Bool) (html : Html)
         | throw "Malformed deferred Blueprint graph"
       resolveGraph key presentation
     else
-      return .tag name attrs (← finish available contents defaultAvailable resolveGraph)
+      return .element name attrs (← finish available contents defaultAvailable resolveGraph)
 
 end Informal.PreviewResources

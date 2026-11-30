@@ -219,36 +219,40 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         if publish_reference is not None:
             self.assertEqual(project.targets[0].publish_reference, publish_reference)
 
-    def test_default_manifest_contains_release_projects(self) -> None:
-        manifest = default_project_manifest(PACKAGE_ROOT)
+    def assert_checkout_manifest_invariants(self, package_root: Path) -> None:
+        manifest = default_project_manifest(package_root)
         manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
         self.assertNotIn("release_targets", manifest_data)
         catalog = load_project_catalog(manifest)
         projects = list(catalog.projects)
-        current_release = resolve_release_target(catalog, None, PACKAGE_ROOT)
-        branch_policy = load_branch_policy(PACKAGE_ROOT)
+        current_release = resolve_release_target(catalog, None, package_root)
+        branch_policy = load_branch_policy(package_root)
 
-        self.assertEqual(
-            [project.project_id for project in projects],
-            [
-                "project-template",
-                "verso-flt",
-                "spherepackingblueprint",
-            ],
-        )
+        self.assertGreaterEqual(len(projects), 1)
+        self.assertEqual(projects[0].project_id, "project-template")
         self.assertEqual(catalog.release_targets, branch_policy.release_targets)
         release_ids = [target.release_id for target in branch_policy.release_targets]
         release_id_set = set(release_ids)
-        self.assertIn(branch_policy.default_dev_branch, release_ids)
+        self.assertIn(current_release.release_id, release_id_set)
+        self.assertIn(branch_policy.default_dev_branch, release_id_set)
         self.assertNotIn(branch_policy.default_dev_branch, branch_policy.required_backport_branches)
-        self.assertEqual(
-            branch_policy.required_backport_branches,
-            tuple(
-                reversed(
-                    [release_id for release_id in release_ids if release_id != branch_policy.default_dev_branch]
-                )
-            ),
-        )
+        if current_release.release_id == branch_policy.default_dev_branch:
+            non_default_releases = tuple(
+                reversed([release_id for release_id in release_ids if release_id != branch_policy.default_dev_branch])
+            )
+            # Required backport branches must be an ordered prefix/subsequence of non-default
+            # release targets; older release targets may stay published on Pages without
+            # requiring paired backports.
+            self.assertEqual(
+                branch_policy.required_backport_branches,
+                tuple(r for r in non_default_releases if r in branch_policy.required_backport_branches),
+            )
+            self.assertTrue(set(branch_policy.required_backport_branches).issubset(set(non_default_releases)))
+        else:
+            # Retained maintenance checkouts updated via `set-default-dev-branch` record the
+            # newer default development target while preserving their own required-backport list.
+            self.assertNotIn(current_release.release_id, branch_policy.required_backport_branches)
+            self.assertTrue(set(branch_policy.required_backport_branches).issubset(release_id_set))
         self.assertTrue(projects[0].in_repo_project)
         self.assertTrue(projects[0].in_repo_command_project)
         self.assertEqual(projects[0].project_root, "project_template")
@@ -256,12 +260,14 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         self.assertEqual(projects[0].generate_command, VBP_BUILD_OUTPUT_COMMAND)
         expected_template_targets = release_ids
         self.assertEqual([target.release for target in projects[0].targets], expected_template_targets)
+        current_template_target = projects[0].target_for_release(current_release.release_id)
+        self.assertIsNotNone(current_template_target)
+        self.assertEqual(
+            current_template_target.rc,
+            release_candidate_name_or_none((package_root / "lean-toolchain").read_text(encoding="utf-8")),
+        )
         default_template_target = projects[0].target_for_release(branch_policy.default_dev_branch)
         self.assertIsNotNone(default_template_target)
-        self.assertEqual(
-            default_template_target.rc,
-            release_candidate_name_or_none((PACKAGE_ROOT / "lean-toolchain").read_text(encoding="utf-8")),
-        )
         self.assertFalse(default_template_target.publish_reference)
         self.assertFalse(any(target.publish_reference for target in projects[0].targets))
         for release_id in branch_policy.required_backport_branches:
@@ -279,9 +285,12 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         expected_external_repositories = {
             "verso-flt": "https://github.com/ejgallego/verso-flt.git",
             "spherepackingblueprint": "https://github.com/ejgallego/verso-sphere-packing.git",
+            "verso-noperthedron": "https://github.com/ejgallego/verso-noperthedron.git",
+            "verso-carleson": "https://github.com/ejgallego/verso-carleson.git",
         }
         external_release_ids: set[str] = set()
         for project in projects[1:]:
+            self.assertIn(project.project_id, expected_external_repositories)
             self.assertTrue(project.git_checkout)
             self.assertEqual(project.repository, expected_external_repositories[project.project_id])
             self.assert_single_maintained_release_target(
@@ -296,6 +305,89 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         )
         for release_id in external_release_ids:
             self.assertTrue(catalog.release_target(release_id).deploy_pages)
+
+    def test_default_manifest_contains_release_projects(self) -> None:
+        self.assert_checkout_manifest_invariants(PACKAGE_ROOT)
+
+    def test_manifest_invariants_hold_when_no_external_projects_deploy_yet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.99.0-rc1\n", encoding="utf-8")
+            (root / "branch-policy.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "default_dev_branch": "v4.99.0",
+                        "required_backport_branches": ["v4.98.0"],
+                        "release_targets": [
+                            {
+                                "id": "v4.98.0",
+                                "toolchain": "v4.98.0",
+                                "verso_ref": "v4.98.0",
+                                "branch": "v4.98.0",
+                                "deploy_pages": False,
+                            },
+                            {
+                                "id": "v4.99.0",
+                                "toolchain": "v4.99.0",
+                                "verso_ref": "v4.99.0",
+                                "branch": "v4.99.0",
+                                "deploy_pages": False,
+                            },
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            manifest_dest = default_project_manifest(root)
+            manifest_dest.parent.mkdir(parents=True, exist_ok=True)
+            manifest_dest.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "projects": [
+                            {
+                                "id": "project-template",
+                                "source": {"kind": "in_repo_project", "project_root": "project_template"},
+                                "targets": [
+                                    {"release": "v4.98.0"},
+                                    {"release": "v4.99.0", "rc": "4.99-rc1"},
+                                ],
+                                "generate_command": list(VBP_BUILD_OUTPUT_COMMAND),
+                            }
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assert_checkout_manifest_invariants(root)
+
+    def test_manifest_invariants_hold_after_set_default_dev_branch_on_maintenance_checkout(self) -> None:
+        from contextlib import redirect_stdout
+        import io
+        from scripts import blueprint_harness as harness_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shutil.copy2(PACKAGE_ROOT / "lean-toolchain", root / "lean-toolchain")
+            shutil.copy2(PACKAGE_ROOT / "branch-policy.json", root / "branch-policy.json")
+            manifest_dest = default_project_manifest(root)
+            manifest_dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(default_project_manifest(PACKAGE_ROOT), manifest_dest)
+
+            layout = SimpleNamespace(repo_root=root, package_root=root)
+            args = SimpleNamespace(lean_ref="v4.99.0-rc1")
+            with (
+                patch.object(harness_mod, "detect_harness_layout", return_value=layout),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(harness_mod.command_set_default_dev_branch(args), 0)
+
+            self.assert_checkout_manifest_invariants(root)
+            catalog = load_project_catalog(manifest_dest)
+            self.assertEqual(catalog.projects[0].target_for_release("v4.99.0").rc, "4.99-rc1")
 
     def test_selected_project_toolchain_uses_selected_release(self) -> None:
         project = external_project(selected_release="v4.29.0")

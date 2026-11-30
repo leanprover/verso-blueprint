@@ -50,15 +50,18 @@ private def blockToHtml
       {} () () {} {} {} (show Verso.Doc.Block elaboratedDocstringGenre from block)
   (action.run .empty).1
 
-private def rewriteMathHtml
+/-- Rewrite Verso math elements (`code.math`) into Blueprint math elements with TeX prelude metadata. -/
+def rewriteMathHtml
     (texPrelude : String) (html : Verso.Output.Html) : Verso.Output.Html :=
-  html.visitM (m := Id) (tag := fun name attrs contents =>
-    if name == "code" && attrs.contains ("class", "math inline") then
-      some (.tag name (mathAttrs .inline texPrelude) contents)
-    else if name == "code" && attrs.contains ("class", "math display") then
-      some (.tag name (mathAttrs .display texPrelude) contents)
-    else
-      none)
+  Id.run <| html.rewritePostM fun
+    | .element name attrs contents =>
+      if name == "code" && attrs.contains ("class", "math inline") then
+        pure (.element name (mathAttrs .inline texPrelude) contents)
+      else if name == "code" && attrs.contains ("class", "math display") then
+        pure (.element name (mathAttrs .display texPrelude) contents)
+      else
+        pure (.element name attrs contents)
+    | other => pure other
 
 /--
 Render the standard structural subset of an elaborated Verso docstring as
@@ -82,8 +85,8 @@ where
       if part.title.isEmpty then
         .empty
       else
-        .tag "p" #[] <|
-          .tag "strong" #[] (.seq <| part.title.map inlineToHtml)
+        .element "p" #[] <|
+          .element "strong" #[] (.seq <| part.title.map inlineToHtml)
     let content := .seq <| part.content.map blockToHtml
     let children := .seq <| part.subParts.map partToHtml
     .seq #[title, content, children]

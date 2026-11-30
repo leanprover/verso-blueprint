@@ -87,7 +87,7 @@ private def renderCachedStatement
     (files : PreviewManifest.Files) (entry : PreviewManifest.Entry) : IO String := do
   let node := ({ label := entry.authoredLabel } : Graft.BlueprintNodeConfig).toNode
   let context := Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
-  return (← Graft.renderNodeFromManifestCache {} context node).asString
+  return (← Graft.renderNodeFromManifestCache {} context node).render
 
 #docs (Manual) externalMarkupDoc "External Markup" :=
 :::::::

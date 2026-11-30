@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Verso.Output.Html
+import VersoBlueprint.Html
 import VersoBlueprint.Graft.Node
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.PreviewManifest.BlockRender
@@ -69,13 +70,13 @@ end RenderContext
 public def renderNotice (baseClass kind title detail : String) : Html :=
   {{
     <div class={{baseClass ++ " " ++ baseClass ++ "_" ++ kind}}>
-      <strong>{{Html.ofString title}}</strong><br/>
-      {{Html.ofString detail}}
+      <strong>{{VersoBlueprint.Html.text title}}</strong><br/>
+      {{VersoBlueprint.Html.text detail}}
     </div>
   }}
 
 private def defaultRenderMissingNode (node : BlueprintNode) (title detail : String) : Html :=
-  .tag "div" node.renderedAttrs <|
+  .element "div" node.renderedAttrs <|
     renderNotice "bp_graft_node_notice" "error" title detail
 
 public structure ManifestRenderConfig where
@@ -98,7 +99,7 @@ public def renderNodeWithContent
     (entry : Informal.PreviewManifest.Entry)
     (content : Informal.PreviewManifest.BlockRender.RenderedContent)
     (group? : Option Informal.PreviewManifest.GroupRelation := none) : Html :=
-  .tag "div" (cfg.nodeAttrs node) <|
+  .element "div" (cfg.nodeAttrs node) <|
     Informal.PreviewManifest.BlockRender.renderWithRenderedContent
       cfg.blockRenderConfig
       entry

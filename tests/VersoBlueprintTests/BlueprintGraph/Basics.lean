@@ -413,11 +413,11 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
   combined.hasProofGap && combined.hasKnownSorry && combined.hasUnverifiedCoverage &&
     combined.dependsOnSorry && combined.mergeConservative .proved == combined
 
-/-- info: 'Informal.Data.ProvedStatus.mergeConservative_proved_left' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Informal.Data.ProvedStatus.mergeConservative_proved_left' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms ProvedStatus.mergeConservative_proved_left
 
-/-- info: 'Informal.Data.ProvedStatus.mergeConservative_proved_right' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Informal.Data.ProvedStatus.mergeConservative_proved_right' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms ProvedStatus.mergeConservative_proved_right
 

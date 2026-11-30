@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 from scripts.blueprint_harness_releases import (
@@ -20,6 +21,9 @@ from scripts.blueprint_harness_utils import lean_low_priority_command, run
 
 VERSO_REPOSITORY_URL = "https://github.com/leanprover/verso"
 VERSO_SLIDES_REPOSITORY_URL = "https://github.com/leanprover/verso-slides"
+SUBVERSO_REPOSITORY_URL = "https://github.com/leanprover/subverso"
+PROOFWIDGETS_REPOSITORY_URL = "https://github.com/leanprover-community/ProofWidgets4"
+LEAN_VIR_REPOSITORY_URL = "https://github.com/ejgallego/lean-vir"
 OFFICIAL_VERSO_URL_PATTERNS = (
     r"https://github\.com/leanprover/verso(?:\.git)?",
     r"git@github\.com:leanprover/verso\.git",
@@ -30,6 +34,21 @@ OFFICIAL_VERSO_SLIDES_URL_PATTERNS = (
     r"git@github\.com:leanprover/verso-slides\.git",
     r"ssh://git@github\.com/leanprover/verso-slides\.git",
 )
+OFFICIAL_SUBVERSO_URL_PATTERNS = (
+    r"https://github\.com/leanprover/subverso(?:\.git)?",
+    r"git@github\.com:leanprover/subverso\.git",
+    r"ssh://git@github\.com/leanprover/subverso\.git",
+)
+OFFICIAL_PROOFWIDGETS_URL_PATTERNS = (
+    r"https://github\.com/leanprover-community/ProofWidgets4(?:\.git)?",
+    r"git@github\.com:leanprover-community/ProofWidgets4\.git",
+    r"ssh://git@github\.com/leanprover-community/ProofWidgets4\.git",
+)
+OFFICIAL_LEAN_VIR_URL_PATTERNS = (
+    r"https://github\.com/ejgallego/lean-vir(?:\.git)?",
+    r"git@github\.com:ejgallego/lean-vir\.git",
+    r"ssh://git@github\.com/ejgallego/lean-vir\.git",
+)
 VERSO_REQUIRE_PATTERN = re.compile(
     r'^(?P<indent>\s*)require\s+verso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
     re.MULTILINE,
@@ -38,6 +57,19 @@ VERSO_SLIDES_REQUIRE_PATTERN = re.compile(
     r'^(?P<indent>\s*)require\s+«verso-slides»\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
     re.MULTILINE,
 )
+SUBVERSO_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+subverso\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    re.MULTILINE,
+)
+PROOFWIDGETS_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+proofwidgets\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    re.MULTILINE,
+)
+LEAN_VIR_REQUIRE_PATTERN = re.compile(
+    r'^(?P<indent>\s*)require\s+lean_vir\s+from\s+git\s+"(?P<url>[^"]+)"(?:\s*@\s*"(?P<ref>[^"]+)")?\s*$',
+    re.MULTILINE,
+)
+COMMIT_SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
@@ -63,6 +95,27 @@ VERSO_SLIDES_DEPENDENCY = ManagedReleaseDependency(
     official_url_patterns=OFFICIAL_VERSO_SLIDES_URL_PATTERNS,
     require_pattern=VERSO_SLIDES_REQUIRE_PATTERN,
 )
+SUBVERSO_DEPENDENCY = ManagedReleaseDependency(
+    package_name="subverso",
+    require_name="subverso",
+    repository_url=SUBVERSO_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_SUBVERSO_URL_PATTERNS,
+    require_pattern=SUBVERSO_REQUIRE_PATTERN,
+)
+PROOFWIDGETS_DEPENDENCY = ManagedReleaseDependency(
+    package_name="proofwidgets",
+    require_name="proofwidgets",
+    repository_url=PROOFWIDGETS_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_PROOFWIDGETS_URL_PATTERNS,
+    require_pattern=PROOFWIDGETS_REQUIRE_PATTERN,
+)
+LEAN_VIR_DEPENDENCY = ManagedReleaseDependency(
+    package_name="lean_vir",
+    require_name="lean_vir",
+    repository_url=LEAN_VIR_REPOSITORY_URL,
+    official_url_patterns=OFFICIAL_LEAN_VIR_URL_PATTERNS,
+    require_pattern=LEAN_VIR_REQUIRE_PATTERN,
+)
 
 
 @dataclass(frozen=True)
@@ -73,6 +126,12 @@ class ToolchainBumpResult:
     verso_tag_oid: str
     verso_slides_ref: str
     verso_slides_tag_oid: str
+    subverso_ref: str | None = None
+    subverso_tag_oid: str | None = None
+    proofwidgets_ref: str | None = None
+    proofwidgets_tag_oid: str | None = None
+    lean_vir_ref: str | None = None
+    lean_vir_tag_oid: str | None = None
 
 
 def managed_toolchain_project_dirs(package_root: Path) -> tuple[Path, ...]:
@@ -87,12 +146,10 @@ def _matches_any(patterns: tuple[str, ...], value: str) -> bool:
     return any(re.fullmatch(pattern, value) for pattern in patterns)
 
 
-def _require_managed_git_dependency(
+def _find_managed_git_dependency(
     project_dir: Path,
     dependency: ManagedReleaseDependency,
-    *,
-    action: str,
-) -> tuple[Path, str, re.Match[str]]:
+) -> tuple[Path, str, re.Match[str] | None]:
     lakefile = project_dir / "lakefile.lean"
     if not lakefile.exists():
         raise SystemExit(f"[blueprint-harness] missing lakefile: {lakefile}")
@@ -106,12 +163,32 @@ def _require_managed_git_dependency(
         ),
         None,
     )
+    return lakefile, text, match
+
+
+def _require_managed_git_dependency(
+    project_dir: Path,
+    dependency: ManagedReleaseDependency,
+    *,
+    action: str,
+) -> tuple[Path, str, re.Match[str]]:
+    lakefile, text, match = _find_managed_git_dependency(project_dir, dependency)
     if match is None:
         raise SystemExit(
             f"[blueprint-harness] expected the managed project to declare `{dependency.package_name}` in "
             f"`lakefile.lean` from the official `{dependency.repository_url}` Git source; cannot {action}."
         )
     return lakefile, text, match
+
+
+def current_pinned_release_dependency_ref(
+    project_dir: Path,
+    dependency: ManagedReleaseDependency,
+) -> str | None:
+    if not (project_dir / "lakefile.lean").exists():
+        return None
+    _lakefile, _text, match = _find_managed_git_dependency(project_dir, dependency)
+    return match.group("ref") if match is not None else None
 
 
 def rewrite_pinned_release_dependency(
@@ -146,11 +223,85 @@ def rewrite_pinned_verso_slides_dependency(project_dir: Path, ref: str) -> tuple
     return rewrite_pinned_release_dependency(project_dir, VERSO_SLIDES_DEPENDENCY, ref)
 
 
+def rewrite_pinned_subverso_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    return rewrite_pinned_release_dependency(project_dir, SUBVERSO_DEPENDENCY, ref)
+
+
+def rewrite_pinned_proofwidgets_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    return rewrite_pinned_release_dependency(project_dir, PROOFWIDGETS_DEPENDENCY, ref)
+
+
+def rewrite_pinned_lean_vir_dependency(project_dir: Path, ref: str) -> tuple[Path, str | None]:
+    return rewrite_pinned_release_dependency(project_dir, LEAN_VIR_DEPENDENCY, ref)
+
+
+def verify_remote_commit_oid(
+    dependency: ManagedReleaseDependency,
+    sha: str,
+) -> str | None:
+    normalized_sha = sha.lower()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo_dir = Path(tmp)
+        subprocess.run(
+            ["git", "init", "-q"],
+            cwd=repo_dir,
+            check=True,
+            text=True,
+            capture_output=True,
+        )
+        fetch = subprocess.run(
+            ["git", "fetch", "--no-tags", "--depth=1", dependency.repository_url, normalized_sha],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if fetch.returncode != 0:
+            detail = fetch.stderr.strip() or fetch.stdout.strip() or f"exit code {fetch.returncode}"
+            detail_lower = detail.lower()
+            if any(
+                marker in detail_lower
+                for marker in (
+                    "not our ref",
+                    "couldn't find remote ref",
+                    "unadvertised object",
+                    "no such ref",
+                    "not a valid object",
+                )
+            ):
+                return None
+            raise SystemExit(
+                f"[blueprint-harness] failed to verify `{dependency.package_name}` commit `{sha}` "
+                f"in `{dependency.repository_url}`: {detail}"
+            )
+        obj_type = subprocess.run(
+            ["git", "cat-file", "-t", "FETCH_HEAD"],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if obj_type.returncode != 0 or obj_type.stdout.strip() != "commit":
+            return None
+        resolved = subprocess.run(
+            ["git", "rev-parse", "FETCH_HEAD"],
+            cwd=repo_dir,
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        if resolved.returncode != 0 or resolved.stdout.strip().lower() != normalized_sha:
+            return None
+        return normalized_sha
+
+
 def resolve_remote_tag_oid(
     package_root: Path,
     dependency: ManagedReleaseDependency,
     ref: str,
 ) -> str | None:
+    if COMMIT_SHA_PATTERN.fullmatch(ref):
+        return verify_remote_commit_oid(dependency, ref)
     result = subprocess.run(
         ["git", "ls-remote", "--exit-code", "--refs", "--tags", dependency.repository_url, f"refs/tags/{ref}"],
         cwd=package_root,
@@ -163,9 +314,12 @@ def resolve_remote_tag_oid(
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
         raise SystemExit(f"[blueprint-harness] failed to query `{dependency.package_name}` tag `{ref}`: {detail}")
-    line = result.stdout.strip().splitlines()[0]
-    oid = line.split()[0]
-    return oid
+    expected_ref = f"refs/tags/{ref}"
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == expected_ref:
+            return parts[0]
+    return None
 
 
 def resolve_remote_verso_tag_oid(package_root: Path, ref: str) -> str | None:
@@ -174,6 +328,18 @@ def resolve_remote_verso_tag_oid(package_root: Path, ref: str) -> str | None:
 
 def resolve_remote_verso_slides_tag_oid(package_root: Path, ref: str) -> str | None:
     return resolve_remote_tag_oid(package_root, VERSO_SLIDES_DEPENDENCY, ref)
+
+
+def resolve_remote_subverso_tag_oid(package_root: Path, ref: str) -> str | None:
+    return resolve_remote_tag_oid(package_root, SUBVERSO_DEPENDENCY, ref)
+
+
+def resolve_remote_proofwidgets_tag_oid(package_root: Path, ref: str) -> str | None:
+    return resolve_remote_tag_oid(package_root, PROOFWIDGETS_DEPENDENCY, ref)
+
+
+def resolve_remote_lean_vir_tag_oid(package_root: Path, ref: str) -> str | None:
+    return resolve_remote_tag_oid(package_root, LEAN_VIR_DEPENDENCY, ref)
 
 
 def refresh_managed_manifest(package_root: Path, project_dir: Path) -> None:
@@ -197,6 +363,9 @@ def bump_toolchain_checkout(
     *,
     verso_ref: str | None = None,
     verso_slides_ref: str | None = None,
+    subverso_ref: str | None = None,
+    proofwidgets_ref: str | None = None,
+    lean_vir_ref: str | None = None,
     validate: bool = True,
 ) -> ToolchainBumpResult:
     lean_ref = normalize_lean_release_ref(requested_toolchain)
@@ -218,11 +387,63 @@ def bump_toolchain_checkout(
             "`verso-slides` release names differ."
         )
 
+    existing_subverso_ref = current_pinned_release_dependency_ref(package_root, SUBVERSO_DEPENDENCY)
+    selected_subverso_ref: str | None = None
+    subverso_tag_oid: str | None = None
+    if subverso_ref is not None or existing_subverso_ref is not None:
+        selected_subverso_ref = subverso_ref if subverso_ref is not None else f"verso-{selected_verso_ref}"
+        subverso_tag_oid = resolve_remote_subverso_tag_oid(package_root, selected_subverso_ref)
+        if subverso_tag_oid is None:
+            raise SystemExit(
+                f"[blueprint-harness] no matching `subverso` tag `{selected_subverso_ref}` found in "
+                f"`{SUBVERSO_REPOSITORY_URL}`. Pass `--subverso-ref` explicitly if the `subverso` tag differs."
+            )
+
+    existing_proofwidgets_ref = current_pinned_release_dependency_ref(package_root, PROOFWIDGETS_DEPENDENCY)
+    selected_proofwidgets_ref: str | None = existing_proofwidgets_ref
+    proofwidgets_tag_oid: str | None = None
+    rewrite_proofwidgets = False
+    if proofwidgets_ref is not None:
+        selected_proofwidgets_ref = proofwidgets_ref
+        proofwidgets_tag_oid = resolve_remote_proofwidgets_tag_oid(package_root, selected_proofwidgets_ref)
+        if proofwidgets_tag_oid is None:
+            raise SystemExit(
+                f"[blueprint-harness] no matching `proofwidgets` tag `{selected_proofwidgets_ref}` found in "
+                f"`{PROOFWIDGETS_REPOSITORY_URL}`."
+            )
+        rewrite_proofwidgets = True
+
+    existing_lean_vir_ref = current_pinned_release_dependency_ref(package_root, LEAN_VIR_DEPENDENCY)
+    selected_lean_vir_ref: str | None = existing_lean_vir_ref
+    lean_vir_tag_oid: str | None = None
+    rewrite_lean_vir = False
+    if lean_vir_ref is not None:
+        selected_lean_vir_ref = lean_vir_ref
+        lean_vir_tag_oid = resolve_remote_lean_vir_tag_oid(package_root, selected_lean_vir_ref)
+        if lean_vir_tag_oid is None:
+            raise SystemExit(
+                f"[blueprint-harness] no matching `lean_vir` tag `{selected_lean_vir_ref}` found in "
+                f"`{LEAN_VIR_REPOSITORY_URL}`."
+            )
+        rewrite_lean_vir = True
+    elif existing_lean_vir_ref is not None:
+        auto_lean_vir_oid = resolve_remote_lean_vir_tag_oid(package_root, lean_ref)
+        if auto_lean_vir_oid is not None:
+            selected_lean_vir_ref = lean_ref
+            lean_vir_tag_oid = auto_lean_vir_oid
+            rewrite_lean_vir = True
+
     for project_dir in managed_toolchain_project_dirs(package_root):
         rewrite_lean_toolchain(project_dir / "lean-toolchain", lean_ref)
 
     rewrite_pinned_verso_dependency(package_root, selected_verso_ref)
     rewrite_pinned_verso_slides_dependency(package_root, selected_verso_slides_ref)
+    if selected_subverso_ref is not None:
+        rewrite_pinned_subverso_dependency(package_root, selected_subverso_ref)
+    if rewrite_proofwidgets and selected_proofwidgets_ref is not None:
+        rewrite_pinned_proofwidgets_dependency(package_root, selected_proofwidgets_ref)
+    if rewrite_lean_vir and selected_lean_vir_ref is not None:
+        rewrite_pinned_lean_vir_dependency(package_root, selected_lean_vir_ref)
     rewrite_pinned_blueprint_dependency(
         package_root / "project_template",
         release_branch_from_lean_ref(lean_ref),
@@ -241,4 +462,10 @@ def bump_toolchain_checkout(
         verso_tag_oid=verso_tag_oid,
         verso_slides_ref=selected_verso_slides_ref,
         verso_slides_tag_oid=verso_slides_tag_oid,
+        subverso_ref=selected_subverso_ref,
+        subverso_tag_oid=subverso_tag_oid,
+        proofwidgets_ref=selected_proofwidgets_ref,
+        proofwidgets_tag_oid=proofwidgets_tag_oid,
+        lean_vir_ref=selected_lean_vir_ref,
+        lean_vir_tag_oid=lean_vir_tag_oid,
     )

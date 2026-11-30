@@ -657,17 +657,34 @@ private def currentSectionRoutes (xref : Json) : Except String (Std.HashSet Stri
   return routes
 
 /-- Identify a stock Verso manual page from its head and the relative base it
-uses to address this site. The read is bounded, including for user HTML. -/
+uses to address this site. Recognizes both current (`Lean.Html.render`) and
+previous (`Verso.Output.Html`) stock headers so obsolete pages left across a
+toolchain upgrade are still audited. The read is bounded, including for user HTML. -/
 private def hasVersoPageHeader (path : FilePath) (depth : Nat) : IO Bool := do
   let header ← IO.FS.withFile path .read (·.read 4096)
-  let signature := ("<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
-    "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;").toUTF8
-  unless (header.extract 0 signature.size).data == signature.data do return false
   let relativeRoot := "./" ++ String.join (List.replicate depth "../")
-  let base := s!"<base href=\"{relativeRoot}\">".toUTF8
-  for offset in [signature.size:header.size - base.size + 1] do
-    if header[offset]? == some '<'.toUInt8 && (header.extract offset (offset + base.size)).data == base.data then
-      return true
+  let variants : Array (String × String) := #[
+    ("<!DOCTYPE html>\n<html><head><script>(function () {\n" ++
+      "    const {\n        protocol: proto,\n        host: hostName,\n" ++
+      "        pathname: path,\n        search: srch,\n        hash: hsh,\n" ++
+      "    } = window.location;",
+     s!"<base href=\"{relativeRoot}\"/>"),
+    ("<!DOCTYPE html>\n<html><head><script>(function(){\n" ++
+      "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
+     s!"<base href=\"{relativeRoot}\"/>"),
+    ("<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
+      "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
+     s!"<base href=\"{relativeRoot}\">")
+  ]
+  for (sigStr, baseStr) in variants do
+    let signature := sigStr.toUTF8
+    if header.size >= signature.size && (header.extract 0 signature.size).data == signature.data then
+      let base := baseStr.toUTF8
+      if header.size >= signature.size + base.size then
+        for offset in [signature.size:header.size - base.size + 1] do
+          if header[offset]? == some '<'.toUInt8 &&
+              (header.extract offset (offset + base.size)).data == base.data then
+            return true
   return false
 
 /-- Report known Verso manual pages outside the current section routes. This

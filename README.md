@@ -445,13 +445,16 @@ the current checkout's selected projects with
 Each external Blueprint is published only for its intended current release.
 [FLT](https://github.com/ejgallego/verso-flt) uses Lean `v4.35.0-rc3`, and
 [Sphere Packing](https://github.com/ejgallego/verso-sphere-packing) uses
-`v4.35.0-rc4`, both on `v4.35.0`, the sole maintained release line. Their upstream
-Mathlib configurations determine each reference's exact toolchain and dependency pins.
-Further reference updates follow their upstream toolchains and validation.
-Noperthedron and Carleson are outside the published catalog while they require
-the retired 4.34 line; they can return after migration and validation on a
-maintained release. The in-repo starter template is a CI fixture rather than a
-public reference entry; it is validated on the maintained line.
+`v4.35.0-rc4`, both targeting the retained `v4.35.0` maintenance line.
+Development now targets Lean `v4.36.0` on `v4.36.0`; external reference targets
+will be added after their upstream projects have been updated and validated.
+Their upstream Mathlib configurations determine each reference's exact
+toolchain and dependency pins. Further reference updates follow their upstream
+toolchains and validation. Noperthedron and Carleson are outside the published
+catalog while they require the retired 4.34 line; they can return after
+migration and validation on a maintained release. The in-repo starter template
+is a CI fixture rather than a public reference entry; it is validated on both
+maintained lines.
 
 - [`ejgallego/verso-flt`](https://github.com/ejgallego/verso-flt),
   [rendered site for v4.35.0](https://leanprover.github.io/verso-blueprint/reference-blueprints/v4.35.0/verso-flt/)

@@ -136,14 +136,14 @@ theorem omittedMixedSorry : True := by sorry
             headingMark.title.contains "Native body: unfinished" &&
             details.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
-            hasSubstr heading.codeEntry.asString "bp_code_link_status_warning" &&
-            hasSubstr html.asString declaration.toString do
+            hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&
+            hasSubstr html.render declaration.toString do
           throw <| IO.userError (s!"Captured native validation and summary disagree about omitted declaration {declaration}: " ++
             s!"assessment={repr assessment}; graph={repr graphNode.proofStatus}; heading={headingMark.title}; " ++
             s!"detailsMention={details.contains declaration.toString}; " ++
             s!"summaryMention={model.summary.incompleteDetails.any (·.decl == declaration)}; " ++
-            s!"headingWarning={hasSubstr heading.codeEntry.asString "bp_code_link_status_warning"}; " ++
-            s!"htmlHasDeclaration={hasSubstr html.asString declaration.toString}")
+            s!"headingWarning={hasSubstr heading.codeEntry.render "bp_code_link_status_warning"}; " ++
+            s!"htmlHasDeclaration={hasSubstr html.render declaration.toString}")
       else
         unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
             !assessment.nativeBodyComplete && !assessment.requiredComplete &&
@@ -152,8 +152,8 @@ theorem omittedMixedSorry : True := by sorry
             headingMark.title.contains "Native body: unfinished" &&
             details.contains "omittedExternalComplete" && details.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
-            hasSubstr heading.codeEntry.asString "bp_code_link_status_warning" &&
-            hasSubstr html.asString declaration.toString do
+            hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&
+            hasSubstr html.render declaration.toString do
           throw <| IO.userError "Captured incomplete code declaration was conflated with its complete external theorem"
       let some entry := files.manifest.findEntry? (PreviewCache.key label .statement)
         | throw <| IO.userError "Missing statement manifest entry"
@@ -171,7 +171,7 @@ theorem omittedMixedSorry : True := by sorry
           !content.codeData.literateDeclarations.declarations.any (·.name == declaration) &&
           !content.codeData.externalDecls.any (·.canonical == declaration) do
         throw <| IO.userError "A manifest-backed code panel counted an omitted declaration"
-      let shell := (PreviewManifest.BlockRender.renderWithRenderedContent {} entry content).asString
+      let shell := (PreviewManifest.BlockRender.renderWithRenderedContent {} entry content).render
       unless hasSubstr shell "bp_code_link_status_warning" &&
           (expectedCount == 1 || hasSubstr shell "bp_external_status_ok") do
         throw <| IO.userError "Manifest-backed heading and visible panel lost their distinct status scopes"

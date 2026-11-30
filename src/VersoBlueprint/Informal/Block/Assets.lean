@@ -1660,10 +1660,6 @@ a.bp_external_decl_source_path:hover {
   width: auto;
 }
 
-.bp_external_decl_rendered pre.docstring {
-  white-space: pre-wrap;
-}
-
 .bp_external_decl_rendered div.docstring {
   white-space: normal;
 }

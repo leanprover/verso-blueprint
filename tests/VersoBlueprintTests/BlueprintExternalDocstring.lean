@@ -81,7 +81,7 @@ private def ensureAdoptedBody (state : Environment.State) (nodes : Array RenderN
 private def ensureWidgetPreview (label : Name) (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
   let widget ← buildFromCapture label capture
-  let html := (← widget.renderPreviewHtml).asString
+  let html := (← widget.renderPreviewHtml).render
   let key := expected.map fun (facet, _) => PreviewCache.key label facet
   ensure (widget.previewSelection?.map (·.key) == key)
     s!"Unexpected widget preview selection for {label}: expected {key}, got {widget.previewSelection?.map (·.key)}"
@@ -106,14 +106,14 @@ private def ensureNestedWidgetPreview (capture : Except (Array Realizations.Diag
   -- Check the adopted statement and authored proof in their prose bodies.
   let collectProse := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do
     if attrs.any (fun (name, value) => name == "class" && (value.splitOn " ").contains "bp_content") then
-      modify (·.push contents.asString)
+      modify (·.push contents.render)
     pure none)
   let prose := (collectProse.run #[]).2
   let containsProse (marker : String) := prose.any (fun body => hasSubstr body marker)
   ensure (containsProse markdownMarker == adopted && containsProse versoMarker == adopted &&
     containsProse proofMarker)
     s!"Nested widget did not preserve the captured statement and authored proof visibility (adopted={adopted})"
-  let html := rendered.asString
+  let html := rendered.render
   ensure (hasSubstr html checkedMarker == checked && hasSubstr html awaitingMarker == !checked)
     s!"Nested widget did not preserve the captured external declaration status (checked={checked})"
 

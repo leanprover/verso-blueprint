@@ -300,7 +300,7 @@ associated Lean-code panel. Browser cache readers reject empty HTML strings, so
 code-only nodes use an explicit inert fragment as their block body.
 -/
 private def codeOnlyBlockPreviewHtml : Output.Html :=
-  .tag "span" #[("class", "bp_code_only_preview_body"), ("aria-hidden", "true")] .empty
+  .element "span" #[("class", "bp_code_only_preview_body"), ("aria-hidden", "true")] .empty
 
 private def callbackLogger (logError : String → IO Unit) : Verso.Logger IO where
   log severity text loc := do
@@ -509,17 +509,17 @@ def readBuildMetadata : IO BuildMetadata := do
 private def buildMetadataLabelHtml (label : String) (href? : Option String) : Output.Html :=
   match href? with
   | some href =>
-      Output.Html.tag "a"
+      Lean.Html.element "a"
         #[("class", "bp_build_metadata_label bp_build_metadata_link"), ("href", href)]
         (VersoBlueprint.Html.text label)
   | none =>
-      Output.Html.tag "span" #[("class", "bp_build_metadata_label")] (VersoBlueprint.Html.text label)
+      Lean.Html.element "span" #[("class", "bp_build_metadata_label")] (VersoBlueprint.Html.text label)
 
 private def buildMetadataCodeHtml (value : String) (href? : Option String) : Output.Html :=
-  let code := Output.Html.tag "code" #[("class", "bp_build_metadata_commit")] (VersoBlueprint.Html.text value)
+  let code := Lean.Html.element "code" #[("class", "bp_build_metadata_commit")] (VersoBlueprint.Html.text value)
   match href? with
   | some href =>
-      Output.Html.tag "a" #[("class", "bp_build_metadata_commit_link"), ("href", href)] code
+      Lean.Html.element "a" #[("class", "bp_build_metadata_commit_link"), ("href", href)] code
   | none => code
 
 def buildMetadataHtml (metadata : BuildMetadata) : Output.Html :=
@@ -560,7 +560,7 @@ def buildMetadataHtml (metadata : BuildMetadata) : Output.Html :=
   }}
 
 def buildMetadataHtmlString (metadata : BuildMetadata) : String :=
-  Output.Html.asString <| buildMetadataHtml metadata
+  Lean.Html.render <| buildMetadataHtml metadata
 
 def insertBuildMetadataHtml? (html metadataHtml : String) : Option String :=
   if html.contains "class=\"bp_build_metadata\"" then
@@ -589,85 +589,6 @@ private def writeBuildMetadataHtml
   match insertBuildMetadataHtml? html (buildMetadataHtmlString metadata) with
   | some html => IO.FS.writeFile path html
   | none => Verso.reportError s!"Blueprint build metadata: could not find title page heading in {path}"
-
-private def highlightedDocstringInnerTextRead : String :=
-  "const str = d.innerText;"
-
-private def highlightedDocstringTextContentRead : String :=
-  "const str = d.textContent || \"\";"
-
-private def highlightedTacticShowToggleRead : String :=
-  "const toggle = inst.reference.querySelector(\":scope > input.tactic-toggle\");"
-
-private def highlightedTacticShowGuardedToggleRead : String :=
-  "if (!inst.reference.querySelector(\":scope > .tactic-state\")) {
-            return false;
-          }
-          const toggle = inst.reference.querySelector(\":scope > input.tactic-toggle\");"
-
-private def highlightedTacticContentCloneRead : String :=
-  "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
-
-private def highlightedTacticContentGuardedCloneRead : String :=
-  "const stateSource = tgt.querySelector(\":scope > .tactic-state\");
-          if (!stateSource) {
-            return content;
-          }
-          const state = stateSource.cloneNode(true);"
-
-private def isHighlightedStartupJs (source : String) : Bool :=
-  source.contains "/* Render docstrings */" &&
-    source.contains "const str = d.innerText;" &&
-    source.contains "const defaultTippyProps = {"
-
-private def replaceFirstHighlightedJs?
-    (beforeOptions : List String)
-    (after source : String) : Option String :=
-  match beforeOptions with
-  | [] => none
-  | before :: rest =>
-      if source.contains before then
-        some (source.replace before after)
-      else
-        replaceFirstHighlightedJs? rest after source
-
-private def replaceRequiredHighlightedJs
-    (label : String) (beforeOptions : List String) (after source : String) : String :=
-  match replaceFirstHighlightedJs? beforeOptions after source with
-  | some source => source
-  | none =>
-    panic! s!"Blueprint highlighted-code JS patch `{label}` did not apply; upstream Verso highlight startup JS likely changed"
-
-private def replaceOptionalHighlightedJs
-    (beforeOptions : List String) (after source : String) : String :=
-  match replaceFirstHighlightedJs? beforeOptions after source with
-  | some source => source
-  | none => source
-
-private def patchHighlightedStartupJs (js : JS) : JS :=
-  if !isHighlightedStartupJs js.js then
-    js
-  else
-  let patched :=
-    js.js
-      |> replaceRequiredHighlightedJs
-          "docstring textContent read"
-          [highlightedDocstringInnerTextRead]
-          highlightedDocstringTextContentRead
-      |> replaceOptionalHighlightedJs
-          [highlightedTacticShowToggleRead]
-          highlightedTacticShowGuardedToggleRead
-      |> replaceOptionalHighlightedJs
-          [highlightedTacticContentCloneRead]
-          highlightedTacticContentGuardedCloneRead
-  { js with js := patched }
-
-private def patchBlueprintHtmlAssets (assets : HtmlAssets) : HtmlAssets :=
-  { assets with
-    extraJs :=
-      Std.HashSet.ofArray <|
-        assets.extraJs.toArray.map patchHighlightedStartupJs
-  }
 
 def manifestFilename : String := "blueprint-manifest.json"
 
@@ -1141,10 +1062,11 @@ def File.findHtml? (file : File) (key : String) : Option String :=
 
 def initialHoverState : Verso.Code.Hover.State Output.Html :=
   { dedup := { ({} : Verso.Code.Hover.Dedup Output.Html) with nextId := hoverIdStart }
-    idSupply := {} }
+    idSupply := {}
+    tokenHovers := {} }
 
 def HoverDoc.toHtml (doc : HoverDoc) : Output.Html :=
-  Output.Html.text false doc.html
+  Lean.Html.raw doc.html
 
 def File.hoverDocsJson (file : File) : Json :=
   file.hoverDocs.foldl (init := Json.mkObj []) fun out doc =>
@@ -1164,7 +1086,8 @@ def File.hoverDedup (file : File) : Verso.Code.Hover.Dedup Output.Html :=
 
 def File.hoverState (file : File) : Verso.Code.Hover.State Output.Html :=
   { dedup := file.hoverDedup
-    idSupply := {} }
+    idSupply := {}
+    tokenHovers := {} }
 
 /--
 Rendered Lean-code preview keys and bodies, deduplicated by preview identity.
@@ -1240,11 +1163,11 @@ structure PreparedRendererState where private mk ::
   /-- Prepared once before HTML emission, then reused for export. -/
   previewFiles? : Option Files := none
 
-/-- Apply renderer patches to a checked document. Retain its text and output
+/-- Prepare preview state for a checked document. Retain its text and output
 configuration so emission and post-render steps cannot receive a different pair. -/
 def PreparedRendererState.prepare (document : HtmlDocument) : PreparedRendererState :=
   PreparedRendererState.mk
-    (PreparedPreviewState.prepare (document.state.modifyHtmlAssets patchBlueprintHtmlAssets))
+    (PreparedPreviewState.prepare document.state)
     document.text document.config document.mode none
 
 /-- The underlying traversal state used by Verso's HTML emitters. -/
@@ -2323,7 +2246,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let heading := entry.heading
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData heading.caption heading.label selected markup entry.sources
     guard (!PreviewResources.textIsBlank html)
-    return { key := entry.key, html := .text false html : RenderedResource }
+    return { key := entry.key, html := .raw html : RenderedResource }
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
@@ -2608,12 +2531,12 @@ def buildPreviewDataFiles
     let html ← match resolve entry.html with
       | .ok html => pure html
       | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
-    pure ({ key := entry.key, html := html.asString } : HtmlCache.Entry)
+    pure ({ key := entry.key, html := html.render } : HtmlCache.Entry)
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
     let html ← match resolve html with
       | .ok html => pure html
       | .error error => throw (IO.userError s!"Blueprint hover {id}: {error}")
-    pure ({ id, html := html.asString } : HtmlCache.HoverDoc)
+    pure ({ id, html := html.render } : HtmlCache.HoverDoc)
   if verbose then
     let serializeFinish ← IO.monoMsNow
     let bytes := resolvedEntries.foldl (fun n entry => n + entry.html.utf8ByteSize) 0

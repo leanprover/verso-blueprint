@@ -175,8 +175,8 @@ private def externalRefRenderingControl : CoreM Bool := do
   let missingRef ← registerExternalRefAtCurrentDir {} (ExternalRef.ofName `unknownSorryImport)
   let nestedRef ← checkedReference {
     (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .theorem }
-  let html := (ExternalCode.renderPreviewHtml #[ref]).asString
-  let proofHtml := (ExternalCode.renderPreviewHtml #[proofRef]).asString
+  let html := (ExternalCode.renderPreviewHtml #[ref]).render
+  let proofHtml := (ExternalCode.renderPreviewHtml #[proofRef]).render
   let renderHasUnknown := html.contains "depends on sorry"
   let proofRenderHasUnknown := proofHtml.contains "sorry detected" &&
     !proofHtml.contains "depends on sorry" && !proofHtml.contains "contains sorry"

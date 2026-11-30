@@ -311,11 +311,18 @@ def ExternalDeclLookupError.message : ExternalDeclLookupError → String
   | .notPresentAtRegistration => "name was not present during directive/code-block registration"
   | .notFoundInEnvironment => "name is not present in current environment"
 
-deriving instance ToJson for Except
+instance {ε α : Type} [ToJson ε] [ToJson α] : ToJson (Except ε α) where
+  toJson
+    | .ok value => Json.mkObj [("ok", toJson value)]
+    | .error err => Json.mkObj [("error", toJson err)]
 
--- The derived decoder uses the combined universe of Except's parameters.
-set_option linter.checkUnivs false in
-deriving instance FromJson for Except
+instance {ε α : Type} [FromJson ε] [FromJson α] : FromJson (Except ε α) where
+  fromJson? json := do
+    match json.getTag? with
+    | some "ok" => return .ok (← fromJson? (← json.getObjVal? "ok"))
+    | some "error" => return .error (← fromJson? (← json.getObjVal? "error"))
+    | some tag => throw s!"expected `ok` or `error` field in Except JSON, got: {tag}"
+    | none => throw s!"expected single-field `ok` or `error` object in Except JSON, got: {json.compress}"
 
 instance [Quote ε] [Quote α] : Quote (Except ε α) where
   quote

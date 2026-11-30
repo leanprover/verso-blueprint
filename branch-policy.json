@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "default_dev_branch": "v4.35.0",
+  "default_dev_branch": "v4.37.0",
   "required_backport_branches": [],
   "release_targets": [
     {
@@ -9,6 +9,20 @@
       "verso_ref": "v4.35.0-patch1",
       "branch": "v4.35.0",
       "deploy_pages": true
+    },
+    {
+      "id": "v4.36.0",
+      "toolchain": "v4.36.0",
+      "verso_ref": "v4.36.0",
+      "branch": "v4.36.0",
+      "deploy_pages": false
+    },
+    {
+      "id": "v4.37.0",
+      "toolchain": "v4.37.0",
+      "verso_ref": "v4.37.0",
+      "branch": "v4.37.0",
+      "deploy_pages": false
     }
   ]
 }
