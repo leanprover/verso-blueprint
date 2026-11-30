@@ -465,6 +465,9 @@ def command_bump_toolchain(args: argparse.Namespace) -> int:
         args.toolchain,
         verso_ref=args.verso_ref,
         verso_slides_ref=args.verso_slides_ref,
+        subverso_ref=getattr(args, "subverso_ref", None),
+        proofwidgets_ref=getattr(args, "proofwidgets_ref", None),
+        lean_vir_ref=getattr(args, "lean_vir_ref", None),
         validate=not args.skip_validation,
     )
     rc = release_candidate_name_or_none(result.lean_ref)
@@ -481,6 +484,12 @@ def command_bump_toolchain(args: argparse.Namespace) -> int:
     print(f"verso_tag_oid={result.verso_tag_oid}")
     print(f"verso_slides_ref={result.verso_slides_ref}")
     print(f"verso_slides_tag_oid={result.verso_slides_tag_oid}")
+    if getattr(result, "subverso_ref", None) is not None:
+        print(f"subverso_ref={result.subverso_ref}")
+    if getattr(result, "proofwidgets_ref", None) is not None:
+        print(f"proofwidgets_ref={result.proofwidgets_ref}")
+    if getattr(result, "lean_vir_ref", None) is not None:
+        print(f"lean_vir_ref={result.lean_vir_ref}")
     print(f"rc={rc or ''}")
     print(f"project_manifest={manifest_path}")
     print(f"validated={str(not args.skip_validation).lower()}")
@@ -755,6 +764,9 @@ def command_start_release_line(args: argparse.Namespace) -> int:
         args.toolchain,
         verso_ref=args.verso_ref,
         verso_slides_ref=args.verso_slides_ref,
+        subverso_ref=getattr(args, "subverso_ref", None),
+        proofwidgets_ref=getattr(args, "proofwidgets_ref", None),
+        lean_vir_ref=getattr(args, "lean_vir_ref", None),
         validate=not args.skip_validation,
     )
     release_toolchain = release_branch_from_lean_ref(result.lean_ref)
@@ -801,6 +813,12 @@ def command_start_release_line(args: argparse.Namespace) -> int:
     print(f"toolchain_ref={result.lean_ref}")
     print(f"verso_ref={result.verso_ref}")
     print(f"verso_slides_ref={result.verso_slides_ref}")
+    if getattr(result, "subverso_ref", None) is not None:
+        print(f"subverso_ref={result.subverso_ref}")
+    if getattr(result, "proofwidgets_ref", None) is not None:
+        print(f"proofwidgets_ref={result.proofwidgets_ref}")
+    if getattr(result, "lean_vir_ref", None) is not None:
+        print(f"lean_vir_ref={result.lean_vir_ref}")
     print(f"rc={rc or ''}")
     print(f"branch_policy={new_policy.source_path}")
     print(f"pull_request_template={pull_request_template_path}")
@@ -809,7 +827,13 @@ def command_start_release_line(args: argparse.Namespace) -> int:
     print(f"retired_releases={','.join(retired_releases)}")
     print(f"project_manifest={manifest_path}")
     print(f"deploy_pages={str(args.deploy_pages).lower()}")
-    print("[blueprint-harness] next: commit this branch-start change, then update retained maintenance branches with:")
+    print("[blueprint-harness] next: commit this branch-start change, ensure the GitHub backport label exists:")
+    if new_policy.required_backport_branches:
+        prev_default = new_policy.required_backport_branches[0]
+        print(
+            f'gh label create backport-{prev_default} --description "Required backport to the {prev_default} release line" --color 0366D6'
+        )
+    print("[blueprint-harness] then update retained maintenance branches with:")
     print(f"python3 -m scripts.blueprint_harness set-default-dev-branch {result.lean_ref}")
     return 0
 
@@ -1443,7 +1467,10 @@ def command_worktree_retire(args: argparse.Namespace) -> int:
         raise SystemExit(f"[blueprint-harness] cannot retire a linked worktree attached to `{release_branch}`")
     merged_pr = getattr(args, "merged_pr", None)
     merge_mode = "ancestry"
-    branch_delete_flag = "-d"
+    # Merge status is verified explicitly against the worktree's release base or merged PR
+    # before deleting the local branch; `git branch -d` checks the root checkout's HEAD, which
+    # may be on a different release line or behind `origin/<release>`.
+    branch_delete_flag = "-D"
     merge_subject = branch or worktree.head
     if path_exists:
         records, _registry = worktree_record_map(layout.repo_root)
@@ -1625,7 +1652,7 @@ def add_release_management_commands(subparsers) -> None:
 
     bump_toolchain = subparsers.add_parser(
         "bump-toolchain",
-        help="Bump managed Lean, `verso`, and `verso-slides` release pins and refresh tracked manifests.",
+        help="Bump managed Lean and direct dependency release pins and refresh tracked manifests.",
     )
     bump_toolchain.add_argument(
         "toolchain",
@@ -1640,6 +1667,21 @@ def add_release_management_commands(subparsers) -> None:
         "--verso-slides-ref",
         default=None,
         help="Override the `verso-slides` release tag. Defaults to the normalized Lean toolchain ref.",
+    )
+    bump_toolchain.add_argument(
+        "--subverso-ref",
+        default=None,
+        help="Override the `subverso` release tag or commit SHA. Defaults to `verso-<verso-ref>`.",
+    )
+    bump_toolchain.add_argument(
+        "--proofwidgets-ref",
+        default=None,
+        help="Override the `proofwidgets` release tag or commit SHA. Preserves the existing pin when omitted.",
+    )
+    bump_toolchain.add_argument(
+        "--lean-vir-ref",
+        default=None,
+        help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
     )
     bump_toolchain.add_argument(
         "--skip-validation",
@@ -1665,6 +1707,21 @@ def add_release_management_commands(subparsers) -> None:
         "--verso-slides-ref",
         default=None,
         help="Override the `verso-slides` release tag. Defaults to the normalized Lean toolchain ref.",
+    )
+    start_release_line.add_argument(
+        "--subverso-ref",
+        default=None,
+        help="Override the `subverso` release tag or commit SHA. Defaults to `verso-<verso-ref>`.",
+    )
+    start_release_line.add_argument(
+        "--proofwidgets-ref",
+        default=None,
+        help="Override the `proofwidgets` release tag or commit SHA. Preserves the existing pin when omitted.",
+    )
+    start_release_line.add_argument(
+        "--lean-vir-ref",
+        default=None,
+        help="Override the `lean_vir` release tag or commit SHA. Auto-uses `<toolchain>` when tagged upstream.",
     )
     start_release_line.add_argument(
         "--deploy-pages",
