@@ -83,6 +83,7 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     "run",
                     "--project",
                     str(PACKAGE_ROOT / "tests/browser"),
+                    "--frozen",
                     "--extra",
                     "test",
                     "python",
