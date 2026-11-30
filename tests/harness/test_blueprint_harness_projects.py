@@ -237,14 +237,17 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         self.assertIn(branch_policy.default_dev_branch, release_id_set)
         self.assertNotIn(branch_policy.default_dev_branch, branch_policy.required_backport_branches)
         if current_release.release_id == branch_policy.default_dev_branch:
+            non_default_releases = tuple(
+                reversed([release_id for release_id in release_ids if release_id != branch_policy.default_dev_branch])
+            )
+            # Required backport branches must be an ordered prefix/subsequence of non-default
+            # release targets; older release targets may stay published on Pages without
+            # requiring paired backports.
             self.assertEqual(
                 branch_policy.required_backport_branches,
-                tuple(
-                    reversed(
-                        [release_id for release_id in release_ids if release_id != branch_policy.default_dev_branch]
-                    )
-                ),
+                tuple(r for r in non_default_releases if r in branch_policy.required_backport_branches),
             )
+            self.assertTrue(set(branch_policy.required_backport_branches).issubset(set(non_default_releases)))
         else:
             # Retained maintenance checkouts updated via `set-default-dev-branch` record the
             # newer default development target while preserving their own required-backport list.
