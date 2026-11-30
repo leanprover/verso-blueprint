@@ -74,13 +74,13 @@ def automatic_deploy_skip_reason(
     controller_branch: str,
     controller_revision: str,
 ) -> str | None:
-    if branch not in revisions:
-        return f"{branch} is outside the published release catalog"
-    if revisions[branch] != revision:
-        return f"{branch} has moved since validation of {revision}"
     if revisions.get(controller_branch, controller_revision) != controller_revision:
         return f"the controller checkout does not match the release head for {controller_branch}"
     required = {**revisions, controller_branch: controller_revision}
+    if branch not in required:
+        return f"{branch} is outside the published release catalog"
+    if required[branch] != revision:
+        return f"{branch} has moved since validation of {revision}"
     for other, head in required.items():
         if other != branch and not has_successful_push(repository, other, head):
             return f"waiting for successful push validation of {other} at {head}"

@@ -27,4 +27,35 @@ namespace Verso.VersoBlueprintTests.SerializedExtension
     `Informal.Commands.Block.summary (Lean.toJson summary).compress
   direct.name == serialized.name && direct.data.compress == serialized.data.compress
 
+/-- info: true -/
+#guard_msgs in
+#eval
+  let okVal : Except String Nat := .ok 7
+  let errVal : Except String Nat := .error "boom"
+  let roundTripOk :=
+    match Lean.fromJson? (α := Except String Nat) (Lean.toJson okVal) with
+    | .ok (.ok 7) => true
+    | _ => false
+  let roundTripErr :=
+    match Lean.fromJson? (α := Except String Nat) (Lean.toJson errVal) with
+    | .ok (.error "boom") => true
+    | _ => false
+  let rejectMultiKey :=
+    match Lean.Json.parse "{\"ok\": 7, \"error\": \"oops\"}" >>= Lean.fromJson? (α := Except String Nat) with
+    | .error _ => true
+    | .ok _ => false
+  let rejectExtraKey :=
+    match Lean.Json.parse "{\"ok\": 7, \"extra\": 1}" >>= Lean.fromJson? (α := Except String Nat) with
+    | .error _ => true
+    | .ok _ => false
+  let rejectEmptyObj :=
+    match Lean.Json.parse "{}" >>= Lean.fromJson? (α := Except String Nat) with
+    | .error _ => true
+    | .ok _ => false
+  let rejectNonObj :=
+    match Lean.Json.parse "7" >>= Lean.fromJson? (α := Except String Nat) with
+    | .error _ => true
+    | .ok _ => false
+  roundTripOk && roundTripErr && rejectMultiKey && rejectExtraKey && rejectEmptyObj && rejectNonObj
+
 end Verso.VersoBlueprintTests.SerializedExtension

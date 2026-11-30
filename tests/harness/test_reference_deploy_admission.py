@@ -41,6 +41,19 @@ class ReferenceDeployAdmissionTests(unittest.TestCase):
         self.assertIn(RELEASE, self.reason({ARCHIVE: OTHER_HEAD}, ARCHIVE, OTHER_HEAD))
         check.assert_called_once_with(REPOSITORY, RELEASE, HEAD)
 
+    @patch("scripts.emit_reference_deploy_matrix.has_successful_push")
+    def test_unpublished_controller_push_can_admit_publication_once_published_releases_pass(self, check):
+        revisions = {ARCHIVE: OTHER_HEAD}
+        self.assertIn("moved", self.reason(revisions, RELEASE, OTHER_HEAD))
+        check.assert_not_called()
+
+        for passed in (False, True):
+            with self.subTest(passed=passed):
+                check.return_value = passed
+                self.assertEqual(self.reason(revisions, RELEASE, HEAD) is None, passed)
+                check.assert_called_once_with(REPOSITORY, ARCHIVE, OTHER_HEAD)
+                check.reset_mock()
+
     @patch("scripts.emit_reference_deploy_matrix.subprocess.check_output")
     def test_only_the_latest_matching_successful_same_repo_push_counts(self, request):
         successful = {

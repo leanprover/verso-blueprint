@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
   push:
     branches:
       - v*
@@ -107,9 +112,9 @@ jobs:
       - name: Install browser test dependencies
         run: |
           python3 -m pip install "uv==0.9.16"
-          uv run --project tests/browser --frozen --extra test playwright install --with-deps chromium
+          uv run --project tests/browser --locked --extra test playwright install --with-deps chromium
       - name: Compare VIR and native execution
-        run: uv run --project tests/browser --frozen --extra test python -m pytest tests/browser/test_vir_client.py -q --browser chromium
+        run: uv run --project tests/browser --locked --extra test python -m pytest tests/browser/test_vir_client.py -q --browser chromium
 
   browser-regressions:
     name: Browser Regressions
@@ -153,7 +158,7 @@ jobs:
       - name: Install browser test dependencies
         run: |
           python3 -m pip install "uv==0.9.16"
-          uv run --project tests/browser --frozen --extra test playwright install --with-deps chromium
+          uv run --project tests/browser --locked --extra test playwright install --with-deps chromium
       - name: Validate test blueprints and browser regressions
         run: ./scripts/validate-test-blueprints.sh --skip-generate --pytest-arg=--ignore=tests/browser/test_vir_client.py
       - name: Upload test blueprint artifact
