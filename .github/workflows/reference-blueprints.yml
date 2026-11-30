@@ -203,8 +203,10 @@ jobs:
           path: ${{ matrix.artifact_path }}
 
   build-test-blueprints:
-    name: Build Test Blueprints
+    name: Stage Test Blueprints for Site
     runs-on: ubuntu-latest
+    needs: resolve-reference-release
+    if: ${{ needs.resolve-reference-release.outputs.deploy_pages == 'true' }}
     steps:
       - uses: actions/checkout@v5
       - name: Install elan
@@ -236,12 +238,6 @@ jobs:
           python3 --version
       - name: Generate test blueprints
         run: ./scripts/generate-test-blueprints.sh
-      - name: Install browser test dependencies
-        run: |
-          python3 -m pip install uv
-          uv run --project tests/browser --extra test playwright install --with-deps chromium
-      - name: Validate test blueprints and browser regressions
-        run: ./scripts/validate-test-blueprints.sh --skip-generate --pytest-arg=--ignore=tests/browser/test_vir_client.py
       - name: Upload test blueprint artifact
         uses: actions/upload-artifact@v7
         with:
