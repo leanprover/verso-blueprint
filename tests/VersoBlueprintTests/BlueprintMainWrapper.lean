@@ -138,8 +138,8 @@ private def freshPdfSmokeRoot : IO System.FilePath :=
   show IO Bool from do
     let root ← freshBlueprintMainWrapperRoot "verso-blueprint-highlighted-startup-patch-test"
     let outDir := root / "site"
-    -- Test against upstream Verso's actual `highlightingJs` so upstream JS changes fail loudly
-    -- instead of silently turning `patchHighlightedStartupJs` into a no-op.
+    -- Verify upstream Verso's `highlightingJs` keeps null-safe tactic-state guards
+    -- without downstream asset patching (UPC-0009, fixed upstream in Verso v4.37.0-rc1).
     let upstreamHighlightingJs : JS := Verso.Code.highlightingJs
     let config : RenderConfig := Informal.PreviewManifest.withBlueprintAssets {
       toHtmlConfig := {
@@ -158,8 +158,9 @@ private def freshPdfSmokeRoot : IO System.FilePath :=
     let html ← IO.FS.readFile (outDir / "html-multi" / "index.html")
     pure <|
       code == 0 &&
-        hasSubstr html "if (!ref.querySelector(\":scope > .tactic-state\"))" &&
-        hasSubstr html "const stateSource = tgt.querySelector(\":scope > .tactic-state\");" &&
+        hasSubstr html "if (toggle && toggle.checked)" &&
+        hasSubstr html "tgt.querySelector(\":scope > .tactic-state\")?.cloneNode(true)" &&
+        hasSubstr html "if (state instanceof HTMLElement)" &&
         !hasSubstr html "const state = tgt.querySelector(\":scope > .tactic-state\").cloneNode(true);"
 
 private def fakePdfEngineScript : String := r#"#!/bin/sh

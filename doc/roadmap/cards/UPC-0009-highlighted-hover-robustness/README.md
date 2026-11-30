@@ -1,15 +1,15 @@
 # UPC-0009 Highlighted Hover Robustness
 
-Status: candidate
+Status: done
 Kind: bug
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-11-29
+Last reviewed: 2026-11-30
 Owner: none
 Issue: none linked
 PR: none linked
-Upstream timing: none
-Removal target: tactic-state guards in `patchHighlightedStartupJs` (and `patchHighlightedStartupJs` itself)
+Upstream timing: landed in Verso v4.37.0-rc1
+Removal target: tactic-state guards in `patchHighlightedStartupJs` (removed on v4.37.0-rc1)
 Related cards: UPC-0008
 
 ## Summary
