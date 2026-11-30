@@ -71,7 +71,11 @@ private def rustImpl : CodeBlockExpanderOf Informal.CodeConfig
       raw := contents.getVersoCodeBlock
       foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
     }
-    let some _ ← Environment.contribute cfg.label { rustCode := some { raw := contents.getVersoCodeBlock } }
+    let fenceRef ← getRef
+    let sourceText := SourceData.originalCodeBlockText? contents
+    let source ← liftM <| Environment.sourceAt cfg.label `rust (some `implementation) `rust
+      (.text contents.getVersoCodeBlock sourceText) fenceRef
+    let some _ ← Environment.contribute cfg.label { sources := #[source] }
       | ``(Block.concat #[])
     ``(Block.other (Block.informalRustCode $(quote data)) #[])
 

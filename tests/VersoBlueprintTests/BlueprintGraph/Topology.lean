@@ -32,6 +32,48 @@ private def topologyNode
   visual := { fillcolor := "#ffffff" }
 }
 
+/-- info: true -/
+#guard_msgs in
+#eval
+  let assessment : Realizations.NodeAssessment := {
+    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+    proofRoleComplete := some false, proofDependenciesComplete := true }
+  let (statementStatus, proofStatus) := statusesForAssessment assessment
+  let node := { topologyNode `checked with
+    assessment := some assessment, statementStatus, proofStatus
+    actionableStage := actionableStageForAssessment? assessment }
+  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "captured-work" {}
+  let graph := finish { node with
+    statementStatus := .ready
+    proofStatus := .formalized
+    actionableStage := some "statement" }
+  let decode (wireNode : NodeData) := fromJson? (α := GraphData) <|
+    (toJson graph).setObjVal! "nodes" (toJson #[wireNode])
+  toJson graph == toJson (finish node) && (fromJson? (α := GraphData) (toJson graph)).isOk &&
+    !(decode { node with proofStatus := .formalized }).isOk &&
+    !(decode { node with statementStatus := .ready }).isOk &&
+    !(decode { node with actionableStage := some "statement" }).isOk &&
+    !(decode { node with assessment := none, actionableStage := some "spurious" }).isOk
+
+/- Finalization normalizes uncaptured nodes while the wire decoder enforces that shape. -/
+/-- info: true -/
+#guard_msgs in
+#eval
+  let node := topologyNode `uncaptured
+  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "uncaptured" {}
+  let clean := toJson (finish node)
+  let obsoleteStatus := (toJson node).setObjVal! "statementStatus" (.str "mathlib")
+  (fromJson? (α := GraphData) clean).isOk &&
+    !(fromJson? (α := GraphData) (clean.setObjVal! "nodes" (.arr #[obsoleteStatus]))).isOk &&
+    (#[{ node with actionableStage := some "statement" },
+       { node with actionableStage := some "proof" },
+       { node with statementStatus := .ready },
+       { node with proofStatus := .none }]).all fun invalid =>
+      toJson (finish invalid) == clean &&
+        match fromJson? (α := GraphData) (clean.setObjVal! "nodes" (toJson #[invalid])) with
+        | .error message => message.contains "require a captured assessment"
+        | .ok _ => false
+
 /- A wire edge cannot introduce a dependency absent from its target node. -/
 /-- info: true -/
 #guard_msgs in
@@ -310,9 +352,9 @@ private def nestedGroupModel : GraphModel := {
 #guard_msgs in
 #eval
   let finalized := nestedGroupModel.finish "strict-schema" {}
-  let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 2)
+  let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 4)
   let noVariants := (toJson finalized).setObjVal! "variants" (toJson (#[] : Array GraphRenderVariant))
-  finalized.schemaVersion == 3 &&
+  finalized.schemaVersion == 8 &&
   (match fromJson? (α := GraphData) obsoleteSchema with
     | .error _ => true
     | .ok _ => false) &&

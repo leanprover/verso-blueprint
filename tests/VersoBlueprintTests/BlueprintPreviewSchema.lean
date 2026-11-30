@@ -17,6 +17,10 @@ private def integerSchema (schema : Json) : Bool :=
 private def refSchema (expected : String) (schema : Json) : Bool :=
   (schema.getObjValAs? String "$ref" |>.toOption) == some expected
 
+private def arrayOfRef (expected : String) (schema : Json) : Bool :=
+  (schema.getObjValAs? String "type" |>.toOption) == some "array" &&
+    (schema.getObjVal? "items").toOption.any (refSchema expected)
+
 private def schemaHasValueNull (valueSchema : Json → Bool) (schema : Json) : Bool :=
   match schema.getObjValAs? (Array Json) "anyOf" with
   | .error _ => false
@@ -138,6 +142,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
+        fileProps.contains "nodes" &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&
@@ -169,6 +174,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         entryProps.contains "foldCodeBlock" &&
         entryProps.contains "externalMarkup" &&
         entryProps.contains "sources" &&
+        !entryProps.contains "assessment" &&
         !entryProps.contains "source" &&
         !entryProps.contains "blocks" &&
         !entryProps.contains "leanCode" &&
@@ -225,6 +231,85 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         defs.contains "Lean.Lsp.Position" &&
         defs.contains "Informal.Data.NodeKind" &&
         defs.contains "Informal.PreviewCache.Facet"
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.PreviewManifest.File" #[
+  ("nodes", arrayOfRef "#/$defs/Informal.PreviewManifest.NodeRow")
+]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.PreviewManifest.NodeRow" #[
+  ("label", stringSchema),
+  ("primaryKey", schemaHasStringNull),
+  ("bodyless", schemaHasRefNull "#/$defs/Informal.PreviewManifest.NodeOccurrenceMetadata"),
+  ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.NodeAssessment")
+]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Realizations.NodeAssessment" #[
+  ("proofRoleComplete", schemaHasValueNull fun schema =>
+    (schema.getObjValAs? String "type").toOption == some "boolean"),
+  ("details", schemaHasValueNull fun schema =>
+    (schema.getObjValAs? String "type").toOption == some "object")
+]
+
+/-- info: true -/
+#guard_msgs in
+#eval show Bool from Id.run do
+  let assessment : Informal.Realizations.NodeAssessment := {}
+  let decode := fromJson? (α := Informal.Realizations.NodeAssessment)
+  let .ok fields := (toJson assessment).getObj? | return false
+  let details := Json.mkObj [("assessment", Json.mkObj []), ("uses", Json.arr #[])]
+  let checkRoundTrip (value : Informal.Realizations.NodeAssessment) :=
+    (decode (toJson value)).toOption == some value
+  return (#[assessment, { assessment with proofRoleComplete := some true, details },
+      { assessment with proofRoleComplete := some false, details }]).all checkRoundTrip &&
+    fields.toList.all (fun (key, _) => !(decode (.obj (fields.erase key))).isOk) &&
+    !(decode (.obj (fields.insert "unknown" .null))).isOk &&
+    !(decode (.obj ((fields.erase "details").insert "unknown" .null))).isOk &&
+    (#[Json.str "null", Json.arr #[], Json.bool true, toJson 1]).all (fun invalid =>
+      !(decode (.obj (fields.insert "details" invalid))).isOk) &&
+    !(decode (.obj (fields.insert "proofRoleComplete" (.str "true")))).isOk
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Graph.GraphData" #[
+  ("legends", arrayOfRef "#/$defs/Informal.Graph.Legend")
+]
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  let visual : Informal.Graph.NodeVisual := { fillcolor := "#fff" }
+  let encoded := toJson visual
+  !(encoded.getObjVal? "gradientangle").isOk && !(encoded.getObjVal? "tooltip").isOk
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  let node : Informal.Graph.NodeData := {
+    label := `legend, title := "Legend", displayLabel := "Legend"
+    visual := { fillcolor := "#fff", color := "#000" }
+    assessment := some { hasNativeDeclarations := true, nativeStatementComplete := true } }
+  let model : Informal.Graph.GraphModel := { nodes := #[node] }
+  let ordinary : Informal.Graph.GraphModel := { nodes := #[{ node with
+    assessment := none }] }
+  let graph := model.finish "legend" {}
+  model.legends == graph.legends && ordinary.legends == graph.legends &&
+    graph.legends == #[Informal.Graph.GraphModel.fullLegend] &&
+    (fromJson? (α := Informal.Graph.GraphData) (toJson graph)).isOk &&
+    match (toJson graph).getObj? with
+    | .error _ => false
+    | .ok fields =>
+      let forged := Json.obj (fields.insert "legends" (.arr #[]))
+      let extraWarning := match fields.get? "nodes" with
+        | some (.arr #[.obj nodeFields]) =>
+          let warnings := Json.mkObj [("unknownRef", .bool false), ("futureWarning", .bool true)]
+          Json.obj (fields.insert "nodes" (.arr #[.obj (nodeFields.insert "warnings" warnings)]))
+        | _ => .null
+      !(fromJson? (α := Informal.Graph.GraphData) forged).isOk &&
+        !(fromJson? (α := Informal.Graph.GraphData) extraWarning).isOk &&
+        !(fromJson? (α := Informal.Graph.WarningFlags)
+          (Json.mkObj [("unknownRef", .bool false), ("futureWarning", .bool true)])).isOk
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Source.Document" #[

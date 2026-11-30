@@ -1,0 +1,121 @@
+# Migrating from v4.36 to v4.37 (Realizations)
+
+This guide covers upgrading an existing Verso Blueprint project from the `v4.36.0` line to the `v4.37` realization model.
+
+## 1. Preflight on `v4.36.0`
+
+Before changing your `lean-toolchain` or `verso-blueprint` pins, update to the latest `v4.36.0` revision and run a normal build and check:
+
+```bash
+lake exe vbp build --output _out/site-v436
+lake exe vbp check --site _out/site-v436
+```
+
+`v4.36.0` emits default-on `[v4.37 migration]` warnings in two places:
+
+- **Elaboration warnings** (controlled by `verso.blueprint.warnRealizationMigration`, default `true`):
+  - missing or non-canonical `verso.blueprint.project` option (once per module; becomes fatal in `v4.37`),
+  - explicit `proofUses` or proof-block `(lean := ...)` attachments on statement-only declarations (`def ... : Prop` or `Prop` axioms),
+  - `@[inherit_doc]` on `@[blueprint]` declarations,
+  - non-round-trippable Lean declaration names,
+  - the forward-compatible `(leanDocstring := ...)` statement directive stub.
+- **Whole-site advisory warnings** in `lake exe vbp check` (printed to `stderr` and listed under `"migrationWarnings"` in JSON without failing exit code):
+  - missing attached Lean declarations,
+  - unknown dependency labels (including typos and group-only `:::group` containers),
+  - Lean-backed nodes depending on prose-only nodes (unconditional on statement dependencies and theorem-backed proof dependencies; conditional on legacy `def`-only proof dependencies),
+  - `StatementStatus.mathlib` graph nodes.
+
+If your CI builds with `-DwarningAsError=true` and you want to migrate incrementally, silence elaboration warnings temporarily with:
+
+```lean
+set_option verso.blueprint.warnRealizationMigration false
+```
+
+You can already set `weak.verso.blueprint.project` in `lakefile.lean` on `v4.36.0` to silence the missing-project warning before bumping toolchains.
+
+## 2. Rehearse and Roll Back Safely
+
+Keep the pre-upgrade output intact while testing the upgrade:
+
+```bash
+# 1. Capture baseline on v4.36.0
+lake exe vbp build --output _out/site-v436
+lake exe vbp check --site _out/site-v436
+lake exe vbp query work-queue --site _out/site-v436 > _out/work-queue-v436.json
+lake exe vbp query status thm:main --site _out/site-v436 > _out/status-main-v436.json
+
+# 2. Switch pins (lean-toolchain, lakefile.lean, lake-manifest.json,
+#    formalization submodule if any) and build into a separate directory
+lake exe vbp build --output _out/site-v437
+lake exe vbp check --site _out/site-v437
+lake exe vbp query work-queue --site _out/site-v437 > _out/work-queue-v437.json
+lake exe vbp query status thm:main --site _out/site-v437 > _out/status-main-v437.json
+```
+
+(Replace `thm:main` with a label from your blueprint, or enumerate all labels with `lake exe vbp query labels --site <dir>` to compare `query status <label>` across the whole site.) Compare the work-queue and status snapshots before switching production pins. Always deploy the regenerated HTML and `-verso-data/` together. To roll back, restore the previous `lean-toolchain`, `lakefile.lean`, and `lake-manifest.json` (plus any submodule pin) and redeploy `_out/site-v436`.
+
+## 3. Required Setup Changes in `v4.37`
+
+Most existing Blueprint projects need at most two setup edits to build on `v4.37`:
+
+### A. Configure `verso.blueprint.project`
+
+Every module that registers Blueprint sources or native associations requires a stable canonical logical project name. Without it, elaboration fails with:
+
+```text
+Blueprint sources require an explicit canonical 'verso.blueprint.project' option
+```
+
+Set it once for the package in `lakefile.lean` (as in [project_template/lakefile.lean](../project_template/lakefile.lean)):
+
+```lean
+package MyBlueprint where
+  leanOptions := #[
+    ⟨`experimental.module, true⟩,
+    ⟨`weak.verso.blueprint.project, "MyBlueprint"⟩
+  ]
+```
+
+Use the same canonical Lean identifier across all modules in the project (standalone scripts can use `set_option verso.blueprint.project "MyBlueprint"`).
+
+### B. Scope `maxHeartbeats` on Large Generators (If Needed)
+
+In `v4.37`, whole-project native assessment runs during site generation. Large Mathlib-heavy blueprints can hit Lean's default heartbeat budget in the generator entry point. If `def main` times out during capture, scope a finite heartbeat budget directly on `main`:
+
+```lean
+set_option maxHeartbeats 4000000 in
+def main (args : List String) : IO UInt32 :=
+  ...
+```
+
+(`4000000` is a tested setting for Sphere Packing.)
+
+## 4. Migrating Dependency Axes (`uses` vs `:::proof` vs `bpref`)
+
+In `v4.37`, every dependency selects a concrete target contract rather than just drawing a graph edge:
+
+| Authoring form | When to use it | Selected contract on target |
+|---|---|---|
+| Statement `(uses := ...)` | Fact needed to state the declaration | Theorem statement, `def ... : Prop` statement, or data `def` implementation |
+| Proof `:::proof (uses := ...)` / `proofUses` | Fact used only inside a theorem's proof or a data `def` implementation | Theorem proof, `def ... : Prop` statement, data `def` implementation, or proof-valued `def` |
+| `{bpref "label"}[...]` | Expository cross-reference | Display link only (no completion dependency) |
+
+Note the difference between **source** and **target** roles for proposition definitions (`def ... : Prop`): a theorem's proof may validly depend on a proposition definition (selecting its *statement* requirement), whereas a proposition definition itself has no proof or implementation role and therefore cannot be the *source* of `proofUses` or proof-block `(lean := ...)`.
+
+**Worked example:** Suppose `thm:g1` lists two Fourier prerequisites in `:::theorem "thm:g1" (uses := "thm:fourier1,thm:fourier2")` even though they are only used in the proof. On `v4.37`, those statement-axis edges select the *statements* of `thm:fourier1` and `thm:fourier2`. Moving them to `:::proof "thm:g1" (uses := "thm:fourier1,thm:fourier2")` switches the selected contracts to their *proofs*—changing completion semantics even when the visual graph edges look similar. Keep statement prerequisites on the statement block, move proof-only prerequisites to `:::proof`, and use `{bpref}` for prose references.
+
+## 5. Common Migration Diagnostics
+
+- **Unknown target (`missing-target`):** Fix typos (for example `def: h` vs `def:h`) or references pointing at a `:::group` container rather than a statement node.
+- **Prose-only prerequisite (`missing-native-contract`):** A Lean-backed node depending on a prose-only node still renders and passes `vbp check`, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
+- **Statement-only `proofUses` / proof `(lean := ...)`:** Proposition definitions (`def P : Prop := ...`) and `Prop` axioms have only a statement role in `v4.37`; move their dependencies to statement `uses` and attach them on the statement block.
+- **Adopted docstrings (`leanDocstring`) and `@[inherit_doc]`:** In `v4.37`, `(leanDocstring := "Pkg.Decl")` adopts the compiled docstring of a present imported declaration listed in `(lean := ...)` when the statement directive body is empty. Bound prose requires the declaration's own direct docstring rather than `@[inherit_doc]`.
+
+## 6. Understanding Work-Queue and Status Changes
+
+After upgrading, `lake exe vbp query work-queue` can shrink even when the same theorems remain proved. Under the realization model, the native work queue reflects concrete actionable native work rather than counting every informal node equally:
+
+- **Prose-only nodes** without an attached Lean declaration are omitted from the native work queue until a declaration is attached.
+- **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue`, while their blocker remains visible on the node's own status report.
+
+For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` and read `validation.requiredComplete`, `validation.details.assessment`, and each requirement's `validation.details.assessment.requirements[].result.blockedBy`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.

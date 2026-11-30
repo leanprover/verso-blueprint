@@ -272,7 +272,7 @@ class TestBlueprintSlidesRuntime:
         expect(code_panel).to_be_visible()
         expect(code_panel.locator(".bp_code_summary_preview_title")).to_have_text("collatz_step")
         expect(code_panel.locator(".bp_code_hover_label")).to_have_text(
-            "Associated Lean declarations"
+            "Associated Lean declarations (display only; validation shown in heading)"
         )
         expect(code_panel.locator(".bp_code_decl_item")).to_have_count(2)
         decl_items = code_panel.locator(".bp_code_decl_item").all_inner_texts()
