@@ -228,14 +228,8 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         current_release = resolve_release_target(catalog, None, package_root)
         branch_policy = load_branch_policy(package_root)
 
-        self.assertEqual(
-            [project.project_id for project in projects],
-            [
-                "project-template",
-                "verso-flt",
-                "spherepackingblueprint",
-            ],
-        )
+        self.assertGreaterEqual(len(projects), 1)
+        self.assertEqual(projects[0].project_id, "project-template")
         self.assertEqual(catalog.release_targets, branch_policy.release_targets)
         release_ids = [target.release_id for target in branch_policy.release_targets]
         release_id_set = set(release_ids)
@@ -288,9 +282,12 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
         expected_external_repositories = {
             "verso-flt": "https://github.com/ejgallego/verso-flt.git",
             "spherepackingblueprint": "https://github.com/ejgallego/verso-sphere-packing.git",
+            "verso-noperthedron": "https://github.com/ejgallego/verso-noperthedron.git",
+            "verso-carleson": "https://github.com/ejgallego/verso-carleson.git",
         }
         external_release_ids: set[str] = set()
         for project in projects[1:]:
+            self.assertIn(project.project_id, expected_external_repositories)
             self.assertTrue(project.git_checkout)
             self.assertEqual(project.repository, expected_external_repositories[project.project_id])
             self.assert_single_maintained_release_target(
@@ -308,6 +305,61 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
 
     def test_default_manifest_contains_release_projects(self) -> None:
         self.assert_checkout_manifest_invariants(PACKAGE_ROOT)
+
+    def test_manifest_invariants_hold_when_no_external_projects_deploy_yet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.99.0-rc1\n", encoding="utf-8")
+            (root / "branch-policy.json").write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "default_dev_branch": "v4.99.0",
+                        "required_backport_branches": ["v4.98.0"],
+                        "release_targets": [
+                            {
+                                "id": "v4.98.0",
+                                "toolchain": "v4.98.0",
+                                "verso_ref": "v4.98.0",
+                                "branch": "v4.98.0",
+                                "deploy_pages": False,
+                            },
+                            {
+                                "id": "v4.99.0",
+                                "toolchain": "v4.99.0",
+                                "verso_ref": "v4.99.0",
+                                "branch": "v4.99.0",
+                                "deploy_pages": False,
+                            },
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            manifest_dest = default_project_manifest(root)
+            manifest_dest.parent.mkdir(parents=True, exist_ok=True)
+            manifest_dest.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "projects": [
+                            {
+                                "id": "project-template",
+                                "source": {"kind": "in_repo_project", "project_root": "project_template"},
+                                "targets": [
+                                    {"release": "v4.98.0"},
+                                    {"release": "v4.99.0", "rc": "4.99-rc1"},
+                                ],
+                                "generate_command": list(VBP_BUILD_OUTPUT_COMMAND),
+                            }
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assert_checkout_manifest_invariants(root)
 
     def test_manifest_invariants_hold_after_set_default_dev_branch_on_maintenance_checkout(self) -> None:
         from contextlib import redirect_stdout

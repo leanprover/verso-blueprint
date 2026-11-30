@@ -2,6 +2,11 @@ name: Reference Blueprints
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
   push:
     branches:
       - v*
@@ -71,7 +76,9 @@ jobs:
         run: |
           extra_args=()
           if [ "$BP_EVENT_NAME" = "pull_request" ]; then
-            extra_args+=(--skip-on-newer-checkout-release)
+            extra_args+=(--skip-on-newer-checkout-release --skip-unbootstrapped-release)
+          elif [ "$BP_EVENT_NAME" = "push" ]; then
+            extra_args+=(--skip-unbootstrapped-release)
           fi
           python3 ./scripts/emit_reference_release_matrix.py \
             --manifest "${{ steps.controller.outputs.manifest_path }}" \

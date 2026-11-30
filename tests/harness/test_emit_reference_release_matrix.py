@@ -8,6 +8,7 @@ import unittest
 from scripts.emit_reference_release_matrix import (
     load_catalog,
     maybe_skip_for_newer_checkout_release,
+    maybe_skip_unbootstrapped_release,
 )
 from scripts.blueprint_harness_projects import reference_release_payload
 
@@ -71,6 +72,59 @@ class ControllerReleasePolicyTests(unittest.TestCase):
             unchanged = maybe_skip_for_newer_checkout_release(same_payload, root)
             self.assertEqual(unchanged["reference_project_count"], 2)
             self.assertTrue(unchanged["deploy_pages"])
+
+    def test_unbootstrapped_newer_release_branch_skips_while_unknown_older_release_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target35 = {
+                "id": "v4.35.0",
+                "toolchain": "v4.35.0",
+                "verso_ref": "v4.35.0",
+                "branch": "v4.35.0",
+                "deploy_pages": True,
+            }
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.35.0\n", encoding="utf-8")
+            policy = root / "controller-policy.json"
+            policy.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "default_dev_branch": "v4.35.0",
+                        "required_backport_branches": [],
+                        "release_targets": [target35],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest = root / "controller-projects.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "version": 2,
+                        "projects": [
+                            {
+                                "id": "project-template",
+                                "source": {"kind": "in_repo_project", "project_root": "project_template"},
+                                "targets": [{"release": "v4.35.0"}],
+                                "generate_command": ["lake", "exe", "vbp", "build"],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            catalog = load_catalog(manifest, policy)
+            skipped = maybe_skip_unbootstrapped_release(manifest, catalog, "v4.36.0", root)
+            self.assertIsNotNone(skipped)
+            assert skipped is not None
+            self.assertEqual(skipped["release_id"], "v4.36.0")
+            self.assertEqual(skipped["reference_project_count"], 0)
+            self.assertEqual(skipped["reference_matrix"], {"include": []})
+            self.assertFalse(skipped["deploy_pages"])
+
+            # Known releases and older/retired unknown releases must not be skipped.
+            self.assertIsNone(maybe_skip_unbootstrapped_release(manifest, catalog, "v4.35.0", root))
+            self.assertIsNone(maybe_skip_unbootstrapped_release(manifest, catalog, "v4.34.0", root))
 
 
 if __name__ == "__main__":

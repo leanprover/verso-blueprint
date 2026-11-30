@@ -295,12 +295,21 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 "v4.29.0",
                 "--verso-slides-ref",
                 "v4.29.0",
+                "--subverso-ref",
+                "verso-v4.29.0",
+                "--proofwidgets-ref",
+                "v0.0.120",
+                "--lean-vir-ref",
+                "v4.29.0",
                 "--skip-validation",
             ]
         )
         self.assertEqual(args.toolchain, "4.29.0")
         self.assertEqual(args.verso_ref, "v4.29.0")
         self.assertEqual(args.verso_slides_ref, "v4.29.0")
+        self.assertEqual(args.subverso_ref, "verso-v4.29.0")
+        self.assertEqual(args.proofwidgets_ref, "v0.0.120")
+        self.assertEqual(args.lean_vir_ref, "v4.29.0")
         self.assertTrue(args.skip_validation)
 
     def test_start_release_line_parses_optional_flags(self) -> None:
@@ -311,6 +320,12 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 "4.30-rc2",
                 "--verso-slides-ref",
                 "v4.30.0-rc2",
+                "--subverso-ref",
+                "verso-v4.30.0-rc2",
+                "--proofwidgets-ref",
+                "v0.0.121",
+                "--lean-vir-ref",
+                "v4.30.0-rc2",
                 "--keep-maintenance",
                 "1",
                 "--deploy-pages",
@@ -319,6 +334,9 @@ class BlueprintHarnessCliTests(unittest.TestCase):
         )
         self.assertEqual(args.toolchain, "4.30-rc2")
         self.assertEqual(args.verso_slides_ref, "v4.30.0-rc2")
+        self.assertEqual(args.subverso_ref, "verso-v4.30.0-rc2")
+        self.assertEqual(args.proofwidgets_ref, "v0.0.121")
+        self.assertEqual(args.lean_vir_ref, "v4.30.0-rc2")
         self.assertEqual(args.keep_maintenance, 1)
         self.assertTrue(args.deploy_pages)
         self.assertTrue(args.skip_validation)
@@ -1387,12 +1405,15 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 }
             ),
             active_release_branch=lambda _package_root: "v4.29.0",
-            bump_toolchain_checkout=lambda package_root, toolchain, *, verso_ref, verso_slides_ref, validate: seen.update(
+            bump_toolchain_checkout=lambda package_root, toolchain, *, verso_ref, verso_slides_ref, subverso_ref=None, proofwidgets_ref=None, lean_vir_ref=None, validate: seen.update(
                 {
                     "package_root": package_root,
                     "toolchain": toolchain,
                     "verso_ref": verso_ref,
                     "verso_slides_ref": verso_slides_ref,
+                    "subverso_ref": subverso_ref,
+                    "proofwidgets_ref": proofwidgets_ref,
+                    "lean_vir_ref": lean_vir_ref,
                     "validate": validate,
                 }
             )
@@ -1602,11 +1623,24 @@ class BlueprintHarnessCliTests(unittest.TestCase):
             layout = SimpleNamespace(package_root=root)
             seen: dict[str, object] = {}
 
-            def fake_bump(package_root, toolchain, *, verso_ref, verso_slides_ref, validate):
+            def fake_bump(
+                package_root,
+                toolchain,
+                *,
+                verso_ref,
+                verso_slides_ref,
+                subverso_ref=None,
+                proofwidgets_ref=None,
+                lean_vir_ref=None,
+                validate,
+            ):
                 seen["package_root"] = package_root
                 seen["toolchain"] = toolchain
                 seen["verso_ref"] = verso_ref
                 seen["verso_slides_ref"] = verso_slides_ref
+                seen["subverso_ref"] = subverso_ref
+                seen["proofwidgets_ref"] = proofwidgets_ref
+                seen["lean_vir_ref"] = lean_vir_ref
                 seen["validate"] = validate
                 return SimpleNamespace(
                     lean_ref="v4.30.0-rc2",
@@ -1615,6 +1649,9 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                     verso_tag_oid="deadbeef",
                     verso_slides_ref="v4.30.0-rc2",
                     verso_slides_tag_oid="feedface",
+                    subverso_ref="verso-v4.30.0-rc2",
+                    proofwidgets_ref="v0.0.121",
+                    lean_vir_ref="v4.30.0-rc2",
                 )
 
             out = io.StringIO()
@@ -1675,6 +1712,7 @@ class BlueprintHarnessCliTests(unittest.TestCase):
                 "This PR <summary>.\n\nBackport v4.29.0: pending\n",
             )
             self.assertIn("retired_releases=v4.28.0", out.getvalue())
+            self.assertIn("gh label create backport-v4.29.0", out.getvalue())
             self.assertIn("set-default-dev-branch v4.30.0-rc2", out.getvalue())
 
             policy_text = (root / "branch-policy.json").read_text(encoding="utf-8")
@@ -2510,7 +2548,7 @@ class BlueprintHarnessCliTests(unittest.TestCase):
             commands,
             [
                 ["git", "worktree", "remove", str(backport.path)],
-                ["git", "branch", "-d", backport.branch],
+                ["git", "branch", "-D", backport.branch],
             ],
         )
         self.assertEqual(sync_calls, [layout.repo_root])
