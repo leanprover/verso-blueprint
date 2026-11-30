@@ -94,7 +94,7 @@ private def graftManifestRenderConfig : Informal.Graft.ManifestRenderConfig :=
     nodeAttrs := fun node => node.renderedAttrsWithClass "bp_test_graft_node"
     renderMissingNode := fun node title detail =>
       .tag "div" (node.renderedAttrsWithClass "bp_test_graft_notice") <|
-        Html.ofString s!"{title}: {detail}"
+        VersoBlueprint.Html.text s!"{title}: {detail}"
   }
 
 private def facetRelated
@@ -136,8 +136,8 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
 /- Manifest-backed graft presentation projects dependency and auxiliary UI by facet. -/
 #guard
   let content : Informal.PreviewManifest.BlockRender.RenderedContent := {
-    body := Html.ofString "Facet body"
-    codeBodies := #[Html.ofString "Facet code body"]
+    body := VersoBlueprint.Html.text "Facet body"
+    codeBodies := #[VersoBlueprint.Html.text "Facet code body"]
   }
   let render facet :=
     Informal.PreviewManifest.BlockRender.renderWithRenderedContent

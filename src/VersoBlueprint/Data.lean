@@ -509,7 +509,18 @@ def ExternalDeclLookupError.message : ExternalDeclLookupError → String
   | .notPresentAtRegistration => "name was not present during directive/code-block registration"
   | .notFoundInEnvironment => "name is not present in current environment"
 
-deriving instance ToJson, FromJson for Except
+instance {ε α : Type} [ToJson ε] [ToJson α] : ToJson (Except ε α) where
+  toJson
+    | .ok value => Json.mkObj [("ok", toJson value)]
+    | .error err => Json.mkObj [("error", toJson err)]
+
+instance {ε α : Type} [FromJson ε] [FromJson α] : FromJson (Except ε α) where
+  fromJson? json := do
+    if let .ok value := json.getObjVal? "ok" then
+      return .ok (← fromJson? value)
+    if let .ok err := json.getObjVal? "error" then
+      return .error (← fromJson? err)
+    throw s!"expected `ok` or `error` field in Except JSON, got: {json.compress}"
 
 instance [Quote ε] [Quote α] : Quote (Except ε α) where
   quote
