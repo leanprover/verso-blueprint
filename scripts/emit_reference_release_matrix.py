@@ -17,7 +17,10 @@ from scripts.blueprint_harness_projects import (
     reference_release_payload,
     resolve_manifest_path,
 )
-from scripts.blueprint_harness_releases import release_branch_version
+from scripts.blueprint_harness_releases import (
+    release_branch_from_lean_ref,
+    release_branch_version,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -49,6 +52,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--skip-unbootstrapped-release",
+        action="store_true",
+        help=(
+            "Emit an empty reference matrix when `--release` is strictly newer than every release "
+            "target in the controller catalog (for newly seeded release branches pushed before "
+            "their bootstrap PR merges)."
+        ),
+    )
+    parser.add_argument(
         "--github-output",
         action="store_true",
         help="Print GitHub Actions step outputs instead of plain JSON.",
@@ -65,6 +77,46 @@ def load_catalog(manifest_path: Path, controller_policy: Path | None = None):
     # Keep the local package root for in-repo fixtures and build paths.
     raw["release_targets"] = policy["release_targets"]
     return load_project_catalog_data(raw, manifest_path)
+
+
+def maybe_skip_unbootstrapped_release(
+    manifest_path: Path,
+    catalog,
+    requested_release: str | None,
+    package_root: Path,
+) -> dict[str, object] | None:
+    if not requested_release or not catalog.release_targets:
+        return None
+    try:
+        target_release = release_branch_from_lean_ref(requested_release)
+        target_version = release_branch_version(target_release)
+    except SystemExit:
+        return None
+    if any(target.release_id == target_release for target in catalog.release_targets):
+        return None
+    max_catalog_version = max(
+        release_branch_version(target.release_id) for target in catalog.release_targets
+    )
+    if target_version <= max_catalog_version:
+        return None
+    checkout_release = active_release_branch(package_root)
+    print(
+        f"[reference-release-matrix] target release `{target_release}` is newer than every release "
+        f"in the controller catalog (checkout toolchain resolves to `{checkout_release}`); "
+        "skipping external reference builds until the release-line bootstrap PR merges.",
+        file=sys.stderr,
+    )
+    return {
+        "manifest_path": str(manifest_path),
+        "release_id": target_release,
+        "rc": "",
+        "toolchain": target_release,
+        "verso_ref": target_release,
+        "branch": target_release,
+        "deploy_pages": False,
+        "reference_project_count": 0,
+        "reference_matrix": {"include": []},
+    }
 
 
 def maybe_skip_for_newer_checkout_release(
@@ -94,6 +146,15 @@ def payload(args: argparse.Namespace) -> dict[str, object]:
     manifest_path = resolve_manifest_path(args.manifest, layout.package_root)
     policy = Path(args.controller_policy).resolve() if args.controller_policy else None
     catalog = load_catalog(manifest_path, policy)
+    if getattr(args, "skip_unbootstrapped_release", False):
+        skipped = maybe_skip_unbootstrapped_release(
+            manifest_path,
+            catalog,
+            args.release,
+            layout.package_root,
+        )
+        if skipped is not None:
+            return skipped
     data = reference_release_payload(manifest_path, catalog, args.release, layout.package_root)
     if args.skip_on_newer_checkout_release:
         data = maybe_skip_for_newer_checkout_release(data, layout.package_root)

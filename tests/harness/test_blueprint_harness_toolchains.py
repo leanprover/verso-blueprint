@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -326,10 +327,87 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
         assert match is not None
         self.assertEqual(match.group("ref"), active_release_branch(PACKAGE_ROOT))
 
+    def test_bump_toolchain_checkout_manages_all_five_direct_dependencies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            package_root = Path(tmp)
+            root_lakefile = "\n".join(
+                [
+                    "import Lake",
+                    "open Lake DSL",
+                    'require verso from git "https://github.com/leanprover/verso"@"main"',
+                    'require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"main"',
+                    'require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.28.0"',
+                    'require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.119"',
+                    'require lean_vir from git "https://github.com/ejgallego/lean-vir"@"v4.28.0"',
+                    "",
+                ]
+            )
+            self.write(package_root / "lean-toolchain", lean_toolchain(SAMPLE_DEFAULT_RC_REF))
+            self.write(package_root / "lakefile.lean", root_lakefile)
+            self.write(package_root / "project_template" / "lean-toolchain", f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n")
+            self.write(
+                package_root / "project_template" / "lakefile.lean",
+                f"{official_blueprint_require(SAMPLE_PREVIOUS_RELEASE)}\n",
+            )
+            self.write(
+                package_root / "tests" / "test_blueprints" / "preview_runtime_showcase" / "lean-toolchain",
+                f"{lean_toolchain(SAMPLE_DEFAULT_RC_REF)}\n",
+            )
+            self.write(
+                package_root / "tests" / "test_blueprints" / "preview_runtime_showcase" / "lakefile.lean",
+                'require VersoBlueprint from "../../../"\n',
+            )
+
+            originals = {
+                "resolve_remote_verso_tag_oid": toolchains_mod.resolve_remote_verso_tag_oid,
+                "resolve_remote_verso_slides_tag_oid": toolchains_mod.resolve_remote_verso_slides_tag_oid,
+                "resolve_remote_subverso_tag_oid": toolchains_mod.resolve_remote_subverso_tag_oid,
+                "resolve_remote_proofwidgets_tag_oid": toolchains_mod.resolve_remote_proofwidgets_tag_oid,
+                "resolve_remote_lean_vir_tag_oid": toolchains_mod.resolve_remote_lean_vir_tag_oid,
+                "run": toolchains_mod.run,
+            }
+            try:
+                toolchains_mod.resolve_remote_verso_tag_oid = lambda _root, _ref: "1111"
+                toolchains_mod.resolve_remote_verso_slides_tag_oid = lambda _root, _ref: "2222"
+                toolchains_mod.resolve_remote_subverso_tag_oid = lambda _root, _ref: "3333"
+                toolchains_mod.resolve_remote_proofwidgets_tag_oid = lambda _root, _ref: "4444"
+                toolchains_mod.resolve_remote_lean_vir_tag_oid = lambda _root, _ref: "5555"
+                toolchains_mod.run = lambda _command, *, cwd: None
+
+                result = toolchains_mod.bump_toolchain_checkout(
+                    package_root,
+                    SAMPLE_DEFAULT_RELEASE,
+                    proofwidgets_ref="v0.0.120",
+                    validate=False,
+                )
+            finally:
+                for name, value in originals.items():
+                    setattr(toolchains_mod, name, value)
+
+            self.assertEqual(result.subverso_ref, f"verso-{SAMPLE_DEFAULT_RELEASE}")
+            self.assertEqual(result.proofwidgets_ref, "v0.0.120")
+            self.assertEqual(result.lean_vir_ref, SAMPLE_DEFAULT_RELEASE)
+            lakefile_text = (package_root / "lakefile.lean").read_text(encoding="utf-8")
+            self.assertIn(
+                f'require subverso from git "https://github.com/leanprover/subverso"@"verso-{SAMPLE_DEFAULT_RELEASE}"',
+                lakefile_text,
+            )
+            self.assertIn(
+                'require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.120"',
+                lakefile_text,
+            )
+            self.assertIn(
+                f'require lean_vir from git "https://github.com/ejgallego/lean-vir"@"{SAMPLE_DEFAULT_RELEASE}"',
+                lakefile_text,
+            )
+
     def test_root_release_dependencies_track_managed_release_pins(self) -> None:
         text = (PACKAGE_ROOT / "lakefile.lean").read_text(encoding="utf-8")
         verso_match = next(toolchains_mod.VERSO_REQUIRE_PATTERN.finditer(text), None)
         slides_match = next(toolchains_mod.VERSO_SLIDES_REQUIRE_PATTERN.finditer(text), None)
+        subverso_match = next(toolchains_mod.SUBVERSO_REQUIRE_PATTERN.finditer(text), None)
+        proofwidgets_match = next(toolchains_mod.PROOFWIDGETS_REQUIRE_PATTERN.finditer(text), None)
+        lean_vir_match = next(toolchains_mod.LEAN_VIR_REQUIRE_PATTERN.finditer(text), None)
         manifest = json.loads((PACKAGE_ROOT / "lake-manifest.json").read_text(encoding="utf-8"))
         manifest_refs = {package["name"]: package["inputRev"] for package in manifest["packages"]}
         lean_ref = toolchains_mod.normalize_lean_release_ref(
@@ -338,10 +416,19 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
 
         self.assertIsNotNone(verso_match)
         self.assertIsNotNone(slides_match)
+        self.assertIsNotNone(subverso_match)
+        self.assertIsNotNone(proofwidgets_match)
+        self.assertIsNotNone(lean_vir_match)
         assert verso_match is not None
         assert slides_match is not None
+        assert subverso_match is not None
+        assert proofwidgets_match is not None
+        assert lean_vir_match is not None
         verso_ref = verso_match.group("ref")
         slides_ref = slides_match.group("ref")
+        subverso_ref = subverso_match.group("ref")
+        proofwidgets_ref = proofwidgets_match.group("ref")
+        lean_vir_ref = lean_vir_match.group("ref")
 
         def assert_compatible_release_pin(ref: str) -> None:
             if re.fullmatch(r"[0-9a-f]{40}", ref):
@@ -353,6 +440,57 @@ class BlueprintHarnessToolchainTests(unittest.TestCase):
         self.assertEqual(verso_ref, manifest_refs["verso"])
         assert_compatible_release_pin(slides_ref)
         self.assertEqual(slides_ref, manifest_refs["«verso-slides»"])
+        assert_compatible_release_pin(subverso_ref.removeprefix("verso-"))
+        self.assertEqual(subverso_ref, manifest_refs["subverso"])
+        self.assertEqual(proofwidgets_ref, manifest_refs["proofwidgets"])
+        self.assertEqual(lean_vir_ref, manifest_refs["lean_vir"])
+
+    def test_resolve_remote_tag_oid_preflights_commit_sha_and_requires_exact_tag_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            remote_dir = Path(tmp) / "remote"
+            remote_dir.mkdir()
+            git = lambda *args: subprocess.run(
+                ["git", "-c", "commit.gpgsign=false", *args],
+                cwd=remote_dir,
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+            git("init", "-b", "main")
+            git("config", "user.name", "Test User")
+            git("config", "user.email", "test@example.com")
+            (remote_dir / "README.md").write_text("demo\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "initial")
+            commit_sha = git("rev-parse", "HEAD").stdout.strip()
+            tree_sha = git("rev-parse", "HEAD^{tree}").stdout.strip()
+            git("tag", "v4.36.0")
+            git("tag", "v4.36.0-extra")
+
+            dependency = toolchains_mod.ManagedReleaseDependency(
+                package_name="demo",
+                require_name="demo",
+                repository_url=str(remote_dir),
+                official_url_patterns=(),
+                require_pattern=toolchains_mod.VERSO_REQUIRE_PATTERN,
+            )
+            self.assertEqual(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, commit_sha),
+                commit_sha,
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "0" * 40),
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, tree_sha),
+            )
+            self.assertEqual(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "v4.36.0"),
+                commit_sha,
+            )
+            self.assertIsNone(
+                toolchains_mod.resolve_remote_tag_oid(remote_dir, dependency, "v4.36.0*"),
+            )
 
 
 if __name__ == "__main__":
