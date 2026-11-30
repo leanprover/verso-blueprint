@@ -2,6 +2,11 @@ name: Reference Blueprints
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
   push:
     branches:
       - v*
@@ -66,11 +71,20 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Resolve release metadata
         id: resolve
+        env:
+          BP_EVENT_NAME: ${{ github.event_name }}
         run: |
+          extra_args=()
+          if [ "$BP_EVENT_NAME" = "pull_request" ]; then
+            extra_args+=(--skip-on-newer-checkout-release --skip-unbootstrapped-release)
+          elif [ "$BP_EVENT_NAME" = "push" ]; then
+            extra_args+=(--skip-unbootstrapped-release)
+          fi
           python3 ./scripts/emit_reference_release_matrix.py \
             --manifest "${{ steps.controller.outputs.manifest_path }}" \
             --controller-policy "${{ steps.controller.outputs.controller_policy }}" \
             --release "${{ steps.controller.outputs.release_id }}" \
+            "${extra_args[@]}" \
             --github-output >> "$GITHUB_OUTPUT"
 
   build-reference-blueprints:
