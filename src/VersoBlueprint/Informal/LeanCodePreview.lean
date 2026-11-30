@@ -83,6 +83,7 @@ def renderWithState
     let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
     pure { html, hoverState }
 
+@[deprecated "Removed in the v4.37 realization model; use 'renderWithState' and project '.html'." (since := "2026-11-30")]
 def renderHtmlWithState
     (entry : Entry)
     (impls : Verso.Genre.Manual.ExtensionImpls)

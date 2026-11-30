@@ -16,6 +16,7 @@ import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.Informal.ExternalMarkupView
 import VersoBlueprint.LabelNameParsing
 import VersoBlueprint.Lean
+import VersoBlueprint.MigrationWarnings
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
 import VersoBlueprint.Resolve
@@ -325,10 +326,15 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
     let definedTheorems ← res.definedTheorems.mapM fun decl => do
       let sourceLocation ← inlineDeclSourceLocation decl.name decl.commandStx
       pure <| CodeDeclData.ofLiterateThm decl sourceLocation
+    let definedDecls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
+    MigrationWarnings.warnMissingProjectOnce cfg.labelSyntax
+    for declName in definedDecls do
+      if MigrationWarnings.hasUnsupportedNativeIdentity declName then
+        MigrationWarnings.warnAt cfg.labelSyntax
+          m!"Label '{MigrationWarnings.formatLabel cfg.label}': inline Lean declaration '{declName}' does not round-trip through 'Name.toString.toName' and will be rejected as 'unsupported-native-identity' in v4.37."
     let inferredUseRefs ←
       if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-        let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
-        let deps ← liftM <| DependencyAnalysis.inferDecls decls
+        let deps ← liftM <| DependencyAnalysis.inferDecls definedDecls
         pure <| deps.toUseRefs (currentLabel? := some cfg.label)
       else pure ({} : DependencyAnalysis.InferredUseRefs)
     let some _ ← Environment.contribute cfg.label {
@@ -409,6 +415,7 @@ private def externalMarkupImpl
     }
     match cfg.label? with
     | some label =>
+      MigrationWarnings.warnMissingProjectOnce (← getRef)
       let some _ ← Environment.contribute label {
         externalMarkup := ({} : Data.ExternalMarkupSet).insert markup }
         | ``(Block.concat #[])

@@ -2028,6 +2028,27 @@ prefixes with document-order block counts.
 - `verso.blueprint.externalCode.strictResolve`
   - default: `false`
   - upgrades unresolved or ambiguous external Lean names from warnings to errors
+- `verso.blueprint.project`
+  - default: `""`
+  - explicit logical project identifier for Blueprint sources and native
+    associations (becomes mandatory in v4.37); configure in `lakefile.lean`
+    with `leanOptions := #[⟨`weak.verso.blueprint.project, "<ProjectName>"⟩]`
+    (or per module via `set_option verso.blueprint.project "<ProjectName>"`)
+  - when unset or non-canonical in v4.36, emits a once-per-module
+    `[v4.37 migration]` warning (controlled by
+    `verso.blueprint.warnRealizationMigration`)
+- `verso.blueprint.warnRealizationMigration`
+  - default: `true`
+  - emits `[v4.37 migration]` warnings for Blueprint constructs that change
+    behavior or are rejected in the v4.37 realization model (such as a missing
+    or non-canonical `verso.blueprint.project` option, `proofUses` or
+    proof-block `(lean := ...)` attachments on statement-only declarations,
+    `@[inherit_doc]` on `@[blueprint]` declarations, non-round-trippable Lean
+    declaration names, and the v4.36 `(leanDocstring := ...)`
+    forward-compatibility stub); whole-site advisory warnings are also
+    reported once per `(node, axis, target)` in `lake exe vbp check` under
+    `migrationWarnings`
+  - set this option to `false` to silence elaboration-time migration warnings
 - `verso.blueprint.externalCode.sourceLinkTemplate`
   - default: `""` (automatic GitHub links when the source file belongs to a
     Git checkout with a GitHub `origin` remote)

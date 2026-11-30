@@ -10,6 +10,7 @@ import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.Code
+import VersoBlueprint.MigrationWarnings
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
 import VersoBlueprint.Informal.RustPanel
@@ -66,6 +67,7 @@ block_extension Block.informalRustCode (data : Informal.Rust.InlineCodeData) whe
 
 private def rustImpl : CodeBlockExpanderOf Informal.CodeConfig
   | cfg, contents => do
+    MigrationWarnings.warnMissingProjectOnce cfg.labelSyntax
     let data : Informal.Rust.InlineCodeData := {
       label := cfg.label
       raw := contents.getVersoCodeBlock

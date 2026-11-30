@@ -471,7 +471,10 @@ def check (args : List String) : IO UInt32 := do
       try
         let data ← VersoBlueprint.Vbp.readPersistedGeneratedData opts.site
         let errors := VersoBlueprint.Vbp.checkGeneratedData data
-        printJson (VersoBlueprint.Vbp.checkJsonFromErrors data errors)
+        let migrationWarnings := VersoBlueprint.Vbp.checkMigrationWarnings data
+        for warning in migrationWarnings do
+          IO.eprintln warning
+        printJson (VersoBlueprint.Vbp.checkJsonFromErrors data errors migrationWarnings)
         if errors.isEmpty then pure 0 else pure 1
       catch err =>
         IO.eprintln err.toString

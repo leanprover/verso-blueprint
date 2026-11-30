@@ -59,6 +59,7 @@ lean_exe «vbp» where
 @[default_target, test_driver]
 lean_lib VersoBlueprintTests where
   srcDir := "tests"
+  leanOptions := #[⟨`weak.verso.blueprint.project, "blueprintFixtures"⟩]
   roots := #[
     `VersoBlueprintTests.Blueprint.Support,
     `VersoBlueprintTests.BlueprintAssets,
@@ -100,6 +101,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintMainWrapper,
     `VersoBlueprintTests.BlueprintPreviewResources,
     `VersoBlueprintTests.BlueprintMathLint,
+    `VersoBlueprintTests.BlueprintMigrationWarnings,
     `VersoBlueprintTests.BlueprintMetadataPanel,
     `VersoBlueprintTests.BlueprintIssueUrl,
     `VersoBlueprintTests.BlueprintNumbering,

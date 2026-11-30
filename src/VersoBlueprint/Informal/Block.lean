@@ -22,6 +22,7 @@ import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Block.RelatedPanel
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.Block.Store
+import VersoBlueprint.MigrationWarnings
 import VersoBlueprint.Informal.Block.Traversal
 import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.Informal.ExternalCode
@@ -250,6 +251,8 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let label := cfg.label
     let prepare := do
       let resolved ← cfg.resolveForDirective kind isProof
+      if !resolved.externalRefs.isEmpty || cfg.leanDocstring.isSome then
+        MigrationWarnings.warnMissingProjectOnce cfg.labelSyntax
       pure ({
         label, kind := resolved.envKind, externalRefs := resolved.externalRefs
         parent := resolved.parent, priority := resolved.priority, owner := resolved.owner
@@ -258,6 +261,8 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
         deps := resolved.statementUses, proofUses := resolved.proofUses } : Environment.InProgress)
     let some ((retainedContents, sourceRef), count) ← Environment.withDirective prepare blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
+        if !parsedContents.body.isEmpty then
+          MigrationWarnings.warnMissingProjectOnce cfg.labelSyntax
         let contents ← parsedContents.body.mapM elabBlock
         let (previewBlocks, retainedContents) ← liftM <| retainElaboratedBlocks contents
         pure ((retainedContents, parsedContents.sourceRef?), previewBlocks)
