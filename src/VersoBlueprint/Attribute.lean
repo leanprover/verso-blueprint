@@ -230,6 +230,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let current? ← Environment.getNode? label
   let docstring? ← if current?.isNone then statementFromDocstring? decl ref else pure none
   let deps ← resolveAutoDeps decl label info cfg (docstring?.map Prod.snd |>.getD #[])
+  MigrationWarnings.warnMissingProjectOnce ref
   if deps.proof.any (·.origin == .manual) && (← MigrationWarnings.isStatementOnlyDecl info) then
     MigrationWarnings.warnAt ref
       m!"Label '{MigrationWarnings.formatLabel label}' declares proof-axis dependencies on '{decl}', which is statement-only in v4.37 (no proof or implementation role). Move these dependencies to 'uses' on the statement axis."

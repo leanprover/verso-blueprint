@@ -327,6 +327,7 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let sourceLocation ← inlineDeclSourceLocation decl.name decl.commandStx
       pure <| CodeDeclData.ofLiterateThm decl sourceLocation
     let definedDecls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
+    MigrationWarnings.warnMissingProjectOnce cfg.labelSyntax
     for declName in definedDecls do
       if MigrationWarnings.hasUnsupportedNativeIdentity declName then
         MigrationWarnings.warnAt cfg.labelSyntax
@@ -414,6 +415,7 @@ private def externalMarkupImpl
     }
     match cfg.label? with
     | some label =>
+      MigrationWarnings.warnMissingProjectOnce (← getRef)
       let some _ ← Environment.contribute label {
         externalMarkup := ({} : Data.ExternalMarkupSet).insert markup }
         | ``(Block.concat #[])

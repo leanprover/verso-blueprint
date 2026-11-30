@@ -23,6 +23,11 @@ register_option verso.blueprint.warnRealizationMigration : Bool := {
   descr := "Emit warnings for Blueprint constructs that change behavior or require migration for the v4.37 realization model"
 }
 
+register_option verso.blueprint.project : String := {
+  defValue := ""
+  descr := "Explicit logical project for ordinary Blueprint sources and native associations (required in v4.37)"
+}
+
 namespace MigrationWarnings
 
 open Lean
@@ -42,6 +47,29 @@ def warn {m} [Monad m] [MonadOptions m] [MonadLog m] [AddMessageContext m]
     (msg : MessageData) : m Unit := do
   if enabled (← getOptions) then
     logWarning m!"[v4.37 migration] {msg}"
+
+initialize missingProjectWarnedExt : EnvExtension (Array String) ←
+  registerEnvExtension (pure #[])
+
+/-- Warn at most once per module (per distinct invalid value) when
+`verso.blueprint.project` is unset or non-canonical, since v4.37 makes an
+explicit canonical project identifier fatal to omit. -/
+def warnMissingProjectOnce {m} [Monad m] [MonadEnv m] [MonadOptions m] [MonadLog m]
+    [AddMessageContext m] (ref : Syntax) : m Unit := do
+  let opts ← getOptions
+  unless enabled opts do return
+  let value := (verso.blueprint.project.get opts).trimAscii.toString
+  let project := value.toName
+  if !project.isAnonymous && project.toString == value then return
+  let seen := missingProjectWarnedExt.getState (← getEnv)
+  if seen.contains value then return
+  modifyEnv (missingProjectWarnedExt.setState · (seen.push value))
+  if value.isEmpty then
+    logWarningAt ref
+      m!"[v4.37 migration] Option 'verso.blueprint.project' is not set (this becomes a fatal error in v4.37). Set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"' per module)."
+  else
+    logWarningAt ref
+      m!"[v4.37 migration] Option 'verso.blueprint.project' value '{value}' is not a canonical Lean identifier (this becomes a fatal error in v4.37). Use a canonical name such as 'MyProject'."
 
 private def isOriginalAxiom (env : Environment) (info : ConstantInfo) : Bool :=
   match info with

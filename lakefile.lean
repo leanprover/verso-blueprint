@@ -59,6 +59,7 @@ lean_exe «vbp» where
 @[default_target, test_driver]
 lean_lib VersoBlueprintTests where
   srcDir := "tests"
+  leanOptions := #[⟨`weak.verso.blueprint.project, "blueprintFixtures"⟩]
   roots := #[
     `VersoBlueprintTests.Blueprint.Support,
     `VersoBlueprintTests.BlueprintAssets,
