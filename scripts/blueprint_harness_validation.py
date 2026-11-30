@@ -51,6 +51,7 @@ def browser_test_command(
             "run",
             "--project",
             str(tests_path),
+            *(("--frozen",) if (tests_path / "uv.lock").exists() else ()),
             "--extra",
             "test",
             "python",
