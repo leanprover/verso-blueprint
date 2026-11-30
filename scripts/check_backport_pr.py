@@ -306,27 +306,45 @@ def verify_release_line_bootstrap(
     )
     retained_count = len(head_policy.required_backport_branches)
     if (
-        retained_count == 0
-        or retained_count > len(inherited_backports)
+        retained_count > len(inherited_backports)
         or inherited_backports[:retained_count] != head_policy.required_backport_branches
     ):
         raise BackportCheckError(
-            "release-line bootstrap must retain the previous default branch followed by an ordered prefix of "
-            "the previous backport sequence; only the oldest contiguous suffix may retire"
+            "release-line bootstrap must retain an ordered prefix of the inherited maintenance "
+            "backport sequence; only the oldest contiguous suffix may retire"
         )
     retired_branches = inherited_backports[retained_count:]
 
     if base_policy.release_targets or head_policy.release_targets:
         retired_set = set(retired_branches)
-        retained_targets = tuple(
+        non_retired_targets = tuple(
             target for target in base_policy.release_targets if target.release_id not in retired_set
         )
+        base_retired_by_id = {
+            target.release_id: target
+            for target in base_policy.release_targets
+            if target.release_id in retired_set
+        }
         new_targets = tuple(
             target
             for target in head_policy.release_targets
             if target.release_id == head_policy.default_dev_branch
         )
-        if len(new_targets) != 1 or head_policy.release_targets != (*retained_targets, new_targets[0]):
+        if len(new_targets) != 1 or head_policy.release_targets[-1] != new_targets[0]:
+            raise BackportCheckError(
+                "release-line bootstrap must append exactly one target for the new default line"
+            )
+        head_prior_targets = head_policy.release_targets[:-1]
+        head_non_retired = tuple(
+            target for target in head_prior_targets if target.release_id not in retired_set
+        )
+        head_kept_retired = tuple(
+            target for target in head_prior_targets if target.release_id in retired_set
+        )
+        if (
+            head_non_retired != non_retired_targets
+            or any(base_retired_by_id.get(target.release_id) != target for target in head_kept_retired)
+        ):
             raise BackportCheckError(
                 "release-line bootstrap must preserve retained release targets, remove only retired targets, "
                 "and append exactly one target for the new default line"
@@ -377,12 +395,26 @@ def verify_release_line_retirement(
     retired_branches = base_policy.required_backport_branches[retained_count:]
 
     retired_set = set(retired_branches)
-    expected_targets = tuple(
+    non_retired_targets = tuple(
         target for target in base_policy.release_targets if target.release_id not in retired_set
     )
-    if head_policy.release_targets != expected_targets:
+    base_retired_by_id = {
+        target.release_id: target
+        for target in base_policy.release_targets
+        if target.release_id in retired_set
+    }
+    head_non_retired = tuple(
+        target for target in head_policy.release_targets if target.release_id not in retired_set
+    )
+    head_kept_retired = tuple(
+        target for target in head_policy.release_targets if target.release_id in retired_set
+    )
+    if (
+        head_non_retired != non_retired_targets
+        or any(base_retired_by_id.get(target.release_id) != target for target in head_kept_retired)
+    ):
         raise BackportCheckError(
-            "release-line retirement must remove exactly the retired release targets and preserve every remaining target"
+            "release-line retirement may remove only retired release targets and must preserve every remaining target"
         )
 
     changed_files = set(api.pull_request_files(source_pr_number))
@@ -552,7 +584,11 @@ def run(event_path: str | None, token: str | None) -> int:
         api = GitHubApi(repository["full_name"], token)
         if release_line_bootstrap:
             policy = verify_release_line_bootstrap(api, source_pr_number, pull_request, base_policy)
-            plan_branches = policy.required_backport_branches
+            plan_branches = (
+                policy.required_backport_branches
+                if policy.required_backport_branches
+                else (base_policy.default_dev_branch,)
+            )
         else:
             policy, plan_branches = verify_release_line_retirement(
                 api, source_pr_number, pull_request, base_policy
@@ -564,7 +600,7 @@ def run(event_path: str | None, token: str | None) -> int:
     entries = validate_backport_entries(body, plan_branches, allow_pending=draft)
     if release_line_bootstrap:
         non_bootstrap = [
-            branch for branch in policy.required_backport_branches if not entries[branch].release_line_bootstrap
+            branch for branch in plan_branches if not entries[branch].release_line_bootstrap
         ]
         if non_bootstrap:
             raise BackportCheckError(
