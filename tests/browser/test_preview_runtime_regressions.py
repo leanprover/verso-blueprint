@@ -97,7 +97,11 @@ class TestPreviewRuntimeRegressions:
         expect(missing.locator("a.bp_relation_target")).to_have_attribute("href", blank_link.get_attribute("href"))
         heading = single.locator(".bp_relation_preview_heading")
         expect(heading.locator(".bp_relation_badge_intent_technical")).to_be_visible()
-        expect(heading.locator(".bp_relation_preview_status .bp_relation_status")).to_have_count(1)
+        status = heading.locator(".bp_relation_preview_status .bp_relation_status")
+        expect(status).to_have_count(1)
+        # The mark itself shows, not only its wrapper.
+        expect(status).to_be_visible()
+        expect(status).to_have_text(re.compile(r"\S"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")

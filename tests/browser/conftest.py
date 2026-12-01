@@ -5,6 +5,7 @@ import random
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -114,6 +115,8 @@ def server(request):
         site_dir = Path(site_dir)
         if not site_dir.is_absolute():
             site_dir = (Path(__file__).parent / site_dir).resolve()
+        # An explicitly chosen site is served as given, with a warning when it is stale.
+        prebuilt_site_is_current(site_dir)
     port = request.config.getoption("--port")
     with serve_site(site_dir, int(port) if port is not None else None) as url:
         yield url
@@ -135,6 +138,41 @@ def serve_site(site_dir: Path, port: int | None = None):
     finally:
         proc.terminate()
         proc.wait()
+
+
+SITE_SOURCE_ROOTS = ("src", "tests/VersoBlueprintTests", "tests/test_blueprints")
+SITE_SOURCE_SUFFIXES = {".lean", ".mjs", ".js", ".css"}
+SKIPPED_SOURCE_DIRS = {".lake", "_out", ".venv", "node_modules"}
+_newest_site_source_mtime: float | None = None
+
+
+def newest_site_source_mtime() -> float:
+    """The newest modification time among the sources a generated site is built from."""
+    global _newest_site_source_mtime
+    if _newest_site_source_mtime is None:
+        newest = 0.0
+        for root in SITE_SOURCE_ROOTS:
+            for directory, subdirs, files in os.walk(PACKAGE_ROOT / root):
+                subdirs[:] = [d for d in subdirs if d not in SKIPPED_SOURCE_DIRS]
+                for file in files:
+                    if Path(file).suffix in SITE_SOURCE_SUFFIXES:
+                        newest = max(newest, os.path.getmtime(os.path.join(directory, file)))
+        _newest_site_source_mtime = newest
+    return _newest_site_source_mtime
+
+
+def prebuilt_site_is_current(site: Path) -> bool:
+    """Whether a prebuilt site exists and is newer than every source it is built from.
+
+    A site left over from an earlier build would otherwise be served as is, and its
+    tests would fail, or pass, against old output."""
+    index = site / "index.html"
+    if not index.is_file():
+        return False
+    if index.stat().st_mtime >= newest_site_source_mtime():
+        return True
+    warnings.warn(f"prebuilt site {site} predates its sources; building a fresh copy")
+    return False
 
 
 @pytest.fixture(scope="session")
@@ -160,7 +198,7 @@ def named_site(request, tmp_path_factory):
                     if prebuilt_root is not None
                     else None
                 )
-                if prebuilt_site is not None and (prebuilt_site / "index.html").is_file():
+                if prebuilt_site is not None and prebuilt_site_is_current(prebuilt_site):
                     target_site = prebuilt_site
                 else:
                     isolated_root = tmp_path_factory.mktemp(f"named-site-{name}")
