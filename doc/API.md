@@ -1863,6 +1863,11 @@ callbacks, or generated preview code still need them directly.
 | Behavior, positioning, and dismissal | `bindAnchoredPopover`, `placeAnchoredPanel`, `hidePreviewSurfaces` | Graph popovers, slide-change cleanup, and placing anchored panels inside the viewport or a boundary element |
 | Hydration and debug hooks | `registerPreviewHydrator`, `previewDebug`, `previewDebugLabel` | Bundled previews that need feature-specific post-render binding or local runtime diagnostics |
 
+`hidePreviewSurfaces(root)` closes every preview panel under `root`. A panel
+with a surface from `createPreviewSurface` closes through that surface's
+`onClose`, so its owner's cleanup runs too. A static panel marked
+`data-bp-preview-open="css"` opens on CSS hover or focus and is left alone.
+
 Template-preview roots emitted by Lean carry `data-bp-template-preview-*`
 descriptor attributes. The shared runtime binds those descriptors on page load
 and after preview-fragment hydration, so summary and code-summary previews do

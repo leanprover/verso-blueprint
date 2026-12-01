@@ -1496,20 +1496,27 @@ chip shows statement-side dependencies; proof headers show their own `uses`
 chip for proof-side dependencies on the same label. This keeps prerequisites
 for the statement and prerequisites used only by the proof visually distinct.
 When local or external Lean material is available, the rendered page links or
-previews the associated content. Rows in the uses and used-by panels show
-statement/proof badges plus any non-default dependency origin or intent badges.
+previews the associated content. A uses popup covers one facet, so its rows
+show only non-default dependency origin or intent badges; used-by rows also
+show whether the dependency is declared in the statement or the proof.
 A proof's dependency badges describe only the proof contribution, even when the
 same target has different statement metadata. Manifest-backed blocks, including
 grafts, use the same rule. Statement headers retain empty dependency chips and a
 missing Lean association indicator; proof headers show their own dependencies
 without repeating statement-only group, used-by, markup, or Lean status controls.
 
-Relation previews show the human title and a right-aligned concrete Blueprint
-label in the preview header; the label links to the target statement. Single
-uses or used-by entries with a rendered preview use the same inline preview
-chrome, with relation metadata badges shown in the preview footer. If that body
-is unavailable, the chip opens a relation panel instead: its row, link, and badges
-remain visible, with an unavailable-preview message and no cache request.
+Relation chips open a popup on click. `RelatedPanel.relationPanelOpenMode`
+switches them to open on hover; a click then pins the popup. The popup closes
+with Escape, its close button, or a click outside it. Opened from the keyboard,
+it takes focus to its first row, and closing it with focus inside returns focus
+to the chip. The popup header names the relation and its count (`Statement uses
+· 3`, `Used by · 2`, `Group · 4 blocks`) and the block it belongs to. Its rows
+show each related block's heading status mark, title and badges, beside a
+preview of the selected row whose heading links to that block. A group popup
+lists every member, the block itself marked "this block". A popup with one row
+shows only the preview, and its heading carries the row's status mark and
+badges. A row without a rendered body shows an unavailable-preview message and
+makes no cache request.
 
 Inline preview triggers require manifest-backed rendered fragments. A missing
 or stale preview key renders the shared preview diagnostic instead of inventing
