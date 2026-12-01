@@ -92,7 +92,8 @@ private def renderRelatedPanel
     Html :=
   let panelEntries := Informal.PreviewManifest.relatedPanelEntries
     entries currentLabel (cfg.idPrefix kind entry) statusOf
-  Informal.RelatedPanel.renderPanel (cfg.apply kind panelCfg) owner panelEntries
+  Informal.RelatedPanel.renderPanel ((cfg.apply kind panelCfg).forBlock entry.blockData) owner
+    panelEntries
 
 private def entryOwner (entry : Entry) : Informal.RelatedPanel.PanelOwner :=
   { title := entry.title, label := entry.label, href := entry.href }

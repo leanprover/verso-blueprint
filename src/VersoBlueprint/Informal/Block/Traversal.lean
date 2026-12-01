@@ -58,6 +58,7 @@ def registerBlockPreviewData
       (sourceRef := blockData.sourceRef) with
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock
+    relationPanelsOpenOnHover := blockData.relationPanelsOpenOnHover
   }
   let existingPreview? := Informal.TraversalIndex.TraversalPreviews.entry? (← get) previewKey
   let fillsPlaceholder :=

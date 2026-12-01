@@ -23,6 +23,7 @@ structure Placement where
   statement : Option BlockOccurrence := none
   foldProofBlock : Option Bool := none
   foldCodeBlock : Option Bool := none
+  relationPanelsOpenOnHover : Option Bool := none
 deriving ToJson, FromJson, Quote
 
 def Placement.showsCode (placement : Placement) : Bool :=
@@ -48,6 +49,7 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     label, sourceLocation
     foldProofBlock := verso.blueprint.foldProofBlocks.get opts
     foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
+    relationPanelsOpenOnHover := verso.blueprint.relationPanels.openOnHover.get opts
     count := 0
     numberingMode := Informal.numberingMode opts
     subNumberingPrefix := Informal.subNumberingPrefix opts
@@ -66,6 +68,8 @@ public meta def elaboratePlacement (config : BlueprintNodeConfig) :
       some (verso.blueprint.foldProofBlocks.get opts) else none
     foldCodeBlock := if opts.contains `verso.blueprint.foldCodeBlocks then
       some (verso.blueprint.foldCodeBlocks.get opts) else none
+    relationPanelsOpenOnHover := if opts.contains `verso.blueprint.relationPanels.openOnHover then
+      some (verso.blueprint.relationPanels.openOnHover.get opts) else none
   }, source.map (·.2.map (⟨·⟩)) |>.getD #[])
 
 end Informal.Graft

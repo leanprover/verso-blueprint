@@ -70,12 +70,6 @@ structure PanelOwner where
   label : Data.Label
   href : Option String := none
 
-/--
-How related-entry popups open. `pinned` opens on click and stays until closed;
-`hover` opens on hover and closes when the pointer leaves. A click pins either way.
--/
-def relationPanelOpenMode : Informal.HoverRender.PreviewMode := .pinned
-
 /-- Rendering configuration for a Blueprint related-entry panel. -/
 structure PanelConfig where
   chipText : Nat → String
@@ -89,7 +83,10 @@ structure PanelConfig where
   chipClass : String := "bp_relation_chip"
   emptyChipClass : String := "bp_relation_chip bp_relation_chip_empty"
   wrapClass : String := "bp_relation_wrap"
-  openMode : Informal.HoverRender.PreviewMode := relationPanelOpenMode
+  /-- `pinned` opens on click and stays until closed; `hover` opens on hover and closes
+  when the pointer leaves. A click pins either way. Blocks choose with
+  `verso.blueprint.relationPanels.openOnHover` (see `PanelConfig.forBlock`). -/
+  openMode : Informal.HoverRender.PreviewMode := .pinned
   selectFirst : Bool := true
 
 def usedByChipText (count : Nat) : String :=
@@ -105,6 +102,11 @@ private def statementUsesScopeText : UsesScopeText :=
 
 private def proofUsesScopeText : UsesScopeText :=
   { lowercase := "proof", titlecase := "Proof" }
+
+/-- `cfg` opening as the block's document chose: on hover when it set
+`verso.blueprint.relationPanels.openOnHover`, on click otherwise. -/
+def PanelConfig.forBlock (cfg : PanelConfig) (data : BlockData) : PanelConfig :=
+  { cfg with openMode := if data.relationPanelsOpenOnHover then .hover else .pinned }
 
 /-- Standard reverse-dependency panel presentation. -/
 def usedByPanelConfig (targetLabel? : Option Data.Label := none) : PanelConfig := {
@@ -518,13 +520,13 @@ def usesEntries (state : TraverseState) (data : BlockData)
 def renderUsedByExtra (state : TraverseState) (data : BlockData)
     (renderPreview : PreviewResources.Render := PreviewResources.immediate) : Output.Html :=
   if data.isProof then .empty else
-    renderPanel (usedByPanelConfig (some data.label)) (blockOwner state data)
+    renderPanel ((usedByPanelConfig (some data.label)).forBlock data) (blockOwner state data)
       (usedByEntries state data) renderPreview
 
 /-- Render the selected facet's dependency panel using the shared projection. -/
 def renderUsesExtra (state : TraverseState) (data : BlockData)
     (renderPreview : PreviewResources.Render := PreviewResources.immediate) : Output.Html :=
-  renderPanel (usesPanelConfigForBlock data) (blockOwner state data)
+  renderPanel ((usesPanelConfigForBlock data).forBlock data) (blockOwner state data)
     (usesEntries state data (some (if data.isProof then .proof else .statement))) renderPreview
 
 /-- Render the group-membership header extra, if the block belongs to a group. -/
@@ -543,7 +545,7 @@ def renderGroupExtra
     let panelEntries := members.map fun source =>
       { mkBlockEntry state source (groupPreviewId data.label source.label) with
         current := source.label == data.label }
-    let cfg := groupPanelConfig group.label group.title group.declared
+    let cfg := (groupPanelConfig group.label group.title group.declared).forBlock data
     return some (renderPanel cfg { title := group.title, label := group.label } panelEntries renderPreview)
 
 end RelatedPanel

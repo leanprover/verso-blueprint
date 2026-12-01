@@ -295,6 +295,9 @@ structure BlockPresentation where
     Data.SourceLocationResult.unavailable "label source location unavailable"
   foldProofBlock : Bool := false
   foldCodeBlock : Bool := false
+  /-- Relation popups open on hover rather than on click
+  (`verso.blueprint.relationPanels.openOnHover`). -/
+  relationPanelsOpenOnHover : Bool := false
   /--
   Elaboration-assigned source-local count. Zero requests generated allocation.
   Traversal offsets authored counts only for preceding generated placements in
