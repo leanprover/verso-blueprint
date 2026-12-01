@@ -1873,8 +1873,8 @@ callbacks, or generated preview code still need them directly.
 
 `hidePreviewSurfaces(root)` closes every preview panel under `root`. A panel
 with a surface from `createPreviewSurface` closes through that surface's
-`onClose`, so its owner's cleanup runs too. A static panel marked
-`data-bp-preview-open="css"` opens on CSS hover or focus and is left alone.
+`onClose`, so its owner's cleanup runs too, even for a panel that is still
+waiting for its content.
 
 Template-preview roots emitted by Lean carry `data-bp-template-preview-*`
 descriptor attributes. The shared runtime binds those descriptors on page load
