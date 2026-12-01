@@ -34,6 +34,7 @@
     "BlueprintProvedStatus",
     "BlueprintSorryEvidence",
     "BlueprintVerificationGap",
+    "BlueprintDeclarationKind",
     "BlueprintCodeData",
     "BlueprintManifestEntry",
     "BlueprintHtmlCacheEntry",

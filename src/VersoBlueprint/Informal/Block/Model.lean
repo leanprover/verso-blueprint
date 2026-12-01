@@ -86,6 +86,7 @@ def subNumberingCounter (opts : Lean.Options) : SubNumberingCounter :=
 
 structure CodeDeclData where
   name : Name
+  kind : ConstantKind
   commandIndex : Nat := 0
   weight : Nat := 1
   provedStatus : Data.ProvedStatus := .incomplete {}
@@ -99,6 +100,7 @@ def CodeDeclData.ofLiterateDef (d : Data.LiterateDef)
     CodeDeclData :=
   {
     name := d.name
+    kind := d.kind
     commandIndex := d.commandIndex
     weight := max d.commandLines 1
     provedStatus := d.provedStatus
@@ -111,6 +113,7 @@ def CodeDeclData.ofLiterateThm (d : Data.LiterateThm)
     CodeDeclData :=
   {
     name := d.name
+    kind := d.kind
     commandIndex := d.commandIndex
     weight := max d.commandLines 1
     provedStatus := d.provedStatus

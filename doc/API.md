@@ -742,7 +742,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 19. Manifest readers check the
+The internal manifest schema is version 20. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -2042,8 +2042,11 @@ or `authoredLabel`, and `{ facet: "statement" }` falls back to a statement-facet
 imports. `externalChecks` contains pairs of canonical names and statuses from
 the current capture. A null result in one of these pairs means the declaration
 could not be checked. Eager producers can supply a registration-time status.
-Inline facts carry their status in
-`literateDeclarations.definedDefs` and `definedTheorems`. Missing external
+Inline facts carry their status and the kind Lean gave each declaration
+(`"definition"`, `"theorem"`, `"axiom"`, `"opaque"`, `"quotient"`, `"inductive"`,
+`"constructor"` or `"recursor"`) in `literateDeclarations.definedDefs` and
+`definedTheorems`. `definedTheorems` holds the theorems; `definedDefs` holds every
+other declaration. Missing external
 references (`present: false`) are visible in this display inventory. The captured
 assessment is completion authority. A declaration-keyed preview or
 a missing facet is not an aggregate completeness certificate. `readManifestStatus`

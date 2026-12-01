@@ -61,11 +61,12 @@ private def statementData (label : Name) (kind : Data.NodeKind) (source : Option
     count := 1
   }
 
-private def inlineCode (declStatus : Data.ProvedStatus) : InlineCodeBlocks :=
+private def inlineCode (declStatus : Data.ProvedStatus) (kind : Lean.ConstantKind := .defn) :
+    InlineCodeBlocks :=
   #[{
     blockId := `matrix.inline
     label := `inline.status
-    definedDefs := #[{ name := `Inline.status, provedStatus := declStatus }]
+    definedDefs := #[{ name := `Inline.status, kind, provedStatus := declStatus }]
   }]
 
 private def codeEntryHtml (label : Name) (kind : Data.NodeKind) (source : Option BlockCodeData) : String :=
@@ -85,16 +86,17 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 #eval!
   let inlineProvedHtml := codeEntryHtml `inline.proved .definition (some { literateDeclarations := (inlineCode .proved).literateDeclarations })
   let inlineSorryHtml := codeEntryHtml `inline.sorry .definition (some { literateDeclarations := (inlineCode (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })).literateDeclarations })
-  let inlineAxiomHtml := codeEntryHtml `inline.axiom .definition (some { literateDeclarations := (inlineCode .axiomLike).literateDeclarations })
+  let axiomCode := (inlineCode .axiomLike .axiom).literateDeclarations
+  let inlineAxiomHtml := codeEntryHtml `inline.axiom .definition (some { literateDeclarations := axiomCode })
   hasSubstr inlineProvedHtml "bp_code_link_status_warning" &&
     hasSubstr inlineSorryHtml "bp_code_link_status_warning" &&
     hasSubstr inlineAxiomHtml "bp_code_link_status_warning" &&
-    -- An axiom-like declaration in the inline definitions list is not a definition.
+    -- Each declaration shows the kind Lean gave it, in the popup row and the tooltip.
     hasSubstr inlineProvedHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
-    !hasSubstr inlineAxiomHtml "bp_code_decl_kind" &&
-    -- The code panel's tooltip does not call it a definition either.
-    hasSubstr (panelIndicatorHtml `inline.axiom { literateDeclarations := (inlineCode .axiomLike).literateDeclarations })
-      "Other Lean declarations: Inline.status" &&
+    hasSubstr inlineAxiomHtml "<span class=\"bp_code_decl_kind\">axiom</span>" &&
+    !hasSubstr inlineAxiomHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
+    hasSubstr (panelIndicatorHtml `inline.axiom { literateDeclarations := axiomCode })
+      "Lean declarations: Inline.status (axiom)" &&
     hasSubstr inlineProvedHtml "Validation unavailable" &&
     hasSubstr inlineProvedHtml "bp_code_status_symbol" &&
     hasSubstr inlineProvedHtml ">?</span>" &&
@@ -131,8 +133,8 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
     blockId := `matrix.siblings
     label := `matrix.siblings
     definedTheorems := #[
-      { name := `Matrix.checked, provedStatus := .proved },
-      { name := `Matrix.unselected, provedStatus := .proved }]
+      { kind := .thm, name := `Matrix.checked, provedStatus := .proved },
+      { kind := .thm, name := `Matrix.unselected, provedStatus := .proved }]
   }]
   let source : BlockCodeData := .ofInlineBlocks blocks
   let assessment : Realizations.NodeAssessment := {
