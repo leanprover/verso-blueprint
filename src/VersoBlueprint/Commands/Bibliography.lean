@@ -14,6 +14,7 @@ import VersoBlueprint.PreviewCache
 import VersoBlueprint.Resolve
 import VersoBlueprint.TeX
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Commands
 
@@ -29,7 +30,7 @@ structure BibliographyData where
   entries : List BibliographyEntry := []
 deriving FromJson, ToJson
 
-def bibliographyCss := include_str "bibliography.css"
+def bibliographyCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "bibliography.css")
 
 def bibliographyAssetBundle : BlueprintAssetBundle :=
   previewPanelAssetBundle (cssExtras := [bibliographyCss])

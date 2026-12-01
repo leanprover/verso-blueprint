@@ -3,10 +3,11 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Graft
 
-def css : String := r##"
+def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_graft_node {
   display: block;
   margin: 0.75rem 0;
