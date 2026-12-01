@@ -52,6 +52,27 @@ Manifest-backed slide rendering should use the standard Blueprint block renderer
 :::
 :::::::
 
+/-- Proved, for the relation-row status test. -/
+theorem slideStatusProved : 1 + 1 = 2 := rfl
+
+/-- Unfinished, for the relation-row status test. -/
+theorem slideStatusOpen : 2 + 2 = 4 := by sorry
+
+#docs (Genre.Manual) slideRelationStatusDoc "Slide Relation Status" :=
+:::::::
+:::theorem "thm:slide.status.proved" (lean := "Verso.VersoBlueprintTests.BlueprintSlides.slideStatusProved")
+A proved statement.
+:::
+
+:::theorem "thm:slide.status.open" (lean := "Verso.VersoBlueprintTests.BlueprintSlides.slideStatusOpen")
+An unfinished statement.
+:::
+
+:::theorem "thm:slide.status.user"
+Uses {uses "thm:slide.status.proved"}[] and {uses "thm:slide.status.open"}[].
+:::
+:::::::
+
 #docs (Genre.Manual) slideGraftSourceDoc "Slide Blueprint Graft Sources" :=
 :::::::
 :::definition "def:graft.slide.left"
@@ -371,6 +392,37 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "Priority" &&
         hasSubstr rendered "high"
 
+-- Relation rows carry each related block's own heading mark, read from its captured
+-- assessment: a proved block and an unfinished one must not share a mark.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor slideRelationStatusDoc
+    let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "thm:slide.status.user")
+    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
+      (blueprintNode "thm:slide.status.user" key)
+    let rendered := renderedHtml.render
+    pure <|
+      hasSubstr rendered "[\"✓\",\"proved\"]" &&
+        hasSubstr rendered "[\"⚠\",\"warning\"]" &&
+        !hasSubstr rendered "[\"?\",\"warning\"]"
+
+-- A bodyless node has no preview entry; its relation row still gets the mark its
+-- heading shows: no Lean code yet.
+/-- info: true -/
+#guard_msgs in
+#eval
+  let label := Lean.Name.mkSimple "bodyless.target"
+  let node : Informal.PreviewManifest.NodeOccurrenceMetadata :=
+    { (default : Informal.PreviewManifest.NodeOccurrenceMetadata) with label, title := "Bodyless" }
+  let file : Informal.PreviewManifest.File :=
+    { nodes := #[{ label, bodyless := some node, assessment := some default }] }
+  match file.index.statusOf label with
+  | some status => status.classSuffix == "absent" && status.symbol == "○"
+  | none => false
+
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -402,9 +454,16 @@ private def writeSlidesPreviewDataFiles
         usedByManifestOk &&
         hasSubstr rendered "bp_extra_slot_group" &&
         hasSubstr rendered "bp_extra_slot_used_by" &&
-        hasSubstr rendered "data-bp-slide-panel=\"group\"" &&
-        hasSubstr rendered "data-bp-slide-panel=\"used-by\"" &&
-        hasSubstr rendered "Group: Preview group title. (2)" &&
+        hasSubstr rendered "bp_slide_group_wrap" &&
+        hasSubstr rendered "bp_slide_used-by_wrap" &&
+        -- The popup lists the whole group, as on Manual pages: both peers and the
+        -- block itself, which is the one current row.
+        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · 3 blocks\"" &&
+        (rendered.splitOn ",true]").length == 2 &&
+        hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
+        -- Rows carry their blocks' status marks, read from the manifest entries;
+        -- a row without one would end `...,null,<current>]`.
+        !hasSubstr rendered ",null,false]" && !hasSubstr rendered ",null,true]" &&
         hasSubstr rendered "class=\"bp-relation-entries\"" &&
         !hasSubstr rendered "bp_relation_item_active" &&
         !hasSubstr rendered "Loading Blueprint node"
@@ -430,8 +489,7 @@ private def writeSlidesPreviewDataFiles
       groupManifestOk &&
         hasSubstr rendered "bp_extra_slot_group" &&
         hasSubstr rendered "bp_relation_chip_warn" &&
-        hasSubstr rendered "data-bp-slide-panel=\"group\"" &&
-        hasSubstr rendered "Undeclared group"
+        hasSubstr rendered "group declaration was found"
 
 /-- info: true -/
 #guard_msgs in
@@ -492,7 +550,7 @@ private def writeSlidesPreviewDataFiles
       return false
     let index ← IO.FS.readFile indexPath
     pure <|
-      hasSubstr index "bp_graft_side_by_side" &&
+      hasSubstr index "bp_slide_side_by_side bp_slide_side_by_side_boxed" &&
         countSubstr index "data-bp-rendered=\"static\"" == 2 &&
         hasSubstr index "Slide left graft body." &&
         hasSubstr index "Slide right graft body." &&

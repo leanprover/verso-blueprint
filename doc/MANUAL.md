@@ -116,8 +116,13 @@ still be a link target without offering a hover preview. Imported nodes that
 have no document occurrence display their authored label rather than a number.
 This numbering rule also applies to dependency panels, code headings, and previews.
 The mathematical kind is independent of which chapters are rendered: including
-only a theorem's proof still gives it a caption such as `Proof for Theorem 1`.
+only a theorem's proof still gives it a caption such as `Proof of Theorem 1`.
 Custom reference text is preserved in both HTML and TeX.
+
+On a page, a node's statement, proof, and Lean code panel that directly follow
+one another render as one card: the proof is then titled `Proof.` and the code
+panel `Lean`. A proof or code panel placed elsewhere keeps its own card and its
+full title, such as `Proof of Theorem 1.` or `Lean code for Theorem 1`.
 
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
@@ -1491,20 +1496,29 @@ chip shows statement-side dependencies; proof headers show their own `uses`
 chip for proof-side dependencies on the same label. This keeps prerequisites
 for the statement and prerequisites used only by the proof visually distinct.
 When local or external Lean material is available, the rendered page links or
-previews the associated content. Rows in the uses and used-by panels show
-statement/proof badges plus any non-default dependency origin or intent badges.
+previews the associated content. A uses popup covers one facet, so its rows
+show only non-default dependency origin or intent badges; used-by rows also
+show whether the dependency is declared in the statement or the proof.
 A proof's dependency badges describe only the proof contribution, even when the
 same target has different statement metadata. Manifest-backed blocks, including
 grafts, use the same rule. Statement headers retain empty dependency chips and a
 missing Lean association indicator; proof headers show their own dependencies
 without repeating statement-only group, used-by, markup, or Lean status controls.
 
-Relation previews show the human title and a right-aligned concrete Blueprint
-label in the preview header; the label links to the target statement. Single
-uses or used-by entries with a rendered preview use the same inline preview
-chrome, with relation metadata badges shown in the preview footer. If that body
-is unavailable, the chip opens a relation panel instead: its row, link, and badges
-remain visible, with an unavailable-preview message and no cache request.
+Relation chips open a popup on click. Custom renderers can set
+`PanelConfig.openMode` to `.hover` (the package default is the Lean constant
+`RelatedPanel.relationPanelOpenMode`, not a document option); a click then pins
+the popup. The popup closes
+with Escape, its close button, or a click outside it. Opened from the keyboard,
+it takes focus to its first row, and closing it with focus inside returns focus
+to the chip. The popup header names the relation and its count (`Statement uses
+· 3`, `Used by · 2`, `Group · 4 blocks`) and the block it belongs to. Its rows
+show each related block's heading status mark, title and badges, beside a
+preview of the selected row whose heading links to that block. A group popup
+lists every member, the block itself marked "this block", even when it has only
+one other member. A popup with one row shows only the preview, and its heading carries the row's status mark and
+badges. A row without a rendered body shows an unavailable-preview message and
+makes no cache request.
 
 Inline preview triggers require manifest-backed rendered fragments. A missing
 or stale preview key renders the shared preview diagnostic instead of inventing
@@ -1916,10 +1930,10 @@ are:
 Presentation options such as `-header` and `+compact` do not create new nodes,
 dependencies, groups, or manifest entries.
 
-### Side-by-side Grafts
+### Side-by-side Slides
 
-Use `blueprint_side_by_side` to place grafts next to each other. Add `+boxed`
-when each side should be visually framed:
+In Slides decks, use `blueprint_side_by_side` to place grafts next to each
+other on one slide. Add `+boxed` when each side should be visually framed:
 
 ```lean
 :::blueprint_side_by_side +boxed
@@ -1929,9 +1943,10 @@ when each side should be visually framed:
 :::
 ```
 
-The side-by-side directive is presentation-only. Each child remains an ordinary
+The directive is presentation-only. Each child remains an ordinary
 `{blueprint_node ...}` command with its own label and options; the directive does
-not create dependencies, groups, or new manifest entries.
+not create dependencies, groups, or new manifest entries. Manual documents
+reject it: place the `{blueprint_node}` commands one after another instead.
 
 ### Slides Generator Setup
 
@@ -2122,7 +2137,7 @@ renders a pointer to the HTML output, and `Not in PDF` is absent from
 | External Markdown or TeX markup attachments | Stored in the manifest; headers show attachment badges; bodyless Markdown-backed nodes can render source-backed HTML cache fragments | Partial | Explicit external-markup blocks render only when shown with `(display := summary)` or `(display := source)`; source-backed HTML cache bodies are not converted into PDF bodies |
 | Source provenance and source-PDF spans | Source chips, manifest entries, and data/preview API access for source document ids and text/PDF spans | Not in PDF | Not shown as source chips or page overlays in the PDF |
 | Dependency graph and progress summary pages | Interactive graph and summary views with runtime controls and previews | Notice only | Static notice pointing readers to the HTML output |
-| Grafted Blueprint nodes, including `{includeBlueprintModule}` and attribute-owned `{blueprint_node}` placements | Rendered from current traversal preview data and emitted to the preview manifest and HTML cache | Partial | Inserted graft nodes render as a static notice; side-by-side authored content still renders statically |
+| Grafted Blueprint nodes, including `{includeBlueprintModule}` and attribute-owned `{blueprint_node}` placements | Rendered from current traversal preview data and emitted to the preview manifest and HTML cache | Partial | Inserted graft nodes render as a static notice |
 | Browser preview runtime, relation panels, and interactive controls | Supported in generated HTML | Not in PDF | Not available in PDF |
 | Preview manifest, HTML cache, and JavaScript APIs | Emitted for generated-data and browser consumers | Not in PDF | Not embedded in `main.pdf`; still emitted alongside HTML unless those outputs are disabled |
 | Slides and other generator-side consumers | Supported through their own HTML/data render paths | Not in PDF | Not part of the `--pdf` output path |

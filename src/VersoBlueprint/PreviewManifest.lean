@@ -601,7 +601,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 16
+def manifestInternalSchemaVersion : Nat := 17
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -654,6 +654,8 @@ private def graphRuntimeCoreModuleMjs : String := include_str "Commands/graph-ru
 private def graphRuntimeModuleMjs : String := include_str "Commands/graph.mjs"
 
 private def relationPanelModuleMjs : String := include_str "Informal/Block/relation-panel.mjs"
+
+private def blockPartsModuleMjs : String := include_str "Informal/Block/block-parts.mjs"
 
 private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.mjs"
 
@@ -709,6 +711,7 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/inline-preview.mjs", inlinePreviewModuleMjs),
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
   ("Commands/graph.mjs", graphRuntimeModuleMjs),
+  ("Informal/Block/block-parts.mjs", blockPartsModuleMjs),
   ("Informal/Block/relation-panel.mjs", relationPanelModuleMjs)
 ]
 
@@ -836,7 +839,10 @@ structure Entry extends Informal.BlockMetadata where
   kind : Option Informal.Data.NodeKind := none
   /-- Resolved display title for this manifest entry. -/
   title : String
-  /-- Structured heading caption for renderers that need to lay out the title. -/
+  /--
+  Structured heading caption for renderers that need to lay out the title. A
+  proof's caption and label name its statement, as in "Proof of Theorem 1".
+  -/
   displayCaption : Option String := none
   /-- Structured heading label or number for renderers that need to lay out the title. -/
   displayLabel : Option String := none
@@ -1230,11 +1236,10 @@ def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceM
 private def GroupRelation.withoutMember (group : GroupRelation) (label : Name) : GroupRelation :=
   { group with entries := group.entries.filter (fun member => member.label != label) }
 
-/-- Group metadata for an entry, with the current node removed from the member list. -/
-def Index.groupForEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
-  let parent ← entry.parent
-  let group ← index.findGroup? parent
-  pure (group.withoutMember entry.label)
+/-- The group an entry belongs to, with every member including the entry itself, as
+its group popup lists them. -/
+def Index.groupOfEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
+  index.findGroup? (← entry.parent)
 
 def Index.groupForNode? (index : Index) (node : NodeOccurrenceMetadata) : Option GroupRelation := do
   let parent ← node.parent
@@ -1960,13 +1965,13 @@ private structure BlockHeadingParts where
   caption : String
   label : String
 
-private def blockHeadingParts? (state : TraverseState) (blockData : Informal.BlockData)
-    (facet : PreviewCache.Facet) : Option BlockHeadingParts := do
+/-- Heading parts of a block. A proof's parts name its statement; renderers title
+it "Proof of …". -/
+private def blockHeadingParts? (state : TraverseState) (blockData : Informal.BlockData) :
+    Option BlockHeadingParts := do
   let display := blockData.display state
   let number ← display.number?
-  match facet with
-  | .statement => some { caption := toString display.kind, label := number }
-  | .proof => some { caption := "Proof", label := s!"for {display.kind} {number}" }
+  some { caption := toString display.kind, label := number }
 
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
@@ -2111,16 +2116,14 @@ private def groupRelationHeader
 
 /--
 Resolve traversal-backed group metadata from the member index installed by the
-standard Blueprint traversal pipeline.
+standard Blueprint traversal pipeline. Every member is listed, including the entry
+itself, as its group popup shows them.
 -/
 def groupRelationForEntry? (state : TraverseState) (entry : Entry) : Option GroupRelation := do
   let parent ← entry.parent
   let labels ← Informal.TraversalIndex.RelatedPanelGroupMembersCache.data? state parent
   let entries := labels.filterMap fun label =>
-    if label == entry.label then
-      none
-    else
-      (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
+    (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
   let (title, declared) := groupRelationHeader state parent
   pure { label := parent, title, declared, entries }
 
@@ -2131,7 +2134,7 @@ private def blockSemanticManifestEntry
   let preview := resolved.preview
   let blockData := resolved.data
   let reference := RenderingResolution.referenceOfData state resolved.data (some preview.facet)
-  let headingParts? := blockHeadingParts? state blockData preview.facet
+  let headingParts? := blockHeadingParts? state blockData
   let codeData := blockCodeData? state preview blockData
   {
     key := PreviewCache.key preview.label preview.facet
@@ -2688,11 +2691,32 @@ def handleCliFlags
     else
       pure (none, options, externalMarkupConfig)
 
+/--
+Blueprint's stylesheets in a fixed order. Emitted last, these win specificity ties
+against Verso's rules.
+
+Verso keeps `extraCss` in a `HashSet` and emits it in hash order, so without this the
+content of one stylesheet decides the cascade order of all the others. `extraCss` cannot
+be rewritten here, so each page carries these rules twice until Verso orders it.
+-/
+def blueprintCascadeCss (blocks : Array String) : String :=
+  let isBlueprint (css : String) := css.contains "bp_" || css.contains "--bp-"
+  "\n\n".intercalate ((blocks.filter isBlueprint).qsort (· < ·)).toList
+
+/-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
+its own styles, so Blueprint rules follow Verso's, and a project's own head entries
+still follow Blueprint's and win ties against them. -/
+def withBlueprintCascade (extraHead : Array Html) (extraCss : Array String) : Array Html :=
+  #[Lean.Html.element "style" #[] (.raw (blueprintCascadeCss extraCss))] ++ extraHead
+
 /-- Emit only the document/layout pair admitted by the checked boundary. -/
 private def PreparedRendererState.emit (prepared : PreparedRendererState) : EmitM Unit := do
+  let extraHead := withBlueprintCascade prepared.config.extraHead
+    (prepared.state.extraCss.toArray.map (·.css))
+  let config := { prepared.config with extraHead }
   match prepared.mode with
-  | .single => emitHtmlSingle prepared.config prepared.text prepared.state
-  | .multi => emitHtmlMulti prepared.config prepared.text prepared.state
+  | .single => emitHtmlSingle config prepared.text prepared.state
+  | .multi => emitHtmlMulti config prepared.text prepared.state
 
 private def emitBlueprintHtml
     (extraSteps : List BlueprintExtraStep)

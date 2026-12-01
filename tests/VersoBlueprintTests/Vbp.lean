@@ -558,7 +558,11 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
                  let complete := (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) &&
                    requiredComplete
                  mark.title.contains "Selected Lean prerequisites unfinished" &&
-                   (mark.classSuffix, mark.symbol) == (if complete then ("proved", "✓") else ("warning", "⚠"))
+                   (mark.classSuffix, mark.symbol) ==
+                     (if complete then ("proved", "✓")
+                      -- Own code checks while a requirement is open: its own mark.
+                      else if nativeStatementComplete && nativeBodyComplete then ("requirements_open", "◐")
+                      else ("warning", "⚠"))
              | none => false),
             (match heading.statusMark with
              | some mark => mark.title.contains "Native statement: passed" == nativeStatementComplete
