@@ -1236,11 +1236,10 @@ def Index.nodeMetadata? (index : Index) (row : NodeRow) : Option NodeOccurrenceM
 private def GroupRelation.withoutMember (group : GroupRelation) (label : Name) : GroupRelation :=
   { group with entries := group.entries.filter (fun member => member.label != label) }
 
-/-- Group metadata for an entry, with the current node removed from the member list. -/
-def Index.groupForEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
-  let parent ← entry.parent
-  let group ← index.findGroup? parent
-  pure (group.withoutMember entry.label)
+/-- The group an entry belongs to, with every member including the entry itself, as
+its group popup lists them. -/
+def Index.groupOfEntry? (index : Index) (entry : Entry) : Option GroupRelation := do
+  index.findGroup? (← entry.parent)
 
 def Index.groupForNode? (index : Index) (node : NodeOccurrenceMetadata) : Option GroupRelation := do
   let parent ← node.parent
@@ -2117,16 +2116,14 @@ private def groupRelationHeader
 
 /--
 Resolve traversal-backed group metadata from the member index installed by the
-standard Blueprint traversal pipeline.
+standard Blueprint traversal pipeline. Every member is listed, including the entry
+itself, as its group popup shows them.
 -/
 def groupRelationForEntry? (state : TraverseState) (entry : Entry) : Option GroupRelation := do
   let parent ← entry.parent
   let labels ← Informal.TraversalIndex.RelatedPanelGroupMembersCache.data? state parent
   let entries := labels.filterMap fun label =>
-    if label == entry.label then
-      none
-    else
-      (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
+    (RenderingResolution.canonical state label).toOption.map (relatedEntryForBlock state)
   let (title, declared) := groupRelationHeader state parent
   pure { label := parent, title, declared, entries }
 

@@ -103,7 +103,7 @@ private def renderGroupExtra?
     (group? : Option GroupRelation)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Option Informal.HeaderExtra := do
   let group ← group?
-  if group.declared && group.entries.isEmpty then none else
+  if group.declared && group.entries.all (·.label == entry.label) then none else
     some <| Informal.HeaderExtra.group <| renderRelatedPanel cfg .group
       (Informal.RelatedPanel.groupPanelConfig group.label group.title group.declared)
       { title := group.title, label := group.label }

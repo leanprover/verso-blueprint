@@ -442,7 +442,10 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "bp_extra_slot_used_by" &&
         hasSubstr rendered "bp_slide_group_wrap" &&
         hasSubstr rendered "bp_slide_used-by_wrap" &&
-        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · 2 blocks\"" &&
+        -- The popup lists the whole group, as on Manual pages: both peers and the
+        -- block itself, which is the one current row.
+        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · 3 blocks\"" &&
+        (rendered.splitOn ",true]").length == 2 &&
         hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
         -- Rows carry their blocks' status marks, read from the manifest entries;
         -- a row without one would end `...,null,<current>]`.
