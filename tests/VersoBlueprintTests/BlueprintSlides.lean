@@ -404,7 +404,12 @@ private def writeSlidesPreviewDataFiles
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "thm:slide.status.user" key)
     let rendered := renderedHtml.render
+    -- Each related block's mark, by label, as the rows read it.
+    let markOf (label : String) := (files.manifest.index.statusOf (Lean.Name.mkSimple label)).map
+      fun status => (status.symbol, status.classSuffix)
     pure <|
+      markOf "thm:slide.status.proved" == some ("✓", "proved") &&
+      markOf "thm:slide.status.open" == some ("⚠", "warning") &&
       hasSubstr rendered "[\"✓\",\"proved\"]" &&
         hasSubstr rendered "[\"⚠\",\"warning\"]" &&
         !hasSubstr rendered "[\"?\",\"warning\"]"

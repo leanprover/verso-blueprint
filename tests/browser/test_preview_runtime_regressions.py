@@ -2947,6 +2947,39 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
+    def test_closing_every_popup_cancels_a_popup_still_loading(self, server: str, page: Page):
+        """A popup whose content is still loading when every popup is closed, as Slides
+        do on each slide change, stays closed when the content arrives."""
+        errors = record_runtime_errors(page)
+        held = []
+        page.route("**/-verso-data/blueprint-html-cache.json", lambda route: held.append(route))
+        page.goto(f"{server}/Blueprint-Summary/")
+        wait_for_blueprint_render_api(page)
+        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+
+        trigger = page.locator(
+            '.bp_summary_item_head '
+            '.bp_summary_preview_wrap_active'
+            '[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
+        ).first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+        for _ in range(50):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert held, "the popup must be waiting on the preview cache"
+
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+        for route in held:
+            route.continue_()
+        page.wait_for_timeout(800)
+
+        # The pointer never left the trigger, so only the dismissal keeps it closed.
+        expect(page.locator(".bp_summary_preview_panel:not([hidden])")).to_have_count(0)
+        assert_no_runtime_errors(errors)
+
     def test_bibliography_hover_does_not_throw_and_opens_panel(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Inline-Hover-Previews/")
