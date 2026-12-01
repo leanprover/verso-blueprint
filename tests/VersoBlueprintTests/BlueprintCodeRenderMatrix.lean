@@ -89,6 +89,9 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
   hasSubstr inlineProvedHtml "bp_code_link_status_warning" &&
     hasSubstr inlineSorryHtml "bp_code_link_status_warning" &&
     hasSubstr inlineAxiomHtml "bp_code_link_status_warning" &&
+    -- An axiom-like declaration in the inline definitions list is not a definition.
+    hasSubstr inlineProvedHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
+    !hasSubstr inlineAxiomHtml "bp_code_decl_kind" &&
     hasSubstr inlineProvedHtml "Validation unavailable" &&
     hasSubstr inlineProvedHtml "bp_code_status_symbol" &&
     hasSubstr inlineProvedHtml ">?</span>" &&

@@ -147,7 +147,10 @@ private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDecl
       previewName := decl.name
       previewLookupKey?
       href := hrefOf decl.name
-      kindText := "definition"
+      -- Inline code lists theorems apart from every other declaration, so this list
+      -- also holds axioms and opaque constants. Their status already says
+      -- "axiom-like (no body)", so they get no kind rather than "definition".
+      kindText := if decl.provedStatus.isAxiomLike then "" else "definition"
       status := some decl.provedStatus
     }
   let theoremLikes := definedTheorems.map fun decl =>
