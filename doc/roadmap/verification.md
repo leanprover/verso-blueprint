@@ -77,8 +77,10 @@ git diff --check
 
 The tracked audit imports `VersoBlueprint.NodeAssembly.Laws` and prints axioms
 of the new bridge, acceptance theorem, both priority corollaries, and retained
-collector/resolver laws. It prints dependencies for review, rather than enforcing
-an automated allowlist. Accept no `sorryAx`, new axioms, `sorry`, or `admit`.
+collector/resolver laws. It enforces `AxiomPolicy.audit` against the explicit allowlist
+`propext`, `Classical.choice`, and `Quot.sound`, and prints the same checked
+inventory for review. `AxiomPolicyTests.lean` verifies rejection of `sorryAx`,
+domain assumptions, and malformed inventories.
 Check production import closure remains independent of law modules. Existing CI
 runs the broader tests; a proof-only change does not need new tests mirroring
 the proof scripts. Any further production behavior change needs a separately

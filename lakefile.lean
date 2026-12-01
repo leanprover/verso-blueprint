@@ -72,6 +72,8 @@ lean_lib VersoBlueprintTests where
   -- Coarse test-library wiring keeps both non-Lean fixture inputs content tracked.
   needs := #[realizationFlagRocqSource, realizationFlagRocqProject]
   roots := #[
+    `VersoBlueprintTests.BlueprintValidationLaws.AxiomPolicy,
+    `VersoBlueprintTests.BlueprintValidationLaws.AxiomPolicyFixtures,
     `VersoBlueprintTests.BlueprintSHA256,
     `VersoBlueprintTests.BlueprintMerkle,
     `VersoBlueprintTests.BlueprintSemanticFingerprint,
