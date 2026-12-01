@@ -140,7 +140,9 @@ export function bindRelationPanel(previewUtils, wrap) {
 
   function buildView() {
     rows = readEntries(wrap).map(createRow).filter(Boolean);
-    const listed = rows.filter(function (row) { return !row.current; });
+    // One row shows only its preview. A group listing the block itself and one other
+    // member keeps its list, so the reader still sees the block among its members.
+    const single = rows.length === 1;
     const eyebrow = wrap.getAttribute("data-bp-relation-eyebrow") || "";
     const ownerTitle = wrap.getAttribute("data-bp-relation-title") || "";
     const ownerLabel = wrap.getAttribute("data-bp-relation-label") || "";
@@ -149,7 +151,7 @@ export function bindRelationPanel(previewUtils, wrap) {
     const panel = previewUtils.createPreviewPanel({
       roleClass: "bp_relation_panel" +
         (inSlide ? "" : " bp_relation_panel_placed") +
-        (listed.length === 1 ? " bp_relation_panel_single" : ""),
+        (single ? " bp_relation_panel_single" : ""),
       eyebrow: eyebrow,
       mode: mode,
       placement: "anchored",
@@ -182,7 +184,6 @@ export function bindRelationPanel(previewUtils, wrap) {
     const heading = element("div", "bp_relation_preview_heading");
     // A one-row popup hides its list, so the heading carries the row's status mark
     // and badges; with several rows, the rows show them.
-    const single = listed.length === 1;
     const headingStatus = element("span", "bp_relation_preview_status");
     const headingBadges = element("span", "bp_relation_preview_badges");
     if (single) heading.appendChild(headingStatus);
@@ -226,19 +227,21 @@ export function bindRelationPanel(previewUtils, wrap) {
   }
 
   // The preview heading links where the selected row links. Hydration may have
-  // rewritten the row's link (Slides point it at the Blueprint site), so copy the
-  // link itself rather than the href the row was built with.
+  // rewritten the row's link and recorded how (Slides point it at the Blueprint site
+  // and keep the original href), so the heading takes the link's attributes, all but
+  // its own class, title and visibility, rather than the href the row was built with.
+  const ownLinkAttributes = new Set(["class", "title", "hidden"]);
   function followRowLink(row) {
     const label = view.panel.querySelector(".bp_relation_preview_label");
     const link = row.element.querySelector(":scope > a.bp_relation_target");
     if (!(label instanceof HTMLAnchorElement) || !(link instanceof HTMLAnchorElement)) return;
-    ["href", "target", "rel"].forEach(function (name) {
-      const value = link.getAttribute(name);
-      if (value === null) {
-        label.removeAttribute(name);
-      } else {
-        label.setAttribute(name, value);
+    Array.from(label.attributes).forEach(function (attribute) {
+      if (!ownLinkAttributes.has(attribute.name) && !link.hasAttribute(attribute.name)) {
+        label.removeAttribute(attribute.name);
       }
+    });
+    Array.from(link.attributes).forEach(function (attribute) {
+      if (!ownLinkAttributes.has(attribute.name)) label.setAttribute(attribute.name, attribute.value);
     });
   }
 
@@ -299,11 +302,16 @@ export function bindRelationPanel(previewUtils, wrap) {
   }
 
   // The popup is placed outside the page flow, so a keyboard user is taken into it:
-  // to its first listed row, or else to its close button.
+  // to its first listed row, or, when a one-row popup hides its list, to the preview
+  // heading's link, or else to its close button.
   function focusPopup() {
-    const target = view.panel.querySelector(".bp_relation_item:not(.bp_relation_item_current) > a.bp_relation_target") ||
-      view.panel.querySelector(".bp_preview_panel_close");
-    if (target instanceof HTMLElement) target.focus();
+    const target = [
+      ".bp_relation_item:not(.bp_relation_item_current) > a.bp_relation_target",
+      "a.bp_relation_preview_label[href]",
+      ".bp_preview_panel_close"
+    ].map(function (selector) { return view.panel.querySelector(selector); })
+      .find(function (node) { return node instanceof HTMLElement && node.getClientRects().length > 0; });
+    if (target) target.focus();
   }
 
   function open(pin) {

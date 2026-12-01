@@ -237,18 +237,24 @@ import { normalizePanelBehavior, readElementOption, readFunctionOption, readNumb
     return keys.reduce(function (sum, key) { return sum + (parseFloat(style[key]) || 0); }, 0);
   }
 
+  // A cap also lifts the panel's CSS minimum: a panel kept wider than its room would
+  // be pushed back over its own anchor.
   function capPanelSize(panel, vertical, limit) {
     const frame = boxFrame(getComputedStyle(panel), vertical);
     if (vertical) {
+      panel.style.minHeight = "0";
       panel.style.maxHeight = Math.max(0, limit - frame) + "px";
       panel.style.overflowY = "auto";
     } else {
+      panel.style.minWidth = "0";
       panel.style.maxWidth = Math.max(0, limit - frame) + "px";
     }
     return panel.getBoundingClientRect();
   }
 
   function clearPanelSizeCaps(panel) {
+    panel.style.minWidth = "";
+    panel.style.minHeight = "";
     panel.style.maxWidth = "";
     panel.style.maxHeight = "";
     panel.style.overflowY = "";

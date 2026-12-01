@@ -83,6 +83,40 @@ def test_large_graph_opens_with_readable_labels(named_site, page: Page):
     toggle.click()
     expect(toggle).to_have_text("Show whole graph")
     page.wait_for_function(f"({LABEL_PIXELS})() >= 7.5")
+
+    assert_no_runtime_errors(errors)
+
+
+def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Page):
+    """A resize re-renders the graph; the reader's own zoom and pan survive it rather
+    than resetting to the readable preset at the graph's top-left."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 1160, "height": 720})
+    page.goto(f"{named_site('visual_inspection')}/Dependency-Graph/")
+    canvas = page.locator(".bp_graph_canvas[data-bp-graph-render]").first
+    expect(canvas).to_have_attribute("data-bp-graph-render", "1", timeout=30000)
+    view = canvas.locator("svg > g").first
+    svg_box = canvas.locator("svg").bounding_box()
+    page.mouse.move(svg_box["x"] + svg_box["width"] / 2, svg_box["y"] + svg_box["height"] / 2)
+    preset = view.get_attribute("transform")
+    for _ in range(3):
+        page.mouse.wheel(0, 200)
+        page.wait_for_timeout(100)
+    page.wait_for_timeout(300)
+    panned = view.get_attribute("transform")
+    assert panned != preset, "zooming out must change the view"
+    page.set_viewport_size({"width": 1000, "height": 720})
+    # Poll with plain pauses: Playwright's own waits stall while the graph re-renders.
+    state = "() => { const c = document.querySelector('.bp_graph_canvas');" \
+        " return [c.getAttribute('data-bp-graph-render'), c.querySelector('svg > g').getAttribute('transform')]; }"
+    for _ in range(60):
+        page.wait_for_timeout(500)
+        render, transform = page.evaluate(state)
+        if render == "2":
+            break
+    assert render == "2", "the resize must re-render the graph"
+    page.wait_for_timeout(300)
+    assert page.evaluate(state)[1] == panned
     assert_no_runtime_errors(errors)
 
 
@@ -194,6 +228,45 @@ def test_closing_every_popup_closes_relation_popups_cleanly(named_site, page: Pa
     expect(panel).to_have_count(1)
     expect(chip).to_have_attribute("aria-expanded", "true")
     assert_no_runtime_errors(errors)
+
+
+def test_closing_every_popup_cancels_hidden_pending_popups(named_site, page: Page):
+    """A popup still waiting for its content is hidden; closing every popup must still
+    run its owner's close, which cancels that content, so it cannot appear on the
+    next slide."""
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    wait_for_blueprint_render_api(page)
+    closes = page.evaluate(blueprint_render_api_script("""
+        const panel = api.createPreviewPanel({ roleClass: "bp_probe_panel", parent: document.body });
+        let closes = 0;
+        api.createPreviewSurface({ panel, onClose: () => { closes += 1; } });
+        panel.hidden = true;
+        api.hidePreviewSurfaces(document);
+        return closes;
+    """))
+    assert closes == 1
+
+
+def test_placed_panels_never_cover_a_visible_anchor(named_site, page: Page):
+    """A panel whose CSS minimum is wider than the room beside its anchor is capped to
+    that room, not pushed back over the anchor."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    wait_for_blueprint_render_api(page)
+    overlap = page.evaluate(blueprint_render_api_script("""
+        const anchor = document.createElement("span");
+        anchor.style.cssText = "position: fixed; left: 175px; top: 300px; width: 40px; height: 20px;";
+        document.body.appendChild(anchor);
+        const panel = api.createPreviewPanel({ roleClass: "bp_inline_preview_panel", parent: document.body });
+        panel.querySelector(".bp_preview_panel_body").textContent = "Preview text. ".repeat(40);
+        panel.hidden = false;
+        api.placeAnchoredPanel(panel, anchor, { side: "beside" });
+        const a = anchor.getBoundingClientRect();
+        const p = panel.getBoundingClientRect();
+        return Math.max(0, Math.min(a.right, p.right) - Math.max(a.left, p.left)) *
+          Math.max(0, Math.min(a.bottom, p.bottom) - Math.max(a.top, p.top));
+    """))
+    assert overlap == 0
 
 
 def test_keyboard_opens_relation_popups_into_focus(named_site, page: Page):

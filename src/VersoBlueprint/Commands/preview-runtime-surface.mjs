@@ -74,8 +74,9 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
   const surfaceDismissers = new WeakMap();
 
   /**
-   * Close every preview panel under `root`. A panel with a surface closes through it;
-   * one marked `data-bp-preview-open="css"` opens on CSS hover or focus and is left
+   * Close every preview panel under `root`. A panel with a surface closes through it,
+   * hidden or not, so content its owner is still waiting for is cancelled too; one
+   * marked `data-bp-preview-open="css"` opens on CSS hover or focus and is left
    * alone, since a `hidden` attribute would keep it closed for good.
    */
   export function hidePreviewSurfaces(root) {
@@ -86,10 +87,11 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       const dismiss = surfaceDismissers.get(panel);
       if (dismiss) {
         dismiss();
+      } else if (panel.getAttribute("data-bp-preview-open") === "css") {
         return;
+      } else {
+        panel.hidden = true;
       }
-      if (panel.getAttribute("data-bp-preview-open") === "css") return;
-      panel.hidden = true;
       resetPanelPosition(panel);
     };
     if (scope instanceof Element && scope.matches(selector)) {
@@ -431,8 +433,9 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     };
 
     surface.setBehavior(surface.behavior);
+    // Runs even for a hidden panel: its owner may be waiting on content, and its
+    // close cancels that, so the content cannot appear after the dismissal.
     surfaceDismissers.set(panel, function () {
-      if (panel.hidden) return;
       if (onClose) {
         onClose(surface, null);
       } else {

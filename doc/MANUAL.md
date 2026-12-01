@@ -1505,16 +1505,18 @@ grafts, use the same rule. Statement headers retain empty dependency chips and a
 missing Lean association indicator; proof headers show their own dependencies
 without repeating statement-only group, used-by, markup, or Lean status controls.
 
-Relation chips open a popup on click. `RelatedPanel.relationPanelOpenMode`
-switches them to open on hover; a click then pins the popup. The popup closes
+Relation chips open a popup on click. Custom renderers can set
+`PanelConfig.openMode` to `.hover` (the package default is the Lean constant
+`RelatedPanel.relationPanelOpenMode`, not a document option); a click then pins
+the popup. The popup closes
 with Escape, its close button, or a click outside it. Opened from the keyboard,
 it takes focus to its first row, and closing it with focus inside returns focus
 to the chip. The popup header names the relation and its count (`Statement uses
 · 3`, `Used by · 2`, `Group · 4 blocks`) and the block it belongs to. Its rows
 show each related block's heading status mark, title and badges, beside a
 preview of the selected row whose heading links to that block. A group popup
-lists every member, the block itself marked "this block". A popup with one row
-shows only the preview, and its heading carries the row's status mark and
+lists every member, the block itself marked "this block", even when it has only
+one other member. A popup with one row shows only the preview, and its heading carries the row's status mark and
 badges. A row without a rendered body shows an unavailable-preview message and
 makes no cache request.
 

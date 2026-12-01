@@ -961,6 +961,8 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           .fit(true)
           .on("end", function () {
             applyReadableInitialZoom(graphRoot, gv, graphState, activeVariant.key + "\n" + optionsKey);
+            // Marks a finished render, its zoom applied, for tooling and tests.
+            graphRoot.setAttribute("data-bp-graph-render", String(renderToken));
             finalizeRender();
           });
         gv.renderDot(dot);
@@ -1123,20 +1125,30 @@ function graphZoomToggle(graphRoot) {
 /**
  * Show the whole graph when its labels stay legible. Otherwise zoom until labels reach
  * a readable size, anchored at the graph's top-left, and offer the whole-graph view.
- * The reader's choice holds for the view (`viewKey`: variant and layout options), so
- * a re-render that only follows a resize keeps it; a newly selected view starts
- * zoomed to a readable size again.
+ * The reader's choice holds for the view (`viewKey`: variant and layout options): a
+ * re-render that only follows a resize keeps the chosen preset and any zoom or pan
+ * the reader made since; a newly selected view starts zoomed to a readable size.
  */
 function applyReadableInitialZoom(graphRoot, gv, graphState, viewKey) {
   if (graphState.zoomViewKey !== viewKey) {
     graphState.zoomViewKey = viewKey;
     graphState.showsWholeGraph = false;
+    graphState.readerTransform = null;
   }
+  const zoom = gv.zoomBehavior();
+  // Only zooms the reader makes carry a source event; the presets below do not.
+  zoom.on("zoom.bpReader", function (event) {
+    if (event && event.sourceEvent) graphState.readerTransform = event.transform;
+  });
+  const restoreReaderView = function () {
+    if (graphState.readerTransform) zoom.transform(gv.zoomSelection(), graphState.readerTransform);
+  };
   const svg = graphRoot.querySelector("svg");
   const labelPixels = fittedGraphLabelPixels(svg);
   const toggle = graphZoomToggle(graphRoot);
   if (labelPixels === null || labelPixels >= readableGraphLabelPixels) {
     if (toggle) toggle.hidden = true;
+    restoreReaderView();
     return;
   }
   const viewBox = svg.viewBox.baseVal;
@@ -1148,8 +1160,14 @@ function applyReadableInitialZoom(graphRoot, gv, graphState, viewKey) {
   const visibleLeft = viewBox.x - (box.width / fitScale - viewBox.width) / 2 + margin;
   const visibleTop = viewBox.y - (box.height / fitScale - viewBox.height) / 2 + margin;
   const content = gv.zoomSelection().select("g").node();
+  // Choosing a preset from the toggle replaces the reader's own zoom and pan.
+  const choose = function (show) {
+    return function () {
+      graphState.readerTransform = null;
+      show();
+    };
+  };
   const showReadable = function () {
-    const zoom = gv.zoomBehavior();
     const bounds = content.getBBox();
     zoom.scaleTo(gv.zoomSelection(), scale);
     zoom.translateTo(gv.zoomSelection(), bounds.x, bounds.y, [visibleLeft, visibleTop]);
@@ -1157,7 +1175,7 @@ function applyReadableInitialZoom(graphRoot, gv, graphState, viewKey) {
     if (!toggle) return;
     toggle.textContent = "Show whole graph";
     toggle.title = "Zoomed in so that labels are readable. Drag to pan and scroll to zoom.";
-    toggle.onclick = showWhole;
+    toggle.onclick = choose(showWhole);
   };
   const showWhole = function () {
     gv.resetZoom();
@@ -1165,13 +1183,14 @@ function applyReadableInitialZoom(graphRoot, gv, graphState, viewKey) {
     if (!toggle) return;
     toggle.textContent = "Zoom to readable size";
     toggle.title = "Showing the whole graph. Its labels are too small to read at this size.";
-    toggle.onclick = showReadable;
+    toggle.onclick = choose(showReadable);
   };
   if (graphState.showsWholeGraph) {
     showWhole();
   } else {
     showReadable();
   }
+  restoreReaderView();
   if (toggle) toggle.hidden = false;
 }
 

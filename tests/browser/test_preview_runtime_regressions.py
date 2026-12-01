@@ -102,6 +102,16 @@ class TestPreviewRuntimeRegressions:
         assert cache_requests == []
         page.keyboard.press("Escape")
 
+        # From the keyboard, a one-row popup, whose list is hidden, takes focus to a
+        # control it shows; Escape returns focus to the chip.
+        single_chip.focus()
+        page.keyboard.press("Enter")
+        expect(single).to_be_visible()
+        assert single.evaluate("(panel) => panel.contains(document.activeElement)")
+        assert single.evaluate("() => document.activeElement.getClientRects().length > 0")
+        page.keyboard.press("Escape")
+        expect(single_chip).to_be_focused()
+
         # Missing resources remain selectable in multi-row panels, alongside
         # available resources that load normally when selected.
         multiple_chip = page.locator(

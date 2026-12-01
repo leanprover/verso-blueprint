@@ -345,6 +345,11 @@ class TestBlueprintSlidesRuntime:
             COLLATZ_CONJECTURE_HREF,
             COLLATZ_CONJECTURE_REWRITTEN,
         )
+        # A two-member group keeps its list: the block itself and its one peer.
+        expect(node.locator(".bp_extra_slot_group .bp_relation_item_current")).to_be_visible()
+        expect(
+            node.locator(".bp_extra_slot_group .bp_relation_item:not(.bp_relation_item_current)")
+        ).to_be_visible()
         node.locator(".bp_extra_slot_used_by .bp_relation_chip").click()
         expect_slide_link(
             page,
@@ -372,6 +377,20 @@ class TestBlueprintSlidesRuntime:
                 ".bp_extra_slot_used_by .bp_relation_preview_label",
                 COLLATZ_CONJECTURE_REWRITTEN,
             ],
+        )
+        # Rehydrating the slide leaves the heading link exactly where the row links:
+        # it must not be rewritten a second time.
+        page.evaluate("window.VersoBlueprint.slides.hydrate(document)")
+        assert page.evaluate(
+            """
+            () => {
+              const scope = document.querySelector(".bp_extra_slot_used_by");
+              const heading = scope.querySelector(".bp_relation_preview_label");
+              const row = scope.querySelector("a.bp_relation_target");
+              return heading.href === row.href &&
+                heading.getAttribute("data-bp-slide-href") === row.getAttribute("data-bp-slide-href");
+            }
+            """
         )
 
         page.evaluate("window.Reveal.slide(1)")
