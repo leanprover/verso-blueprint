@@ -7,6 +7,7 @@ from playwright.sync_api import Page, expect
 from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
+    open_source_popup,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -115,8 +116,7 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         if entry["facet"] == "proof":
             expect(page.get_by_text("Lean declarations attached to this proof", exact=True)).to_be_visible()
         source_slot = page.locator(":target .bp_extra_slot_source")
-        source_slot.locator(".bp_source_ref_chip").hover()
-        source_preview = source_slot.locator(".bp_source_ref_preview_body")
+        source_preview = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
         expect(source_preview).to_be_visible()
         expect(source_preview).to_contain_text(f"{source_document} p. {source_page}")
     graph_node = next(
@@ -133,7 +133,7 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
 
 def test_closing_every_popup_keeps_source_popups_working(named_site, page: Page):
     """Closing every popup at once, as Slides do on each slide change, leaves source
-    popups, which open on hover through CSS alone, able to open again."""
+    popups able to open again."""
     server = named_site("imported-filled-facets")
     errors = record_runtime_errors(page)
     _manifest, entries = manifest_entries(server)
@@ -141,8 +141,8 @@ def test_closing_every_popup_keeps_source_popups_working(named_site, page: Page)
     wait_for_blueprint_render_api(page)
     page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
     source_slot = page.locator(":target .bp_extra_slot_source")
-    source_slot.locator(".bp_source_ref_chip").hover()
-    expect(source_slot.locator(".bp_source_ref_preview_body")).to_be_visible()
+    source_popup = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
+    expect(source_popup.locator(".bp_source_ref_panel_list")).to_be_visible()
     assert_no_runtime_errors(errors)
 
 

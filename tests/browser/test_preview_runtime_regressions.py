@@ -8,6 +8,7 @@ from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
     open_relation_popup,
+    open_source_popup,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -2753,14 +2754,16 @@ class TestPreviewRuntimeRegressions:
         uses_bottom = uses_box["y"] + uses_box["height"]
         assert abs(source_bottom - uses_bottom) < 1
 
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
         expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Source provenance")
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("Original source")
+        # The placement engine keeps the popup inside the viewport, beside its chip.
+        panel_box = require_box(panel)
+        viewport = page.viewport_size
+        assert panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= viewport["width"]
 
-        body = panel.locator(".bp_source_ref_preview_body").first
+        body = panel.locator(".bp_source_ref_panel_list").first
         expect(body).to_contain_text("custom-client-paper")
         expect(body).to_contain_text("custom-client-paper p. 42")
         expect(body).to_contain_text("citation Theorem 4.2")
@@ -2784,11 +2787,9 @@ class TestPreviewRuntimeRegressions:
         source_slot = statement.locator(".bp_extra_slot_source").first
         chip = source_slot.locator(".bp_source_ref_chip").first
         expect(chip).to_have_text("source 1")
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
-        body = panel.locator(".bp_source_ref_preview_body").first
+        body = panel.locator(".bp_source_ref_panel_list").first
         expect(body).to_contain_text("citation Remark A")
         expect(body).to_contain_text("page 42")
         expect(body).to_contain_text("page 43")

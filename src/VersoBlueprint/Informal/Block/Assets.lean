@@ -1132,19 +1132,12 @@ a.bp_relation_target:hover {
   }
 }
 
-/* Source provenance is static: its popup shows while its chip is hovered or focused. */
-.bp_source_ref_wrap > .bp_preview_panel.bp_source_ref_panel {
-  display: none;
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 26;
+/* The page runtime builds the source provenance panel and places it beside its chip. */
+.bp_preview_panel.bp_source_ref_panel {
+  position: fixed;
+  z-index: 36;
   width: min(32rem, calc(100vw - 1.5rem));
   max-height: min(24rem, 70vh);
-}
-
-.bp_source_ref_wrap:is(:hover, :focus-within) > .bp_preview_panel.bp_source_ref_panel {
-  display: flex;
 }
 
 .bp_source_ref_panel_list {
