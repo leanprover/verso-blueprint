@@ -170,8 +170,9 @@ private def renderCodePanel
 assessment and Lean code their headings are drawn from. -/
 def _root_.Informal.PreviewManifest.Index.statusOf (index : Informal.PreviewManifest.Index) :
     Informal.RelatedPanel.StatusLookup := fun label =>
-  (index.findEntry? (PreviewCache.statementKey label)).map
-    (Informal.CodeSummary.blockStatusVisual ·.blockData)
+  let assessment := (index.nodesByLabel.get? label).bind (·.assessment)
+  (index.findEntry? (PreviewCache.statementKey label)).map fun entry =>
+    Informal.CodeSummary.blockStatusVisual (entry.blockData assessment)
 
 /-- Render a Blueprint block shell from semantic entry data and rendered content.
 `statusOf` gives related blocks' status marks for relation popups. -/

@@ -52,6 +52,27 @@ Manifest-backed slide rendering should use the standard Blueprint block renderer
 :::
 :::::::
 
+/-- Proved, for the relation-row status test. -/
+theorem slideStatusProved : 1 + 1 = 2 := rfl
+
+/-- Unfinished, for the relation-row status test. -/
+theorem slideStatusOpen : 2 + 2 = 4 := by sorry
+
+#docs (Genre.Manual) slideRelationStatusDoc "Slide Relation Status" :=
+:::::::
+:::theorem "thm:slide.status.proved" (lean := "Verso.VersoBlueprintTests.BlueprintSlides.slideStatusProved")
+A proved statement.
+:::
+
+:::theorem "thm:slide.status.open" (lean := "Verso.VersoBlueprintTests.BlueprintSlides.slideStatusOpen")
+An unfinished statement.
+:::
+
+:::theorem "thm:slide.status.user"
+Uses {uses "thm:slide.status.proved"}[] and {uses "thm:slide.status.open"}[].
+:::
+:::::::
+
 #docs (Genre.Manual) slideGraftSourceDoc "Slide Blueprint Graft Sources" :=
 :::::::
 :::definition "def:graft.slide.left"
@@ -370,6 +391,23 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "small" &&
         hasSubstr rendered "Priority" &&
         hasSubstr rendered "high"
+
+-- Relation rows carry each related block's own heading mark, read from its captured
+-- assessment: a proved block and an unfinished one must not share a mark.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor slideRelationStatusDoc
+    let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "thm:slide.status.user")
+    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
+      (blueprintNode "thm:slide.status.user" key)
+    let rendered := renderedHtml.render
+    pure <|
+      hasSubstr rendered "[\"✓\",\"proved\"]" &&
+        hasSubstr rendered "[\"⚠\",\"warning\"]" &&
+        !hasSubstr rendered "[\"?\",\"warning\"]"
 
 /-- info: true -/
 #guard_msgs in
