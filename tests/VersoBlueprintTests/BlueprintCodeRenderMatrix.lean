@@ -92,6 +92,9 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
     -- An axiom-like declaration in the inline definitions list is not a definition.
     hasSubstr inlineProvedHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
     !hasSubstr inlineAxiomHtml "bp_code_decl_kind" &&
+    -- The code panel's tooltip does not call it a definition either.
+    hasSubstr (panelIndicatorHtml `inline.axiom { literateDeclarations := (inlineCode .axiomLike).literateDeclarations })
+      "Other Lean declarations: Inline.status" &&
     hasSubstr inlineProvedHtml "Validation unavailable" &&
     hasSubstr inlineProvedHtml "bp_code_status_symbol" &&
     hasSubstr inlineProvedHtml ">?</span>" &&

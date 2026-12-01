@@ -166,13 +166,23 @@ private def renderCodePanel
       body
       (folded := entry.blockData.foldCodeBlock)
 
-/-- Related blocks' status marks, read from their own manifest entries: the same
-assessment and Lean code their headings are drawn from. -/
+/-- Related blocks' status marks, from the same assessment and Lean code their
+headings are drawn from: the statement entry, else the node's primary entry, else a
+bodyless node's own metadata, which has no Lean code to show. -/
 def _root_.Informal.PreviewManifest.Index.statusOf (index : Informal.PreviewManifest.Index) :
-    Informal.RelatedPanel.StatusLookup := fun label =>
-  let assessment := (index.nodesByLabel.get? label).bind (·.assessment)
-  (index.findEntry? (PreviewCache.statementKey label)).map fun entry =>
-    Informal.CodeSummary.blockStatusVisual (entry.blockData assessment)
+    Informal.RelatedPanel.StatusLookup := fun label => do
+  let row? := index.nodesByLabel.get? label
+  let assessment := row?.bind (·.assessment)
+  let entry? := index.findEntry? (PreviewCache.statementKey label) <|> row?.bind index.primaryEntry?
+  let data ← match entry?, row?.bind (·.bodyless) with
+    | some entry, _ => some (entry.blockData assessment)
+    | none, some node => some {
+        toBlockMetadata := node.toBlockMetadata
+        kind := node.kind.getD .theorem
+        assessment
+        count := 0 }
+    | none, none => none
+  some (Informal.CodeSummary.blockStatusVisual data)
 
 /-- Render a Blueprint block shell from semantic entry data and rendered content.
 `statusOf` gives related blocks' status marks for relation popups. -/

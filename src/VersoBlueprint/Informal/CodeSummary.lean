@@ -382,7 +382,8 @@ private def codeSummaryText (label : Data.Label)
         "none"
       else
         String.intercalate ", " (sorries.toList.map fun item => s!"{item.displayName} [{declSummaryStatusText item}]")
-    s!"{label}\nLean definitions: {defs}\nLean theorems/lemmas: {thms}\nIncomplete source snapshots: {sorriesTxt}"
+    -- Inline code lists theorems apart from every other declaration, axioms included.
+    s!"{label}\nLean theorems/lemmas: {thms}\nOther Lean declarations: {defs}\nIncomplete source snapshots: {sorriesTxt}"
 
 private def isProvedStatus : Data.ProvedStatus → Bool
   | .proved => true

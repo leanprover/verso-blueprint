@@ -409,6 +409,20 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "[\"⚠\",\"warning\"]" &&
         !hasSubstr rendered "[\"?\",\"warning\"]"
 
+-- A bodyless node has no preview entry; its relation row still gets the mark its
+-- heading shows: no Lean code yet.
+/-- info: true -/
+#guard_msgs in
+#eval
+  let label := Lean.Name.mkSimple "bodyless.target"
+  let node : Informal.PreviewManifest.NodeOccurrenceMetadata :=
+    { (default : Informal.PreviewManifest.NodeOccurrenceMetadata) with label, title := "Bodyless" }
+  let file : Informal.PreviewManifest.File :=
+    { nodes := #[{ label, bodyless := some node, assessment := some default }] }
+  match file.index.statusOf label with
+  | some status => status.classSuffix == "absent" && status.symbol == "○"
+  | none => false
+
 /-- info: true -/
 #guard_msgs in
 #eval
