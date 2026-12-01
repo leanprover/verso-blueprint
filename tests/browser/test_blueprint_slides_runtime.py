@@ -338,9 +338,10 @@ class TestBlueprintSlidesRuntime:
             "/blueprint/Multiplication/#--informal-preview-multiplication_spec--statement",
         )
         node.locator(".bp_extra_slot_group .bp_relation_chip").click()
+        # The group lists the block itself too, as "this block", without a link.
         expect_slide_link(
             page,
-            ".bp_extra_slot_group .bp_relation_target",
+            ".bp_extra_slot_group .bp_relation_item:not(.bp_relation_item_current) .bp_relation_target",
             COLLATZ_CONJECTURE_HREF,
             COLLATZ_CONJECTURE_REWRITTEN,
         )
@@ -350,6 +351,27 @@ class TestBlueprintSlidesRuntime:
             ".bp_extra_slot_used_by .bp_relation_target",
             COLLATZ_CONJECTURE_HREF,
             COLLATZ_CONJECTURE_REWRITTEN,
+        )
+        # A single-row popup hides its list, so the link a reader can click is the
+        # preview heading's: it must go where the row's rewritten link goes.
+        used_by_heading_link = node.locator(
+            ".bp_extra_slot_used_by .bp_relation_preview_label"
+        )
+        expect(used_by_heading_link).to_be_visible()
+        page.wait_for_function(
+            """
+            ([selector, rewrittenSuffix]) => {
+              const link = document.querySelector(selector);
+              return link instanceof HTMLAnchorElement &&
+                link.href.endsWith(rewrittenSuffix) &&
+                link.target === "bp-slide-blueprint" &&
+                link.rel === "noopener";
+            }
+            """,
+            arg=[
+                ".bp_extra_slot_used_by .bp_relation_preview_label",
+                COLLATZ_CONJECTURE_REWRITTEN,
+            ],
         )
 
         page.evaluate("window.Reveal.slide(1)")

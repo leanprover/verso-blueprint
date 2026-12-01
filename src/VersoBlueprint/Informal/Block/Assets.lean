@@ -1059,6 +1059,20 @@ a.bp_relation_target:hover {
   padding: 0.75rem 1rem 0;
 }
 
+.bp_relation_preview_status {
+  display: inline-flex;
+}
+
+.bp_relation_preview_badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.bp_relation_preview_badges:empty {
+  display: none;
+}
+
 .bp_relation_preview_title {
   color: var(--bp-color-text-strong);
   font-size: 0.82rem;

@@ -6,7 +6,12 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from support import assert_no_runtime_errors, record_runtime_errors
+from support import (
+    assert_no_runtime_errors,
+    blueprint_render_api_script,
+    record_runtime_errors,
+    wait_for_blueprint_render_api,
+)
 
 LABEL_PIXELS = """() => {
   const label = document.querySelector('.bp_graph_canvas svg g.node text');
@@ -67,6 +72,13 @@ def test_large_graph_opens_with_readable_labels(named_site, page: Page):
     toggle.click()
     expect(toggle).to_have_text("Zoom to readable size")
     page.wait_for_function(f"({LABEL_PIXELS})() < 7.5")
+
+    # Resizing re-renders the graph but keeps the reader's choice of view.
+    size = page.viewport_size
+    page.set_viewport_size({"width": size["width"] - 120, "height": size["height"]})
+    page.wait_for_timeout(1500)
+    expect(toggle).to_have_text("Zoom to readable size")
+    assert page.evaluate(LABEL_PIXELS) < 7.5
 
     toggle.click()
     expect(toggle).to_have_text("Show whole graph")
@@ -161,6 +173,68 @@ def test_relation_popup_rows_stay_still_while_hovered(named_site, page: Page):
     )
     page.wait_for_timeout(250)
     unmoved("taller preview")
+    assert_no_runtime_errors(errors)
+
+
+def test_closing_every_popup_closes_relation_popups_cleanly(named_site, page: Page):
+    """Closing every popup at once, as Slides do on each slide change, closes a relation
+    popup through its own close: its chip collapses and opens it again."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    wait_for_blueprint_render_api(page)
+    chip = page.locator('.bp_wrapper[title="large_g00_n07"] .bp_extra_slot_used_by .bp_relation_chip').first
+    chip.click()
+    panel = page.locator(".bp_relation_panel_placed:not([hidden])")
+    expect(panel).to_have_count(1)
+    expect(chip).to_have_attribute("aria-expanded", "true")
+    page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+    expect(panel).to_have_count(0)
+    expect(chip).to_have_attribute("aria-expanded", "false")
+    chip.click()
+    expect(panel).to_have_count(1)
+    expect(chip).to_have_attribute("aria-expanded", "true")
+    assert_no_runtime_errors(errors)
+
+
+def test_keyboard_opens_relation_popups_into_focus(named_site, page: Page):
+    """Enter on a chip takes focus into its popup, and Escape brings it back."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    chip = page.locator('.bp_wrapper[title="large_g00_n07"] .bp_extra_slot_used_by .bp_relation_chip').first
+    chip.focus()
+    page.keyboard.press("Enter")
+    panel = page.locator(".bp_relation_panel_placed:not([hidden])")
+    expect(panel).to_have_count(1)
+    panel_id = panel.get_attribute("id")
+    assert panel_id
+    expect(chip).to_have_attribute("aria-controls", panel_id)
+    first_row = panel.locator(".bp_relation_item:not(.bp_relation_item_current) > a.bp_relation_target").first
+    expect(first_row).to_be_focused()
+    page.keyboard.press("Tab")
+    assert page.evaluate("(id) => document.getElementById(id).contains(document.activeElement)", panel_id)
+    page.keyboard.press("Escape")
+    expect(panel).to_have_count(0)
+    expect(chip).to_be_focused()
+    assert_no_runtime_errors(errors)
+
+
+def test_pinned_relation_popup_stays_in_view_when_scrolled(named_site, page: Page):
+    """A pinned popup whose chip scrolls out of view stays on screen, close button
+    included."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 1440, "height": 800})
+    page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
+    chip = page.locator('.bp_wrapper[title="large_g00_n07"] .bp_extra_slot_used_by .bp_relation_chip').first
+    chip.evaluate("(chip) => chip.scrollIntoView({ block: 'center' })")
+    chip.click()
+    panel = page.locator(".bp_relation_panel_placed:not([hidden])")
+    expect(panel).to_have_count(1)
+    page.evaluate("() => window.scrollBy(0, 1200)")
+    page.wait_for_timeout(300)
+    assert chip.bounding_box()["y"] < -400, "the chip must have scrolled well out of view"
+    box = panel.bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 800, box
+    expect(panel.locator(".bp_preview_panel_close")).to_be_in_viewport()
     assert_no_runtime_errors(errors)
 
 

@@ -90,11 +90,14 @@ class TestPreviewRuntimeRegressions:
             '.bp_wrapper[title="prepared_resource_single"] .bp_extra_slot_uses .bp_relation_chip'
         ).first
         single = open_relation_popup(page, single_chip)
-        # A one-row popup shows only the preview; the row keeps its link and badges.
+        # A one-row popup shows only the preview; the row keeps its link, and the
+        # preview heading shows the row's status mark and badges.
         missing = single.locator('.bp_relation_item[data-bp-preview-header-label="prepared_resource_blank"]')
         expect(missing).to_have_count(1)
         expect(missing.locator("a.bp_relation_target")).to_have_attribute("href", blank_link.get_attribute("href"))
-        expect(missing).to_contain_text("technical")
+        heading = single.locator(".bp_relation_preview_heading")
+        expect(heading.locator(".bp_relation_badge_intent_technical")).to_be_visible()
+        expect(heading.locator(".bp_relation_preview_status .bp_relation_status")).to_have_count(1)
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")

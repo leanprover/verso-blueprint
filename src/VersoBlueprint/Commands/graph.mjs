@@ -960,7 +960,7 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           .height(height)
           .fit(true)
           .on("end", function () {
-            applyReadableInitialZoom(graphRoot, gv);
+            applyReadableInitialZoom(graphRoot, gv, graphState, activeVariant.key + "\n" + optionsKey);
             finalizeRender();
           });
         gv.renderDot(dot);
@@ -1123,8 +1123,15 @@ function graphZoomToggle(graphRoot) {
 /**
  * Show the whole graph when its labels stay legible. Otherwise zoom until labels reach
  * a readable size, anchored at the graph's top-left, and offer the whole-graph view.
+ * The reader's choice holds for the view (`viewKey`: variant and layout options), so
+ * a re-render that only follows a resize keeps it; a newly selected view starts
+ * zoomed to a readable size again.
  */
-function applyReadableInitialZoom(graphRoot, gv) {
+function applyReadableInitialZoom(graphRoot, gv, graphState, viewKey) {
+  if (graphState.zoomViewKey !== viewKey) {
+    graphState.zoomViewKey = viewKey;
+    graphState.showsWholeGraph = false;
+  }
   const svg = graphRoot.querySelector("svg");
   const labelPixels = fittedGraphLabelPixels(svg);
   const toggle = graphZoomToggle(graphRoot);
@@ -1146,6 +1153,7 @@ function applyReadableInitialZoom(graphRoot, gv) {
     const bounds = content.getBBox();
     zoom.scaleTo(gv.zoomSelection(), scale);
     zoom.translateTo(gv.zoomSelection(), bounds.x, bounds.y, [visibleLeft, visibleTop]);
+    graphState.showsWholeGraph = false;
     if (!toggle) return;
     toggle.textContent = "Show whole graph";
     toggle.title = "Zoomed in so that labels are readable. Drag to pan and scroll to zoom.";
@@ -1153,11 +1161,17 @@ function applyReadableInitialZoom(graphRoot, gv) {
   };
   const showWhole = function () {
     gv.resetZoom();
+    graphState.showsWholeGraph = true;
+    if (!toggle) return;
     toggle.textContent = "Zoom to readable size";
     toggle.title = "Showing the whole graph. Its labels are too small to read at this size.";
     toggle.onclick = showReadable;
   };
-  showReadable();
+  if (graphState.showsWholeGraph) {
+    showWhole();
+  } else {
+    showReadable();
+  }
   if (toggle) toggle.hidden = false;
 }
 

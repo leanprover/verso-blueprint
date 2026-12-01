@@ -4,7 +4,12 @@ from urllib.parse import urljoin
 
 from playwright.sync_api import Page, expect
 
-from support import assert_no_runtime_errors, record_runtime_errors
+from support import (
+    assert_no_runtime_errors,
+    blueprint_render_api_script,
+    record_runtime_errors,
+    wait_for_blueprint_render_api,
+)
 
 
 def manifest_entries(server):
@@ -123,6 +128,21 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
     expect(page.locator(":target")).to_contain_text(expected_text[0])
 
     assert_rendered_previews(page, keys, expected_text)
+    assert_no_runtime_errors(errors)
+
+
+def test_closing_every_popup_keeps_source_popups_working(named_site, page: Page):
+    """Closing every popup at once, as Slides do on each slide change, leaves source
+    popups, which open on hover through CSS alone, able to open again."""
+    server = named_site("imported-filled-facets")
+    errors = record_runtime_errors(page)
+    _manifest, entries = manifest_entries(server)
+    page.goto(urljoin(f"{server}/", entries["filled_facet--statement"]["href"]))
+    wait_for_blueprint_render_api(page)
+    page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+    source_slot = page.locator(":target .bp_extra_slot_source")
+    source_slot.locator(".bp_source_ref_chip").hover()
+    expect(source_slot.locator(".bp_source_ref_preview_body")).to_be_visible()
     assert_no_runtime_errors(errors)
 
 

@@ -7,6 +7,7 @@
 // `hover` on hover. A click pins it either way.
 
 const hideDelay = 180;
+let panelCount = 0;
 
 export function relationPreviewDiagnosticOptions(detail) {
   return {
@@ -157,6 +158,8 @@ export function bindRelationPanel(previewUtils, wrap) {
     });
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", [eyebrow, ownerTitle].filter(Boolean).join(": "));
+    panel.id = "bp-relation-popup-" + (++panelCount);
+    chip.setAttribute("aria-controls", panel.id);
     const title = panel.querySelector(".bp_preview_panel_title");
     if (title) title.textContent = ownerTitle;
     const label = panel.querySelector(".bp_preview_panel_label");
@@ -177,7 +180,14 @@ export function bindRelationPanel(previewUtils, wrap) {
     });
     const preview = element("section", "bp_relation_preview");
     const heading = element("div", "bp_relation_preview_heading");
+    // A one-row popup hides its list, so the heading carries the row's status mark
+    // and badges; with several rows, the rows show them.
+    const single = listed.length === 1;
+    const headingStatus = element("span", "bp_relation_preview_status");
+    const headingBadges = element("span", "bp_relation_preview_badges");
+    if (single) heading.appendChild(headingStatus);
     heading.appendChild(element("span", "bp_relation_preview_title"));
+    if (single) heading.appendChild(headingBadges);
     const previewLabel = element("a", "bp_relation_preview_label");
     previewLabel.hidden = true;
     heading.appendChild(previewLabel);
@@ -201,13 +211,46 @@ export function bindRelationPanel(previewUtils, wrap) {
     });
     panel.addEventListener("mouseenter", cancelHide);
     if (mode === "hover") panel.addEventListener("mouseleave", scheduleHide);
-    return { panel: panel, surface: surface };
+    return {
+      panel: panel,
+      surface: surface,
+      headingStatus: single ? headingStatus : null,
+      headingBadges: single ? headingBadges : null
+    };
   }
 
   function selectedRow() {
     return rows.find(function (row) { return row.active && !row.current; }) ||
       rows.find(function (row) { return !row.current; }) ||
       null;
+  }
+
+  // The preview heading links where the selected row links. Hydration may have
+  // rewritten the row's link (Slides point it at the Blueprint site), so copy the
+  // link itself rather than the href the row was built with.
+  function followRowLink(row) {
+    const label = view.panel.querySelector(".bp_relation_preview_label");
+    const link = row.element.querySelector(":scope > a.bp_relation_target");
+    if (!(label instanceof HTMLAnchorElement) || !(link instanceof HTMLAnchorElement)) return;
+    ["href", "target", "rel"].forEach(function (name) {
+      const value = link.getAttribute(name);
+      if (value === null) {
+        label.removeAttribute(name);
+      } else {
+        label.setAttribute(name, value);
+      }
+    });
+  }
+
+  function showRowMarks(row) {
+    if (!view.headingStatus || !view.headingBadges) return;
+    const status = row.element.querySelector(".bp_relation_status");
+    view.headingStatus.replaceChildren(...(status ? [status.cloneNode(true)] : []));
+    view.headingBadges.replaceChildren(
+      ...Array.from(row.element.querySelectorAll(".bp_relation_axis_badge"), function (badge) {
+        return badge.cloneNode(true);
+      })
+    );
   }
 
   async function activate(row) {
@@ -228,6 +271,8 @@ export function bindRelationPanel(previewUtils, wrap) {
           )),
       renderOptions: renderOptions
     });
+    followRowLink(row);
+    showRowMarks(row);
     if (!row.previewKey) return;
     await previewUtils.renderPreviewIntoSurface(view.surface, row.previewKey, {
       heading: row.title,
@@ -250,10 +295,15 @@ export function bindRelationPanel(previewUtils, wrap) {
   }
 
   function onKeydown(ev) {
-    if (ev.key !== "Escape") return;
-    const hadFocus = view && view.panel.contains(document.activeElement);
-    close();
-    if (hadFocus) chip.focus();
+    if (ev.key === "Escape") close();
+  }
+
+  // The popup is placed outside the page flow, so a keyboard user is taken into it:
+  // to its first listed row, or else to its close button.
+  function focusPopup() {
+    const target = view.panel.querySelector(".bp_relation_item:not(.bp_relation_item_current) > a.bp_relation_target") ||
+      view.panel.querySelector(".bp_preview_panel_close");
+    if (target instanceof HTMLElement) target.focus();
   }
 
   function open(pin) {
@@ -276,6 +326,8 @@ export function bindRelationPanel(previewUtils, wrap) {
     pinned = false;
     requestToken += 1;
     if (!isOpen()) return;
+    // Closing with focus inside the popup returns focus to its chip.
+    const hadFocus = view.panel.contains(document.activeElement);
     view.panel.hidden = true;
     view.surface.setBehavior({ mode: mode, placement: "anchored" });
     if (!inSlide) view.surface.position(null);
@@ -283,6 +335,7 @@ export function bindRelationPanel(previewUtils, wrap) {
     wrap.classList.remove("bp_relation_wrap_open");
     document.removeEventListener("pointerdown", onOutsidePointer, true);
     document.removeEventListener("keydown", onKeydown);
+    if (hadFocus) chip.focus();
   }
 
   chip.addEventListener("click", function (ev) {
@@ -291,6 +344,8 @@ export function bindRelationPanel(previewUtils, wrap) {
       close();
     } else {
       open(true);
+      // A click from Enter or Space has no pointer position: `detail` is 0.
+      if (ev.detail === 0) focusPopup();
     }
   });
   if (mode === "hover") {

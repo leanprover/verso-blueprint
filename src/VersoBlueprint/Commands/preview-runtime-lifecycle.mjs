@@ -286,7 +286,11 @@ import { normalizePanelBehavior, readElementOption, readFunctionOption, readNumb
     const room = Math.max(0, useAfter ? after : before);
     if (mainSize() > room) size = capPanelSize(panel, vertical, room);
     if (!vertical && size.height > bounds.bottom - bounds.top) size = capPanelSize(panel, true, bounds.bottom - bounds.top);
-    const main = useAfter ? end + offset : start - offset - mainSize();
+    // Kept inside the bounds even when the anchor has scrolled out of them, so a
+    // pinned panel stays reachable, close button included.
+    const mainLow = vertical ? bounds.top : bounds.left;
+    const mainHigh = (vertical ? bounds.bottom : bounds.right) - mainSize();
+    const main = Math.max(mainLow, Math.min(useAfter ? end + offset : start - offset - mainSize(), mainHigh));
     let left;
     let top;
     if (vertical) {

@@ -533,7 +533,8 @@ private def renderSourceRefPreview (sourceRefs : Array Source.Ref) : Verso.Outpu
           title={{chipTitle}}>
         {{.text chipText}}
       </button>
-      <div class="bp_preview_panel bp_source_ref_panel" "data-bp-preview-placement"="anchored">
+      <div class="bp_preview_panel bp_source_ref_panel" "data-bp-preview-placement"="anchored"
+          "data-bp-preview-open"="css">
         <div class="bp_preview_panel_header">
           <div class="bp_preview_panel_heading">
             <div class="bp_preview_panel_eyebrow">"Source provenance"</div>

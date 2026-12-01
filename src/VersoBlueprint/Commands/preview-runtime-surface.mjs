@@ -69,11 +69,26 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     placeAnchoredPanel(panel, null);
   }
 
+  // Each surface's own close, so closing it from outside also runs its owner's
+  // cleanup (expanded state, document listeners).
+  const surfaceDismissers = new WeakMap();
+
+  /**
+   * Close every preview panel under `root`. A panel with a surface closes through it;
+   * one marked `data-bp-preview-open="css"` opens on CSS hover or focus and is left
+   * alone, since a `hidden` attribute would keep it closed for good.
+   */
   export function hidePreviewSurfaces(root) {
     const scope = root instanceof Element || root instanceof Document ? root : document;
     const selector = ".bp_preview_panel";
     const hidePanel = function (panel) {
       if (!(panel instanceof HTMLElement)) return;
+      const dismiss = surfaceDismissers.get(panel);
+      if (dismiss) {
+        dismiss();
+        return;
+      }
+      if (panel.getAttribute("data-bp-preview-open") === "css") return;
       panel.hidden = true;
       resetPanelPosition(panel);
     };
@@ -416,6 +431,14 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     };
 
     surface.setBehavior(surface.behavior);
+    surfaceDismissers.set(panel, function () {
+      if (panel.hidden) return;
+      if (onClose) {
+        onClose(surface, null);
+      } else {
+        surface.hideContent();
+      }
+    });
     return surface;
   }
 
