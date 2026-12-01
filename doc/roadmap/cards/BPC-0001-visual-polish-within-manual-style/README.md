@@ -10,7 +10,7 @@ Issue: none linked
 PR: none linked
 Upstream timing: none
 Removal target: none
-Related cards: UPC-0003, UPC-0022
+Related cards: UPC-0003, UPC-0027
 
 ## Summary
 
@@ -56,7 +56,7 @@ Fixed on `feat/visual-design`:
 | Problem | Fix |
 | --- | --- |
 | Blueprint chrome rendered in the browser's serif default, because Verso sets fonts only on specific elements | `body` uses Verso's structure font |
-| Editing one stylesheet reordered every block in the cascade, so specificity ties resolved by hash order | Blueprint CSS re-emitted last in a fixed order (UPC-0022 removes the duplication) |
+| Editing one stylesheet reordered every block in the cascade, so specificity ties resolved by hash order | Blueprint CSS re-emitted last in a fixed order (UPC-0027 removes the duplication) |
 | The `bold` style clipped kind labels (`DEFINITIC`) under the label number | `modern` and `bold` removed |
 | The floating style switcher covered code at phone width | Switcher removed |
 | Proof rows aligned with statement rows only under Times metrics | Shared minimum code column; test measures baselines |
@@ -76,7 +76,7 @@ Open, ranked:
 | --- | --- | --- | --- |
 | P6 | The graph legend covers the sidebar and the left of the graph | Legend popover on the starter graph page | Anchor the popover inside the graph area |
 | P7 | Too many type sizes | 16 font and size combinations in non-code text on the starter Addition page | A small type scale as tokens |
-| P8 | Pages carry Blueprint CSS twice | Starter Addition page grew from 210 KB to 268 KB | Remove the re-emission once UPC-0022 lands |
+| P8 | Pages carry Blueprint CSS twice | Starter Addition page grew from 210 KB to 268 KB | Remove the re-emission once UPC-0027 lands |
 | P9 | Summary wording exposes internal terms | "native checks complete, requirements incomplete" in the starter overview | Reader-facing status names |
 | P10 | The front page leads with commit hashes and repeats the sidebar contents | Published FLT front page | Lead with progress, which the Summary already computes |
 | P11 | The Lean code popup lists declaration names but not their signatures | Code popup on `visual_inspection` Kinds | Show each signature from the preview cache, which already holds the highlighted declaration, rather than embedding it in every heading |
@@ -92,7 +92,7 @@ Deferred:
 
 This card does not own the Summary page split or compact work-queue chips
 (`doc/ROADMAP.md` design candidates), the wide page mode (UPC-0003), or the
-ordered stylesheet contract in Verso (UPC-0022).
+ordered stylesheet contract in Verso (UPC-0027).
 
 ## Expected Behavior
 
