@@ -33,8 +33,9 @@ private def inferredNodeKind (external : Array ExternalRef) (literate : Array Co
   if external.any (·.kind.isTheoremLike) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
   else if !external.isEmpty || literate.any (! ·.definedDefs.isEmpty) then .definition else .lemma
 
-private def mergeContribution (label : Label) (node : NodeInventory)
-    (incoming : SourceData.Registration) : MergeM NodeInventory := do
+/-- Pure registration reducer step, public for specification and law proofs. -/
+def mergeContribution (label : Label) (node : NodeInventory)
+    (incoming : SourceData.Registration) : StateM (Array String) NodeInventory := do
   -- Keep every raw source and use; conflicts are scoped to their actual keys.
   let mut sources := node.sources
   for source in incoming.sources do
@@ -85,7 +86,7 @@ private def mergeContribution (label : Label) (node : NodeInventory)
 
 /-- Raw well-formedness only. Destination membership is checked after complete
 realization composition; no fixed language-slot representability gate remains. -/
-private def registrationIssues (label : Label) (incoming : SourceData.Registration) : Array String := Id.run do
+def registrationIssues (label : Label) (incoming : SourceData.Registration) : Array String := Id.run do
   let mut errors := incoming.sources.flatMap fun source =>
     (source.rawIssues label).map fun issue => s!"Label {label}: {issue.code}: {issue.message}"
   for use in incoming.uses do
@@ -94,13 +95,6 @@ private def registrationIssues (label : Label) (incoming : SourceData.Registrati
         (use.realization.isNone && use.role != `statement && use.role != `proof) then
       errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve its concept, scope and explicit role"
   return errors
-
-/-- Payload reducer for body, kind, markup, dependency, and literate payloads. -/
-private def applyPayloads (label : Label) (node : NodeInventory)
-    (contributions : Array SourceData.Registration) : Except (Array String) NodeInventory :=
-  let sourceErrors := contributions.flatMap (registrationIssues label)
-  let (node, errors) := (contributions.foldlM (mergeContribution label) node).run sourceErrors
-  if errors.isEmpty then .ok node else .error errors
 
 end Informal.NodeAssembly
 
@@ -111,7 +105,9 @@ Selected associations and priority are supplied separately through identified
 records. This reducer preserves those fields on an already assembled node. -/
 def NodeInventory.applyRegistrations (label : Label) (node : NodeInventory)
     (contributions : Array SourceData.Registration) : Except (Array String) NodeInventory :=
-  Informal.NodeAssembly.applyPayloads label node contributions
+  let sourceErrors := contributions.flatMap (Informal.NodeAssembly.registrationIssues label)
+  let (node, errors) := (contributions.foldlM (Informal.NodeAssembly.mergeContribution label) node).run sourceErrors
+  if errors.isEmpty then .ok node else .error errors
 
 end Informal.Data
 
