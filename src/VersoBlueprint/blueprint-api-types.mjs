@@ -298,11 +298,16 @@
  */
 
 /**
+ * The kind Lean gave a declaration, as readers name it.
+ * @typedef {"definition" | "theorem" | "axiom" | "opaque" | "quotient" | "inductive" | "constructor" | "recursor"} BlueprintDeclarationKind
+ */
+
+/**
  * Declaration display snapshots retained even without a visible code panel.
  * These provider facts support inventory and rendering; the current admitted
  * node assessment and its requirements remain the validation authority.
  * @typedef {Object} BlueprintCodeData
- * @property {{definedDefs: Array<{name: string, provedStatus: BlueprintProvedStatus}>, definedTheorems: Array<{name: string, provedStatus: BlueprintProvedStatus}>}} literateDeclarations
+ * @property {{definedDefs: Array<{name: string, kind: BlueprintDeclarationKind, provedStatus: BlueprintProvedStatus}>, definedTheorems: Array<{name: string, kind: BlueprintDeclarationKind, provedStatus: BlueprintProvedStatus}>}} literateDeclarations
  * @property {Array<{canonical: string, present: boolean, provedStatus: BlueprintProvedStatus | null}>} externalDecls Registration-time source inventory.
  * @property {Array<{0: string, 1: (BlueprintProvedStatus | null), length: number}>} externalChecks Per-declaration results from the current capture.
  */

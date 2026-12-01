@@ -114,6 +114,8 @@ def ProvedStatus.indexByName (observations : Array (Name × ProvedStatus)) : Nam
 /-- Information about a code block, including Lean-level analysis -/
 structure LiterateDef where
   name : Name
+  /-- What Lean made of the declaration: a definition, theorem, axiom, inductive and so on. -/
+  kind : ConstantKind
   sourceLocation : SourceLocationResult := .unavailable "Inline Lean declaration source location unavailable"
   commandIndex : Nat := 0
   commandLines : Nat := 1
@@ -138,6 +140,32 @@ def ConstantKind.blueprintKindText : ConstantKind → String
   | .induct => "inductive"
   | .ctor => "constructor"
   | .recursor => "recursor"
+
+def ConstantKind.ofBlueprintKindText? (text : String) : Option ConstantKind :=
+  [ConstantKind.defn, .thm, .axiom, .opaque, .quot, .induct, .ctor, .recursor].find?
+    (ConstantKind.blueprintKindText · == text)
+
+/-- Generated data names declaration kinds as readers do: `"definition"`, `"theorem"`,
+`"axiom"` and so on. -/
+instance : ToJson ConstantKind := ⟨fun kind => toJson (ConstantKind.blueprintKindText kind)⟩
+
+instance : FromJson ConstantKind where
+  fromJson? json := do
+    let text ← json.getStr?
+    match ConstantKind.ofBlueprintKindText? text with
+    | some kind => pure kind
+    | none => throw s!"unknown declaration kind '{text}'"
+
+instance : Quote ConstantKind where
+  quote kind := mkCIdent <| match kind with
+    | .defn => ``ConstantKind.defn
+    | .thm => ``ConstantKind.thm
+    | .axiom => ``ConstantKind.axiom
+    | .opaque => ``ConstantKind.opaque
+    | .quot => ``ConstantKind.quot
+    | .induct => ``ConstantKind.induct
+    | .ctor => ``ConstantKind.ctor
+    | .recursor => ``ConstantKind.recursor
 
 def ConstantInfo.blueprintNodeKind? (info : ConstantInfo) : Option NodeKind :=
   ConstantKind.blueprintNodeKind? (ConstantKind.ofConstantInfo info)

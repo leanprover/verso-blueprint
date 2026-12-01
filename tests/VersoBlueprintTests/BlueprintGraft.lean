@@ -569,7 +569,7 @@ private def exportInBothModes (state : TraverseState) :
       (`firstPanel, `firstPanelDecl, body), (`secondPanel, `secondPanelDecl, body),
       (`emptyPanel, `emptyPanelDecl, #[]),
       (`whitespacePanel, `whitespacePanelDecl, #[blank])] do
-    let metadata : InlineCodeData := { blockId, label, definedDefs := #[{ name := decl, provedStatus := .proved }] }
+    let metadata : InlineCodeData := { blockId, label, definedDefs := #[{ kind := .defn, name := decl, provedStatus := .proved }] }
     state := TraversalIndex.InlineCode.saveData state metadata
     let key := TraversalIndex.LeanCodePreviews.lookupInlineKey blockId
     keys := keys.push key
