@@ -39,6 +39,10 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("selectors`: query selector forms", text)
         self.assertIn("does not require generated Blueprint data", text)
         self.assertIn("node <label>", text)
+        self.assertIn("node-compact <label>", text)
+        self.assertIn("status <label>", text)
+        self.assertIn("frontier <label>", text)
+        self.assertIn("prose-backlog", text)
         self.assertNotIn("all <label>", text)
         self.assertIn("search <text>", text)
         self.assertIn("case-insensitively", text)
@@ -65,6 +69,21 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("not a repair phase or a required second step", text)
         self.assertIn("constructs and finalizes the manifest/cache pair together", text)
         self.assertIn("Lean/Lake compilation", text)
+
+    def test_vbp_reference_documents_realization_status_and_frontier_contract(self) -> None:
+        skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
+        self.assertIn("lake exe vbp query frontier <label>", skill)
+        self.assertIn("lake exe vbp query prose-backlog", skill)
+        self.assertIn("lake exe vbp query node-compact <label>", skill)
+        self.assertIn("result.blockedBy", skill)
+        self.assertIn("validation.details.assessment.requirements[]", text)
+        self.assertIn("result.blockedBy", text)
+        self.assertIn("requiredComplete", text)
+        self.assertIn("externalDeclarationChecks", text)
+        self.assertIn("openProsePrerequisites", text)
+        self.assertIn("proseCorrespondence", text)
+        self.assertIn("readyForFormalization", text)
 
     def test_vbp_reference_documents_adoption_boundary(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
