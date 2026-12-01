@@ -2703,11 +2703,17 @@ def blueprintCascadeCss (blocks : Array String) : String :=
   let isBlueprint (css : String) := css.contains "bp_" || css.contains "--bp-"
   "\n\n".intercalate ((blocks.filter isBlueprint).qsort (· < ·)).toList
 
+/-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
+its own styles, so Blueprint rules follow Verso's, and a project's own head entries
+still follow Blueprint's and win ties against them. -/
+def withBlueprintCascade (extraHead : Array Html) (extraCss : Array String) : Array Html :=
+  #[Lean.Html.element "style" #[] (.raw (blueprintCascadeCss extraCss))] ++ extraHead
+
 /-- Emit only the document/layout pair admitted by the checked boundary. -/
 private def PreparedRendererState.emit (prepared : PreparedRendererState) : EmitM Unit := do
-  let stylesheet := blueprintCascadeCss (prepared.state.extraCss.toArray.map (·.css))
-  let styleTag := Lean.Html.element "style" #[] (.raw stylesheet)
-  let config := { prepared.config with extraHead := prepared.config.extraHead.push styleTag }
+  let extraHead := withBlueprintCascade prepared.config.extraHead
+    (prepared.state.extraCss.toArray.map (·.css))
+  let config := { prepared.config with extraHead }
   match prepared.mode with
   | .single => emitHtmlSingle config prepared.text prepared.state
   | .multi => emitHtmlMulti config prepared.text prepared.state

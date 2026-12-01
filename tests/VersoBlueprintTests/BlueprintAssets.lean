@@ -110,4 +110,15 @@ private def cascadeFixture : String :=
     Informal.PreviewManifest.blueprintCascadeCss
       #[".bp_block {}", ":root { --bp-token: 0; }", ".verso {}"] == cascadeFixture
 
+-- The ordered copy goes ahead of the project's own head entries, so a project
+-- override placed there still wins a tie against Blueprint's rules.
+/-- info: true -/
+#guard_msgs in
+#eval
+  let head := Informal.PreviewManifest.withBlueprintCascade
+    #[.raw "<style>.bp_block { color: red; }</style>"] #[".verso {}", ".bp_block {}"]
+  head.size == 2 &&
+    head[0]!.render == "<style>.bp_block {}</style>" &&
+    head[1]!.render == "<style>.bp_block { color: red; }</style>"
+
 end Verso.VersoBlueprintTests.BlueprintAssets
