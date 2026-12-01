@@ -135,7 +135,9 @@ private def renderManualGraftNode
       let entry := Informal.PreviewManifest.blockEntryOfFacet state resolved
       let entry := { entry with
         foldProofBlock := placement.foldProofBlock.getD entry.foldProofBlock
-        foldCodeBlock := placement.foldCodeBlock.getD entry.foldCodeBlock }
+        foldCodeBlock := placement.foldCodeBlock.getD entry.foldCodeBlock
+        relationPanelsOpenOnHover :=
+          placement.relationPanelsOpenOnHover.getD entry.relationPanelsOpenOnHover }
       let externalBody? := if preview.facet == .statement then
         Informal.ExternalMarkupRender.previewBody? {} entry.externalMarkup else none
       if !preview.hasRenderedBody && entry.leanCodePreviewKeys.isEmpty && externalBody?.isNone then

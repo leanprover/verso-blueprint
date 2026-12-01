@@ -46,6 +46,32 @@ Proposition statement.
 :::
 :::::::
 
+#docs (Genre.Manual) clickRelationDoc "Click Relations" :=
+:::::::
+:::definition "relations.click.target"
+Click target.
+:::
+
+:::theorem "relations.click.user"
+Uses {uses "relations.click.target"}[].
+:::
+:::::::
+
+set_option verso.blueprint.relationPanels.openOnHover true
+
+#docs (Genre.Manual) hoverRelationDoc "Hover Relations" :=
+:::::::
+:::definition "relations.hover.target"
+Hover target.
+:::
+
+:::theorem "relations.hover.user"
+Uses {uses "relations.hover.target"}[].
+:::
+:::::::
+
+set_option verso.blueprint.relationPanels.openOnHover false
+
 set_option verso.blueprint.foldProofBlocks true
 
 #docs (Genre.Manual) foldedProofBlockDoc "Folded Proof Block" :=
@@ -157,5 +183,18 @@ set_option verso.blueprint.foldCodeBlocks false
     hasSubstr out "class=\"bp_code_block bp_code_panel\"" &&
     hasSubstr out "foldedCodeBlockWitness" &&
     !hasSubstr out "open=\"open\""
+
+-- Relation popups open on click unless the document asks for hover; both the uses
+-- chip and the used-by chip follow the option in effect where the block is written.
+/-- info: true -/
+#guard_msgs in
+#eval! do
+  let click ← renderManualDocHtmlString manualImpls clickRelationDoc
+  let hover ← renderManualDocHtmlString manualImpls hoverRelationDoc
+  pure <|
+    countSubstr click "data-bp-preview-mode=\"pinned\"" == 2 &&
+    !hasSubstr click "data-bp-preview-mode=\"hover\"" &&
+    countSubstr hover "data-bp-preview-mode=\"hover\"" == 2 &&
+    !hasSubstr hover "data-bp-preview-mode=\"pinned\""
 
 end Verso.VersoBlueprintTests.BlueprintBlockFolding

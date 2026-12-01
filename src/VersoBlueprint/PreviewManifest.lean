@@ -910,6 +910,8 @@ structure Entry extends Informal.BlockMetadata where
   foldProofBlock : Bool := false
   /-- Whether the associated Lean code panel is collapsed for this canonical traversal entry. -/
   foldCodeBlock : Bool := false
+  /-- Whether this entry's relation popups open on hover rather than on click. -/
+  relationPanelsOpenOnHover : Bool := false
   /-- Raw external markup attachments keyed by language and slot. -/
   externalMarkup : Array Informal.Data.ExternalMarkup := #[]
   /-- Original-source provenance attached to this entry. Lean entries may aggregate several nodes. -/
@@ -949,6 +951,7 @@ def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssess
   sourceLocation := entry.sourceLocation
   foldProofBlock := entry.foldProofBlock
   foldCodeBlock := entry.foldCodeBlock
+  relationPanelsOpenOnHover := entry.relationPanelsOpenOnHover
   count := 0
 }
 
@@ -2207,6 +2210,7 @@ private def blockSemanticManifestEntry
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
     foldProofBlock := preview.foldProofBlock
     foldCodeBlock := preview.foldCodeBlock
+    relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
     externalMarkup
     sources := preview.sourceRef.toArray
     uses := buildUsesRelations state blockData
