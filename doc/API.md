@@ -742,7 +742,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 16. Rebuild generated sites to migrate.
+The internal manifest schema is version 17. Rebuild generated sites to migrate.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `workQueueItems` reports the next actionable statement or proof step from each
 node's assessment. A graph-free chapter has the same work queue as one that
