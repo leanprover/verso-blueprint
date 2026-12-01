@@ -96,6 +96,22 @@ def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Pag
     canvas = page.locator(".bp_graph_canvas[data-bp-graph-render]").first
     expect(canvas).to_have_attribute("data-bp-graph-render", "1", timeout=30000)
     view = canvas.locator("svg > g").first
+    # Poll with plain pauses: Playwright's own waits stall while the graph re-renders.
+    state = "() => { const c = document.querySelector('.bp_graph_canvas');" \
+        " return [Number(c.getAttribute('data-bp-graph-render')), c.querySelector('svg > g').getAttribute('transform')]; }"
+
+    def settled_render(after: int) -> int:
+        """Wait for a render newer than `after`, then for no further renders."""
+        last = None
+        for _ in range(60):
+            page.wait_for_timeout(500)
+            render = page.evaluate(state)[0]
+            if render > after and render == last:
+                return render
+            last = render
+        raise AssertionError("the graph must finish rendering")
+
+    settled_render(0)
     svg_box = canvas.locator("svg").bounding_box()
     page.mouse.move(svg_box["x"] + svg_box["width"] / 2, svg_box["y"] + svg_box["height"] / 2)
     preset = view.get_attribute("transform")
@@ -105,17 +121,9 @@ def test_large_graph_keeps_the_readers_pan_across_a_resize(named_site, page: Pag
     page.wait_for_timeout(300)
     panned = view.get_attribute("transform")
     assert panned != preset, "zooming out must change the view"
+    before_resize = page.evaluate(state)[0]
     page.set_viewport_size({"width": 1000, "height": 720})
-    # Poll with plain pauses: Playwright's own waits stall while the graph re-renders.
-    state = "() => { const c = document.querySelector('.bp_graph_canvas');" \
-        " return [c.getAttribute('data-bp-graph-render'), c.querySelector('svg > g').getAttribute('transform')]; }"
-    for _ in range(60):
-        page.wait_for_timeout(500)
-        render, transform = page.evaluate(state)
-        if render == "2":
-            break
-    assert render == "2", "the resize must re-render the graph"
-    page.wait_for_timeout(300)
+    settled_render(before_resize)
     assert page.evaluate(state)[1] == panned
     assert_no_runtime_errors(errors)
 

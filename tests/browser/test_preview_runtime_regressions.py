@@ -1235,39 +1235,29 @@ class TestPreviewRuntimeRegressions:
         expect(
             external_wrapper.locator(".bp_extra_slot_used_by .bp_relation_chip").first
         ).to_have_text("used by 1")
-        external_uses_trigger = external_wrapper.locator(
-            ".bp_extra_slot_uses .bp_inline_preview_ref"
-        ).first
-        external_uses_trigger.hover()
-        inline_panel = page.locator("#bp-inline-preview-panel")
-        expect(inline_panel).to_be_visible()
-        inline_body = inline_panel.locator(".bp_preview_panel_body")
-        page.wait_for_function(
-            "(el) => !!el && el.textContent.includes('Target statement with associated Lean code.')",
-            arg=inline_body.element_handle(),
+        # The rendered block's relation chips open the shared relation popup,
+        # whose single row previews the related block.
+        uses_panel = open_relation_popup(
+            page, external_wrapper.locator(".bp_extra_slot_uses .bp_relation_chip").first
         )
-        expect(inline_panel.locator(".bp_preview_panel_label")).to_contain_text(
-            "used_target"
+        expect(uses_panel.locator(".bp_relation_preview_label")).to_contain_text("used_target")
+        expect(uses_panel.locator(".bp_relation_preview_body")).to_contain_text(
+            "Target statement with associated Lean code."
         )
+        page.keyboard.press("Escape")
+        expect(uses_panel).to_have_count(0)
 
-        page.mouse.move(0, 0)
-        expect(inline_panel).to_be_hidden(timeout=1000)
-
-        external_used_by_trigger = external_wrapper.locator(
-            ".bp_extra_slot_used_by .bp_inline_preview_ref"
-        ).first
-        external_used_by_trigger.hover()
-        expect(inline_panel).to_be_visible()
-        page.wait_for_function(
-            "(el) => !!el && el.textContent.includes('Consumer node that gives the Markdown fallback target a used-by relation.')",
-            arg=inline_body.element_handle(),
+        used_by_panel = open_relation_popup(
+            page, external_wrapper.locator(".bp_extra_slot_used_by .bp_relation_chip").first
         )
-        expect(inline_panel.locator(".bp_preview_panel_label")).to_contain_text(
+        expect(used_by_panel.locator(".bp_relation_preview_label")).to_contain_text(
             "custom_client_external_metadata_consumer"
         )
-
-        page.mouse.move(0, 0)
-        expect(inline_panel).to_be_hidden(timeout=1000)
+        expect(used_by_panel.locator(".bp_relation_preview_body")).to_contain_text(
+            "Consumer node that gives the Markdown fallback target a used-by relation."
+        )
+        page.keyboard.press("Escape")
+        expect(used_by_panel).to_have_count(0)
 
         external_code_trigger = external_wrapper.locator(
             ".bp_extra_slot_code .bp_code_summary_preview_wrap_active"
@@ -1275,11 +1265,12 @@ class TestPreviewRuntimeRegressions:
         external_code_trigger.hover()
         code_panel = page.locator(".bp_code_summary_preview_panel:not([hidden])").first
         expect(code_panel).to_be_visible()
-        expect(code_panel.locator(".bp_preview_panel_title")).to_have_text(
+        expect(code_panel.locator(".bp_preview_panel_title")).to_have_text("Theorem 3.1")
+        expect(code_panel.locator(".bp_preview_panel_label")).to_have_text(
             "custom_client_external_markdown_metadata"
         )
         expect(code_panel.locator(".bp_preview_panel_body")).to_contain_text(
-            "No associated Lean code or declaration display snapshots."
+            "No Lean declarations are associated with this block yet."
         )
 
         page.mouse.move(0, 0)
