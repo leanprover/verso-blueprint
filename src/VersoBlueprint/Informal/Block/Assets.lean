@@ -7,10 +7,11 @@ Author: Emilio J. Gallego Arias
 import VersoManual
 import VersoBlueprint.Commands.Common
 import VersoBlueprint.PageBehavior
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Block.Assets
 
-def css : String := r##"
+def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_wrapper {
   scroll-margin-top: 1rem;
   margin: 0.85rem 0;

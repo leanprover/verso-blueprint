@@ -37,6 +37,7 @@ import VersoBlueprint.Source.Data
 import VersoBlueprint.TeX.Cleanup
 import VersoBlueprint.TeX.Pdf
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Stylesheet
 
 namespace Informal.PreviewManifest
 
@@ -61,7 +62,7 @@ private def readJsonFileAs [FromJson α] (path : System.FilePath) (description :
     IO α := do
   decodeJsonAs path description (← readJsonFile path description)
 
-private def buildMetadataCss : String := r##"
+private def buildMetadataCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_build_metadata {
   display: flex;
   flex-wrap: wrap;
@@ -2745,16 +2746,18 @@ def handleCliFlags
       pure (none, options, externalMarkupConfig)
 
 /--
-Blueprint's stylesheets in a fixed order. Emitted last, these win specificity ties
-against Verso's rules.
+Blueprint's own stylesheets, the ones marked by `Informal.Stylesheet.mark`, in a fixed
+order: by rank, then by content. Emitted last, these win specificity ties against
+Verso's rules. Stylesheets from Verso or the project are left where they are, even
+when they style Blueprint classes.
 
 Verso keeps `extraCss` in a `HashSet` and emits it in hash order, so without this the
 content of one stylesheet decides the cascade order of all the others. `extraCss` cannot
-be rewritten here, so each page carries these rules twice until Verso orders it.
+be rewritten here, so each page carries these rules twice until Verso orders it
+(roadmap card UPC-0027).
 -/
 def blueprintCascadeCss (blocks : Array String) : String :=
-  let isBlueprint (css : String) := css.contains "bp_" || css.contains "--bp-"
-  "\n\n".intercalate ((blocks.filter isBlueprint).qsort (· < ·)).toList
+  "\n\n".intercalate ((blocks.filter Informal.Stylesheet.isMarked).qsort (· < ·)).toList
 
 /-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
 its own styles, so Blueprint rules follow Verso's, and a project's own head entries

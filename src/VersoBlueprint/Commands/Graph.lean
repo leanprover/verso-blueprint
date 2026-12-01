@@ -21,6 +21,7 @@ import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprint.Resolve
 import VersoBlueprint.TeX
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Commands
 
@@ -75,7 +76,7 @@ def parseGraphPreviewPlacement? (s : String) : Option Informal.HoverRender.Previ
 -- Keep this module rebuilt when the embedded graph assets change.
 -- This module owns the embedded graph CSS/JS boundary, so adjacent edits here
 -- should land whenever graph runtime assets are intentionally refreshed.
-def graphCss := include_str "graph.css"
+def graphCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "graph.css")
 
 def fallbackGraphControlId (id : Verso.Multi.InternalId) (suffix : String) : String :=
   s!"{Informal.HtmlId.prefixed "bp-graph" (toString id)}{suffix}"

@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.Resolve
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Rust
 
@@ -21,7 +22,7 @@ structure InlineCodeData where
   foldCodeBlock : Bool := false
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
-def css : String := r##"
+def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_rust_code {
   color: var(--bp-color-text-strong);
   background: var(--bp-color-surface-muted);
