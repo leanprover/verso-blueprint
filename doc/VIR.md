@@ -57,6 +57,60 @@ The [VIR client guide](https://github.com/ejgallego/lean-vir/blob/1a7ce9a1110dcb
 describes the upstream API. This example is a repository fixture, not a document
 generator or a replacement for `lake exe vbp build`.
 
+## Manifest resolver
+
+`VersoBlueprintRuntime.ManifestResolver` is a pure, document-independent resolver
+for generated manifest entries, groups, declarations and source provenance. It
+validates a manifest once into an immutable `PreparedManifest`, then answers
+batches without rebuilding the index. Source metadata accepts a preview key,
+a direct entry, or a render result carrying an entry/key. Direct entries take
+precedence; fetching, load status, retries and browser object identity remain
+host responsibilities.
+
+`createPreviewData().resolveLabel` and `.resolveDeclaration` use this policy
+through the site's shared VIR program. A data API prepares its manifest lazily,
+once per cache revision. The current transfer is explicit JSON text plus a
+runtime-owned opaque prepared-index carrier; efficient upstream value conversion
+remains a follow-up. Queries do not reparse the complete manifest. Returned
+entries and source locations are reattached to the original browser objects,
+not exposed as JSON clones. Treat loaded manifests as immutable; use the existing
+reset/setter methods to replace them.
+Pending fetches and resolver preparation follow the current cache revision after
+a reset; obsolete completions cannot return the previous manifest's entries.
+
+The current path still parses the complete input in Lean and serializes full
+query results, so it is a deduplication step, not a speedup. Fetching, manifest
+and group decoding and status/retry behavior remain JavaScript for this slice.
+Raw manifest/cache loading and native rendering do
+not start VIR; label/declaration and source-metadata resolution require the matching generated-site
+runtime served over HTTP. Direct Node file loading does not provide that browser
+resource environment. The JSON campaign covers generated-data values, not
+arbitrary cyclic objects or callbacks supplied by a JavaScript application.
+
+Source-provenance policy also runs in Lean. It inspects only the requested input,
+then may ask the host to fetch its manifest entry by key. An explicit optional
+origin flag identifies the original direct/nested entry; the browser does not
+repeat the classification policy. Lean normalizes source-document IDs and the
+host fetches each distinct document once, preserving original reference and span
+arrays. Direct entries without document IDs require no manifest fetch. This path
+does not construct a full manifest index in VIR. Group/document loading remains
+ordinary host-map access, not a second runtime or transport layer.
+
+The fixture expectations, native reference campaign and real-browser consumer
+and lifetime gates are:
+
+```sh
+lake build manifest-resolver-oracle
+node tests/runtime_manifest_resolver_conformance.mjs .lake/build/bin/manifest-resolver-oracle
+uv run --project tests/browser --extra test python -m pytest tests/browser/test_vir_manifest_resolver.py -q --browser chromium
+```
+
+The browser gate uses public VIR resources and runtime-owned opaque carriers;
+it checks same-runtime recovery, immutable retained lookup, foreign/stale carrier
+rejection and disposal, original object identity, source references, document
+fetch retries, concurrent preparation and cache invalidation. There is no JavaScript selection fallback, private codec,
+alternate loader or renderer.
+
 ## Generated-site external-markup selection
 
 `createPreview().renderNode` uses the Lean selector when a native preview is

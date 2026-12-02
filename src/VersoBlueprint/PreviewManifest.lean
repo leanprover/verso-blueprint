@@ -702,6 +702,8 @@ private def externalMarkupModuleMjs : String := include_str "Commands/preview-ru
 
 private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-client.mjs"
 
+private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
+
 private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeBaseModuleFilename, previewRuntimeBaseModuleMjs),
   (previewRuntimeDataModuleFilename, previewRuntimeDataModuleMjs),
@@ -713,7 +715,8 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeTemplateModuleFilename, previewRuntimeTemplateModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
-  ("blueprint-vir-client.mjs", virClientModuleMjs)
+  ("blueprint-vir-client.mjs", virClientModuleMjs),
+  ("manifest-resolver.mjs", manifestResolverModuleMjs)
 ]
 
 private def pageRuntimeModules : Array (String × String) := #[
@@ -781,7 +784,11 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
     ("programManifest", toJson ("../" ++ site.programManifests[0]!)),
     ("entries", Json.mkObj [
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
-      ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString)])]
+      ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
+      -- Browser-only bindings must not enter the native generator's imports.
+      ("manifestPrepare", toJson "VersoBlueprint.Manifest.prepare"),
+      ("manifestLookup", toJson "VersoBlueprint.Manifest.lookup"),
+      ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
   IO.FS.writeFile (apiDir / graphApiModuleAliasFilename) graphApiModuleAliasMjs
   IO.FS.writeFile (apiDir / dataApiModuleAliasFilename) dataApiModuleAliasMjs
