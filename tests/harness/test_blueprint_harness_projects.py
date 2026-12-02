@@ -299,12 +299,14 @@ class BlueprintHarnessProjectsTests(unittest.TestCase):
             external_release_ids.update(target.release for target in project.targets)
             self.assertIsNone(project.build_command)
             self.assertEqual(project.generate_command, VBP_BUILD_OUTPUT_COMMAND)
-        self.assertEqual(
-            external_release_ids,
-            {target.release_id for target in catalog.release_targets if target.deploy_pages},
+        # Reference CI also exercises releases whose Pages deployment is disabled.
+        # Every deployed release still needs references, and all references must
+        # belong to a supported release.
+        self.assertTrue(
+            {target.release_id for target in catalog.release_targets if target.deploy_pages}
+            .issubset(external_release_ids)
         )
-        for release_id in external_release_ids:
-            self.assertTrue(catalog.release_target(release_id).deploy_pages)
+        self.assertTrue(external_release_ids.issubset(release_id_set))
 
     def test_default_manifest_contains_release_projects(self) -> None:
         self.assert_checkout_manifest_invariants(PACKAGE_ROOT)

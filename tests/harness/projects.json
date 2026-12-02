@@ -66,9 +66,9 @@
       },
       "targets": [
         {
-          "release": "v4.35.0",
-          "ref": "c68cf802ef33859c039a4c632a8ad9e518d280e6",
-          "reference_toolchain": "v4.35.0-rc4",
+          "release": "v4.37.0",
+          "ref": "fb17a2dfa7b9f3aca59d175dab346a4118751cde",
+          "reference_toolchain": "v4.37.0-rc1",
           "publish_reference": true
         }
       ],
