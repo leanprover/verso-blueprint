@@ -444,7 +444,15 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     }
 
     const preferences = normalizeExternalMarkupPreferences(normalized.externalMarkup);
-    const directKey = previewKey(normalized.label, normalized.facet);
+    const dataApi = requireBlueprintDataApi(opts);
+    const publishedDefaultEntry =
+      !normalized.explicitFacet && typeof dataApi.loadDefaultPreviewEntry === "function"
+        ? await dataApi.loadDefaultPreviewEntry(normalized.label, opts)
+        : null;
+    const directKey =
+      publishedDefaultEntry && typeof publishedDefaultEntry.key === "string" && publishedDefaultEntry.key
+        ? publishedDefaultEntry.key
+        : previewKey(normalized.label, normalized.facet);
     const directResult = await resolveBlueprintPreview(directKey, opts);
     const directEntry = directResult.manifestEntry;
     const directMatchesLabel = !!(

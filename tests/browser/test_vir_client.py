@@ -548,3 +548,101 @@ def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostic
         assert blocked["missingReason"] == "label-resolution-failed"
         assert "Blueprint label resolution failed" in blocked["missingText"]
         assert blocked["missingQuietReason"] == "label-resolution-failed" and blocked["missingQuietEmpty"]
+
+        # Proof-only and authored-label published defaults render natively without VIR.
+        defaults = page.evaluate("""async () => {
+            const { createPreview } = await import('../-verso-data/api/preview.mjs');
+            const manifest = {
+                previews: [
+                    {
+                        key: 'site_node_proof_only--proof',
+                        targetKind: 'block',
+                        label: 'site_node_proof_only',
+                        authoredLabel: 'site_node_proof_only',
+                        facet: 'proof',
+                        defaultPreview: true,
+                        href: 'Proof/#site_node_proof_only--proof',
+                        sourceLocation: { ok: false, location: null, error: 'unavailable' },
+                    },
+                    {
+                        key: '«external-spec»--statement',
+                        targetKind: 'block',
+                        label: '«external-spec»',
+                        authoredLabel: 'external-spec',
+                        facet: 'statement',
+                        defaultPreview: true,
+                        href: 'Spec/#external-spec',
+                        sourceLocation: { ok: false, location: null, error: 'unavailable' },
+                    },
+                ],
+                groups: [],
+                nodes: [
+                    { label: 'site_node_proof_only' },
+                    { label: '«external-spec»' },
+                ],
+                graphs: [],
+                sourceDocuments: [],
+            };
+            const htmlCache = {
+                entries: [
+                    { key: 'site_node_proof_only--proof', html: '<p>Proof-only default body.</p>' },
+                    { key: '«external-spec»--statement', html: '<p>Authored-label default body.</p>' },
+                ],
+            };
+            const api = createPreview({
+                bindTemplatePreviews: false,
+                inheritPageHydrators: false,
+                fetchJson: async (url) => {
+                    if (url.endsWith('blueprint-manifest.json')) return manifest;
+                    if (url.endsWith('blueprint-html-cache.json')) return htmlCache;
+                    throw new Error('Unexpected fetch: ' + url);
+                },
+            });
+            const canonical = new Map([
+                ['site_node_proof_only--proof', {
+                    html: '<div class="bp_wrapper"><div class="bp_content"><p>Proof-only default body.</p></div></div>',
+                    href: 'Proof/#site_node_proof_only--proof',
+                }],
+                ['«external-spec»--statement', {
+                    html: '<div class="bp_wrapper"><div class="bp_content"><p>Authored-label default body.</p></div></div>',
+                    href: 'Spec/#external-spec',
+                }],
+            ]);
+            const proofHost = document.createElement('section');
+            document.body.appendChild(proofHost);
+            const proofRes = await api.renderNode(
+                proofHost,
+                { label: 'site_node_proof_only' },
+                { renderMath: false, canonicalPreviewHtmlByKey: canonical }
+            );
+            const proofText = proofHost.textContent || '';
+            proofHost.remove();
+
+            const authoredHost = document.createElement('section');
+            document.body.appendChild(authoredHost);
+            const authoredRes = await api.renderNode(
+                authoredHost,
+                { label: 'external-spec' },
+                { renderMath: false, canonicalPreviewHtmlByKey: canonical }
+            );
+            const authoredText = authoredHost.textContent || '';
+            authoredHost.remove();
+
+            return {
+                proofOk: proofRes.ok,
+                proofMode: proofRes.renderMode,
+                proofFacet: proofRes.facet,
+                proofKey: proofRes.key,
+                proofText,
+                authoredOk: authoredRes.ok,
+                authoredMode: authoredRes.renderMode,
+                authoredKey: authoredRes.key,
+                authoredText,
+            };
+        }""")
+        assert defaults["proofOk"] and defaults["proofMode"] == "native"
+        assert defaults["proofFacet"] == "proof" and defaults["proofKey"] == "site_node_proof_only--proof"
+        assert "Proof-only default body." in defaults["proofText"]
+        assert defaults["authoredOk"] and defaults["authoredMode"] == "native"
+        assert defaults["authoredKey"] == "«external-spec»--statement"
+        assert "Authored-label default body." in defaults["authoredText"]

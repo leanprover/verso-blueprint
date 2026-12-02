@@ -432,6 +432,95 @@ def test_data_api_reset_while_warm_lookup_is_pending_returns_replacement(page, v
     assert result["sameObject"] and result["afterSameObject"]
 
 
+def test_data_api_nested_microtask_reset_on_warm_label_and_declaration_lookups(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const ready = await shared.getBlueprintProgram();
+        const originalProgram = ready.program;
+        const oldBlock = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
+            facet: 'statement', href: '#old-block', sourceLocation: {ok: false}};
+        const newBlock = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
+            facet: 'statement', href: '#new-block', sourceLocation: {ok: false}};
+        const oldDecl = {key: 'Informal.LeanCodePreview.Foo', label: 'Foo', authoredLabel: 'Foo',
+            targetKind: 'leanDecl', facet: 'statement', href: '#old-decl', sourceLocation: {ok: false}};
+        const newDecl = {key: 'Informal.LeanCodePreview.Foo', label: 'Foo', authoredLabel: 'Foo',
+            targetKind: 'leanDecl', facet: 'statement', href: '#new-decl', sourceLocation: {ok: false}};
+        const oldManifest = {previews: [oldBlock, oldDecl], groups: [], nodes: [{label: 'n'}]};
+        const newManifest = {previews: [newBlock, newDecl], groups: [], nodes: [{label: 'n'}]};
+        const runCase = async (kind, depth) => {
+            const trace = [];
+            let trackingLookup = false;
+            let newFetches = 0;
+            ready.program = {call(target, ...args) {
+                if (trackingLookup && target === ready.entries.manifestLookup) trace.push('lookup');
+                return originalProgram.call(target, ...args);
+            }};
+            const data = createBlueprintDataApi({fetchJson: async () => oldManifest});
+            if (kind === 'label') await data.resolveLabel('n');
+            else await data.resolveDeclaration('Foo');
+            trackingLookup = true;
+            const pending = kind === 'label' ? data.resolveLabel('n') : data.resolveDeclaration('Foo');
+            let schedule = () => {
+                trace.push('reset');
+                data.setFetchJson(async () => {
+                    newFetches++;
+                    return newManifest;
+                });
+            };
+            for (let i = 0; i < depth; i++) {
+                const next = schedule;
+                schedule = () => queueMicrotask(next);
+            }
+            schedule();
+            const resolved = await pending;
+            trackingLookup = false;
+            for (let i = 0; i <= depth; i++) await Promise.resolve();
+            const pendingTrace = trace.slice();
+            const pendingNewFetches = newFetches;
+            const after = kind === 'label' ? await data.resolveLabel('n') : await data.resolveDeclaration('Foo');
+            ready.program = originalProgram;
+            const expectedNew = kind === 'label' ? newBlock : newDecl;
+            const expectedOld = kind === 'label' ? oldBlock : oldDecl;
+            return {
+                trace: pendingTrace,
+                newFetches: pendingNewFetches,
+                ok: resolved.ok,
+                isNew: resolved.manifestEntry === expectedNew,
+                isOld: resolved.manifestEntry === expectedOld,
+                afterIsNew: after.manifestEntry === expectedNew,
+            };
+        };
+        try {
+            const results = {};
+            for (const kind of ['label', 'declaration']) {
+                for (const depth of [0, 1, 2, 3]) {
+                    results[`${kind}_${depth}`] = await runCase(kind, depth);
+                }
+            }
+            return results;
+        } finally {
+            ready.program = originalProgram;
+            shared.disposeBlueprintProgram();
+        }
+    }""")
+    for kind in ("label", "declaration"):
+        for depth in (0, 1, 2, 3):
+            entry = result[f"{kind}_{depth}"]
+            assert entry["ok"] and entry["afterIsNew"], (kind, depth, entry)
+            assert entry["trace"] in (["reset", "lookup"], ["lookup", "reset"]), (kind, depth, entry)
+            if entry["trace"][0] == "reset":
+                # If reset fired before VIR lookup, the lookup MUST return the new entry.
+                assert entry["isNew"] and entry["newFetches"] == 1, (kind, depth, entry)
+            else:
+                # If lookup completed synchronously before reset fired, it legitimately saw old.
+                assert entry["isOld"] and entry["newFetches"] == 0, (kind, depth, entry)
+        # Depth 0 and 1 must always intercept before lookup.
+        assert result[f"{kind}_0"]["trace"] == ["reset", "lookup"] and result[f"{kind}_0"]["isNew"]
+        assert result[f"{kind}_1"]["trace"] == ["reset", "lookup"] and result[f"{kind}_1"]["isNew"]
+
+
 def test_data_api_rejects_mismatched_lookup_response_abi_version(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {

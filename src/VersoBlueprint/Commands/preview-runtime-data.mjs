@@ -388,28 +388,39 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       return loadBlueprintStoreForApi(blueprintManifestStoreForApi, options);
     }
 
-    async function loadManifestResolverForApi(options) {
-      const store = blueprintManifestStoreForApi;
-      const startRevision = store.revision;
-      await loadBlueprintManifestForApi(options);
-      if (store.revision !== startRevision) return loadManifestResolverForApi(options);
-      if (store.rawData === null) return null;
-      const revision = store.revision;
-      if (!store.resolverPromise) {
-        const promise = prepareManifestResolver(store.rawData, store.map).catch(error => {
-          if (store.resolverPromise === promise) store.resolverPromise = null;
+    async function resolveWithManifestResolverForApi(request, options) {
+      for (;;) {
+        const store = blueprintManifestStoreForApi;
+        const startRevision = store.revision;
+        await loadBlueprintManifestForApi(options);
+        if (store.revision !== startRevision) continue;
+        if (store.rawData === null) return null;
+        const revision = store.revision;
+        if (!store.resolverPromise) {
+          const promise = prepareManifestResolver(store.rawData, store.map).catch(error => {
+            if (store.resolverPromise === promise) store.resolverPromise = null;
+            throw error;
+          });
+          store.resolverPromise = promise;
+        }
+        let resolver;
+        try {
+          resolver = await store.resolverPromise;
+        } catch (error) {
+          if (store.revision !== revision) continue;
           throw error;
-        });
-        store.resolverPromise = promise;
+        }
+        if (store.revision !== revision) continue;
+        // Revision validation and synchronous resolve() run in the same continuation.
+        return resolver.resolve([request])[0];
       }
-      try {
-        const resolver = await store.resolverPromise;
-        // Runtime startup can outlive a reset, just like a manifest fetch.
-        return store.revision === revision ? resolver : loadManifestResolverForApi(options);
-      } catch (error) {
-        if (store.revision !== revision) return loadManifestResolverForApi(options);
-        throw error;
-      }
+    }
+
+    async function loadBlueprintDefaultPreviewEntryForApi(label, options) {
+      const normalizedLabel = typeof label === "string" ? label.trim() : "";
+      if (!normalizedLabel) return null;
+      const file = await loadBlueprintManifestFileForApi(options);
+      return file.defaultPreviewsByLabel.get(normalizedLabel) || null;
     }
 
     async function loadBlueprintManifestFileForApi(options) {
@@ -490,8 +501,12 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
           reason: previewLookupReasons.missingLabel
         }, sourceLocationMessages.labelMissing);
       }
-      const resolver = await loadManifestResolverForApi(options);
-      if (!resolver) {
+      const resolved = await resolveWithManifestResolverForApi(
+        { id: "label", kind: "label", value: normalizedLabel,
+          facet: lookup.explicitFacet ? lookup.facet : null },
+        options
+      );
+      if (!resolved) {
         return missingPreviewLookupResult({
           label: normalizedLabel,
           facet: lookup.facet,
@@ -499,8 +514,7 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
           reason: previewLookupReasons.labelEntryMissing
         }, sourceLocationMessages.labelEntryMissing);
       }
-      return resolver.resolve([{ id: "label", kind: "label", value: normalizedLabel,
-        facet: lookup.explicitFacet ? lookup.facet : null }])[0];
+      return resolved;
     }
 
     async function resolveBlueprintDeclarationForApi(declName, options) {
@@ -513,15 +527,18 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
           reason: previewLookupReasons.missingDeclaration
         }, sourceLocationMessages.declarationMissing);
       }
-      const resolver = await loadManifestResolverForApi(options);
-      if (!resolver) {
+      const resolved = await resolveWithManifestResolverForApi(
+        { id: "declaration", kind: "declaration", value: normalizedDecl },
+        options
+      );
+      if (!resolved) {
         return missingPreviewLookupResult({
           declaration: normalizedDecl,
           key: key,
           reason: previewLookupReasons.declarationEntryMissing
         }, sourceLocationMessages.declarationEntryMissing);
       }
-      return resolver.resolve([{ id: "declaration", kind: "declaration", value: normalizedDecl }])[0];
+      return resolved;
     }
 
     function resolveBlueprintSourceMetadataForApi(source, options) {
@@ -567,6 +584,7 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       resolveDeclaration: resolveBlueprintDeclarationForApi,
       loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
+      loadDefaultPreviewEntry: loadBlueprintDefaultPreviewEntryForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
       setDataBaseUrl: setBlueprintDataBaseUrlForApi,
