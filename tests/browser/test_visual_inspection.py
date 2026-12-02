@@ -551,11 +551,11 @@ def test_page_view_switches_every_card_and_is_remembered(named_site, page: Page)
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     bar = page.locator(".bp_view_bar")
-    expect(bar.locator(".bp_view_bar_control button")).to_have_text(["Lean", "Rocq", "Prose"])
+    expect(bar.locator(".bp_view_bar_control button")).to_have_text(["Lean", "Rocq", "Prose", "Reader"])
     expect(bar.locator(".bp_view_bar_summary")).to_be_hidden()
 
     bar.locator("button", has_text="Rocq").click()
-    expect(bar.locator(".bp_view_bar_summary")).to_contain_text("1 node without a Rocq realization")
+    expect(bar.locator(".bp_view_bar_summary")).to_contain_text("2 nodes without a Rocq realization")
     definition = '[data-bp-owner="realization_insertion_sort"]'
     expect(page.locator(f".bp_view_missing_wrapper{definition}")).to_contain_text(
         "This node has no Rocq realization."
@@ -609,6 +609,49 @@ def test_narrow_cards_switch_from_a_row_of_views(named_site, page: Page):
     expect(segments.nth(1)).to_have_attribute("aria-checked", "true")
     expect(page.locator(f'[data-bp-view-panel="rocq"]{owner}')).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert_no_runtime_errors(errors)
+
+
+def test_rows_of_views_answer_arrow_keys(named_site, page: Page):
+    """A row of views is one tab stop; arrow keys choose the next or previous view."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    owner = '[data-bp-owner="realization_sort_perm"]'
+    segments = page.locator(f".bp_kind_theorem_wrapper{owner}").first.locator(".bp_view_segments [role=radio]")
+    expect(segments).to_have_count(3)
+    assert segments.evaluate_all("els => els.map(e => e.tabIndex)") == [0, -1, -1]
+    segments.first.focus()
+    page.keyboard.press("ArrowRight")
+    expect(segments.nth(1)).to_have_attribute("aria-checked", "true")
+    expect(segments.nth(1)).to_be_focused()
+    assert segments.evaluate_all("els => els.map(e => e.tabIndex)") == [-1, 0, -1]
+    page.keyboard.press("ArrowLeft")
+    expect(segments.first).to_be_focused()
+    expect(page.locator(f'[data-bp-view-panel="rocq"]{owner}')).to_be_hidden()
+
+    # The page bar's views behave the same way, though they are rebuilt on each choice.
+    page.set_viewport_size({"width": 1280, "height": 900})
+    bar = page.locator(".bp_view_bar_control [role=radio]")
+    bar.first.focus()
+    page.keyboard.press("ArrowRight")
+    expect(bar.nth(1)).to_have_attribute("aria-checked", "true")
+    expect(bar.nth(1)).to_be_focused()
+    page.evaluate("localStorage.clear()")
+    assert_no_runtime_errors(errors)
+
+
+def test_attached_declaration_compares_with_wrapped_reader_text(named_site, page: Page):
+    """An attached declaration shows its signature; plain prose wraps in the text font."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_external%2FreaderCorrespondence")
+    panel = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = panel.locator(".bp_comparison_side")
+    expect(sides.nth(1).locator(".bp_comparison_preview")).to_contain_text("lengthAppendMock (l m")
+    prose = sides.nth(0).locator(".bp_comparison_document_prose pre")
+    expect(prose).to_contain_text("must wrap in a narrow comparison pane")
+    assert prose.evaluate("e => e.scrollWidth <= e.clientWidth")
+    assert "monospace" not in prose.locator("code").evaluate("e => getComputedStyle(e).fontFamily")
     assert_no_runtime_errors(errors)
 
 

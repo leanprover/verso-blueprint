@@ -2067,9 +2067,13 @@ are read back into separate reasons, with the `node` they concern.
 Lean first: one per language with realizations, informal text only when a link
 touches it, and none at all when the node has nothing beyond its Lean code and
 text. A view names its realizations' slugs and one `status` among `complete`,
-`unfinished`, `waiting` (local evidence passed, prerequisites open) and
-`unassessed`: the least finished of its realizations, with that realization's
-`role` when they disagree. It picks which result to name; the results stay per
+`unfinished`, `waiting` (local evidence passed, prerequisites open),
+`unassessed` and `linked`: the least finished of its realizations, with that
+realization's `role` when they disagree. A realization nothing checks, such as a
+reader's plain-text statement, lists in `checkedThrough` the complete links that
+tie it to a complete realization of its node, such as a reviewed correspondence
+to the checked Lean statement; its view is then `linked`, names those links in
+`through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
 realization. To read a node as a page does in, say, its Rocq view, take the view
 whose `language` is `rocq`, its realizations by slug, and the links touching
 them; a node with no such view has no Rocq realization.

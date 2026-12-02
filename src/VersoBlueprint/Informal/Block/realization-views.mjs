@@ -196,6 +196,7 @@ function applyCard(card) {
     card.segments.querySelectorAll("[data-bp-view-choice]").forEach(function (segment) {
       segment.setAttribute("aria-checked", String(segment.getAttribute("data-bp-view-choice") === view));
     });
+    syncRadioTabStops(card.segments);
   }
   if (card.switcher) {
     card.switcher.querySelectorAll("[data-bp-view-mark]").forEach(function (mark) {
@@ -345,6 +346,31 @@ function bindSwitcher(previewUtils, card) {
   });
 }
 
+// A row of radio buttons: one tab stop, on the checked button, and arrow keys
+// that choose the next or previous one, as a radio group does.
+function syncRadioTabStops(group) {
+  const radios = Array.from(group.querySelectorAll('[role="radio"]'));
+  const checked = radios.find(function (radio) { return radio.getAttribute("aria-checked") === "true"; }) || radios[0];
+  radios.forEach(function (radio) { radio.tabIndex = radio === checked ? 0 : -1; });
+}
+
+function bindRadioKeys(group) {
+  group.addEventListener("keydown", function (ev) {
+    const steps = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    if (!(ev.key in steps) && ev.key !== "Home" && ev.key !== "End") return;
+    const radios = Array.from(group.querySelectorAll('[role="radio"]'));
+    const index = radios.findIndex(function (radio) { return radio === document.activeElement; });
+    if (index < 0) return;
+    ev.preventDefault();
+    const next = ev.key === "Home" ? 0 : ev.key === "End" ? radios.length - 1
+      : (index + steps[ev.key] + radios.length) % radios.length;
+    radios[next].click();
+    // Choosing can rebuild the buttons, so focus whichever is checked now.
+    const checked = group.querySelector('[role="radio"][aria-checked="true"]');
+    if (checked instanceof HTMLElement) checked.focus();
+  });
+}
+
 // The narrow-screen row of views, built from the menu's choices; CSS shows it
 // instead of the menu button below the narrow breakpoint.
 function buildSegments(card) {
@@ -373,6 +399,7 @@ function buildSegments(card) {
     row.append(segment);
   }
   heading.after(row);
+  bindRadioKeys(row);
   return row;
 }
 
@@ -440,6 +467,7 @@ function renderBar() {
     button.addEventListener("click", function () { setPageView(view); });
     control.append(button);
   }
+  syncRadioTabStops(control);
   const summary = bar.querySelector(".bp_view_bar_summary");
   if (!pageView) {
     summary.hidden = true;
@@ -480,6 +508,7 @@ function buildBar() {
   label.className = "bp_view_bar_label";
   label.textContent = "View as";
   control.append(label);
+  bindRadioKeys(control);
   const summary = document.createElement("p");
   summary.className = "bp_view_bar_summary";
   summary.hidden = true;

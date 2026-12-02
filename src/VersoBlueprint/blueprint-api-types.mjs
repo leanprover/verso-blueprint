@@ -374,6 +374,7 @@
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
+ * @property {string[]} checkedThrough When nothing checks it, the complete links tying it to a complete realization of its node; otherwise empty.
  */
 
 /**
@@ -468,8 +469,9 @@
  * @typedef {Object} BlueprintRealizationView
  * @property {string} language Realization language, such as `lean` or `rocq`.
  * @property {string[]} realizations Slugs of the node's realizations in this language, in key order.
- * @property {"complete"|"unfinished"|"waiting"|"unassessed"} status The least finished of these realizations; `waiting` means local evidence passed and prerequisites are open.
+ * @property {"complete"|"unfinished"|"waiting"|"unassessed"|"linked"} status The least finished of these realizations; `waiting` means local evidence passed and prerequisites are open; `linked` means nothing checks them, but complete links tie them to checked content.
  * @property {string} role Role of the realization `status` names, when the realizations disagree; otherwise empty.
+ * @property {string[]} through For a `linked` view, the links tying its realizations to checked content; otherwise empty.
  */
 
 /**

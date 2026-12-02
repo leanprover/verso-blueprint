@@ -747,6 +747,13 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   color: var(--bp-color-status-success-text);
 }
 
+/* Checked through a complete link, not by itself: same colour, lighter weight,
+   so a review never reads as a kernel check. */
+.bp_realization_status_linked {
+  color: var(--bp-color-status-success-text);
+  font-weight: 500;
+}
+
 .bp_realization_status_open,
 .bp_realization_status_unfinished,
 .bp_realization_status_stale {
@@ -1046,7 +1053,8 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   font-weight: 700;
 }
 
-.bp_view_mark.bp_realization_status_complete .bp_view_mark_symbol {
+.bp_view_mark.bp_realization_status_complete .bp_view_mark_symbol,
+.bp_view_mark.bp_realization_status_linked .bp_view_mark_symbol {
   color: var(--bp-color-status-success-text);
 }
 
@@ -1519,9 +1527,21 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
 
 .bp_comparison_document pre {
   margin: 0;
+  overflow-x: auto;
   font-size: 0.8rem;
   line-height: 1.45;
   white-space: pre;
+}
+
+.bp_comparison_document_prose pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bp_comparison_document_prose pre,
+.bp_comparison_document_prose pre code {
+  font-family: var(--verso-text-font-family, inherit);
+  font-size: 0.9rem;
 }
 
 .bp_visually_hidden {
