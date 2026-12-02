@@ -124,7 +124,12 @@ structure NodeRegistrations where
   authoredOriginConflict : Bool := false
 deriving Inhabited, Repr
 
-private def NodeRegistrations.append (pending : NodeRegistrations) (incomingOrigin contributor : Name)
+/-- Pure origin resolution for a label's accumulated registrations. -/
+def NodeRegistrations.resolvedOrigin (pending : NodeRegistrations) : Name :=
+  pending.authoredOrigin?.getD pending.origin
+
+/-- Pure registration-bucket update, public for admission law proofs. -/
+def NodeRegistrations.append (pending : NodeRegistrations) (incomingOrigin contributor : Name)
     (incoming : Array SourceData.Registration) (isLocal authored : Bool) : NodeRegistrations :=
   let origin := if pending.contributors.isEmpty then incomingOrigin else pending.origin
   let authoredOriginConflict := pending.authoredOriginConflict ||
@@ -191,7 +196,8 @@ def ImportedConflict.message (conflict : ImportedConflict) : String :=
   if conflict.modules.isEmpty then reasons else
     reasons ++ "\nContributing modules: " ++ String.intercalate ", " (conflict.modules.toList.map toString)
 
-private def pushImportedConflict (conflicts : Array ImportedConflict)
+/-- Pure imported-conflict accumulator, public for admission law proofs. -/
+def pushImportedConflict (conflicts : Array ImportedConflict)
     (kind : ImportedConflictKind) (label : Name)
     (reasons : Array String := #[]) (modules : Array Name := #[]) : Array ImportedConflict :=
   let sortModules (modules : Array Name) := modules.qsort (fun a b => a.toString < b.toString)
@@ -205,7 +211,8 @@ private def pushImportedConflict (conflicts : Array ImportedConflict)
   else
     conflicts.push { kind, label, reasons, modules := sortModules modules }
 
-private def sortImportedConflicts (conflicts : Array ImportedConflict) : Array ImportedConflict :=
+/-- Pure canonical imported-conflict ordering, public for admission law proofs. -/
+def sortImportedConflicts (conflicts : Array ImportedConflict) : Array ImportedConflict :=
   conflicts.qsort fun a b =>
     ImportedConflictKind.rank a.kind < ImportedConflictKind.rank b.kind ||
       (ImportedConflictKind.rank a.kind == ImportedConflictKind.rank b.kind &&
@@ -213,50 +220,56 @@ private def sortImportedConflicts (conflicts : Array ImportedConflict) : Array I
 
 inductive Entry where
   | node (label origin contributor : Name) (contributions : Array SourceData.Registration)
-    (facts : List Record := []) (authored : Bool := false)
+    (facts : List Record)
   | blueprintAttributeLabel (moduleName : Name) (label : Label)
   | group (label : Name) (header : String)
   | author (label : Name) (info : AuthorInfo)
   | authoring (record : AuthoringRecord)
 deriving Inhabited, Repr
 
-private def addBlueprintAttributeLabel
+/-- Pure attribute-label catalog transition, public for admission law proofs. -/
+def addBlueprintAttributeLabel
     (modules : NameMap AttributeLabelCatalog) (moduleName : Name) (label : Label) :
     NameMap AttributeLabelCatalog :=
   modules.insert moduleName <|
     (modules.getD moduleName {}).insert label
 
-private def addLeanDeclLabel
+/-- Pure Lean-declaration-to-label index transition, public for admission law proofs. -/
+def addLeanDeclLabel
     (leanNameLabels : NameMap (Array Label)) (decl label : Name) : NameMap (Array Label) :=
   let decl := decl.eraseMacroScopes
   let labels := leanNameLabels.getD decl #[]
   leanNameLabels.insert decl (pushUnique labels label)
 
-private def addNodeLeanDeclLabels
+/-- Pure node-level Lean-declaration index transition, public for admission law proofs. -/
+def addNodeLeanDeclLabels
     (leanNameLabels : NameMap (Array Label)) (label : Name) (node : NodeInventory) :
     NameMap (Array Label) :=
   node.leanDecls.foldl (init := leanNameLabels) fun acc decl => addLeanDeclLabel acc decl label
 
-private def assembleNode (label : Label) (pending : NodeRegistrations)
+/-- Pure node assembly transition, public for admission law proofs. -/
+def assembleNode (label : Label) (pending : NodeRegistrations)
     (records : List Record) : Except (Array String) NodeInventory := do
   if pending.authoredOriginConflict then
     throw #[s!"Label {label} was independently introduced by authored contributions"]
   let assembled ← NodeAssembly.assemble label pending.registrations records
   return { assembled.node with
-    origin := pending.authoredOrigin?.getD pending.origin
+    origin := pending.resolvedOrigin
     modules := pending.contributors }
 
-private def State.installNode (state : State) (label : Label) (node : NodeInventory) : State :=
+/-- Pure accepted-node installation transition, public for admission law proofs. -/
+def State.installNode (state : State) (label : Label) (node : NodeInventory) : State :=
   { state with
     inventory := state.inventory.insert label node
     nextCount := max state.nextCount (node.count + 1)
     leanNameLabels := addNodeLeanDeclLabels state.leanNameLabels label node }
 
-private def insertFacts (facts records : List Record) : List Record :=
+/-- Pure selected-fact insertion transition, public for admission law proofs. -/
+def insertFacts (facts records : List Record) : List Record :=
   facts.foldl (fun records record => collector.insert record records) records
 
 /-- Assemble all ordinary stores before publishing any of them. -/
-private def State.addNode (state : State) (label : Label) (moduleName : Name)
+def State.addNode (state : State) (label : Label) (moduleName : Name)
     (incoming : SourceData.Registration) (facts : List Record) : Except (Array String) (State × NodeInventory) := do
   let previous := state.nodeRegistrations.getD label {}
   let origin := previous.authoredOrigin?.getD moduleName
@@ -269,7 +282,7 @@ private def State.addNode (state : State) (label : Label) (moduleName : Name)
     localFactRecords := insertFacts facts state.localFactRecords }, node)
 
 /-- Resolve every imported label against the complete decoded evidence set. -/
-private def State.reassembleImported (state : State) : State := Id.run do
+def State.reassembleImported (state : State) : State := Id.run do
   let mut assembled := { state with inventory := {}, leanNameLabels := {}, nextCount := 1 }
   let records := state.factRecords.reverse
   for (label, pending) in state.nodeRegistrations.toArray do
@@ -281,9 +294,10 @@ private def State.reassembleImported (state : State) : State := Id.run do
   return { assembled with importedConflicts := sortImportedConflicts assembled.importedConflicts }
 
 /-- Decode imports as raw evidence; resolution and node diagnostics happen once below. -/
-private def State.collectImportedEntry (state : State) : Entry → State
+def State.collectImportedEntry (state : State) : Entry → State
   | .authoring record => { state with authoringRecords := state.authoringRecords.push record }
-  | .node label origin contributor contributions facts authored =>
+  | .node label origin contributor contributions facts =>
+    let authored := contributions.any (·.claimsAuthoredNode)
     let pending := (state.nodeRegistrations.getD label {}).append origin contributor contributions false authored
     let records := insertFacts facts state.factRecords
     { state with
@@ -305,6 +319,23 @@ private def State.collectImportedEntry (state : State) : Entry → State
     else
       { state with authors := state.authors.insert label info }
 
+/-- Pure, total export of current-module entries, retaining each label's resolved origin. -/
+def State.exportEntries (mainModule : Name) (state : State) : Array Entry :=
+  let nodeEntries := state.nodeRegistrations.toArray.filterMap fun (name, pending) =>
+    if pending.localRegistrations.isEmpty then none
+    else
+      let facts := (state.localFactRecords.filter (fun record => record.label == name)).reverse
+      some <| Entry.node name pending.resolvedOrigin mainModule pending.localRegistrations facts
+  let attributeLabelEntries :=
+    state.localBlueprintAttributeLabelsByModule.toArray.flatMap fun (moduleName, labels) =>
+      labels.labels.map (Entry.blueprintAttributeLabel moduleName)
+  let groupEntries := state.localGroups.toArray.map fun (label, header) =>
+    Entry.group label header
+  let authorEntries := state.localAuthors.toArray.map fun (label, info) =>
+    Entry.author label info
+  nodeEntries ++ attributeLabelEntries ++ groupEntries ++ authorEntries ++
+    state.localAuthoringRecords.map Entry.authoring
+
 initialize informalExt : PersistentEnvExtension Entry Empty State ←
   registerPersistentEnvExtension {
     mkInitial := pure {}
@@ -315,26 +346,7 @@ initialize informalExt : PersistentEnvExtension Entry Empty State ←
       pure state.reassembleImported
     -- Export only local contributions, retaining the original label's module.
     exportEntriesFnEx env := fun state =>
-      let nodeEntries := state.nodeRegistrations.toArray.filterMap fun (name, pending) =>
-        if pending.localRegistrations.isEmpty then none else some <| (name, pending)
-      let nodeEntries := nodeEntries.map fun (name, pending) =>
-        let contributions := pending.localRegistrations
-        match state.inventory.get? name with
-        | some node =>
-          let facts := (state.localFactRecords.filter (fun record => record.label == name)).reverse
-          Entry.node name (pending.authoredOrigin?.getD node.origin) env.mainModule
-            contributions facts (contributions.any (·.claimsAuthoredNode))
-        | none => panic! s!"Blueprint invariant violated: local contributions for {name} have no origin"
-      let attributeLabelEntries :=
-        state.localBlueprintAttributeLabelsByModule.toArray.flatMap fun (moduleName, labels) =>
-          labels.labels.map (Entry.blueprintAttributeLabel moduleName)
-      let groupEntries := state.localGroups.toArray.map fun (label, header) =>
-        Entry.group label header
-      let authorEntries := state.localAuthors.toArray.map fun (label, info) =>
-        Entry.author label info
-      OLeanEntries.uniform
-        (nodeEntries ++ attributeLabelEntries ++ groupEntries ++ authorEntries ++
-          state.localAuthoringRecords.map Entry.authoring)
+      OLeanEntries.uniform (state.exportEntries env.mainModule)
   }
 
 section EnvOps
@@ -391,7 +403,8 @@ def sourceAt (node realization : Name) (role : Option Name) (language : Name)
       | none => .unavailable "Original source range unavailable at registration"
     payload }
 
-private def State.planAuthoring (state : State) (record : AuthoringRecord) :
+/-- Pure authoring-record staging transition, public for admission law proofs. -/
+def State.planAuthoring (state : State) (record : AuthoringRecord) :
     Except (Array Realizations.Diagnostic) State := do
   let issues := authoringRecordIssues (state.authoringRecords.push record)
   unless issues.isEmpty do throw issues
@@ -424,7 +437,8 @@ def stageNativeExpectation (id node expectedProposition : Name) :
     CoreM (Except (Array Realizations.Diagnostic) Unit) :=
   stageAuthoring id {} #[(node, expectedProposition)]
 
-private def State.recordAttributeLabel (state : State) (moduleName : Name) (label : Label) : State :=
+/-- Pure attribute-label recording transition, public for admission law proofs. -/
+def State.recordAttributeLabel (state : State) (moduleName : Name) (label : Label) : State :=
   let label := label.eraseMacroScopes
   { state with
     blueprintAttributeLabelsByModule :=
