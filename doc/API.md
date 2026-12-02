@@ -2026,6 +2026,29 @@ content. A document carries its captured text only for languages other than Lean
 and prose, whose content has its own previews. The projection copies registry
 results and evaluates nothing itself.
 
+`realizations.prerequisites` holds the requirements elsewhere that the node's open
+requirements wait on, directly or through others, so every chain can be followed
+from the node row alone. Each requirement carries its `ref` (the node, subject
+and name to look it up by), its `status` with prerequisites and `localStatus` on
+its own evidence, its `reasons` with stable diagnostic codes, the `waitsOn`
+references it is blocked by, and `inCycle`.
+
+### Why not complete?
+
+`lake exe vbp query why-not-complete <label>` answers why each of a node's
+realizations and links is not complete. The page's "Why not complete?" sections
+render the same records, computed by `Informal.RealizationDisplay.Node.explanations`
+from the node row. Each explanation has the subject (`kind`, `name`), its
+`status` and `localComplete`, its own `reasons`, the requirements still open in
+`blocking`, and in `causes` the requirements where the chains of what they wait
+on end: requirements whose own evidence fails or that sit in a cycle, possibly
+on other nodes. `start` is the reference to act on first: an open requirement
+whose own evidence fails, else the first cause, else the first open
+requirement. `note` is `no-requirements` when nothing checks the subject, or
+`unchecked-content` when some selected content has no check. Reasons a checker
+reports inside its explanation (dependencies it could not select, a Lean verdict)
+are read back into separate reasons, with the `node` they concern.
+
 `realizations.views` lists the ways to read the node that pages offer readers,
 Lean first: one per language with realizations, informal text only when a link
 touches it, and none at all when the node has nothing beyond its Lean code and

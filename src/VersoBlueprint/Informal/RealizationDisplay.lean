@@ -37,8 +37,34 @@ structure Document where
   text : String := ""
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- A requirement's address in readers' terms: the subject it constrains and its
+name. `node` is the label to look the subject up by: a realization's node, or a
+node at the source of a link. -/
+structure RequirementRef where
+  node : String
+  /-- `realization`, `declaration`, `link` or `claim`. -/
+  kind : String
+  /-- The realization's slug, or the link's name. -/
+  subject : String
+  /-- The declaration of a `declaration` requirement. -/
+  declaration : String := ""
+  /-- The claim of a `claim` requirement. -/
+  claim : String := ""
+  name : String
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
+/-- Why something is not met, with the registry's stable diagnostic code. -/
+structure Reason where
+  code : String
+  message : String
+  /-- The node a reason concerns, when it is another than the requirement's own,
+  such as a dependency without Lean code. -/
+  node : String := ""
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- Something that must hold for a realization to count, with its current result. -/
 structure Requirement where
+  ref : RequirementRef
   name : String
   /-- `check`, `review`, `proof` or `proves`. -/
   kind : String
@@ -51,11 +77,18 @@ structure Requirement where
   reviewer : String := ""
   /-- The declaration proving a `proof` or `proves` requirement. -/
   witness : String := ""
+  /-- Its result with its prerequisites: `complete`, `pending`, `blocked` or `unassessed`. -/
   status : String
+  /-- Its result on its own evidence, whatever its prerequisites' state. -/
+  localStatus : String
   /-- The selected review was made for different content. -/
   reviewOutOfDate : Bool := false
-  /-- Why the requirement is not met, as the registry explains it. -/
-  problems : Array String := #[]
+  /-- Why its own evidence does not meet it. -/
+  reasons : Array Reason := #[]
+  /-- Unfinished prerequisites it waits on, and the other members of its cycle. -/
+  waitsOn : Array RequirementRef := #[]
+  /-- It is a member of a cycle of requirements that require one another. -/
+  inCycle : Bool := false
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- One realization of a node. -/
@@ -74,6 +107,8 @@ structure Realization where
   /-- Local evidence passed, whatever the prerequisites' state. -/
   localComplete : Bool := false
   requirements : Array Requirement := #[]
+  /-- Reasons on the realization itself, beyond its requirements' own. -/
+  reasons : Array Reason := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
@@ -86,6 +121,7 @@ structure Claim where
   reviewOutOfDate : Bool := false
   /-- Reviewers named by the claim's required reviews. -/
   reviewers : Array String := #[]
+  requirements : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A directed relation between realizations, such as a proof proving a statement. -/
@@ -100,6 +136,10 @@ structure Link where
   /-- Reviewers named by the link's own required reviews. -/
   reviewers : Array String := #[]
   claims : Array Claim := #[]
+  /-- The link's own requirements; its claims hold theirs. -/
+  requirements : Array Requirement := #[]
+  /-- Reasons on the link itself, beyond its requirements' own. -/
+  reasons : Array Reason := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- One way to read a node: its realizations in one language. A reader switches a
@@ -124,6 +164,9 @@ structure Node where
   /-- The views a reader can switch between, Lean first. Empty when the node has
   nothing beyond its Lean code and informal text, so it offers no switch. -/
   views : Array View := #[]
+  /-- Requirements elsewhere that the node's open requirements wait on, directly
+  or through others: enough to follow every chain to where it ends. -/
+  prerequisites : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- Informal text: the block's prose, or TeX or Markdown it was imported from. The
@@ -194,6 +237,8 @@ structure Index where
   requirements : Std.HashMap Realizations.RequirementKey Realizations.Report.RequirementReport := {}
   /-- Requirements whose selected review was made for different content. -/
   staleReviews : Std.HashSet Realizations.RequirementKey := {}
+  /-- A node at the source of each link, to look the link up by. -/
+  linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
 
 def Index.build (registry : Translations.Registry) : Index := Id.run do
   let report := Realizations.Report.ofRegistry registry
@@ -212,7 +257,11 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     if evidence.selectedCurrentReview && mismatch == some Realizations.DiagnosticCode.staleContent then
       stale.insert evidence.requirement
     else stale
-  return { registry, report, slugs, requirements, staleReviews }
+  let linkNodes := report.translations.foldl (init := {}) fun nodes translation =>
+    match (translation.value.source ++ translation.value.target)[0]? with
+    | some endpoint => nodes.insert translation.value.key endpoint.realization.node
+    | none => nodes
+  return { registry, report, slugs, requirements, staleReviews, linkNodes }
 
 private def Index.address (index : Index) (key : Realizations.RealizationKey) : Address :=
   { node := key.node.toString (escape := false), slug := index.slugs.getD key "" }
@@ -243,20 +292,86 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
     (index.registry.document? key).map (·.text) |>.getD ""
   { name := documentName key.path, text }
 
+private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
+  let name (n : Name) := n.toString (escape := false)
+  let linkNode (link : Realizations.TranslationKey) := (index.linkNodes[link]?.map name).getD ""
+  match key.subject with
+  | .realization realization =>
+    { node := name realization.node, kind := "realization", subject := index.slugs.getD realization "",
+      name := name key.name }
+  | .declaration realization object =>
+    { node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
+      declaration := object.native, name := name key.name }
+  | .translation link =>
+    { node := linkNode link, kind := "link", subject := name link.name, name := name key.name }
+  | .claim claim =>
+    { node := linkNode claim.translation, kind := "claim", subject := name claim.translation.name,
+      claim := name claim.name, name := name key.name }
+
+/-- The registry's prefix for evidence that does not discharge its requirement. -/
+private def undischargedPrefix : String := "Evidence does not discharge requirement. "
+
+/-- A Lean check's verdict, as its `ProvedStatus.reportJson` explanation gives it,
+in a sentence. -/
+private def verdictSentence? (report : Json) : Option String := do
+  let verdict ← (report.getObjValAs? String "verdict").toOption
+  let sorries := (report.getObjValAs? (Array Json) "knownSorry").toOption.getD #[]
+  let field (entry : Json) (name : String) := (entry.getObjValAs? String name).toOption.getD ""
+  let places := sorries.map fun entry =>
+    let place := match field entry "location" with
+      | "statement" => "its statement"
+      | "proof" => "its proof"
+      | _ => "an unknown place"
+    if field entry "origin" == "dependency" then s!"{place}, through a dependency" else place
+  match verdict with
+  | "incomplete" =>
+    some s!"Lean found sorry in {" and ".intercalate places.toList.eraseDups}."
+  | "unverified" => some "Lean could not verify all of it."
+  | "missing" => some "The declaration is missing."
+  | "axiom-like" => some "It is axiom-like: it has no body to check."
+  | _ => none
+
+/-- A diagnostic as reasons. Checkers report details inside their explanation:
+dependency selection the dependencies it could not select, as a JSON array of
+diagnostics, and Lean checks their verdict, as a JSON object. Until observations
+carry structured details, read them back here. -/
+private def diagnosticReasons (d : Realizations.Diagnostic) : Array Reason := Id.run do
+  let plain := #[{ code := d.code, message := d.message : Reason }]
+  unless d.message.startsWith undischargedPrefix do return plain
+  let .ok detail := Json.parse (d.message.drop undischargedPrefix.length).toString | return plain
+  match detail with
+  | .arr items =>
+    let nested := items.filterMap fun item => do
+      let code ← (item.getObjValAs? String "code").toOption
+      let message ← (item.getObjValAs? String "message").toOption
+      let node := (item.getObjValAs? String "subject").toOption.getD ""
+      return { code, message, node : Reason }
+    return if nested.isEmpty then plain else nested
+  | report => return match verdictSentence? report with
+    | some message => #[{ code := d.code, message }]
+    | none => plain
+
+private def reasons (diagnostics : Array Realizations.Diagnostic) : Array Reason :=
+  diagnostics.flatMap diagnosticReasons
+
 private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
   let name (n : Name) := n.toString (escape := false)
-  let declaration := match key.subject with
-    | .declaration _ object => object.native
-    | _ => ""
+  let ref := index.ref key
+  let declaration := ref.declaration
   match index.requirements[key]? with
-  | none => { name := name key.name, kind := "", declaration, status := statusText .unassessed }
+  | none =>
+    { ref, name := name key.name, kind := "", declaration, status := statusText .unassessed,
+      localStatus := statusText .unassessed }
   | some report =>
     let result := report.result
     let base : Requirement := {
-      name := name key.name, kind := "", declaration
+      ref, name := name key.name, kind := "", declaration
       status := statusText result.status
+      localStatus := statusText report.localResult.status
       reviewOutOfDate := index.staleReviews.contains key
-      problems := if result.complete then #[] else result.diagnostics.map (·.message)
+      reasons := if report.localResult.complete then #[] else reasons report.localResult.diagnostics
+      waitsOn := result.blockedBy.filter (· != key) |>.map index.ref
+      inCycle := result.blockedBy.contains key
     }
     match report.value.expected with
     | .check validator => { base with kind := "check", validator := name validator }
@@ -264,6 +379,13 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
       { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
     | .proof _ witness => { base with kind := "proof", witness := witness.native }
     | .proves witness => { base with kind := "proves", witness := witness.native }
+
+/-- A subject's own reasons: its result's diagnostics that none of its requirements explains. -/
+private def Index.subjectReasons (index : Index) (result : Validation.Result)
+    (required : Array Realizations.RequirementKey) : Array Reason :=
+  let explained := required.flatMap fun key =>
+    (index.requirements[key]?.map (·.result.diagnostics)).getD #[]
+  if result.complete then #[] else reasons (result.diagnostics.filter (!explained.contains ·))
 
 private def Index.realization (index : Index) (report : Realizations.Report.RealizationReport) :
     Realization :=
@@ -278,6 +400,7 @@ private def Index.realization (index : Index) (report : Realizations.Report.Real
     status := statusText report.result.status
     localComplete := report.result.localComplete
     requirements := value.requirements.map index.requirement
+    reasons := index.subjectReasons report.result value.requirements
   }
 
 private def Index.link (index : Index) (assessed : Realizations.Report.Assessed Translations.Translation) :
@@ -291,6 +414,7 @@ private def Index.link (index : Index) (assessed : Realizations.Report.Assessed 
       status := statusText claim.result.status
       reviewOutOfDate := index.reviewOutOfDate claim.value.required
       reviewers := index.reviewers claim.value.required
+      requirements := claim.value.required.map index.requirement
     }
   {
     name := (value.key.name.toString (escape := false))
@@ -301,7 +425,31 @@ private def Index.link (index : Index) (assessed : Realizations.Report.Assessed 
     reviewOutOfDate := index.reviewOutOfDate value.required
     reviewers := index.reviewers value.required
     claims
+    requirements := value.required.map index.requirement
+    reasons := index.subjectReasons assessed.result
+      (value.required ++ (index.report.claims.filter (·.value.key.translation == value.key)
+        |>.flatMap (·.value.required)))
   }
+
+/-- Requirements outside `own` reached from them through unfinished prerequisites. -/
+private def Index.prerequisites (index : Index) (own : Array Realizations.RequirementKey) :
+    Array Requirement := Id.run do
+  let ownSet := own.foldl (fun set key => set.insert key) ({} : Std.HashSet Realizations.RequirementKey)
+  let mut seen := ownSet
+  let mut pending := own.toList
+  let mut found : Array Realizations.RequirementKey := #[]
+  while true do
+    match pending with
+    | [] => break
+    | key :: rest =>
+      pending := rest
+      let next := (index.requirements[key]?.map (·.result.blockedBy)).getD #[]
+      for dependency in next do
+        unless seen.contains dependency do
+          seen := seen.insert dependency
+          found := found.push dependency
+          pending := dependency :: pending
+  return found.map index.requirement
 
 /-- The display projection for one node label. -/
 def Index.node (index : Index) (label : Name) : Node :=
@@ -309,8 +457,107 @@ def Index.node (index : Index) (label : Name) : Node :=
     |>.qsort (fun a b => compare a.value.key b.value.key == .lt)
   let links := index.report.translations.filter fun translation =>
     (translation.value.source ++ translation.value.target).any (·.realization.node == label)
+  let ownKeys := own.flatMap (·.value.requirements) ++ links.flatMap (·.value.required) ++
+    (index.report.claims.filter (fun claim => links.any (·.value.key == claim.value.key.translation))
+      |>.flatMap (·.value.required))
   let realizations := own.map index.realization
   let links := links.map index.link
-  { realizations, links, views := views realizations links (label.toString (escape := false)) }
+  { realizations, links, views := views realizations links (label.toString (escape := false))
+    prerequisites := index.prerequisites ownKeys }
+
+/-! ## Why not complete?
+
+The answer to "why is this realization or link not complete?", for a reader and an
+agent alike: `vbp query why-not-complete <label>` prints these records, and the
+page renders the same records. Each explanation lists the requirements that are not
+complete, the one to act on first at the top: a requirement whose own evidence is
+missing, then the members of a cycle, then requirements waiting only on
+prerequisites elsewhere. Each says why in the registry's stable codes and names
+what it waits on, by an address the agent can look up next.
+-/
+
+/-- Why one realization or link of a node is not complete. -/
+structure Explanation where
+  /-- `realization` or `link`. A link explains its claims' requirements too. -/
+  kind : String
+  /-- The realization's slug, or the link's name. -/
+  name : String
+  status : String
+  /-- Local evidence passed; only prerequisites are open. -/
+  localComplete : Bool := false
+  /-- Reasons on the subject itself, beyond its requirements. -/
+  reasons : Array Reason := #[]
+  /-- Its requirements that are not complete, the one to act on first at the top. -/
+  blocking : Array Requirement := #[]
+  /-- Where their chains end: requirements, here or on other nodes, whose own
+  evidence fails or that sit in a cycle, reached through what `blocking` waits on.
+  The first is where to start. Empty when `blocking` already ends every chain. -/
+  causes : Array Requirement := #[]
+  /-- Where to act first: an open requirement here whose own evidence fails, else
+  where the first chain ends, else the first open requirement. -/
+  start : Option RequirementRef := none
+  /-- When nothing above explains the status: `no-requirements` (nothing checks it)
+  or `unchecked-content` (some selected content has no check). -/
+  note : String := ""
+deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+/-- The order to act in: own evidence first, then cycles, then prerequisites elsewhere. -/
+private def actionRank (requirement : Requirement) : Nat :=
+  if requirement.inCycle then 1
+  else if requirement.localStatus != "complete" then 0
+  else 2
+
+def blocking (requirements : Array Requirement) : Array Requirement :=
+  let open_ := requirements.filter (·.status != "complete")
+  (List.range 3).toArray.flatMap fun rank => open_.filter (actionRank · == rank)
+
+/-- Where a requirement's own evidence fails, or it sits in a cycle: a chain ends there. -/
+private def endsChain (requirement : Requirement) : Bool :=
+  requirement.inCycle || requirement.localStatus != "complete"
+
+/-- Follow what `blocking` waits on through `known` requirements to where each chain
+ends, in the order reached. -/
+private def causes (known : Array Requirement) (blocking : Array Requirement) : Array Requirement := Id.run do
+  let mut seen : Array RequirementRef := blocking.map (·.ref)
+  let mut pending := (blocking.flatMap (·.waitsOn)).toList
+  let mut found : Array Requirement := #[]
+  while true do
+    match pending with
+    | [] => break
+    | ref :: rest =>
+      pending := rest
+      if seen.contains ref then continue
+      seen := seen.push ref
+      let some requirement := known.find? (·.ref == ref) | continue
+      if requirement.status == "complete" then continue
+      if endsChain requirement then found := found.push requirement
+      pending := pending ++ requirement.waitsOn.toList
+  return found
+
+private def explanation (node : Node) (kind name status : String) (localComplete : Bool)
+    (reasons : Array Reason) (requirements : Array Requirement) : Option Explanation := Id.run do
+  if status == "complete" then return none
+  let blocking := blocking requirements
+  let known := node.realizations.flatMap (·.requirements) ++ node.links.flatMap (fun link =>
+    link.requirements ++ link.claims.flatMap (·.requirements)) ++ node.prerequisites
+  let note :=
+    if !blocking.isEmpty || !reasons.isEmpty then ""
+    else if requirements.isEmpty then "no-requirements"
+    else "unchecked-content"
+  let causes := causes known blocking
+  let start := (blocking.find? (actionRank · == 0)).orElse (fun _ => causes[0]?) |>.orElse (fun _ => blocking[0]?)
+  return some { kind, name, status, localComplete, reasons, blocking, causes, note, start := start.map (·.ref) }
+
+def Node.explainRealization? (node : Node) (realization : Realization) : Option Explanation :=
+  explanation node "realization" realization.slug realization.status realization.localComplete
+    realization.reasons realization.requirements
+
+def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
+  explanation node "link" link.name link.status false link.reasons
+    (link.requirements ++ link.claims.flatMap (·.requirements))
+
+/-- Why each of the node's realizations and links that is not complete is not. -/
+def Node.explanations (node : Node) : Array Explanation :=
+  node.realizations.filterMap node.explainRealization? ++ node.links.filterMap node.explainLink?
 
 end Informal.RealizationDisplay

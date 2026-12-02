@@ -373,6 +373,28 @@
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
+ * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
+ */
+
+/**
+ * A requirement's address: the subject it constrains and its name.
+ *
+ * @typedef {Object} BlueprintRequirementRef
+ * @property {string} node Label to look the subject up by: a realization's node, or a node at the source of a link.
+ * @property {"realization"|"declaration"|"link"|"claim"} kind Kind of subject.
+ * @property {string} subject The realization's slug, or the link's name.
+ * @property {string} declaration Declaration of a `declaration` requirement; otherwise empty.
+ * @property {string} claim Claim of a `claim` requirement; otherwise empty.
+ * @property {string} name Requirement name.
+ */
+
+/**
+ * Why something is not met, with the registry's stable diagnostic code.
+ *
+ * @typedef {Object} BlueprintRequirementReason
+ * @property {string} code Stable diagnostic code, such as `no-current-review`.
+ * @property {string} message Readable explanation.
+ * @property {string} node Node the reason concerns when it is another, such as a dependency without Lean code; otherwise empty.
  */
 
 /**
@@ -380,6 +402,7 @@
  * Fields that do not apply to its kind are empty strings.
  *
  * @typedef {Object} BlueprintRealizationRequirement
+ * @property {BlueprintRequirementRef} ref Its address.
  * @property {string} name Requirement name.
  * @property {"check"|"review"|"proof"|"proves"} kind What satisfies it.
  * @property {string} declaration Native name of the declaration a requirement on one declaration concerns.
@@ -387,9 +410,12 @@
  * @property {string} criterion Criterion of a `review`.
  * @property {string} reviewer Reviewer of a `review`.
  * @property {string} witness Declaration proving a `proof` or `proves` requirement.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result, with its prerequisites.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} localStatus Result on its own evidence, whatever its prerequisites' state.
  * @property {boolean} reviewOutOfDate Whether the selected review was made for different content.
- * @property {string[]} problems Why the requirement is not met, as the registry explains it.
+ * @property {BlueprintRequirementReason[]} reasons Why its own evidence does not meet it.
+ * @property {BlueprintRequirementRef[]} waitsOn Unfinished prerequisites it waits on, and the other members of its cycle.
+ * @property {boolean} inCycle Whether it sits in a cycle of requirements that require one another.
  */
 
 /**
@@ -402,6 +428,7 @@
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
  * @property {string[]} reviewers Reviewers named by the claim's required reviews.
+ * @property {BlueprintRealizationRequirement[]} requirements The claim's requirements.
  */
 
 /**
@@ -416,6 +443,8 @@
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
  * @property {string[]} reviewers Reviewers named by the link's own required reviews.
  * @property {BlueprintRealizationClaim[]} claims The link's claims.
+ * @property {BlueprintRealizationRequirement[]} requirements The link's own requirements; its claims hold theirs.
+ * @property {BlueprintRequirementReason[]} reasons Reasons on the link itself, beyond its requirements' own.
  */
 
 /**
@@ -435,6 +464,7 @@
  * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
  * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
  * @property {BlueprintRealizationView[]} views Views a reader can switch between, Lean first; empty when the node has nothing beyond its Lean code and informal text.
+ * @property {BlueprintRealizationRequirement[]} prerequisites Requirements elsewhere that the node's open requirements wait on, directly or through others.
  */
 
 /**

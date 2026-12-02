@@ -218,6 +218,14 @@ private def querySelectors : List QuerySelector := [
     withNode manifest label fun row _ _ => nodeStatusJson manifest row,
   QuerySelector.oneArg "frontier" "label" fun label manifest =>
     withNode manifest label fun row node entry => frontierJson manifest row node entry,
+  -- The records the page's "Why not complete?" popups render, from the same function.
+  QuerySelector.oneArg "why-not-complete" "label" fun label manifest =>
+    withNode manifest label fun row _ _ =>
+      responseJson [
+        ("label", nameJson row.label),
+        ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
+        ("explanations", toJson row.realizations.explanations)
+      ],
   QuerySelector.oneArg "uses" "label" fun label manifest =>
     withNode manifest label fun _ node _ =>
       responseJson [

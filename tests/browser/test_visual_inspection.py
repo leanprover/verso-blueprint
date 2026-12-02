@@ -483,7 +483,7 @@ def test_status_opens_its_realization(named_site, page: Page):
     rows.nth(1).locator("button.bp_realization_open").first.click()
     panel = page.locator(".bp_realization_popup_realization").filter(visible=True)
     expect(panel.locator(".bp_preview_panel_title")).to_have_text("Rocq statement")
-    expect(panel).to_contain_text("Nothing checks this realization yet")
+    expect(panel.locator(".bp_explain_note")).to_contain_text("no-requirements Nothing checks this yet")
     expect(panel.locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insert")
     links = panel.locator(".bp_realization_popup_links button")
     expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement → Lean statement"])
@@ -609,4 +609,32 @@ def test_narrow_cards_switch_from_a_row_of_views(named_site, page: Page):
     expect(segments.nth(1)).to_have_attribute("aria-checked", "true")
     expect(page.locator(f'[data-bp-view-panel="rocq"]{owner}')).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert_no_runtime_errors(errors)
+
+
+def test_lean_mark_says_why_not_complete(named_site, page: Page):
+    """A Lean mark's preview names where to start and follows what it waits on."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    card = page.locator('.bp_wrapper[data-bp-owner="status_proof_open"]').first
+    card.locator(".bp_extra_slot_code .bp_code_link").hover()
+    panel = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    why = panel.locator(".bp_explain")
+    expect(why).to_be_visible()
+    start = why.locator(".bp_explain_first")
+    expect(start).to_have_count(1)
+    expect(start).to_contain_text("check-not-passed Lean found sorry in its proof.")
+    # The proof also waits on a dependency without Lean code, on another node.
+    expect(why).to_contain_text("missing-native-contract Dependency has no ordinary native declarations (status_ready)")
+    assert_no_runtime_errors(errors)
+
+
+def test_link_comparison_says_why_not_complete(named_site, page: Page):
+    """A link's comparison starts its explanation at the review it is missing."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FrocqStatement")
+    panel = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    start = panel.locator(".bp_explain .bp_explain_first")
+    expect(start).to_contain_text("Mathematical correspondence review by BobMock")
+    expect(start).to_contain_text("no-current-review No current approval selected")
     assert_no_runtime_errors(errors)

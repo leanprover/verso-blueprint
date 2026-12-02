@@ -222,6 +222,13 @@ export function startRealizationPopups(previewUtils) {
   function start() {
     bindAllRealizationPopups(previewUtils, document);
     openAddressed();
+    // A link to another popup's address, such as a requirement's subject in an
+    // explanation, opens that popup in place of the current one.
+    window.addEventListener("hashchange", function () {
+      if (!hashPopup()) return;
+      popups.forEach(function (popup) { popup.close(); });
+      openAddressed();
+    });
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);
