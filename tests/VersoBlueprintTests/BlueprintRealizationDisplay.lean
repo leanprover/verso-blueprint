@@ -67,6 +67,15 @@ run_cmd liftTermElabM do
   let some proseView := node.views[1]? | throwError "Missing prose view"
   ensure (proseView.status == "unassessed" && proseView.role == "")
     s!"Agreeing realizations name no role: {repr proseView}"
+  -- Nothing checks prose, and the correspondence waits for Alice's review.
+  let explanations := node.explanations
+  ensure (explanations.all fun e => e.kind != "realization" || e.name.startsWith "verso." && e.note == "no-requirements")
+    s!"Only unchecked prose is unfinished among the realizations: {repr explanations}"
+  let some why := explanations.find? (·.name == "proseCorrespondence") | throwError "Missing link explanation"
+  ensure (why.blocking.map (·.name) == #["aliceReview"] &&
+      why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
+      why.start == why.blocking[0]?.map (·.ref))
+    s!"The correspondence starts at its missing review: {repr why}"
 
 /-- Views are offered only beyond Lean code and text, and name the least finished realization. -/
 private def realization (slug language role status : String) (localComplete := false) :
@@ -86,6 +95,31 @@ run_cmd liftTermElabM do
     s!"Lean comes first and unlinked prose is no view: {repr views}"
   ensure (views.map (fun v => (v.status, v.role)) == #[("unfinished", "proof"), ("waiting", "proof")])
     s!"A view names its least finished realization: {repr views}"
+
+/-- Own failing evidence comes first; a cycle is marked on each member; chains are
+followed through prerequisites to where they end. -/
+private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=
+  { node, kind := "realization", subject, name }
+
+private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : String)
+    (waitsOn : Array RealizationDisplay.RequirementRef := #[]) (inCycle := false) :
+    RealizationDisplay.Requirement :=
+  { ref := r, name := r.name, kind := "check", status, localStatus, waitsOn, inCycle }
+
+run_cmd liftTermElabM do
+  let waiting := requirement (ref "lean.proof" "waits") "blocked" "complete" #[ref "lean.proof" "dep" "m"]
+  let cyclic := requirement (ref "lean.proof" "a") "blocked" "complete" #[ref "lean.proof" "b"] (inCycle := true)
+  let failing := requirement (ref "lean.proof" "own") "pending" "pending"
+  let elsewhere := requirement (ref "lean.proof" "dep" "m") "pending" "pending"
+  let proof : RealizationDisplay.Realization :=
+    { slug := "lean.proof", language := "lean", project := "P", role := "proof", status := "blocked",
+      requirements := #[waiting, cyclic, failing] }
+  let node : RealizationDisplay.Node := { realizations := #[proof], prerequisites := #[elsewhere] }
+  let some why := node.explanations[0]? | throwError "Missing explanation"
+  ensure (why.blocking.map (·.name) == #["own", "a", "waits"])
+    s!"Own evidence, then cycles, then prerequisites: {repr why.blocking}"
+  ensure (why.causes.map (·.ref.node) == #["m"] && why.start == some (ref "lean.proof" "own"))
+    s!"Chains end elsewhere, but own failing evidence comes first: {repr why}"
 
 run_cmd liftCoreM <| Realizations.Authoring.configureProject project
 

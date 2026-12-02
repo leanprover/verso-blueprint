@@ -228,6 +228,155 @@ private def claimSection (claim : Claim) : Html :=
     </section>
   }}
 
+/-- `mathematicalCorrespondence` as `mathematical correspondence`. -/
+private def words (name : String) : String :=
+  name.foldl (fun out c => if c.isUpper then out ++ " " ++ c.toLower.toString else out.push c) ""
+
+private def requirementText (requirement : Requirement) : Html :=
+  let code (name : String) : Html := {{ <code>{{.text name}}</code> }}
+  let declaration := if requirement.declaration.isEmpty then Lean.Html.text "it" else code requirement.declaration
+  match requirement.kind, requirement.validator with
+  | "check", "lean.declarationCompleteness" => {{ "Lean checks that " {{declaration}} " is complete" }}
+  | "check", "lean.declarationStatement" => {{ "Lean checks the statement of " {{declaration}} }}
+  | "check", "lean.ownTypeProof" => {{ "Lean checks that " {{declaration}} " proves its stated type" }}
+  | "check", validator => {{ {{code validator}} " checks " {{declaration}} }}
+  | "review", _ =>
+    .text s!"{(words requirement.criterion).capitalize} review by {requirement.reviewer}"
+  | "proof", _ | "proves", _ => {{ {{code requirement.witness}} " proves it" }}
+  | _, _ => .text requirement.name
+
+private def requirementStatus (requirement : Requirement) : StatusText :=
+  if requirement.reviewOutOfDate then { text := "↻ review out of date", classSuffix := "stale" }
+  else if requirement.status != "complete" && requirement.localStatus == "complete" then
+    { text := "◐ waiting on prerequisites", classSuffix := "open" }
+  else match requirement.status with
+    | "complete" => { text := "✓ met", classSuffix := "complete" }
+    | "pending" => { text := "◐ open", classSuffix := "open" }
+    | "blocked" => { text := "⚠ blocked", classSuffix := "unfinished" }
+    | _ => { text := "not assessed", classSuffix := "unassessed" }
+
+private def reasonItem (reason : Reason) : Html :=
+  let about := if reason.node.isEmpty then Html.empty else {{ " ("<code>{{.text reason.node}}</code>")" }}
+  {{ <li class="bp_explain_reason"><code>{{.text reason.code}}</code>" "{{.text reason.message}}{{about}}</li> }}
+
+private def reasonList (reasons : Array Reason) : Html :=
+  if reasons.isEmpty then .empty
+  else {{ <ul class="bp_explain_reasons">{{Html.seq (reasons.map reasonItem)}}</ul> }}
+
+private def requirementItem (requirement : Requirement) : Html :=
+  {{
+    <li class="bp_realization_requirement">
+      <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
+      {{statusBadge (requirementStatus requirement)}}
+      {{reasonList requirement.reasons}}
+    </li>
+  }}
+
+/-- A slug such as `rocq.statement` read as "Rocq statement". -/
+private def slugName (slug : String) : String :=
+  match slug.splitOn "." with
+  | [language, role] => realizationName language ((role.splitOn "-").headD role)
+  | _ => slug
+
+/-- A requirement's subject in readers' terms, from `owner`'s card. A realization
+of the card's own node links to its popup. -/
+private def refSubject (owner : String) (ref : RequirementRef) (linkRefs : Bool := true) : Html :=
+  let elsewhere := if ref.node == owner || ref.node.isEmpty then "" else s!" of {ref.node}"
+  match ref.kind with
+  | "realization" | "declaration" =>
+    let name := slugName ref.subject ++ elsewhere
+    let text : Html := if ref.declaration.isEmpty then .text name
+      else {{ {{.text s!"{name}, "}}<code>{{.text ref.declaration}}</code> }}
+    if linkRefs && ref.node == owner then
+      .element "a" #[("href", s!"#bp-realization={ref.node}%2F{ref.subject}")] text
+    else text
+  | "claim" => .text s!"claim {ref.claim} of link {ref.subject}"
+  | _ => .text s!"link {ref.subject}"
+
+private def refItem (owner : String) (linkRefs : Bool) (ref : RequirementRef) : Html :=
+  {{ <li>{{refSubject owner ref linkRefs}}{{.text s!" · {ref.name}"}}</li> }}
+
+/-- What a note code means for readers. -/
+private def noteText : String → String
+  | "no-requirements" => "Nothing checks this yet, so it is not assessed."
+  | "unchecked-content" => "Some of its selected content has no check yet, so it is not assessed."
+  | other => other
+
+/-- The "Why not complete?" answer for one realization or link: the records
+`vbp query why-not-complete` prints, in the order to act on them. With `linkRefs`,
+the card's own realizations link to their popups. -/
+def explanationHtml (owner : String) (explanation : Explanation) (linkRefs : Bool := true) : Html :=
+  let note := if explanation.note.isEmpty then Html.empty else {{
+    <p class="bp_explain_note"><code>{{.text explanation.note}}</code>" "{{.text (noteText explanation.note)}}</p>
+  }}
+  let lead := if explanation.localComplete then
+      {{ <p class="bp_explain_lead">"Its own evidence passes; it waits on prerequisites."</p> }}
+    else Html.empty
+  -- The explanation names where to act first; that step is marked.
+  let isStart (requirement : Requirement) := explanation.start == some requirement.ref
+  let causes := explanation.causes.map fun requirement =>
+    let first := isStart requirement
+    .element "li" #[("class", if first then "bp_explain_step bp_explain_first" else "bp_explain_step")] {{
+      {{if first then {{ <span class="bp_explain_first_label">"Start here"</span> }} else Html.empty}}
+      <div class="bp_explain_step_head">
+        <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
+        {{statusBadge (requirementStatus requirement)}}
+      </div>
+      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs}}{{.text s!" · {requirement.ref.name}"}}</span>
+      {{reasonList requirement.reasons}}
+    }}
+  let steps := explanation.blocking.map fun requirement =>
+    let first := isStart requirement
+    let waits := if requirement.waitsOn.isEmpty then Html.empty else {{
+      <div class="bp_explain_waits">
+        <span>{{.text (if requirement.inCycle then "In a cycle with" else "Waits on")}}</span>
+        <ul>{{Html.seq (requirement.waitsOn.map (refItem owner linkRefs))}}</ul>
+      </div>
+    }}
+    let cycle := if requirement.inCycle then {{
+      <p class="bp_explain_cycle">"These requirements require one another, so none can complete, whatever their own evidence."</p>
+    }} else Html.empty
+    .element "li" #[("class", if first then "bp_explain_step bp_explain_first" else "bp_explain_step")] {{
+      {{if first then {{ <span class="bp_explain_first_label">"Start here"</span> }} else Html.empty}}
+      <div class="bp_explain_step_head">
+        <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
+        {{statusBadge (requirementStatus requirement)}}
+      </div>
+      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs}}{{.text s!" · {requirement.ref.name}"}}</span>
+      {{reasonList requirement.reasons}}
+      {{waits}}
+      {{cycle}}
+    }}
+  {{
+    <section class="bp_explain" aria-label="Why not complete?">
+      <span class="bp_comparison_label">"Why not complete?"</span>
+      {{lead}}
+      {{note}}
+      {{reasonList explanation.reasons}}
+      {{if steps.isEmpty then Html.empty else {{
+        <div class="bp_explain_group">
+          {{if causes.isEmpty then Html.empty else {{ <span class="bp_explain_group_label">"Open here"</span> }}}}
+          <ol class="bp_explain_steps">{{Html.seq steps}}</ol>
+        </div>
+      }}}}
+      {{if causes.isEmpty then Html.empty else {{
+        <div class="bp_explain_group">
+          <span class="bp_explain_group_label">"Where what they wait on ends"</span>
+          <ol class="bp_explain_steps">{{Html.seq causes}}</ol>
+        </div>
+      }}}}
+    </section>
+  }}
+
+/-- Why each of `rows` that is not complete is not, each under its name. -/
+def explanationsFor (owner : String) (node : Node) (rows : Array Realization) (linkRefs : Bool := true) : Html :=
+  Html.seq <| rows.filterMap fun r => (node.explainRealization? r).map fun explanation => {{
+    <div class="bp_explain_of">
+      <span class="bp_explain_of_name">{{.text (realizationName r.language r.role)}}</span>
+      {{explanationHtml owner explanation linkRefs}}
+    </div>
+  }}
+
 /-- The comparison a link opens, as a template the page fills with previews. -/
 private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
   let claims := link.claims.filter (!·.interpretation.isEmpty)
@@ -243,6 +392,7 @@ private def comparison (previews : Previews) (owner : String) (node : Node) (lin
         {{linkReview}}
         {{Html.seq <| claims.map claimSection}}
       </div>
+      {{((node.explainLink? link).map (explanationHtml owner)).getD .empty}}
       <div class="bp_comparison_sides">{{comparisonSides previews owner node link}}</div>
     </div>
   }}
@@ -278,49 +428,18 @@ private def linkItem (previews? : Option Previews) (owner : String) (node : Node
     </li>
   }}
 
-/-- `mathematicalCorrespondence` as `mathematical correspondence`. -/
-private def words (name : String) : String :=
-  name.foldl (fun out c => if c.isUpper then out ++ " " ++ c.toLower.toString else out.push c) ""
-
-private def requirementText (requirement : Requirement) : Html :=
-  let code (name : String) : Html := {{ <code>{{.text name}}</code> }}
-  let declaration := if requirement.declaration.isEmpty then Lean.Html.text "it" else code requirement.declaration
-  match requirement.kind, requirement.validator with
-  | "check", "lean.declarationCompleteness" => {{ "Lean checks that " {{declaration}} " is complete" }}
-  | "check", "lean.declarationStatement" => {{ "Lean checks the statement of " {{declaration}} }}
-  | "check", "lean.ownTypeProof" => {{ "Lean checks that " {{declaration}} " proves its stated type" }}
-  | "check", validator => {{ {{code validator}} " checks " {{declaration}} }}
-  | "review", _ =>
-    .text s!"{(words requirement.criterion).capitalize} review by {requirement.reviewer}"
-  | "proof", _ | "proves", _ => {{ {{code requirement.witness}} " proves it" }}
-  | _, _ => .text requirement.name
-
-private def requirementStatus (requirement : Requirement) : StatusText :=
-  if requirement.reviewOutOfDate then { text := "↻ review out of date", classSuffix := "stale" }
-  else match requirement.status with
-    | "complete" => { text := "✓ met", classSuffix := "complete" }
-    | "pending" => { text := "◐ open", classSuffix := "open" }
-    | "blocked" => { text := "⚠ blocked", classSuffix := "unfinished" }
-    | _ => { text := "not assessed", classSuffix := "unassessed" }
-
-private def requirementItem (requirement : Requirement) : Html :=
-  {{
-    <li class="bp_realization_requirement">
-      <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
-      {{statusBadge (requirementStatus requirement)}}
-      {{Html.seq <| requirement.problems.map fun problem => {{
-        <span class="bp_realization_requirement_problem">{{.text problem}}</span>
-      }}}}
-    </li>
-  }}
-
 /-- The popup for one realization, as a template the page fills with previews. -/
 private def realizationPopup (previews : Previews) (owner : String) (node : Node) (realization : Realization) : Html :=
   let address : Address := { node := owner, slug := realization.slug }
   let (_, content) := sideContent previews owner node address
-  let requirements := if realization.requirements.isEmpty then
-      {{ <p class="bp_comparison_note">"Nothing checks this realization yet, so it is not assessed."</p> }}
-    else {{ <ul class="bp_realization_requirements">{{Html.seq <| realization.requirements.map requirementItem}}</ul> }}
+  let requirements := match node.explainRealization? realization with
+    | some explanation => explanationHtml owner explanation
+    | none => {{
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Requirements"</span>
+        <ul class="bp_realization_requirements">{{Html.seq <| realization.requirements.map requirementItem}}</ul>
+      </section>
+    }}
   let links := node.links.filter fun link => (link.source ++ link.target).contains address
   let linksHtml := if links.isEmpty then
       {{ <p class="bp_comparison_note">"No links touch this realization."</p> }}
@@ -343,10 +462,7 @@ private def realizationPopup (previews : Previews) (owner : String) (node : Node
           <div class="bp_comparison_side_body">{{content}}</div>
         </div>
       </section>
-      <section class="bp_realization_detail_part">
-        <span class="bp_comparison_label">"Requirements"</span>
-        {{requirements}}
-      </section>
+      {{requirements}}
       <section class="bp_realization_detail_part">
         <span class="bp_comparison_label">"Links"</span>
         {{linksHtml}}
@@ -531,10 +647,10 @@ private def viewPanel (previews : Previews) (owner : String) (node : Node) (view
         seen := seen.push names
         parts := parts.push (sideContent previews owner node { node := owner, slug := r.slug }).2
       return {{ <div class="bp_realization_view_content">{{Html.seq parts}}</div> }}
-  let requirements := rows.flatMap (·.requirements)
-  let requirementsHtml := if requirements.isEmpty then
-      {{ <p class="bp_comparison_note">"Nothing checks these realizations yet, so they are not assessed."</p> }}
-    else {{ <ul class="bp_realization_requirements">{{Html.seq <| requirements.map requirementItem}}</ul> }}
+  -- Each realization that is not complete says why; complete ones list their requirements.
+  let requirementsHtml := Html.seq <| rows.map fun r =>
+    if (node.explainRealization? r).isSome then explanationsFor owner node #[r]
+    else {{ <ul class="bp_realization_requirements">{{Html.seq <| r.requirements.map requirementItem}}</ul> }}
   let addresses := rows.map fun r => ({ node := owner, slug := r.slug } : Address)
   let links := node.links.filter fun link => (link.source ++ link.target).any addresses.contains
   let linksHtml := if links.isEmpty then

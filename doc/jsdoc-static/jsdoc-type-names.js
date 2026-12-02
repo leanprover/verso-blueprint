@@ -36,6 +36,8 @@
     "BlueprintVerificationGap",
     "BlueprintDeclarationKind",
     "BlueprintRealizationAddress",
+    "BlueprintRequirementRef",
+    "BlueprintRequirementReason",
     "BlueprintRealizationClaim",
     "BlueprintRealizationRequirement",
     "BlueprintRealizationDocument",

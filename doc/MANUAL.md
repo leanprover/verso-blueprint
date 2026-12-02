@@ -1787,6 +1787,18 @@ checked-environment API form the trusted boundary of that theorem.
 For agents, use `lake exe vbp query status <label>` after building the current
 sources; see [API](API.md#lean-completeness-evidence).
 
+A statement's Lean mark preview says why its Lean realizations are not complete
+("Why not complete?"), and so do a realization's popup, a link's comparison and a
+card's other views. Each lists the requirements still open, with the place to act
+first marked "Start here": an open requirement whose own evidence fails, else
+where the chain of what they wait on ends, possibly on another node, such as a
+dependency without Lean code. Each requirement gives its reasons with the
+registry's stable codes (`check-not-passed`, `no-current-review`,
+`missing-native-contract`, …), what it waits on, and whether it sits in a cycle of
+requirements that require one another. Agents read the same records with
+`lake exe vbp query why-not-complete <label>`; see
+[API](API.md#why-not-complete).
+
 Red graph warning markers identify unresolved Blueprint references. Missing native
 declarations and unavailable sources remain detailed assessment diagnostics.
 Missing informal coverage is informational; it does not create a prose

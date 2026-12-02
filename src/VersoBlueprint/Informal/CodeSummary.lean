@@ -12,6 +12,7 @@ import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Informal.LeanCodeLink
 import VersoBlueprint.Lib.HoverRender
+import VersoBlueprint.Informal.Block.RealizationsSection
 
 namespace Informal
 namespace CodeSummary
@@ -526,9 +527,14 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
     appendRenderHealthSummary (statusMark.title) renderHealth
   let label := Data.Label.publicString data.label
   let lead? := if source.isEmpty then none else some statusMark.lead
+  -- Why the Lean realizations are not complete: the records `vbp query
+  -- why-not-complete` prints. Their popups may not be on the page, so no links.
+  let leanRows := data.realizations.realizations.filter (·.language == "lean")
+  let why := RealizationsSection.explanationsFor label data.realizations leanRows (linkRefs := false)
   { statusMark := if source.isEmpty then none else some statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title (title?.getD label) label
-      (renderSummaryPreview cdata hrefOf lead?) (statusVisual (!source.isEmpty) statusMark) renderHealth }
+      (.seq #[renderSummaryPreview cdata hrefOf lead?, why]) (statusVisual (!source.isEmpty) statusMark)
+      renderHealth }
 
 end CodeSummary
 end Informal

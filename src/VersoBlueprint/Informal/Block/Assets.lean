@@ -857,6 +857,110 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.85rem;
 }
 
+/* "Why not complete?": the requirements still open, the one to act on first at
+   the top, each with its reasons in the registry's codes and what it waits on. */
+.bp_explain {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bp_explain_lead,
+.bp_explain_note,
+.bp_explain_cycle {
+  margin: 0;
+  color: var(--bp-color-text-muted);
+}
+
+.bp_explain_steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_explain_step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: var(--bp-radius-sm);
+}
+
+.bp_explain_first {
+  border-color: var(--bp-color-status-warning-border);
+  background: var(--bp-color-status-warning-surface);
+}
+
+.bp_explain_first_label {
+  color: var(--bp-color-status-warning-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp_explain_step_head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+.bp_explain_where {
+  color: var(--bp-color-text-faint);
+  font-size: 0.8125rem;
+}
+
+.bp_explain_reasons,
+.bp_explain_waits ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+}
+
+.bp_explain_reasons code,
+.bp_explain_note code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_explain_waits {
+  font-size: 0.85rem;
+}
+
+.bp_explain_waits > span {
+  color: var(--bp-color-text-muted);
+  font-weight: 600;
+}
+
+.bp_explain_group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bp_explain_group_label {
+  color: var(--bp-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bp_explain_of {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bp_explain_of_name {
+  font-weight: 600;
+  color: var(--bp-color-text-strong);
+}
+
 /* Views (realization-views.mjs). A card shows one realization language at a time;
    parts of other views are hidden. The heading's switcher names the view shown. */
 [data-bp-view-hidden],
