@@ -1658,6 +1658,42 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions
+        ["--output", "_out/custom", "--rosetta-bundle", "analysis.json"] {} with
+    | .ok opts =>
+        opts.output.toString == "_out/custom" &&
+          opts.rosettaBundle?.map System.FilePath.toString == some "analysis.json"
+    | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--rosetta-bundle"] {} with
+    | .ok _ => false
+    | .error err => err.contains "Missing filename"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--rosetta-bundle", ""] {} with
+    | .ok _ => false
+    | .error err => err == "empty path after --rosetta-bundle"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions
+        ["--rosetta-bundle", "a.json", "--rosetta-bundle", "b.json"] {} with
+    | .ok _ => false
+    | .error err => err == "--rosetta-bundle may only be given once"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
     match VersoBlueprint.Vbp.Main.parseSiteOptions ["--site", "_out/custom", "node", "addition_assoc"] {} with
     | .ok opts =>
         opts.site.toString == "_out/custom" &&

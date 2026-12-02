@@ -43,7 +43,12 @@ private def manualNodeAttrs (node : Informal.Graft.BlueprintNode) :
     Array (String × String) :=
   setClassAttr node.renderedAttrs (manualNodeClass node)
 
-private def manualBlockRenderConfig : Informal.PreviewManifest.BlockRender.RenderConfig :=
+private def graftIdPrefix (id : Verso.Multi.InternalId) : String :=
+  s!"bp-graft-{(toJson id).compress}"
+
+private def manualBlockRenderConfig (id : Verso.Multi.InternalId) :
+    Informal.PreviewManifest.BlockRender.RenderConfig :=
+  let idPrefix := graftIdPrefix id
   {
     wrapperClass := "bp_graft_node_blueprint"
     codeBodyClass := "bp_graft_code_body"
@@ -51,15 +56,16 @@ private def manualBlockRenderConfig : Informal.PreviewManifest.BlockRender.Rende
       wrapClass := fun kind => "bp_relation_wrap bp_graft_" ++ kind.key ++ "_wrap"
       idPrefix := fun kind entry =>
         match kind with
-        | .group => s!"bp-graft-group-{entry.label}"
-        | .uses => "bp-graft-uses"
-        | .usedBy => "bp-graft-used-by"
+        | .group => s!"{idPrefix}-group-{entry.label}"
+        | .uses => s!"{idPrefix}-uses"
+        | .usedBy => s!"{idPrefix}-used-by"
     }
   }
 
-private def manualManifestRenderConfig : Informal.Graft.ManifestRenderConfig :=
+private def manualManifestRenderConfig (id : Verso.Multi.InternalId) :
+    Informal.Graft.ManifestRenderConfig :=
   {
-    blockRenderConfig := manualBlockRenderConfig
+    blockRenderConfig := manualBlockRenderConfig id
     nodeAttrs := manualNodeAttrs
   }
 
@@ -82,7 +88,8 @@ private def renderLeanCodePreviewBody?
   let some panel ← ExtensionDecode.report? (RenderingResolution.codePanelByKey state key)
     | pure none
   let body ← match panel.preview.source with
-    | .inlineBlocks _label blocks _sourceLocation => renderManualBlocks goB blocks
+    | .inlineBlocks _label blocks _sourceLocation =>
+      VersoBlueprint.Html.scopeIds (graftIdPrefix id) <$> renderManualBlocks goB blocks
     | .externalDecl decl =>
       pure (Informal.ExternalCode.renderPreviewHtml #[decl]
         (Informal.Resolve.resolveInformalDeclHref? state label)
@@ -141,7 +148,10 @@ private def renderManualGraftNode
           renderNotice "bp_graft_node_notice" "error"
             "Blueprint node has no cached content" node.key
       else
-        let body ← if preview.hasRenderedBody then renderManualBlocks goB preview.blocks
+        let body ← if preview.hasRenderedBody then
+            let rendered ← renderManualBlocks goB preview.blocks
+            pure <| if preview.target == some id then rendered
+              else VersoBlueprint.Html.scopeIds (graftIdPrefix id) rendered
           else pure (externalBody?.getD .empty)
         let (codeBodies, codeData) ←
           if !placement.showsCode then
@@ -155,7 +165,7 @@ private def renderManualGraftNode
           codeData := withFacetExternalChecks codeData resolved.data.codeData
         }
         pure <| Informal.Graft.renderNodeWithContent
-          { manualManifestRenderConfig with
+          { manualManifestRenderConfig id with
             nodeAttrs := fun node => state.htmlId id ++ manualNodeAttrs node }
           node
           entry
