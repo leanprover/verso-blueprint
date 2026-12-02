@@ -102,12 +102,71 @@ structure Link where
   claims : Array Claim := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- One way to read a node: its realizations in one language. A reader switches a
+card, or a whole page, between views; an agent asks for one by language. -/
+structure View where
+  language : String
+  /-- Slugs of the node's realizations in this language, in key order. -/
+  realizations : Array String := #[]
+  /-- The least finished of these realizations: `complete` when all are; otherwise
+  `unfinished`, then `waiting` (local evidence passed, prerequisites open), then
+  `unassessed`. Results stay per realization; this only picks which one to name. -/
+  status : String
+  /-- The role of the realization `status` names, when its realizations disagree. -/
+  role : String := ""
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- Everything a node shows about its realizations. Empty when nothing was captured. -/
 structure Node where
   realizations : Array Realization := #[]
   /-- Links with an endpoint among this node's realizations. -/
   links : Array Link := #[]
+  /-- The views a reader can switch between, Lean first. Empty when the node has
+  nothing beyond its Lean code and informal text, so it offers no switch. -/
+  views : Array View := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
+/-- Informal text: the block's prose, or TeX or Markdown it was imported from. The
+block already shows it, so it is a view only when a link touches it. -/
+def informalLanguage (language : String) : Bool :=
+  language == "verso" || language == "tex" || language == "markdown"
+
+/-- How finished a realization is, in a view's terms: `complete`, `waiting`,
+`unfinished` or `unassessed`. -/
+def viewStatus (realization : Realization) : String :=
+  match realization.status with
+  | "complete" => "complete"
+  | "pending" | "blocked" => if realization.localComplete then "waiting" else "unfinished"
+  | _ => "unassessed"
+
+private def viewRank : String → Nat
+  | "unfinished" => 3
+  | "waiting" => 2
+  | "unassessed" => 1
+  | _ => 0
+
+/-- The views of a node with these realizations and links, Lean first, then in
+realization order. -/
+def views (realizations : Array Realization) (links : Array Link) (owner : String) : Array View := Id.run do
+  let linked := links.flatMap fun link =>
+    (link.source ++ link.target).filterMap fun a => if a.node == owner then some a.slug else none
+  let linkedLanguages := realizations.filterMap fun r =>
+    if linked.contains r.slug then some r.language else none
+  let visible := realizations.filter fun r => !informalLanguage r.language || linkedLanguages.contains r.language
+  let offersSwitch := !links.isEmpty || visible.any fun r => r.language != "lean" && !informalLanguage r.language
+  unless offersSwitch do return #[]
+  let languages := (visible.map (·.language)).toList.eraseDups
+  let languages := if languages.contains "lean" then "lean" :: languages.erase "lean" else languages
+  return languages.toArray.map fun language =>
+    let mine := visible.filter (·.language == language)
+    let worst := mine.foldl (init := none) fun worst? r =>
+      match worst? with
+      | some w => if viewRank (viewStatus r) > viewRank (viewStatus w) then some r else some w
+      | none => some r
+    let status := (worst.map viewStatus).getD "unassessed"
+    let agree := mine.all fun r => viewStatus r == status
+    let role := if agree then "" else (worst.map (·.role)).getD ""
+    { language, realizations := mine.map (·.slug), status, role }
 
 private def statusText : Validation.Status → String
   | .unassessed => "unassessed"
@@ -250,6 +309,8 @@ def Index.node (index : Index) (label : Name) : Node :=
     |>.qsort (fun a b => compare a.value.key b.value.key == .lt)
   let links := index.report.translations.filter fun translation =>
     (translation.value.source ++ translation.value.target).any (·.realization.node == label)
-  { realizations := own.map index.realization, links := links.map index.link }
+  let realizations := own.map index.realization
+  let links := links.map index.link
+  { realizations, links, views := views realizations links (label.toString (escape := false)) }
 
 end Informal.RealizationDisplay

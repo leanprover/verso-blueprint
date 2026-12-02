@@ -125,13 +125,24 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
           | none => blocks.mapM goB
+        let previews : RealizationsSection.Previews := {
+          leanCode := fun decl =>
+            (Informal.TraversalIndex.InlineCode.forDecl? s data.label decl.toName).map
+              (Informal.LeanCodePreviewKey.inlineLookupKey ·.blockId)
+          prose := fun node role => match role with
+            | "statement" => some (PreviewCache.statementKey node.toName)
+            | "proof" => some (PreviewCache.proofKey node.toName)
+            | _ => none
+          render := renderPreview
+        }
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
         let headerExtras := HeaderExtras.forFacet data.isProof (HeaderExtra.uses usesEntry) fun _ => {
           group? := (RelatedPanel.renderGroupExtra s data renderPreview).map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
-          code? := some (HeaderExtra.code codeEntry)
+          code? := some (HeaderExtra.code (.seq #[codeEntry,
+            RealizationsSection.switcher s!"{data.label}" data.realizations]))
         }
         return renderInformalBlockModel {
           data
@@ -144,16 +155,9 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           content
           companionPanels := #[externalPanel,
             if data.isProof then .empty else
-              RealizationsSection.render s!"{data.label}" data.realizations (some {
-                leanCode := fun decl =>
-                  (Informal.TraversalIndex.InlineCode.forDecl? s data.label decl.toName).map
-                    (Informal.LeanCodePreviewKey.inlineLookupKey ·.blockId)
-                prose := fun node role => match role with
-                  | "statement" => some (PreviewCache.statementKey node.toName)
-                  | "proof" => some (PreviewCache.proofKey node.toName)
-                  | _ => none
-                render := renderPreview
-              })]
+              RealizationsSection.render s!"{data.label}" data.realizations (some previews),
+            if data.isProof then .empty else
+              RealizationsSection.viewPanels s!"{data.label}" data.realizations (some previews)]
         }
 
 /- Informal custom blocks -/

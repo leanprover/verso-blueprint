@@ -55,7 +55,7 @@ const visual: BlueprintGraphNodeVisual = {
 };
 const row: BlueprintManifestNode = {
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null,
-  realizations: { realizations: [], links: [] },
+  realizations: { realizations: [], links: [], views: [] },
 };
 const manifestFile: BlueprintManifestFile = {
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],

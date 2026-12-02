@@ -2011,6 +2011,17 @@ content. A document carries its captured text only for languages other than Lean
 and prose, whose content has its own previews. The projection copies registry
 results and evaluates nothing itself.
 
+`realizations.views` lists the ways to read the node that pages offer readers,
+Lean first: one per language with realizations, informal text only when a link
+touches it, and none at all when the node has nothing beyond its Lean code and
+text. A view names its realizations' slugs and one `status` among `complete`,
+`unfinished`, `waiting` (local evidence passed, prerequisites open) and
+`unassessed`: the least finished of its realizations, with that realization's
+`role` when they disagree. It picks which result to name; the results stay per
+realization. To read a node as a page does in, say, its Rocq view, take the view
+whose `language` is `rocq`, its realizations by slug, and the links touching
+them; a node with no such view has no Rocq realization.
+
 Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
 and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.
 `status.reportJson` exposes `verdict`, `complete`, `knownSorry`, and `unverified`.

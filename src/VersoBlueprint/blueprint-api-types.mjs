@@ -416,11 +416,22 @@
  */
 
 /**
+ * One way to read a node: its realizations in one language.
+ *
+ * @typedef {Object} BlueprintRealizationView
+ * @property {string} language Realization language, such as `lean` or `rocq`.
+ * @property {string[]} realizations Slugs of the node's realizations in this language, in key order.
+ * @property {"complete"|"unfinished"|"waiting"|"unassessed"} status The least finished of these realizations; `waiting` means local evidence passed and prerequisites are open.
+ * @property {string} role Role of the realization `status` names, when the realizations disagree; otherwise empty.
+ */
+
+/**
  * A node's realizations and the links that touch them.
  *
  * @typedef {Object} BlueprintRealizationDisplay
  * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
  * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
+ * @property {BlueprintRealizationView[]} views Views a reader can switch between, Lean first; empty when the node has nothing beyond its Lean code and informal text.
  */
 
 /**

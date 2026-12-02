@@ -379,7 +379,7 @@ def test_link_opens_its_comparison(named_site, page: Page):
     """A link's ends open its claims and the realizations it relates, side by side."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
-    button = page.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    button = page.locator("button.bp_realization_compare[data-bp-popup]", has_text="Rocq statement → Lean statement")
     button.click()
     panel = page.locator(".bp_realization_popup_compare")
     expect(panel).to_be_visible()
@@ -411,7 +411,7 @@ def test_comparison_sides_share_content_and_open_from_their_address(named_site, 
     page.keyboard.press("Escape")
 
     # Prose shows its rendered statement.
-    page.locator("button.bp_realization_compare", has_text="Prose statement → Lean statement").click()
+    page.locator("button.bp_realization_compare[data-bp-popup]", has_text="Prose statement → Lean statement").click()
     panel = page.locator(".bp_realization_popup_compare").filter(visible=True)
     expect(panel.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
     expect(panel.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
@@ -452,4 +452,101 @@ def test_status_opens_its_realization(named_site, page: Page):
     comparison = page.locator(".bp_realization_popup_compare").filter(visible=True)
     expect(comparison.locator(".bp_preview_panel_title")).to_have_text("Rocq statement → Lean statement")
     assert page.evaluate("location.hash") == "#bp-compare=realization_sort_perm%2FrocqStatement"
+    assert_no_runtime_errors(errors)
+
+
+def test_card_switches_to_another_realization(named_site, page: Page):
+    """A card's switcher shows another realization in place of the Lean code, and back."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    owner = '[data-bp-owner="realization_sort_perm"]'
+    statement = page.locator(f".bp_kind_theorem_wrapper{owner}").first
+    switcher = statement.locator(".bp_view_switcher")
+    button = switcher.locator(".bp_view_switcher_button")
+    expect(button).to_have_text("+2")
+
+    button.click()
+    menu = page.locator(".bp_view_menu_panel")
+    expect(menu).to_be_visible()
+    choices = menu.locator("[data-bp-view-choice]")
+    expect(choices.locator(".bp_view_choice_name")).to_have_text(["Lean", "Rocq", "Prose"])
+    expect(choices.nth(0)).to_have_attribute("aria-checked", "true")
+    expect(choices.nth(1).locator(".bp_realization_status")).to_have_text("? not assessed")
+    choices.nth(1).click()
+    expect(menu).to_be_hidden()
+
+    # The heading names the view; Lean's mark, code and table step aside.
+    expect(switcher.locator('[data-bp-view-mark="rocq"]')).to_be_visible()
+    expect(statement.locator(".bp_extra_slot_code .bp_code_summary_preview_root")).to_be_hidden()
+    expect(page.locator(f".bp_code_panel_wrapper{owner}")).to_be_hidden()
+    expect(page.locator(f".bp_realizations_wrapper{owner}")).to_be_hidden()
+    expect(statement.locator(".bp_view_banner")).to_contain_text("Viewing the Rocq realization")
+    view = page.locator(f'[data-bp-view-panel="rocq"]{owner}')
+    expect(view).to_be_visible()
+    expect(view.locator(".bp_realization_view_statuses span")).to_have_text(["? statement", "? proof"])
+    expect(view.locator(".bp_comparison_document pre")).to_have_count(1)
+    expect(view.locator(".bp_comparison_document pre")).to_contain_text("Theorem insertion_sort_perm")
+    # The view ends the card: hidden parts leave no gap in its border.
+    expect(view).to_have_class(re.compile(r"\bbp_part_joined\b"))
+    expect(view).not_to_have_class(re.compile(r"\bbp_part_continues\b"))
+
+    # A link opens its comparison by the view's own control.
+    view.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement").click()
+    comparison = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(comparison.locator(".bp_preview_panel_title")).to_have_text("Rocq statement → Lean statement")
+    page.keyboard.press("Escape")
+
+    statement.locator(".bp_view_banner button", has_text="Back to Lean").click()
+    expect(view).to_be_hidden()
+    expect(statement.locator(".bp_view_banner")).to_have_count(0)
+    expect(page.locator(f".bp_code_panel_wrapper{owner}").first).to_be_visible()
+    section = page.locator(f".bp_realizations_wrapper{owner}")
+    expect(section).to_be_visible()
+    expect(section).not_to_have_class(re.compile(r"\bbp_part_continues\b"))
+    assert_no_runtime_errors(errors)
+
+
+def test_page_view_switches_every_card_and_is_remembered(named_site, page: Page):
+    """The page control switches every card; a node without that realization says so."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    bar = page.locator(".bp_view_bar")
+    expect(bar.locator(".bp_view_bar_control button")).to_have_text(["Lean", "Rocq", "Prose"])
+    expect(bar.locator(".bp_view_bar_summary")).to_be_hidden()
+
+    bar.locator("button", has_text="Rocq").click()
+    expect(bar.locator(".bp_view_bar_summary")).to_contain_text("1 node without a Rocq realization")
+    definition = '[data-bp-owner="realization_insertion_sort"]'
+    expect(page.locator(f".bp_view_missing_wrapper{definition}")).to_contain_text(
+        "This node has no Rocq realization."
+    )
+    expect(page.locator(f".bp_kind_definition_wrapper{definition} .bp_view_mark_missing")).to_have_text("– no Rocq")
+    expect(page.locator(f".bp_code_panel_wrapper{definition}")).to_be_hidden()
+    # A page-wide view needs no banner on each card.
+    expect(page.locator(".bp_view_banner")).to_have_count(0)
+
+    page.reload()
+    expect(page.locator(".bp_view_bar_control [aria-checked='true']")).to_have_text("Rocq")
+    page.locator(f".bp_view_missing_wrapper{definition} button", has_text="Show Lean here").click()
+    expect(page.locator(f".bp_code_panel_wrapper{definition}")).to_be_visible()
+    expect(page.locator(f".bp_view_missing_wrapper{definition}")).to_have_count(0)
+
+    # Every block is its own prose, so the prose view never reports one missing.
+    bar.locator("button", has_text="Prose").click()
+    expect(page.locator(".bp_view_missing_wrapper")).to_have_count(0)
+    expect(page.locator(f".bp_code_panel_wrapper{definition}")).to_be_hidden()
+
+    bar.locator(".bp_view_bar_summary button", has_text="Reset").click()
+    expect(page.locator(f".bp_code_panel_wrapper{definition}")).to_be_visible()
+    assert page.evaluate("localStorage.getItem('verso-blueprint:realization-view')") is None
+    assert_no_runtime_errors(errors)
+
+
+def test_pages_without_views_have_no_view_control(named_site, page: Page):
+    """Blueprints with only Lean code and prose look as before."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Block-Anatomy/Kinds/")
+    expect(page.locator(".bp_wrapper").first).to_be_visible()
+    expect(page.locator(".bp_view_bar")).to_have_count(0)
+    expect(page.locator(".bp_view_switcher")).to_have_count(0)
     assert_no_runtime_errors(errors)
