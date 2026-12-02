@@ -300,7 +300,7 @@ def BuildResult.renderPreviewHtml (result : BuildResult) :
 private def adoptedPreviewSelection? (env : Lean.Environment) (label : Name)
     (snapshot : Informal.Realizations.Capture.Snapshot) : Option PreviewSource.Selection := do
   let node ← (informalExt.getState env).inventory.get? label
-  let source ← node.sources.find? (·.adoption.isSome)
+  let source ← node.defaultAdoptedStatement?
   guard (TraversalIndex.Nodes.adoptedStatementVerified snapshot source)
   let .prose body (.adopted _) := source.payload | none
   guard body.hasBody

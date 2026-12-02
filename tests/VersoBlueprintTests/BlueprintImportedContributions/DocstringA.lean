@@ -5,8 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintImportedContributions.DocstringBase
 
-/-- First docstring candidate, belonging to the Lean declaration. -/
-@[blueprint "shared_docstring"] theorem docstringAttachmentA : True := trivial
+/-- First docstring candidate opts out via `(docstring := false)` on a shared placeholder. -/
+@[blueprint "shared_docstring" (docstring := false)] theorem docstringAttachmentA : True := trivial
 
-/-- Code documentation must not replace the authored statement. -/
+/-- Code documentation coexists under `docstring` without replacing the authored `verso` statement. -/
 @[blueprint "authored_docstring"] theorem docstringAuthoredAttachment : True := trivial

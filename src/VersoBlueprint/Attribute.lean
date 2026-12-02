@@ -21,6 +21,7 @@ syntax blueprintDepTerm := "-"? (ident <|> str)
 syntax blueprintDepList := "[" blueprintDepTerm,* "]"
 declare_syntax_cat blueprintAttrOption
 syntax (name := blueprintAutoDepsAttrOption) "(" &"autoDeps" " := " ident ")" : blueprintAttrOption
+syntax (name := blueprintDocstringAttrOption) "(" &"docstring" " := " ident ")" : blueprintAttrOption
 syntax (name := blueprintUsesAttrOption) "(" &"uses" " := " blueprintDepList ")" : blueprintAttrOption
 syntax (name := blueprintProofUsesAttrOption) "(" &"proofUses" " := " blueprintDepList ")" : blueprintAttrOption
 syntax (name := blueprint) "blueprint" (ppSpace str)? (ppSpace blueprintAttrOption)* : attr
@@ -44,6 +45,7 @@ private def AutoDepEntries.append (current incoming : AutoDepEntries) : AutoDepE
 private structure BlueprintAttrConfig where
   label : Data.Label
   autoDeps : Option Bool := none
+  docstring : Bool := true
   uses : AutoDepEntries := {}
   proofUses : AutoDepEntries := {}
 deriving Inhabited, Repr
@@ -112,6 +114,11 @@ private def elabBlueprintOptions
       | `true => cfg := { cfg with autoDeps := some true }
       | `false => cfg := { cfg with autoDeps := some false }
       | _ => throwErrorAt value "'autoDeps' expects 'true' or 'false'"
+    | `(blueprintAttrOption| (docstring := $value:ident)) =>
+      match value.getId.eraseMacroScopes with
+      | `true => cfg := { cfg with docstring := true }
+      | `false => cfg := { cfg with docstring := false }
+      | _ => throwErrorAt value "'docstring' expects 'true' or 'false'"
     | `(blueprintAttrOption| (uses := $deps:blueprintDepList)) =>
       let deps ← parseDepList deps
       cfg := { cfg with uses := cfg.uses.append deps }
@@ -193,10 +200,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let some info := (← getEnv).find? decl
     | throwError "unknown declaration '{decl}'"
   validateDeclKind decl info
-  -- Only the declaration introducing a label owns its implicit statement.
-  -- Attachments never compete with or fill an existing node's informal prose.
-  let current? ← Environment.getNodeInventory? label
-  let docstring? ← if current?.isNone then statementFromDocstring? decl else pure none
+  let docstring? ← if cfg.docstring then statementFromDocstring? decl else pure none
   let deps ← resolveAutoDeps decl label cfg (docstring?.map (fun (_, deps, _) => deps) |>.getD #[])
   let opts ← getOptions
   let extRef ←
@@ -221,7 +225,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
     priority := none
     source }
   let sources ← docstring?.toArray.mapM fun (body, _, format) => do
-    Environment.sourceAt label format (some `statement) format
+    Environment.sourceAt label `docstring (some `statement) format
       (.prose body (.attribute { moduleName, canonical := decl })) ref
   discard <| Environment.contributeAttribute fact {
     sources

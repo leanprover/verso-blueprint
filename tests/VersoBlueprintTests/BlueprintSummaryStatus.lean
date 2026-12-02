@@ -91,7 +91,7 @@ run_cmd liftTermElabM do
     "The summary must count unfinished mathematical proofs among definition nodes"
   let complete := snapshot.assessmentFor (Name.mkSimple "capture.complete")
   let dependent := snapshot.assessmentFor (Name.mkSimple "capture.dependent")
-  let proseStatement := (⟨Name.mkSimple "capture.complete", `markdown⟩ : RealizationKey).forRole `statement
+  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring⟩ : RealizationKey).forRole `statement
   ensure ((snapshot.registry.realization? proseStatement).isSome &&
     (snapshot.registry.resultFor (.realization proseStatement)).status == .unassessed)
     "The real docstring must remain present and unassessed without an authored review"

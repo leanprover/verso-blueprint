@@ -392,13 +392,18 @@ private def Summary.bumpAxiomStatus (summary : Summary) (flags : EntryStatusFlag
 private def collectSummaryOverview (ctx : SummaryBuildContext) : Summary :=
   ctx.entries.foldl (init := ({} : Summary)) fun acc (label, node) =>
     let assessment := ctx.assessmentFor label
+    let versoStatementKey := (⟨label, `verso⟩ : Realizations.RealizationKey).forRole `statement
+    let docstringStatementKey := (⟨label, `docstring⟩ : Realizations.RealizationKey).forRole `statement
+    let versoProofKey := (⟨label, `verso⟩ : Realizations.RealizationKey).forRole `proof
     let proseRealizations := ctx.snapshot.registry.realizations.filter fun realization =>
       realization.key.node == label &&
         (realization.context.language == `verso || realization.context.language == `markdown)
     let hasStatement := proseRealizations.any fun realization =>
-      realization.role == `statement && realizationHasAvailableSource ctx.snapshot realization
+      (realization.key == versoStatementKey || realization.key == docstringStatementKey) &&
+        realization.role == `statement && realizationHasAvailableSource ctx.snapshot realization
     let hasProof := proseRealizations.any fun realization =>
-      realization.role == `proof && realizationHasAvailableSource ctx.snapshot realization
+      realization.key == versoProofKey &&
+        realization.role == `proof && realizationHasAvailableSource ctx.snapshot realization
     let hasCode := assessment.hasNativeDeclarations
     let statusFlags := entryStatusFlags assessment
     let leanSummary := ctx.leanSummaryFor label

@@ -8,8 +8,8 @@ import VersoBlueprintTests.BlueprintImportedContributions.DocstringB
 
 #eval checkDocstringAttachments 2
 
-/-- A sequential attachment follows the same policy as sibling imports. -/
-@[blueprint "shared_docstring"] theorem docstringSequentialAttachment : True := trivial
+/-- A sequential attachment follows the same explicit opt-out policy as sibling imports. -/
+@[blueprint "shared_docstring" (docstring := false)] theorem docstringSequentialAttachment : True := trivial
 
 #eval checkDocstringAttachments 3
 

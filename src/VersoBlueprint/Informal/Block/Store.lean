@@ -160,6 +160,8 @@ private def BlockData.withReservedNumbering
 def mergeBlockOccurrences (existing incoming : BlockData) : BlockData :=
   { existing with
       isProof := existing.isProof && incoming.isProof
+      isAdoptedStatement := existing.isAdoptedStatement && incoming.isAdoptedStatement
+      isDefaultPlacement := existing.isDefaultPlacement && incoming.isDefaultPlacement
       partPrefix := existing.partPrefix <|> incoming.partPrefix
       globalCount := existing.globalCount <|> incoming.globalCount
   }

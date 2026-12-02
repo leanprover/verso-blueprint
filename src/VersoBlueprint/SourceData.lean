@@ -276,16 +276,17 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
       issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
   if let some owner := source.ownDocstring then
-    unless source.destination.role == some `statement &&
+    unless source.destination.realization.name != `verso &&
+        source.destination.role == some `statement &&
         !owner.moduleName.isAnonymous && !owner.canonical.isAnonymous do
       issues := issues.push (issue "invalid-own-docstring" subject
-        "An attribute docstring requires a prose statement and its owning declaration")
+        "An attribute docstring requires a non-'verso' prose statement and its owning declaration")
   if let some selection := source.adoption then
-    unless source.destination.role == some `statement &&
-        source.context.language == source.destination.realization.name &&
+    unless source.destination.realization.name != `verso &&
+        source.destination.role == some `statement &&
         !selection.consumerModule.isAnonymous && !selection.canonical.isAnonymous do
       issues := issues.push (issue "invalid-docstring-adoption" subject
-        "Adoption requires one consumer-owned prose statement and a canonical declaration")
+        "Adoption requires one consumer-owned non-'verso' prose statement and a canonical declaration")
   match source.source.ok, source.source.location, source.source.error with
   | true, some location, none =>
     if blank location.path then

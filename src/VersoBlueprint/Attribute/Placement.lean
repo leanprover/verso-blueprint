@@ -21,6 +21,12 @@ selected facet's defaults, without changing that facet or the node's number.
 structure Placement where
   config : BlueprintNodeConfig
   statement : Option BlockOccurrence := none
+  /-- Compact JSON of elaboration-time statement blocks (before traversal IDs),
+  used to detect whether a later statement contribution superseded them. -/
+  elaboratedStatementJson : Option String := none
+  /-- Whether this placement has already refreshed its blocks against the captured
+  final default statement during traversal. -/
+  statementResolved : Bool := false
   foldProofBlock : Option Bool := none
   foldCodeBlock : Option Bool := none
 deriving ToJson, FromJson, Quote
@@ -32,12 +38,14 @@ def nodeHasBlueprintAttributeAttachments (node : Data.NodeInventory) : Bool :=
   node.hasAttributeAssociations
 
 private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
-    DocElabM (Option (BlockOccurrence × Array Syntax)) := do
+    DocElabM (Option (BlockOccurrence × Array Syntax × String)) := do
   if cfg.toNode.facet != "statement" then return none
   let label := LabelNameParsing.parse cfg.label
   let some node ← Environment.getNodeInventory? label | return none
   if !nodeHasBlueprintAttributeAttachments node then return none
-  let blocks := (node.defaultProseView `statement).map (·.blocks) |>.getD #[]
+  let blocks :=
+    if node.defaultAdoptedStatement?.isSome then #[]
+    else (node.defaultProseView `statement).map (·.blocks) |>.getD #[]
   let statementStxs ← liftM <| Docstring.persistedManualBlockTerms blocks
   let opts ← getOptions
   let sourceLocation :=
@@ -46,6 +54,7 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     | none => Data.SourceLocationResult.unavailable s!"placement source location unavailable for {label}"
   let occurrence : BlockOccurrence := {
     label, sourceLocation
+    isDefaultPlacement := true
     foldProofBlock := verso.blueprint.foldProofBlocks.get opts
     foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
     count := 0
@@ -53,7 +62,7 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     subNumberingPrefix := Informal.subNumberingPrefix opts
     subNumberingCounter := Informal.subNumberingCounter opts
   }
-  return some (occurrence, statementStxs.map (·.raw))
+  return some (occurrence, statementStxs.map (·.raw), (toJson blocks).compress)
 
 public meta def elaboratePlacement (config : BlueprintNodeConfig) :
     DocElabM (Placement × Array Term) := do
@@ -62,10 +71,11 @@ public meta def elaboratePlacement (config : BlueprintNodeConfig) :
   return ({
     config
     statement := source.map (·.1)
+    elaboratedStatementJson := source.map (·.2.2)
     foldProofBlock := if opts.contains `verso.blueprint.foldProofBlocks then
       some (verso.blueprint.foldProofBlocks.get opts) else none
     foldCodeBlock := if opts.contains `verso.blueprint.foldCodeBlocks then
       some (verso.blueprint.foldCodeBlocks.get opts) else none
-  }, source.map (·.2.map (⟨·⟩)) |>.getD #[])
+  }, source.map (·.2.1.map (⟨·⟩)) |>.getD #[])
 
 end Informal.Graft

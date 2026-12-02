@@ -250,24 +250,34 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
   | cfg, contents => do
     let blockRef ← getRef
     let label := cfg.label
+    let hasAuthoredBody := contents.any fun block => (Lean.Doc.MetadataView.of block).isNone
     let some ((retainedContents, sourceRef), count) ←
-      Environment.withDirective (cfg.resolveForDirective kind isProof) blockRef do
+      Environment.withDirective
+        (return { (← cfg.resolveForDirective kind isProof) with hasAuthoredBody }) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
-        if cfg.leanDocstring.isSome && !parsedContents.body.isEmpty then
-          throwErrorAt blockRef "An adopted docstring and an explicit Verso body compete for the default statement"
-        let (blocks, retainedContents) ← match cfg.leanDocstring with
-          | none =>
-            let terms ← parsedContents.body.mapM elabBlock
-            liftM <| retainElaboratedBlocks terms
+        let adopted? ← match cfg.leanDocstring with
+          | none => pure none
           | some raw => do
             let env ← getEnv
             let name := raw.trimAscii.toString.toName
-            let .ok doc := Docstring.directCompiled env name | pure (#[], ← `(#[]))
-            let (blocks, deps, _) ← liftM <| Docstring.statementBlocks doc
-            for dependency in deps do
-              Environment.addUse blockRef dependency
-            let terms ← liftM <| Docstring.persistedManualBlockTerms blocks
-            pure (blocks, ← `(#[$terms,*]))
+            match Docstring.directCompiled env name with
+            | .ok doc =>
+              let (docBlocks, deps, _) ← liftM <| Docstring.statementBlocks doc
+              for dependency in deps do
+                Environment.addUse blockRef dependency
+              Environment.setAdoptedBlocks docBlocks
+              let terms ← liftM <| Docstring.persistedManualBlockTerms docBlocks
+              pure <| some (← `(#[$terms,*]))
+            | .error _ =>
+              pure <| some (← `(#[]))
+        let (blocks, retainedContents) ←
+          if !parsedContents.body.isEmpty then
+            let terms ← parsedContents.body.mapM elabBlock
+            liftM <| retainElaboratedBlocks terms
+          else
+            match adopted? with
+            | some adoptedTerms => pure (#[], adoptedTerms)
+            | none => pure (#[], ← `(#[]))
         let sourceText := do
           let first ← parsedContents.body[0]?
           let last ← parsedContents.body.back?
@@ -282,6 +292,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
         Data.SourceLocationResult.unavailable s!"label source location unavailable for {label}"
     let data : BlockOccurrence := {
       isProof
+      isAdoptedStatement := !isProof && !hasAuthoredBody && cfg.leanDocstring.isSome
       sourceRef
       label
       sourceLocation

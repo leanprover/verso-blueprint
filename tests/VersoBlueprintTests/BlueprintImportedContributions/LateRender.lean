@@ -125,6 +125,74 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
     | throw <| IO.userError "Missing public node metadata"
   unless (data.getObjValAs? (Array String) "tags").toOption.any (·.contains "late") &&
       (data.getObjVal? "externalRefs").toOption.isNone &&
+      (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
       (data.getObjVal? "codeData").toOption == some Json.null &&
       (contents.getObjVal? "statement_dep").toOption.isNone do
     throw <| IO.userError "Public cross-references leaked rendering payloads or unrendered nodes"
+
+-- Proof-only site for an attribute-backed node whose authored statement is omitted:
+-- public `xref.json` and `find/index.html` retain the node link without leaking
+-- the omitted statement blocks.
+section ProofOnlyXrefControl
+open Informal
+
+/-- Attribute docstring on proof-only xref control theorem. -/
+@[blueprint "proof_only_xref_node"]
+theorem proofOnlyXrefNodeThm : True := trivial
+
+#docs (Genre.Manual) proofOnlyXrefStatementDoc "Omitted statement chapter" :=
+:::::::
+:::theorem "proof_only_xref_node"
+OmittedStatementMarker7391
+:::
+:::::::
+
+#docs (Genre.Manual) proofOnlyXrefProofDoc "Proof-only chapter" :=
+:::::::
+:::proof "proof_only_xref_node"
+Proof body rendered in the proof-only site.
+:::
+:::::::
+
+end ProofOnlyXrefControl
+
+#eval show IO Unit from do
+  let marker := "OmittedStatementMarker7391"
+  let model : Informal.RenderModel := blueprint_render_model%
+  let (html, state) ← renderManualDocHtmlStringAndState manualImpls proofOnlyXrefProofDoc (model := model)
+  let files ← buildManualPreviewDataFiles manualImpls proofOnlyXrefProofDoc (model := model)
+  let some renderNode := Informal.TraversalIndex.Nodes.node? state `proof_only_xref_node
+    | throw <| IO.userError "Missing RenderNode for proof_only_xref_node"
+  unless renderNode.defaultStatementBlocks.any (fun blocks => hasSubstr (toJson blocks).compress marker) do
+    throw <| IO.userError "Positive control failed: traversal RenderNode missing omitted statement marker"
+  let xref := Informal.PreviewManifest.buildPublicXrefJson state
+  let .ok contents := do
+      let domain ← xref.getObjVal? Informal.TraversalIndex.Nodes.domainName.toString
+      domain.getObjVal? "contents"
+    | throw <| IO.userError "Missing public node cross-references for proof-only site"
+  let .ok #[target] := (contents.getObjVal? "proof_only_xref_node").bind Json.getArr?
+    | throw <| IO.userError "Proof-only site lost public xref link for proof_only_xref_node"
+  let .ok data := target.getObjVal? "data"
+    | throw <| IO.userError "Missing public node metadata for proof_only_xref_node"
+  unless (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
+      !hasSubstr html marker &&
+      !hasSubstr (toJson (files.manifest, files.htmlCache)).compress marker &&
+      !hasSubstr xref.compress marker do
+    throw <| IO.userError "Proof-only site leaked omitted statement marker into public artifacts"
+  IO.FS.withTempDir fun tmpDir => do
+    let outDir := tmpDir / "html-multi"
+    let findDir := outDir / "find"
+    IO.FS.createDirAll findDir
+    let findIndex := findDir / "index.html"
+    IO.FS.writeFile findIndex s!"<script>window.xref = \{};\n{Verso.Genre.Manual.find.js}</script>"
+    let cfg : Verso.Genre.Manual.Config := { destination := tmpDir }
+    Informal.PreviewManifest.emitPublicXref .multi (fun msg => throw <| IO.userError msg) cfg state
+    let xrefText ← IO.FS.readFile (outDir / "xref.json")
+    let findText ← IO.FS.readFile findIndex
+    unless hasSubstr xrefText "proof_only_xref_node" &&
+        hasSubstr findText "proof_only_xref_node" &&
+        !hasSubstr xrefText marker &&
+        !hasSubstr findText marker &&
+        !hasSubstr xrefText "defaultStatementBlocks" &&
+        !hasSubstr findText "defaultStatementBlocks" do
+      throw <| IO.userError "Exported xref.json or find/index.html leaked omitted statement marker"

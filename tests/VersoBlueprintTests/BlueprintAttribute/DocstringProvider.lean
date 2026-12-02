@@ -45,15 +45,15 @@ def excluded : Nat := 4
 @[blueprint "attr.doc.proof"]
 def proofDependency : Nat := 5
 
-/-- A later body with {uses "attr.doc.ignored"}[] must not replace the first. -/
-@[blueprint "attr.doc.source"]
+/-- A later body with {uses "attr.doc.ignored"}[] opts out via `(docstring := false)`. -/
+@[blueprint "attr.doc.source" (docstring := false)]
 def laterBody : Nat := 6
 
 @[blueprint "attr.doc.late" (uses := ["attr.doc.target"])]
 def bodyless : Nat := 7
 
-/-- A late body referencing {uses "attr.doc.automatic"}[support]. -/
-@[blueprint "attr.doc.late"]
+/-- A late body referencing {uses "attr.doc.automatic"}[support] opts out via `(docstring := false)`. -/
+@[blueprint "attr.doc.late" (docstring := false)]
 def lateBody : Nat := 8
 
 /-- Untagged documentation uses {uses "attr.doc.target" (intent := "technical")}[] and links to {bpref "attr.doc.link"}[]. -/

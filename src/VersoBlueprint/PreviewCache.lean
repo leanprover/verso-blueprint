@@ -85,6 +85,9 @@ structure Entry extends Occurrence where
   blocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
   /-- HTML-cache keys for associated Lean code previews. -/
   leanCodePreviewKeys : Array String := #[]
+  /-- Whether this statement preview entry comes from an authored Verso statement
+  body, which supersedes earlier adopted-docstring or attribute placements. -/
+  isAuthoredStatement : Bool := false
 deriving Inhabited, Repr, ToJson, FromJson
 
 def Entry.metadata (entry : Entry) : Metadata := {

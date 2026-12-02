@@ -65,7 +65,7 @@ def hybridLateDocstringFirst : Nat := 23
 A later declaration docstring stays in its Lean panel without filling the
 dependency-only statement payload registered by the first declaration.
 -/
-@[blueprint "attr.hybrid.late_docstring"]
+@[blueprint "attr.hybrid.late_docstring" (docstring := false)]
 def hybridLateDocstringSecond : Nat := 29
 
 /-- First repeated-label statement body marker. -/
@@ -73,7 +73,7 @@ def hybridLateDocstringSecond : Nat := 29
 def hybridFirstBody : Nat := 31
 
 /-- Later repeated-label declaration docstring marker. -/
-@[blueprint "attr.hybrid.first_body"]
+@[blueprint "attr.hybrid.first_body" (docstring := false)]
 def hybridLaterBody : Nat := 37
 
 end Verso.VersoBlueprintTests.BlueprintAttribute.HybridProvider

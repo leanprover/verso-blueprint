@@ -36,7 +36,7 @@ private def unsupportedAdoptions : Array (Name × Name × String) := #[
     "<strong>snippet binder marker</strong>")]
 
 private def adoptedReview (label : Name) : RequirementKey :=
-  ⟨.realization ((⟨label, `verso⟩ : RealizationKey).forRole `statement), `adoptedReview⟩
+  ⟨.realization ((⟨label, `docstring⟩ : RealizationKey).forRole `statement), `adoptedReview⟩
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure
@@ -259,14 +259,43 @@ private def model : RenderModel := blueprint_render_model%
     (preview one).any selectedPreview && (preview two).any selectedPreview &&
     (preview verso).any (fun html => hasSubstr html versoMarker)
 
-/-- error: An adopted docstring and an explicit Verso body compete for the default statement -/
-#guard_msgs in
-#docs (Manual) competingBody "Competing statement bodies" :=
+-- `leanDocstring` coexists cleanly alongside an authored Verso statement body on the
+-- same directive (`verso` wins display; `docstring` is tracked independently).
+#docs (Manual) coexistingAdoptionBody "Coexisting adopted docstring and Verso body" :=
 :::::::
-:::theorem "external.docstring.competing" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
+:::theorem "external.docstring.coexisting" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
 An independently authored statement.
 :::
 :::::::
+
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "external.docstring.coexisting"
+  let env ← getEnv
+  let state := Environment.informalExt.getState env
+  let some node := state.inventory.get? label | throwError "Missing coexisting node"
+  ensure (node.defaultAdoptedStatement?.isNone &&
+      (node.proseView `verso `statement).any (·.hasBody) &&
+      (node.proseView `docstring `statement).any (·.hasBody))
+    "Coexisting directive must retain both verso and docstring realizations with verso owning default display"
+  let raw := Capture.Raw.ofState state
+  let plan := Capture.plan { raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }
+  let observations ← obtain (← Capture.observe plan)
+  let valid ← obtain (Capture.evaluate plan observations)
+  let versoKey := Realizations.RealizationKey.forRole ⟨label, `verso⟩ `statement
+  let docKey := Realizations.RealizationKey.forRole ⟨label, `docstring⟩ `statement
+  ensure ((valid.registry.realization? versoKey).isSome && (valid.registry.realization? docKey).isSome &&
+      hasStatement valid label `verso "An independently authored statement." &&
+      hasStatement valid label `markdown upstreamBody)
+    "Capture must retain independent verso and docstring statement realizations"
+  -- Before capture, the coexisting adoption is unverified: an authored Verso
+  -- occurrence stays visible while an adoption-only occurrence stays hidden.
+  let renderNode := RenderNode.ofNode label node
+  let authoredData := renderNode.resolve { label, count := 0, isAdoptedStatement := false }
+  let adoptedData := renderNode.resolve { label, count := 0, isAdoptedStatement := true }
+  ensure (renderNode.adoptedStatementAvailable == some false &&
+      (authoredData.visibleBody #[()]).size == 1 &&
+      (adoptedData.visibleBody #[()]).isEmpty)
+    "Authored Verso statement must stay visible while an unverified adoption stays hidden"
 
 /-- error: 'leanDocstring' must select the canonical name of one present declaration in 'lean' -/
 #guard_msgs in
@@ -276,21 +305,115 @@ An independently authored statement.
 :::
 :::::::
 
-/-- error: Label «external.docstring.one» already defined -/
-#guard_msgs in
-#docs (Manual) explicitAfterAdoption "Competing imported default" :=
+-- A later authored Verso statement cleanly coexists alongside an imported adopted docstring.
+#docs (Manual) explicitAfterAdoption "Coexisting Verso body after imported adoption" :=
 :::::::
 :::theorem "external.docstring.one"
 A later explicit consumer body.
 :::
 :::::::
 
-/-- error: Label «external.docstring.attribute» already defined -/
-#guard_msgs in
-#docs (Manual) adoptionAfterAttribute "Competing attribute default" :=
+-- A second docstring adoption on a label that already has a `docstring` statement fails cleanly.
+/--
+error: Label «external.docstring.attribute»: duplicate-source: realization 'docstring' already has a statement source
+-/
+#guard_msgs (error) in
+#docs (Manual) adoptionAfterAttribute "Competing attribute docstring" :=
 :::::::
 :::theorem "external.docstring.attribute" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
 :::
 :::::::
+
+-- Two directives occupying distinct destinations (`verso/statement` and `docstring/statement`)
+-- succeed in either order, while duplicate authored bodies and competing docstrings still fail.
+#docs (Manual) directiveOrderAdoptFirst "Adoption before manual body" :=
+:::::::
+:::theorem "external.docstring.order.adoptFirst" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
+:::
+
+:::theorem "external.docstring.order.adoptFirst"
+Manual statement after adoption.
+:::
+:::::::
+
+#docs (Manual) directiveOrderManualFirst "Manual body before adoption" :=
+:::::::
+:::theorem "external.docstring.order.manualFirst"
+Manual statement before adoption.
+:::
+
+:::theorem "external.docstring.order.manualFirst" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
+:::
+:::::::
+
+/-- error: Label «external.docstring.order.manualFirst» already defined -/
+#guard_msgs in
+#docs (Manual) directiveOrderDupManual "Duplicate manual statement after order test" :=
+:::::::
+:::theorem "external.docstring.order.manualFirst"
+Second manual statement.
+:::
+:::::::
+
+/--
+error: Label «external.docstring.order.manualFirst»: duplicate-source: realization 'docstring' already has a statement source
+-/
+#guard_msgs (error) in
+#docs (Manual) directiveOrderDupAdoption "Competing adoption after order test" :=
+:::::::
+:::theorem "external.docstring.order.manualFirst" (lean := "ExternalDocstringFixture.alternative") (leanDocstring := "ExternalDocstringFixture.alternative")
+:::
+:::::::
+
+run_cmd liftTermElabM do
+  let state := Environment.informalExt.getState (← getEnv)
+  for labelStr in #["external.docstring.order.adoptFirst", "external.docstring.order.manualFirst"] do
+    let label := Name.mkSimple labelStr
+    let some node := state.inventory.get? label | throwError "Missing directive-order node {labelStr}"
+    ensure (node.defaultAdoptedStatement?.isNone &&
+        node.hasAuthoredStatementBody &&
+        node.adoptedStatement?.isSome &&
+        (node.proseView `docstring `statement).any (·.hasBody))
+      s!"Directive-order node {labelStr} must retain both verso and docstring statement realizations"
+
+-- Adding an authored Verso statement for a label with a rejected imported adoption
+-- must never publish the rejected docstring from the earlier adoption-only occurrence.
+#docs (Manual) manualOverrideForRejectedAdoption "Manual override for rejected adoption" :=
+:::::::
+:::theorem "external.docstring.inheritedWithOwnComment"
+Manual override for inherited docstring.
+:::
+:::::::
+
+private def modelAfterOverride : RenderModel := blueprint_render_model%
+
+/-- info: true -/
+#guard_msgs in
+#eval show IO Bool from do
+  let label := Name.mkSimple "external.docstring.inheritedWithOwnComment"
+  let rejectedText := "An own body that is overridden by inheritance."
+  let manualText := "Manual override for inherited docstring."
+  -- 1. Rendering the original chapter alone (containing only the rejected adoption occurrence)
+  --    must keep the rejected comment absent from both chapter prose and statement preview cache.
+  let earlierHtml ← renderManualDocHtmlString impls ExternalDocstringFixture.chapter (model := modelAfterOverride)
+  let earlierFiles ← buildManualPreviewDataFiles impls ExternalDocstringFixture.chapter (model := modelAfterOverride)
+  let earlierPreview := earlierFiles.htmlCache.findHtml? (PreviewCache.statementKey label)
+  -- 2. Rendering both chapters together must keep the rejected comment absent while showing
+  --    the authored manual statement in chapter prose and statement preview cache.
+  let combinedPart : Verso.Doc.Part Manual := {
+    ExternalDocstringFixture.chapter.toPart with
+    content := ExternalDocstringFixture.chapter.toPart.content ++ manualOverrideForRejectedAdoption.toPart.content
+  }
+  let combined : Verso.Doc.VersoDoc Manual := .mk (fun _ => combinedPart) "{}"
+  let combinedHtml ← renderManualDocHtmlString impls combined (model := modelAfterOverride)
+  let combinedFiles ← buildManualPreviewDataFiles impls combined (model := modelAfterOverride)
+  let combinedPreview := combinedFiles.htmlCache.findHtml? (PreviewCache.statementKey label)
+  pure <|
+    !hasSubstr earlierHtml rejectedText &&
+    !(earlierPreview.any (fun html => hasSubstr html rejectedText)) &&
+    !hasSubstr combinedHtml rejectedText &&
+    hasSubstr combinedHtml manualText &&
+    !(combinedPreview.any (fun html => hasSubstr html rejectedText)) &&
+    (combinedPreview.any (fun html => hasSubstr html manualText))
 
 end VersoBlueprintTests.BlueprintExternalDocstring

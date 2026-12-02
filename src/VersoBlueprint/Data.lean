@@ -46,12 +46,41 @@ def NodeInventory.proseView (node : NodeInventory) (realization role : Name) : O
   return bodies.find? (·.hasBody) <|> bodies[0]? <|>
     (if node.uses.any (·.role == role) then some default else none)
 
-/-- The ordinary displayed prose for a role, including Markdown declaration
-docstrings. Prefer a Verso body when present, then Markdown, then placeholders. -/
+/-- Authored Verso prose at the verso realization for a role. Never treats
+an adopted or attribute docstring as authored manual prose. -/
+def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody := Id.run do
+  let bodies := node.sources.filterMap fun source =>
+    if source.destination.realization.name != `verso || source.destination.role != some role then none
+    else match source.payload with | .prose body .authored => some body | _ => none
+  return bodies.find? (·.hasBody) <|> bodies[0]?
+
+/-- The ordinary displayed prose for a role, preferring authored Verso prose
+over a declaration docstring, then placeholders. -/
 def NodeInventory.defaultProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  let verso := node.proseView `verso role
-  let markdown := node.proseView `markdown role
-  verso.filter (·.hasBody) <|> markdown.filter (·.hasBody) <|> verso <|> markdown
+  let verso := node.authoredProseView role
+  let docstring := node.proseView `docstring role
+  verso.filter (·.hasBody) <|> docstring.filter (·.hasBody) <|> verso <|> docstring <|>
+    (if node.uses.any (·.role == role) then some default else none)
+
+/-- Adopted docstring statement registered on this node, regardless of whether an
+authored Verso statement also exists. -/
+def NodeInventory.adoptedStatement? (node : NodeInventory) :
+    Option SourceData.SourceSelection :=
+  node.sources.find? fun source =>
+    source.destination.realization.name == `docstring &&
+      source.destination.role == some `statement &&
+      source.adoption.isSome
+
+/-- Whether the node has an authored Verso statement body. -/
+def NodeInventory.hasAuthoredStatementBody (node : NodeInventory) : Bool :=
+  (node.authoredProseView `statement).any (·.hasBody)
+
+/-- Adopted docstring governing the default statement display, present only when
+no authored Verso statement body takes precedence. -/
+def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
+    Option SourceData.SourceSelection :=
+  if node.hasAuthoredStatementBody then none
+  else node.adoptedStatement?
 
 /-- Native source snapshots at one presentation placement, across all realizations.
 The original association inventory retains the realization and context. -/
@@ -84,8 +113,9 @@ def NodeInventory.leanDecls (node : NodeInventory) : Array Name :=
 def NodeInventory.hasAssociatedCode (node : NodeInventory) : Bool :=
   !node.nativeAssociations.isEmpty || !node.inlineCodes.isEmpty
 
+/-- Whether the node has any default statement body (authored Verso or docstring). -/
 def NodeInventory.hasStatementBody (node : NodeInventory) : Bool :=
-  node.sources.any (·.adoption.isSome) || (node.defaultProseView `statement).any (·.hasBody)
+  node.defaultAdoptedStatement?.isSome || (node.defaultProseView `statement).any (·.hasBody)
 
 def NodeInventory.hasProofBody (node : NodeInventory) : Bool := (node.defaultProseView `proof).any (·.hasBody)
 

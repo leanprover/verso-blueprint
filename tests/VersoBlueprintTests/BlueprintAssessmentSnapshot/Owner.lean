@@ -99,16 +99,16 @@ def correspondenceClaim : ClaimKey := ⟨correspondence, `statement⟩
 def aliceReview : RequirementKey := ⟨.claim correspondenceClaim, `aliceReview⟩
 def docstringLabel (decl : Name) : Name := Name.mkSimple s!"assessment.{decl}"
 def docstringStatement : RealizationKey :=
-  (⟨docstringLabel `documented, `markdown⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `documented, `docstring⟩ : RealizationKey).forRole `statement
 def docstringReview : RequirementKey := ⟨.realization docstringStatement, `docstringReview⟩
 def localDocStatement : RealizationKey :=
-  (⟨docstringLabel `localDoc, `verso⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `localDoc, `docstring⟩ : RealizationKey).forRole `statement
 def localDocReview : RequirementKey := ⟨.realization localDocStatement, `localDocReview⟩
 def highlightedDocStatement : RealizationKey :=
-  (⟨docstringLabel `highlightedDoc, `verso⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `highlightedDoc, `docstring⟩ : RealizationKey).forRole `statement
 def highlightedDocReview : RequirementKey := ⟨.realization highlightedDocStatement, `highlightedDocReview⟩
 def macroDocStatement : RealizationKey :=
-  (⟨docstringLabel `macroDoc, `verso⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `macroDoc, `docstring⟩ : RealizationKey).forRole `statement
 def macroDocReview : RequirementKey := ⟨.realization macroDocStatement, `macroDocReview⟩
 def headerUseStatement : RealizationKey :=
   (⟨docstringLabel `headerUse, `verso⟩ : RealizationKey).forRole `statement
