@@ -883,6 +883,7 @@ private def queryExamples : List (String × List String) := [
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
   ("frontier <label>", ["frontier", "addition_assoc"]),
+  ("realizations <label>", ["realizations", "addition_assoc"]),
   ("why-not-complete <label>", ["why-not-complete", "addition_assoc"]),
   ("uses <label>", ["uses", "addition_assoc"]),
   ("used-by <label>", ["used-by", "addition_assoc"]),

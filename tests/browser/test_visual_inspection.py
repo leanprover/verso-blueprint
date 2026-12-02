@@ -624,6 +624,7 @@ def test_lean_mark_says_why_not_complete(named_site, page: Page):
     start = why.locator(".bp_explain_first")
     expect(start).to_have_count(1)
     expect(start).to_contain_text("check-not-passed Lean found sorry in its proof.")
+    expect(start.locator(".bp_evidence_axioms")).to_contain_text("Relies on sorryAx")
     # The proof also waits on a dependency without Lean code, on another node.
     expect(why).to_contain_text("missing-native-contract Dependency has no ordinary native declarations (status_ready)")
     assert_no_runtime_errors(errors)
@@ -637,4 +638,33 @@ def test_link_comparison_says_why_not_complete(named_site, page: Page):
     start = panel.locator(".bp_explain .bp_explain_first")
     expect(start).to_contain_text("Mathematical correspondence review by BobMock")
     expect(start).to_contain_text("no-current-review No current approval selected")
+    # The page does not link to itself.
+    expect(start.locator(".bp_explain_where a")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_link_page_shows_its_reviews(named_site, page: Page):
+    """A link's page says who reviewed what, which review counts, and why it does not."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FproseStatement")
+    panel = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    start = panel.locator(".bp_explain .bp_explain_first")
+    expect(start).to_contain_text("stale-content The selected review was recorded for other content.")
+    review = start.locator(".bp_evidence_review")
+    expect(review).to_have_count(1)
+    expect(review).to_contain_text("AliceMock approves · selected, recorded for other content")
+    expect(review.locator(".bp_evidence_note")).to_have_text("MOCK judgment; not a human review")
+    # What "Why not complete?" explains is not listed again as the contract.
+    expect(panel.locator(".bp_contract")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_lean_proof_lists_the_axioms_it_relies_on(named_site, page: Page):
+    """A checked Lean proof's requirements say which axioms it relies on."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Flean.proof")
+    panel = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    requirements = panel.locator(".bp_realization_requirement")
+    expect(requirements).to_have_count(2)
+    expect(requirements.locator(".bp_evidence_axioms")).to_have_text(["Relies on no axioms"] * 2)
     assert_no_runtime_errors(errors)

@@ -38,6 +38,7 @@
     "BlueprintRealizationAddress",
     "BlueprintRequirementRef",
     "BlueprintRequirementReason",
+    "BlueprintRequirementEvidence",
     "BlueprintRealizationClaim",
     "BlueprintRealizationRequirement",
     "BlueprintRealizationDocument",

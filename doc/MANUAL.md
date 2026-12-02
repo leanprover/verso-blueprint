@@ -1905,6 +1905,15 @@ requirements that require one another. Agents read the same records with
 `lake exe vbp query why-not-complete <label>`; see
 [API](API.md#why-not-complete).
 
+A link's comparison is its page: each claim's interpretation and assumptions,
+then everything its contract requires that "Why not complete?" does not already
+explain, with what was recorded for it: each review with its reviewer, decision,
+note, whether it is the selected one and whether it was recorded for the current
+content. A realization's requirements list the axioms a checked Lean proof relies
+on, as Lean reports them, without judging them. A comparison has an address,
+`#bp-compare=<node>/<link>`, to link to. Agents read the same records with
+`lake exe vbp query realizations <label>`.
+
 Red graph warning markers identify unresolved Blueprint references. Missing native
 declarations and unavailable sources remain detailed assessment diagnostics.
 Missing informal coverage is informational; it does not create a prose
