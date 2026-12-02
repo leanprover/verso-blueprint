@@ -57,7 +57,9 @@ def realizationStatus (realization : Realization) : StatusText :=
       { text := "◐ waiting on prerequisites", classSuffix := "open" }
     else
       { text := "⚠ unfinished", classSuffix := "unfinished" }
-  | _ => { text := "not assessed", classSuffix := "unassessed" }
+  | _ =>
+    if realization.checkedThrough.isEmpty then { text := "not assessed", classSuffix := "unassessed" }
+    else { text := "✓ via its link", classSuffix := "linked" }
 
 /-- The review state of a link or claim, from its status and required reviewers. -/
 private def reviewStatus (status : String) (outOfDate : Bool) (reviewers : List String) : StatusText :=
@@ -100,8 +102,20 @@ def shows (node : Node) : Bool :=
 private def statusBadge (status : StatusText) : Html :=
   {{ <span class={{s!"bp_realization_status bp_realization_status_{status.classSuffix}"}}>{{.text status.text}}</span> }}
 
+/-- A Lean name that may break after its underscores and dots, so a long name in
+a narrow column does not leave its last letters on a line of their own. -/
+private def breakableName (name : String) : Html := Id.run do
+  let mut parts : Array Html := #[]
+  let mut current := ""
+  for c in name.toList do
+    current := current.push c
+    if c == '_' || c == '.' then
+      parts := parts.push (.text current) |>.push (.element "wbr" #[] .empty)
+      current := ""
+  return Html.seq (parts.push (.text current))
+
 private def codeList (names : List String) : Html :=
-  Html.seq <| (names.map fun d => ({{ <code>{{.text d}}</code> }} : Html)).intersperse (.text ", ") |>.toArray
+  Html.seq <| (names.map fun d => ({{ <code>{{breakableName d}}</code> }} : Html)).intersperse (.text ", ") |>.toArray
 
 
 /-- What some realizations select: the block's text, declarations, or documents. -/
@@ -149,10 +163,12 @@ private def previewSlots (previews : Previews) (keys : List String) : Html :=
 reads when the popup opens, so pages do not carry every document. -/
 private def documentFigures (address : Address) (documents : Array Document) : Html :=
   Html.seq <| documents.mapIdx fun index document =>
+    -- Prose wraps; code keeps its lines and scrolls.
+    let prose := [".txt", ".md", ".markdown", ".tex"].any fun (suffix : String) => document.name.endsWith suffix
     if document.text.isEmpty then
       {{ <p class="bp_comparison_note">{{.text s!"{document.name}: its text was not captured."}}</p> }}
     else {{
-      <figure class="bp_comparison_document">
+      <figure class={{if prose then "bp_comparison_document bp_comparison_document_prose" else "bp_comparison_document"}}>
         <figcaption>{{.text document.name}}</figcaption>
         {{.element "pre" #[("data-bp-document-node", address.node), ("data-bp-document-slug", address.slug),
           ("data-bp-document-index", toString index)] .empty}}
@@ -171,7 +187,8 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
     (s!"node:{address.node}",
       {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
   | some realization =>
-    if realization.language == "verso" then
+    -- Informal text is what the block shows: its prose, or the Markdown or TeX it adopted.
+    if informalLanguage realization.language then
       match previews.prose address.node realization.role with
       | some key => (s!"previews:{[key]}", previewSlots previews [key])
       | none => documents realization
@@ -440,6 +457,10 @@ def explanationsFor (owner : String) (node : Node) (rows : Array Realization) (l
     </div>
   }}
 
+/-- What a realization nothing checks, but complete links tie to checked content, says. -/
+private def checkedThroughNote : Html :=
+  {{ <p class="bp_comparison_note bp_checked_through">"Nothing checks this text itself. Its links below tie it to checked content, and they are complete."</p> }}
+
 /-- The comparison a link opens, as a template the page fills with previews. -/
 private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
   let claims := link.claims.filter (!·.interpretation.isEmpty)
@@ -503,7 +524,12 @@ private def realizationPopup (previews : Previews) (owner : String) (node : Node
   let (_, content) := sideContent previews owner node address
   let requirements := match node.explainRealization? realization with
     | some explanation => explanationHtml owner explanation
-    | none => {{
+    | none => if !realization.checkedThrough.isEmpty then {{
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Requirements"</span>
+        {{checkedThroughNote}}
+      </section>
+    }} else {{
       <section class="bp_realization_detail_part">
         <span class="bp_comparison_label">"Requirements"</span>
         <ul class="bp_realization_requirements">{{Html.seq <| realization.requirements.map requirementItem}}</ul>
@@ -622,11 +648,29 @@ def statusMark (status role : String) : ViewMark :=
     | "complete" => ("✓", "complete", "complete")
     | "waiting" => ("◐", "waiting on prerequisites", "open")
     | "unfinished" => ("⚠", "unfinished", "unfinished")
+    | "linked" => ("✓", "checked through its links", "linked")
     | _ => ("?", "not assessed", "unassessed")
   { symbol, classSuffix, text := if role.isEmpty then text else s!"{role} {text}" }
 
-def viewMark (view : View) : ViewMark :=
-  statusMark view.status view.role
+/-- How a `linked` view is checked, in readers' terms, such as "reviewed against Lean". -/
+private def throughText (owner : String) (node : Node) (view : View) : Option String := do
+  let links := node.links.filter (view.through.contains ·.name)
+  if links.isEmpty then none
+  let others := links.flatMap (fun link => (link.source ++ link.target).filterMap fun a =>
+      if a.node != owner then none else
+      (node.realizations.find? fun r => r.slug == a.slug && r.status == "complete" &&
+        r.language != view.language).map (languageName ·.language))
+    |>.toList.eraseDups
+  if others.isEmpty then none
+  let reviewed := links.all fun link => !(link.reviewers ++ link.claims.flatMap (·.reviewers)).isEmpty
+  let against := " and ".intercalate others
+  return if reviewed then s!"reviewed against {against}" else s!"linked to {against}"
+
+def viewMark (owner : String) (node : Node) (view : View) : ViewMark :=
+  let mark := statusMark view.status view.role
+  if view.status == "linked" then
+    { mark with text := (throughText owner node view).getD mark.text }
+  else mark
 
 private def markStatus (mark : ViewMark) : StatusText :=
   { text := s!"{mark.symbol} {mark.text}", classSuffix := mark.classSuffix }
@@ -648,8 +692,8 @@ private def chevron : Html :=
     (.element "path" #[("d", "M3 4.5l3 3 3-3")] .empty)
 
 /-- A menu choice, also read by the page-wide control: its view's name and mark. -/
-private def viewChoice (node : Node) (view : View) : Html :=
-  let mark := viewMark view
+private def viewChoice (owner : String) (node : Node) (view : View) : Html :=
+  let mark := viewMark owner node view
   .element "button" (#[("type", "button"), ("role", "menuitemradio"), ("aria-checked", "false"),
       ("class", "bp_view_choice"), ("data-bp-view-choice", view.language),
       ("data-bp-view-name", languageName view.language), ("data-bp-view-symbol", mark.symbol),
@@ -668,7 +712,7 @@ def switcher (owner : String) (node : Node) : Html := Id.run do
   if node.views.size < 2 then return .empty
   let others := node.views.size - 1
   let marks := node.views.filter (·.language != defaultView) |>.map fun view =>
-    let mark := viewMark view
+    let mark := viewMark owner node view
     .element "span" #[("class", s!"bp_view_mark bp_realization_status_{mark.classSuffix}"),
         ("data-bp-view-mark", view.language), ("title", s!"Viewing the {languageName view.language} realization: {mark.text}"),
         ("hidden", "")] {{
@@ -678,7 +722,7 @@ def switcher (owner : String) (node : Node) : Html := Id.run do
   let menu := .element "template" #[("data-bp-view-menu", "")] {{
     <div class="bp_view_menu">
       {{.element "div" #[("role", "menu"), ("aria-label", s!"View {owner} as")]
-        (Html.seq (node.views.map (viewChoice node)))}}
+        (Html.seq (node.views.map (viewChoice owner node)))}}
       <div class="bp_view_menu_footer">
         <label class="bp_view_everywhere"><input type="checkbox" data-bp-view-everywhere=""/>" Use this view on every card"</label>
         <span class="bp_view_menu_note">{{.text s!"The document's default view is {languageName defaultView}."}}</span>
@@ -718,7 +762,8 @@ private def viewPanel (previews : Previews) (owner : String) (node : Node) (view
       return {{ <div class="bp_realization_view_content">{{Html.seq parts}}</div> }}
   -- Each realization that is not complete says why; complete ones list their requirements.
   let requirementsHtml := Html.seq <| rows.map fun r =>
-    if (node.explainRealization? r).isSome then explanationsFor owner node #[r]
+    if !r.checkedThrough.isEmpty then checkedThroughNote
+    else if (node.explainRealization? r).isSome then explanationsFor owner node #[r]
     else {{ <ul class="bp_realization_requirements">{{Html.seq <| r.requirements.map requirementItem}}</ul> }}
   let addresses := rows.map fun r => ({ node := owner, slug := r.slug } : Address)
   let links := node.links.filter fun link => (link.source ++ link.target).any addresses.contains
@@ -736,7 +781,7 @@ private def viewPanel (previews : Previews) (owner : String) (node : Node) (view
       </ul>
     }}
   let others := node.views.filter (·.language != view.language) |>.map fun other =>
-    let mark := viewMark other
+    let mark := viewMark owner node other
     .element "button" #[("type", "button"), ("class", "bp_view_also"), ("data-bp-view-choice", other.language)] {{
       <span class={{s!"bp_realization_status_{mark.classSuffix}"}} aria-hidden="true">{{.text mark.symbol}}</span>
       {{.text s!" {languageName other.language}"}}

@@ -96,6 +96,36 @@ run_cmd liftTermElabM do
   ensure (views.map (fun v => (v.status, v.role)) == #[("unfinished", "proof"), ("waiting", "proof")])
     s!"A view names its least finished realization: {repr views}"
 
+-- Text nothing checks is checked through a complete link to checked content:
+-- its view says so instead of "not assessed", and it has nothing to explain.
+run_cmd liftTermElabM do
+  let lean := realization "lean.statement" "lean" "statement" "complete" true
+  let reader := realization "reader.statement" "reader" "statement" "unassessed"
+  let link (status : String) : RealizationDisplay.Link :=
+    { name := "readerCorrespondence", kind := "correspondence", status
+      source := #[{ node := "n", slug := "reader.statement" }]
+      target := #[{ node := "n", slug := "lean.statement" }] }
+  let through (status : String) :=
+    RealizationDisplay.checkedThrough #[lean, reader] #[link status] "n" reader
+  ensure (through "complete" == #["readerCorrespondence"] && (through "pending").isEmpty)
+    "Only a complete link to checked content vouches for unchecked text"
+  let checked := { reader with checkedThrough := through "complete" }
+  let views := RealizationDisplay.views #[lean, checked] #[link "complete"] "n"
+  ensure (views.map (fun v => (v.language, v.status, v.through)) ==
+      #[("lean", "complete", #[]), ("reader", "linked", #["readerCorrespondence"])])
+    s!"A reader view checked through its link is linked: {repr views}"
+  let node : RealizationDisplay.Node := { realizations := #[lean, checked], links := #[link "complete"] }
+  ensure (node.explainRealization? checked).isNone
+    "Text checked through its links has nothing to explain"
+  -- Checked text of its own is never "linked".
+  let ref : RealizationDisplay.RequirementRef :=
+    { node := "n", kind := "realization", subject := "reader.statement", name := "check" }
+  let own : RealizationDisplay.Requirement :=
+    { ref, name := "check", kind := "check", status := "pending", localStatus := "pending" }
+  let selfChecked := { reader with requirements := #[own] }
+  ensure (RealizationDisplay.checkedThrough #[lean, selfChecked] #[link "complete"] "n" selfChecked).isEmpty
+    "A realization with its own requirements answers for itself"
+
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=

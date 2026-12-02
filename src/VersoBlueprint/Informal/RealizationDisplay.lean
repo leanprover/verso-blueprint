@@ -133,6 +133,10 @@ structure Realization where
   requirements : Array Requirement := #[]
   /-- Reasons on the realization itself, beyond its requirements' own. -/
   reasons : Array Reason := #[]
+  /-- When nothing checks it, the complete links that tie it to a complete
+  realization of its node, such as a reviewed correspondence between a reader's
+  statement and a checked Lean statement. Empty otherwise. -/
+  checkedThrough : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
@@ -174,10 +178,13 @@ structure View where
   realizations : Array String := #[]
   /-- The least finished of these realizations: `complete` when all are; otherwise
   `unfinished`, then `waiting` (local evidence passed, prerequisites open), then
-  `unassessed`. Results stay per realization; this only picks which one to name. -/
+  `unassessed`, then `linked` (nothing checks it, but complete links tie it to
+  checked content). Results stay per realization; this only picks which one to name. -/
   status : String
   /-- The role of the realization `status` names, when its realizations disagree. -/
   role : String := ""
+  /-- For a `linked` view, the links that tie its realizations to checked content. -/
+  through : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- Everything a node shows about its realizations. Empty when nothing was captured. -/
@@ -204,13 +211,26 @@ def viewStatus (realization : Realization) : String :=
   match realization.status with
   | "complete" => "complete"
   | "pending" | "blocked" => if realization.localComplete then "waiting" else "unfinished"
-  | _ => "unassessed"
+  | _ => if realization.checkedThrough.isEmpty then "unassessed" else "linked"
 
 private def viewRank : String → Nat
-  | "unfinished" => 3
-  | "waiting" => 2
-  | "unassessed" => 1
+  | "unfinished" => 4
+  | "waiting" => 3
+  | "unassessed" => 2
+  | "linked" => 1
   | _ => 0
+
+/-- The complete links that tie `realization`, which nothing checks, to a complete
+realization of `owner`. -/
+def checkedThrough (realizations : Array Realization) (links : Array Link) (owner : String)
+    (realization : Realization) : Array String :=
+  if realization.status != "unassessed" || !realization.requirements.isEmpty then #[] else
+  links.filterMap fun link =>
+    let ends := link.source ++ link.target
+    let here := ends.any fun a => a.node == owner && a.slug == realization.slug
+    let checked := ends.any fun a => a.node == owner && a.slug != realization.slug &&
+      realizations.any fun r => r.slug == a.slug && r.status == "complete"
+    if link.status == "complete" && here && checked then some link.name else none
 
 /-- The views of a node with these realizations and links, Lean first, then in
 realization order. -/
@@ -233,7 +253,8 @@ def views (realizations : Array Realization) (links : Array Link) (owner : Strin
     let status := (worst.map viewStatus).getD "unassessed"
     let agree := mine.all fun r => viewStatus r == status
     let role := if agree then "" else (worst.map (·.role)).getD ""
-    { language, realizations := mine.map (·.slug), status, role }
+    let through := if status == "linked" then (mine.flatMap (·.checkedThrough)).toList.eraseDups.toArray else #[]
+    { language, realizations := mine.map (·.slug), status, role, through }
 
 private def statusText : Validation.Status → String
   | .unassessed => "unassessed"
@@ -519,6 +540,9 @@ def Index.node (index : Index) (label : Name) : Node :=
       |>.flatMap (·.value.required))
   let realizations := own.map index.realization
   let links := links.map index.link
+  let owner := label.toString (escape := false)
+  let realizations := realizations.map fun r =>
+    { r with checkedThrough := checkedThrough realizations links owner r }
   { realizations, links, views := views realizations links (label.toString (escape := false))
     prerequisites := index.prerequisites ownKeys }
 
@@ -605,7 +629,10 @@ private def explanation (node : Node) (kind name status : String) (localComplete
   let start := (blocking.find? (actionRank · == 0)).orElse (fun _ => causes[0]?) |>.orElse (fun _ => blocking[0]?)
   return some { kind, name, status, localComplete, reasons, blocking, causes, note, start := start.map (·.ref) }
 
+/-- A realization checked through its links has nothing to explain: its
+`checkedThrough` names the links that vouch for it. -/
 def Node.explainRealization? (node : Node) (realization : Realization) : Option Explanation :=
+  if !realization.checkedThrough.isEmpty then none else
   explanation node "realization" realization.slug realization.status realization.localComplete
     realization.reasons realization.requirements
 

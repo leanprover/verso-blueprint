@@ -23,12 +23,22 @@ private def rocqClaim : ClaimKey := ⟨⟨project, `rocqStatement⟩, `statement
 private def proseReview : RequirementKey := ⟨.claim proseClaim, `aliceReview⟩
 private def rocqReview : RequirementKey := ⟨.claim rocqClaim, `bobReview⟩
 
+-- A node attaching an existing declaration, with a plain-text reader statement,
+-- shaped like a downstream project's reader pilot.
+private def externalNode : Lean.Name := Lean.Name.mkSimple "realization_external"
+private def readerDocument : DocumentKey := ⟨⟨`reader, project⟩, "Reader/realization_external.txt"⟩
+private def readerStatement : RealizationKey := (⟨externalNode, `reader⟩ : RealizationKey).forRole `statement
+private def externalLean : RealizationKey := (⟨externalNode, `lean⟩ : RealizationKey).forRole `statement
+private def readerClaim : ClaimKey := ⟨⟨project, `readerCorrespondence⟩, `statement⟩
+private def readerReview : RequirementKey := ⟨.claim readerClaim, `carolReview⟩
+
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
 -- MOCK links, claims and reviews: nobody reviewed anything here.
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizations {
-  sources := #[rocqDocument]
+  sources := #[rocqDocument, readerDocument]
   realizations := #[
+    { key := readerStatement, context := readerDocument.context, role := `statement, documents := #[readerDocument] },
     { key := rocqStatement, context := rocqDocument.context, role := `statement, documents := #[rocqDocument] },
     { key := rocqProof, context := rocqDocument.context, role := `proof, documents := #[rocqDocument] }]
   translations := #[
@@ -37,16 +47,21 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
     { key := proseClaim.translation, kind := `correspondence,
       source := #[{ realization := proseStatement }], target := #[{ realization := leanStatement }] },
     { key := rocqClaim.translation, kind := `correspondence,
-      source := #[{ realization := rocqStatement }], target := #[{ realization := leanStatement }] }]
+      source := #[{ realization := rocqStatement }], target := #[{ realization := leanStatement }] },
+    { key := readerClaim.translation, kind := `correspondence,
+      source := #[{ realization := readerStatement }], target := #[{ realization := externalLean }] }]
   claims := #[
     { key := proseClaim, required := #[proseReview]
       interpretation := "The prose statement says what the Lean statement says." },
     { key := rocqClaim, required := #[rocqReview]
       interpretation := "The Rocq statement is the Lean statement for lists of positive numbers, read through Pos.to_nat."
-      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] }]
+      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] },
+    { key := readerClaim, required := #[readerReview]
+      interpretation := "The reader statement restates the attached Lean theorem." }]
   requirements := #[
     { key := proseReview, expected := .review `mathematicalCorrespondence `AliceMock },
-    { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock }]
+    { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock },
+    { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock }]
   -- Recorded for other content, so it shows as out of date.
   reviews := #[{
     id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v3:0000"
@@ -54,6 +69,10 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
       criterion := `mathematicalCorrespondence, reviewer := `AliceMock, outcome := .passed
       explanation := "MOCK judgment; not a human review" } }]
   reviewSelections := #[{ requirement := proseReview, judgment := some `aliceMockReview }] }
+
+/-- Appending two lists adds their lengths. -/
+theorem lengthAppendMock (l m : List Nat) : (l ++ m).length = l.length + m.length :=
+  List.length_append
 
 end VisualInspection.Realizations
 
@@ -71,6 +90,8 @@ What to check:
 * The card lists each realization with its statement and proof status.
 * Each link says what it relates and whether its review is current.
 * A node with only Lean code looks the same as in the other chapters.
+* A node attaching an existing declaration compares its signature with a
+  plain-text reader statement, which wraps.
 
 :::definition "realization_insertion_sort"
 Insertion sort inserts each element of a list into the sorted rest.
@@ -109,3 +130,7 @@ theorem insertionSort_perm (l : List Nat) : (insertionSort l).Perm l := by
   | nil => exact List.Perm.refl _
   | cons b l ih => exact (orderedInsert_perm b _).trans (ih.cons b)
 ```
+
+:::theorem "realization_external" (lean := "VisualInspection.Realizations.lengthAppendMock")
+Appending two lists adds their lengths.
+:::

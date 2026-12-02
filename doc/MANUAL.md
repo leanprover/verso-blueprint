@@ -1808,6 +1808,13 @@ on, as Lean reports them, without judging them. A comparison has an address,
 `#bp-compare=<node>/<link>`, to link to. Agents read the same records with
 `lake exe vbp query realizations <label>`.
 
+Text that nothing checks, such as a reader's plain-text restatement, is not
+shown as "not assessed" when a complete link ties it to checked content: its
+status reads "✓ via its link", and its view's mark says how, for example
+"reviewed against Lean". The weight is lighter than a check's, so a review never
+reads as a kernel check. Prose documents wrap in the text font; code keeps its
+lines.
+
 Red graph warning markers identify unresolved Blueprint references. Missing native
 declarations and unavailable sources remain detailed assessment diagnostics.
 Missing informal coverage is informational; it does not create a prose

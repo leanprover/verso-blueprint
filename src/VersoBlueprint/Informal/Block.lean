@@ -126,9 +126,13 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           | some (_, selectedContent) => pure selectedContent
           | none => blocks.mapM goB
         let previews : RealizationsSection.Previews := {
+          -- The code block defining it, else the attached declaration's own preview.
           leanCode := fun decl =>
-            (Informal.TraversalIndex.InlineCode.forDecl? s data.label decl.toName).map
-              (Informal.LeanCodePreviewKey.inlineLookupKey ·.blockId)
+            match Informal.TraversalIndex.InlineCode.forDecl? s data.label decl.toName with
+            | some block => some (Informal.LeanCodePreviewKey.inlineLookupKey block.blockId)
+            | none =>
+              let key := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.toName
+              (Informal.TraversalIndex.LeanCodePreviews.object? s key).map fun _ => key
           prose := fun node role => match role with
             | "statement" => some (PreviewCache.statementKey node.toName)
             | "proof" => some (PreviewCache.proofKey node.toName)
