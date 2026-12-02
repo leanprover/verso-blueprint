@@ -92,14 +92,10 @@ private def reviewDetail (status : String) (outOfDate : Bool) (reviewers : List 
       else ({ text := "◐ awaiting review", classSuffix := "open" }, some s!"Needs a review by {names}.")
     | _ => ({ text := "not assessed", classSuffix := "unassessed" }, none)
 
-/-- Informal text: the block's prose, or TeX or Markdown it was imported from. It is
-already on the page, so it gets a row only when a link touches it. -/
-def informalLanguage (language : String) : Bool :=
-  language == "verso" || language == "tex" || language == "markdown"
-
-/-- Whether the node shows the part: anything beyond its Lean code and informal text. -/
+/-- Whether the node shows the part: anything beyond its Lean code and informal
+text, which is when it offers views to switch between. -/
 def shows (node : Node) : Bool :=
-  !node.links.isEmpty || node.realizations.any fun r => r.language != "lean" && !informalLanguage r.language
+  !node.views.isEmpty
 
 private def statusBadge (status : StatusText) : Html :=
   {{ <span class={{s!"bp_realization_status bp_realization_status_{status.classSuffix}"}}>{{.text status.text}}</span> }}
@@ -108,15 +104,16 @@ private def codeList (names : List String) : Html :=
   Html.seq <| (names.map fun d => ({{ <code>{{.text d}}</code> }} : Html)).intersperse (.text ", ") |>.toArray
 
 
-private def sourceCell (rows : Array Realization) : Html :=
+/-- What some realizations select: the block's text, declarations, or documents. -/
+private def sourceText (rows : Array Realization) : Html :=
   let declarations := (rows.flatMap (·.declarations)).toList.eraseDups
   let documents := (rows.flatMap (·.documents.map (·.name))).toList.eraseDups
-  if rows.any (·.language == "verso") then
-    {{ <td class="bp_realization_source">"this block's text"</td> }}
-  else if !declarations.isEmpty then
-    {{ <td class="bp_realization_source">{{codeList declarations}}</td> }}
-  else
-    {{ <td class="bp_realization_source">{{.text (", ".intercalate documents)}}</td> }}
+  if rows.any (·.language == "verso") then .text "this block's text"
+  else if !declarations.isEmpty then codeList declarations
+  else .text (", ".intercalate documents)
+
+private def sourceCell (rows : Array Realization) : Html :=
+  {{ <td class="bp_realization_source">{{sourceText rows}}</td> }}
 
 /-- Preview keys for the content a comparison shows, from the page's preview cache. -/
 structure Previews where
@@ -377,13 +374,8 @@ private def statusCell (previews? : Option Previews) (owner : String) (node : No
 Links open comparisons only with `previews?`; a block rendered inside a preview has none. -/
 def render (owner : String) (node : Node) (previews? : Option Previews := none) : Html := Id.run do
   unless shows node do return .empty
-  let linkedSlugs := node.links.flatMap fun link =>
-    (link.source ++ link.target).filterMap fun a => if a.node == owner then some a.slug else none
-  let linkedLanguages := node.realizations.filterMap fun r =>
-    if linkedSlugs.contains r.slug then some r.language else none
-  let visible := node.realizations.filter fun r =>
-    !informalLanguage r.language || linkedLanguages.contains r.language
-  let languages := (visible.map (·.language)).toList.eraseDups.toArray
+  let visible := node.realizations.filter fun r => node.views.any (·.realizations.contains r.slug)
+  let languages := node.views.map (·.language)
   let rows := languages.map fun language =>
     let mine := visible.filter (·.language == language)
     let statusFor (role : String) := statusCell previews? owner node (mine.find? (·.role == role))
@@ -417,5 +409,184 @@ def render (owner : String) (node : Node) (previews? : Option Previews := none) 
       {{links}}
     </section>
   }}
+
+/-! ## Views
+
+A card shows one view at a time: the realizations of one language. The default
+view is today's card, with its Lean code. Another view keeps the block's prose,
+the node's home, and replaces the Lean code with that language's content,
+requirements and links. The heading's mark names the view's language and its
+status, so a reader never takes one realization's result for another's.
+
+Lean renders every view here; `realization-views.mjs` switches between them, per
+card or for the whole page, and remembers the reader's page-wide choice.
+-/
+
+/-- The view a document shows until the reader chooses another. -/
+def defaultView : String := "lean"
+
+/-- A view's status as a symbol, a short phrase and the class suffix that colours it. -/
+structure ViewMark where
+  symbol : String
+  text : String
+  classSuffix : String
+
+/-- The mark of a status in a view's terms, naming `role` when it is not empty. -/
+def statusMark (status role : String) : ViewMark :=
+  let (symbol, text, classSuffix) := match status with
+    | "complete" => ("✓", "complete", "complete")
+    | "waiting" => ("◐", "waiting on prerequisites", "open")
+    | "unfinished" => ("⚠", "unfinished", "unfinished")
+    | _ => ("?", "not assessed", "unassessed")
+  { symbol, classSuffix, text := if role.isEmpty then text else s!"{role} {text}" }
+
+def viewMark (view : View) : ViewMark :=
+  statusMark view.status view.role
+
+private def markStatus (mark : ViewMark) : StatusText :=
+  { text := s!"{mark.symbol} {mark.text}", classSuffix := mark.classSuffix }
+
+private def roleRank : String → Nat
+  | "statement" => 0
+  | "proof" => 1
+  | _ => 2
+
+/-- A view's realizations, statement before proof. -/
+private def viewRows (node : Node) (view : View) : Array Realization :=
+  node.realizations.filter (view.realizations.contains ·.slug)
+    |>.qsort (fun a b => roleRank a.role < roleRank b.role)
+
+private def chevron : Html :=
+  .element "svg" #[("width", "10"), ("height", "10"), ("viewBox", "0 0 12 12"), ("fill", "none"),
+    ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"),
+    ("stroke-linejoin", "round"), ("aria-hidden", "true")]
+    (.element "path" #[("d", "M3 4.5l3 3 3-3")] .empty)
+
+/-- A menu choice, also read by the page-wide control: its view's name and mark. -/
+private def viewChoice (node : Node) (view : View) : Html :=
+  let mark := viewMark view
+  .element "button" (#[("type", "button"), ("role", "menuitemradio"), ("aria-checked", "false"),
+      ("class", "bp_view_choice"), ("data-bp-view-choice", view.language),
+      ("data-bp-view-name", languageName view.language), ("data-bp-view-symbol", mark.symbol),
+      ("data-bp-view-status", mark.classSuffix), ("data-bp-view-status-text", mark.text)] ++
+      (if informalLanguage view.language then #[("data-bp-view-informal", "")] else #[])) {{
+    <span class="bp_view_choice_check" aria-hidden="true"></span>
+    <span class="bp_view_choice_name">{{.text (languageName view.language)}}</span>
+    <span class="bp_view_choice_source">{{sourceText (viewRows node view)}}</span>
+    {{statusBadge (markStatus mark)}}
+  }}
+
+/-- The heading control that switches `owner`'s card between its views: the mark
+of each other view, shown while it is chosen, and a button opening the menu.
+Nothing when the node offers one view or less. -/
+def switcher (owner : String) (node : Node) : Html := Id.run do
+  if node.views.size < 2 then return .empty
+  let others := node.views.size - 1
+  let marks := node.views.filter (·.language != defaultView) |>.map fun view =>
+    let mark := viewMark view
+    .element "span" #[("class", s!"bp_view_mark bp_realization_status_{mark.classSuffix}"),
+        ("data-bp-view-mark", view.language), ("title", s!"Viewing the {languageName view.language} realization: {mark.text}"),
+        ("hidden", "")] {{
+      <span class="bp_view_mark_symbol" aria-hidden="true">{{.text mark.symbol}}</span>
+      <span class="bp_view_mark_name">{{.text (languageName view.language)}}</span>
+    }}
+  let menu := .element "template" #[("data-bp-view-menu", "")] {{
+    <div class="bp_view_menu">
+      {{.element "div" #[("role", "menu"), ("aria-label", s!"View {owner} as")]
+        (Html.seq (node.views.map (viewChoice node)))}}
+      <div class="bp_view_menu_footer">
+        <label class="bp_view_everywhere"><input type="checkbox" data-bp-view-everywhere=""/>" Use this view on every card"</label>
+        <span class="bp_view_menu_note">{{.text s!"The document's default view is {languageName defaultView}."}}</span>
+      </div>
+    </div>
+  }}
+  return .element "span" #[("class", "bp_view_switcher"), ("data-bp-view-switcher", owner),
+      ("data-bp-view-default", defaultView), ("data-bp-view-default-name", languageName defaultView)] {{
+    {{Html.seq marks}}
+    {{.element "button" #[("type", "button"), ("class", "bp_view_switcher_button"),
+      ("aria-haspopup", "menu"), ("aria-expanded", "false"),
+      ("title", s!"View this card as another realization ({others} more)"),
+      ("aria-label", s!"Switch realization: {others} more")]
+      {{ <span class="bp_view_switcher_count">{{.text s!"+{others}"}}</span>{{chevron}} }}}}
+    {{menu}}
+  }}
+
+/-- What one view shows in place of the Lean code: its content, its requirements,
+the links that touch it, and the other views. -/
+private def viewPanel (previews : Previews) (owner : String) (node : Node) (view : View) : Html :=
+  let rows := viewRows node view
+  let name := languageName view.language
+  let statuses := Html.seq <| rows.map fun r =>
+    let mark := statusMark (viewStatus r) ""
+    .element "span" #[("class", s!"bp_realization_status bp_realization_status_{mark.classSuffix}"),
+      ("title", s!"{realizationName r.language r.role}: {mark.text}")] (.text s!"{mark.symbol} {r.role}")
+  -- Realizations sharing a document, such as a statement and proof in one file, show it once.
+  let content : Html :=
+    if informalLanguage view.language then .empty else Id.run do
+      let mut seen : Array (Array String) := #[]
+      let mut parts : Array Html := #[]
+      for r in rows do
+        let names := r.documents.map (·.name)
+        if !names.isEmpty && seen.contains names then continue
+        seen := seen.push names
+        parts := parts.push (sideContent previews owner node { node := owner, slug := r.slug }).2
+      return {{ <div class="bp_realization_view_content">{{Html.seq parts}}</div> }}
+  let requirements := rows.flatMap (·.requirements)
+  let requirementsHtml := if requirements.isEmpty then
+      {{ <p class="bp_comparison_note">"Nothing checks these realizations yet, so they are not assessed."</p> }}
+    else {{ <ul class="bp_realization_requirements">{{Html.seq <| requirements.map requirementItem}}</ul> }}
+  let addresses := rows.map fun r => ({ node := owner, slug := r.slug } : Address)
+  let links := node.links.filter fun link => (link.source ++ link.target).any addresses.contains
+  let linksHtml := if links.isEmpty then
+      {{ <p class="bp_comparison_note">{{.text s!"No links touch the {name} realizations."}}</p> }}
+    else {{
+      <ul class="bp_realization_popup_links">
+        {{Html.seq <| links.map fun link => {{
+          <li>
+            {{.element "button" #[("type", "button"), ("class", "bp_realization_compare"),
+              ("data-bp-popup-opens", s!"compare {owner}/{link.name}")] (.text (linkEnds owner node link))}}
+            {{statusBadge (linkStatus link)}}
+          </li>
+        }}}}
+      </ul>
+    }}
+  let others := node.views.filter (·.language != view.language) |>.map fun other =>
+    let mark := viewMark other
+    .element "button" #[("type", "button"), ("class", "bp_view_also"), ("data-bp-view-choice", other.language)] {{
+      <span class={{s!"bp_realization_status_{mark.classSuffix}"}} aria-hidden="true">{{.text mark.symbol}}</span>
+      {{.text s!" {languageName other.language}"}}
+    }}
+  .element "div" #[("class", "bp_wrapper bp_realization_view_wrapper"), ("data-bp-owner", owner),
+      ("data-bp-view-panel", view.language), ("hidden", "")] {{
+    <section class="bp_realization_view" aria-label={{s!"{name} realization"}}>
+      <div class="bp_realization_view_head">
+        <span class="bp_realizations_eyebrow">{{.text name}}</span>
+        <span class="bp_realization_source">{{sourceText rows}}</span>
+        <span class="bp_realization_view_statuses">{{statuses}}</span>
+      </div>
+      {{content}}
+      <div class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Requirements"</span>
+        {{requirementsHtml}}
+      </div>
+      <div class="bp_realization_detail_part">
+        <span class="bp_comparison_label">{{.text s!"Links from {name}"}}</span>
+        {{linksHtml}}
+      </div>
+      <div class="bp_view_also_row">
+        <span>"Also realized in"</span>
+        {{Html.seq others}}
+      </div>
+    </section>
+  }}
+
+/-- The hidden parts a card shows in its other views. Only pages that can preview
+content get them, like the popups. -/
+def viewPanels (owner : String) (node : Node) (previews? : Option Previews) : Html :=
+  match previews? with
+  | none => .empty
+  | some previews =>
+    if node.views.size < 2 then .empty else
+    Html.seq <| node.views.filter (·.language != defaultView) |>.map (viewPanel previews owner node)
 
 end Informal.RealizationsSection

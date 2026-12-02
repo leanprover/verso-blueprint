@@ -885,6 +885,330 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   font-size: 0.85rem;
 }
 
+/* Views (realization-views.mjs). A card shows one realization language at a time;
+   parts of other views are hidden. The heading's switcher names the view shown. */
+[data-bp-view-hidden],
+.bp_view_mark[hidden],
+.bp_view_bar_summary[hidden] {
+  display: none !important;
+}
+
+.bp_view_switcher {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin-left: 0.35rem;
+}
+
+.bp_view_mark {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.3em;
+  font-weight: 700;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_view_mark .bp_view_mark_symbol {
+  font-weight: 700;
+}
+
+.bp_view_mark.bp_realization_status_complete .bp_view_mark_symbol {
+  color: var(--bp-color-status-success-text);
+}
+
+.bp_view_mark.bp_realization_status_open .bp_view_mark_symbol,
+.bp_view_mark.bp_realization_status_unfinished .bp_view_mark_symbol {
+  color: var(--bp-color-status-warning-text);
+}
+
+.bp_view_mark.bp_realization_status_unassessed .bp_view_mark_symbol,
+.bp_view_mark_missing {
+  color: var(--bp-color-text-faint);
+}
+
+.bp_view_switcher_button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.5rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-color-surface);
+  color: var(--bp-color-text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_view_switcher_button:hover,
+.bp_view_switcher_button[aria-expanded="true"] {
+  border-color: var(--bp-color-border-strong);
+  color: var(--bp-color-text-strong);
+}
+
+/* Another view than the document's is tinted, so a switched card stands out. */
+.bp_view_switcher[data-bp-view-switched] {
+  padding: 0 0.1rem 0 0.4rem;
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-color-status-warning-surface);
+}
+
+.bp_view_banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.75rem;
+  margin: 0.4rem 0 0.2rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-color-status-warning-surface);
+  color: var(--bp-color-text);
+  font-size: 0.85rem;
+}
+
+.bp_view_banner > span {
+  flex: 1 1 auto;
+}
+
+.bp_view_back {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bp-color-link);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_view_back:hover {
+  text-decoration: underline;
+}
+
+.bp_preview_panel.bp_view_menu_panel {
+  position: fixed;
+  z-index: 60;
+  width: min(26rem, calc(100vw - 1.5rem));
+}
+
+.bp_view_menu_panel:not([data-bp-placed]) {
+  visibility: hidden;
+}
+
+.bp_view_menu {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.875rem;
+}
+
+.bp_view_choice {
+  display: grid;
+  grid-template-columns: 1rem 3.75rem minmax(0, 1fr) auto;
+  column-gap: 0.5rem;
+  align-items: baseline;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: var(--bp-radius-sm);
+  background: none;
+  color: var(--bp-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bp_view_choice:hover,
+.bp_view_choice:focus-visible {
+  background: var(--bp-color-surface-subtle);
+}
+
+.bp_view_choice[aria-checked="true"] {
+  background: var(--bp-color-surface-muted);
+}
+
+.bp_view_choice[aria-checked="true"] .bp_view_choice_check::before {
+  content: "✓";
+  color: var(--bp-color-link);
+  font-weight: 700;
+}
+
+.bp_view_choice_name {
+  font-weight: 700;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_view_choice_source {
+  overflow: hidden;
+  color: var(--bp-color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bp_view_choice_source code {
+  font-size: 0.8rem;
+}
+
+.bp_view_menu_footer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+  padding: 0.5rem 0.5rem 0.1rem;
+  border-top: 1px solid var(--bp-color-border-soft);
+  font-size: 0.8125rem;
+}
+
+.bp_view_everywhere {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.bp_view_menu_note {
+  color: var(--bp-color-text-faint);
+}
+
+/* A view's part replaces the Lean code: its content, requirements and links. */
+.bp_realization_view_wrapper {
+  background: var(--bp-color-surface-muted);
+}
+
+.bp_realization_view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  font-size: 0.875rem;
+}
+
+.bp_realization_view_head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.75rem;
+}
+
+.bp_realization_view_statuses {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.75rem;
+  margin-left: auto;
+}
+
+.bp_realization_view_content .bp_comparison_document {
+  margin: 0;
+}
+
+.bp_view_also_row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--bp-color-border-soft);
+  color: var(--bp-color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.bp_view_also {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bp-color-text-strong);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_view_also:hover {
+  text-decoration: underline;
+}
+
+/* A node with no realization in the page's view says so instead of falling back. */
+.bp_view_missing_wrapper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  border-style: dashed;
+  color: var(--bp-color-text-muted);
+  font-size: 0.875rem;
+}
+
+.bp_view_missing_text {
+  flex: 1 1 auto;
+}
+
+/* The page-wide control, under the page title, kept in view below Verso's bar. */
+.bp_view_bar {
+  position: sticky;
+  top: var(--verso-header-height, 0px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.5rem 0 1rem;
+  padding: 0.45rem 0;
+  background: var(--bp-color-surface);
+}
+
+.bp_view_bar_control {
+  display: inline-flex;
+  align-self: flex-start;
+  overflow: hidden;
+  border: 1px solid var(--bp-color-border);
+  border-radius: var(--bp-radius-md);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bp_view_bar_label {
+  padding: 0.3rem 0.6rem;
+  border-right: 1px solid var(--bp-color-border-soft);
+  color: var(--bp-color-text-faint);
+  font-weight: 500;
+}
+
+.bp_view_bar_control button {
+  min-height: 1.9rem;
+  padding: 0.2rem 0.75rem;
+  border: 0;
+  border-right: 1px solid var(--bp-color-border-soft);
+  background: var(--bp-color-surface);
+  color: var(--bp-color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bp_view_bar_control button:last-child {
+  border-right: 0;
+}
+
+.bp_view_bar_control button[aria-checked="true"] {
+  background: var(--bp-color-text-strong);
+  color: var(--bp-color-surface);
+}
+
+.bp_view_bar_summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1.1rem;
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-color-surface-muted);
+  color: var(--bp-color-text);
+  font-size: 0.8125rem;
+}
+
+.bp_view_bar_note {
+  margin-left: auto;
+  color: var(--bp-color-text-faint);
+}
+
 .bp_comparison {
   display: flex;
   flex-direction: column;

@@ -57,6 +57,35 @@ run_cmd liftTermElabM do
       correspondence.claims.size == 1 &&
       correspondence.claims.all fun claim => claim.status == "pending" && !claim.reviewOutOfDate)
     s!"Unexpected correspondence before review: {repr correspondence}"
+  -- Lean first; prose is a view because a link touches it.
+  ensure (node.views.map (·.language) == #["lean", "verso"])
+    s!"Unexpected views: {repr node.views}"
+  let some leanView := node.views[0]? | throwError "Missing Lean view"
+  ensure (leanView.status == "complete" && leanView.role == "" &&
+      leanView.realizations == #["lean.proof", "lean.statement"])
+    s!"Unexpected Lean view: {repr leanView}"
+  let some proseView := node.views[1]? | throwError "Missing prose view"
+  ensure (proseView.status == "unassessed" && proseView.role == "")
+    s!"Agreeing realizations name no role: {repr proseView}"
+
+/-- Views are offered only beyond Lean code and text, and name the least finished realization. -/
+private def realization (slug language role status : String) (localComplete := false) :
+    RealizationDisplay.Realization :=
+  { slug, language, role, status, localComplete, project := "P" }
+
+run_cmd liftTermElabM do
+  let lean := #[realization "lean.statement" "lean" "statement" "complete" true,
+    realization "lean.proof" "lean" "proof" "pending"]
+  let prose := #[realization "verso.statement" "verso" "statement" "unassessed"]
+  ensure (RealizationDisplay.views (lean ++ prose) #[] "n").isEmpty
+    "Lean code and unlinked prose offer no views"
+  let rocq := #[realization "rocq.statement" "rocq" "statement" "complete" true,
+    realization "rocq.proof" "rocq" "proof" "blocked" true]
+  let views := RealizationDisplay.views (prose ++ rocq ++ lean) #[] "n"
+  ensure (views.map (·.language) == #["lean", "rocq"])
+    s!"Lean comes first and unlinked prose is no view: {repr views}"
+  ensure (views.map (fun v => (v.status, v.role)) == #[("unfinished", "proof"), ("waiting", "proof")])
+    s!"A view names its least finished realization: {repr views}"
 
 run_cmd liftCoreM <| Realizations.Authoring.configureProject project
 

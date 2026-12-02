@@ -186,6 +186,20 @@ realizations with the same content, such as a statement and proof in one file,
 share a side. An open popup has an address, `#bp-realization=<label>/<slug>` or
 `#bp-compare=<label>/<link>`, and a page opened at that address opens it.
 
+Such a card can also be read as one of its other realizations. The heading's
+Lean mark is followed by a `+2` button, the number of other views; its menu lists
+each language with what it selects and its status. Choosing Rocq keeps the
+block's prose, the node's home, and replaces the Lean code and the Realizations
+section with the Rocq content, its requirements and the links from it, ending
+with the other languages it is realized in. The heading then names the view
+(`? Rocq`), and a banner leads back to the document's default view, Lean. A page
+with such cards adds a "View as" control under its title that switches every
+card at once and summarizes the page in that view. A node without a realization
+in the chosen language says so, with a button to show its Lean here, rather
+than falling back silently; under the prose view every block shows its text.
+The browser remembers the page-wide choice. Slides, grafts and previews always
+show the default view.
+
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
 in the status even when an associated literate block is complete. Each code

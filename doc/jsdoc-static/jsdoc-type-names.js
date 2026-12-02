@@ -41,6 +41,7 @@
     "BlueprintRealizationDocument",
     "BlueprintRealizationLink",
     "BlueprintRealization",
+    "BlueprintRealizationView",
     "BlueprintRealizationDisplay",
     "BlueprintCodeData",
     "BlueprintManifestEntry",

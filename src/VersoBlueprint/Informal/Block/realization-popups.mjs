@@ -80,6 +80,12 @@ function fillDocuments(previewUtils, root) {
   });
 }
 
+/** Fill the previews and documents a popup or a card's view part holds. */
+export function fillRealizationContent(previewUtils, root) {
+  fillPreviews(previewUtils, root);
+  fillDocuments(previewUtils, root);
+}
+
 export function bindRealizationPopup(previewUtils, button) {
   if (!(button instanceof HTMLButtonElement)) return null;
   if (button.getAttribute("data-bp-bound") === "1") return null;
@@ -114,14 +120,13 @@ export function bindRealizationPopup(previewUtils, button) {
     if (titleSlot) titleSlot.textContent = title;
     const body = panel.querySelector(".bp_preview_panel_body");
     body.appendChild(template.content.cloneNode(true));
-    fillPreviews(previewUtils, body);
-    fillDocuments(previewUtils, body);
+    fillRealizationContent(previewUtils, body);
     body.querySelectorAll("button[data-bp-popup-opens]").forEach(function (link) {
       link.addEventListener("click", function () {
         const next = popups.get(link.getAttribute("data-bp-popup-opens") || "");
         if (!next) return;
         close();
-        next.open();
+        next.open(openedBy);
       });
     });
     const surface = previewUtils.createPreviewSurface({
@@ -132,10 +137,12 @@ export function bindRealizationPopup(previewUtils, button) {
     return { panel: panel, surface: surface };
   }
 
+  let openedBy = button;
+
   function onOutsidePointer(ev) {
     const target = ev.target;
     if (!(target instanceof Node)) return;
-    if (button.contains(target) || view.panel.contains(target)) return;
+    if (openedBy.contains(target) || view.panel.contains(target)) return;
     // A reference previewed from inside the popup opens its own popup.
     if (target instanceof Element && target.closest(".bp_inline_preview_panel")) return;
     close();
@@ -144,16 +151,21 @@ export function bindRealizationPopup(previewUtils, button) {
   function onKeydown(ev) {
     if (ev.key !== "Escape") return;
     const hadFocus = view.panel.contains(document.activeElement);
+    const returnTo = openedBy;
     close();
-    if (hadFocus) button.focus();
+    if (hadFocus && returnTo instanceof HTMLElement) returnTo.focus();
   }
 
-  function open() {
+  // `anchor` places the popup by another control that opens it, such as a link in
+  // a card's view of another realization, while its own button may be hidden.
+  function open(anchor) {
     if (!view) view = buildView();
     if (isOpen()) return;
+    const at = anchor instanceof Element ? anchor : button;
+    openedBy = at;
     view.surface.setBehavior({ mode: "pinned", placement: "anchored" });
     view.panel.hidden = false;
-    view.surface.position(button);
+    view.surface.position(at);
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", onOutsidePointer, true);
     document.addEventListener("keydown", onKeydown);
@@ -172,13 +184,24 @@ export function bindRealizationPopup(previewUtils, button) {
 
   button.addEventListener("click", function (ev) {
     ev.preventDefault();
-    if (isOpen()) close(); else open();
+    if (isOpen()) close(); else open(button);
   });
   const popup = { button: button, open: open, close: close };
   // The first rendering of a node owns its address.
   const id = popupId(kind, address);
   if (!popups.has(id)) popups.set(id, popup);
   return popup;
+}
+
+/**
+ * Open the popup a `data-bp-popup-opens` value names, placed by `anchor`.
+ * Returns whether such a popup exists on the page.
+ */
+export function openRealizationPopup(id, anchor) {
+  const popup = popups.get(id);
+  if (!popup) return false;
+  popup.open(anchor);
+  return true;
 }
 
 export function bindAllRealizationPopups(previewUtils, root) {
@@ -208,6 +231,8 @@ export function startRealizationPopups(previewUtils) {
 }
 
 export default {
+  openRealizationPopup,
+  fillRealizationContent,
   bindRealizationPopup,
   bindAllRealizationPopups,
   startRealizationPopups
