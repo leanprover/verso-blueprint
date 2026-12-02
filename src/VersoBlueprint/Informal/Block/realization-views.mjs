@@ -9,6 +9,9 @@
 // table, shows that view's part, names the view in the heading, and adds a banner
 // leading back. A card switches alone from its menu; the page control, or "Use this
 // view on every card", switches every card, and the browser remembers that choice.
+// On a narrow screen the menu gives way to a row of the card's views under its
+// heading, each with its status, so the choice and its consequence read together.
+//
 // A node without a realization in the page's view says so instead of falling back,
 // except under an informal view (prose): every block is its own text, so a card
 // without a linked prose realization shows its text and hides only its Lean code.
@@ -141,8 +144,9 @@ function setBanner(card, view) {
     banner = document.createElement("div");
     banner.className = "bp_view_banner";
     banner.setAttribute("role", "status");
-    const heading = card.statement.querySelector(":scope > .bp_heading, :scope > summary.bp_heading");
-    if (heading) heading.after(banner); else card.statement.prepend(banner);
+    const above = card.segments ||
+      card.statement.querySelector(":scope > .bp_heading, :scope > summary.bp_heading");
+    if (above) above.after(banner); else card.statement.prepend(banner);
   }
   const text = document.createElement("span");
   text.textContent = "Viewing the " + viewName(view) + " realization. This document shows " +
@@ -188,6 +192,11 @@ function applyCard(card) {
   }
   setViewHidden(card.statement.querySelector(":scope > .bp_heading .bp_extra_slot_code > .bp_code_summary_preview_root"),
     view !== "lean");
+  if (card.segments) {
+    card.segments.querySelectorAll("[data-bp-view-choice]").forEach(function (segment) {
+      segment.setAttribute("aria-checked", String(segment.getAttribute("data-bp-view-choice") === view));
+    });
+  }
   if (card.switcher) {
     card.switcher.querySelectorAll("[data-bp-view-mark]").forEach(function (mark) {
       mark.hidden = mark.getAttribute("data-bp-view-mark") !== view;
@@ -336,6 +345,37 @@ function bindSwitcher(previewUtils, card) {
   });
 }
 
+// The narrow-screen row of views, built from the menu's choices; CSS shows it
+// instead of the menu button below the narrow breakpoint.
+function buildSegments(card) {
+  const heading = card.statement.querySelector(":scope > .bp_heading, :scope > summary.bp_heading");
+  if (!heading || card.choices.length < 2) return null;
+  const titleRow = card.statement.querySelector(".bp_heading_title_row");
+  const title = titleRow instanceof HTMLElement ? titleRow.innerText.trim() : card.owner;
+  const row = document.createElement("div");
+  row.className = "bp_view_segments";
+  row.setAttribute("role", "radiogroup");
+  row.setAttribute("aria-label", "View " + title + " as");
+  for (const choice of card.choices) {
+    const segment = document.createElement("button");
+    segment.type = "button";
+    segment.setAttribute("role", "radio");
+    segment.setAttribute("aria-checked", "false");
+    segment.setAttribute("data-bp-view-choice", choice.language);
+    const name = document.createElement("span");
+    name.className = "bp_view_segment_name";
+    name.textContent = choice.name;
+    const status = document.createElement("span");
+    status.className = "bp_view_segment_status bp_realization_status_" + choice.status;
+    status.textContent = choice.symbol + " " + choice.statusText;
+    segment.append(name, status);
+    segment.addEventListener("click", function () { chooseCardView(card, choice.language); });
+    row.append(segment);
+  }
+  heading.after(row);
+  return row;
+}
+
 // Controls inside a card's view parts: other views, and links opening comparisons.
 function bindViewParts(card) {
   for (const part of cardParts(card)) {
@@ -468,10 +508,13 @@ export function startRealizationViews(previewUtils) {
         names.set(choice.language, choice.name);
         if (choice.informal) informal.add(choice.language);
       }
-      cards.set(owner, { owner: owner, statement: part, switcher: switcher, choices: choices });
+      cards.set(owner, { owner: owner, statement: part, switcher: switcher, choices: choices, segments: null });
     });
     cards.forEach(function (card) {
-      if (card.switcher) bindSwitcher(previewUtils, card);
+      if (card.switcher) {
+        bindSwitcher(previewUtils, card);
+        card.segments = buildSegments(card);
+      }
       bindViewParts(card);
     });
     bar = buildBar();

@@ -198,7 +198,8 @@ card at once and summarizes the page in that view. A node without a realization
 in the chosen language says so, with a button to show its Lean here, rather
 than falling back silently; under the prose view every block shows its text.
 The browser remembers the page-wide choice. Slides, grafts and previews always
-show the default view.
+show the default view. On a narrow screen the menu button gives way to a row of
+the card's views under its heading, each with its status.
 
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible

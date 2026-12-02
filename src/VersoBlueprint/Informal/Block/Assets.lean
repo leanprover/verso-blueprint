@@ -1209,6 +1209,73 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   color: var(--bp-color-text-faint);
 }
 
+/* Narrow screens: a row of the card's views replaces the menu button, and the
+   page control's choices grow to touch size. */
+.bp_view_segments {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .bp_view_switcher_button {
+    display: none;
+  }
+
+  .bp_view_segments {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    margin: 0.4rem 0 0.3rem;
+    overflow: hidden;
+    border: 1px solid var(--bp-color-border);
+    border-radius: var(--bp-radius-md);
+  }
+
+  .bp_view_segments button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.05rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0.25rem 0.3rem;
+    border: 0;
+    border-right: 1px solid var(--bp-color-border-soft);
+    background: var(--bp-color-surface);
+    color: var(--bp-color-text-strong);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .bp_view_segments button:last-child {
+    border-right: 0;
+  }
+
+  .bp_view_segment_status {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bp_view_segments button[aria-checked="true"] {
+    background: var(--bp-color-text-strong);
+    color: var(--bp-color-surface);
+  }
+
+  .bp_view_segments button[aria-checked="true"] .bp_view_segment_status {
+    color: var(--bp-color-surface);
+  }
+
+  .bp_view_bar_control button {
+    min-height: 2.75rem;
+  }
+}
+
 .bp_comparison {
   display: flex;
   flex-direction: column;
