@@ -69,20 +69,21 @@ host responsibilities.
 
 `createPreviewData().resolveLabel` and `.resolveDeclaration` use this policy
 through the site's shared VIR program. A data API prepares its manifest lazily,
-once per cache revision. The current transfer is explicit JSON text plus a
-runtime-owned opaque prepared-index carrier; efficient upstream value conversion
-remains a follow-up. Queries do not reparse the complete manifest. Returned
-entries and source locations are reattached to the original browser objects,
-not exposed as JSON clones. Treat loaded manifests as immutable; use the existing
+once per cache revision, projecting only the lookup and group-join fields
+(omitting graphs, assessments, rendered code, external-markup bodies, relations,
+and sources). Queries request key-only results (`includeEntry: false`) and
+reattach the original host entry and source-location objects without cloning
+JSON payloads. Treat loaded manifests as immutable; use the existing
 reset/setter methods to replace them.
 Pending fetches and resolver preparation follow the current cache revision after
-a reset; obsolete completions cannot return the previous manifest's entries.
+a reset, including warm-cache resets; obsolete completions cannot return a
+previous manifest's entries or a spurious missing-label result.
 
-The current path still parses the complete input in Lean and serializes full
-query results, so it is a deduplication step, not a speedup. Fetching, manifest
-and group decoding and status/retry behavior remain JavaScript for this slice.
-Raw manifest/cache loading and native rendering do
-not start VIR; label/declaration and source-metadata resolution require the matching generated-site
+Fetching, manifest and group decoding, and status/retry behavior remain
+JavaScript for this slice. Raw manifest/cache loading and direct native
+rendering (by preview key, explicit native block facet, or a node's published
+default preview) do not start VIR. Non-direct label resolution, declaration
+lookups, and source-metadata resolution require the matching generated-site
 runtime served over HTTP. Direct Node file loading does not provide that browser
 resource environment. The JSON campaign covers generated-data values, not
 arbitrary cyclic objects or callbacks supplied by a JavaScript application.
@@ -126,9 +127,9 @@ they use VIR's existing `program.call`, not a separate invocation framework.
 The program is shared by concurrent calls and separate preview API instances on
 the same site. It retains the program across bfcache
 navigation and disposes it on non-retained `pagehide`, including when opening
-is still pending. Asset-loading or execution failures return
-`external-markup-selection-failed` diagnostics; there is no JS policy fallback.
-Reload the page after repairing a failed asset load.
+is still pending. Asset-loading or execution failures return structured `label-resolution-failed`
+or `external-markup-selection-failed` diagnostics from `renderNode`; there is
+no JS policy fallback. Reload the page after repairing a failed asset load.
 
 This changes resource publication and the external-fallback execution path,
 not the native-preview path. Serve the complete generated output over HTTP.

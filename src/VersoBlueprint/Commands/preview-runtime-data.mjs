@@ -389,8 +389,10 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
     }
 
     async function loadManifestResolverForApi(options) {
-      await loadBlueprintManifestForApi(options);
       const store = blueprintManifestStoreForApi;
+      const startRevision = store.revision;
+      await loadBlueprintManifestForApi(options);
+      if (store.revision !== startRevision) return loadManifestResolverForApi(options);
       if (store.rawData === null) return null;
       const revision = store.revision;
       if (!store.resolverPromise) {
@@ -740,7 +742,10 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       if (!row || typeof row !== "object") return;
       const label = typeof row.label === "string" ? row.label.trim() : "";
       if (label) nodeLabels.add(label);
-      if (row.bodyless && typeof row.bodyless === "object") {
+      if (row.bodyless !== null && typeof row.bodyless !== "undefined") {
+        if (typeof row.bodyless !== "object" || Array.isArray(row.bodyless)) {
+          throw new Error("Blueprint manifest node " + label + " has invalid bodyless metadata");
+        }
         checkJoin("bodyless node " + label, row.label, row.bodyless.parent, row.bodyless.parentTitle);
       }
     });

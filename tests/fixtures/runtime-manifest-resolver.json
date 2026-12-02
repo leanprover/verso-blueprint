@@ -292,6 +292,32 @@
         "nodes": []
       },
       "errorIncludes": "group group member first has no matching manifest entry"
+    },
+    {
+      "id": "invalid-bodyless-array",
+      "manifest": {
+        "previews": [
+          {
+            "key": "member--statement",
+            "targetKind": "block",
+            "label": "member",
+            "facet": "statement",
+            "sourceLocation": { "ok": false, "location": null, "error": "unavailable" },
+            "parent": "group",
+            "parentTitle": "Group"
+          }
+        ],
+        "groups": [
+          {
+            "label": "group",
+            "title": "Group",
+            "entries": [{ "label": "member", "previewKey": "member--statement" }]
+          }
+        ],
+        "graphs": [],
+        "nodes": [{ "label": "member", "bodyless": [] }]
+      },
+      "errorIncludes": "invalid bodyless metadata"
     }
   ],
   "parityCases": [

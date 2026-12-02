@@ -444,20 +444,77 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     }
 
     const preferences = normalizeExternalMarkupPreferences(normalized.externalMarkup);
-    const labelResult = await requireBlueprintDataApi(opts).resolveLabel(
-      normalized.label,
-      normalized.explicitFacet ? Object.assign({}, opts, { facet: normalized.facet }) : opts
+    const directKey = previewKey(normalized.label, normalized.facet);
+    const directResult = await resolveBlueprintPreview(directKey, opts);
+    const directEntry = directResult.manifestEntry;
+    const directMatchesLabel = !!(
+      directEntry &&
+      (directEntry.label === normalized.label || directEntry.authoredLabel === normalized.label)
     );
-    const resolvedEntry = labelResult && labelResult.ok ? labelResult.manifestEntry : null;
-    const selectedDefault = !normalized.explicitFacet &&
-      resolvedEntry?.defaultPreview === true &&
-      ((resolvedEntry.targetKind === "block" &&
-        resolvedEntry.sourceBackedPreview !== true) || preferences.length === 0)
-      ? labelResult : null;
-    const nativeKey = selectedDefault?.key ||
-      (normalized.explicitFacet && resolvedEntry ? labelResult.key : null) ||
-      previewKey(normalized.label, normalized.facet);
-    const nativeResult = await resolveBlueprintPreview(nativeKey, opts);
+    const directResolvesWithoutVir = normalized.explicitFacet
+      ? !!(directMatchesLabel && directEntry.targetKind === "block")
+      : !!(
+          directMatchesLabel &&
+          directEntry.defaultPreview === true &&
+          (directEntry.targetKind === "block" || directEntry.targetKind === "externalMarkup")
+        );
+
+    let resolvedEntry = directResolvesWithoutVir ? directEntry : null;
+    let selectedDefault = null;
+    let nativeKey = directKey;
+    let nativeResult = directResult;
+
+    if (directResolvesWithoutVir) {
+      if (!normalized.explicitFacet &&
+          directEntry.defaultPreview === true &&
+          ((directEntry.targetKind === "block" &&
+            directEntry.sourceBackedPreview !== true) || preferences.length === 0)) {
+        selectedDefault = {
+          key: directEntry.key || directKey,
+          facet: typeof directEntry.facet === "string" ? directEntry.facet : normalized.facet
+        };
+      }
+    } else {
+      let labelResult;
+      try {
+        labelResult = await requireBlueprintDataApi(opts).resolveLabel(
+          normalized.label,
+          normalized.explicitFacet ? Object.assign({}, opts, { facet: normalized.facet }) : opts
+        );
+      } catch (error) {
+        const result = renderNodePreviewResult({
+          ok: false,
+          key: directKey,
+          reason: "label-resolution-failed",
+          manifestEntry: null,
+          htmlCacheEntry: directResult.htmlCacheEntry || null,
+          html: "",
+          diagnosticHtml: renderNodeDiagnosticHtml(
+            "Blueprint label resolution failed.", errorMessage(error),
+            { label: normalized.label, key: directKey }
+          )
+        }, {
+          renderMode: "diagnostic",
+          label: normalized.label,
+          facet: normalized.facet,
+          nativePreview: directResult
+        });
+        renderHtmlInto(target, opts.diagnostics === false ? "" : result.diagnosticHtml, opts);
+        return result;
+      }
+      resolvedEntry = labelResult && labelResult.ok ? labelResult.manifestEntry : null;
+      selectedDefault = !normalized.explicitFacet &&
+        resolvedEntry?.defaultPreview === true &&
+        ((resolvedEntry.targetKind === "block" &&
+          resolvedEntry.sourceBackedPreview !== true) || preferences.length === 0)
+        ? labelResult : null;
+      nativeKey = selectedDefault?.key ||
+        (normalized.explicitFacet && resolvedEntry ? labelResult.key : null) ||
+        directKey;
+      nativeResult = nativeKey === directKey
+        ? directResult
+        : await resolveBlueprintPreview(nativeKey, opts);
+    }
     const isExternalFallback = !!(
       nativeResult.manifestEntry &&
       (nativeResult.manifestEntry.targetKind === "externalMarkup" ||

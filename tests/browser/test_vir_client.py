@@ -67,10 +67,9 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     native = page.evaluate("""async () => {
         const { renderBlueprintNodeInto } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const host = document.createElement('section');
-        const native = {key: 'native--statement', targetKind: 'block'};
+        const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
         window.renderNative = () => renderBlueprintNodeInto(host, {label: 'native'}, {
             dataApi: {loadManifestEntry: async () => native,
-                resolveLabel: async () => ({ok: false, manifestEntry: null}),
                 loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'})},
             canonicalPreviewHtmlByKey: new Map([[native.key, {html: '<p>Native shell</p>', href: ''}]]),
             hydrate: false,
@@ -82,7 +81,8 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     result = page.evaluate("""async () => {
         const selector = await import('./-verso-data/Commands/preview-runtime-external-markup.mjs');
         const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        const entry = {externalMarkup: [{language: 'markdown', slot: 'original', raw: 'Source'}]};
+        const entry = {key: 'external--statement', label: 'external', targetKind: 'externalMarkup',
+            defaultPreview: true, externalMarkup: [{language: 'markdown', slot: 'original', raw: 'Source'}]};
         const preference = {display: 'source'};
         const inputs = await Promise.all(Array.from({length: 8}, () =>
             selector.selectExternalMarkup(entry, [preference])));
@@ -104,13 +104,11 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         const host = document.createElement('section');
         const failed = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: preference}, {
             dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                resolveLabel: async () => ({ok: false, manifestEntry: null}),
                 htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false,
         });
         const diagnostic = host.textContent;
         const quiet = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: preference}, {
             dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                resolveLabel: async () => ({ok: false, manifestEntry: null}),
                 htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false, diagnostics: false,
         });
         return {identities, retained, disposed, shared: JSON.parse(shared).ok, reason: failed.reason, diagnostic,
@@ -227,10 +225,10 @@ def test_production_selector_reports_missing_assets(page, vir_client_site):
     result = page.evaluate("""async () => {
         const {renderBlueprintNodeInto} = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const host = document.createElement('section');
-        const entry = {externalMarkup: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
+        const entry = {key: 'external--statement', label: 'external', targetKind: 'externalMarkup',
+            defaultPreview: true, externalMarkup: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
         const result = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: {display: 'source'}}, {
             dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                resolveLabel: async () => ({ok: false, manifestEntry: null}),
                 htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false,
         });
         return {reason: result.reason, text: host.textContent};
@@ -459,3 +457,94 @@ def test_vir_external_markup_generated_manifest(page, vir_client_site, external_
                            if markup["language"] == "markdown" and markup["raw"])
     expect(page.locator("#preview code")).to_have_text(expected_source)
     expect(page.locator("#node-info")).to_contain_text(selected["key"])
+
+
+def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostics(
+    page, external_markup_manifest
+):
+    site_dir = external_markup_manifest.parent.parent
+    with serve_site(site_dir) as url:
+        requests = []
+        page.on("request", lambda request: requests.append(request.url))
+        page.goto(f"{url}/Preview-Relationships/")
+        native = page.evaluate("""async () => {
+            const { createPreview } = await import('../-verso-data/api/preview.mjs');
+            const api = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
+            const host = document.createElement('section');
+            document.body.appendChild(host);
+            const result = await api.renderNode(host, { label: 'group_peer_one' }, { renderMath: false });
+            const text = host.textContent || '';
+            host.remove();
+            return { ok: result.ok, renderMode: result.renderMode, text };
+        }""")
+        assert native["ok"] and native["renderMode"] == "native"
+        assert not [req for req in requests if "/vir/" in req]
+
+        page.route("**/Commands/blueprint-vir.mjs", lambda route: route.abort())
+        page.goto(f"{url}/Preview-Relationships/")
+        blocked = page.evaluate("""async () => {
+            const { createPreview } = await import('../-verso-data/api/preview.mjs');
+            const api = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
+            const nativeHost = document.createElement('section');
+            document.body.appendChild(nativeHost);
+            const nativeResult = await api.renderNode(
+                nativeHost, { label: 'group_peer_one' }, { renderMath: false }
+            );
+            nativeHost.remove();
+
+            const extHost = document.createElement('section');
+            document.body.appendChild(extHost);
+            const extResult = await api.renderNode(
+                extHost,
+                { label: 'custom_client_external_markdown_metadata', externalMarkup: { display: 'source' } },
+                { renderMath: false }
+            );
+            const extText = extHost.textContent || '';
+            const extQuiet = await api.renderNode(
+                extHost,
+                { label: 'custom_client_external_markdown_metadata', externalMarkup: { display: 'source' } },
+                { renderMath: false, diagnostics: false }
+            );
+            const extQuietEmpty = extHost.childNodes.length === 0;
+            extHost.remove();
+
+            const missingHost = document.createElement('section');
+            document.body.appendChild(missingHost);
+            const missingResult = await api.renderNode(
+                missingHost, { label: 'nonexistent_label_requiring_vir' }, { renderMath: false }
+            );
+            const missingText = missingHost.textContent || '';
+            const missingQuiet = await api.renderNode(
+                missingHost,
+                { label: 'nonexistent_label_requiring_vir' },
+                { renderMath: false, diagnostics: false }
+            );
+            const missingQuietEmpty = missingHost.childNodes.length === 0;
+            missingHost.remove();
+
+            return {
+                nativeOk: nativeResult.ok,
+                nativeMode: nativeResult.renderMode,
+                extOk: extResult.ok,
+                extMode: extResult.renderMode,
+                extReason: extResult.reason,
+                extText,
+                extQuietReason: extQuiet.reason,
+                extQuietEmpty,
+                missingOk: missingResult.ok,
+                missingMode: missingResult.renderMode,
+                missingReason: missingResult.reason,
+                missingText,
+                missingQuietReason: missingQuiet.reason,
+                missingQuietEmpty,
+            };
+        }""")
+        assert blocked["nativeOk"] and blocked["nativeMode"] == "native"
+        assert not blocked["extOk"] and blocked["extMode"] == "diagnostic"
+        assert blocked["extReason"] == "external-markup-selection-failed"
+        assert "External markup selection failed" in blocked["extText"]
+        assert blocked["extQuietReason"] == "external-markup-selection-failed" and blocked["extQuietEmpty"]
+        assert not blocked["missingOk"] and blocked["missingMode"] == "diagnostic"
+        assert blocked["missingReason"] == "label-resolution-failed"
+        assert "Blueprint label resolution failed" in blocked["missingText"]
+        assert blocked["missingQuietReason"] == "label-resolution-failed" and blocked["missingQuietEmpty"]

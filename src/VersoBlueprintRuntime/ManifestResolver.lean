@@ -70,6 +70,9 @@ deriving Inhabited, ToJson, FromJson
 structure RequestBatchInput where
   abiVersion : Nat
   requests : Array Request := #[]
+  /-- When `some false`, omit `manifestEntry` payloads on resolved entries so
+  hosts reattach by `key` without cloning JSON objects. -/
+  includeEntry : Option Bool := none
 deriving Inhabited, ToJson, FromJson
 
 structure ResolvedSource where
@@ -335,8 +338,11 @@ private def validateGroupJoins (manifest : Json) (index : Index) : Except String
     let label := trim rawLabel
     if !label.isEmpty then
       nodeLabels := nodeLabels.insert label
-    if let some bodyless := field? row "bodyless" then
-      if isObject bodyless then
+    match field? row "bodyless" with
+    | none | some .null => pure ()
+    | some bodyless =>
+        if !isObject bodyless then
+          throw s!"Blueprint manifest node {label} has invalid bodyless metadata"
         matchedMembers ← checkJoin s!"bodyless node {label}" rawLabel
           (field? bodyless "parent") (field? bodyless "parentTitle") matchedMembers
   for entry in index.entries do
@@ -628,8 +634,11 @@ def prepareManifestJson (inputJson : String) : Except String PreparedManifest :=
 
 /-- Resolve a typed request batch without rebuilding the manifest index. -/
 def resolvePrepared
-    (prepared : PreparedManifest) (requests : Array Request) : BatchOutput :=
-  { results := requests.map prepared.index.resolve }
+    (prepared : PreparedManifest) (requests : Array Request)
+    (includeEntry : Bool := true) : BatchOutput :=
+  { results := requests.map fun request =>
+      let result := prepared.index.resolve request
+      if includeEntry then result else { result with manifestEntry := none } }
 
 private def batchOutputJson (output : Except String BatchOutput) : String :=
   let output : BatchOutput :=
@@ -662,7 +671,7 @@ def resolvePreparedJson (prepared : PreparedManifest) (inputJson : String) : Str
   batchOutputJson do
     let input ← Json.parse inputJson >>= fromJson? (α := RequestBatchInput)
     ensureAbiVersion input.abiVersion
-    pure (resolvePrepared prepared input.requests)
+    pure (resolvePrepared prepared input.requests (input.includeEntry.getD true))
 
 def resolveBatch (input : BatchInput) : Except String BatchOutput := do
   let prepared ← prepareManifest { abiVersion := input.abiVersion, manifest := input.manifest }

@@ -1,11 +1,27 @@
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 import { requireBlueprintDataApi } from "./preview-runtime-base.mjs";
 
+// Preserve own `manifestEntry` presence explicitly across JSON serialization:
+// JSON.stringify drops non-enumerable properties and `undefined` values, which
+// would otherwise allow an outer wrapper carrying `sources` to masquerade as a
+// direct manifest entry.
+function serializeSourceInput(source) {
+  if (source !== null && typeof source === "object" && !Array.isArray(source) &&
+      Object.hasOwn(source, "manifestEntry")) {
+    const nested = source.manifestEntry;
+    return JSON.stringify({
+      ...source,
+      manifestEntry: nested === undefined ? null : nested,
+    });
+  }
+  return JSON.stringify(source) ?? "null";
+}
+
 // Lean owns entry selection and reference normalization. The host owns fetching
 // and reattaches original objects; it never exposes serialized entry/span clones.
 export async function resolveSourceMetadata(source, options) {
   const opts = options && typeof options === "object" ? options : {};
-  const sourceJson = JSON.stringify(source) ?? "null";
+  const sourceJson = serializeSourceInput(source);
   const { program, entries } = await getBlueprintProgram();
   const inspect = entry => {
     const output = JSON.parse(program.call(entries.manifestInspectSource, sourceJson,

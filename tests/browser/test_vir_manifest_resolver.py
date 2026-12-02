@@ -390,6 +390,242 @@ def test_source_metadata_uses_lean_policy_and_original_references(page, vir_clie
     assert result["fullManifestPrepares"] == 0
 
 
+def test_data_api_reset_while_warm_lookup_is_pending_returns_replacement(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const oldEntry = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
+            facet: 'statement', href: '#old', sourceLocation: {ok: false}};
+        const replacementEntry = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
+            facet: 'statement', href: '#replacement', sourceLocation: {ok: false}};
+        let replacementFetches = 0;
+        const data = createBlueprintDataApi({
+            fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'n'}]})
+        });
+        try {
+            const warmed = await data.resolveLabel('n');
+            const pending = data.resolveLabel('n');
+            data.setFetchJson(async () => {
+                replacementFetches++;
+                return {previews: [replacementEntry], groups: [], nodes: [{label: 'n'}]};
+            });
+            const resolved = await pending;
+            const after = await data.resolveLabel('n');
+            return {
+                warmedHref: warmed.href,
+                replacementFetches,
+                ok: resolved.ok,
+                reason: resolved.reason,
+                href: resolved.href,
+                sameObject: resolved.manifestEntry === replacementEntry,
+                afterSameObject: after.manifestEntry === replacementEntry,
+            };
+        } finally {
+            disposeBlueprintProgram();
+        }
+    }""")
+    assert result["warmedHref"] == "#old"
+    assert result["replacementFetches"] == 1
+    assert result["ok"] and result["reason"] == ""
+    assert result["href"] == "#replacement"
+    assert result["sameObject"] and result["afterSameObject"]
+
+
+def test_data_api_rejects_mismatched_lookup_response_abi_version(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const ready = await shared.getBlueprintProgram();
+        const originalProgram = ready.program;
+        const entry = {key: 'alpha--statement', label: 'alpha', authoredLabel: 'alpha', targetKind: 'block',
+            facet: 'statement', href: '#alpha', sourceLocation: {ok: false}};
+        const data = createBlueprintDataApi({
+            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]})
+        });
+        try {
+            ready.program = {call(target, ...args) {
+                const raw = originalProgram.call(target, ...args);
+                if (target === ready.entries.manifestLookup) {
+                    const parsed = JSON.parse(raw);
+                    parsed.abiVersion = 987;
+                    return JSON.stringify(parsed);
+                }
+                return raw;
+            }};
+            let rejected = false;
+            let message = '';
+            try { await data.resolveLabel('alpha'); }
+            catch (error) { rejected = true; message = String(error.message || error); }
+            return {rejected, message};
+        } finally {
+            ready.program = originalProgram;
+            shared.disposeBlueprintProgram();
+        }
+    }""")
+    assert result["rejected"] and "Invalid manifest resolver response" in result["message"]
+
+
+def test_source_metadata_preserves_own_manifest_entry_guard(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const indexedEntry = {
+            key: 'alpha--statement',
+            targetKind: 'block',
+            label: 'alpha',
+            authoredLabel: 'alpha',
+            facet: 'statement',
+            href: '#alpha',
+            sourceLocation: {ok: false},
+            sources: [{document: 'paper', spans: [{page: '42'}]}],
+        };
+        const manifest = {
+            previews: [indexedEntry],
+            groups: [],
+            nodes: [{label: 'alpha'}],
+            sourceDocuments: [
+                {id: 'paper', title: 'Paper'},
+                {id: 'wrong', title: 'Wrong'},
+            ],
+        };
+        const data = createBlueprintDataApi({fetchJson: async () => manifest});
+        try {
+            const nonEnumerableNull = {
+                key: 'alpha--statement',
+                sources: [{document: 'wrong', spans: [{page: '1'}]}],
+            };
+            Object.defineProperty(nonEnumerableNull, 'manifestEntry', {
+                value: null, enumerable: false, configurable: true,
+            });
+            const enumerableUndefined = {
+                key: 'alpha--statement',
+                manifestEntry: undefined,
+                sources: [{document: 'wrong', spans: [{page: '2'}]}],
+            };
+            const first = await data.resolveSourceMetadata(nonEnumerableNull);
+            const second = await data.resolveSourceMetadata(enumerableUndefined);
+            return {
+                firstOk: first.ok,
+                firstSameEntry: first.manifestEntry === indexedEntry,
+                firstDocs: first.sources.map(ref => ref.documentId),
+                secondOk: second.ok,
+                secondSameEntry: second.manifestEntry === indexedEntry,
+                secondDocs: second.sources.map(ref => ref.documentId),
+            };
+        } finally {
+            disposeBlueprintProgram();
+        }
+    }""")
+    assert result["firstOk"] and result["firstSameEntry"] and result["firstDocs"] == ["paper"]
+    assert result["secondOk"] and result["secondSameEntry"] and result["secondDocs"] == ["paper"]
+
+
+def test_data_api_large_manifest_projects_lookup_fields_and_stays_responsive(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {projectManifestForLookup} = await import('./-verso-data/Commands/manifest-resolver.mjs');
+        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const nodes = [];
+        const previews = [];
+        const heavyBlob = 'x'.repeat(12000);
+        for (let i = 0; i < 305; i++) {
+            const label = `node_${i}`;
+            nodes.push({label, assessment: {details: heavyBlob, assumptions: ['propext', 'Classical.choice']}});
+            previews.push({
+                key: `${label}--statement`,
+                targetKind: 'block',
+                label,
+                authoredLabel: label,
+                facet: 'statement',
+                defaultPreview: true,
+                href: `Chapter/#${label}`,
+                sourceLocation: {ok: true, location: {path: 'Blueprint.lean', range: {start: {line: i, character: 0}, end: {line: i, character: 5}}}},
+                codeData: {highlighted: heavyBlob},
+                externalMarkup: [{language: 'markdown', slot: 'statement', raw: heavyBlob}],
+                uses: [{label: 'node_0', title: 'Node 0'}],
+                usedBy: [],
+                sources: [{document: 'paper', spans: [{page: String(i)}]}],
+            });
+            previews.push({
+                key: `${label}--proof`,
+                targetKind: 'block',
+                label,
+                authoredLabel: label,
+                facet: 'proof',
+                href: `Chapter/#${label}--proof`,
+                sourceLocation: {ok: false},
+                codeData: {highlighted: heavyBlob},
+                uses: [],
+                usedBy: [],
+                sources: [],
+            });
+        }
+        for (let i = 0; i < 119; i++) {
+            previews.push({
+                key: `Informal.LeanCodePreview.Decl_${i}`,
+                targetKind: 'leanDecl',
+                label: `Decl_${i}`,
+                authoredLabel: `Decl_${i}`,
+                facet: 'statement',
+                href: `Code/#Decl_${i}`,
+                sourceLocation: {ok: false},
+                codeData: {highlighted: heavyBlob},
+            });
+        }
+        const manifest = {
+            previews,
+            groups: [],
+            nodes,
+            graphs: [{schemaVersion: 8, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
+            sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob}],
+        };
+        const fullBytes = JSON.stringify(manifest).length;
+        const projectedBytes = JSON.stringify(projectManifestForLookup(manifest)).length;
+        try {
+            await shared.getBlueprintProgram();
+            const data = createBlueprintDataApi({fetchJson: async () => manifest});
+            await data.loadManifest();
+            const start = performance.now();
+            let timerDelayMs = null;
+            const timerDone = new Promise(resolve => {
+                setTimeout(() => {
+                    timerDelayMs = performance.now() - start;
+                    resolve();
+                }, 0);
+            });
+            const lookup = await data.resolveLabel('node_300');
+            const firstLookupMs = performance.now() - start;
+            await timerDone;
+            const secondStart = performance.now();
+            const secondLookup = await data.resolveLabel('node_12');
+            const secondLookupMs = performance.now() - secondStart;
+            const expectedEntry = previews.find(entry => entry.key === 'node_300--statement');
+            return {
+                fullBytes,
+                projectedBytes,
+                ok: lookup.ok,
+                sameEntry: lookup.manifestEntry === expectedEntry,
+                sameSourceLocation: lookup.sourceLocation === expectedEntry.sourceLocation,
+                secondOk: secondLookup.ok,
+                firstLookupMs,
+                secondLookupMs,
+                timerDelayMs,
+            };
+        } finally {
+            shared.disposeBlueprintProgram();
+        }
+    }""")
+    assert result["fullBytes"] > 10_000_000
+    assert result["projectedBytes"] < result["fullBytes"] / 20
+    assert result["ok"] and result["sameEntry"] and result["sameSourceLocation"] and result["secondOk"]
+    assert result["firstLookupMs"] < 5000, result
+    assert result["timerDelayMs"] < 5000, result
+
+
 @pytest.mark.skipif(not os.environ.get("VBP_RESOLVER_BENCH_INPUT"), reason="opt-in full manifest measurement")
 def test_data_api_full_manifest_costs(page, browser, vir_client_site):
     input_path = os.environ["VBP_RESOLVER_BENCH_INPUT"]
