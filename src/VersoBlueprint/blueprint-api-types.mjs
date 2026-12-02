@@ -395,6 +395,20 @@
  */
 
 /**
+ * A result recorded for a requirement: a native check or proof, or a review.
+ *
+ * @typedef {Object} BlueprintRequirementEvidence
+ * @property {"check"|"proof"|"review"} kind What recorded it.
+ * @property {"passed"|"failed"|"unavailable"|"notApplicable"} outcome What it found.
+ * @property {string} reviewer Reviewer of a review; otherwise empty.
+ * @property {boolean} current Whether it was recorded for the requirement's current content and contract.
+ * @property {string} mismatch When not current, the registry's code for why, such as `stale-content`; otherwise empty.
+ * @property {boolean} selected Whether it is the review the project selected for its requirement.
+ * @property {string} note The reviewer's note on a review; otherwise empty.
+ * @property {string[]} assumptions Axioms the checked declaration relies on, as Lean reports them; listed, not judged.
+ */
+
+/**
  * Something that must hold for a realization to count, with its current result.
  * Fields that do not apply to its kind are empty strings.
  *
@@ -413,6 +427,7 @@
  * @property {BlueprintRequirementReason[]} reasons Why its own evidence does not meet it.
  * @property {BlueprintRequirementRef[]} waitsOn Unfinished prerequisites it waits on, and the other members of its cycle.
  * @property {boolean} inCycle Whether it sits in a cycle of requirements that require one another.
+ * @property {BlueprintRequirementEvidence[]} evidence What was recorded for it: check and proof results, and every review, the selected one marked.
  */
 
 /**

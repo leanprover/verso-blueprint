@@ -62,6 +62,27 @@ structure Reason where
   node : String := ""
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- A result recorded for a requirement: a native check or proof, or a review. -/
+structure Evidence where
+  /-- `check`, `proof` or `review`. -/
+  kind : String
+  /-- `passed`, `failed`, `unavailable` or `notApplicable`. -/
+  outcome : String
+  /-- The reviewer of a review. -/
+  reviewer : String := ""
+  /-- It was recorded for the requirement's current content and contract. -/
+  current : Bool
+  /-- When not current, the registry's code for why, such as `stale-content`. -/
+  mismatch : String := ""
+  /-- The review the project selected for its requirement. -/
+  selected : Bool := false
+  /-- The reviewer's note on a review. -/
+  note : String := ""
+  /-- The axioms the checked declaration relies on, as Lean reports them. Listed,
+  not judged: an axiom policy is a separate requirement. -/
+  assumptions : Array String := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- Something that must hold for a realization to count, with its current result. -/
 structure Requirement where
   ref : RequirementRef
@@ -89,6 +110,9 @@ structure Requirement where
   waitsOn : Array RequirementRef := #[]
   /-- It is a member of a cycle of requirements that require one another. -/
   inCycle : Bool := false
+  /-- What was recorded for it: check and proof results, and every review, the
+  selected one marked. -/
+  evidence : Array Evidence := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- One realization of a node. -/
@@ -239,6 +263,8 @@ structure Index where
   staleReviews : Std.HashSet Realizations.RequirementKey := {}
   /-- A node at the source of each link, to look the link up by. -/
   linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
+  /-- Evidence recorded for each requirement. -/
+  evidence : Std.HashMap Realizations.RequirementKey (Array Realizations.Report.EvidenceReport) := {}
 
 def Index.build (registry : Translations.Registry) : Index := Id.run do
   let report := Realizations.Report.ofRegistry registry
@@ -261,7 +287,9 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     match (translation.value.source ++ translation.value.target)[0]? with
     | some endpoint => nodes.insert translation.value.key endpoint.realization.node
     | none => nodes
-  return { registry, report, slugs, requirements, staleReviews, linkNodes }
+  let evidence := report.evidence.foldl (init := {}) fun map evidence =>
+    map.alter evidence.requirement fun found => some ((found.getD #[]).push evidence)
+  return { registry, report, slugs, requirements, staleReviews, linkNodes, evidence }
 
 private def Index.address (index : Index) (key : Realizations.RealizationKey) : Address :=
   { node := key.node.toString (escape := false), slug := index.slugs.getD key "" }
@@ -331,6 +359,14 @@ private def verdictSentence? (report : Json) : Option String := do
   | "axiom-like" => some "It is axiom-like: it has no body to check."
   | _ => none
 
+/-- What unsuitable evidence means, by its code. The evidence's own text, such as a
+reviewer's note, stays on the evidence (`Evidence.note`). -/
+private def unsuitableSentence (code : String) : String :=
+  if code == Realizations.DiagnosticCode.staleContent then
+    "The selected review was recorded for other content."
+  else if code == Realizations.DiagnosticCode.checkNotPassed then "The check did not pass."
+  else "Its evidence does not meet it."
+
 /-- A diagnostic as reasons. Checkers report details inside their explanation:
 dependency selection the dependencies it could not select, as a JSON array of
 diagnostics, and Lean checks their verdict, as a JSON object. Until observations
@@ -338,7 +374,8 @@ carry structured details, read them back here. -/
 private def diagnosticReasons (d : Realizations.Diagnostic) : Array Reason := Id.run do
   let plain := #[{ code := d.code, message := d.message : Reason }]
   unless d.message.startsWith undischargedPrefix do return plain
-  let .ok detail := Json.parse (d.message.drop undischargedPrefix.length).toString | return plain
+  let unsuitable := #[{ code := d.code, message := unsuitableSentence d.code : Reason }]
+  let .ok detail := Json.parse (d.message.drop undischargedPrefix.length).toString | return unsuitable
   match detail with
   | .arr items =>
     let nested := items.filterMap fun item => do
@@ -349,10 +386,29 @@ private def diagnosticReasons (d : Realizations.Diagnostic) : Array Reason := Id
     return if nested.isEmpty then plain else nested
   | report => return match verdictSentence? report with
     | some message => #[{ code := d.code, message }]
-    | none => plain
+    | none => unsuitable
 
 private def reasons (diagnostics : Array Realizations.Diagnostic) : Array Reason :=
   diagnostics.flatMap diagnosticReasons
+
+private def outcomeText : Validation.Outcome → String
+  | .passed => "passed"
+  | .failed => "failed"
+  | .unavailable => "unavailable"
+  | .notApplicable => "notApplicable"
+
+private def evidenceOf (report : Realizations.Report.EvidenceReport) : Evidence :=
+  let mismatch := (report.suitability.bind (·.mismatch)).getD ""
+  let current := report.suitability.any (·.matchesCurrentRequirement)
+  match report.observation with
+  | .check o =>
+    { kind := "check", outcome := outcomeText o.outcome, current, mismatch, assumptions := o.assumptions }
+  | .proof o =>
+    { kind := "proof", outcome := outcomeText o.outcome, current, mismatch, assumptions := o.assumptions }
+  | .review o =>
+    { kind := "review", outcome := outcomeText o.outcome, current, mismatch
+      reviewer := o.reviewer.toString (escape := false), selected := report.selectedCurrentReview
+      note := o.explanation }
 
 private def Index.requirement (index : Index) (key : Realizations.RequirementKey) : Requirement :=
   let name (n : Name) := n.toString (escape := false)
@@ -372,6 +428,7 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
       reasons := if report.localResult.complete then #[] else reasons report.localResult.diagnostics
       waitsOn := result.blockedBy.filter (· != key) |>.map index.ref
       inCycle := result.blockedBy.contains key
+      evidence := (index.evidence.getD key #[]).map evidenceOf
     }
     match report.value.expected with
     | .check validator => { base with kind := "check", validator := name validator }

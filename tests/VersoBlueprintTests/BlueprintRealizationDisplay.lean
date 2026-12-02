@@ -142,5 +142,18 @@ run_cmd liftTermElabM do
     s!"An approval for other content must show as out of date: {repr correspondence}"
   let native ← linkNamed node "nativeProof"
   ensure (!native.reviewOutOfDate) "A link without reviews is never out of date"
+  -- The review stays inspectable: who, what they decided, their note, and why it
+  -- no longer counts, with a reason in words rather than the note again.
+  let review := correspondence.claims.flatMap (·.requirements) |>.filter (·.name == "aliceReview")
+  ensure (review.all fun r =>
+      r.evidence.size == 1 && r.evidence.all (fun e =>
+        e.kind == "review" && e.reviewer == "AliceMock" && e.outcome == "passed" && e.selected &&
+        !e.current && e.mismatch == "stale-content" && e.note == "MOCK test judgment; not a human review") &&
+      r.reasons.all (fun reason => reason.code == "stale-content" && (reason.message.splitOn "MOCK").length == 1))
+    s!"Unexpected stale review evidence: {repr review}"
+  -- Native evidence lists the axioms the checked proof relies on.
+  let some leanProof := node.realizations.find? (·.slug == "lean.proof") | throwError "Missing lean.proof"
+  ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
+    s!"Native checks record their evidence: {repr leanProof.requirements}"
 
 end BlueprintRealizationDisplay

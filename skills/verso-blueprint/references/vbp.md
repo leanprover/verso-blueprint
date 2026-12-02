@@ -20,6 +20,8 @@ selectors
 labels
 node <label>
 status <label>
+realizations <label>
+why-not-complete <label>
 uses <label>
 used-by <label>
 group <label>
@@ -76,6 +78,8 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `labels`: summaries for all included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes).
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/proof results, selected-dependency results and `details`), and display-only `sourceDeclarationSnapshots`.
+- `realizations <label>`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on). The same records a page renders in a card's realizations section and its link comparisons.
+- `why-not-complete <label>`: for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first. The same records as the page's "Why not complete?" sections.
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
 - `used-by <label>`: reverse dependencies for one label.
 - `group <label>`: group metadata and sibling entries for one label, when present.

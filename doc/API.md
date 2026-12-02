@@ -2016,7 +2016,21 @@ requirements wait on, directly or through others, so every chain can be followed
 from the node row alone. Each requirement carries its `ref` (the node, subject
 and name to look it up by), its `status` with prerequisites and `localStatus` on
 its own evidence, its `reasons` with stable diagnostic codes, the `waitsOn`
-references it is blocked by, and `inCycle`.
+references it is blocked by, `inCycle`, and its `evidence`: what was recorded for
+it, each with its `kind` (`check`, `proof` or `review`), `outcome`, and whether it
+is `current` for the requirement's content and contract, with the registry's
+`mismatch` code when it is not. A review names its `reviewer`, carries the
+reviewer's `note`, and marks the `selected` one; a native check or proof lists the
+`assumptions` (axioms) the checked declaration relies on, as Lean reports them,
+without judging them.
+
+`lake exe vbp query realizations <label>` returns the node's whole `realizations`
+record: what a card's realizations section, its popups and its link comparisons
+render. A link comparison is a link's page: its claims with their
+interpretation, assumptions and contract, its own requirements, why it is not
+complete, and the realizations it relates. It is addressed on the page as
+`#bp-compare=<node>/<link>`, provisionally until the model provides readable
+addresses.
 
 ### Why not complete?
 

@@ -933,6 +933,36 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.85rem;
 }
 
+/* What was recorded for a requirement: reviews and the axioms a proof relies on. */
+.bp_evidence_list {
+  flex-basis: 100%;
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+  list-style: "– ";
+}
+
+.bp_evidence code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_evidence_selected {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_evidence_note {
+  display: block;
+  font-style: italic;
+}
+
+.bp_contract {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+
 .bp_explain_waits > span {
   color: var(--bp-color-text-muted);
   font-weight: 600;

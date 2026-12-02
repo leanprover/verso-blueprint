@@ -213,7 +213,7 @@ private def reviewLine (status : String) (outOfDate : Bool) (reviewers : List St
     </p>
   }}
 
-private def claimSection (claim : Claim) : Html :=
+private def claimSection (claim : Claim) (contract : Html) : Html :=
   let assumptions := if claim.assumptions.isEmpty then Html.empty else {{
     <div class="bp_comparison_assumptions">
       <span class="bp_comparison_label">"Assumes"</span>
@@ -225,6 +225,7 @@ private def claimSection (claim : Claim) : Html :=
       <p class="bp_comparison_claim_text">{{.text claim.interpretation}}</p>
       {{assumptions}}
       {{reviewLine claim.status claim.reviewOutOfDate claim.reviewers.toList.eraseDups}}
+      {{contract}}
     </section>
   }}
 
@@ -263,13 +264,66 @@ private def reasonList (reasons : Array Reason) : Html :=
   if reasons.isEmpty then .empty
   else {{ <ul class="bp_explain_reasons">{{Html.seq (reasons.map reasonItem)}}</ul> }}
 
+/-- Whether a requirement is about a proof, so the axioms its evidence relies on
+are worth listing. A statement check reports them too, but they come from the proof. -/
+private def concernsProof (requirement : Requirement) : Bool :=
+  requirement.kind == "proof" || requirement.kind == "proves" ||
+    requirement.validator == "lean.declarationCompleteness" || requirement.validator == "lean.ownTypeProof"
+
+private def reviewOutcome : String → String
+  | "passed" => "approves"
+  | "failed" => "rejects"
+  | "unavailable" => "could not judge"
+  | "notApplicable" => "found it not applicable"
+  | other => other
+
+/-- One recorded result: a review with its reviewer, outcome, selection and
+currency, or the axioms a checked proof relies on. -/
+private def evidenceItem (requirement : Requirement) (evidence : Evidence) : Option Html :=
+  let code (text : String) : Html := {{ <code>{{.text text}}</code> }}
+  if evidence.kind == "review" then
+    let marks : Array Html :=
+      (if evidence.selected then #[Lean.Html.text "selected"] else #[]) ++
+      (if evidence.current then #[]
+        else if evidence.mismatch == "stale-content" then #[Lean.Html.text "recorded for other content"]
+        else #[{{ "does not fit " {{code (if evidence.mismatch.isEmpty then "mismatch" else evidence.mismatch)}} }}])
+    let marksHtml : Html := if marks.isEmpty then .empty else
+      {{ <span class="bp_evidence_marks">{{.text " · "}}{{Html.seq <| (marks.toList.intersperse (Lean.Html.text ", ")).toArray}}</span> }}
+    let note : Html := if evidence.note.isEmpty then .empty else
+      {{ <q class="bp_evidence_note">{{.text evidence.note}}</q> }}
+    let selectedClass := if evidence.selected then " bp_evidence_selected" else ""
+    some <| .element "li" #[("class", s!"bp_evidence bp_evidence_review{selectedClass}")] {{
+      {{.text s!"{evidence.reviewer} {reviewOutcome evidence.outcome}"}}{{marksHtml}}{{note}}
+    }}
+  else if concernsProof requirement && (evidence.outcome == "passed" || !evidence.assumptions.isEmpty) then
+    let axioms : Html := if evidence.assumptions.isEmpty then .text "no axioms"
+      else Html.seq <| (evidence.assumptions.toList.map code |>.intersperse (Lean.Html.text ", ")).toArray
+    some {{ <li class="bp_evidence bp_evidence_axioms">"Relies on " {{axioms}}</li> }}
+  else none
+
+/-- What was recorded for a requirement, when it says more than its status. -/
+private def evidenceList (requirement : Requirement) : Html :=
+  let items := requirement.evidence.filterMap (evidenceItem requirement)
+  if items.isEmpty then .empty
+  else {{ <ul class="bp_evidence_list">{{Html.seq items}}</ul> }}
+
 private def requirementItem (requirement : Requirement) : Html :=
   {{
     <li class="bp_realization_requirement">
       <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
       {{statusBadge (requirementStatus requirement)}}
       {{reasonList requirement.reasons}}
+      {{evidenceList requirement}}
     </li>
+  }}
+
+/-- A contract: every requirement with its result and evidence. -/
+private def contractList (label : String) (requirements : Array Requirement) : Html :=
+  if requirements.isEmpty then .empty else {{
+    <div class="bp_contract">
+      <span class="bp_explain_group_label">{{.text label}}</span>
+      <ul class="bp_realization_requirements">{{Html.seq (requirements.map requirementItem)}}</ul>
+    </div>
   }}
 
 /-- A slug such as `rocq.statement` read as "Rocq statement". -/
@@ -280,7 +334,8 @@ private def slugName (slug : String) : String :=
 
 /-- A requirement's subject in readers' terms, from `owner`'s card. A realization
 of the card's own node links to its popup. -/
-private def refSubject (owner : String) (ref : RequirementRef) (linkRefs : Bool := true) : Html :=
+private def refSubject (owner : String) (ref : RequirementRef) (linkRefs : Bool := true)
+    (here : String := "") : Html :=
   let elsewhere := if ref.node == owner || ref.node.isEmpty then "" else s!" of {ref.node}"
   match ref.kind with
   | "realization" | "declaration" =>
@@ -290,11 +345,15 @@ private def refSubject (owner : String) (ref : RequirementRef) (linkRefs : Bool 
     if linkRefs && ref.node == owner then
       .element "a" #[("href", s!"#bp-realization={ref.node}%2F{ref.subject}")] text
     else text
-  | "claim" => .text s!"claim {ref.claim} of link {ref.subject}"
-  | _ => .text s!"link {ref.subject}"
+  | kind =>
+    let text := if kind == "claim" then s!"claim {ref.claim} of link {ref.subject}{elsewhere}"
+      else s!"link {ref.subject}{elsewhere}"
+    if linkRefs && ref.node == owner && ref.subject != here then
+      .element "a" #[("href", s!"#bp-compare={ref.node}%2F{ref.subject}")] (.text text)
+    else .text text
 
-private def refItem (owner : String) (linkRefs : Bool) (ref : RequirementRef) : Html :=
-  {{ <li>{{refSubject owner ref linkRefs}}{{.text s!" · {ref.name}"}}</li> }}
+private def refItem (owner : String) (linkRefs : Bool) (here : String) (ref : RequirementRef) : Html :=
+  {{ <li>{{refSubject owner ref linkRefs here}}{{.text s!" · {ref.name}"}}</li> }}
 
 /-- What a note code means for readers. -/
 private def noteText : String → String
@@ -304,8 +363,10 @@ private def noteText : String → String
 
 /-- The "Why not complete?" answer for one realization or link: the records
 `vbp query why-not-complete` prints, in the order to act on them. With `linkRefs`,
-the card's own realizations link to their popups. -/
-def explanationHtml (owner : String) (explanation : Explanation) (linkRefs : Bool := true) : Html :=
+the card's own realizations and links link to their popups, except the link
+`here`, whose page this is. -/
+def explanationHtml (owner : String) (explanation : Explanation) (linkRefs : Bool := true)
+    (here : String := "") : Html :=
   let note := if explanation.note.isEmpty then Html.empty else {{
     <p class="bp_explain_note"><code>{{.text explanation.note}}</code>" "{{.text (noteText explanation.note)}}</p>
   }}
@@ -322,15 +383,16 @@ def explanationHtml (owner : String) (explanation : Explanation) (linkRefs : Boo
         <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
         {{statusBadge (requirementStatus requirement)}}
       </div>
-      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs}}{{.text s!" · {requirement.ref.name}"}}</span>
+      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs here}}{{.text s!" · {requirement.ref.name}"}}</span>
       {{reasonList requirement.reasons}}
+      {{evidenceList requirement}}
     }}
   let steps := explanation.blocking.map fun requirement =>
     let first := isStart requirement
     let waits := if requirement.waitsOn.isEmpty then Html.empty else {{
       <div class="bp_explain_waits">
         <span>{{.text (if requirement.inCycle then "In a cycle with" else "Waits on")}}</span>
-        <ul>{{Html.seq (requirement.waitsOn.map (refItem owner linkRefs))}}</ul>
+        <ul>{{Html.seq (requirement.waitsOn.map (refItem owner linkRefs here))}}</ul>
       </div>
     }}
     let cycle := if requirement.inCycle then {{
@@ -342,8 +404,9 @@ def explanationHtml (owner : String) (explanation : Explanation) (linkRefs : Boo
         <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
         {{statusBadge (requirementStatus requirement)}}
       </div>
-      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs}}{{.text s!" · {requirement.ref.name}"}}</span>
+      <span class="bp_explain_where">{{refSubject owner requirement.ref linkRefs here}}{{.text s!" · {requirement.ref.name}"}}</span>
       {{reasonList requirement.reasons}}
+      {{evidenceList requirement}}
       {{waits}}
       {{cycle}}
     }}
@@ -381,6 +444,11 @@ def explanationsFor (owner : String) (node : Node) (rows : Array Realization) (l
 private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
   let claims := link.claims.filter (!·.interpretation.isEmpty)
   let reviewers := link.reviewers.toList.eraseDups
+  -- The contract, less what "Why not complete?" already explains.
+  let explanation? := node.explainLink? link
+  let explained := (explanation?.map (·.blocking.map (·.ref))).getD #[]
+  let contract (label : String) (requirements : Array Requirement) :=
+    contractList label (requirements.filter (!explained.contains ·.ref))
   -- The link's own review state, unless its claims already say everything.
   let linkReview :=
     if claims.isEmpty || link.reviewOutOfDate || !reviewers.isEmpty then
@@ -390,9 +458,10 @@ private def comparison (previews : Previews) (owner : String) (node : Node) (lin
     <div class="bp_comparison">
       <div class="bp_comparison_claims">
         {{linkReview}}
-        {{Html.seq <| claims.map claimSection}}
+        {{Html.seq <| claims.map fun claim => claimSection claim (contract "Requires" claim.requirements)}}
+        {{contract "The link requires" link.requirements}}
       </div>
-      {{((node.explainLink? link).map (explanationHtml owner)).getD .empty}}
+      {{(explanation?.map (explanationHtml owner (here := link.name))).getD .empty}}
       <div class="bp_comparison_sides">{{comparisonSides previews owner node link}}</div>
     </div>
   }}
