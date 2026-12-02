@@ -550,3 +550,23 @@ def test_pages_without_views_have_no_view_control(named_site, page: Page):
     expect(page.locator(".bp_view_bar")).to_have_count(0)
     expect(page.locator(".bp_view_switcher")).to_have_count(0)
     assert_no_runtime_errors(errors)
+
+
+def test_narrow_cards_switch_from_a_row_of_views(named_site, page: Page):
+    """At phone width a row of views, each with its status, replaces the menu button."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    owner = '[data-bp-owner="realization_sort_perm"]'
+    statement = page.locator(f".bp_kind_theorem_wrapper{owner}").first
+    expect(statement.locator(".bp_view_switcher_button")).to_be_hidden()
+    segments = statement.locator(".bp_view_segments [data-bp-view-choice]")
+    expect(segments.locator(".bp_view_segment_name")).to_have_text(["Lean", "Rocq", "Prose"])
+    expect(segments.nth(1).locator(".bp_view_segment_status")).to_have_text("? not assessed")
+    for index in range(segments.count()):
+        assert segments.nth(index).bounding_box()["height"] >= 44
+    segments.nth(1).click()
+    expect(segments.nth(1)).to_have_attribute("aria-checked", "true")
+    expect(page.locator(f'[data-bp-view-panel="rocq"]{owner}')).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert_no_runtime_errors(errors)
