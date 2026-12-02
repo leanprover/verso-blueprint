@@ -75,12 +75,22 @@ scripts/lean-low-priority lake lean tests/verification/AssemblyAxiomAudit.lean
 git diff --check
 ```
 
-The tracked audit imports `VersoBlueprint.NodeAssembly.Laws` and prints axioms
-of the new bridge, acceptance theorem, both priority corollaries, and retained
-collector/resolver laws. It enforces `AxiomPolicy.audit` against the explicit allowlist
-`propext`, `Classical.choice`, and `Quot.sound`, and prints the same checked
-inventory for review. `AxiomPolicyTests.lean` verifies rejection of `sorryAx`,
-domain assumptions, and malformed inventories.
+`AssemblyAxiomAudit.lean` and `LeafValidationAxiomAudit.lean` use
+`AxiomPolicy.auditModules`: the reviewed inventory is a list of law modules,
+not a manually maintained list of theorem names. The checker enumerates every
+non-private declaration owned by those modules in `env.checked.get`, including
+instances, generated declarations, and newly added axioms. It checks each
+constant's transitive axiom dependencies against `propext`, `Classical.choice`,
+and `Quot.sound`; private helpers used by an audited constant are checked through
+those dependencies. Declarations merely imported from other modules do not enter
+the inventory unless their defining module is listed.
+
+The report separates theorem, definition/structure, and other declaration
+counts. Empty, duplicate, and unknown/unimported module inventories fail closed.
+`AxiomPolicyTests.lean` includes guarded failures for an unmentioned `sorry` and
+an unmentioned domain axiom in audited fixture modules, alongside inventory and
+standard-axiom controls. Passing establishes dependency-policy compliance for
+the selected modules, not specification completeness or provider authenticity.
 Check production import closure remains independent of law modules. Existing CI
 runs the broader tests; a proof-only change does not need new tests mirroring
 the proof scripts. Any further production behavior change needs a separately

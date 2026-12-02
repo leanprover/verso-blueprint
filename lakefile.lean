@@ -74,6 +74,7 @@ lean_lib VersoBlueprintTests where
   roots := #[
     `VersoBlueprintTests.BlueprintValidationLaws.AxiomPolicy,
     `VersoBlueprintTests.BlueprintValidationLaws.AxiomPolicyFixtures,
+    `VersoBlueprintTests.BlueprintValidationLaws.AxiomPolicySorryFixture,
     `VersoBlueprintTests.BlueprintSHA256,
     `VersoBlueprintTests.BlueprintMerkle,
     `VersoBlueprintTests.BlueprintSemanticFingerprint,

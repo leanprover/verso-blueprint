@@ -6,7 +6,6 @@ Author: Emilio J. Gallego Arias
 module
 public import Init.Data.Array.QSort.Basic
 import all Init.Data.Array.QSort.Basic
-import Lean
 public import Init.Data.Vector.Perm
 
 public section

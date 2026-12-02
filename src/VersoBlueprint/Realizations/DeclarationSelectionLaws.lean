@@ -21,17 +21,22 @@ theorem Realization.declaration?_eq_some_iff (model : Realization) (object : Obj
   delta Realization.declaration?
   by_cases context : object.context = model.context
   · simp (config := { iota := false }) only [context, BEq.refl, guard, bind, Option.bind, pure, ite_true]
-    by_cases unique : (model.declarations.filter (·.object == object)).size = 1
-    · obtain ⟨selected, same⟩ := Array.size_eq_one_iff.mp unique
-      rw [same]
-      change some selected = some declaration ↔ True ∧ #[selected] = #[declaration]
-      simp
-    · delta Realization.declaration?.match_1
-      simp only [unique, dite_false, reduceCtorEq, false_iff, true_and]
-      intro same
-      have size := congrArg Array.size same
-      simp at size
-      exact unique size
+    generalize model.declarations.filter (·.object == object) = declarations
+    cases declarations with
+    | mk entries =>
+      cases entries with
+      | nil =>
+        change none = some declaration ↔ True ∧ #[] = #[declaration]
+        simp
+      | cons selected rest =>
+        cases rest with
+        | nil =>
+          change some selected = some declaration ↔ True ∧ #[selected] = #[declaration]
+          simp
+        | cons next rest =>
+          change none = some declaration ↔ True ∧
+            Array.mk (selected :: next :: rest) = #[declaration]
+          simp
   · simp (config := { iota := false }) [context, guard, bind, Option.bind, pure]
 
 /-- Successful selection retains the entire declaration, including its source
