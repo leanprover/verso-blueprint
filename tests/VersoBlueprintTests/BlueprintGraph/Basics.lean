@@ -425,4 +425,118 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
 #guard_msgs in
 #print axioms ProvedStatus.ofInspection_not_reachable
 
+/-- info: 'Informal.Data.certifiedNoSorry_mergeCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms certifiedNoSorry_mergeCertified
+
+/-- info: 'Informal.Data.certifiedNoSorryModulo_not_reachable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms certifiedNoSorryModulo_not_reachable
+
+private def scalingClean0 (r : StatusCompleteRecord) : Nat := r.payload
+private def scalingClean1 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean0 r)
+private def scalingClean2 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean1 r)
+private def scalingClean3 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean2 r)
+private def scalingClean4 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean3 r)
+private def scalingClean5 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean4 r)
+private def scalingClean6 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean5 r)
+private def scalingClean7 (r : StatusCompleteRecord) : Nat := Nat.succ (scalingClean6 r)
+private theorem scalingUser0 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser1 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser2 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser3 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser4 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser5 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser6 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser7 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser8 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+private theorem scalingUser9 (r : StatusCompleteRecord) : scalingClean7 r = scalingClean7 r := rfl
+
+-- Monotonic certified-region scaling: even when a batch contains a sorry root so
+-- `prepare` cannot certify the whole batch at once, subsequent proved roots
+-- reuse and monotonically grow `state.verified` instead of re-traversing shared
+-- closures on every declaration.
+/--
+info: true
+---
+warning: declaration uses `sorry`
+-/
+#guard_msgs in
+#eval
+  show CoreM Bool from do
+    let cleanRoots := #[
+      ``scalingUser0, ``scalingUser1, ``scalingUser2, ``scalingUser3, ``scalingUser4,
+      ``scalingUser5, ``scalingUser6, ``scalingUser7, ``scalingUser8, ``scalingUser9
+    ]
+    let mixed := #[``statusAdmittedHelper] ++ cleanRoots
+    let (union, _) ← (inspectSorryDependencies cleanRoots).run {}
+    let unionEdges := union.declarations.toList.foldl
+      (fun count (_, inspected) => count + inspected.dependencies.size) 0
+    let mut sumSeparateEdges : Nat := 0
+    for root in cleanRoots do
+      let (single, _) ← (inspectSorryDependencies #[root]).run {}
+      sumSeparateEdges := sumSeparateEdges + single.declarations.toList.foldl
+        (fun count (_, inspected) => count + inspected.dependencies.size) 0
+    for order in #[mixed, mixed.reverse] do
+      let session ← newSorryInspectionSession
+      session.prepare order
+      let results ← order.mapM session.analyzeDeclaration
+      let baseline ← order.mapM analyzeDeclaration
+      unless results == baseline do
+        throwError "mismatch results vs baseline"
+      unless (results.filter (·.isProved)).size == cleanRoots.size do
+        throwError "provedCount={(results.filter (·.isProved)).size} expected={cleanRoots.size}"
+      -- Measure only the incremental work across the 10 clean roots after `statusAdmittedHelper`
+      -- has failed `prepare`: without monotonic `verified` growth, every clean root re-walks
+      -- `scalingClean7 .. StatusCompleteRecord` (`sumSeparateEdges`); with monotonic growth,
+      -- the shared closure is walked once (`<= unionEdges`).
+      let session2 ← newSorryInspectionSession
+      session2.prepare mixed
+      discard <| session2.analyzeDeclaration ``statusAdmittedHelper
+      let beforeClean ← session2.work
+      unless (← cleanRoots.mapM session2.analyzeDeclaration).all (·.isProved) do
+        throwError "clean roots not all proved"
+      let afterClean ← session2.work
+      let cleanEdgeVisits := afterClean.edgeVisits - beforeClean.edgeVisits
+      unless cleanEdgeVisits <= unionEdges && cleanEdgeVisits * 4 < sumSeparateEdges do
+        throwError "cleanEdgeVisits={cleanEdgeVisits} unionEdges={unionEdges} sumSeparateEdges={sumSeparateEdges}"
+    -- P3 check: a cold session inspecting an admitted theorem checks three
+    -- certificates (whole, statement, proof) and reports `certificateScans == 3`.
+    let coldAdmitted ← newSorryInspectionSession
+    let admittedStatus ← coldAdmitted.analyzeDeclaration ``statusAdmittedHelper
+    let admittedWork ← coldAdmitted.work
+    unless !admittedStatus.isProved && admittedWork.certificateScans == 3 do
+      throwError "cold admitted scans={admittedWork.certificateScans} expected=3"
+    -- P2 check: CertifiedSorryRegion pins BOTH its verified boundary AND its
+    -- immediate inspection cache to one environment snapshot. Reusing a region
+    -- certified on a proved theorem in envA directly inside envB (where the
+    -- same theorem name is admitted with `sorryAx`) must perform fresh
+    -- declaration inspections and refuse certification.
+    let targetName := `Verso.VersoBlueprintTests.BlueprintGraph.Basics.crossEnvSyntheticTarget
+    let provedDecl : Lean.Declaration := .thmDecl {
+      name := targetName, levelParams := [], type := mkConst ``True
+      value := mkConst ``True.intro }
+    let sorryVal := mkApp2 (mkConst (Name.mkSimple "sorryAx") [Level.zero]) (mkConst ``True) (mkConst ``false)
+    let admittedDecl : Lean.Declaration := .thmDecl {
+      name := targetName, levelParams := [], type := mkConst ``True
+      value := sorryVal }
+    let envA ← withoutModifyingEnv do
+      Lean.addDecl provedDecl
+      getEnv
+    let envB ← withoutModifyingEnv do
+      let savedLog ← Core.getMessageLog
+      Lean.addDecl admittedDecl
+      Core.setMessageLog savedLog
+      getEnv
+    let (_, completeA, regionA) ← withEnv envA <|
+      (CertifiedSorryRegion.empty envA).inspectAndExtend #[targetName]
+    unless completeA && regionA.containsIn envA targetName && !regionA.containsIn envB targetName do
+      throwError "expected clean certificate for targetName in envA only"
+    let (inspB, completeB, regionB) ← withEnv envB <|
+      regionA.inspectAndExtend #[targetName]
+    unless !completeB && !regionB.containsIn envB targetName &&
+        regionB.workStats.declarationInspections > 0 && inspB.hasSorry do
+      throwError "cross-environment reuse failed to reset immediate cache and catch sorry"
+    return true
+
 end Verso.VersoBlueprintTests.BlueprintGraph.Basics
