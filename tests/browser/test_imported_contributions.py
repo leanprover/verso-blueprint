@@ -112,6 +112,9 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         assert len(entry["leanCodePreviewKeys"]) == (2 if entry["facet"] == "statement" else 1)
         code = entries[entry["leanCodePreviewKeys"][0]]
         assert {source["document"] for source in code["sources"]} == {"facet-paper", "facet-proof-paper"}
+        # The pointer stays where the previous page's popup was hovered; move it
+        # off, or a hover preview opened there can cover this page's chip.
+        page.mouse.move(0, 0)
         page.goto(urljoin(f"{server}/", entry["href"]))
         if entry["facet"] == "proof":
             expect(page.get_by_text("Lean declarations attached to this proof", exact=True)).to_be_visible()
