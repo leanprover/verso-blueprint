@@ -79,9 +79,7 @@ These are the API source of truth.
 The initial library export preserved VBP commit `bc6c4f5a` and its four package
 commits. Subsequent fixes belong to the standalone repository. Early names
 `VersoLsp` and `Parley` refer to this design's earlier stages, not additional
-libraries. The [historical records](archive/rosetta/README.md) retain the original
-experiments, alternatives and ownership review. Their API signatures and local
-validation paths are historical evidence, not current usage instructions.
+libraries.
 
 The architectural split remains deliberate: SubVerso supplies Lean elaboration
 and Lean-specific highlighting; Rosetta supplies facts from external LSP servers.

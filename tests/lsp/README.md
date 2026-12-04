@@ -43,8 +43,7 @@ in-flight replies across edits and close/reopen, mismatched query URIs,
 unbound document requests, malformed envelopes, oversized/partial frames,
 concurrent/repeated close, SIGTERM-resistant servers, and descendants retaining
 stdio after their leader exits. These process-group checks currently target
-Unix; the recorded validation platform is Linux. See the
-[lifecycle contract and limits](../../doc/design/archive/rosetta/PARLEY_LIFECYCLE_REVIEW.md).
+Unix; the recorded validation platform is Linux.
 They now match structured `ClientError` constructors, preserve server codes and
 absent/null/nested error data, distinguish successful null results, and exercise
 typed action-plus-cleanup failures. See the
@@ -59,7 +58,7 @@ isolate native language-server diagnostics. Rocq completion data is recorded
 separately from diagnostics.
 
 The protocol mode tests server interactions separately from the authored-document
-workflow below. See its historical [results and limits](../../doc/design/archive/rosetta/VERSO_LSP_SPIKE.md).
+workflow below.
 
 ## Compiled document and offline rendering experiment
 
@@ -126,8 +125,7 @@ code request twice. No additional analysis is needed for repeated occurrences.
 Bundles use revision 2; regenerate older output. Context provenance records
 caller-supplied profile/server evidence without checking external project
 freshness. Replay matches exact authored URIs as well as text and identity.
-The [integration guide](../../doc/design/ROSETTA_API.md) describes current scope;
-[historical reports](../../doc/design/archive/rosetta/README.md) preserve the experiments.
+The [integration guide](../../doc/design/ROSETTA_API.md) describes current scope.
 
 ## Consumer-only acceptance with pinned provers
 
