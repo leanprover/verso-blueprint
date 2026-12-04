@@ -655,6 +655,25 @@ def test_attached_declaration_compares_with_wrapped_reader_text(named_site, page
     assert_no_runtime_errors(errors)
 
 
+def test_reader_view_names_its_file_once_and_statuses_wrap(named_site, page: Page):
+    """A narrow row of views wraps each status; a Reader view names its file once."""
+    errors = record_runtime_errors(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    owner = '[data-bp-owner="realization_external"]'
+    statuses = page.locator(f".bp_kind_theorem_wrapper{owner}").first.locator(".bp_view_segment_status")
+    expect(statuses).to_have_count(2)
+    assert statuses.evaluate_all("els => els.every(e => e.scrollWidth <= e.clientWidth)")
+    page.locator(f".bp_kind_theorem_wrapper{owner}").first.locator(
+        '.bp_view_segments [data-bp-view-choice="reader"]').click()
+    view = page.locator(f'[data-bp-view-panel="reader"]{owner}')
+    expect(view).to_be_visible()
+    expect(view.locator(".bp_comparison_document_prose pre")).to_contain_text("must wrap")
+    assert view.inner_text().count("realization_external.txt") == 1
+    page.evaluate("localStorage.clear()")
+    assert_no_runtime_errors(errors)
+
+
 def test_lean_mark_says_why_not_complete(named_site, page: Page):
     """A Lean mark's preview names where to start and follows what it waits on."""
     errors = record_runtime_errors(page)
