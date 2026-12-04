@@ -346,6 +346,41 @@ class TestPreviewRuntimeRegressions:
         groups = page.locator(".bp_external_decl_section[role='group'][aria-labelledby]")
         expect(groups).to_have_count(section_labels.count())
 
+    def test_rendered_preview_copies_get_their_own_ids(self, server: str, page: Page):
+        # A preview rendered into a popup is a copy of content already on a page:
+        # its section labels must not repeat the original's IDs, and its groups
+        # stay labelled by the copy's own headings.
+        page.goto(f"{server}/External-Declaration-Heading-Repro/Nested-External-Declaration-Panels/")
+        wait_for_blueprint_render_api(page)
+        result = page.evaluate(
+            blueprint_render_api_script(
+                """
+                const key = "Informal.LeanCodePreview.PreviewRuntimeShowcase.ExternalDeclHeadingDecls.HeadingExtends";
+                const hosts = [document.createElement("section"), document.createElement("section")];
+                for (const host of hosts) {
+                    document.body.appendChild(host);
+                    await api.renderPreviewInto(host, key, { renderMath: false });
+                }
+                const ids = [...document.querySelectorAll("[id]")].map(node => node.id);
+                return {
+                    duplicates: ids.filter((id, index) => ids.indexOf(id) !== index),
+                    copiedIds: hosts.map(host => host.querySelectorAll("[id]").length),
+                    labelled: hosts.flatMap(host =>
+                        [...host.querySelectorAll("[aria-labelledby]")].map(group =>
+                            group.getAttribute("aria-labelledby").split(/\\s+/).every(id => {
+                                const target = document.getElementById(id);
+                                return !!target && host.contains(target);
+                            })
+                        )
+                    )
+                };
+                """
+            )
+        )
+        assert result["duplicates"] == []
+        assert all(count > 0 for count in result["copiedIds"])
+        assert result["labelled"] and all(result["labelled"])
+
     def test_inline_docstringed_constructs_showcase(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Code-Panels/")

@@ -160,8 +160,9 @@ private def previewSlots (previews : Previews) (keys : List String) : Html :=
       (fun _ => {{ <p class="bp_comparison_note">"This content has no rendered preview."</p> }})
 
 /-- A realization's documents. Their text stays in the manifest, which the page
-reads when the popup opens, so pages do not carry every document. -/
-private def documentFigures (address : Address) (documents : Array Document) : Html :=
+reads when the popup opens, so pages do not carry every document. Each is captioned
+with its name unless the surrounding header already names it (`captions := false`). -/
+private def documentFigures (address : Address) (documents : Array Document) (captions := true) : Html :=
   Html.seq <| documents.mapIdx fun index document =>
     -- Prose wraps; code keeps its lines and scrolls.
     let prose := [".txt", ".md", ".markdown", ".tex"].any fun (suffix : String) => document.name.endsWith suffix
@@ -169,7 +170,7 @@ private def documentFigures (address : Address) (documents : Array Document) : H
       {{ <p class="bp_comparison_note">{{.text s!"{document.name}: its text was not captured."}}</p> }}
     else {{
       <figure class={{if prose then "bp_comparison_document bp_comparison_document_prose" else "bp_comparison_document"}}>
-        <figcaption>{{.text document.name}}</figcaption>
+        {{if captions then {{ <figcaption>{{.text document.name}}</figcaption> }} else .empty}}
         {{.element "pre" #[("data-bp-document-node", address.node), ("data-bp-document-slug", address.slug),
           ("data-bp-document-index", toString index)] .empty}}
       </figure>
@@ -178,10 +179,10 @@ private def documentFigures (address : Address) (documents : Array Document) : H
 /-- What one side of a comparison shows, and a key naming that content.
 Realizations with the same content, such as the statement and proof in one Rocq
 file, share a side. -/
-private def sideContent (previews : Previews) (owner : String) (node : Node) (address : Address) :
-    String × Html :=
+private def sideContent (previews : Previews) (owner : String) (node : Node) (address : Address)
+    (captions := true) : String × Html :=
   let documents (realization : Realization) :=
-    (s!"documents:{realization.documents.map (·.name)}", documentFigures address realization.documents)
+    (s!"documents:{realization.documents.map (·.name)}", documentFigures address realization.documents captions)
   match endpoint? owner node address with
   | none =>
     (s!"node:{address.node}",
@@ -750,6 +751,8 @@ private def viewPanel (previews : Previews) (owner : String) (node : Node) (view
     .element "span" #[("class", s!"bp_realization_status bp_realization_status_{mark.classSuffix}"),
       ("title", s!"{realizationName r.language r.role}: {mark.text}")] (.text s!"{mark.symbol} {r.role}")
   -- Realizations sharing a document, such as a statement and proof in one file, show it once.
+  -- The header names the documents when no declaration is named there instead.
+  let captions := rows.any (!·.declarations.isEmpty)
   let content : Html :=
     if informalLanguage view.language then .empty else Id.run do
       let mut seen : Array (Array String) := #[]
@@ -758,7 +761,7 @@ private def viewPanel (previews : Previews) (owner : String) (node : Node) (view
         let names := r.documents.map (·.name)
         if !names.isEmpty && seen.contains names then continue
         seen := seen.push names
-        parts := parts.push (sideContent previews owner node { node := owner, slug := r.slug }).2
+        parts := parts.push (sideContent previews owner node { node := owner, slug := r.slug } captions).2
       return {{ <div class="bp_realization_view_content">{{Html.seq parts}}</div> }}
   -- Each realization that is not complete says why; complete ones list their requirements.
   let requirementsHtml := Html.seq <| rows.map fun r =>

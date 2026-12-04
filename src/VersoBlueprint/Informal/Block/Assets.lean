@@ -1367,13 +1367,14 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
     border-right: 0;
   }
 
+  /* A status wraps rather than cut off: "reviewed against Lean" is the point. */
   .bp_view_segment_status {
     max-width: 100%;
-    overflow: hidden;
     font-size: 0.6875rem;
     font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
+    text-align: center;
+    text-wrap: balance;
   }
 
   .bp_view_segments button[aria-checked="true"] {

@@ -385,6 +385,10 @@ export function resolvePreview(key, options) {
  * your existing wrapper. Use this when your application owns the surrounding
  * card, panel, or component layout.
  *
+ * The fragment is a copy of content that has its own place, so its element IDs
+ * are renamed to stay unique on the page; ID references inside it, such as
+ * `aria-labelledby`, follow. Links keep their `#id` targets.
+ *
  * @param {Element} element Target element to replace with the resolved fragment.
  * @param {string} key Preview key such as `label--statement`.
  * @param {BlueprintPreviewOptions} [options] Optional render and load overrides.

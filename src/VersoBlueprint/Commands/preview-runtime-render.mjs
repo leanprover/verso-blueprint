@@ -141,6 +141,40 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
 
   // Rendered-fragment insertion.
 
+  // A rendered fragment is a copy of content that has its own place, on this page
+  // or another, so its `id`s would repeat the original's. Each copy gets its own
+  // names, and the ID references inside it (labels, descriptions) follow them.
+  // Links keep their targets: `#id` still means the original's place.
+  const idReferenceAttributes = [
+    "aria-labelledby", "aria-describedby", "aria-controls", "aria-owns",
+    "aria-activedescendant", "aria-details", "aria-errormessage", "aria-flowto",
+    "for", "headers", "list"
+  ];
+  let copiedFragmentCount = 0;
+
+  export function renameCopiedIds(root) {
+    if (!(root instanceof Element)) return;
+    const named = root.querySelectorAll("[id]");
+    if (named.length === 0) return;
+    const prefix = "bp-copy-" + (++copiedFragmentCount) + "-";
+    const renamed = new Map();
+    named.forEach(function (element) {
+      const id = element.id;
+      if (!id || renamed.has(id)) return;
+      renamed.set(id, prefix + id);
+    });
+    named.forEach(function (element) {
+      const id = renamed.get(element.id);
+      if (id) element.id = id;
+    });
+    idReferenceAttributes.forEach(function (attribute) {
+      root.querySelectorAll("[" + attribute + "]").forEach(function (element) {
+        const ids = (element.getAttribute(attribute) || "").split(/\s+/).filter(Boolean);
+        element.setAttribute(attribute, ids.map(function (id) { return renamed.get(id) || id; }).join(" "));
+      });
+    });
+  }
+
   export function renderHtmlInto(target, html, options) {
     if (!(target instanceof Element)) return false;
     const safeHtml = typeof html === "string" ? html : "";
@@ -149,6 +183,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
       return true;
     }
     target.innerHTML = safeHtml;
+    renameCopiedIds(target);
     hydrateRenderedPreview(target, options);
     return true;
   }
@@ -365,6 +400,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
 
   export async function callExternalMarkupRenderer(target, selection, payload, options) {
     await renderExternalMarkupSelectionInto(target, selection, payload);
+    renameCopiedIds(target);
     hydrateRenderedPreview(target, options);
   }
 
@@ -491,6 +527,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     }
     await renderExternalMarkupSelectionInto(contentTarget, selection, payload);
     target.replaceChildren(loadedNode);
+    renameCopiedIds(target);
     hydrateRenderedPreview(target, options);
     return {
       ok: true,
