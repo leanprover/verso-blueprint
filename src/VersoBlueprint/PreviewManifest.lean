@@ -2761,7 +2761,9 @@ be rewritten here, so each page carries these rules twice until Verso orders it
 (roadmap card UPC-0027).
 -/
 def blueprintCascadeCss (blocks : Array String) : String :=
-  "\n\n".intercalate ((blocks.filter Informal.Stylesheet.isMarked).qsort (· < ·)).toList
+  let ranked := blocks.filterMap fun css => (Informal.Stylesheet.rank? css).map (·, css)
+  let ordered := ranked.qsort fun (rank, css) (rank', css') => rank < rank' || (rank == rank' && css < css')
+  "\n\n".intercalate (ordered.map (·.2)).toList
 
 /-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
 its own styles, so Blueprint rules follow Verso's, and a project's own head entries

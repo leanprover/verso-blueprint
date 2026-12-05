@@ -36,8 +36,14 @@ content, so a feature sheet can rely on the shell and tokens coming first.
 def mark (rank : Nat) (css : String) : String :=
   s!"{markerPrefix}{rank} */\n{css}"
 
+/-- The rank of one of Blueprint's own stylesheets, or `none` for any other stylesheet. -/
+def rank? (css : String) : Option Nat :=
+  if css.startsWith markerPrefix then
+    ((css.drop markerPrefix.length).takeWhile Char.isDigit).toString.toNat?
+  else none
+
 /-- Whether `css` is one of Blueprint's own stylesheets. -/
 def isMarked (css : String) : Bool :=
-  css.startsWith markerPrefix
+  (rank? css).isSome
 
 end Informal.Stylesheet

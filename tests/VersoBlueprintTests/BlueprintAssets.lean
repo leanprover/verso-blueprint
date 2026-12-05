@@ -123,6 +123,15 @@ private def cascadeFixture : String :=
     Informal.PreviewManifest.blueprintCascadeCss
       #[markedTokens, projectSheet, markedBlock, ".verso {}", markedShell] == cascadeFixture
 
+-- Ranks compare as numbers, not text: rank 10 comes after rank 2.
+/-- info: true -/
+#guard_msgs in
+#eval
+  let late := Informal.Stylesheet.mark 10 ".bp_late {}"
+  let early := Informal.Stylesheet.mark 2 ".bp_early {}"
+  Informal.Stylesheet.rank? late == some 10 && Informal.Stylesheet.rank? ".bp_x {}" == none &&
+    Informal.PreviewManifest.blueprintCascadeCss #[late, early] == s!"{early}\n\n{late}"
+
 -- Every stylesheet Blueprint registers is marked, so none of them is left out of the
 -- ordered copy.
 /-- info: true -/
