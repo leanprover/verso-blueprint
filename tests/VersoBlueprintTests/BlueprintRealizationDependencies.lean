@@ -365,7 +365,7 @@ run_cmd liftTermElabM do
   let review : RequirementKey := ⟨sourceStatement.subject, `mockStatementReview⟩
   let captured := registry.contributions
   let withReview : Input := { captured with requirements := captured.requirements.push {
-    origin := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
+    provenance := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
     value := { key := review, expected := .review `statementCorrespondence `MockReviewer } } }
   let selectionRecord (input : BindingInput) : Bool :=
     input.requirement == some gate && input.name == selectedUses

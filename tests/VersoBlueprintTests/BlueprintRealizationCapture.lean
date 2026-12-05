@@ -408,7 +408,7 @@ run_cmd liftTermElabM do
   let raw : Capture.Raw := {
     nodes := #[], registered := {}, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `externalSources, moduleName := ← getMainModule, source := "external source test" }
+      provenance := { id := `externalSources, moduleName := ← getMainModule, source := "external source test" }
       project := `blueprintFixtures
       authored := { sources := #[external, sameFile, leanFile, absolute] } }] }
   let plan := Capture.plan raw
@@ -444,7 +444,7 @@ run_cmd liftTermElabM do
     nodes := #[(label, { registered with sources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := sources.map fun source =>
         { key := review source, expected := .review `statementCorrespondence `MockReviewer } } }] }
@@ -526,7 +526,7 @@ run_cmd liftTermElabM do
       facts := []
       initialIssues := #[]
       authored := #[{
-        origin := { id := `fenceIndentReview, moduleName := ← getMainModule, source := ← getFileName }
+        provenance := { id := `fenceIndentReview, moduleName := ← getMainModule, source := ← getFileName }
         project := `blueprintFixtures
         authored := {
           requirements := node.sources.map fun source =>
@@ -697,7 +697,7 @@ run_cmd liftTermElabM do
     nodes := #[(label, { registered with sources := proseSources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `proseOnlyReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `proseOnlyReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := #[{ key := review, expected := .review `statementCorrespondence `MockReviewer }] } }] }
   let plan := Capture.plan raw
@@ -732,7 +732,7 @@ run_cmd liftTermElabM do
     nodes := #[(label, { registered with sources := #[], uses := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `plainNativeReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `plainNativeReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := #[{ key := review, expected := .review `proofCorrespondence `MockReviewer }] } }] }
   let plan := Capture.plan raw
@@ -811,7 +811,7 @@ run_cmd liftTermElabM do
       (snapshot.registry.document? source.selectedDocumentKey).any (·.text.trimAscii.toString == comment))
       "A fenced definition lost its direct compiled docstring"
 
--- Specifications remain independently authored, with all origin variants kept.
+-- Specifications remain independently authored, with all producer sites retained.
 def expectedTrue : Prop := True
 def expectedFalse : Prop := False
 
@@ -866,7 +866,7 @@ run_cmd liftTermElabM do
   let replay ← obtain (Capture.evaluate plan { observations with
     specifications := observations.specifications.reverse, expected := observations.expected.reverse })
   ensure (replay.registry.contributions == snapshot.registry.contributions)
-    "Expected-goal table order changed origins, goal documents or bindings"
+    "Expected-goal table order changed provenance, goal documents or bindings"
   let rejects (code : String) (batch : Capture.Observations) : TermElabM Unit := do
     match Capture.evaluate plan batch with
     | .ok _ => throwError "Malformed authored observation batch was admitted"
@@ -1060,13 +1060,13 @@ run_cmd liftTermElabM do
         | throwError "An authored duplicate took ownership of a generated dependency gate"
       ensure (issues.any fun issue =>
         issue.code == "semantic-conflict" && issue.subject == (toJson selection).compress &&
-        issue.origins.size == 2 && issue.origins.any (·.generated) && issue.origins.any (! ·.generated))
+        issue.provenance.size == 2 && issue.provenance.any (·.generated) && issue.provenance.any (! ·.generated))
         s!"Expected a collision naming both producers, got {repr issues}"
     rejectsCollision (← Capture.capture)
     let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
     let forged := raw.authored.map fun record =>
       if record.authored.requirements.contains contract then
-        { record with origin.generated := true }
+        { record with provenance.generated := true }
       else record
     ensure ((Environment.authoringRecordIssues forged).any (·.code == "invalid-authoring"))
       "A persisted authoring record cannot mark itself generated"
@@ -1572,7 +1572,7 @@ run_cmd liftTermElabM do
   let object : ObjectKey := ⟨context, "RealizationCaptureFixture.wrongProjectionDef"⟩
   let realization := (⟨target, `lean⟩ : RealizationKey).forRole `implementation
   let implKey : RequirementKey := ⟨.declaration realization object, `implementation⟩
-  let generated : Realizations.Origin := {
+  let generated : Realizations.Provenance := {
     id := `wrongProjectionGenerated, moduleName := `VersoBlueprint.Realizations.Capture
     source := "ordinary Blueprint source collection", generated := true }
   let mkInput (projection : ContentScope) : Translations.Input := {

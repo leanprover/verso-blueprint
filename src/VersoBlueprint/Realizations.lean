@@ -89,7 +89,7 @@ structure Node extends Data.NodeMetadata where
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-- Immutable producer-site identity and diagnostic provenance, not a semantic key. -/
-structure Origin where
+structure Provenance where
   id : Name
   moduleName : Name
   source : String := ""
@@ -101,8 +101,16 @@ structure Diagnostic where
   code : String
   subject : String
   message : String
-  origins : Array Origin := #[]
-  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+  provenance : Array Provenance := #[]
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq
+
+/-- Preserve the diagnostic wire key `origins`. -/
+instance : ToJson Diagnostic where
+  toJson diagnostic := Json.mkObj [
+    ("code", toJson diagnostic.code),
+    ("subject", toJson diagnostic.subject),
+    ("message", toJson diagnostic.message),
+    ("origins", toJson diagnostic.provenance)]
 
 /-! Shared identifiers for validation, source and capture diagnostics. -/
 namespace DiagnosticCode
@@ -323,9 +331,15 @@ structure ObjectObservation where
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 structure Contribution (α : Type) where
-  origin : Origin
+  provenance : Provenance
   value : α
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+/-- Preserve the contribution wire key `origin`. -/
+instance [ToJson α] : ToJson (Contribution α) where
+  toJson contribution := Json.mkObj [
+    ("origin", toJson contribution.provenance),
+    ("value", toJson contribution.value)]
 
 /-- Current provider/build semantic inputs for a selected subject. These are
 materialized with current source, never exported by source authoring or reports. -/

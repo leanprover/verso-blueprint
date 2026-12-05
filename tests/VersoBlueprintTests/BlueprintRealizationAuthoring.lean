@@ -97,17 +97,17 @@ run_cmd liftTermElabM do
   let moduleName ← getMainModule
   let extended := { r.contributions with
     realizations := r.contributions.realizations.push {
-      origin := { id := `nativeAlternative, moduleName }
+      provenance := { id := `nativeAlternative, moduleName }
       value := {
         key := alternative, context := witness.context
         declarations := #[{ object := witness, required := #[alternativeKey] }] } }
     requirements := r.contributions.requirements.push {
-      origin := { id := `nativeAlternativeRequirement, moduleName }
+      provenance := { id := `nativeAlternativeRequirement, moduleName }
       value := { key := alternativeKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure } } }
   let candidate ← obtain (admit extended)
   let some binding := candidate.bindingFor alternativeKey | throwError "Missing alternative binding"
   let alternatives ← obtain (admit { extended with evidence := extended.evidence.push {
-    origin := { id := `nativeAlternativeEvidence, moduleName }
+    provenance := { id := `nativeAlternativeEvidence, moduleName }
     value := {
       id := `nativeAlternativeCheck, requirement := alternativeKey, binding
       observation := .check fresh.body } } })
@@ -143,7 +143,7 @@ private def unchanged (before after : Environment.State) : TermElabM Unit := do
       a.nativeAssociations == b.nativeAssociations &&
       a.parent == b.parent && a.priority == b.priority && a.owner == b.owner && a.tags == b.tags &&
       a.effort == b.effort && a.prUrl == b.prUrl && a.issueUrl == b.issueUrl &&
-      a.origin == b.origin && a.modules == b.modules) "Accepted node fields changed"
+      a.ownerModule == b.ownerModule && a.modules == b.modules) "Accepted node fields changed"
   ensure (before.nextCount == after.nextCount &&
     decide (before.factRecords = after.factRecords) &&
     decide (before.localFactRecords = after.localFactRecords) &&
@@ -152,8 +152,8 @@ private def unchanged (before after : Environment.State) : TermElabM Unit := do
   for (label, a) in before.nodeRegistrations.toArray do
     let some b := after.nodeRegistrations.get? label | throwError "Pending node disappeared"
     ensure (a.registrations.size == b.registrations.size && a.localRegistrations.size == b.localRegistrations.size &&
-      a.origin == b.origin && a.contributors == b.contributors && a.authoredOrigin? == b.authoredOrigin? &&
-      a.authoredOriginConflict == b.authoredOriginConflict) "Pending payload/export/provenance changed"
+      a.ownerModule == b.ownerModule && a.contributors == b.contributors && a.authoredOwnerModule? == b.authoredOwnerModule? &&
+      a.authoredOwnerConflict == b.authoredOwnerConflict) "Pending payload/export/provenance changed"
   for (a, b) in #[(before.blueprintAttributeLabelsByModule, after.blueprintAttributeLabelsByModule),
       (before.localBlueprintAttributeLabelsByModule, after.localBlueprintAttributeLabelsByModule)] do
     ensure (a.toArray.map (·.1) == b.toArray.map (·.1)) "Catalog modules changed"
@@ -240,7 +240,7 @@ run_cmd liftTermElabM do
         "The only review evidence in this imported model must be its explicit MOCK correspondence control"
   let env ← getEnv
   ensure (((Environment.informalExt.getState env).authoringRecords.filter
-      (fun record => record.origin.moduleName == env.mainModule)).size == 2)
+      (fun record => record.provenance.moduleName == env.mainModule)).size == 2)
     "Consumer/Owner prefix site collided or query persisted observations"
 
 -- A second module independently states the same target and owns its source.
@@ -260,7 +260,7 @@ run_cmd liftTermElabM do
     let .proof goal _ := req.expected | throwError "Expected an independent proof requirement"
     let specs := r.contributions.requirements.filter (·.value.key == Owner.expectedProof)
     let evidence := r.evidence.filter (·.requirement == Owner.expectedProof)
-    ensure (specs.size == 2 && (canonical (specs.map (·.origin.moduleName))).size == 2 &&
+    ensure (specs.size == 2 && (canonical (specs.map (·.provenance.moduleName))).size == 2 &&
       goal.documents.isEmpty && observations.documents.all (·.request.context.language != `lean) &&
       evidence.size == 2 && evidence.all (fun item => match item.observation with
         | .proof obs => obs.outcome == .passed
@@ -269,7 +269,7 @@ run_cmd liftTermElabM do
       (r.resultForRequirement Owner.proof).complete &&
       (r.resultForRequirement unassessedProofKeyRequirement).complete &&
       (snapshot.assessmentFor Owner.node).requiredComplete)
-      "Equivalent compiled specifications must retain both producer origins and passed observations"
+      "Equivalent compiled specifications must retain both producer sites and passed observations"
 
 @[blueprint "authoring.dependsOnlyOnNative" (proofUses := ["authoring.nativeDependent"])]
 theorem dependsOnlyOnNative : True := True.intro
@@ -300,7 +300,7 @@ run_cmd liftTermElabM do
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedTrue
     let r ← obtain (← query)
     let specs := r.contributions.requirements.filter (fun record =>
-      record.origin.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
+      record.provenance.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
     let expectedKey : RequirementKey := ⟨.declaration unassessedProofKey unassessedWitness, `expectedProof⟩
     let authoredSpecs := r.requirements.filter fun requirement =>
       requirement.key == expectedKey &&
@@ -312,11 +312,11 @@ run_cmd liftTermElabM do
         (match evidence.observation with
         | .proof observation => observation.outcome == .passed && observation.witness == unassessedWitness
         | _ => false)
-    ensure (specs.size == 2 && specs[0]!.origin.id != specs[1]!.origin.id &&
+    ensure (specs.size == 2 && specs[0]!.provenance.id != specs[1]!.provenance.id &&
       specs.all (·.value.key == expectedKey) && authoredSpecs.size == 1 &&
       (r.resultForRequirement expectedKey).complete && currentSpecs.size == 2 &&
       currentSpecs[0]!.id != currentSpecs[1]!.id)
-      s!"Equivalent expectations must retain both specification origins and current observations: origins={repr (specs.map (·.origin))}, requirements={repr authoredSpecs}, current={repr currentSpecs}"
+      s!"Equivalent expectations must retain both specification sites and current observations: provenance={repr (specs.map (·.provenance))}, requirements={repr authoredSpecs}, current={repr currentSpecs}"
   isolated do
     Realizations.Authoring.stage `sameProducer {}
     let before := Environment.informalExt.getState (← getEnv)
@@ -327,9 +327,9 @@ run_cmd liftTermElabM do
     Realizations.Authoring.expectNative `competing Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.wrongExpected
     let issues ← rejected "semantic-conflict" (← query)
-    ensure (issues.any fun issue => issue.origins.any (·.moduleName ==
-      `VersoBlueprintTests.BlueprintRealizationAuthoring.Owner) && issue.origins.any (·.moduleName ==
-      `VersoBlueprintTests.BlueprintRealizationAuthoring)) "Both competing specification origins must survive"
+    ensure (issues.any fun issue => issue.provenance.any (·.moduleName ==
+      `VersoBlueprintTests.BlueprintRealizationAuthoring.Owner) && issue.provenance.any (·.moduleName ==
+      `VersoBlueprintTests.BlueprintRealizationAuthoring)) "Both competing specification sites must survive"
   isolated do
     Realizations.Authoring.expectNative `assumed Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.assumedExpected
@@ -481,7 +481,7 @@ run_cmd liftTermElabM do
     -- Keep this request's actual consumer-owned proposition, while avoiding
     -- unrelated imported specification jobs in this focused source-failure case.
     let raw := { raw with authored := raw.authored.filter fun record =>
-      record.origin.moduleName == env.mainModule &&
+      record.provenance.moduleName == env.mainModule &&
         record.nativeGoals.any (fun goal => goal.1 == target) }
     let plan := Capture.plan raw
     let reader (_ : System.FilePath) : IO String := throw (IO.userError "Unexpected source read")
@@ -553,9 +553,9 @@ run_cmd liftTermElabM do
         key, expected := expectation, coverage := .dependencyClosure }
       let pureInput := { base with
         realizations := base.realizations.push {
-          origin := { id := `alternativeModelControl, moduleName }, value := model }
+          provenance := { id := `alternativeModelControl, moduleName }, value := model }
         requirements := base.requirements.push {
-          origin := { id := `alternativeRequirementControl, moduleName }, value := requirement } }
+          provenance := { id := `alternativeRequirementControl, moduleName }, value := requirement } }
       let pureRegistry ← obtain (admit pureInput)
       let isReview := match expectation with
         | .review .. => true

@@ -231,7 +231,7 @@ run_cmd liftTermElabM do
     expected := .check Validation.NativeLean.bodyValidator
     coverage := .dependencyClosure }
   let authoredRecord : Environment.AuthoringRecord := {
-    origin := {
+    provenance := {
       id := `summaryAuthoredNativeCheck
       moduleName := (← getEnv).mainModule
       source := (← getFileName) }

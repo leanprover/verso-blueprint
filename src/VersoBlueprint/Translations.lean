@@ -129,8 +129,8 @@ def Registry.requirement? (r : Registry) (key : RequirementKey) : Option Require
 def Registry.claim? (r : Registry) (key : ClaimKey) : Option Claim := r.claimIndex[key]?
 
 private def issue [ToJson α] (code : String) (subject : α) (message : String)
-    (origins : Array Origin := #[]) : Diagnostic :=
-  { code, subject := (toJson subject).compress, message, origins := canonical origins }
+    (provenance : Array Provenance := #[]) : Diagnostic :=
+  { code, subject := (toJson subject).compress, message, provenance := canonical provenance }
 
 private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
     (family : String) (key : α → κ) (records : Array (Contribution α))
@@ -143,22 +143,22 @@ private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
   for (k, bucket) in buckets do
     if (values bucket).size > 1 || extraConflict bucket then
       diagnostics := diagnostics.push <| issue DiagnosticCode.semanticConflict k
-        s!"Incompatible {family} definitions" (bucket.map (·.origin))
+        s!"Incompatible {family} definitions" (bucket.map (·.provenance))
   return diagnostics
 
 /-- Check same-family records by typed equality, not lossy display serialization.
 The tag below only distinguishes families sharing a producer id. -/
 private def producerRecords [BEq α] (tag : String) (records : Array (Contribution α)) :
-    Array (Name × String × Origin × Bool) := Id.run do
+    Array (Name × String × Provenance × Bool) := Id.run do
   let mut seen : Std.HashMap Name (Contribution α) := {}
   let mut result := #[]
   for record in records do
-    let compatible :=  (seen[record.origin.id]?).all (· == record)
-    seen := seen.insert record.origin.id record
-    result := result.push (record.origin.id, tag, record.origin, compatible)
+    let compatible :=  (seen[record.provenance.id]?).all (· == record)
+    seen := seen.insert record.provenance.id record
+    result := result.push (record.provenance.id, tag, record.provenance, compatible)
   return result
 
-private def Input.structuralProducers (input : Input) : Array (Name × String × Origin × Bool) :=
+private def Input.structuralProducers (input : Input) : Array (Name × String × Provenance × Bool) :=
   producerRecords "node" input.nodes ++ producerRecords "document" input.documents ++
     producerRecords "object" input.objects ++ producerRecords "realization" input.realizations ++
     producerRecords "translation" input.translations ++ producerRecords "claim" input.claims ++
@@ -166,16 +166,16 @@ private def Input.structuralProducers (input : Input) : Array (Name × String ×
     producerRecords "reviewSelection" input.reviewSelections ++
     producerRecords "bindingInput" input.bindingInputs
 
-private abbrev ProducerBuckets := Std.HashMap Name (Array (String × Origin × Bool))
+private abbrev ProducerBuckets := Std.HashMap Name (Array (String × Provenance × Bool))
 
 /-- Extend only the affected producer buckets. An old structural bucket is
 available by identity when an evidence producer tries to reuse that identity. -/
-private def producerBuckets (records : Array (Name × String × Origin × Bool))
+private def producerBuckets (records : Array (Name × String × Provenance × Bool))
     (prior : ProducerBuckets := {}) : ProducerBuckets := Id.run do
   let mut buckets : ProducerBuckets := {}
-  for (id, family, origin, compatible) in records do
+  for (id, family, provenance, compatible) in records do
     let bucket := buckets[id]?.getD (prior[id]?.getD #[])
-    buckets := buckets.insert id (bucket.push (family, origin, compatible))
+    buckets := buckets.insert id (bucket.push (family, provenance, compatible))
   return buckets
 
 private def producerIssues (buckets : ProducerBuckets) : Array Diagnostic := Id.run do
@@ -265,7 +265,7 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
       if key.subject != .claim claim.key then
         diagnostics := diagnostics.push <| issue DiagnosticCode.wrongClaimSubject claim.key
           "Claim validation must name this claim; link external obligations through prerequisites"
-          ((r.contributions.claims.filter (·.value.key == claim.key)).map (·.origin))
+          ((r.contributions.claims.filter (·.value.key == claim.key)).map (·.provenance))
   for requirement in r.requirements do
     if !r.hasSubject requirement.key.subject || requirement.key.name.isAnonymous || !requirement.expected.valid then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
@@ -689,8 +689,8 @@ def admitWithEvidence (input : Input)
   -- Capture owns dependency-selection gates, even if an authored contract
   -- with the same key happens to describe the identical check.
   let requirementIssues := familyIssues "requirement" (·.key) requirementRecords fun bucket =>
-    bucket.any (! ·.origin.generated) && bucket.any fun record =>
-      record.origin.generated && record.value.expected == .check dependencySelectionValidator
+    bucket.any (! ·.provenance.generated) && bucket.any fun record =>
+      record.provenance.generated && record.value.expected == .check dependencySelectionValidator
   let diagnostics := producerIssues allProducers ++
     familyIssues "node" (·.label) input.nodes ++ familyIssues "document" (·.key) input.documents ++
     familyIssues "object" (·.key) input.objects ++ familyIssues "realization" (·.key) input.realizations ++

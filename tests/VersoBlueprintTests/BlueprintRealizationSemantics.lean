@@ -45,14 +45,14 @@ run_cmd liftTermElabM do
   ensure (saved.size == keys.size) "Wrong test-control shape"
   let moduleName ← getMainModule
   let reviews := keys.mapIdx fun index key => ({
-    origin := { id := .num `mockReviewInput index, moduleName }
+    provenance := { id := .num `mockReviewInput index, moduleName }
     value := {
       id := .num `mockReview index, requirement := key, binding := saved[index]!
       observation := .review {
         criterion := `runtimeMeaning, reviewer := `MockReviewer, outcome := .passed
         coverage := if index == 0 then .subject else .dependencyClosure } } } : Contribution Evidence)
   let selections := keys.mapIdx fun index key => ({
-    origin := { id := .num `mockReviewSelection index, moduleName }
+    provenance := { id := .num `mockReviewSelection index, moduleName }
     value := { requirement := key, judgment := some (.num `mockReview index) } } : Contribution ReviewSelection)
   let reviewed ← obtain (admit { r.contributions with
     evidence := r.contributions.evidence ++ reviews

@@ -197,7 +197,7 @@ def usesFor (node : Name) (realization : Option Name) (role : Name)
     (references : Array Data.UseRef) : Array UseDeclaration :=
   references.map fun reference => { node, realization, role, reference }
 
-/-- A prose body or explicit authored kind establishes the concept's origin. -/
+/-- A prose body or explicit authored kind establishes the concept's owning module. -/
 def Registration.claimsAuthoredNode (registration : Registration) : Bool :=
   registration.kind.isSome || registration.sources.any fun source =>
     match source.payload with

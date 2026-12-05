@@ -128,7 +128,7 @@ run_cmd liftTermElabM do
   let q : RequirementKey := ⟨.declaration firstProof first.declaration, `proof⟩
   let siblingCheck : RequirementKey := ⟨.declaration siblingProof sibling.declaration, `proof⟩
   let record {α : Type} (id : Name) (value : α) : Contribution α :=
-    { origin := { id, moduleName := first.moduleName, source := s!"module:{first.moduleName}" }, value }
+    { provenance := { id, moduleName := first.moduleName, source := s!"module:{first.moduleName}" }, value }
   let input : Input := {
     nodes := #[record `firstNode { label := firstKey.node, title := "First" },
       record `siblingNode { label := siblingKey.node, title := "Sibling" }]

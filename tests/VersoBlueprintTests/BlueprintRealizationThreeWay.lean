@@ -24,7 +24,7 @@ private def sourceText : String := include_str "../fixtures/realizations/rocq/Fl
 private def configText : String := include_str "../fixtures/realizations/rocq/_RocqProject"
 
 private def authored (id : Name) (value : α) : Contribution α := {
-  origin := {
+  provenance := {
     id := `threeWayFlag ++ id
     moduleName := `VersoBlueprintTests.BlueprintRealizationThreeWay
     source := "tests/VersoBlueprintTests/BlueprintRealizationThreeWay.lean" }

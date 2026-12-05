@@ -20,7 +20,7 @@ private def obtain [Repr ε] : Except ε α → IO α
   | .error error => throw <| IO.userError (reprStr error)
 
 private def contribution (id : Name) (value : α) : Contribution α :=
-  { origin := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
+  { provenance := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
 
 private def context : Context := ⟨`mockGraph, `mockGraph⟩
 private def key : RealizationKey := ⟨`graph, `implementation⟩
@@ -68,7 +68,7 @@ private def checked (edges : Array (Array Nat)) (passed : Nat → Bool := fun _ 
     "Evidence attachment must preserve existing provenance and finalize the same closure"
   let conflict := { first with value.observation := .check {
     validator := `MOCK_CHECK, outcome := .failed } }
-  let changedOwner := { second with origin.id := full.nodes[0]!.origin.id }
+  let changedOwner := { second with provenance.id := full.nodes[0]!.provenance.id }
   let invalid := { second with value.requirement := requirement 99 }
   for (extra, code) in #[(conflict, "semantic-conflict"), (changedOwner, "producer-collision"),
       (invalid, "invalid-evidence")] do
@@ -178,11 +178,11 @@ private instance : ToJson CollidingJson where
   ensure (canonical #[metadataA, metadataB] == canonical #[metadataB, metadataA] &&
     (canonical #[metadataA, metadataB]).size == 2) "Nested metadata identity was lost"
   let original := contribution `same a
-  let changed := { original with origin := { original.origin with moduleName := right } }
-  let original := { original with origin := { original.origin with moduleName := left } }
+  let changed := { original with provenance := { original.provenance with moduleName := right } }
+  let original := { original with provenance := { original.provenance with moduleName := left } }
   match admit { nodes := #[original, changed] } with
-  | .ok _ => throw <| IO.userError "Producer origin collision hidden by display was accepted"
-  | .error issues => ensure (issues.any (·.code == "producer-collision")) "Producer origin must use typed equality"
+  | .ok _ => throw <| IO.userError "Producer provenance collision hidden by display was accepted"
+  | .error issues => ensure (issues.any (·.code == "producer-collision")) "Producer provenance must use typed equality"
   let replay ← obtain (admit { nodes := #[original, original] })
   ensure (replay.nodes.size == 1) "Exact producer replay must remain idempotent"
 
