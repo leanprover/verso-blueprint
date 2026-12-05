@@ -488,6 +488,7 @@ kind := .pdf
 pdf := "source/paper.pdf"
 pageRoot := "source/pages"
 imageRoot := "source/pages/images"
+textBaseUrl := "https://example.invalid/representation-theory/blob/0000000/"
 %%%
 :::
 

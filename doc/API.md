@@ -623,7 +623,8 @@ when absent, rather than omitted:
       "kind": "pdf",
       "pdf": "source/paper.pdf",
       "pageRoot": "source/pages",
-      "imageRoot": "source/pages/images"
+      "imageRoot": "source/pages/images",
+      "textBaseUrl": null
     }
   ],
   "previews": [

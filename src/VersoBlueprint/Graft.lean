@@ -160,6 +160,8 @@ private def renderManualGraftNode
         }
         pure <| Informal.Graft.renderNodeWithContent
           { manualManifestRenderConfig with
+            blockRenderConfig := { manualBlockRenderConfig with
+              sourceDocuments := Informal.TraversalIndex.SourceDocuments.forRefs state entry.sources }
             nodeAttrs := fun node => state.htmlId id ++ manualNodeAttrs node }
           node
           entry

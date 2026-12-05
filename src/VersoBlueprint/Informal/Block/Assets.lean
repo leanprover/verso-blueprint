@@ -1170,21 +1170,6 @@ a.bp_relation_target:hover {
 }
 
 .bp_source_ref_panel_document {
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  color: var(--bp-color-text-strong);
-}
-
-.bp_source_ref_panel_key {
-  color: var(--bp-color-text-faint);
-  font-size: 0.66rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.bp_source_ref_panel_summary {
   color: var(--bp-color-text-strong);
   font-weight: 700;
 }

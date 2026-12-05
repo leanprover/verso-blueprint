@@ -102,9 +102,9 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         "A completed statement from page one.",
         "A completed proof from page two.",
     ]
-    for entry, source_page, source_module, source_document in [
-        (statement, "1", "FacetStatement.lean", "facet-paper"),
-        (proof, "2", "FacetProof.lean", "facet-proof-paper"),
+    for entry, source_page, source_module, source_document, source_title in [
+        (statement, "1", "FacetStatement.lean", "facet-paper", "Facet source"),
+        (proof, "2", "FacetProof.lean", "facet-proof-paper", "Proof source"),
     ]:
         assert [span["page"] for source in entry["sources"] for span in source["spans"]] == [source_page]
         assert [source["document"] for source in entry["sources"]] == [source_document]
@@ -121,7 +121,13 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         source_slot = page.locator(":target .bp_extra_slot_source")
         source_preview = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
         expect(source_preview).to_be_visible()
-        expect(source_preview).to_contain_text(f"{source_document} p. {source_page}")
+        # The document is named by its registered title, and its id stays in the tooltip.
+        document = source_preview.locator(".bp_source_ref_panel_document")
+        expect(document).to_have_text(source_title)
+        expect(source_preview.locator(".bp_source_ref_panel_item")).to_have_attribute(
+            "title", f"Source document {source_document}"
+        )
+        expect(source_preview).to_contain_text(f"page {source_page}")
     graph_node = next(
         node for graph in manifest["graphs"] for node in graph["nodes"]
         if node["label"] == label

@@ -139,6 +139,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             (proofOf? := some (data.display s).title)
             (attrs := attrs)
             (headerExtras := headerExtras)
+            (sourceDocuments :=
+              Informal.TraversalIndex.SourceDocuments.forRefs s data.sourceRef.toArray)
             (folded := data.foldInformalShell)
           content
           companionPanels := #[externalPanel]

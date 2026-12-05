@@ -1306,7 +1306,7 @@ This phase stores the source-document catalog and source spans for each
 statement/proof facet.
 Generated Blueprint node shells show a compact source chip when a node has
 source provenance. The chip opens a lightweight source preview with the
-document id and recorded span details. Fuller source review interfaces such as
+document's title and recorded span details. Fuller source review interfaces such as
 PDF page viewers, crop overlays, and side-by-side text review remain interface
 work for clients or later Blueprint UI.
 
@@ -1324,6 +1324,11 @@ imageRoot := "source/pages/images"
 %%%
 :::
 ````
+
+When a document's text lives in a repository, set `textBaseUrl` to a pinned
+URL that its text span paths are relative to, such as
+`https://github.com/owner/repo/blob/<commit>/`. The source popup then links each
+text span to its lines, using GitHub's `#L<start>-L<end>` fragment.
 
 Attach source provenance to a Blueprint node with a leading metadata block
 inside the node directive. The metadata block must be the first block in the

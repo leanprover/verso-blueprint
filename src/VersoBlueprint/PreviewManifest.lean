@@ -1246,9 +1246,11 @@ structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
   groupsByLabel : Std.HashMap Name GroupRelation := {}
+  sourceDocuments : Array Informal.Source.Document := #[]
 deriving Inhabited
 
 def Index.ofFile (file : File) : Index := {
+  sourceDocuments := file.sourceDocuments
   entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
   nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
   groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
@@ -2306,6 +2308,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let selected ← ExternalMarkupRender.selected? markupConfig markup
     let heading := entry.heading
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData heading.caption heading.label selected markup entry.sources
+      (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
     return { key := entry.key, html := .raw html : RenderedResource }
   return (some (entry, resource), hovers)

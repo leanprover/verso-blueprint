@@ -319,7 +319,8 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
   ("kind", refSchema "#/$defs/Informal.Source.DocumentKind"),
   ("pdf", schemaHasStringNull),
   ("pageRoot", schemaHasStringNull),
-  ("imageRoot", schemaHasStringNull)
+  ("imageRoot", schemaHasStringNull),
+  ("textBaseUrl", schemaHasStringNull)
 ] #["toDocumentMetadata"]
 
 #guard_msgs in

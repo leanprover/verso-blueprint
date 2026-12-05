@@ -178,6 +178,7 @@
  * @property {string | null} pdf Source PDF path, or `null` when the document is not PDF-backed.
  * @property {string | null} pageRoot Root for extracted source pages, or `null` when unavailable.
  * @property {string | null} imageRoot Root for extracted page images, or `null` when unavailable.
+ * @property {string | null} textBaseUrl Pinned URL that text span paths are relative to, or `null` when unavailable.
  */
 
 /**

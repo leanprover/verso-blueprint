@@ -1926,6 +1926,7 @@ class TestPreviewRuntimeRegressions:
             "kind": "pdf",
             "pageRoot": "source/pages",
             "pdf": "source/paper.pdf",
+            "textBaseUrl": "https://example.invalid/representation-theory/blob/0000000/",
             "title": "Representation Theory",
         }
         assert entry["targetKind"] == "block"
@@ -2764,11 +2765,16 @@ class TestPreviewRuntimeRegressions:
         assert panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= viewport["width"]
 
         body = panel.locator(".bp_source_ref_panel_list").first
-        expect(body).to_contain_text("custom-client-paper")
-        expect(body).to_contain_text("custom-client-paper p. 42")
+        expect(body.locator(".bp_source_ref_panel_document")).to_have_text("Representation Theory")
         expect(body).to_contain_text("citation Theorem 4.2")
         expect(body).to_contain_text("anchor thm:custom-client")
-        expect(body).to_contain_text("source/pages/page-42.md:10-12")
+        expect(body).to_contain_text("page 42")
+        # The document gives a pinned base URL, so each text span links to its lines.
+        text_link = body.get_by_role("link", name="source/pages/page-42.md:10-12")
+        expect(text_link).to_have_attribute(
+            "href",
+            "https://example.invalid/representation-theory/blob/0000000/source/pages/page-42.md#L10-L12",
+        )
         expect(body).to_contain_text("source/pages/page-42.pdf")
         expect(body).to_contain_text("anchor itm:custom-client")
         expect(body).to_contain_text("source/custom-client.tex:80-82")

@@ -20,7 +20,8 @@ def renderExternalMarkupEntryHtml
     (headingCaption headingLabel : String)
     (selectedMarkup : Informal.Data.ExternalMarkup)
     (headerMarkup : Array Informal.Data.ExternalMarkup := #[selectedMarkup])
-    (sourceRefs : Array Informal.Source.Ref := #[]) : Option String := do
+    (sourceRefs : Array Informal.Source.Ref := #[])
+    (sourceDocuments : Array Informal.Source.Document := #[]) : Option String := do
   let content ← Informal.ExternalMarkupRender.content? cfg selectedMarkup
   let html := Informal.renderInformalBlockModel {
     data := blockData
@@ -31,6 +32,7 @@ def renderExternalMarkupEntryHtml
         markup? := Informal.renderExternalMarkupHeaderExtra? headerMarkup
       })
       (sourceRefs := sourceRefs)
+      (sourceDocuments := sourceDocuments)
     content
     wrapperClass? := some "bp_preview_data_node_blueprint bp_external_markup_node"
   }

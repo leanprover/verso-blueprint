@@ -23,6 +23,10 @@ structure DocumentMetadata where
   pdf : Option String := none
   pageRoot : Option String := none
   imageRoot : Option String := none
+  /-- A pinned URL that text span paths are relative to, such as
+  `https://github.com/owner/repo/blob/<commit>/`. With it, a text span's line range
+  links to its source. -/
+  textBaseUrl : Option String := none
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
 
 /-- A source document known to the Blueprint. -/
@@ -99,7 +103,8 @@ def Document.validationErrors (document : Document) : Array ValidationError :=
   let errors := addOptional errors document.pdf (nonEmptyField "source document pdf")
   let errors := addIf errors (document.kind == .pdf && document.pdf.isNone) .pdfDocumentMissingPath
   let errors := addOptional errors document.pageRoot (nonEmptyField "source document pageRoot")
-  addOptional errors document.imageRoot (nonEmptyField "source document imageRoot")
+  let errors := addOptional errors document.imageRoot (nonEmptyField "source document imageRoot")
+  addOptional errors document.textBaseUrl (nonEmptyField "source document textBaseUrl")
 
 /-- Text-line range for a source span. Lines are 1-based and inclusive. -/
 structure TextRange where
@@ -109,6 +114,15 @@ structure TextRange where
   startCharacter : Option Nat := none
   endCharacter : Option Nat := none
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
+
+/-- The range's lines under `baseUrl`, marked with a GitHub-style `#L<start>-L<end>`
+fragment. -/
+def TextRange.url (range : TextRange) (baseUrl : String) : String :=
+  let base := if baseUrl.endsWith "/" then baseUrl else baseUrl ++ "/"
+  let lines :=
+    if range.startLine == range.endLine then s!"L{range.startLine}"
+    else s!"L{range.startLine}-L{range.endLine}"
+  s!"{base}{range.path}#{lines}"
 
 def TextRange.validationErrors (range : TextRange) : Array ValidationError :=
   let errors := nonEmptyField "source text path" range.path

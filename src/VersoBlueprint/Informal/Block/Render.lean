@@ -397,13 +397,13 @@ private def sourcePagesSummary (pages : Array String) : String :=
   | [page] => s!"p. {page}"
   | _ => s!"pp. {String.intercalate ", " pages.toList}"
 
-private def sourceTextRangeSummary (range : Source.TextRange) : String :=
+private def sourceTextRangeLabel (range : Source.TextRange) : String :=
   let lineSummary :=
     if range.startLine == range.endLine then
       s!"{range.startLine}"
     else
       s!"{range.startLine}-{range.endLine}"
-  s!"text {range.path}:{lineSummary}"
+  s!"{range.path}:{lineSummary}"
 
 private def sourcePdfSpanSummary (span : Source.PdfSpan) : String :=
   match span.image with
@@ -416,19 +416,24 @@ private def pushOptionalSourceSummary (parts : Array String) (key : String)
   | some value => parts.push s!"{key} {value}"
   | none => parts
 
-private def sourceSpanSummary (span : Source.Span) : String :=
+/-- A span's parts in reading order. With `textBaseUrl?`, its text range links to
+its lines. -/
+private def sourceSpanParts (textBaseUrl? : Option String) (span : Source.Span) :
+    Array Verso.Output.Html :=
+  open Verso.Output.Html in
   let parts := pushOptionalSourceSummary #[] "citation" span.citation
   let parts := pushOptionalSourceSummary parts "anchor" span.anchor
   let parts := pushOptionalSourceSummary parts "page" span.page
+  let parts : Array Verso.Output.Html := parts.map .text
   let parts :=
-    match span.text with
-    | Option.some textRange => parts.push (sourceTextRangeSummary textRange)
-    | Option.none => parts
-  let parts :=
-    match span.pdf with
-    | Option.some pdf => parts.push (sourcePdfSpanSummary pdf)
-    | Option.none => parts
-  String.intercalate "; " parts.toList
+    match span.text, textBaseUrl? with
+    | some range, some baseUrl =>
+      parts.push {{ "text " <a href={{range.url baseUrl}}>{{.text (sourceTextRangeLabel range)}}</a> }}
+    | some range, none => parts.push (.text s!"text {sourceTextRangeLabel range}")
+    | none, _ => parts
+  match span.pdf with
+  | some pdf => parts.push (.text (sourcePdfSpanSummary pdf))
+  | none => parts
 
 private def commonSourceSpanCitation? (spans : Array Source.Span) : Option String := do
   let first ← spans[0]?
@@ -438,21 +443,27 @@ private def commonSourceSpanCitation? (spans : Array Source.Span) : Option Strin
   else
     none
 
-private def sourceRefSummary (sourceRef : Source.Ref) : String :=
+/-- A source document's registered title, or its id when it has none. -/
+private def sourceDocumentName (documents : Array Source.Document) (id : String) : String :=
+  match documents.find? (·.id == id) with
+  | some document => if document.title.trimAscii.isEmpty then id else document.title
+  | none => id
+
+private def sourceDocumentTextBaseUrl? (documents : Array Source.Document) (id : String) :
+    Option String :=
+  (documents.find? (·.id == id)).bind (trimmedOptionalString ·.textBaseUrl)
+
+private def sourceRefSummary (documents : Array Source.Document) (sourceRef : Source.Ref) : String :=
+  let name := sourceDocumentName documents sourceRef.document
   let pages := sourceSpanPages sourceRef.spans
   let pageSummary := sourcePagesSummary pages
   if pageSummary.isEmpty then
-    sourceRef.document
+    name
   else
-    s!"{sourceRef.document} {pageSummary}"
+    s!"{name} {pageSummary}"
 
 private def sourceRefTitle (sourceRef : Source.Ref) : String :=
-  let spanSummary :=
-    sourceRef.spans.map sourceSpanSummary |>.toList |>.filter (fun summary => !summary.isEmpty)
-  if spanSummary.isEmpty then
-    s!"Original source document {sourceRef.document}"
-  else
-    s!"Original source document {sourceRef.document}: {String.intercalate " | " spanSummary}"
+  s!"Source document {sourceRef.document}"
 
 private def sourceRefsChipText (sourceRefs : Array Source.Ref) : String :=
   match sourceRefs.toList with
@@ -468,32 +479,35 @@ private def sourceRefsPanelTitle (sourceRefs : Array Source.Ref) : String :=
   else
     s!"Original sources ({sourceRefs.size})"
 
-private def sourceRefsChipTitle (sourceRefs : Array Source.Ref) : String :=
-  let summaries := sourceRefs.map sourceRefSummary |>.toList
+private def sourceRefsChipTitle (documents : Array Source.Document) (sourceRefs : Array Source.Ref) : String :=
+  let summaries := sourceRefs.map (sourceRefSummary documents) |>.toList
   if summaries.isEmpty then
     "Original source provenance"
   else
     s!"Original source provenance: {String.intercalate " | " summaries}"
 
-private def sourceSpanPreviewText (span : Source.Span) : String :=
-  let summary := sourceSpanSummary span
-  if summary.isEmpty then
-    "Source span recorded without page, anchor, text, or PDF location"
-  else
-    summary
-
-private def renderSourceSpanPreview (span : Source.Span) : Verso.Output.Html :=
+private def renderSourceSpanPreview (textBaseUrl? : Option String) (span : Source.Span) :
+    Verso.Output.Html :=
   open Verso.Output.Html in
-  let summary := sourceSpanPreviewText span
+  let parts := sourceSpanParts textBaseUrl? span
+  let summary : Verso.Output.Html :=
+    if parts.isEmpty then
+      .text "Source span recorded without page, anchor, text, or PDF location"
+    else
+      .seq <| parts.foldl (init := #[]) fun acc part =>
+        if acc.isEmpty then #[part] else acc ++ #[.text "; ", part]
   {{
     <li class="bp_source_ref_panel_span">
-      <span class="bp_source_ref_panel_span_text">{{.text summary}}</span>
+      <span class="bp_source_ref_panel_span_text">{{summary}}</span>
     </li>
   }}
 
-private def renderSourceRefPreviewItem (sourceRef : Source.Ref) : Verso.Output.Html :=
+/-- One document and its spans. The document is named once, by its registered title
+when it has one; its id stays in the tooltip. -/
+private def renderSourceRefPreviewItem (documents : Array Source.Document) (sourceRef : Source.Ref) :
+    Verso.Output.Html :=
   open Verso.Output.Html in
-  let summary := sourceRefSummary sourceRef
+  let name := sourceDocumentName documents sourceRef.document
   let title := sourceRefTitle sourceRef
   let spanNodes :=
     if sourceRef.spans.isEmpty then
@@ -503,16 +517,15 @@ private def renderSourceRefPreviewItem (sourceRef : Source.Ref) : Verso.Output.H
         </li>
       }}]
     else
-      sourceRef.spans.map renderSourceSpanPreview
+      sourceRef.spans.map
+        (renderSourceSpanPreview (sourceDocumentTextBaseUrl? documents sourceRef.document))
   {{
     <li class="bp_source_ref_panel_item"
         title={{title}}
         data-bp-source-document={{sourceRef.document}}>
       <div class="bp_source_ref_panel_document">
-        <span class="bp_source_ref_panel_key">"Document"</span>
-        <code>{{.text sourceRef.document}}</code>
+        {{if name == sourceRef.document then {{<code>{{.text name}}</code>}} else .text name}}
       </div>
-      <div class="bp_source_ref_panel_summary">{{.text summary}}</div>
       <ul class="bp_source_ref_panel_spans">
         {{spanNodes}}
       </ul>
@@ -522,12 +535,13 @@ private def renderSourceRefPreviewItem (sourceRef : Source.Ref) : Verso.Output.H
 /-- Source provenance is static: its list ships in a template, and the page runtime
 shows it in the shared panel shell, placed beside the chip, while the chip is hovered
 or focused. -/
-private def renderSourceRefPreview (sourceRefs : Array Source.Ref) : Verso.Output.Html :=
+private def renderSourceRefPreview (documents : Array Source.Document) (sourceRefs : Array Source.Ref) :
+    Verso.Output.Html :=
   open Verso.Output.Html in
   let chipText := sourceRefsChipText sourceRefs
-  let chipTitle := sourceRefsChipTitle sourceRefs
+  let chipTitle := sourceRefsChipTitle documents sourceRefs
   let panelTitle := sourceRefsPanelTitle sourceRefs
-  let previewItems := sourceRefs.map renderSourceRefPreviewItem
+  let previewItems := sourceRefs.map (renderSourceRefPreviewItem documents)
   Informal.HoverRender.templatePreviewRoot
     "bp_source_ref_wrap"
     "bp_source_ref_trigger"
@@ -551,17 +565,19 @@ private def renderSourceRefPreview (sourceRefs : Array Source.Ref) : Verso.Outpu
     (eyebrow := "Source provenance")
     (closeLabel := "Close source provenance")
 
-def renderSourceHeaderExtra? (sourceRefs : Array Source.Ref) : Option HeaderExtra :=
+/-- The source chip and its popup. `documents` supplies registered titles. -/
+def renderSourceHeaderExtra? (sourceRefs : Array Source.Ref)
+    (documents : Array Source.Document := #[]) : Option HeaderExtra :=
   if sourceRefs.isEmpty then
     none
   else
-    some <| HeaderExtra.source (renderSourceRefPreview sourceRefs)
+    some <| HeaderExtra.source (renderSourceRefPreview documents sourceRefs)
 
-private def HeaderExtras.withSourceRefs (extras : HeaderExtras) (sourceRefs : Array Source.Ref) :
-    HeaderExtras :=
+private def HeaderExtras.withSourceRefs (extras : HeaderExtras) (sourceRefs : Array Source.Ref)
+    (documents : Array Source.Document) : HeaderExtras :=
   match extras.source? with
   | some _ => extras
-  | none => { extras with source? := renderSourceHeaderExtra? sourceRefs }
+  | none => { extras with source? := renderSourceHeaderExtra? sourceRefs documents }
 
 private def renderOwnerMetadataItem (data : BlockData) : Verso.Output.Html :=
   open Verso.Output.Html in
@@ -638,6 +654,8 @@ structure InformalBlockRenderContext where
   titleRowAttrs? : Option (Array (String × String)) := none
   headerExtras : HeaderExtras := {}
   sourceRefs : Array Source.Ref := #[]
+  /-- The source documents these refs name, for their registered titles. -/
+  sourceDocuments : Array Source.Document := #[]
   folded : Bool := false
 
 /--
@@ -657,6 +675,7 @@ def InformalBlockRenderContext.forBlock
     (titleRowAttrs? : Option (Array (String × String)) := none)
     (headerExtras : HeaderExtras := {})
     (sourceRefs : Array Source.Ref := #[])
+    (sourceDocuments : Array Source.Document := #[])
     (folded : Bool := false) :
     InformalBlockRenderContext :=
   let captionText? := if data.isProof then none else statementCaption?
@@ -676,6 +695,7 @@ def InformalBlockRenderContext.forBlock
     titleRowAttrs?
     headerExtras
     sourceRefs
+    sourceDocuments
     folded
   }
 
@@ -798,7 +818,7 @@ def renderInformalBlockHtml (data : BlockData) (ctx : InformalBlockRenderContext
     match data.isProof with
     | true => .empty
     | false => renderStatementMetadataPanel data
-  let headerExtras := ctx.headerExtras.withSourceRefs ctx.sourceRefs
+  let headerExtras := ctx.headerExtras.withSourceRefs ctx.sourceRefs ctx.sourceDocuments
   renderInformalBlockShell
     {
       style
