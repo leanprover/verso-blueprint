@@ -613,6 +613,197 @@ def test_source_metadata_preserves_own_manifest_entry_guard(page, vir_client_sit
     assert result["secondOk"] and result["secondSameEntry"] and result["secondDocs"] == ["paper"]
 
 
+def test_source_metadata_snapshots_input_across_deferred_fetch(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const alphaEntry = {
+            key: 'alpha--statement',
+            targetKind: 'block',
+            label: 'alpha',
+            authoredLabel: 'alpha',
+            facet: 'statement',
+            href: '#alpha',
+            sourceLocation: {ok: false},
+            sources: [{document: 'alpha-doc', spans: [{page: '1'}]}],
+        };
+        const betaEntry = {
+            key: 'beta--statement',
+            targetKind: 'block',
+            label: 'beta',
+            authoredLabel: 'beta',
+            facet: 'statement',
+            href: '#beta',
+            sourceLocation: {ok: false},
+            sources: [{document: 'beta-doc', spans: [{page: '2'}]}],
+        };
+        const alphaDoc = {id: 'alpha-doc', title: 'Alpha Paper'};
+        const betaDoc = {id: 'beta-doc', title: 'Beta Paper'};
+        const manifest = {
+            previews: [alphaEntry, betaEntry],
+            groups: [],
+            nodes: [{label: 'alpha'}, {label: 'beta'}],
+            sourceDocuments: [alphaDoc, betaDoc],
+        };
+        let releaseFetch;
+        let markFetchStarted;
+        const fetchStarted = new Promise(resolve => { markFetchStarted = resolve; });
+        const data = createBlueprintDataApi({
+            fetchJson: () => new Promise(resolve => {
+                releaseFetch = () => resolve(manifest);
+                markFetchStarted();
+            }),
+        });
+        try {
+            const wrapper = {key: 'alpha--statement', manifestEntry: null};
+            const pending = data.resolveSourceMetadata(wrapper);
+            await fetchStarted;
+            // Mutate caller wrapper while manifest fetch is suspended.
+            wrapper.key = 'beta--statement';
+            releaseFetch();
+            const resolved = await pending;
+            return {
+                ok: resolved.ok,
+                key: resolved.key,
+                sameEntry: resolved.manifestEntry === alphaEntry,
+                docIds: resolved.sources.map(ref => ref.documentId),
+                sameDoc: resolved.sources.length === 1 && resolved.sources[0].document === alphaDoc,
+            };
+        } finally {
+            disposeBlueprintProgram();
+        }
+    }""")
+    assert result["ok"] and result["key"] == "alpha--statement"
+    assert result["sameEntry"] and result["docIds"] == ["alpha-doc"] and result["sameDoc"]
+
+
+def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const paperDoc = {id: 'paper', title: 'Paper'};
+        const otherDoc = {id: 'other', title: 'Other'};
+        const indexedEntry = {
+            key: 'alpha--statement',
+            targetKind: 'block',
+            label: 'alpha',
+            authoredLabel: 'alpha',
+            facet: 'statement',
+            href: '#alpha',
+            sourceLocation: {ok: false},
+            sources: [{document: 'paper', spans: [{page: '7'}]}],
+        };
+        const manifest = {
+            previews: [indexedEntry],
+            groups: [],
+            nodes: [{label: 'alpha'}],
+            sourceDocuments: [paperDoc, otherDoc],
+        };
+        const data = createBlueprintDataApi({fetchJson: async () => manifest});
+        try {
+            const inheritedWrapper = Object.create({
+                sources: [{document: 'other', spans: [{page: '99'}]}],
+            });
+            inheritedWrapper.key = 'alpha--statement';
+            const inheritedRes = await data.resolveSourceMetadata(inheritedWrapper);
+
+            const nonEnumWrapper = {key: 'alpha--statement'};
+            Object.defineProperty(nonEnumWrapper, 'sources', {
+                value: [{document: 'other', spans: [{page: '98'}]}],
+                enumerable: false,
+                configurable: true,
+            });
+            const nonEnumRes = await data.resolveSourceMetadata(nonEnumWrapper);
+
+            const sparseSources = [];
+            sparseSources[1] = {document: 'paper', spans: [{page: '12'}]};
+            const sparseEntry = {key: 'sparse--statement', sources: sparseSources};
+            const sparseRes = await data.resolveSourceMetadata(sparseEntry);
+
+            return {
+                inheritedOk: inheritedRes.ok,
+                inheritedSameEntry: inheritedRes.manifestEntry === indexedEntry,
+                inheritedDocs: inheritedRes.sources.map(ref => ref.documentId),
+                nonEnumOk: nonEnumRes.ok,
+                nonEnumSameEntry: nonEnumRes.manifestEntry === indexedEntry,
+                nonEnumDocs: nonEnumRes.sources.map(ref => ref.documentId),
+                sparseOk: sparseRes.ok,
+                sparseSameEntry: sparseRes.manifestEntry === sparseEntry,
+                sparseDocs: sparseRes.sources.map(ref => ref.documentId),
+                sparseSlot1SameRef: sparseRes.sources[1]?.sourceRef === sparseSources[1],
+                sparseSlot1SameDoc: sparseRes.sources[1]?.document === paperDoc,
+            };
+        } finally {
+            disposeBlueprintProgram();
+        }
+    }""")
+    assert result["inheritedOk"] and result["inheritedSameEntry"] and result["inheritedDocs"] == ["paper"]
+    assert result["nonEnumOk"] and result["nonEnumSameEntry"] and result["nonEnumDocs"] == ["paper"]
+    assert result["sparseOk"] and result["sparseSameEntry"]
+    assert result["sparseDocs"] == ["", "paper"]
+    assert result["sparseSlot1SameRef"] and result["sparseSlot1SameDoc"]
+
+
+def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site):
+    fail_once = {"remaining": 1, "requests": 0}
+
+    def intercept_program_manifest(route):
+        fail_once["requests"] += 1
+        if fail_once["remaining"] > 0:
+            fail_once["remaining"] -= 1
+            route.fulfill(status=503, content_type="text/plain", body="transient 503")
+        else:
+            route.continue_()
+
+    page.route("**/vir/*/bundle.json", intercept_program_manifest)
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const entry = {
+            key: 'alpha--statement',
+            targetKind: 'block',
+            label: 'alpha',
+            authoredLabel: 'alpha',
+            facet: 'statement',
+            defaultPreview: true,
+            href: '#alpha',
+            sourceLocation: {ok: false},
+        };
+        const data = createBlueprintDataApi({
+            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]}),
+        });
+        try {
+            shared.prewarmBlueprintProgram();
+            // Wait for the real idle callback to fire and fail on the 503.
+            await new Promise(resolve => {
+                if (typeof requestIdleCallback === 'function') {
+                    requestIdleCallback(() => setTimeout(resolve, 100), {timeout: 2000});
+                } else {
+                    setTimeout(resolve, 1700);
+                }
+            });
+            const resolved = await data.resolveLabel('alpha');
+            shared.disposeBlueprintProgram();
+            let disposedRejected = false;
+            try { await data.resolveLabel('alpha'); }
+            catch (error) { disposedRejected = /disposed/.test(error.message); }
+            return {
+                ok: resolved.ok,
+                sameEntry: resolved.manifestEntry === entry,
+                disposedRejected,
+            };
+        } finally {
+            shared.disposeBlueprintProgram();
+        }
+    }""")
+    assert fail_once["remaining"] == 0
+    assert fail_once["requests"] >= 3
+    assert result["ok"] and result["sameEntry"] and result["disposedRejected"]
+
+
 def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {

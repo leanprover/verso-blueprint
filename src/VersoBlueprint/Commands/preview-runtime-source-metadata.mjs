@@ -7,32 +7,48 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function ownEnumerable(obj, key) {
+  return Object.prototype.propertyIsEnumerable.call(obj, key) ? obj[key] : undefined;
+}
+
 function probeEntry(value) {
   if (!isPlainObject(value)) return EMPTY_PROBE;
-  const key = typeof value.key === "string" ? value.key : "";
+  const rawKey = ownEnumerable(value, "key");
+  const key = typeof rawKey === "string" ? rawKey : "";
+  const rawSources = ownEnumerable(value, "sources");
   const hasMarker =
-    typeof value.authoredLabel === "string" ||
-    typeof value.targetKind === "string" ||
-    typeof value.facet === "string" ||
-    Array.isArray(value.sources) ||
-    Array.isArray(value.externalMarkup) ||
-    Array.isArray(value.leanCodePreviewKeys);
-  const sourceDocIds = Array.isArray(value.sources)
-    ? value.sources.map(ref =>
-        isPlainObject(ref) && typeof ref.document === "string" ? ref.document : "")
+    typeof ownEnumerable(value, "authoredLabel") === "string" ||
+    typeof ownEnumerable(value, "targetKind") === "string" ||
+    typeof ownEnumerable(value, "facet") === "string" ||
+    Array.isArray(rawSources) ||
+    Array.isArray(ownEnumerable(value, "externalMarkup")) ||
+    Array.isArray(ownEnumerable(value, "leanCodePreviewKeys"));
+  const sourceDocIds = Array.isArray(rawSources)
+    ? Array.from({ length: rawSources.length }, (_, index) => {
+        const ref = ownEnumerable(rawSources, index);
+        if (!isPlainObject(ref)) return "";
+        const doc = ownEnumerable(ref, "document");
+        return typeof doc === "string" ? doc : "";
+      })
     : [];
   return { isObject: true, key, hasMarker, sourceDocIds };
 }
 
-function buildInspectInput(source, resolvedEntry) {
+function snapshotSourceInput(source) {
   const isObj = isPlainObject(source);
   const hasOwnManifestEntry = isObj && Object.hasOwn(source, "manifestEntry");
+  const nestedRef = hasOwnManifestEntry ? source.manifestEntry : null;
+  const outerRef = isObj ? source : null;
   return {
-    stringKey: typeof source === "string" ? source : "",
-    hasOwnManifestEntry,
-    nested: hasOwnManifestEntry ? probeEntry(source.manifestEntry) : EMPTY_PROBE,
-    outer: isObj ? probeEntry(source) : EMPTY_PROBE,
-    resolved: probeEntry(resolvedEntry),
+    nestedRef,
+    outerRef,
+    baseInput: {
+      stringKey: typeof source === "string" ? source : "",
+      hasOwnManifestEntry,
+      nested: hasOwnManifestEntry ? probeEntry(nestedRef) : EMPTY_PROBE,
+      outer: isObj ? probeEntry(outerRef) : EMPTY_PROBE,
+      resolved: EMPTY_PROBE,
+    },
   };
 }
 
@@ -40,9 +56,14 @@ function buildInspectInput(source, resolvedEntry) {
 // and reattaches original objects; it never exposes serialized entry/span clones.
 export async function resolveSourceMetadata(source, options) {
   const opts = options && typeof options === "object" ? options : {};
+  // Capture input probe and host object references once before any async boundary.
+  const snapshot = snapshotSourceInput(source);
   const { program, entries } = await getBlueprintProgram();
-  const inspect = entry => {
-    const result = program.call(entries.manifestInspectSource, buildInspectInput(source, entry));
+  const inspect = resolvedEntry => {
+    const input = resolvedEntry
+      ? { ...snapshot.baseInput, resolved: probeEntry(resolvedEntry) }
+      : snapshot.baseInput;
+    const result = program.call(entries.manifestInspectSource, input);
     if (!result || typeof result !== "object" || Array.isArray(result) ||
         typeof result.ok !== "boolean" || typeof result.key !== "string" ||
         typeof result.reason !== "string" || typeof result.target !== "string" ||
@@ -58,8 +79,8 @@ export async function resolveSourceMetadata(source, options) {
     if (fetchedEntry) result = inspect(fetchedEntry);
   }
   const manifestEntry =
-    result.target === "nested" ? source.manifestEntry :
-    result.target === "outer" ? source :
+    result.target === "nested" ? snapshot.nestedRef :
+    result.target === "outer" ? snapshot.outerRef :
     result.target === "resolved" ? fetchedEntry :
     null;
   if (result.target && !manifestEntry) {
@@ -67,7 +88,7 @@ export async function resolveSourceMetadata(source, options) {
   }
   const resolved = { ok: result.ok, key: result.key, reason: result.reason, manifestEntry, sources: [] };
   if (!result.ok) return resolved;
-  const refs = manifestEntry.sources;
+  const refs = ownEnumerable(manifestEntry, "sources");
   if (!Array.isArray(refs) || refs.length !== result.documentIds.length) {
     throw new Error("Source reference count mismatch");
   }
@@ -78,13 +99,14 @@ export async function resolveSourceMetadata(source, options) {
   return {
     ...resolved,
     sources: result.documentIds.map((documentId, index) => {
-      const original = refs[index];
+      const original = ownEnumerable(refs, index);
       const sourceRef = isPlainObject(original) ? original : {};
+      const spans = ownEnumerable(sourceRef, "spans");
       return {
         sourceRef,
         documentId,
         document: documents.get(documentId) || null,
-        spans: Array.isArray(sourceRef.spans) ? sourceRef.spans : [],
+        spans: Array.isArray(spans) ? spans : [],
       };
     }),
   };

@@ -8,7 +8,7 @@ let prewarmCancel = null;
 export async function getBlueprintProgram() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");
   if (!readyPromise) {
-    readyPromise = (async () => {
+    const pending = (async () => {
       const configUrl = new URL("./blueprint-vir.mjs", import.meta.url);
       const { default: config } = await import(configUrl.href);
       const { createProgram } = await import(new URL(config.runtimeModule, import.meta.url).href);
@@ -22,7 +22,11 @@ export async function getBlueprintProgram() {
       }
       program = opened;
       return {program, entries: config.entries};
-    })();
+    })().catch(error => {
+      if (readyPromise === pending) readyPromise = undefined;
+      throw error;
+    });
+    readyPromise = pending;
   }
   const ready = await readyPromise;
   if (disposed) throw new Error("Blueprint VIR program is disposed");

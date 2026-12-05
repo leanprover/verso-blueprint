@@ -130,7 +130,9 @@ the same site. It retains the program across bfcache
 navigation and disposes it on non-retained `pagehide`, including when opening
 is still pending. Asset-loading or execution failures return structured `label-resolution-failed`
 or `external-markup-selection-failed` diagnostics from `renderNode`; there is
-no JS policy fallback. Reload the page after repairing a failed asset load.
+no JS policy fallback. Transient startup failures clear the pending startup
+promise so a later lookup or render can retry once assets are reachable, while
+explicit disposal remains terminal.
 
 This changes resource publication and the external-fallback execution path,
 not the native-preview path. Serve the complete generated output over HTTP.

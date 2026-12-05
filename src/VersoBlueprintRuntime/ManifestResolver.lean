@@ -401,20 +401,24 @@ private def declarationPreviewKey (declaration : String) : String :=
   ManifestPolicy.declarationPreviewKey declaration
 
 private def entryForLabel? (index : Index) (label facet : String) (explicitFacet : Bool) : Option Entry :=
-  let defaultEntry? := index.defaultPreviewsByLabel.get? label |>.map Entry.toMeta
-  let exactEntry? := index.entriesByKey.get? (previewKey label facet) |>.map Entry.toMeta
-  let candidates := index.entries.map Entry.toMeta
-  match ManifestPolicy.selectLabelEntry? defaultEntry? exactEntry? candidates label facet explicitFacet with
-  | none => none
-  | some selected => index.entriesByKey.get? selected.key
+  let defaultEntry? := if !explicitFacet then index.defaultPreviewsByLabel.get? label else none
+  let exactEntry? := index.entriesByKey.get? (previewKey label facet)
+  let exactMatch? := exactEntry?.filter (ManifestPolicy.isBlockEntryForLabel ·.toMeta label)
+  defaultEntry? <|> exactMatch? <|>
+    match ManifestPolicy.selectLabelEntry? none (exactEntry?.map Entry.toMeta)
+      (index.entries.map Entry.toMeta) label facet explicitFacet with
+    | none => none
+    | some selected => index.entriesByKey.get? selected.key
 
 private def entryForDeclaration? (index : Index) (declaration : String) : Option Entry :=
   let key := declarationPreviewKey declaration
-  let exactEntry? := index.entriesByKey.get? key |>.map Entry.toMeta
-  let candidates := index.entries.map Entry.toMeta
-  match ManifestPolicy.selectDeclarationEntry? exactEntry? candidates declaration with
-  | none => none
-  | some selected => index.entriesByKey.get? selected.key
+  let exactEntry? := index.entriesByKey.get? key
+  let exactMatch? := exactEntry?.filter (·.targetKind == "leanDecl")
+  exactMatch? <|>
+    match ManifestPolicy.selectDeclarationEntry? (exactEntry?.map Entry.toMeta)
+      (index.entries.map Entry.toMeta) declaration with
+    | none => none
+    | some selected => index.entriesByKey.get? selected.key
 
 private def missingResult
     (request : Request) (key reason message : String)
