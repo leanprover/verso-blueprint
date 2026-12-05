@@ -153,6 +153,7 @@ def Snapshot.acceptsNativeCheck (snapshot : Snapshot) (contract : NativeCheckCon
 
 private structure NativeLocalSummary where
   declarations : Array ObjectKey
+  ordinaryNativeRequirements : Array RequirementKey
   statementComplete : Bool
   bodyComplete : Bool
   requiredComplete : Bool
@@ -165,6 +166,9 @@ private structure SelectedUseReport where
   role : Name
   reference : Data.UseRef
   selection : Except Diagnostic (Array RequirementKey)
+  selectedByOrdinaryNative : Bool
+  selectionComplete : Option Bool
+  unfinishedRequirements : Array RequirementKey
   deriving ToJson
 
 private structure NodeAssessmentDetails where
@@ -237,14 +241,31 @@ def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment
     proofDependenciesComplete := dependenciesComplete selected
     details := toJson ({
       assessment := Report.ofNode registry label
-      nativeLocalSummary := { declarations := objects, statementComplete, bodyComplete, requiredComplete }
-      uses := uses.map fun use => {
-        source := use.source
-        targetContext := use.context
-        realization := use.realization
-        role := use.role
-        reference := use.reference
-        selection := use.selected }
+      nativeLocalSummary := {
+        declarations := objects
+        ordinaryNativeRequirements := checks.filterMap fun check => check.required.map (·.1)
+        statementComplete
+        bodyComplete
+        requiredComplete
+      }
+      uses := uses.map fun use =>
+        let selectedByOrdinaryNative := nativeModels.any (selects use)
+        let (selectionComplete, unfinishedRequirements) := match use.selected with
+          | .error _ => (none, #[])
+          | .ok keys =>
+              let unfinished := keys.filter fun key => !(registry.resultForRequirement key).complete
+              (some (!keys.isEmpty && unfinished.isEmpty), unfinished)
+        {
+          source := use.source
+          targetContext := use.context
+          realization := use.realization
+          role := use.role
+          reference := use.reference
+          selection := use.selected
+          selectedByOrdinaryNative
+          selectionComplete
+          unfinishedRequirements
+        }
       sourceDiagnostics := diagnostics } : NodeAssessmentDetails) }
 
 private structure Collected where

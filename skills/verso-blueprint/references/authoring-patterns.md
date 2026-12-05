@@ -112,6 +112,22 @@ pub fn ffi_helper(x: i32) -> i32 {
 ```
 ````
 
+## Docstrings And Prose Realizations
+
+Lean declaration docstrings attached via `@[blueprint]` or adopted via
+`(leanDocstring := "...")` register under the origin-based `docstring`
+realization (`statement` role), with their syntax format (`markdown` or `verso`)
+recorded in `context.language`. Authored directive bodies (`:::theorem`,
+`:::definition`, etc.) register under `verso` (`statement` role), and
+`:::proof` bodies register under `verso` (`proof` role).
+
+Authored `verso` statements and Lean `docstring` realizations coexist cleanly in
+either registration order. When both are present on a node, the authored `verso`
+statement takes default display precedence while both realizations remain
+independently addressable for correspondence claims and reviews. Pass
+`@[blueprint (docstring := false)]` when attaching multiple declarations to one
+node or opting a declaration's docstring out of Blueprint capture.
+
 ## Editing Checklist
 
 Before editing, inspect the neighboring chapter and top-level Blueprint module. After editing, run:
