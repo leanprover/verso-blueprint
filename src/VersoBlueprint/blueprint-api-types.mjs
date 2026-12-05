@@ -298,8 +298,9 @@
  */
 
 /**
- * The kind Lean gave a declaration, as readers name it.
- * @typedef {"definition" | "theorem" | "axiom" | "opaque" | "quotient" | "inductive" | "constructor" | "recursor"} BlueprintDeclarationKind
+ * A declaration's kind as readers name it: Lean's kernel kind, with structures,
+ * classes and instances named as such.
+ * @typedef {"definition" | "theorem" | "axiom" | "opaque" | "quotient" | "inductive" | "constructor" | "recursor" | "structure" | "class" | "instance"} BlueprintDeclarationKind
  */
 
 /**

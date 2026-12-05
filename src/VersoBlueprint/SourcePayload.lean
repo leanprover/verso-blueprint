@@ -111,11 +111,82 @@ def ProvedStatus.indexByName (observations : Array (Name × ProvedStatus)) : Nam
     let name := name.eraseMacroScopes
     statuses.insert name ((statuses.getD name .proved).mergeConservative status)
 
+/--
+A declaration's kind as readers name it: the kind Lean's kernel gave it, with
+structures, classes and instances named as such. The kernel alone calls a structure
+an inductive type and an instance a definition.
+-/
+inductive DeclarationKind where
+  | defn | thm | axiom | opaque | quot | induct | ctor | recursor
+  | «structure» | «class» | «instance»
+deriving Repr, Inhabited, BEq, DecidableEq
+
+def DeclarationKind.all : List DeclarationKind :=
+  [.defn, .thm, .axiom, .opaque, .quot, .induct, .ctor, .recursor, .structure, .class, .instance]
+
+def DeclarationKind.ofConstantKind : ConstantKind → DeclarationKind
+  | .defn => .defn
+  | .thm => .thm
+  | .axiom => .axiom
+  | .opaque => .opaque
+  | .quot => .quot
+  | .induct => .induct
+  | .ctor => .ctor
+  | .recursor => .recursor
+
+/-- The kind of `info` in `env`: an instance, class or structure first, else its kernel kind. -/
+def DeclarationKind.ofConstantInfo (env : Environment) (info : ConstantInfo) : DeclarationKind :=
+  if Meta.isInstanceCore env info.name then .instance
+  else if isClass env info.name then .class
+  else if isStructure env info.name then .structure
+  else .ofConstantKind (ConstantKind.ofConstantInfo info)
+
+def DeclarationKind.text : DeclarationKind → String
+  | .defn => "definition"
+  | .thm => "theorem"
+  | .axiom => "axiom"
+  | .opaque => "opaque"
+  | .quot => "quotient"
+  | .induct => "inductive"
+  | .ctor => "constructor"
+  | .recursor => "recursor"
+  | .structure => "structure"
+  | .class => "class"
+  | .instance => "instance"
+
+def DeclarationKind.ofText? (text : String) : Option DeclarationKind :=
+  DeclarationKind.all.find? (·.text == text)
+
+/-- Generated data names declaration kinds as readers do: `"definition"`, `"theorem"`,
+`"structure"` and so on. -/
+instance : ToJson DeclarationKind := ⟨fun kind => toJson kind.text⟩
+
+instance : FromJson DeclarationKind where
+  fromJson? json := do
+    let text ← json.getStr?
+    match DeclarationKind.ofText? text with
+    | some kind => pure kind
+    | none => throw s!"unknown declaration kind '{text}'"
+
+instance : Quote DeclarationKind where
+  quote kind := mkCIdent <| match kind with
+    | .defn => ``DeclarationKind.defn
+    | .thm => ``DeclarationKind.thm
+    | .axiom => ``DeclarationKind.axiom
+    | .opaque => ``DeclarationKind.opaque
+    | .quot => ``DeclarationKind.quot
+    | .induct => ``DeclarationKind.induct
+    | .ctor => ``DeclarationKind.ctor
+    | .recursor => ``DeclarationKind.recursor
+    | .structure => ``DeclarationKind.structure
+    | .class => ``DeclarationKind.class
+    | .instance => ``DeclarationKind.instance
+
 /-- Information about a code block, including Lean-level analysis -/
 structure LiterateDef where
   name : Name
-  /-- What Lean made of the declaration: a definition, theorem, axiom, inductive and so on. -/
-  kind : ConstantKind
+  /-- What the declaration is: a definition, theorem, structure, instance and so on. -/
+  kind : DeclarationKind
   sourceLocation : SourceLocationResult := .unavailable "Inline Lean declaration source location unavailable"
   commandIndex : Nat := 0
   commandLines : Nat := 1
@@ -131,41 +202,8 @@ def ConstantKind.blueprintNodeKind? : ConstantKind → Option NodeKind
   | .induct => some .definition
   | .axiom | .opaque | .quot | .ctor | .recursor => none
 
-def ConstantKind.blueprintKindText : ConstantKind → String
-  | .defn => "definition"
-  | .thm => "theorem"
-  | .axiom => "axiom"
-  | .opaque => "opaque"
-  | .quot => "quotient"
-  | .induct => "inductive"
-  | .ctor => "constructor"
-  | .recursor => "recursor"
-
-def ConstantKind.ofBlueprintKindText? (text : String) : Option ConstantKind :=
-  [ConstantKind.defn, .thm, .axiom, .opaque, .quot, .induct, .ctor, .recursor].find?
-    (ConstantKind.blueprintKindText · == text)
-
-/-- Generated data names declaration kinds as readers do: `"definition"`, `"theorem"`,
-`"axiom"` and so on. -/
-instance : ToJson ConstantKind := ⟨fun kind => toJson (ConstantKind.blueprintKindText kind)⟩
-
-instance : FromJson ConstantKind where
-  fromJson? json := do
-    let text ← json.getStr?
-    match ConstantKind.ofBlueprintKindText? text with
-    | some kind => pure kind
-    | none => throw s!"unknown declaration kind '{text}'"
-
-instance : Quote ConstantKind where
-  quote kind := mkCIdent <| match kind with
-    | .defn => ``ConstantKind.defn
-    | .thm => ``ConstantKind.thm
-    | .axiom => ``ConstantKind.axiom
-    | .opaque => ``ConstantKind.opaque
-    | .quot => ``ConstantKind.quot
-    | .induct => ``ConstantKind.induct
-    | .ctor => ``ConstantKind.ctor
-    | .recursor => ``ConstantKind.recursor
+def ConstantKind.blueprintKindText (kind : ConstantKind) : String :=
+  (DeclarationKind.ofConstantKind kind).text
 
 def ConstantInfo.blueprintNodeKind? (info : ConstantInfo) : Option NodeKind :=
   ConstantKind.blueprintNodeKind? (ConstantKind.ofConstantInfo info)

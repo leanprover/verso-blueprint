@@ -86,7 +86,7 @@ def subNumberingCounter (opts : Lean.Options) : SubNumberingCounter :=
 
 structure CodeDeclData where
   name : Name
-  kind : ConstantKind
+  kind : Data.DeclarationKind
   commandIndex : Nat := 0
   weight : Nat := 1
   provedStatus : Data.ProvedStatus := .incomplete {}

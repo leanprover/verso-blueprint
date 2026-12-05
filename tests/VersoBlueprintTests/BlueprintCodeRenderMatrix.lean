@@ -61,7 +61,7 @@ private def statementData (label : Name) (kind : Data.NodeKind) (source : Option
     count := 1
   }
 
-private def inlineCode (declStatus : Data.ProvedStatus) (kind : Lean.ConstantKind := .defn) :
+private def inlineCode (declStatus : Data.ProvedStatus) (kind : Data.DeclarationKind := .defn) :
     InlineCodeBlocks :=
   #[{
     blockId := `matrix.inline
@@ -91,10 +91,11 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
   hasSubstr inlineProvedHtml "bp_code_link_status_warning" &&
     hasSubstr inlineSorryHtml "bp_code_link_status_warning" &&
     hasSubstr inlineAxiomHtml "bp_code_link_status_warning" &&
-    -- Each declaration shows the kind Lean gave it, in the popup row and the tooltip.
+    -- Each declaration shows its kind in the popup row and the tooltip. An axiom's row
+    -- leaves it out, since its status already says axiom-like.
     hasSubstr inlineProvedHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
-    hasSubstr inlineAxiomHtml "<span class=\"bp_code_decl_kind\">axiom</span>" &&
-    !hasSubstr inlineAxiomHtml "<span class=\"bp_code_decl_kind\">definition</span>" &&
+    !hasSubstr inlineAxiomHtml "bp_code_decl_kind" &&
+    hasSubstr inlineAxiomHtml "axiom-like (no body)" &&
     hasSubstr (panelIndicatorHtml `inline.axiom { literateDeclarations := axiomCode })
       "Lean declarations: Inline.status (axiom)" &&
     hasSubstr inlineProvedHtml "Validation unavailable" &&
@@ -199,5 +200,26 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
       hasSubstr heading "Validation unavailable" && hasSubstr heading ">missing declaration</span>" &&
       hasSubstr panel "bp_code_panel_status bp_code_link_status_missing" do
     throw <| IO.userError "Source snapshots did not stay display-only while the captured heading stayed unavailable"
+
+structure KindPoint where
+  x : Nat
+
+class KindShow (α : Type) where
+  display : α → String
+
+instance kindShowNat : KindShow Nat := ⟨toString⟩
+
+theorem kindTheorem : True := trivial
+
+def kindDefinition : Nat := 0
+
+-- Capture names structures, classes and instances as readers do; the kernel alone
+-- would call them inductive types and definitions.
+/-- info: ["structure", "class", "instance", "theorem", "definition", "constructor"] -/
+#guard_msgs in
+#eval show Lean.MetaM (List String) from do
+  let env ← Lean.getEnv
+  [``KindPoint, ``KindShow, ``kindShowNat, ``kindTheorem, ``kindDefinition, ``KindPoint.mk].mapM
+    fun name => do return (Data.DeclarationKind.ofConstantInfo env (← Lean.getConstInfo name)).text
 
 end Verso.VersoBlueprintTests.BlueprintCodeRenderMatrix

@@ -98,6 +98,10 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
   items.map fun item =>
     let view := declarationStatusPresentation item.status item.present
     let (markSuffix, markSymbol) := declarationStatusMark item.status item.present
+    -- An axiom's status already says it is axiom-like; its kind would repeat that.
+    let kindText :=
+      if item.kindText == Data.DeclarationKind.axiom.text && item.status.any (·.isAxiomLike) then ""
+      else item.kindText
     let nameNode : Output.Html :=
       let txt := {{<code>{{.text s!"{item.displayName}"}}</code>}}
       match item.href with
@@ -113,8 +117,8 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
           <span class="bp_code_status_symbol">{{.text markSymbol}}</span>
         </span>
         <span class="bp_code_decl_name">{{nameNode}}</span>
-        {{if item.kindText.isEmpty then .empty else
-          {{<span class="bp_code_decl_kind">{{.text item.kindText}}</span>}}}}
+        {{if kindText.isEmpty then .empty else
+          {{<span class="bp_code_decl_kind">{{.text kindText}}</span>}}}}
         <span class={{s!"bp_code_decl_status {view.codeDeclClass}"}}>
           {{.text view.summaryText}}
         </span>
@@ -147,7 +151,7 @@ private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDecl
       previewName := decl.name
       previewLookupKey?
       href := hrefOf decl.name
-      kindText := Data.ConstantKind.blueprintKindText decl.kind
+      kindText := decl.kind.text
       status := some decl.provedStatus
     }
   let theoremLikes := definedTheorems.map fun decl =>
@@ -156,7 +160,7 @@ private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDecl
       previewName := decl.name
       previewLookupKey?
       href := hrefOf decl.name
-      kindText := Data.ConstantKind.blueprintKindText decl.kind
+      kindText := decl.kind.text
       status := some decl.provedStatus
     }
   defs ++ theoremLikes

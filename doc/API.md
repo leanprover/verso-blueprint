@@ -2042,9 +2042,11 @@ or `authoredLabel`, and `{ facet: "statement" }` falls back to a statement-facet
 imports. `externalChecks` contains pairs of canonical names and statuses from
 the current capture. A null result in one of these pairs means the declaration
 could not be checked. Eager producers can supply a registration-time status.
-Inline facts carry their status and the kind Lean gave each declaration
-(`"definition"`, `"theorem"`, `"axiom"`, `"opaque"`, `"quotient"`, `"inductive"`,
-`"constructor"` or `"recursor"`) in `literateDeclarations.definedDefs` and
+Inline facts carry their status and each declaration's kind as readers name it
+(`"definition"`, `"theorem"`, `"structure"`, `"class"`, `"instance"`, `"inductive"`,
+`"constructor"`, `"recursor"`, `"axiom"`, `"opaque"` or `"quotient"`; Lean's kernel
+alone would call a structure inductive and an instance a definition) in
+`literateDeclarations.definedDefs` and
 `definedTheorems`. `definedTheorems` holds the theorems; `definedDefs` holds every
 other declaration. Missing external
 references (`present: false`) are visible in this display inventory. The captured
