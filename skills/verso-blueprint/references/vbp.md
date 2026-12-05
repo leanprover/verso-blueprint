@@ -19,13 +19,16 @@ Query selectors:
 selectors
 labels
 node <label>
+node-compact <label>
 status <label>
+frontier <label>
 uses <label>
 used-by <label>
 group <label>
 owners
 tags
 work-queue
+prose-backlog
 metadata
 search <text>
 code <decl>
@@ -74,15 +77,26 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 
 - `selectors`: query selector forms supported by this `vbp` binary. This selector does not require generated Blueprint data.
 - `labels`: summaries for all included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes).
-- `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
-- `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/proof results, selected-dependency results and `details`), and display-only `sourceDeclarationSnapshots`.
+- `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
+- `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData`/`details` blobs.
+- `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `externalDeclarationChecks`, and `details`), and display-only `sourceDeclarationSnapshots`.
+- `frontier <label>`: target-scoped authored-frontier and blocker explanation over the node's authored `statementUses` and `proofUses` closure. Distinguishes `openProsePrerequisites` (prose-only plan nodes with no Lean realization yet), `actionableNativePrerequisites`, `blockedNativePrerequisites` (split by `locallyComplete` so checked conditional/locally-proved nodes waiting on open ancestors stay distinct from local holes), `completeNativeDependencies`, `unresolvedPrerequisites` (keeping off-site registered dependencies visible as `off-site-complete` / `off-site-incomplete` / `off-site-error` distinct from capture-confirmed `missing-target`), `uncapturedPrerequisites`, `cycles` (rooted closed paths from `<label>`), and bounded `nextActions` (`formalize-prose`, `formalize-native-statement`, `complete-native-proof`, `complete-native-implementation`, `resolve-dependency-sorry`, `resolve-verification-gap`, `resolve-missing-target`) without inventing local proof tasks for unavailable bodies, dependency-only `sorry` evidence, computational implementations, off-site resolved dependencies, or inherited blockers. Preserves shortest paths, edge axes, local gaps vs selected-requirement inherited blockers, and independent `proseCorrespondence` status (separating `verso`/`markdown`-to-Lean correspondence from non-prose or foreign `otherRealizations`/`otherTranslations` such as Lean-to-Lean `proves` or Verso-to-Rocq relations).
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
 - `used-by <label>`: reverse dependencies for one label.
 - `group <label>`: group metadata and sibling entries for one label, when present.
 - `owners` and `tags`: distinct values across included Blueprint nodes.
-- `work-queue` lists included node labels whose captured native assessment has an
+- `work-queue`: included node labels whose captured native assessment has an
   actionable `nextStep` (`statement` or `proof`), with `statementStatus` and
-  `proofStatus`. The queue is available in documents with or without a graph block.
+  `proofStatus`. The queue is available in documents with or without a graph
+  block. Because it reflects actionable captured Lean checks only, both
+  prose-only nodes (`hasNativeDeclarations: false`) and dependency-blocked
+  native nodes are omitted; use `prose-backlog` and `frontier <label>` for
+  those views.
+- `prose-backlog`: included nodes with captured assessments that have no Lean
+  realization yet (`hasNativeDeclarations: false`), preserving owner, priority,
+  effort, tags, PR/issue links, source location, `readyForFormalization`,
+  `openPrerequisites`, and `blockingDownstream`. Uncaptured nodes are counted
+  separately (`uncapturedNodeCount`) and never treated as prose-only.
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
@@ -98,26 +112,51 @@ inspection; say that its evidence describes the last generation. Query is
 read-only and does not recheck changed sources. `check` audits artifact
 consistency and cannot establish freshness.
 
-`validation.nativeStatementComplete` and `nativeBodyComplete` describe local
-native checks. Use `proofRoleComplete` for mathematical proofs, including
-proof-valued definitions. It is null when no proof applies.
-`hasNativeBodyRequirement` includes computational implementations. A proposition definition can have only a statement
-check. `requiredComplete` summarizes generated native requirements with
-their selected prerequisites; it is not universal node completion. Read
-`validation.details.assessment` for each realization/relation's own contract,
-requirement local/final results, current-review selection and evidence suitability.
-A passing observation can be stale or unsuitable, and local approval can remain
-current while a proof prerequisite is unfinished. No meaningful contract means
-unassessed, not success. `sourceDeclarationSnapshots` remains display inventory;
-never promote it to current validation when `captured` is false.
+After checking `validation.captured: true`, read these fields under `validation`:
 
-Native check explanations expose `verdict`, `complete`, `knownSorry`, and
-`unverified`. A positive native completeness result requires inspected checked
-coverage without reachable `sorryAx`. Missing/hidden bodies remain unavailable;
-known holes and verification gaps may coexist. A clean theorem statement can
-remain valid while its body is unfinished. Used non-sorry axioms are reported
-separately; passing native checks do not establish correspondence or eliminate
-those assumptions.
+- `hasNativeDeclarations` and `hasAxiomLike`: whether the default Lean
+  realization has associated declarations, and whether any accepted check
+  observed an axiom-like declaration (inventory only, not an axiom policy).
+- `nativeStatementComplete`, `hasNativeBodyRequirement`, `nativeBodyComplete`,
+  and `proofRoleComplete`: local native checks before Blueprint prerequisites.
+  Use `proofRoleComplete` for mathematical proofs, including proof-valued
+  definitions; it is `null` when no proof applies. `hasNativeBodyRequirement`
+  includes computational implementations, whereas a proposition definition can
+  have only a statement check.
+- `requiredComplete`, `selectedLeanUseCount`, `statementDependenciesComplete`,
+  and `proofDependenciesComplete`: generated native requirements together with
+  their selected Lean prerequisites. `requiredComplete` is not universal node
+  completion and does not establish prose correspondence or foreign checks.
+- `details.assessment`: node-scoped `SnapshotReport` with `realizations`,
+  `translations`, `claims`, `requirements`, `reviewSelections`, and `evidence`.
+  Each row in `validation.details.assessment.requirements[]` carries `value`,
+  `localResult`, and prerequisite-closed `result` (`status`, `localComplete`,
+  `blockedBy`, `diagnostics`). `result.blockedBy` lists immediate unfinished or
+  cyclic prerequisite requirement keys; a requirement that fails locally while
+  its prerequisites are complete has empty `blockedBy`, so inspect both
+  `localResult` and `result.blockedBy`. A passing observation can be stale or
+  unsuitable, and local approval can remain current while a proof prerequisite
+  is unfinished. No meaningful contract means `unassessed`, not success.
+- `details.nativeLocalSummary`, `details.uses`, and `details.sourceDiagnostics`:
+  local native summary, full selected-use inventory (including failed selections
+  such as `missing-native-contract` when depending on a prose-only node or
+  `missing-target`), and source/provider diagnostics kept separate from native
+  proof outcomes.
+- `externalDeclarationChecks`: captured declaration-level native check reports
+  (`name`, `facet`, `status`).
+
+`sourceDeclarationSnapshots` remains display inventory (`sourceSnapshotStatus`);
+never promote it to current validation when `validation.captured` is false.
+
+Declaration-level `ProvedStatus` payloads (in
+`validation.externalDeclarationChecks[].status` and display-only
+`sourceDeclarationSnapshots[].sourceSnapshotStatus`) expose `verdict`,
+`complete`, `knownSorry`, and `unverified`. A positive native completeness
+result requires inspected checked coverage without reachable `sorryAx`.
+Missing/hidden bodies remain unavailable; known holes and verification gaps may
+coexist. A clean theorem statement can remain valid while its body is
+unfinished. Used non-sorry axioms are reported separately; passing native checks
+do not establish correspondence or eliminate those assumptions.
 
 Known-sorry entries record `location` (`statement`, `proof`, `unknown`),
 `origin` (`direct`, `dependency`, `unknown`), and optional `refs` source counts.
