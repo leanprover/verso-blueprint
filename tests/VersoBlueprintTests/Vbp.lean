@@ -1,4 +1,5 @@
 import VersoBlueprint.Informal.Code
+import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Vbp
 import VersoBlueprint.VbpMain
 
@@ -2248,16 +2249,27 @@ private def frontierRegressionManifest : ManifestFile :=
         match jsonArrayField? wq "entries" with
         | some entries => entries.size == 1 && jsonArrayHasStringField entries "label" "external_spec"
         | none => false
-      -- 2. prose-backlog captures prose-only nodes with owner/priority/links/downstream blockers
-      --    and keeps uncaptured nodes out of prose-only entries
+      -- 2. prose-backlog captures prose-only nodes with owner/priority/links/downstream blockers,
+      --    keeps uncaptured nodes out of prose-only entries, and surfaces site-wide unresolved
+      --    references separately outside capturedNodeCount/totalCount/entries
       let pbOk :=
         jsonHasApiStability pb &&
         jsonStringField? pb "asOf" == some "partial-capture" &&
         jsonNatField? pb "uncapturedNodeCount" == some 1 &&
+        jsonNatField? pb "unresolvedReferenceCount" == some 1 &&
+        (jsonArrayField? pb "unresolvedReferences").any (fun refs =>
+          refs.size == 1 &&
+          (refs[0]?).any (fun r =>
+            jsonStringField? r "label" == some "missing_target_node" &&
+            jsonStringField? r "referringLabel" == some "validated_return" &&
+            jsonStringField? r "reason" == some "missing-target" &&
+            jsonStringField? r "capturedSelection" == some "error" &&
+            jsonStringField? r "diagnosticCode" == some "missing-target")) &&
         match jsonArrayField? pb "entries" with
         | some entries =>
             !jsonArrayHasStringField entries "label" "uncaptured_node" &&
             !jsonArrayHasStringField entries "label" "external_spec" &&
+            !jsonArrayHasStringField entries "label" "missing_target_node" &&
             (entries.find? (fun e => jsonStringField? e "label" == some "nat_add_compiler_preservation")).any (fun e =>
               jsonStringField? e "ownerDisplayName" == some "Alice" &&
               jsonStringField? e "priority" == some "P0" &&
@@ -2272,7 +2284,8 @@ private def frontierRegressionManifest : ManifestFile :=
               (jsonNatField? e "blockingDownstreamCount").any (· >= 2))
         | none => false
       -- 3. frontier nat_add_compiler_preservation surfaces all 3 open prose prerequisites,
-      --    distinguishes the checked conditional theorem with independent prose correspondence,
+      --    distinguishes the checked conditional theorem with compact prose correspondence,
+      --    keeps deep-ancestor rows compact (`distance`/`pathLabels`, no verbose `assessment`/`declarations`/`path`),
       --    and recommends formalizing only ready prose prerequisites (not the target itself)
       let fNatOk :=
         jsonHasApiStability fNat &&
@@ -2281,14 +2294,26 @@ private def frontierRegressionManifest : ManifestFile :=
           rows.size == 3 &&
           jsonArrayHasStringField rows "label" "nat_add_supported_lowering" &&
           jsonArrayHasStringField rows "label" "nat_add_canonical_type_recognition" &&
-          jsonArrayHasStringField rows "label" "nat_add_cache_collector_empty") &&
+          jsonArrayHasStringField rows "label" "nat_add_cache_collector_empty" &&
+          (rows.find? (fun r => jsonStringField? r "label" == some "nat_add_canonical_type_recognition")).any (fun r =>
+            jsonNatField? r "distance" == some 1 &&
+            (jsonArrayField? r "pathLabels").any (fun p =>
+              p.size == 2 && jsonArrayContainsString p "nat_add_compiler_preservation" &&
+                jsonArrayContainsString p "nat_add_canonical_type_recognition") &&
+            (jsonArrayField? r "openPrerequisiteLabels").any (fun ps =>
+              ps.size == 1 && jsonArrayContainsString ps "nat_add_supported_lowering") &&
+            (jsonField? r "assessment").isNone &&
+            (jsonField? r "path").isNone)) &&
         (jsonArrayField? fNat "completeNativeDependencies").any (fun rows =>
           rows.size == 1 &&
           (rows[0]?).any (fun row =>
             jsonStringField? row "label" == some "nat_add_preservation_of_lowering" &&
-            (jsonField? row "assessment" >>= (jsonField? · "proseCorrespondence") >>= (jsonStringField? · "status")) ==
+            jsonNatField? row "distance" == some 1 &&
+            (jsonField? row "assessment").isNone &&
+            (jsonField? row "declarations").isNone &&
+            (jsonField? row "proseCorrespondence" >>= (jsonStringField? · "status")) ==
               some "unassessed" &&
-            (jsonField? row "assessment" >>= (jsonField? · "proseCorrespondence") >>= (jsonBoolField? · "hasVerifiedCorrespondence")) ==
+            (jsonField? row "proseCorrespondence" >>= (jsonBoolField? · "hasVerifiedCorrespondence")) ==
               some false)) &&
         (jsonArrayField? fNat "nextActions").any (fun actions =>
           actions.size == 2 &&
@@ -2297,6 +2322,7 @@ private def frontierRegressionManifest : ManifestFile :=
           !jsonArrayHasStringField actions "label" "nat_add_compiler_preservation")
       -- 4. frontier validated_return distinguishes locally-complete-blocked target & admission_closure
       --    from actionable external_spec and missing_target_node without inventing local proof tasks
+      --    and emits compact counts on deep blocked/actionable ancestors
       let fValOk :=
         (jsonField? fVal "target" >>= (jsonField? · "assessment") >>= (jsonStringField? · "state")) ==
           some "locally-complete-blocked" &&
@@ -2306,11 +2332,20 @@ private def frontierRegressionManifest : ManifestFile :=
         (jsonField? fVal "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "blockedByRequirements")).any
           (fun arr => arr.size == 1) &&
         (jsonArrayField? fVal "actionableNativePrerequisites").any (fun rows =>
-          rows.size == 1 && jsonArrayHasStringField rows "label" "external_spec") &&
+          rows.size == 1 &&
+          (rows[0]?).any (fun r =>
+            jsonStringField? r "label" == some "external_spec" &&
+            jsonStringField? r "actionKind" == some "complete-native-proof" &&
+            jsonNatField? r "distance" == some 1 &&
+            (jsonField? r "localGaps").isNone)) &&
         (jsonArrayField? fVal "blockedNativePrerequisites").any (fun rows =>
           rows.size == 1 &&
-          (rows[0]?).any (fun r => jsonStringField? r "label" == some "admission_closure" &&
-            jsonBoolField? r "locallyComplete" == some true)) &&
+          (rows[0]?).any (fun r =>
+            jsonStringField? r "label" == some "admission_closure" &&
+            jsonBoolField? r "locallyComplete" == some true &&
+            jsonNatField? r "distance" == some 1 &&
+            (jsonField? r "localGaps").isNone &&
+            (jsonField? r "inheritedBlockers").isNone)) &&
         (jsonArrayField? fVal "unresolvedPrerequisites").any (fun rows =>
           rows.size == 1 && jsonArrayHasStringField rows "label" "missing_target_node") &&
         (jsonArrayField? fVal "nextActions").any (fun actions =>
@@ -3169,6 +3204,37 @@ private def astraRound3Manifest : ManifestFile :=
         ("message", Json.str "Unknown blueprint label")
       ])])
     ]]
+  let dualProjReqKey : Informal.Realizations.RequirementKey :=
+    ⟨.declaration ⟨label "offsite_dual_proj", `stmt_real⟩ ⟨leanCtx `P, "Other.dualProj"⟩, `statement⟩
+  let dualProjDetails := mkDetails
+    #[mkReal (label "dual_project_offsite") `stmt_real (leanCtx `P) `statement "complete" true]
+    #[mkReq {
+        key := ⟨.declaration ⟨label "dual_project_offsite", `stmt_real⟩ ⟨leanCtx `P, "Audit.dualProj"⟩, `statement⟩
+        expected := .check Informal.Validation.NativeLean.statementValidator
+        coverage := .dependencyClosure
+      } "complete" "complete"]
+    #[
+      Json.mkObj [
+        ("source", toJson (label "dual_project_offsite")),
+        ("targetContext", toJson (some (leanCtx `P))),
+        ("realization", Json.null),
+        ("role", toJson `statement),
+        ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
+        ("selection", Json.mkObj [("ok", Json.arr #[toJson dualProjReqKey])])
+      ],
+      Json.mkObj [
+        ("source", toJson (label "dual_project_offsite")),
+        ("targetContext", toJson (some (leanCtx `OtherProj))),
+        ("realization", Json.null),
+        ("role", toJson `statement),
+        ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
+        ("selection", Json.mkObj [("error", Json.mkObj [
+          ("code", Json.str "missing-native-contract"),
+          ("subject", Json.str "offsite_dual_proj"),
+          ("message", Json.str "No native contract in OtherProj")
+        ])])
+      ]
+    ]
   let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
     if name == label "audit_nat" then
       some {
@@ -3221,6 +3287,15 @@ private def astraRound3Manifest : ManifestFile :=
         statementDependenciesComplete := false, proofDependenciesComplete := false,
         details := missingTargetDetails
       }
+    else if name == label "dual_project_offsite" then
+      some {
+        hasNativeDeclarations := true, nativeStatementComplete := true,
+        hasNativeBodyRequirement := false, nativeBodyComplete := false,
+        proofRoleComplete := none, requiredComplete := true,
+        selectedLeanUseCount := 1,
+        statementDependenciesComplete := true, proofDependenciesComplete := true,
+        details := dualProjDetails
+      }
     else
       none
   withNodeRows {
@@ -3266,6 +3341,11 @@ private def astraRound3Manifest : ManifestFile :=
         key := "informal:uses_missing_target:statement", targetKind := .block, label := label "uses_missing_target",
         facet := .statement, kind := some .theorem, title := "Uses genuinely missing target",
         statementUses := #[{ label := label "genuinely_missing" }]
+      },
+      {
+        key := "informal:dual_project_offsite:statement", targetKind := .block, label := label "dual_project_offsite",
+        facet := .statement, kind := some .theorem, title := "Uses off-site target across two projects",
+        statementUses := #[{ label := label "offsite_dual_proj" }]
       }
     ]
   } assessmentFor
@@ -3279,8 +3359,10 @@ private def astraRound3Manifest : ManifestFile :=
     executeQuery astraRound3Manifest ["frontier", "audit_gap"],
     executeQuery astraRound3Manifest ["frontier", "uses_offsite_complete"],
     executeQuery astraRound3Manifest ["frontier", "uses_offsite_incomplete"],
-    executeQuery astraRound3Manifest ["frontier", "uses_missing_target"] with
-  | .ok fNat, .ok fVia, .ok fGap, .ok fOffOk, .ok fOffBad, .ok fMiss =>
+    executeQuery astraRound3Manifest ["frontier", "uses_missing_target"],
+    executeQuery astraRound3Manifest ["frontier", "dual_project_offsite"],
+    executeQuery astraRound3Manifest ["prose-backlog"] with
+  | .ok fNat, .ok fVia, .ok fGap, .ok fOffOk, .ok fOffBad, .ok fMiss, .ok fDualProj, .ok pbR3 =>
       -- R3-1: `def auditNat := by sorry` keeps scheduling stage `statement` and recommends `complete-native-implementation`
       let r1Ok :=
         (jsonArrayField? fNat "nextActions").any fun actions =>
@@ -3341,8 +3423,37 @@ private def astraRound3Manifest : ManifestFile :=
           (actions[0]?).any fun a =>
             jsonStringField? a "kind" == some "resolve-missing-target" &&
             jsonStringField? a "label" == some "genuinely_missing"
-      r1Ok && r2ViaOk && r2GapOk && r3OffOk && r3OffBadOk && r3MissOk
-  | _, _, _, _, _, _ => false
+      -- R3-3d: A successful native selection in project P must not hide a failed selection
+      -- (`missing-native-contract`) on the same axis in project OtherProj; prose-backlog
+      -- unresolvedReferences includes off-site-incomplete, missing-target, and off-site-error
+      -- while omitting resolved off-site-complete references
+      let r3DualProjOk :=
+        (jsonArrayField? fDualProj "unresolvedPrerequisites").any fun rows =>
+          rows.size == 1 &&
+          (rows[0]?).any fun r =>
+            jsonStringField? r "label" == some "offsite_dual_proj" &&
+            jsonStringField? r "reason" == some "off-site-error" &&
+            jsonStringField? r "diagnosticCode" == some "missing-native-contract"
+      let r3BacklogOk :=
+        jsonNatField? pbR3 "capturedNodeCount" == some 7 &&
+        jsonNatField? pbR3 "totalCount" == some 0 &&
+        jsonNatField? pbR3 "unresolvedReferenceCount" == some 3 &&
+        (jsonArrayField? pbR3 "unresolvedReferences").any fun refs =>
+          refs.size == 3 &&
+          !jsonArrayHasStringField refs "label" "offsite_complete_thm" &&
+          (refs.find? (fun r => jsonStringField? r "label" == some "offsite_incomplete_thm")).any (fun r =>
+            jsonStringField? r "referringLabel" == some "uses_offsite_incomplete" &&
+            jsonStringField? r "reason" == some "off-site-incomplete") &&
+          (refs.find? (fun r => jsonStringField? r "label" == some "genuinely_missing")).any (fun r =>
+            jsonStringField? r "referringLabel" == some "uses_missing_target" &&
+            jsonStringField? r "reason" == some "missing-target" &&
+            jsonStringField? r "diagnosticCode" == some "missing-target") &&
+          (refs.find? (fun r => jsonStringField? r "label" == some "offsite_dual_proj")).any (fun r =>
+            jsonStringField? r "referringLabel" == some "dual_project_offsite" &&
+            jsonStringField? r "reason" == some "off-site-error" &&
+            jsonStringField? r "diagnosticCode" == some "missing-native-contract")
+      r1Ok && r2ViaOk && r2GapOk && r3OffOk && r3OffBadOk && r3MissOk && r3DualProjOk && r3BacklogOk
+  | _, _, _, _, _, _, _, _ => false
 
 -- Live end-to-end Manual capture + site generation + `vbp query` regression covering
 -- all three Production Astra live-capture counterexamples:
@@ -3359,7 +3470,13 @@ theorem liveAuditMixedAxis : liveAuditDelegatedProp := by sorry
 theorem liveAuditGap : True := by sorry
 theorem liveAuditVia : True := liveAuditGap
 theorem liveAuditOffsiteComplete : True := trivial
+theorem liveAuditOffsiteSorry : True := by sorry
 theorem liveAuditOffsiteConsumer : True := liveAuditOffsiteComplete
+theorem liveAuditDualAxisOffsite : True := trivial
+def liveAuditStmtOnlyProp : Prop := True
+def liveAuditAuthoredAltBeforeProp : Prop := True
+def liveAuditAuthoredAltAfterProp : Prop := True
+def liveAuditAuthoredAltBlockerProp : Prop := True
 theorem liveAuditMissingConsumer : True := trivial
 
 open Verso Genre Manual Informal in
@@ -3367,6 +3484,10 @@ open Verso Genre Manual Informal in
 :::::::
 :::theorem "live-audit-offsite-complete" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditOffsiteComplete")
 Complete theorem registered outside the rendered site.
+:::
+
+:::theorem "live-audit-offsite-sorry" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditOffsiteSorry")
+Unrendered theorem whose statement is complete while its proof uses sorry.
 :::
 :::::::
 
@@ -3421,7 +3542,108 @@ Rendered theorem depending on an unrendered complete chapter theorem.
 :::theorem "live-audit-missing-consumer" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditMissingConsumer") (uses := "live-audit-genuinely-missing")
 Rendered theorem depending on an unregistered label.
 :::
+
+:::theorem "live-audit-prose-offsite-sorry"
+Prose-only theorem whose proof cites an unrendered sorry theorem.
+:::
+
+:::proof "live-audit-prose-offsite-sorry" (uses := "live-audit-offsite-sorry")
+Uses the unrendered sorry theorem in prose.
+:::
+
+:::theorem "live-audit-dual-axis-offsite" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditDualAxisOffsite") (uses := "live-audit-offsite-sorry") (uses_origin := "automatic") (uses_intent := "regular")
+Rendered theorem citing an unrendered sorry theorem on statement (automatic/regular, complete) and proof (manual/auxiliary, unfinished).
+:::
+
+:::proof "live-audit-dual-axis-offsite" (uses := "live-audit-offsite-sorry") (uses_origin := "manual") (uses_intent := "auxiliary")
+Proof edge to the unrendered sorry theorem.
+:::
+
+:::theorem "live-audit-unresolved-proof-node" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditStmtOnlyProp") (uses := "live-audit-bad-spec")
+Node with a blocked statement dependency and an unresolved proof attachment citing an unrendered sorry theorem.
+:::
+
+:::proof "live-audit-unresolved-proof-node" (lean := "MissingLiveProofAttachment") (uses := "live-audit-offsite-sorry")
+Unresolved proof attachment citing the unrendered sorry theorem.
+:::
+
+:::theorem "live-audit-authored-alt-before" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBeforeProp") (uses := "live-audit-offsite-complete")
+Node with a complete native statement dependency and a prose proof citing an unrendered sorry theorem (control before adding an authored Lean proof alternative).
+:::
+
+:::proof "live-audit-authored-alt-before" (uses := "live-audit-offsite-sorry")
+Prose proof citing the unrendered sorry theorem.
+:::
+
+:::theorem "live-audit-authored-alt-after" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltAfterProp") (uses := "live-audit-offsite-complete")
+Node with a complete native statement dependency, a prose proof citing an unrendered sorry theorem, and an authored Lean proof alternative with no declarations or requirements.
+:::
+
+:::proof "live-audit-authored-alt-after" (uses := "live-audit-offsite-sorry")
+Prose proof citing the unrendered sorry theorem.
+:::
+
+:::theorem "live-audit-prose-only-target"
+Prose-only node used to test authored-alternative blocker isolation.
+:::
+
+:::theorem "live-audit-authored-alt-blocker" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBlockerProp") (uses := "live-audit-offsite-complete")
+Fully resolved Prop definition with an authored Lean proof alternative over the same declaration citing a prose-only node on proof.
+:::
+
+:::proof "live-audit-authored-alt-blocker" (uses := "live-audit-prose-only-target")
+Proof use owned only by the authored Lean proof alternative, not by the ordinary native statement model.
+:::
+
+:::theorem "live-audit-unresolved-plus-authored-proof" (lean := "MissingLiveStmtAttachment") (uses := "live-audit-offsite-complete")
+Node whose ordinary attachment is unresolved while an authored Lean proof alternative supplies a declaration completeness requirement.
+:::
+
+:::proof "live-audit-unresolved-plus-authored-proof" (uses := "live-audit-offsite-sorry")
+Proof use citing the unrendered sorry theorem.
+:::
 :::::::
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  Informal.Realizations.Authoring.configureProject `blueprintFixtures
+  let blockerObj : Informal.Realizations.ObjectKey :=
+    ⟨⟨`lean, `blueprintFixtures⟩, "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBlockerProp"⟩
+  let blockerRealKey : Informal.Realizations.RealizationKey :=
+    ⟨Name.mkSimple "live-audit-authored-alt-blocker", `authoredProofAlt⟩
+  let unresolvedObj : Informal.Realizations.ObjectKey :=
+    ⟨⟨`lean, `blueprintFixtures⟩, "MissingLiveStmtAttachment"⟩
+  let unresolvedRealKey : Informal.Realizations.RealizationKey :=
+    ⟨Name.mkSimple "live-audit-unresolved-plus-authored-proof", `authoredProofAlt⟩
+  let unresolvedReqKey : Informal.Realizations.RequirementKey :=
+    ⟨.declaration unresolvedRealKey unresolvedObj, `proof⟩
+  Informal.Realizations.Authoring.stage `liveAuditAuthoredProofAlt {
+    realizations := #[
+      {
+        key := ⟨Name.mkSimple "live-audit-authored-alt-after", `authoredProofAlt⟩
+        context := { language := `lean, project := `blueprintFixtures }
+        role := `proof
+      },
+      {
+        key := blockerRealKey
+        context := { language := `lean, project := `blueprintFixtures }
+        role := `proof
+        declarations := #[{ object := blockerObj, projection := .implementation }]
+      },
+      {
+        key := unresolvedRealKey
+        context := { language := `lean, project := `blueprintFixtures }
+        role := `proof
+        declarations := #[{ object := unresolvedObj, projection := .implementation, required := #[unresolvedReqKey] }]
+      }
+    ]
+    requirements := #[
+      {
+        key := unresolvedReqKey
+        expected := .check Informal.Validation.NativeLean.bodyValidator
+        coverage := .dependencyClosure
+      }
+    ]
+  }
 
 open Verso Genre Manual in
 #eval show IO Unit from do
@@ -3447,6 +3669,14 @@ open Verso Genre Manual in
   let fMixedAxis ← query ["frontier", "live-audit-mixed-axis"]
   let fOff ← query ["frontier", "live-audit-offsite-consumer"]
   let fMiss ← query ["frontier", "live-audit-missing-consumer"]
+  let fProseOff ← query ["frontier", "live-audit-prose-offsite-sorry"]
+  let fDualOff ← query ["frontier", "live-audit-dual-axis-offsite"]
+  let fUnresProof ← query ["frontier", "live-audit-unresolved-proof-node"]
+  let fAltBefore ← query ["frontier", "live-audit-authored-alt-before"]
+  let fAltAfter ← query ["frontier", "live-audit-authored-alt-after"]
+  let fAltBlocker ← query ["frontier", "live-audit-authored-alt-blocker"]
+  let fUnresAuth ← query ["frontier", "live-audit-unresolved-plus-authored-proof"]
+  let pbLive ← query ["prose-backlog"]
   unless (jsonArrayField? fNat "nextActions").any (fun actions =>
       actions.size == 1 &&
       (actions[0]?).any (fun a =>
@@ -3509,6 +3739,125 @@ open Verso Genre Manual in
           jsonStringField? a "kind" == some "resolve-missing-target" &&
           jsonStringField? a "label" == some "live-audit-genuinely-missing")) do
     throw <| IO.userError s!"Live audit failed for live-audit-missing-consumer: {fMiss.compress}"
+  unless jsonNatField? pbLive "totalCount" == some 2 &&
+      jsonNatField? pbLive "readyCount" == some 1 &&
+      jsonNatField? pbLive "unresolvedReferenceCount" == some 7 &&
+      (jsonArrayField? pbLive "entries").any (fun entries =>
+        entries.size == 2 &&
+        (entries.find? (fun e => jsonStringField? e "label" == some "live-audit-prose-offsite-sorry")).any (fun e =>
+          jsonBoolField? e "readyForFormalization" == some false &&
+          (jsonArrayField? e "openPrerequisites").any (fun ps =>
+            ps.size == 1 &&
+            (ps[0]?).any (fun p =>
+              jsonStringField? p "label" == some "live-audit-offsite-sorry" &&
+              jsonStringField? p "state" == some "off-site-incomplete")))) &&
+      (jsonArrayField? pbLive "unresolvedReferences").any (fun refs =>
+        refs.size == 7 &&
+        !jsonArrayHasStringField refs "label" "live-audit-offsite-complete" &&
+        (refs.find? (fun r => jsonStringField? r "label" == some "live-audit-genuinely-missing")).any (fun r =>
+          jsonStringField? r "referringLabel" == some "live-audit-missing-consumer" &&
+          jsonStringField? r "reason" == some "missing-target" &&
+          jsonStringField? r "diagnosticCode" == some "missing-target") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-prose-offsite-sorry")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "capturedSelection" == some "ok") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-unresolved-proof-node")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "capturedSelection" == some "ok") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-before")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "capturedSelection" == some "ok") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-after")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "capturedSelection" == some "ok") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-unresolved-plus-authored-proof")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "capturedSelection" == some "ok") &&
+        (refs.find? (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "referringLabel" == some "live-audit-dual-axis-offsite")).any (fun r =>
+            jsonStringField? r "reason" == some "off-site-incomplete" &&
+            jsonStringField? r "origin" == some "manual" &&
+            jsonStringField? r "intent" == some "auxiliary" &&
+            (jsonArrayField? r "axes").any (fun ax =>
+              ax.size == 1 && jsonArrayContainsString ax "proof") &&
+            (jsonArrayField? r "axisOutcomes").any (fun outs =>
+              outs.size == 2 &&
+              (outs.find? (fun o => jsonStringField? o "axis" == some "statement")).any (fun o =>
+                jsonStringField? o "origin" == some "automatic" &&
+                jsonStringField? o "intent" == some "regular" &&
+                jsonStringField? o "reason" == some "off-site-complete") &&
+              (outs.find? (fun o => jsonStringField? o "axis" == some "proof")).any (fun o =>
+                jsonStringField? o "origin" == some "manual" &&
+                jsonStringField? o "intent" == some "auxiliary" &&
+                jsonStringField? o "reason" == some "off-site-incomplete")))) do
+    throw <| IO.userError s!"Live audit failed for prose-backlog unresolvedReferences: {pbLive.compress}"
+  unless (jsonArrayField? fAltBefore "unresolvedPrerequisites").any (fun rows =>
+        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "capturedSelection" == some "ok") &&
+        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
+          jsonStringField? r "reason" == some "off-site-complete")) do
+    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-before: {fAltBefore.compress}"
+  unless (jsonArrayField? fAltAfter "unresolvedPrerequisites").any (fun rows =>
+        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "capturedSelection" == some "ok") &&
+        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
+          jsonStringField? r "reason" == some "off-site-complete")) do
+    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-after: {fAltAfter.compress}"
+  unless (jsonField? fAltBlocker "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (·.isEmpty) &&
+      (jsonField? fAltBlocker "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any (·.isEmpty) do
+    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-blocker: {fAltBlocker.compress}"
+  unless (jsonArrayField? fUnresAuth "unresolvedPrerequisites").any (fun rows =>
+        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "capturedSelection" == some "ok")) &&
+      (jsonField? fUnresAuth "target" >>= (jsonField? · "localGaps") >>= (jsonArrayField? · "failingRequirements")).any (fun reqs =>
+        !reqs.isEmpty &&
+        reqs.all (fun r => jsonBoolField? r "isNativeLean" == some false)) &&
+      (jsonArrayField? fUnresAuth "nextActions").any (fun actions =>
+        actions.size == 1 &&
+        (actions[0]?).any (fun a =>
+          jsonStringField? a "kind" == some "formalize-native-statement" &&
+          jsonStringField? a "nextStep" == some "statement")) do
+    throw <| IO.userError s!"Live audit failed for live-audit-unresolved-plus-authored-proof: {fUnresAuth.compress}"
+  unless (jsonArrayField? fUnresProof "unresolvedPrerequisites").any (fun rows =>
+        rows.size == 1 &&
+        (rows[0]?).any (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "capturedSelection" == some "ok")) do
+    throw <| IO.userError s!"Live audit failed for live-audit-unresolved-proof-node: {fUnresProof.compress}"
+  unless (jsonArrayField? fProseOff "unresolvedPrerequisites").any (fun rows =>
+        rows.size == 1 &&
+        (rows[0]?).any (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "capturedSelection" == some "ok")) &&
+      (jsonArrayField? fProseOff "nextActions").any (·.isEmpty) do
+    throw <| IO.userError s!"Live audit failed for live-audit-prose-offsite-sorry: {fProseOff.compress}"
+  unless (jsonArrayField? fDualOff "unresolvedPrerequisites").any (fun rows =>
+        rows.size == 1 &&
+        (rows[0]?).any (fun r =>
+          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
+          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "origin" == some "manual" &&
+          jsonStringField? r "intent" == some "auxiliary" &&
+          (jsonArrayField? r "axes").any (fun ax =>
+            ax.size == 1 && jsonArrayContainsString ax "proof") &&
+          (jsonArrayField? r "axisOutcomes").any (·.size == 2))) do
+    throw <| IO.userError s!"Live audit failed for live-audit-dual-axis-offsite: {fDualOff.compress}"
 
 -- Regression tests for partial-coverage / public-import proof observations (`insufficient-coverage`
 -- with `localStatus = "pending"`):

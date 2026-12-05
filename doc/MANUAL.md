@@ -528,13 +528,16 @@ theorem addition_assoc_compiled (a b c : Nat) : (a + b) + c = a + (b + c) := by
 This mode is useful when the formal declaration already exists as ordinary Lean
 code and you want to register it as a Blueprint node.
 
-When no node has been accepted for a label, an attribute may reuse its
-declaration's docstring as the initial informal statement. A bodyless attribute
-association alone is an independent fact, not an authored introduction.
-Attributes targeting an existing label attach code and dependencies only: their
-docstrings neither replace a statement nor fill a bodyless placeholder. Use an
-explicit statement directive to fill a shared placeholder. This rule also
-applies when attachments come from sibling modules.
+An attribute may also contribute its declaration's docstring as the node's
+`docstring` statement realization, coexisting with any authored `verso`
+statement directive in either registration order (where authored `verso` prose
+takes default display precedence). A bodyless attribute association alone is an
+independent fact, not an authored introduction. When attaching multiple
+declarations to the same label, pass `(docstring := false)` on declarations
+whose docstrings should not be captured; duplicate attribute docstrings for one
+label are rejected regardless of import or source order. Use an explicit
+statement directive when you want authored Verso prose on a shared placeholder.
+This rule also applies when attachments come from sibling modules.
 
 For example, after importing a chapter that declares `addition_right_identity`,
 this attribute attaches compiled code while preserving the chapter's prose:
@@ -648,9 +651,11 @@ if sibling modules contribute declarations to one shared label, including either
 contributor renders the complete merged node available through the document's
 imports. If several declarations in the named module use the same label, the
 part contains that node only once, with all of its Lean panels.
-Dependencies and declarations accumulate in source order. Only the declaration
-that introduces a label supplies its implicit docstring body; later attributes
-do not replace it or fill a bodyless placeholder. Re-exported or
+Dependencies and declarations accumulate in source order. At most one
+declaration per label may contribute an attribute docstring (pass
+`(docstring := false)` on additional documented declarations targeting the same
+label); any authored Verso statement directive coexists with it and takes
+default display precedence. Re-exported or
 otherwise transitive modules are not folded into the part: include each desired
 module explicitly. Every node follows the same docstring/code-only, numbering,
 relation, preview, manifest, and cache path as an individual placement. Its
