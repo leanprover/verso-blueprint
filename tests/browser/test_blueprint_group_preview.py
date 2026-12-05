@@ -52,7 +52,12 @@ class TestBlueprintGroupPreview:
         chip = group_slot.locator(".bp_relation_chip").first
 
         expect(group_slot).to_have_count(1)
-        expect(chip).to_have_text("group")
+        expect(chip).to_have_text("Preview group title.")
+        expect(chip).to_have_attribute("title", "Other entries in group Preview group title.")
+        # A long title is cut short on the chip rather than widening the header.
+        assert chip.evaluate("el => el.getBoundingClientRect().width") <= chip.evaluate(
+            "el => parseFloat(getComputedStyle(el).maxWidth)"
+        )
 
         panel = open_relation_popup(page, chip)
         expect(panel).to_be_visible()

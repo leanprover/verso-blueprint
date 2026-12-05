@@ -17,7 +17,7 @@ pdf := "source/addition-source.pdf"
 :::
 
 :::group "addition_core"
-Core statements about addition on natural numbers.
+Addition basics
 :::
 
 :::author "project_author" (name := "Project Author")

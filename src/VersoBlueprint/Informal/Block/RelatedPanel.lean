@@ -160,10 +160,11 @@ private def groupEmptyChipClass (declared : Bool) : String :=
   else
     "bp_relation_chip bp_relation_chip_empty bp_relation_chip_warn"
 
-/-- Standard group-membership panel presentation. -/
+/-- Standard group-membership panel presentation. A declared group's chip shows its
+title, such as "Public conclusions"; an undeclared one says "group". -/
 def groupPanelConfig (groupLabel : Data.Label) (groupTitle : String) (declared : Bool) :
     PanelConfig := {
-  chipText := fun _ => "group"
+  chipText := fun _ => if declared && !groupTitle.isEmpty then groupTitle else "group"
   chipTitle := fun n =>
     if n == 0 then
       if declared then

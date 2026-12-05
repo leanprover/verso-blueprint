@@ -343,7 +343,7 @@ open Informal
 #doc (Manual) "Addition" =>
 
 :::group "addition_core"
-Core statements about addition on natural numbers.
+Addition basics
 :::
 
 :::author "project_author" (name := "Project Author")
@@ -1474,9 +1474,12 @@ Use `:::group` to define reusable group metadata:
 
 ```md
 :::group "group_1"
-Core statements for the first chapter.
+First chapter
 :::
 ```
+
+The body is the group's title. Keep it short: the group chip in each member's
+header shows it.
 
 Use `:::author` to define author metadata:
 
@@ -1519,6 +1522,8 @@ uses, used by, external-markup badge, then Lean status. The statement `uses`
 chip shows statement-side dependencies; proof headers show their own `uses`
 chip for proof-side dependencies on the same label. This keeps prerequisites
 for the statement and prerequisites used only by the proof visually distinct.
+The group chip shows the title of a declared `:::group`, cut short when it is
+long; its tooltip and popup give the whole title.
 When local or external Lean material is available, the rendered page links or
 previews the associated content. A uses popup covers one facet, so its rows
 show only non-default dependency origin or intent badges; used-by rows also

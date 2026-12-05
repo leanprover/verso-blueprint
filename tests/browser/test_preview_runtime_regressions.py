@@ -2916,7 +2916,7 @@ class TestPreviewRuntimeRegressions:
             '.bp_wrapper.bp_kind_theorem_wrapper[title="used_grouped_proof_panel"]'
         ).first
         expect(statement.locator(".bp_extra_slot_group .bp_relation_chip").first).to_have_text(
-            "group"
+            "Preview relation group."
         )
         statement_uses_chip = statement.locator(".bp_extra_slot_uses .bp_relation_chip").first
         expect(statement_uses_chip).to_have_text("uses 0")

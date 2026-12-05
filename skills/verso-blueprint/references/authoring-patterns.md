@@ -66,7 +66,7 @@ Follow existing metadata conventions:
 :::
 
 :::group "addition_core"
-Core statements about addition.
+Addition basics
 :::
 
 :::theorem "addition_right_identity"

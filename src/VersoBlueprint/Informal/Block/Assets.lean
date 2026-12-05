@@ -114,6 +114,16 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   grid-area: group;
 }
 
+/* The group chip names its group; a long title is cut short, and the chip's
+   tooltip and popup give it whole. */
+.bp_extra_slot_group .bp_relation_chip {
+  display: inline-block;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .bp_extra_slot_uses {
   grid-area: uses;
 }

@@ -236,7 +236,7 @@ class TestBlueprintSlidesRuntime:
         expect(node).to_contain_text("3 * n + 1")
         expect(node).not_to_contain_text("Loading Blueprint node")
         expect(node.locator(".bp_content .bp_math.inline")).to_have_count(3)
-        expect(node.locator(".bp_extra_slot_group .bp_relation_chip")).to_have_text("group")
+        expect(node.locator(".bp_extra_slot_group .bp_relation_chip")).to_have_text("Collatz iteration")
         expect(node.locator(".bp_extra_slot_uses .bp_relation_chip")).to_have_text("uses 2")
         expect(node.locator(".bp_extra_slot_code .bp_code_link")).to_have_count(1)
         expect(node.locator(".bp_extra_slot_used_by .bp_relation_chip")).to_have_text("used by 1")

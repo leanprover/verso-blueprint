@@ -23,7 +23,7 @@ the statement and proof of the conjecture.
 # Source Entries
 
 :::group "collatz_core"
-A small exploratory chapter about the Collatz iteration on natural numbers.
+Collatz iteration
 :::
 
 :::definition "collatz_step" (parent := "collatz_core")
