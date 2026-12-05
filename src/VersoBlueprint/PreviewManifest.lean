@@ -907,7 +907,10 @@ def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssess
   assessment
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
-  isProof := entry.facet == .proof
+  role :=
+    if entry.facet == .proof then .proof
+    else if entry.adoptedStatementAvailable == some false && entry.codeOnlyPreview then .adoptedStatement
+    else .authoredStatement
   codeData := entry.codeData
   sourceRef := entry.primarySource?
   sourceLocation := entry.sourceLocation
@@ -1925,8 +1928,13 @@ private def publicXrefDomains (state : TraverseState) :
               let node ← (fromJson? (α := Informal.RenderNode) obj.data).toOption
               -- Public links need resolved node metadata, not code rendering payloads.
               let canonical := Informal.TraversalIndex.Nodes.resolveCanonical state node
-              let data : Informal.BlockData := { canonical with codeData := none }
-              let target ← Informal.TraversalIndex.Nodes.target? state node.label
+              let selected := Informal.TraversalIndex.TraversalPreviews.canonicalTarget? state node.label
+              let (target, facet) ← (selected.bind fun (facet, occurrence) =>
+                occurrence.target.map (·, facet)) <|> (do
+                  let target ← Informal.TraversalIndex.Nodes.target? state node.label
+                  return (target, if canonical.isProof then .proof else .statement))
+              let data : Informal.PublicXrefData := { canonical.toPublicXrefData with
+                facet := facet.suffix }
               some { obj with data := toJson data, ids := { target } } }
         else domain
       publicDomains := publicDomains.insert! name domain

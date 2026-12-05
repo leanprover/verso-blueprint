@@ -37,7 +37,11 @@ structure Facet where
 /-- Project the selected facet of one resolved node. The code facts belong to
 the chosen occurrence, even when the canonical occurrence has the other facet. -/
 def Facet.ofNode (node : RenderNode) (canonicalData : BlockData) (preview : PreviewCache.Entry) : Facet :=
-  { preview, data := node.resolve { canonicalData.toOccurrence with isProof := preview.facet == .proof } }
+  let occ := canonicalData.toOccurrence
+  let role :=
+    if preview.facet == .proof then .proof
+    else preview.occurrenceRole.getD (if occ.role == .proof then node.defaultStatementRole else occ.role)
+  { preview, data := node.resolve { occ with role } }
 
 /-- Reject a stored facet whose payload names a different key. -/
 def checkFacetKey (key : String) (preview : PreviewCache.Entry) : Except String Unit :=

@@ -56,11 +56,10 @@ def registerBlockPreviewData
       (sourceLocation := blockData.sourceLocation)
       (leanCodePreviewKeys := leanCodePreviewKeys)
       (sourceRef := blockData.sourceRef) with
+    occurrenceRole := some blockData.role
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock
-    isAuthoredStatement :=
-      !blockData.isProof && !blockData.isAdoptedStatement && !blockData.isDefaultPlacement &&
-        !contents.isEmpty
+    isAuthoredStatement := blockData.role == .authoredStatement && !contents.isEmpty
   }
   let existingPreview? := Informal.TraversalIndex.TraversalPreviews.entry? (← get) previewKey
   let fillsPlaceholder :=

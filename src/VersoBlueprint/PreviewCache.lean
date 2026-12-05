@@ -9,9 +9,34 @@ import VersoManual
 import VersoBlueprint.Data
 import VersoBlueprint.Source.Data
 
-namespace Informal.PreviewCache
+namespace Informal
 
 open Lean
+
+/-- The role of one rendered Blueprint block occurrence. -/
+inductive OccurrenceRole where
+  | authoredStatement
+  | adoptedStatement
+  | defaultPlacement
+  | proof
+deriving BEq, DecidableEq, Repr, Inhabited, FromJson, ToJson, Quote
+
+def OccurrenceRole.isProof : OccurrenceRole → Bool
+  | .proof => true
+  | _ => false
+
+/-- Precedence rank when merging multiple occurrences of the same node:
+authored statement > adopted statement > default placement > proof. -/
+def OccurrenceRole.rank : OccurrenceRole → Nat
+  | .authoredStatement => 0
+  | .adoptedStatement => 1
+  | .defaultPlacement => 2
+  | .proof => 3
+
+def OccurrenceRole.merge (a b : OccurrenceRole) : OccurrenceRole :=
+  if a.rank ≤ b.rank then a else b
+
+namespace PreviewCache
 
 inductive Facet where
   | statement
@@ -68,6 +93,8 @@ without decoding its document body when resolving links or source metadata.
 structure Occurrence where
   /-- Anchor of the selected occurrence; other occurrences may retain their own page anchors. -/
   target : Option Verso.Multi.InternalId := none
+  /-- Role of the occurrence that supplied the selected facet. -/
+  occurrenceRole : Option OccurrenceRole := none
   /-- Source location result for the source that produced this preview facet. -/
   sourceLocation : Informal.Data.SourceLocationResult :=
     Informal.Data.SourceLocationResult.unavailable "preview source location unavailable"
@@ -110,4 +137,5 @@ def Entry.ofBlocks (label : Name) (facet : Facet)
     (sourceRef : Option Informal.Source.Ref := none) : Entry :=
   { label, facet, blocks, sourceLocation, leanCodePreviewKeys, sourceRef }
 
-end Informal.PreviewCache
+end PreviewCache
+end Informal

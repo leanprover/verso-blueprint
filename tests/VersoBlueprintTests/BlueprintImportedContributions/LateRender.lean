@@ -69,7 +69,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
   let model : Informal.RenderModel := blueprint_render_model%
   let occurrence : Informal.BlockOccurrence := {
     label := `key_theorem
-    isProof := true
+    role := .proof
     count := 47
     partPrefix := some "Appendix"
     foldProofBlock := true
@@ -126,7 +126,8 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
   unless (data.getObjValAs? (Array String) "tags").toOption.any (·.contains "late") &&
       (data.getObjVal? "externalRefs").toOption.isNone &&
       (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
-      (data.getObjVal? "codeData").toOption == some Json.null &&
+      (data.getObjVal? "codeData").toOption.isNone &&
+      (data.getObjVal? "role").toOption.isNone &&
       (contents.getObjVal? "statement_dep").toOption.isNone do
     throw <| IO.userError "Public cross-references leaked rendering payloads or unrendered nodes"
 
@@ -152,6 +153,13 @@ OmittedStatementMarker7391
 :::proof "proof_only_xref_node"
 Proof body rendered in the proof-only site.
 :::
+
+:::theorem "xref_facet_control"
+:::
+
+:::proof "xref_facet_control"
+The filled proof supplies the public link for this label.
+:::
 :::::::
 
 end ProofOnlyXrefControl
@@ -174,6 +182,14 @@ end ProofOnlyXrefControl
     | throw <| IO.userError "Proof-only site lost public xref link for proof_only_xref_node"
   let .ok data := target.getObjVal? "data"
     | throw <| IO.userError "Missing public node metadata for proof_only_xref_node"
+  let .ok #[proofTarget] := (contents.getObjVal? "xref_facet_control").bind Json.getArr?
+    | throw <| IO.userError "Missing public xref for the filled proof and empty statement"
+  let .ok proofFacet := proofTarget.getObjVal? "data" >>= (·.getObjValAs? String "facet")
+    | throw <| IO.userError "Missing public facet for the filled proof"
+  unless (Informal.TraversalIndex.Nodes.occurrence? state `xref_facet_control).any
+        (·.role == .authoredStatement) && proofFacet == "proof" &&
+      (proofTarget.getObjValAs? String "id").toOption == some "--informal-preview-xref_facet_control--proof" do
+    throw <| IO.userError s!"Public facet and proof anchor disagree: {proofTarget.compress}"
   unless (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
       !hasSubstr html marker &&
       !hasSubstr (toJson (files.manifest, files.htmlCache)).compress marker &&
@@ -189,10 +205,251 @@ end ProofOnlyXrefControl
     Informal.PreviewManifest.emitPublicXref .multi (fun msg => throw <| IO.userError msg) cfg state
     let xrefText ← IO.FS.readFile (outDir / "xref.json")
     let findText ← IO.FS.readFile findIndex
-    unless hasSubstr xrefText "proof_only_xref_node" &&
+    unless (Json.parse xrefText).toOption == some xref &&
+        hasSubstr xrefText "proof_only_xref_node" &&
         hasSubstr findText "proof_only_xref_node" &&
         !hasSubstr xrefText marker &&
         !hasSubstr findText marker &&
         !hasSubstr xrefText "defaultStatementBlocks" &&
         !hasSubstr findText "defaultStatementBlocks" do
       throw <| IO.userError "Exported xref.json or find/index.html leaked omitted statement marker"
+
+section PlacementRetraversal
+open Informal
+
+/-- OriginalAttributePlacementMarker. -/
+@[blueprint "placement_retraversal"]
+theorem placementRetraversalThm : True := trivial
+
+@[blueprint "code_only_retraversal" (docstring := false)]
+theorem codeOnlyRetraversalThm : True := trivial
+
+#docs (Genre.Manual) placementRetraversalDoc "Reusable attribute placement" :=
+:::::::
+{blueprint_node "placement_retraversal"}
+:::::::
+
+#docs (Genre.Manual) codeOnlyRetraversalDoc "Reusable code-only placement" :=
+:::::::
+{blueprint_node "code_only_retraversal"}
+:::::::
+
+private def modelBeforePlacementOverride : RenderModel := blueprint_render_model%
+
+#docs (Genre.Manual) placementRetraversalOverride "New default statement" :=
+:::::::
+:::theorem "placement_retraversal"
+AuthoredPlacementOverrideMarker.
+:::
+
+:::theorem "code_only_retraversal"
+RemovedPlacementStatementMarker.
+:::
+:::::::
+
+private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
+
+#eval show IO Unit from do
+  let label := `placement_retraversal
+  let key := PreviewCache.statementKey label
+  let oldText := "OriginalAttributePlacementMarker"
+  let newText := "AuthoredPlacementOverrideMarker"
+  let fail (message : String) : IO Unit := throw <| IO.userError message
+  let (original, originalState) ← traverseManualDocBlocksAndState manualImpls placementRetraversalDoc
+    (model := modelBeforePlacementOverride)
+  let chapter ← renderManualBlocksHtmlWithState original manualImpls originalState (logError := fail)
+  let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+    (PreviewManifest.PreparedPreviewState.prepare originalState)
+  unless (collectProseBodies chapter).any (hasSubstr · oldText) &&
+      (previews.htmlCache.findHtml? key).any (hasSubstr · oldText) do
+    throw <| IO.userError "Original attribute placement did not render its docstring"
+  let updatedModel := modelAfterPlacementOverride
+  let (updated, freshState) ← traverseManualBlocks original (updatedModel.withExtensions manualImpls) fail
+  let chapter ← renderManualBlocksHtmlWithState updated manualImpls freshState (logError := fail)
+  let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+    (PreviewManifest.PreparedPreviewState.prepare freshState)
+  let isCurrent (html : String) := hasSubstr html newText && !hasSubstr html oldText
+  let preview := previews.htmlCache.findHtml? key
+  let prose := collectProseBodies chapter
+  unless prose.any isCurrent && !prose.any (hasSubstr · oldText) && preview.any isCurrent do
+    throw <| IO.userError "Re-traversal retained the previous model’s attribute docstring"
+  let some id := (TraversalIndex.TraversalPreviews.entry? freshState key).bind (·.target)
+    | throw <| IO.userError "Graft lost its selected placement ID"
+  let some selected := (updatedModel.nodes.find? (·.label == label)).bind (·.defaultStatementBlocks)
+    | throw <| IO.userError "Fresh model lost the authored default statement"
+  let digest := SHA256.text (toJson selected).compress
+  let xref := PreviewManifest.buildPublicXrefJson freshState
+  unless TraversalIndex.ResolvedPlacements.digest? freshState id == some digest &&
+      !(xref.getObjVal? TraversalIndex.ResolvedPlacements.spec.name.toString).isOk do
+    throw <| IO.userError "Placement digest is missing or leaked into public xrefs"
+
+#eval show IO Unit from do
+  let label := `code_only_retraversal
+  let key := PreviewCache.statementKey label
+  let marker := "RemovedPlacementStatementMarker"
+  let fail (message : String) : IO Unit := throw <| IO.userError message
+  let codeOnly := modelBeforePlacementOverride
+  unless (codeOnly.nodes.find? (·.label == label)).any (·.defaultStatementBlocks.isNone) do
+    throw <| IO.userError "Code-only fixture has a default statement selection"
+  let render (blocks : Array (Doc.Block Genre.Manual)) (state : TraverseState) := do
+    let html ← renderManualBlocksHtmlWithState blocks manualImpls state (logError := fail)
+    let files ← PreviewManifest.buildPreviewDataFiles manualImpls fail
+      (PreviewManifest.PreparedPreviewState.prepare state)
+    return (html.render, files.htmlCache.findHtml? key)
+  let (filled, state) ← traverseManualDocBlocksAndState manualImpls codeOnlyRetraversalDoc
+    (model := modelAfterPlacementOverride)
+  let (chapter, preview) ← render filled state
+  unless hasSubstr chapter marker && preview.any (hasSubstr · marker) do
+    throw <| IO.userError "Filled placement did not render the statement override"
+  let (cleared, freshState) ← traverseManualBlocks filled (codeOnly.withExtensions manualImpls) fail
+  let (chapter, preview) ← render cleared freshState
+  unless (TraversalIndex.TraversalPreviews.entry? freshState key).any (·.blocks.isEmpty) &&
+      !hasSubstr chapter marker && !preview.any (hasSubstr · marker) do
+    throw <| IO.userError "Code-only re-traversal retained the removed statement"
+
+end PlacementRetraversal
+
+section RetainedPlacementIds
+open Informal
+
+@[blueprint "graft_id_outer" (docstring := false)]
+theorem outerPlacementThm : True := trivial
+
+/-- Statement of the nested placement. -/
+@[blueprint "graft_id_inner"]
+theorem innerPlacementThm : True := trivial
+
+@[blueprint "graft_id_sibling" (docstring := false)]
+theorem siblingPlacementThm : True := trivial
+
+private def initialPlacementModel : RenderModel := blueprint_render_model%
+
+#docs (Genre.Manual) nestedPlacementSource "Reusable nested placement" :=
+:::::::
+:::theorem "graft_id_outer"
+Statement of the enclosing placement.
+
+{blueprint_node "graft_id_inner" +compact}
+:::
+:::::::
+
+#docs (Genre.Manual) nestedPlacementDoc "Nested placement targets" :=
+:::::::
+{blueprint_node "graft_id_outer" +compact}
+
+See {bpref "graft_id_outer"}[].
+
+{blueprint_node "graft_id_sibling" +compact}
+:::::::
+
+#eval show IO Unit from do
+  let model : RenderModel := blueprint_render_model%
+  let fail (message : String) : IO Unit := throw <| IO.userError message
+  let checkTargets (state : TraverseState) := do
+    let xref := PreviewManifest.buildPublicXrefJson state
+    let .ok contents := xref.getObjVal? TraversalIndex.Nodes.domainName.toString >>= (·.getObjVal? "contents")
+      | throw <| IO.userError "Missing public targets for the nested placement"
+    let target (label : Name) := do
+      let key := PreviewCache.statementKey label
+      let some id := (TraversalIndex.TraversalPreviews.entry? state key).bind (·.target)
+        | throw <| IO.userError s!"Missing placement ID for {label}"
+      let .ok #[entry] := (contents.getObjVal? label.toString).bind Json.getArr?
+        | throw <| IO.userError s!"Missing public xref for {label}"
+      unless (entry.getObjValAs? String "id").toOption == some s!"--informal-preview-{key}" do
+        throw <| IO.userError s!"Wrong public anchor for {label}: {entry.compress}"
+      return id
+    let outer ← target `graft_id_outer
+    let inner ← target `graft_id_inner
+    unless outer != inner do
+      throw <| IO.userError "Nested placement shares its parent's internal ID"
+    return (outer, inner)
+  let (original, initial) ← traverseManualDocBlocksAndState manualImpls nestedPlacementDoc
+    (model := model) (logError := fail)
+  let (outer, _) ← checkTargets initial
+  let (_, freshState) ← traverseManualBlocks original (model.withExtensions manualImpls) fail
+  let (retainedOuter, freshInner) ← checkTargets freshState
+  unless retainedOuter == outer && !initial.ids.contains freshInner do
+    throw <| IO.userError "Fresh allocation reused a retained block or inline ID"
+
+  -- Direct traversal skips the PreviewRender reservation pass.
+  let direct := model.install (TraverseState.initialize {})
+  let logger : Logger IO := {
+    log := fun _ message _ => fail message
+    errors := pure #[]
+    warnings := pure #[] }
+  let (_, direct) ← (TraverseM.run manualImpls {} direct
+    (original.mapM Verso.Genre.Manual.traverseBlock)).run logger
+  let _ ← checkTargets direct
+
+  -- Whole-document re-traversal with a growing placement body before a later sibling
+  -- must preserve the sibling's retained ID and public xref anchor.
+  let docPart := nestedPlacementDoc.toPart
+  let some firstDoc ← (HtmlDocument.traverse .multi {} docPart).run
+      (initialPlacementModel.withExtensions manualImpls) |>.run logger
+    | throw <| IO.userError "Initial whole-document traversal failed"
+  let some secondDoc ← (HtmlDocument.traverse .multi {} firstDoc.text).run
+      (model.withExtensions manualImpls) |>.run logger
+    | throw <| IO.userError "Re-traversal of grown whole document failed"
+  let (wholeOuter, wholeInner) ← checkTargets secondDoc.state
+  let wholeXref := PreviewManifest.buildPublicXrefJson secondDoc.state
+  let .ok wholeContents :=
+      wholeXref.getObjVal? TraversalIndex.Nodes.domainName.toString >>= (·.getObjVal? "contents")
+    | throw <| IO.userError "Missing public targets on whole-document re-traversal"
+  let sibKey := PreviewCache.statementKey `graft_id_sibling
+  let some wholeSibling := (TraversalIndex.TraversalPreviews.entry? secondDoc.state sibKey).bind (·.target)
+    | throw <| IO.userError "Missing sibling placement ID on whole-document re-traversal"
+  let .ok #[sibEntry] := (wholeContents.getObjVal? "graft_id_sibling").bind Json.getArr?
+    | throw <| IO.userError "Missing public xref for graft_id_sibling on whole-document re-traversal"
+  unless (sibEntry.getObjValAs? String "id").toOption == some s!"--informal-preview-{sibKey}" do
+    throw <| IO.userError s!"Wrong sibling public anchor on whole-document re-traversal: {sibEntry.compress}"
+  unless wholeOuter != wholeSibling && wholeInner != wholeSibling do
+    throw <| IO.userError "Growing placement body collided with later sibling's retained internal ID"
+  pure ()
+
+end RetainedPlacementIds
+
+section GraftCycle
+open Informal
+
+@[blueprint "graft_self_cycle"]
+theorem selfGraftThm : True := trivial
+
+/-- RepeatedSiblingPlacementMarker. -/
+@[blueprint "graft_sibling_control"]
+theorem siblingGraftThm : True := trivial
+
+#docs (Genre.Manual) selfGraftSource "Source with a recursive placement" :=
+:::::::
+:::theorem "graft_self_cycle"
+SelfGraftStatementMarker.
+
+> {blueprint_node "graft_self_cycle"}
+:::
+:::::::
+
+#docs (Genre.Manual) graftCycleAndSiblings "Cycle and sibling placements" :=
+:::::::
+{blueprint_node "graft_self_cycle"}
+
+{blueprint_node "graft_sibling_control"}
+
+{blueprint_node "graft_sibling_control"}
+:::::::
+
+#eval show IO Unit from do
+  let model : RenderModel := blueprint_render_model%
+  let errors ← IO.mkRef (#[] : Array String)
+  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls graftCycleAndSiblings
+    (model := model) (logError := fun message => errors.modify (·.push message))
+  let expected := "Cyclic Blueprint placement for 'graft_self_cycle' (statement) along active expansion path"
+  unless (← errors.get) == #[expected] do
+    throw <| IO.userError s!"Expected one nested-cycle diagnostic, got {repr (← errors.get)}"
+  let chapter ← renderManualBlocksHtmlWithState blocks manualImpls state
+    (logError := fun message => throw <| IO.userError message)
+  let bodies := collectProseBodies chapter
+  let selfCount := (bodies.filter (hasSubstr · "SelfGraftStatementMarker")).size
+  let siblingCount := (bodies.filter (hasSubstr · "RepeatedSiblingPlacementMarker")).size
+  unless selfCount == 1 && siblingCount == 2 do
+    throw <| IO.userError s!"Expected one cycle statement and two sibling statements, got {selfCount} and {siblingCount}"
+
+end GraftCycle

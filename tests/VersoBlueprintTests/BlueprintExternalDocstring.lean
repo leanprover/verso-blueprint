@@ -290,8 +290,8 @@ run_cmd liftTermElabM do
   -- Before capture, the coexisting adoption is unverified: an authored Verso
   -- occurrence stays visible while an adoption-only occurrence stays hidden.
   let renderNode := RenderNode.ofNode label node
-  let authoredData := renderNode.resolve { label, count := 0, isAdoptedStatement := false }
-  let adoptedData := renderNode.resolve { label, count := 0, isAdoptedStatement := true }
+  let authoredData := renderNode.resolve { label, count := 0, role := .authoredStatement }
+  let adoptedData := renderNode.resolve { label, count := 0, role := .adoptedStatement }
   ensure (renderNode.adoptedStatementAvailable == some false &&
       (authoredData.visibleBody #[()]).size == 1 &&
       (adoptedData.visibleBody #[()]).isEmpty)
@@ -415,5 +415,173 @@ private def modelAfterOverride : RenderModel := blueprint_render_model%
     hasSubstr combinedHtml manualText &&
     !(combinedPreview.any (fun html => hasSubstr html rejectedText)) &&
     (combinedPreview.any (fun html => hasSubstr html manualText))
+
+-- Exhaustive display-precedence & OccurrenceRole truth-table test:
+-- covers all combinations of (hasAttrDocstring, adoptedState, hasAuthoredVerso)
+-- across defaultProseView, defaultAdoptedStatement?, selectDefaultStatementBlocks,
+-- BlockData.visibleBody, OccurrenceRole.merge, RenderNode.ofBlockData, and PublicXrefData.
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "precedence.truthTable"
+  let authoredBlock : Verso.Doc.Block Manual := .para #[.text "AUTHORED_BODY"]
+  let attrBlock : Verso.Doc.Block Manual := .para #[.text "ATTR_DOC_BODY"]
+  let adoptedBlock : Verso.Doc.Block Manual := .para #[.text "ADOPTED_DOC_BODY"]
+  let docKey (lang : Name) : Realizations.DocumentKey :=
+    ⟨⟨lang, project⟩, SourceData.modulePath `TruthTableMod⟩
+  let authoredSrc : SourceData.SourceSelection := {
+    destination := ⟨⟨label, `verso⟩, some `statement⟩
+    document := docKey `verso
+    source := .unavailable "truth table"
+    payload := .prose { sourceText := some "AUTHORED_BODY", blocks := #[authoredBlock] } .authored }
+  let attrSrc : SourceData.SourceSelection := {
+    destination := ⟨⟨label, `docstring⟩, some `statement⟩
+    document := docKey `markdown
+    source := .unavailable "truth table"
+    payload := .prose { sourceText := none, blocks := #[attrBlock] }
+      (.attribute { moduleName := `TruthTableMod, canonical := `TruthTableDecl }) }
+  let adoptedSrc : SourceData.SourceSelection := {
+    destination := ⟨⟨label, `docstring⟩, some `statement⟩
+    document := docKey `markdown
+    source := .unavailable "truth table"
+    payload := .prose { sourceText := none, blocks := #[adoptedBlock] }
+      (.adopted {
+        consumerModule := `TruthTableMod, canonical := `TruthTableDecl
+        moduleName := `TruthTableMod, package := none }) }
+  let allRoles : Array OccurrenceRole :=
+    #[.authoredStatement, .adoptedStatement, .defaultPlacement, .proof]
+  -- 1. OccurrenceRole.merge algebraic properties (commutative, idempotent, associative),
+  --    explicit mixed-pair precedence (adopted/proof, defaultPlacement/proof, adopted/defaultPlacement),
+  --    RenderNode.ofBlockData precision, and exact allow-listed PublicXrefData key set.
+  ensure (OccurrenceRole.adoptedStatement.merge .proof == .adoptedStatement &&
+      OccurrenceRole.defaultPlacement.merge .proof == .defaultPlacement &&
+      OccurrenceRole.adoptedStatement.merge .defaultPlacement == .adoptedStatement)
+    "OccurrenceRole.merge mixed-pair precedence regressed"
+  let expectedPublicKeys : Array String := #[
+    "assessment", "count", "effort", "facet", "globalCount", "issueUrl", "kind", "label",
+    "owner", "ownerDisplayName", "ownerImageUrl", "ownerUrl", "parent", "partPrefix",
+    "prUrl", "priority", "tags"
+  ]
+  for r1 in allRoles do
+    ensure (r1.merge r1 == r1) s!"OccurrenceRole.merge not idempotent for {repr r1}"
+    let synthetic : BlockData := { label, role := r1, count := 0 }
+    let back := RenderNode.ofBlockData synthetic
+    ensure (back.hasAuthoredStatement == (r1 == .authoredStatement))
+      s!"RenderNode.ofBlockData misclassified hasAuthoredStatement for {repr r1}"
+    let pubJson := toJson synthetic.toPublicXrefData
+    let .ok obj := pubJson.getObj? | throwError "PublicXrefData must serialize as a JSON object"
+    let actualKeys := (obj.toArray.map (·.1)).qsort (· < ·)
+    ensure (actualKeys == expectedPublicKeys &&
+        (pubJson.getObjValAs? String "facet").toOption == some (if r1.isProof then "proof" else "statement"))
+      s!"PublicXrefData key set drifted from explicit allow-list: got {repr actualKeys}"
+    for r2 in allRoles do
+      ensure (r1.merge r2 == r2.merge r1) s!"OccurrenceRole.merge not commutative for {repr r1}, {repr r2}"
+      for r3 in allRoles do
+        ensure ((r1.merge r2).merge r3 == r1.merge (r2.merge r3))
+          s!"OccurrenceRole.merge not associative for {repr r1}, {repr r2}, {repr r3}"
+  -- 2. All reachable cells of (docstringKind ∈ {none, attr, adoptedUnverified, adoptedVerified}) ×
+  --    (hasAuthored ∈ {false, true}) × (hasAttributeAssociations ∈ {false, true}).
+  for docKind in #[0, 1, 2, 3] do
+    for hasAuthored in #[false, true] do
+      for hasAttrAssoc in #[false, true] do
+        let mut sources : Array SourceData.SourceSelection := #[]
+        if hasAuthored then sources := sources.push authoredSrc
+        if docKind == 1 then sources := sources.push attrSrc
+        if docKind == 2 || docKind == 3 then sources := sources.push adoptedSrc
+        let attrAssoc : SourceData.NativeAssociation := {
+          realization := ⟨label, `lean⟩
+          context := ⟨`lean, project⟩
+          placement := `statement
+          reference := { Data.ExternalRef.ofName `TruthTableDecl with origin := .blueprintAttr } }
+        let node : Data.NodeInventory := {
+          sources
+          nativeAssociations := if hasAttrAssoc then #[attrAssoc] else #[]
+        }
+        let adoptedAvail? : Option Bool :=
+          if docKind == 2 then some false
+          else if docKind == 3 then some true
+          else none
+        let renderNode := RenderNode.ofNode label node
+          (adoptedStatementAvailable? := adoptedAvail?)
+        -- Authored statement always wins defaultAdoptedStatement? suppression.
+        let expectDefaultAdopted := !hasAuthored && (docKind == 2 || docKind == 3)
+        ensure (node.defaultAdoptedStatement?.isSome == expectDefaultAdopted)
+          s!"defaultAdoptedStatement? mismatch for docKind={docKind}, hasAuthored={hasAuthored}"
+        -- selectDefaultStatementBlocks matches RenderNode.defaultStatementBlocks identically.
+        let expectedBlocks? : Option (Array (Verso.Doc.Block Manual)) :=
+          if !hasAttrAssoc then none
+          else if hasAuthored then some #[authoredBlock]
+          else if docKind == 1 then some #[attrBlock]
+          else if docKind == 2 then some #[]
+          else if docKind == 3 then some #[adoptedBlock]
+          else none
+        ensure (toJson renderNode.defaultStatementBlocks == toJson expectedBlocks?)
+          s!"defaultStatementBlocks mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
+        -- visibleBody gating across all 4 OccurrenceRoles:
+        for role in allRoles do
+          let data := renderNode.resolve { label, role, count := 0 }
+          let expectVisible := role != .adoptedStatement || docKind == 3
+          ensure ((data.visibleBody #[()]).size == (if expectVisible then 1 else 0))
+            s!"visibleBody mismatch for docKind={docKind}, hasAuthored={hasAuthored}, role={repr role}"
+
+-- The attribute supplies a default placement without contributing a second docstring.
+@[blueprint "external.docstring.adoptionRetraversal"]
+theorem adoptionRetraversalAnchor : True := trivial
+
+#docs (Manual) adoptionAfterPlaceholder "Adoption after an empty statement" :=
+:::::::
+:::theorem "external.docstring.adoptionRetraversal"
+:::
+
+:::theorem "external.docstring.adoptionRetraversal" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
+:::
+:::::::
+
+#docs (Manual) adoptedPlacementDoc "Reusable adopted placement" :=
+:::::::
+{blueprint_node "external.docstring.adoptionRetraversal"}
+:::::::
+
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "external.docstring.adoptionRetraversal"
+  let key := PreviewCache.statementKey label
+  let sources := Environment.informalExt.getState (← getEnv)
+  let captured ← obtain (← Capture.capture)
+  let some adoption := (sources.inventory.get? label).bind (·.defaultAdoptedStatement?)
+    | throwError "Missing the adopted source selection for the re-traversal fixture"
+  let forSnapshot (snapshot : Capture.Snapshot) : RenderModel :=
+    { nodes := TraversalIndex.Nodes.capture sources (some snapshot) }
+  let verifiedModel := forSnapshot captured
+  ensure ((verifiedModel.nodes.find? (·.label == label)).any (·.adoptedStatementAvailable == some true))
+    "Initial model did not verify the adopted statement"
+  let unverifiedModel := forSnapshot { captured with
+    verifiedDocstrings := captured.verifiedDocstrings.filter (· != adoption.selectedDocumentKey) }
+  ensure ((unverifiedModel.nodes.find? (·.label == label)).any fun node =>
+    node.adoptedStatementAvailable == some false && node.defaultStatementBlocks.any (·.isEmpty))
+    "Unverified model did not select an empty statement"
+  let check : IO Unit := do
+    let fail (message : String) : IO Unit := throw <| IO.userError message
+    let (_, state) ← traverseManualDocBlocksAndState impls adoptionAfterPlaceholder (model := verifiedModel)
+    let .ok (some resolved) := RenderingResolution.facetByKey? state key
+      | throw <| IO.userError "Missing the adopted preview after its placeholder"
+    unless (TraversalIndex.Nodes.occurrence? state label).any (·.role == .authoredStatement) &&
+        resolved.preview.hasRenderedBody && !resolved.preview.isAuthoredStatement &&
+        resolved.preview.occurrenceRole == some .adoptedStatement &&
+        resolved.data.role == .adoptedStatement && !(RenderNode.ofBlockData resolved.data).hasAuthoredStatement do
+      throw <| IO.userError "Adopted preview inherited the empty statement’s authored role"
+
+    let render (blocks : Array (Verso.Doc.Block Manual)) (state : Manual.TraverseState) := do
+      let html ← renderManualBlocksHtmlWithState blocks impls state (logError := fail)
+      let files ← PreviewManifest.buildPreviewDataFiles impls fail
+        (PreviewManifest.PreparedPreviewState.prepare state)
+      return (collectProseBodies html, files.htmlCache.findHtml? key)
+    let (original, state) ← traverseManualDocBlocksAndState impls adoptedPlacementDoc (model := verifiedModel)
+    let (chapter, preview) ← render original state
+    unless chapter.any (hasSubstr · markdownMarker) && preview.any (hasSubstr · markdownMarker) do
+      throw <| IO.userError "Verified adoption was absent from the initial placement or preview"
+    let (updated, freshState) ← traverseManualBlocks original (unverifiedModel.withExtensions impls) fail
+    let (chapter, preview) ← render updated freshState
+    unless (TraversalIndex.TraversalPreviews.entry? freshState key).any (·.blocks.isEmpty) &&
+        !chapter.any (hasSubstr · markdownMarker) && !preview.any (hasSubstr · markdownMarker) do
+      throw <| IO.userError "Fresh traversal retained unverified adopted prose"
+  liftM check
 
 end VersoBlueprintTests.BlueprintExternalDocstring

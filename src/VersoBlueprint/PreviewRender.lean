@@ -22,9 +22,10 @@ structure RenderedManualHtml where
   html : Verso.Output.Html
   hoverState : Verso.Code.Hover.State Verso.Output.Html
 
-private def initTraverseState (impls : Verso.Genre.Manual.ExtensionImpls) : Verso.Genre.Manual.TraverseState :=
+def initTraverseState (impls : Verso.Genre.Manual.ExtensionImpls)
+    (initial : Verso.Genre.Manual.TraverseState) : Verso.Genre.Manual.TraverseState :=
   Id.run do
-    let mut st : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
+    let mut st := initial
     for ⟨_, b⟩ in impls.blockDescrs do
       if let some descr := b.get? Verso.Genre.Manual.BlockDescr then
         st := descr.init st
@@ -33,13 +34,60 @@ private def initTraverseState (impls : Verso.Genre.Manual.ExtensionImpls) : Vers
         st := descr.init st
     return st
 
+open Verso
+open Verso.Genre (Manual)
+
+/-- Install an extended ID set through Verso's traversal-state checkpoint codec. -/
+def withTraversalIds (state : Manual.TraverseState) (ids : Std.TreeSet Multi.InternalId) :
+    Except String Manual.TraverseState :=
+  if ids == state.ids then .ok state
+  else (Lean.fromJson? ((Lean.toJson state).setObjVal! "ids" (Lean.toJson ids.toArray))).mapError
+    (fun error => s!"Could not reserve retained traversal IDs: {error}")
+
+private partial def collectInlineIds (ids : Std.TreeSet Multi.InternalId) :
+    Doc.Inline Manual → Std.TreeSet Multi.InternalId
+  | .emph children | .bold children | .concat children | .footnote _ children | .link children _ =>
+      children.foldl collectInlineIds ids
+  | .other container children =>
+      children.foldl collectInlineIds (container.id.elim ids ids.insert)
+  | .text .. | .linebreak .. | .image .. | .code .. | .math .. => ids
+
+private partial def collectBlockIds (ids : Std.TreeSet Multi.InternalId) :
+    Doc.Block Manual → Std.TreeSet Multi.InternalId
+  | .para inlines => inlines.foldl collectInlineIds ids
+  | .blockquote children | .concat children => children.foldl collectBlockIds ids
+  | .ul items | .ol _ items =>
+      items.foldl (fun ids item => item.contents.foldl collectBlockIds ids) ids
+  | .dl items => items.foldl (fun ids item =>
+      item.desc.foldl collectBlockIds (item.term.foldl collectInlineIds ids)) ids
+  | .other container children =>
+      children.foldl collectBlockIds (container.id.elim ids ids.insert)
+  | .code .. => ids
+
+/-- Collect all retained internal IDs from a Manual part tree (part metadata, title inlines,
+blocks, and subparts) so whole-document re-traversal reserves them before allocating new IDs. -/
+partial def collectPartIds (ids : Std.TreeSet Multi.InternalId) :
+    Doc.Part Manual → Std.TreeSet Multi.InternalId
+  | .mk title _ «meta» content subParts =>
+      let ids := match «meta».bind (·.id) with
+        | some id => ids.insert id
+        | none => ids
+      let ids := title.foldl collectInlineIds ids
+      let ids := content.foldl collectBlockIds ids
+      subParts.foldl collectPartIds ids
+
 def traverseManualBlocks
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
     (impls : Verso.Genre.Manual.ExtensionImpls)
     (logError : String → IO Unit := discardRenderError) :
     IO (Array (Verso.Doc.Block Verso.Genre.Manual) × Verso.Genre.Manual.TraverseState) := do
   let ctxt : Verso.Genre.Manual.TraverseContext := {}
-  let mut st := initTraverseState impls
+  -- Reserve retained IDs before the first block can splice or allocate descendants.
+  let initial := Manual.TraverseState.initialize {}
+  let initial ← match withTraversalIds initial (blocks.foldl collectBlockIds initial.ids) with
+    | .ok state => pure state
+    | .error error => throw (IO.userError error)
+  let mut st := initTraverseState impls initial
   let mut cur := blocks
   for _ in [0:4] do
     let (next, st') ←

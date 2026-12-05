@@ -62,7 +62,7 @@ run_cmd liftTermElabM do
       -- A page occurrence keeps its own presentation and source, even when a
       -- different occurrence supplies the canonical preview. Numbering is shared.
       let requested := { canonical.toOccurrence with
-        isProof := true, count := 999, sourceRef := none, sourceLocation := { ok := false },
+        role := .proof, count := 999, sourceRef := none, sourceLocation := { ok := false },
         foldProofBlock := true, foldCodeBlock := !canonical.foldCodeBlock }
       let .ok occurrence := RenderingResolution.occurrence state requested
         | throw <| IO.userError "Could not resolve a page occurrence"
@@ -147,12 +147,16 @@ run_cmd liftTermElabM do
               let contents ← domain.getObjVal? "contents"
               contents.getObjValAs? (Array Json) "filled_facet"
             | throw <| IO.userError "The public cross-reference did not select one canonical target"
-          let .ok data := publicTarget.getObjValAs? BlockData "data"
+          let .ok data := publicTarget.getObjValAs? PublicXrefData "data"
             | throw <| IO.userError "Missing public node metadata"
+          let .ok rawData := publicTarget.getObjVal? "data"
+            | throw <| IO.userError "Missing public node raw JSON metadata"
           unless (publicTarget.getObjValAs? String "address").toOption == some target.path.link &&
               (publicTarget.getObjValAs? String "id").toOption == some target.htmlId.toString &&
-              data.sourceLocation == selected.sourceLocation && data.sourceRef == selected.sourceRef do
-            throw <| IO.userError "Public node target and provenance disagreed with the selected body"
+              data.label == `filled_facet && data.facet == "statement" &&
+              (rawData.getObjVal? "sourceLocation").toOption.isNone &&
+              (rawData.getObjVal? "sourceRef").toOption.isNone do
+            throw <| IO.userError "Public node target leaked internal source paths or disagreed with canonical target"
       unless (← errors.get).isEmpty do
         throw <| IO.userError s!"Facet rendering reported errors: {← errors.get}"
 
@@ -188,7 +192,8 @@ run_cmd liftTermElabM do
     let .ok canonical := RenderingResolution.canonical state `filled_facet
       | throw <| IO.userError "Could not resolve canonical reference data"
     let foreignPresentation := { canonical with
-      isProof := !canonical.isProof, count := 999, numberingMode := .sub, partPrefix := some "other chapter" }
+      role := if canonical.isProof then .authoredStatement else .proof
+      count := 999, numberingMode := .sub, partPrefix := some "other chapter" }
     let fromData := RenderingResolution.referenceOfData state foreignPresentation
     unless fromData.title == reference.title && fromData.href == reference.href &&
         fromData.previewKey == reference.previewKey do

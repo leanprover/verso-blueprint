@@ -159,9 +159,7 @@ private def BlockData.withReservedNumbering
 /-- Merge occurrence facts after resolving both occurrences through the shared node registry. -/
 def mergeBlockOccurrences (existing incoming : BlockData) : BlockData :=
   { existing with
-      isProof := existing.isProof && incoming.isProof
-      isAdoptedStatement := existing.isAdoptedStatement && incoming.isAdoptedStatement
-      isDefaultPlacement := existing.isDefaultPlacement && incoming.isDefaultPlacement
+      role := existing.role.merge incoming.role
       partPrefix := existing.partPrefix <|> incoming.partPrefix
       globalCount := existing.globalCount <|> incoming.globalCount
   }

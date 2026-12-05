@@ -430,7 +430,7 @@ run_cmd liftTermElabM do
     let result ← Environment.withDirective (pure { label := `outerFailure, kind := some .lemma }) .missing do
       insideDirective
       logError "Synthetic enclosing directive failure"
-      pure ((), #[], none)
+      pure { value := () }
     ensure result.isNone "Logged directive failure committed"
     unchanged before (Environment.informalExt.getState (← getEnv))
 
@@ -442,7 +442,7 @@ run_cmd liftTermElabM do
       discard <| Environment.withDirective (pure { label := `outerException, kind := some .lemma }) .missing do
         insideDirective
         throwError "Synthetic enclosing directive exception"
-        pure ((), #[], none)
+        pure { value := () }
     catch exception =>
       caught := (← exception.toMessageData.toString) == "Synthetic enclosing directive exception"
     ensure caught "Expected directive exception"
