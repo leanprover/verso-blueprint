@@ -1738,6 +1738,13 @@ div.theorem-style-plain div[class$="_thmcontent"] {
   font-weight: normal;
 }
 
+/* Code is set upright inside an italic statement: a slanted monospace name reads
+   as a different identifier. */
+.bp_wrapper.bp_style_plain .bp_content code,
+div.theorem-style-plain div[class$="_thmcontent"] code {
+  font-style: normal;
+}
+
 .bp_wrapper.bp_style_definition .bp_heading,
 div.theorem-style-definition div[class$="_thmheading"] {
   font-style: normal;

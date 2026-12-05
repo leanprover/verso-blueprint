@@ -185,6 +185,16 @@ def test_block_popups_stay_inside_the_viewport(named_site, page: Page, width: in
     assert_no_runtime_errors(errors)
 
 
+def test_code_stays_upright_in_italic_statements(named_site, page: Page):
+    page.goto(f"{named_site('visual_inspection')}/Block-Anatomy/Kinds/")
+    code = page.locator(".bp_wrapper.bp_style_plain .bp_content code")
+    assert code.count() > 0
+    statement = code.first.locator("xpath=ancestor::*[contains(@class,'bp_content')][1]")
+    assert statement.evaluate("el => getComputedStyle(el).fontStyle") == "italic"
+    styles = code.evaluate_all("els => els.map(el => getComputedStyle(el).fontStyle)")
+    assert set(styles) == {"normal"}, styles
+
+
 def test_relation_popups_open_on_hover_where_a_chapter_asks(named_site, page: Page):
     """`verso.blueprint.relationPanels.openOnHover` opens a chapter's relation popups on
     hover; a click keeps one open. Other chapters still open them on click."""
