@@ -53,7 +53,8 @@ def subject : Subject → Json
 def requirementKey (value : RequirementKey) : Json :=
   tagged "requirement-key" #[subject value.subject, name value.name]
 
-def origin (value : Origin) : Json :=
+/-- Encode producer provenance using the existing binding tag. -/
+def provenance (value : Provenance) : Json :=
   tagged "origin" #[name value.id, name value.moduleName, .str value.source, .bool value.generated]
 
 private def useOriginTag : Data.UseOrigin → String
@@ -71,7 +72,7 @@ def selectedUse (source : Name) (targetContext : Option Context) (realization : 
     (role : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
   let selection := match selected with
     | .ok keys => tagged "selected" #[.arr (keys.map requirementKey)]
-    | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.origins.map origin)]
+    | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.provenance.map provenance)]
   tagged "selected-use" #[
     name source, (targetContext.map context).getD .null, (realization.map name).getD .null,
     name role, name reference.label, .str (useOriginTag reference.origin),

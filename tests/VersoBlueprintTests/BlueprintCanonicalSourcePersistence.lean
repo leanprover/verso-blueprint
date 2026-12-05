@@ -155,7 +155,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     setEnv oldEnv
 
 -- Pure `State.exportEntries` is total (no panic when `inventory` is empty),
--- uses `NodeRegistrations.resolvedOrigin`, and round-trips authored origin via
+-- uses `NodeRegistrations.resolvedOwnerModule`, and round-trips the authored owner module via
 -- `State.collectImportedEntry` without a stored `authored` flag on `Entry.node`.
 run_cmd Lean.Elab.Command.liftCoreM do
   let label := Name.mkSimple "export.totality"
@@ -163,9 +163,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let pending : Environment.NodeRegistrations := {
     registrations := #[authoredReg]
     localRegistrations := #[authoredReg]
-    origin := `ImportedMod
+    ownerModule := `ImportedMod
     contributors := #[`ImportedMod, `AuthorMod]
-    authoredOrigin? := some `AuthorMod }
+    authoredOwnerModule? := some `AuthorMod }
   let handCrafted : Environment.State := {
     nodeRegistrations := ({} : NameMap _).insert label pending }
   let entries := handCrafted.exportEntries `AuthorMod
@@ -176,6 +176,6 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let some importedNode := imported.inventory.get? label
     | throwError "Reassembled export dropped node '{label}'"
   let importedPending := imported.nodeRegistrations.getD label {}
-  unless importedNode.origin == `AuthorMod && importedPending.authoredOrigin? == some `AuthorMod &&
+  unless importedNode.ownerModule == `AuthorMod && importedPending.authoredOwnerModule? == some `AuthorMod &&
       importedPending.localRegistrations.isEmpty do
-    throwError "Export/import round-trip lost resolved authored origin or leaked localRegistrations"
+    throwError "Export/import round-trip lost the resolved owner module or leaked localRegistrations"

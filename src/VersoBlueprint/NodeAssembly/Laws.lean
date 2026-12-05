@@ -121,8 +121,8 @@ theorem assemble_ok_sourceDestinations {label : Label} {payloads : Array SourceD
       exact ((admissionErrors_isEmpty_iff label payloads records).mp he).1
 
 /-- Assembly accepts exactly when payloads, complete evidence and raw native
-sources agree. Authored-origin validity belongs to the environment boundary;
-actual composed membership and selected-name admission are separate obligations. -/
+sources agree. Validation of the authored owner module belongs to the environment
+boundary. Actual composed membership and selected-name admission are separate obligations. -/
 theorem assemble_success_iff (label : Label) (payloads : Array SourceData.Registration)
     (records : List Record) :
     (∃ assembled, assemble label payloads records = .ok assembled) ↔

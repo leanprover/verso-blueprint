@@ -22,7 +22,7 @@ private def ensure (condition : Bool) (message : String) : CoreM Unit :=
 open Informal Realizations Validation in
 run_cmd liftCoreM do
   let producer {α : Type} (id : Name) (value : α) : Contribution α :=
-    { origin := { id, moduleName := `BindingGolden }, value }
+    { provenance := { id, moduleName := `BindingGolden }, value }
   let node := `golden
   let leanContext : Realizations.Context := ⟨`lean, `goldenProject⟩
   let proseContext : Realizations.Context := ⟨`verso, `goldenProject⟩
@@ -54,7 +54,7 @@ run_cmd liftCoreM do
   let selected := (encode (.ok #[check])).compress
   let unresolved := (encode (.error {
     code := "unavailable-native-contract", subject := "display subject", message := "display message"
-    origins := #[{ id := `site, moduleName := `Producer.Module, source := "module:producer", generated := true }] })).compress
+    provenance := #[{ id := `site, moduleName := `Producer.Module, source := "module:producer", generated := true }] })).compress
   ensure (registry.bindingFor review == some
     "vbp-binding-sha256-v3:503b371f9df740fc6392924e0b5b29ee565eaa14fd59072b402b0f1af593f33d")
     "Admitted review binding golden vector changed unexpectedly"

@@ -19,10 +19,22 @@ open Lean Informal.Realizations Informal.Validation Informal.Translations
 #check_failure (fun (r : Registry) => ({ r with contributions := ({} : Input) } : Registry))
 
 def contribution (id : Name) (value : α) : Contribution α :=
-  { origin := { id, moduleName := `MockProvider, source := "synthetic-test-input" }, value }
+  { provenance := { id, moduleName := `MockProvider, source := "synthetic-test-input" }, value }
 
 def expect (label : String) (condition : Bool) : IO Unit :=
   unless condition do throw <| IO.userError s!"Acceptance control failed: {label}"
+
+#eval show IO Unit from do
+  let site : Provenance := { id := `wireSite, moduleName := `Wire.Module, source := "wire control", generated := true }
+  let diagnostic : Diagnostic := { code := "test", subject := "wire", message := "λ", provenance := #[site] }
+  let contribution : Contribution Nat := { provenance := site, value := 17 }
+  let siteJson := Json.mkObj [("id", .str "wireSite"), ("moduleName", .str "Wire.Module"),
+    ("source", .str "wire control"), ("generated", .bool true)]
+  let diagnosticJson := Json.mkObj [("code", .str "test"), ("subject", .str "wire"),
+    ("message", .str "λ"), ("origins", .arr #[siteJson])]
+  let contributionJson := Json.mkObj [("origin", siteJson), ("value", toJson (17 : Nat))]
+  expect "Diagnostic retains the origins wire key" ((toJson diagnostic).compress == diagnosticJson.compress)
+  expect "Contribution retains the origin wire key" ((toJson contribution).compress == contributionJson.compress)
 
 def registry (input : Input) : IO Registry :=
   match admit input with
@@ -329,7 +341,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   match admit conflicting, admit (reverseInput conflicting) with
   | .error a, .error b =>
     expect "P18: deterministic diagnostics" (a == b)
-    expect "P18: both origins retained" (a.any fun d => d.code == "semantic-conflict" && d.origins.size == 2)
+    expect "P18: both producer sites retained" (a.any fun d => d.code == "semantic-conflict" && d.provenance.size == 2)
   | _, _ => throw <| IO.userError "Expected incompatible realization rejection"
   let duplicateProjection : Input := { fixture with
     realizations := fixture.realizations.map fun c =>

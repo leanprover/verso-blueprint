@@ -21,8 +21,8 @@ structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
   uses : Array SourceData.UseDeclaration := #[]
   nativeAssociations : Array SourceData.NativeAssociation := #[]
-  /-- The module that introduced the label; an authored origin takes precedence. -/
-  origin : Name := .anonymous
+  /-- The module that introduced the label. An authored introduction takes precedence. -/
+  ownerModule : Name := .anonymous
   /-- Every module that contributed an accepted registration. -/
   modules : Array Name := #[]
 deriving Repr, Inhabited
