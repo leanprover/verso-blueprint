@@ -185,6 +185,36 @@ def test_block_popups_stay_inside_the_viewport(named_site, page: Page, width: in
     assert_no_runtime_errors(errors)
 
 
+def test_relation_popups_open_on_hover_where_a_chapter_asks(named_site, page: Page):
+    """`verso.blueprint.relationPanels.openOnHover` opens a chapter's relation popups on
+    hover; a click keeps one open. Other chapters still open them on click."""
+    errors = record_runtime_errors(page)
+    site = named_site("visual_inspection")
+    visible = ".bp_relation_panel_placed:not([hidden])"
+    page.goto(f"{site}/Hover-Relations/")
+    chip = page.locator('.bp_wrapper[title="hover_result"] .bp_extra_slot_uses .bp_relation_chip').first
+    chip.scroll_into_view_if_needed()
+    chip.hover()
+    expect(page.locator(visible)).to_have_count(1)
+    page.mouse.move(1, 1)
+    expect(page.locator(visible)).to_have_count(0)
+    chip.hover()
+    chip.click()
+    page.mouse.move(1, 1)
+    page.wait_for_timeout(400)
+    expect(page.locator(visible)).to_have_count(1)
+    page.keyboard.press("Escape")
+    expect(page.locator(visible)).to_have_count(0)
+
+    page.goto(f"{site}/Block-Anatomy/Kinds/")
+    other = page.locator('.bp_wrapper[title="anatomy_theorem"] .bp_extra_slot_uses .bp_relation_chip').first
+    other.scroll_into_view_if_needed()
+    other.hover()
+    page.wait_for_timeout(600)
+    expect(page.locator(visible)).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
 def test_relation_popup_rows_stay_still_while_hovered(named_site, page: Page):
     """Hovering rows swaps the preview without resizing the popup, so rows never move."""
     errors = record_runtime_errors(page)
