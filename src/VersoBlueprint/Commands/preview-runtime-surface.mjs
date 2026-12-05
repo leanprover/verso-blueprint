@@ -75,9 +75,7 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
 
   /**
    * Close every preview panel under `root`. A panel with a surface closes through it,
-   * hidden or not, so content its owner is still waiting for is cancelled too; one
-   * marked `data-bp-preview-open="css"` opens on CSS hover or focus and is left
-   * alone, since a `hidden` attribute would keep it closed for good.
+   * hidden or not, so content its owner is still waiting for is cancelled too.
    */
   export function hidePreviewSurfaces(root) {
     const scope = root instanceof Element || root instanceof Document ? root : document;
@@ -87,8 +85,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       const dismiss = surfaceDismissers.get(panel);
       if (dismiss) {
         dismiss();
-      } else if (panel.getAttribute("data-bp-preview-open") === "css") {
-        return;
       } else {
         panel.hidden = true;
       }

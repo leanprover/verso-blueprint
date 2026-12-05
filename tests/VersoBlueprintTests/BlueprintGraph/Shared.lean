@@ -25,12 +25,14 @@ def fixtureStatus (typeRefs proofRefs : Nat) : Data.ProvedStatus :=
 def mkDefDecl (name : Name) (typeSorry : Bool := false) : LiterateDef :=
   {
     name
+    kind := .defn
     provedStatus := fixtureStatus (if typeSorry then 1 else 0) 0
   }
 
 def mkThmDecl (name : Name) (typeSorry : Bool := false) (proofSorry : Bool := false) : LiterateThm :=
   {
     name
+    kind := .thm
     provedStatus := fixtureStatus (if typeSorry then 1 else 0) (if proofSorry then 1 else 0)
   }
 

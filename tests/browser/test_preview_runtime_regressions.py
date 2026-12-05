@@ -8,6 +8,7 @@ from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
     open_relation_popup,
+    open_source_popup,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -97,7 +98,11 @@ class TestPreviewRuntimeRegressions:
         expect(missing.locator("a.bp_relation_target")).to_have_attribute("href", blank_link.get_attribute("href"))
         heading = single.locator(".bp_relation_preview_heading")
         expect(heading.locator(".bp_relation_badge_intent_technical")).to_be_visible()
-        expect(heading.locator(".bp_relation_preview_status .bp_relation_status")).to_have_count(1)
+        status = heading.locator(".bp_relation_preview_status .bp_relation_status")
+        expect(status).to_have_count(1)
+        # The mark itself shows, not only its wrapper.
+        expect(status).to_be_visible()
+        expect(status).to_have_text(re.compile(r"\S"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")
@@ -2749,14 +2754,16 @@ class TestPreviewRuntimeRegressions:
         uses_bottom = uses_box["y"] + uses_box["height"]
         assert abs(source_bottom - uses_bottom) < 1
 
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
         expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Source provenance")
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("Original source")
+        # The placement engine keeps the popup inside the viewport, beside its chip.
+        panel_box = require_box(panel)
+        viewport = page.viewport_size
+        assert panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= viewport["width"]
 
-        body = panel.locator(".bp_source_ref_preview_body").first
+        body = panel.locator(".bp_source_ref_panel_list").first
         expect(body).to_contain_text("custom-client-paper")
         expect(body).to_contain_text("custom-client-paper p. 42")
         expect(body).to_contain_text("citation Theorem 4.2")
@@ -2780,11 +2787,9 @@ class TestPreviewRuntimeRegressions:
         source_slot = statement.locator(".bp_extra_slot_source").first
         chip = source_slot.locator(".bp_source_ref_chip").first
         expect(chip).to_have_text("source 1")
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
-        body = panel.locator(".bp_source_ref_preview_body").first
+        body = panel.locator(".bp_source_ref_panel_list").first
         expect(body).to_contain_text("citation Remark A")
         expect(body).to_contain_text("page 42")
         expect(body).to_contain_text("page 43")
@@ -2940,6 +2945,39 @@ class TestPreviewRuntimeRegressions:
         assert abs(statement_uses_box["x"] - proof_uses_box["x"]) < 1
         assert abs(text_baseline(proof.locator(".bp_caption").first) - text_baseline(chip)) < 1
 
+        assert_no_runtime_errors(errors)
+
+    def test_closing_every_popup_cancels_a_popup_still_loading(self, server: str, page: Page):
+        """A popup whose content is still loading when every popup is closed, as Slides
+        do on each slide change, stays closed when the content arrives."""
+        errors = record_runtime_errors(page)
+        held = []
+        page.route("**/-verso-data/blueprint-html-cache.json", lambda route: held.append(route))
+        page.goto(f"{server}/Blueprint-Summary/")
+        wait_for_blueprint_render_api(page)
+        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+
+        trigger = page.locator(
+            '.bp_summary_item_head '
+            '.bp_summary_preview_wrap_active'
+            '[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
+        ).first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+        for _ in range(50):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert held, "the popup must be waiting on the preview cache"
+
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+        for route in held:
+            route.continue_()
+        page.wait_for_timeout(800)
+
+        # The pointer never left the trigger, so only the dismissal keeps it closed.
+        expect(page.locator(".bp_summary_preview_panel:not([hidden])")).to_have_count(0)
         assert_no_runtime_errors(errors)
 
     def test_bibliography_hover_does_not_throw_and_opens_panel(self, server: str, page: Page):

@@ -15,6 +15,7 @@ import VersoBlueprint.Informal.LeanCodePreview
 import VersoBlueprint.Informal.MetadataView
 import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Lib.PreviewResources
+import VersoBlueprint.Stylesheet
 
 /-!
 HTML primitives, row builders, and asset wiring used by the Blueprint summary renderer.
@@ -54,7 +55,7 @@ private def metadataPresentationOfMetadataEntryItem (item : MetadataEntryItem) :
 }
 
 -- Keep this binding in Lean so summary CSS edits ride along with command module rebuilds.
-def summaryCss := include_str "../summary.css"
+def summaryCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank (include_str "../summary.css")
 
 def summaryAssetBundle : BlueprintAssetBundle :=
   previewPanelAssetBundle (cssExtras := [summaryCss])

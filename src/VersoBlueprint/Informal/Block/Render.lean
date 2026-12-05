@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoManual
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Informal.MetadataView
+import VersoBlueprint.Lib.HoverRender
 
 namespace Informal
 
@@ -518,39 +519,37 @@ private def renderSourceRefPreviewItem (sourceRef : Source.Ref) : Verso.Output.H
     </li>
   }}
 
-/-- Source provenance is static, so its popup is server-rendered in the shared panel
-shell and shown by CSS while its chip is hovered or focused. -/
+/-- Source provenance is static: its list ships in a template, and the page runtime
+shows it in the shared panel shell, placed beside the chip, while the chip is hovered
+or focused. -/
 private def renderSourceRefPreview (sourceRefs : Array Source.Ref) : Verso.Output.Html :=
   open Verso.Output.Html in
   let chipText := sourceRefsChipText sourceRefs
   let chipTitle := sourceRefsChipTitle sourceRefs
   let panelTitle := sourceRefsPanelTitle sourceRefs
   let previewItems := sourceRefs.map renderSourceRefPreviewItem
-  {{
-    <div class="bp_source_ref_wrap">
-      <button type="button"
-          class="bp_relation_chip bp_source_ref_chip"
-          title={{chipTitle}}>
+  Informal.HoverRender.templatePreviewRoot
+    "bp_source_ref_wrap"
+    "bp_source_ref_trigger"
+    "bp_source_ref_trigger_active"
+    "bp_source_ref_tpl"
+    "data-bp-preview-id"
+    "bp-source-provenance"
+    panelTitle
+    "bp_source_ref_panel"
+    (titleAttr? := some "data-bp-preview-title")
+    {{
+      <button type="button" class="bp_relation_chip bp_source_ref_chip" title={{chipTitle}}>
         {{.text chipText}}
       </button>
-      <div class="bp_preview_panel bp_source_ref_panel" "data-bp-preview-placement"="anchored"
-          "data-bp-preview-open"="css">
-        <div class="bp_preview_panel_header">
-          <div class="bp_preview_panel_heading">
-            <div class="bp_preview_panel_eyebrow">"Source provenance"</div>
-            <div class="bp_preview_panel_titleline">
-              <div class="bp_preview_panel_title">{{.text panelTitle}}</div>
-            </div>
-          </div>
-        </div>
-        <div class="bp_preview_panel_body bp_source_ref_preview_body">
-          <ul class="bp_source_ref_panel_list">
-            {{previewItems}}
-          </ul>
-        </div>
-      </div>
-    </div>
-  }}
+    }}
+    {{
+      <ul class="bp_source_ref_panel_list">
+        {{previewItems}}
+      </ul>
+    }}
+    (eyebrow := "Source provenance")
+    (closeLabel := "Close source provenance")
 
 def renderSourceHeaderExtra? (sourceRefs : Array Source.Ref) : Option HeaderExtra :=
   if sourceRefs.isEmpty then

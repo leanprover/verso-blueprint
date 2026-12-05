@@ -117,8 +117,8 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   let codeData : InlineCodeData := {
     blockId := `status.inline.panel.block
     label := `status.inline.panel
-    definedDefs := #[{ name := `inlineDef, provedStatus := .proved }]
-    definedTheorems := #[{ name := `inlineThm, provedStatus := inlineProofGapStatus }]
+    definedDefs := #[{ kind := .defn, name := `inlineDef, provedStatus := .proved }]
+    definedTheorems := #[{ kind := .thm, name := `inlineThm, provedStatus := inlineProofGapStatus }]
   }
   let headingData : BlockData := {
     kind := .definition

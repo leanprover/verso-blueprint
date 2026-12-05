@@ -1505,10 +1505,11 @@ grafts, use the same rule. Statement headers retain empty dependency chips and a
 missing Lean association indicator; proof headers show their own dependencies
 without repeating statement-only group, used-by, markup, or Lean status controls.
 
-Relation chips open a popup on click. Custom renderers can set
-`PanelConfig.openMode` to `.hover` (the package default is the Lean constant
-`RelatedPanel.relationPanelOpenMode`, not a document option); a click then pins
-the popup. The popup closes
+Relation chips open a popup on click. A document that sets
+`verso.blueprint.relationPanels.openOnHover` opens them when the pointer rests on
+the chip instead, and closes them when it leaves; a click then keeps the popup
+open. Custom renderers choose with `PanelConfig.openMode`, or take the block's
+choice with `PanelConfig.forBlock`. The popup closes
 with Escape, its close button, or a click outside it. Opened from the keyboard,
 it takes focus to its first row, and closing it with focus inside returns focus
 to the chip. The popup header names the relation and its count (`Statement uses
@@ -2189,6 +2190,12 @@ prefixes with document-order block counts.
   - renders Lean, Rust, and external code panels as collapsed disclosure blocks,
     including panels produced by attribute-owned `{blueprint_node}` placements
     and `{includeBlueprintModule}`
+- `verso.blueprint.relationPanels.openOnHover`
+  - default: `false`
+  - opens each block's relation popups (uses, used by, group) on hover rather
+    than on click; a click still keeps a popup open. Grafts, Slides, and
+    `{blueprint_node}` placements follow the option in effect where the block,
+    or the placement, is elaborated
 - `verso.blueprint.trimTeXLabelPrefix`
   - default: `false`
   - trims TeX-style label prefixes when deriving Lean names

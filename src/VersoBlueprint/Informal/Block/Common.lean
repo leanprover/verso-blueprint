@@ -116,6 +116,11 @@ register_option verso.blueprint.foldProofs : Bool := {
   descr := "Enable proof folding in VersoBlueprint Lean code blocks (hide text after `by` behind a toggle)"
 }
 
+register_option verso.blueprint.relationPanels.openOnHover : Bool := {
+  defValue := false
+  descr := "Open each block's relation popups (uses, used by, group) when the pointer rests on their chip, rather than on click. A click still keeps a popup open."
+}
+
 register_option verso.blueprint.foldProofBlocks : Bool := {
   defValue := false
   descr := "Render VersoBlueprint proof blocks as collapsed details blocks"

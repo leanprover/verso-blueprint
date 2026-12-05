@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean.Data.Options
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Commands
 
@@ -15,7 +16,7 @@ register_option verso.blueprint.debug.commands : Bool := {
   descr := "Emit debug info logs for blueprint graph, summary, and bibliography commands"
 }
 
-def blueprintTokensCss : String := r##"
+def blueprintTokensCss : String := Informal.Stylesheet.mark Informal.Stylesheet.tokensRank r##"
 :root {
   --bp-color-surface: #ffffff;
   --bp-color-surface-muted: #f8fafc;
@@ -85,7 +86,7 @@ The shared preview panel shell. Every Blueprint popup uses it: a header with an
 eyebrow naming the kind of popup, a title and label link, and a close button; a
 scrolling body; and an optional footer. Role classes add only size and placement.
 -/
-def previewPanelCss : String := r##"
+def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.panelShellRank r##"
 .bp_preview_panel {
   --bp-preview-panel-radius: 0.625rem;
   box-sizing: border-box;
@@ -304,7 +305,7 @@ def previewPanelCss : String := r##"
 }
 "##
 
-def inlinePreviewCss : String := r##"
+def inlinePreviewCss : String := Informal.Stylesheet.mark Informal.Stylesheet.inlinePreviewRank r##"
 .bp_inline_preview_ref {
   cursor: help;
 }

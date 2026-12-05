@@ -34,6 +34,7 @@ import VersoBlueprint.Source.Data
 import VersoBlueprint.TeX.Cleanup
 import VersoBlueprint.TeX.Pdf
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Stylesheet
 
 namespace Informal.PreviewManifest
 
@@ -58,7 +59,7 @@ private def readJsonFileAs [FromJson α] (path : System.FilePath) (description :
     IO α := do
   decodeJsonAs path description (← readJsonFile path description)
 
-private def buildMetadataCss : String := r##"
+private def buildMetadataCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_build_metadata {
   display: flex;
   flex-wrap: wrap;
@@ -601,7 +602,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 17
+def manifestInternalSchemaVersion : Nat := 18
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -874,6 +875,8 @@ structure Entry extends Informal.BlockMetadata where
   foldProofBlock : Bool := false
   /-- Whether the associated Lean code panel is collapsed for this canonical traversal entry. -/
   foldCodeBlock : Bool := false
+  /-- Whether this entry's relation popups open on hover rather than on click. -/
+  relationPanelsOpenOnHover : Bool := false
   /-- Raw external markup attachments keyed by language and slot. -/
   externalMarkup : Array Informal.Data.ExternalMarkup := #[]
   /-- Original-source provenance attached to this entry. Lean entries may aggregate several nodes. -/
@@ -913,6 +916,7 @@ def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssess
   sourceLocation := entry.sourceLocation
   foldProofBlock := entry.foldProofBlock
   foldCodeBlock := entry.foldCodeBlock
+  relationPanelsOpenOnHover := entry.relationPanelsOpenOnHover
   count := 0
 }
 
@@ -2153,6 +2157,7 @@ private def blockSemanticManifestEntry
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
     foldProofBlock := preview.foldProofBlock
     foldCodeBlock := preview.foldCodeBlock
+    relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
     externalMarkup
     sources := preview.sourceRef.toArray
     uses := buildUsesRelations state blockData
@@ -2692,16 +2697,18 @@ def handleCliFlags
       pure (none, options, externalMarkupConfig)
 
 /--
-Blueprint's stylesheets in a fixed order. Emitted last, these win specificity ties
-against Verso's rules.
+Blueprint's own stylesheets, the ones marked by `Informal.Stylesheet.mark`, in a fixed
+order: by rank, then by content. Emitted last, these win specificity ties against
+Verso's rules. Stylesheets from Verso or the project are left where they are, even
+when they style Blueprint classes.
 
 Verso keeps `extraCss` in a `HashSet` and emits it in hash order, so without this the
 content of one stylesheet decides the cascade order of all the others. `extraCss` cannot
-be rewritten here, so each page carries these rules twice until Verso orders it.
+be rewritten here, so each page carries these rules twice until Verso orders it
+(roadmap card UPC-0027).
 -/
 def blueprintCascadeCss (blocks : Array String) : String :=
-  let isBlueprint (css : String) := css.contains "bp_" || css.contains "--bp-"
-  "\n\n".intercalate ((blocks.filter isBlueprint).qsort (· < ·)).toList
+  "\n\n".intercalate ((blocks.filter Informal.Stylesheet.isMarked).qsort (· < ·)).toList
 
 /-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
 its own styles, so Blueprint rules follow Verso's, and a project's own head entries

@@ -76,6 +76,7 @@ structure Occurrence where
   /-- Presentation defaults belong to the selected facet, not the semantic node. -/
   foldProofBlock : Bool := false
   foldCodeBlock : Bool := false
+  relationPanelsOpenOnHover : Bool := false
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-- The selected facet's occurrence metadata and body form one persisted record. -/

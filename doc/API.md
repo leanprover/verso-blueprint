@@ -742,7 +742,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 17. Rebuild generated sites to migrate.
+The internal manifest schema is version 18. Rebuild generated sites to migrate.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `workQueueItems` reports the next actionable statement or proof step from each
 node's assessment. A graph-free chapter has the same work queue as one that
@@ -1865,8 +1865,8 @@ callbacks, or generated preview code still need them directly.
 
 `hidePreviewSurfaces(root)` closes every preview panel under `root`. A panel
 with a surface from `createPreviewSurface` closes through that surface's
-`onClose`, so its owner's cleanup runs too. A static panel marked
-`data-bp-preview-open="css"` opens on CSS hover or focus and is left alone.
+`onClose`, so its owner's cleanup runs too, even for a panel that is still
+waiting for its content.
 
 Template-preview roots emitted by Lean carry `data-bp-template-preview-*`
 descriptor attributes. The shared runtime binds those descriptors on page load
@@ -2034,8 +2034,11 @@ or `authoredLabel`, and `{ facet: "statement" }` falls back to a statement-facet
 imports. `externalChecks` contains pairs of canonical names and statuses from
 the current capture. A null result in one of these pairs means the declaration
 could not be checked. Eager producers can supply a registration-time status.
-Inline facts carry their status in
-`literateDeclarations.definedDefs` and `definedTheorems`. Missing external
+Inline facts carry their status and the kind Lean gave each declaration
+(`"definition"`, `"theorem"`, `"axiom"`, `"opaque"`, `"quotient"`, `"inductive"`,
+`"constructor"` or `"recursor"`) in `literateDeclarations.definedDefs` and
+`definedTheorems`. `definedTheorems` holds the theorems; `definedDefs` holds every
+other declaration. Missing external
 references (`present: false`) are visible in this display inventory. The captured
 assessment is completion authority. A declaration-keyed preview or
 a missing facet is not an aggregate completeness certificate. `readManifestStatus`

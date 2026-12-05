@@ -85,3 +85,12 @@ def open_relation_popup(page: Page, chip: Locator) -> Locator:
     """
     chip.click()
     return page.locator(".bp_preview_panel.bp_relation_panel:not([hidden])")
+
+
+def open_source_popup(page: Page, chip: Locator) -> Locator:
+    """Hover a source provenance chip and return its popup.
+
+    The page runtime builds source popups from the chip's template, in the page body.
+    """
+    chip.hover()
+    return page.locator(".bp_preview_panel.bp_source_ref_panel:not([hidden])")

@@ -314,8 +314,8 @@ private def proofModel : Realization := {
     destination := ⟨key, none⟩, document
     source := Data.SourceLocationResult.unavailable "Synthetic inline metadata; no source lookup"
     payload := .leanInline {
-      definedDefs := #[{ name := inlineDef }]
-      definedTheorems := #[{ name := inlineTheorem }] } }
+      definedDefs := #[{ kind := .defn, name := inlineDef }]
+      definedTheorems := #[{ kind := .thm, name := inlineTheorem }] } }
   let expected := #[a, b, missing, inlineDef, inlineTheorem]
   let checkedRoles : Array (Name × Array Name) := #[
     (a, #[`statement, `proof]), (b, #[`proof]), (missing, #[`statement, `proof]),
