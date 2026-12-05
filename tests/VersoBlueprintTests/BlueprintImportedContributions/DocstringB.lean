@@ -5,5 +5,5 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintImportedContributions.DocstringBase
 
-/-- Second docstring candidate, belonging to another Lean declaration. -/
-@[blueprint "shared_docstring"] theorem docstringAttachmentB : True := trivial
+/-- Second docstring candidate opts out via `(docstring := false)` on a shared placeholder. -/
+@[blueprint "shared_docstring" (docstring := false)] theorem docstringAttachmentB : True := trivial

@@ -321,6 +321,11 @@ deriving FromJson, ToJson, Quote
 structure BlockOccurrence extends BlockPresentation where
   label : Data.Label
   isProof : Bool := false
+  /-- Whether this occurrence displays an adopted docstring rather than an authored body. -/
+  isAdoptedStatement : Bool := false
+  /-- Whether this occurrence is a default statement placement (such as `{blueprint_node}`)
+  whose body should resolve against the node's final captured default statement. -/
+  isDefaultPlacement : Bool := false
 deriving FromJson, ToJson, Quote
 
 /--
@@ -333,6 +338,12 @@ structure RenderNode extends BlockMetadata where
   from the legacy declaration display payload in that case. -/
   assessment : Option Realizations.NodeAssessment := none
   kind : Data.NodeKind := .lemma
+  hasAuthoredStatement : Bool := false
+  /-- Final selected default statement blocks for attribute-backed nodes, so
+  `{blueprint_node}` placements compiled before a later statement contribution
+  resolve against the captured final source rather than stale elaboration-time
+  blocks. -/
+  defaultStatementBlocks : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) := none
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
   statementExternalChecks : ExternalDeclarationChecks := #[]
@@ -340,7 +351,7 @@ structure RenderNode extends BlockMetadata where
   literateDeclarations : LiterateDeclarations := {}
   initialCount : Nat := 0
   occurrence : Option BlockOccurrence := none
-deriving FromJson, ToJson, Quote
+deriving FromJson, ToJson
 
 /-- A resolved rendering view, assembled from a node and a document occurrence. -/
 structure BlockData extends BlockMetadata, BlockPresentation where
@@ -351,8 +362,10 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   /-- Mathematical kind, independent of the rendered facet. -/
   kind : Data.NodeKind := .lemma
   isProof : Bool := false
+  isAdoptedStatement : Bool := false
+  isDefaultPlacement : Bool := false
   codeData : Option BlockCodeData := none
-deriving FromJson, ToJson, Quote
+deriving FromJson, ToJson
 
 /-- Match the same association selected by the facet's snapshot fold.
 Look up checks through the association's realization and full declaration
@@ -376,7 +389,10 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
     (name, status)
 
 def BlockData.visibleBody (data : BlockData) (blocks : Array α) : Array α :=
-  if !data.isProof && data.adoptedStatementAvailable == some false then #[] else blocks
+  if !data.isProof && data.isAdoptedStatement && data.adoptedStatementAvailable != some true then
+    #[]
+  else
+    blocks
 
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
@@ -386,8 +402,17 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
       none) : RenderNode := {
   label
   kind := node.kind
+  hasAuthoredStatement := node.hasAuthoredStatementBody
+  defaultStatementBlocks :=
+    if !node.hasAttributeAssociations then none
+    else if node.hasAuthoredStatementBody then
+      (node.authoredProseView `statement).map (·.blocks)
+    else if node.defaultAdoptedStatement?.isSome then
+      some #[]
+    else
+      (node.defaultProseView `statement).map (·.blocks)
   initialCount := node.count
-  adoptedStatementAvailable := if node.sources.any (·.adoption.isSome) then some false else none
+  adoptedStatementAvailable := if node.adoptedStatement?.isSome then some false else none
   externalRefs := node.nativeRefsOn `statement
   proofExternalRefs := node.nativeRefsOn `proof
   statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
@@ -411,6 +436,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
   label := data.label
   isProof := data.isProof
+  isAdoptedStatement := data.isAdoptedStatement
+  isDefaultPlacement := data.isDefaultPlacement
   toBlockPresentation := data.toBlockPresentation
 }
 
@@ -419,6 +446,8 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
   toBlockMetadata := node.toBlockMetadata
   kind := node.kind
   isProof := occurrence.isProof
+  isAdoptedStatement := occurrence.isAdoptedStatement
+  isDefaultPlacement := occurrence.isDefaultPlacement
   codeData := ({
     externalDecls := if occurrence.isProof then node.proofExternalRefs else node.externalRefs
     externalChecks := if occurrence.isProof then node.proofExternalChecks else node.statementExternalChecks
@@ -428,7 +457,11 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
 }
 
 def RenderNode.toBlockData (node : RenderNode) : BlockData :=
-  node.resolve (node.occurrence.getD { label := node.label, count := node.initialCount })
+  node.resolve (node.occurrence.getD {
+    label := node.label
+    count := node.initialCount
+    isAdoptedStatement := node.adoptedStatementAvailable.isSome && !node.hasAuthoredStatement
+  })
 
 /-- Whether this block's informal statement/proof shell should be collapsed. -/
 def BlockData.foldInformalShell (data : BlockData) : Bool :=
@@ -439,6 +472,7 @@ def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
   assessment := data.assessment
   toBlockMetadata := data.toBlockMetadata
   kind := data.kind
+  hasAuthoredStatement := !data.isProof && !data.isAdoptedStatement
   externalRefs := if data.isProof then #[] else data.codeData.map (·.externalDecls) |>.getD #[]
   proofExternalRefs := if data.isProof then data.codeData.map (·.externalDecls) |>.getD #[] else #[]
   statementExternalChecks := if data.isProof then #[] else data.codeData.map (·.externalChecks) |>.getD #[]

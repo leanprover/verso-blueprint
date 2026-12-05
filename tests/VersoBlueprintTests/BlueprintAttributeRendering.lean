@@ -435,4 +435,82 @@ private def hasCodeOnlyAttributePreview
       hasCodeOnlyAttributePreview moduleFiles
         "attr.exported.undocumented" "exportedUndocumentedDefinition"
 
+/-- Stale attribute docstring for same-doc placement test. -/
+@[blueprint "attr.placement.before.manual.sameDoc"]
+theorem placementBeforeManualSameDocThm : True := trivial
+
+/-- Stale attribute docstring for separate-doc placement test. -/
+@[blueprint "attr.placement.before.manual.separateDoc"]
+theorem placementBeforeManualSeparateDocThm : True := trivial
+
+#docs (Genre.Manual) placementBeforeManualSameDoc "Placement before later manual statement (same doc)" :=
+:::::::
+{blueprint_node "attr.placement.before.manual.sameDoc"}
+
+:::theorem "attr.placement.before.manual.sameDoc"
+Final authored Verso statement (same doc).
+:::
+:::::::
+
+#docs (Genre.Manual) placementBeforeManualSeparatePlacement "Placement compiled before later manual statement" :=
+:::::::
+{blueprint_node "attr.placement.before.manual.separateDoc"}
+:::::::
+
+#docs (Genre.Manual) placementBeforeManualSeparateOverride "Later manual statement in separate doc" :=
+:::::::
+:::theorem "attr.placement.before.manual.separateDoc"
+Final authored Verso statement (separate doc) with $`x + 1`.
+:::
+:::::::
+
+private def modelAfterPlacementOverrides : RenderModel := blueprint_render_model%
+
+private partial def collectProseBodies : Verso.Output.Html → Array String
+  | .element _ attrs contents =>
+    let here :=
+      if attrs.any (fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content") then
+        #[contents.render]
+      else #[]
+    here ++ collectProseBodies contents
+  | .seq items => items.foldl (init := #[]) fun acc item => acc ++ collectProseBodies item
+  | .text .. | .raw .. => #[]
+
+/- `{blueprint_node}` placed before a later manual statement on an attributed
+   theorem resolves both chapter prose and statement preview cache against the
+   final authored Verso statement, whether in the same document or a later one. -/
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let sameLabel := Name.mkSimple "attr.placement.before.manual.sameDoc"
+    let (sameHtml, _) ← renderManualDocHtmlAndState manualImpls placementBeforeManualSameDoc
+      (model := modelAfterPlacementOverrides)
+    let sameProse := collectProseBodies sameHtml
+    let sameFiles ← buildManualPreviewDataFiles manualImpls placementBeforeManualSameDoc
+      (model := modelAfterPlacementOverrides)
+    let samePreview := sameFiles.htmlCache.findHtml? (PreviewCache.statementKey sameLabel)
+
+    let sepLabel := Name.mkSimple "attr.placement.before.manual.separateDoc"
+    let (sepHtml, _) ← renderManualDocHtmlAndState manualImpls placementBeforeManualSeparatePlacement
+      (model := modelAfterPlacementOverrides)
+    let sepProse := collectProseBodies sepHtml
+    let sepFiles ← buildManualPreviewDataFiles manualImpls placementBeforeManualSeparatePlacement
+      (model := modelAfterPlacementOverrides)
+    let sepPreview := sepFiles.htmlCache.findHtml? (PreviewCache.statementKey sepLabel)
+
+    pure <|
+      sameProse.any (fun p => hasSubstr p "Final authored Verso statement (same doc).") &&
+      !sameProse.any (fun p => hasSubstr p "Stale attribute docstring for same-doc placement test.") &&
+      (samePreview.any fun html =>
+        hasSubstr html "Final authored Verso statement (same doc)." &&
+        !hasSubstr html "Stale attribute docstring for same-doc placement test.") &&
+      sepProse.any (fun p => hasSubstr p "Final authored Verso statement (separate doc) with" &&
+        hasSubstr p "<code class=\"bp_math inline\">x + 1</code>") &&
+      !sepProse.any (fun p => hasSubstr p "Stale attribute docstring for separate-doc placement test.") &&
+      (sepPreview.any fun html =>
+        hasSubstr html "Final authored Verso statement (separate doc) with" &&
+        hasSubstr html "<code class=\"bp_math inline\">x + 1</code>" &&
+        !hasSubstr html "Stale attribute docstring for separate-doc placement test.")
+
 end Verso.VersoBlueprintTests.BlueprintAttributeRendering

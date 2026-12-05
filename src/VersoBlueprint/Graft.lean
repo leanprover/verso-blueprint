@@ -175,6 +175,12 @@ block_extension Block.blueprintGraftNode (placement : Informal.Graft.Placement) 
         (fun err => s!"Malformed Blueprint placement ({err}): {data}")
       | pure none
     if let some occurrence := placement.statement then
+      if occurrence.isDefaultPlacement && !placement.statementResolved then
+        if let some renderNode := Informal.TraversalIndex.Nodes.node? (← get) occurrence.label then
+          if let some finalBlocks := renderNode.defaultStatementBlocks then
+            if placement.elaboratedStatementJson != some (toJson finalBlocks).compress then
+              let updated := Informal.Graft.Block.blueprintGraftNode { placement with statementResolved := true }
+              return some (Verso.Doc.Block.other { updated with id := some id } finalBlocks)
       Informal.registerTraversedBlock id occurrence contents
         (showsCode := placement.showsCode)
     if placement.showsCode then

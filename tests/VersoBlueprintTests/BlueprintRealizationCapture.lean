@@ -1510,7 +1510,7 @@ run_cmd liftTermElabM do
       owner == label && diagnostic.subject == declaration.toString &&
         diagnostic.code == "unsupported-docstring-extension" &&
         diagnostic.message == "Compiled highlighted local variable has no captured local-context binder identity"
-    let statement := (⟨label, `verso⟩ : RealizationKey).forRole `statement
+    let statement := (⟨label, `docstring⟩ : RealizationKey).forRole `statement
     let some model := snapshot.registry.realization? statement
       | throwError "Missing compiled docstring realization for {label}"
     let #[key] := model.documents | throwError "Expected one docstring selection for {label}"

@@ -113,7 +113,7 @@ def environmentSelection? (env : Environment) (label : Name) : Option Selection 
   let node ← state.inventory.get? label
   let (facet, preview) ←
     PreviewCache.Facet.select? fun facet =>
-      if facet == .statement && node.sources.any (·.adoption.isSome) then none
+      if facet == .statement && node.defaultAdoptedStatement?.isSome then none
       else nodeFacetPreview? node facet
   pure <| Selection.ofBlocks label facet preview
 

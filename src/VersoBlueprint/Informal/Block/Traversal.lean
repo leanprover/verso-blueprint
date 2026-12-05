@@ -58,13 +58,19 @@ def registerBlockPreviewData
       (sourceRef := blockData.sourceRef) with
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock
+    isAuthoredStatement :=
+      !blockData.isProof && !blockData.isAdoptedStatement && !blockData.isDefaultPlacement &&
+        !contents.isEmpty
   }
   let existingPreview? := Informal.TraversalIndex.TraversalPreviews.entry? (← get) previewKey
   let fillsPlaceholder :=
     previewData.hasRenderedBody &&
       !existingPreview?.any (·.hasRenderedBody)
+  let supersedesNonAuthored :=
+    previewData.isAuthoredStatement &&
+      !existingPreview?.any (·.isAuthoredStatement)
   let sameWriter := existingPreview?.any (·.target == some id)
-  if existingPreview?.isNone || sameWriter || fillsPlaceholder then
+  if existingPreview?.isNone || sameWriter || fillsPlaceholder || supersedesNonAuthored then
     let path := (← read).path
     let _ ← Verso.Genre.Manual.externalTag id path s!"--informal-preview-{previewKey}"
     modify λ s => Informal.TraversalIndex.TraversalPreviews.saveSelected s id previewData

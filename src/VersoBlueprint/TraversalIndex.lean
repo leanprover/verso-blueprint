@@ -323,8 +323,19 @@ def capture (state : Informal.Environment.State)
     let rendered := Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
       (assessmentFor? label) acceptedChecks
     if let some snapshot := snapshot? then
-      if let some source := node.sources.find? (·.adoption.isSome) then
-        { rendered with adoptedStatementAvailable := some (adoptedStatementVerified snapshot source) }
+      if let some source := node.adoptedStatement? then
+        let verified := adoptedStatementVerified snapshot source
+        let defaultStatementBlocks :=
+          if node.hasAttributeAssociations && !node.hasAuthoredStatementBody then
+            if verified then
+              match source.payload with
+              | .prose body (.adopted _) => some body.blocks
+              | _ => some #[]
+            else some #[]
+          else rendered.defaultStatementBlocks
+        { rendered with
+          adoptedStatementAvailable := some verified
+          defaultStatementBlocks }
       else rendered
     else rendered
 

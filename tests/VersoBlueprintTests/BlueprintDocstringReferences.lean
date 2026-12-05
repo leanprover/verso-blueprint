@@ -21,7 +21,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
 #eval show CoreM Bool from do
   let state := Informal.Environment.informalExt.getState (← getEnv)
   let some node := state.inventory.get? (Name.mkSimple "attr.doc.source") | return false
-  let some statement := node.proseView `verso `statement | return false
+  let some statement := node.proseView `docstring `statement | return false
   let some proof := node.proseView `verso `proof | return false
   let some late := state.inventory.get? (Name.mkSimple "attr.doc.late") | return false
   pure <|
@@ -147,7 +147,7 @@ def rejectedLinkMetadata : Nat := 0
     throwError "The attribute must not claim inherited prose or its dependencies"
   let some fallback ← Informal.Environment.getNodeInventory? (Name.mkSimple "attr.doc.markdownFallback")
     | throwError "Unsupported Markdown prevented native registration"
-  let some body := fallback.proseView `markdown `statement | throwError "Missing Markdown fallback"
+  let some body := fallback.proseView `docstring `statement | throwError "Missing Markdown fallback"
   let #[.para #[.text text]] := body.blocks | throwError "Expected a plain-text fallback"
   unless text.contains "Before the Markdown separator.\n\n---\n\nAfter the Markdown separator." &&
       (fallback.nativeRefsOn `statement).size == 1 do

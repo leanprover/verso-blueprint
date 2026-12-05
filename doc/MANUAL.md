@@ -572,11 +572,14 @@ payloads such as Lean name links. Unknown extensions produce a diagnostic and
 leave the native declaration available. Rebuild the owning module to update the
 selected comment, including when the declaration occurs inside a Lean fence.
 
-For authored realization endpoints, use the `markdown` base name with role
-`statement` for a default Markdown docstring. A `doc.verso` docstring uses the
-`verso` base name with role `statement`, and a `:::proof` body uses `verso` with
-role `proof`. Update any Markdown docstring endpoint that used the old `verso`
-base name to `markdown`.
+For authored realization endpoints, use the `docstring` base name with role
+`statement` for any Lean declaration docstring (whether written in plain
+Markdown or under `set_option doc.verso true`; the syntax format is recorded in
+`context.language`, so toggling `doc.verso` preserves the endpoint identity).
+Use `verso` with role `statement` for an authored `:::theorem` / `:::definition`
+body and `verso` with role `proof` for a `:::proof` body. Pass
+`(docstring := false)` to `@[blueprint]` to omit a declaration's docstring from
+Blueprint capture.
 
 Importing `VersoBlueprint` registers Lean docstring handlers for the same
 `Informal.uses` and `Informal.bpref` names used in Manual prose. Enable
@@ -998,8 +1001,9 @@ For all natural numbers $`a`, $`b`, and $`c`, addition is associative.
 This links the Blueprint entry to an existing Lean declaration without copying
 the declaration body into the chapter.
 
-To use an imported declaration’s own docstring as the informal statement, set
-`leanDocstring` to one canonical name from `lean` and leave the statement body empty.
+To track an imported declaration’s own docstring alongside a Blueprint node (or
+use it as the displayed informal statement when the directive body is empty), set
+`leanDocstring` to one canonical name from `lean`:
 
 ```md
 :::theorem "public_half_plane" (lean := "LFunction_ne_zero_of_half_lt_re") (leanDocstring := "LFunction_ne_zero_of_half_lt_re")
@@ -1008,9 +1012,13 @@ To use an imported declaration’s own docstring as the informal statement, set
 
 The chapter owns this selection under its `verso.blueprint.project`. The declaration
 and its source ranges belong to the upstream package. A direct Markdown or Verso
-comment supplies a separate statement realization. Add a normal `:::proof` to
-supply independently authored proof prose. An explicit statement body conflicts
-with adoption. A declaration list still selects exactly one docstring.
+comment supplies the `docstring` statement realization (with its syntax format
+recorded in `context.language`). If the directive also includes a Verso body,
+the Verso body supplies the `verso` statement realization and takes display
+precedence while both realizations remain independently addressable for
+correspondence claims and reviews. Add a normal `:::proof` to supply
+independently authored proof prose. A declaration list still selects exactly one
+docstring.
 
 Capture selects the direct docstring from the loaded declaration's compiled
 metadata, including server metadata in module-system imports. Rebuild the owner

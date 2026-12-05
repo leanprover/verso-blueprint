@@ -109,7 +109,7 @@ Note the difference between **source** and **target** roles for proposition defi
 - **Unknown target (`missing-target`):** Fix typos (for example `def: h` vs `def:h`) or references pointing at a `:::group` container rather than a statement node.
 - **Prose-only prerequisite (`missing-native-contract`):** A Lean-backed node depending on a prose-only node still renders and passes `vbp check`, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
 - **Statement-only `proofUses` / proof `(lean := ...)`:** Proposition definitions (`def P : Prop := ...`) and `Prop` axioms have only a statement role in `v4.37`; move their dependencies to statement `uses` and attach them on the statement block.
-- **Adopted docstrings (`leanDocstring`) and `@[inherit_doc]`:** In `v4.37`, `(leanDocstring := "Pkg.Decl")` adopts the compiled docstring of a present imported declaration listed in `(lean := ...)` when the statement directive body is empty. Bound prose requires the declaration's own direct docstring rather than `@[inherit_doc]`.
+- **Adopted docstrings (`leanDocstring`) and `@[inherit_doc]`:** In `v4.37`, `(leanDocstring := "Pkg.Decl")` tracks the compiled docstring of a present imported declaration listed in `(lean := ...)` under the `docstring` realization (and displays it as the statement when the directive body is empty; when a Verso body is also present, both `verso` and `docstring` realizations coexist). Bound prose requires the declaration's own direct docstring rather than `@[inherit_doc]`.
 
 ## 6. Understanding Work-Queue and Status Changes
 

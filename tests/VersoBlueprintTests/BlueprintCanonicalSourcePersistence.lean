@@ -129,6 +129,20 @@ run_cmd Lean.Elab.Command.liftCoreM do
     CanonicalNativePersistence.rejected "invalid-use-destination" <|
       Environment.contribute label { uses := #[{
         node := `sibling, role := `proof, reference := { label := `target } }] }
+    -- Public registration rejects docstring origins targeting the `verso` realization.
+    let freshLabel := Name.mkSimple "storage.docstring.destination.control"
+    CanonicalNativePersistence.rejected "invalid-docstring-adoption" <|
+      Environment.contribute freshLabel { sources := #[{ source with
+        destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
+        document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
+        payload := .prose { sourceText := none, blocks := #[.para #[.text "Forged adoption"]] }
+          (.adopted { consumerModule := ← getMainModule, canonical := `storedInline, moduleName := `Owner, package := none }) }] }
+    CanonicalNativePersistence.rejected "invalid-own-docstring" <|
+      Environment.contribute freshLabel { sources := #[{ source with
+        destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
+        document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
+        payload := .prose { sourceText := none, blocks := #[.para #[.text "Forged attribute docstring"]] }
+          (.attribute { moduleName := ← getMainModule, canonical := `storedInline }) }] }
     -- A source/native context mismatch also rejects when each group is valid alone.
     let leanSource := (sources.find? (·.context.language == `lean)).get!
     CanonicalNativePersistence.rejected "source-context-mismatch" <|

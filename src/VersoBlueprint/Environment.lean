@@ -33,6 +33,9 @@ structure DirectiveDraft extends Data.NodeContribution where
   externalRefs : Array ExternalRef := #[]
   /-- Explicit external docstring plus its directly observed format. -/
   adoption : Option (SourceData.AdoptedDocstring × Name) := none
+  adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
+  /-- Whether this directive supplies an authored Verso body rather than only metadata or an adoption. -/
+  hasAuthoredBody : Bool := true
   priority : Option String := none
   uses : Array SourceData.UseDeclaration := #[]
 deriving Inhabited, Repr
@@ -498,12 +501,13 @@ def contributeAttribute (fact : Record) (payload : SourceData.Registration) : Co
   let messageCount := (← Core.getMessageLog).reportedPlusUnreported.size
   commitContribution fact.label payload [fact] (some (do return !(← hasErrorsSince messageCount)))
 
-def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind) : m Bool := do
+def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
+    (incomingHasAuthoredBody : Bool := true) : m Bool := do
   let { inventory, activeDirective, .. } := informalExt.getState (← getEnv)
   match (kind, inventory.get? label, activeDirective.isNone) with
   | (.statement _, none, true) => return true
   | (.statement _, some node, true) =>
-    if !node.hasStatementBody then
+    if !incomingHasAuthoredBody || !node.hasAuthoredStatementBody then
       return true
     else do
       logError m!"Label {label} already defined"
@@ -527,11 +531,13 @@ def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind) : m Bool :
 private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Nat) (ref : Syntax)
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
     CoreM SourceData.Registration := do
-  let format := current.adoption.map (·.2) |>.getD `verso
-  let origin := current.adoption.map (fun (selection, _) => SourceData.ProseOrigin.adopted selection) |>.getD .authored
-  let sources ← if blocks.isEmpty && current.adoption.isNone then pure #[] else
-    pure #[← sourceAt current.label format (some current.role) format
-      (.prose { sourceText, blocks } origin) ref]
+  let mut sources : Array SourceData.SourceSelection := #[]
+  if !blocks.isEmpty then
+    sources := sources.push <| ← sourceAt current.label `verso (some current.role) `verso
+      (.prose { sourceText, blocks } .authored) ref
+  if let some (selection, format) := current.adoption then
+    sources := sources.push <| ← sourceAt current.label `docstring (some current.role) format
+      (.prose { sourceText := none, blocks := current.adoptedBlocks } (.adopted selection)) ref
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     sources
@@ -601,7 +607,8 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let messageCount := (← liftM Core.getMessageLog).reportedPlusUnreported.size
     let frame ← prepare
     let kind := frame.kind.map InProgressKind.statement |>.getD .proof
-    if (← hasErrorsSince messageCount) || !(← checkLabelAndNesting frame.label kind) then return none
+    if (← hasErrorsSince messageCount) ||
+        !(← checkLabelAndNesting frame.label kind frame.hasAuthoredBody) then return none
     modify fun state => { state with activeDirective := some frame }
     let (value, blocks, sourceText) ← body
     if ← hasErrorsSince messageCount then return none
@@ -613,6 +620,13 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let some node ← commitContribution frame.label contribution fact?.toList | return none
     modify fun state => { state with activeDirective := none }
     return some (value, node.count)
+
+def setAdoptedBlocks (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : m Unit := do
+  match (informalExt.getState (← getEnv)).activeDirective with
+  | none => pure ()
+  | some current =>
+    modify fun state =>
+      { state with activeDirective := some { current with adoptedBlocks := blocks } }
 
 def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
   match (informalExt.getState (← getEnv)).activeDirective with

@@ -54,13 +54,13 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
     pure (
       theoremNode.kind == .theorem &&
       theoremNode.hasAssociatedCode &&
-      (theoremNode.proseView `markdown `statement).isSome &&
+      (theoremNode.proseView `docstring `statement).isSome &&
       definitionNode.kind == .definition &&
       definitionNode.hasAssociatedCode &&
-      (definitionNode.proseView `markdown `statement).isSome &&
+      (definitionNode.proseView `docstring `statement).isSome &&
       inductiveNode.kind == .definition &&
       inductiveNode.hasAssociatedCode &&
-      (inductiveNode.proseView `markdown `statement).isSome &&
+      (inductiveNode.proseView `docstring `statement).isSome &&
       undocumentedNode.kind == .definition &&
       undocumentedNode.hasAssociatedCode
     )
@@ -176,7 +176,7 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
 
 /-- Imported statement payloads should keep empty deps and at least one preview source. -/
 private def importedStatementExportOk (node : Informal.Data.NodeInventory) : Bool :=
-  match node.proseView `markdown `statement with
+  match node.proseView `docstring `statement with
   | some st => (node.usesOn `statement).isEmpty &&
       st.hasBody
   | none => false
@@ -206,21 +206,58 @@ A Verso proof of the Markdown statement.
 :::
 :::::::
 
-/-- error: Label «attr.exported.theorem» already defined -/
-#guard_msgs in
-#docs (Verso.Genre.Manual) competingStatement "Competing statement" :=
+-- An authored Verso statement cleanly coexists alongside an imported `@[blueprint]`
+-- docstring (`verso` and `docstring` are distinct realizations; `verso` wins display).
+#docs (Verso.Genre.Manual) coexistingVersoStatement "Coexisting Verso statement" :=
 :::::::
 :::theorem "attr.exported.theorem"
-A competing Verso statement.
+An authored Verso statement alongside the Lean docstring.
 :::
 :::::::
+
+-- A second authored Verso statement on the same label is still rejected.
+/-- error: Label «attr.exported.theorem» already defined -/
+#guard_msgs in
+#docs (Verso.Genre.Manual) duplicateVersoStatement "Duplicate Verso statement" :=
+:::::::
+:::theorem "attr.exported.theorem"
+A second authored Verso statement.
+:::
+:::::::
+
+-- Reverse order: authored Verso statement first, `@[blueprint]` with docstring second,
+-- plus `(docstring := false)` opt-out and duplicate-docstring error.
+#docs (Verso.Genre.Manual) reverseOrderDoc "Reverse order statement" :=
+:::::::
+:::theorem "attr.reverse.coexist"
+Authored Verso statement registered first.
+:::
+:::::::
+
+/-- Lean docstring registered after the Verso statement. -/
+@[blueprint "attr.reverse.coexist"]
+theorem reverseCoexistThm : True := trivial
+
+/-- Second Lean docstring opts out via `(docstring := false)`. -/
+@[blueprint "attr.reverse.coexist" (docstring := false)]
+theorem reverseCoexistOptOut : True := trivial
+
+/--
+error: Label «attr.reverse.coexist»: duplicate-source: realization 'docstring' already has a statement source
+-/
+#guard_msgs (error) in
+/-- Second competing Lean docstring without opt-out must fail. -/
+@[blueprint "attr.reverse.coexist"]
+theorem reverseCoexistDuplicate : True := trivial
 
 run_cmd liftTermElabM do
   let markdownLabel := Name.mkSimple "attr.exported.theorem"
   let versoLabel := Name.mkSimple "attr.hybrid.verso_docstring"
+  let reverseLabel := Name.mkSimple "attr.reverse.coexist"
   let raw := Realizations.Capture.Raw.ofState (← importedState)
   let plan := Realizations.Capture.plan { raw with
-    nodes := raw.nodes.filter fun (label, _) => label == markdownLabel || label == versoLabel }
+    nodes := raw.nodes.filter fun (label, _) =>
+      label == markdownLabel || label == versoLabel || label == reverseLabel }
   let snapshot ← match ← Realizations.Capture.observe plan with
     | .ok observations =>
       match Realizations.Capture.evaluate plan observations with
@@ -229,18 +266,30 @@ run_cmd liftTermElabM do
     | .error issues => throwError "Docstring observation failed: {repr issues}"
   unless snapshot.diagnostics.isEmpty do
     throwError "Docstring capture reported diagnostics: {repr snapshot.diagnostics}"
-  for (label, format, role, marker) in #[
-      (markdownLabel, `markdown, `statement, "Exported theorem used to verify `@[blueprint]` persistence across imports."),
-      (markdownLabel, `verso, `proof, "A Verso proof of the Markdown statement."),
-      (versoLabel, `verso, `statement, "structurally emphasized Verso docstring body")] do
-    let key := Realizations.RealizationKey.forRole ⟨label, format⟩ role
+  for (label, baseName, format, role, marker) in #[
+      (markdownLabel, `docstring, `markdown, `statement, "Exported theorem used to verify `@[blueprint]` persistence across imports."),
+      (markdownLabel, `verso, `verso, `statement, "An authored Verso statement alongside the Lean docstring."),
+      (markdownLabel, `verso, `verso, `proof, "A Verso proof of the Markdown statement."),
+      (versoLabel, `docstring, `verso, `statement, "structurally emphasized Verso docstring body"),
+      (reverseLabel, `verso, `verso, `statement, "Authored Verso statement registered first."),
+      (reverseLabel, `docstring, `markdown, `statement, "Lean docstring registered after the Verso statement.")] do
+    let key := Realizations.RealizationKey.forRole ⟨label, baseName⟩ role
     let some model := snapshot.registry.realization? key
-      | throwError "Missing {format} {role} realization for {label}"
+      | throwError "Missing {baseName}/{format} {role} realization for {label}"
     let some document := snapshot.registry.documents.find? fun doc => model.documents.contains doc.key
-      | throwError "Missing document for {format} {role} of {label}"
+      | throwError "Missing document for {baseName}/{format} {role} of {label}"
     unless model.context.language == format && document.key.context == model.context &&
         document.text.contains marker && (format != `markdown || document.text.trimAscii.toString == marker) do
-      throwError "Captured {format} {role} lost its source context or bytes: {repr document}"
+      throwError "Captured {baseName}/{format} {role} lost its source context or bytes: {repr document}"
+  -- In both orders, `defaultProseView` displays the authored `verso` statement over `docstring`.
+  for (labelStr, expectedText) in #[
+      ("attr.exported.theorem", "An authored Verso statement alongside the Lean docstring."),
+      ("attr.reverse.coexist", "Authored Verso statement registered first.")] do
+    let some node ← importedNode? labelStr | throwError "Missing node {labelStr}"
+    let some shown := node.defaultProseView `statement | throwError "Missing defaultProseView for {labelStr}"
+    let some versoBody := node.proseView `verso `statement | throwError "Missing verso prose for {labelStr}"
+    unless reprStr shown == reprStr versoBody && shown.sourceText == some expectedText do
+      throwError "Expected defaultProseView for {labelStr} to prefer authored verso statement"
 
 -- Presentation paths can change without changing compiled document identity.
 run_cmd liftTermElabM do
