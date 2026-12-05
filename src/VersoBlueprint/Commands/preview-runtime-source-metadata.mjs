@@ -1,37 +1,55 @@
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 import { requireBlueprintDataApi } from "./preview-runtime-base.mjs";
 
-// Preserve own `manifestEntry` presence explicitly across JSON serialization:
-// JSON.stringify drops non-enumerable properties and `undefined` values, which
-// would otherwise allow an outer wrapper carrying `sources` to masquerade as a
-// direct manifest entry.
-function serializeSourceInput(source) {
-  if (source !== null && typeof source === "object" && !Array.isArray(source) &&
-      Object.hasOwn(source, "manifestEntry")) {
-    const nested = source.manifestEntry;
-    return JSON.stringify({
-      ...source,
-      manifestEntry: nested === undefined ? null : nested,
-    });
-  }
-  return JSON.stringify(source) ?? "null";
+const EMPTY_PROBE = { isObject: false, key: "", hasMarker: false, sourceDocIds: [] };
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function probeEntry(value) {
+  if (!isPlainObject(value)) return EMPTY_PROBE;
+  const key = typeof value.key === "string" ? value.key : "";
+  const hasMarker =
+    typeof value.authoredLabel === "string" ||
+    typeof value.targetKind === "string" ||
+    typeof value.facet === "string" ||
+    Array.isArray(value.sources) ||
+    Array.isArray(value.externalMarkup) ||
+    Array.isArray(value.leanCodePreviewKeys);
+  const sourceDocIds = Array.isArray(value.sources)
+    ? value.sources.map(ref =>
+        isPlainObject(ref) && typeof ref.document === "string" ? ref.document : "")
+    : [];
+  return { isObject: true, key, hasMarker, sourceDocIds };
+}
+
+function buildInspectInput(source, resolvedEntry) {
+  const isObj = isPlainObject(source);
+  const hasOwnManifestEntry = isObj && Object.hasOwn(source, "manifestEntry");
+  return {
+    stringKey: typeof source === "string" ? source : "",
+    hasOwnManifestEntry,
+    nested: hasOwnManifestEntry ? probeEntry(source.manifestEntry) : EMPTY_PROBE,
+    outer: isObj ? probeEntry(source) : EMPTY_PROBE,
+    resolved: probeEntry(resolvedEntry),
+  };
 }
 
 // Lean owns entry selection and reference normalization. The host owns fetching
 // and reattaches original objects; it never exposes serialized entry/span clones.
 export async function resolveSourceMetadata(source, options) {
   const opts = options && typeof options === "object" ? options : {};
-  const sourceJson = serializeSourceInput(source);
   const { program, entries } = await getBlueprintProgram();
   const inspect = entry => {
-    const output = JSON.parse(program.call(entries.manifestInspectSource, sourceJson,
-      JSON.stringify(entry)));
-    if (!output.ok) throw new Error(output.error || "Source metadata resolution failed");
-    if (output.abiVersion !== 1 || output.results?.length !== 1 ||
-        output.results[0].kind !== "sourceMetadata" || output.results[0].requestId !== "source") {
+    const result = program.call(entries.manifestInspectSource, buildInspectInput(source, entry));
+    if (!result || typeof result !== "object" || Array.isArray(result) ||
+        typeof result.ok !== "boolean" || typeof result.key !== "string" ||
+        typeof result.reason !== "string" || typeof result.target !== "string" ||
+        !Array.isArray(result.documentIds)) {
       throw new Error("Invalid source metadata response");
     }
-    return output.results[0];
+    return result;
   };
   let result = inspect(null);
   let fetchedEntry = null;
@@ -39,28 +57,35 @@ export async function resolveSourceMetadata(source, options) {
     fetchedEntry = await requireBlueprintDataApi(opts).loadManifestEntry(result.key, opts);
     if (fetchedEntry) result = inspect(fetchedEntry);
   }
-  const manifestEntry = !result.manifestEntry ? null :
-    result.inputEntryIsNested === true ? source.manifestEntry :
-    result.inputEntryIsNested === false ? source : fetchedEntry;
-  if (result.manifestEntry && !manifestEntry) throw new Error("Source entry missing from host");
+  const manifestEntry =
+    result.target === "nested" ? source.manifestEntry :
+    result.target === "outer" ? source :
+    result.target === "resolved" ? fetchedEntry :
+    null;
+  if (result.target && !manifestEntry) {
+    throw new Error("Source entry missing from host");
+  }
   const resolved = { ok: result.ok, key: result.key, reason: result.reason, manifestEntry, sources: [] };
   if (!result.ok) return resolved;
   const refs = manifestEntry.sources;
-  if (!Array.isArray(refs) || refs.length !== result.sources.length) {
+  if (!Array.isArray(refs) || refs.length !== result.documentIds.length) {
     throw new Error("Source reference count mismatch");
   }
   const dataApi = requireBlueprintDataApi(opts);
   const documents = new Map();
-  const ids = [...new Set(result.sources.map(ref => ref.documentId).filter(Boolean))];
+  const ids = [...new Set(result.documentIds.filter(Boolean))];
   await Promise.all(ids.map(async id => documents.set(id, await dataApi.loadSourceDocument(id, opts))));
   return {
     ...resolved,
-    sources: result.sources.map((ref, index) => {
+    sources: result.documentIds.map((documentId, index) => {
       const original = refs[index];
-      const sourceRef =
-        original && typeof original === "object" && !Array.isArray(original) ? original : {};
-      return { sourceRef, documentId: ref.documentId, document: documents.get(ref.documentId) || null,
-        spans: Array.isArray(sourceRef.spans) ? sourceRef.spans : [] };
+      const sourceRef = isPlainObject(original) ? original : {};
+      return {
+        sourceRef,
+        documentId,
+        document: documents.get(documentId) || null,
+        spans: Array.isArray(sourceRef.spans) ? sourceRef.spans : [],
+      };
     }),
   };
 }

@@ -59,24 +59,24 @@ generator or a replacement for `lake exe vbp build`.
 
 ## Manifest resolver
 
-`VersoBlueprintRuntime.ManifestResolver` is a pure, document-independent resolver
-for generated manifest entries, groups, declarations and source provenance. It
-validates a manifest once into an immutable `PreparedManifest`, then answers
-batches without rebuilding the index. Source metadata accepts a preview key,
-a direct entry, or a render result carrying an entry/key. Direct entries take
-precedence; fetching, load status, retries and browser object identity remain
-host responsibilities.
+`VersoBlueprintRuntime.ManifestPolicy` owns the pure, dependency-free selection
+and source-provenance policy shared by both `VersoBlueprintRuntime.ManifestResolver`
+(the native JSON oracle) and the browser VIR program (`VersoBlueprintVir.Program`).
+Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
+the published `.irpkg` package set substantially and avoids JSON parsing inside
+the Wasm interpreter.
 
-`createPreviewData().resolveLabel` and `.resolveDeclaration` use this policy
-through the site's shared VIR program. A data API prepares its manifest lazily,
-once per cache revision, projecting only the lookup and group-join fields
-(omitting graphs, assessments, rendered code, external-markup bodies, relations,
-and sources). Queries request key-only results (`includeEntry: false`) and
-reattach the original host entry and source-location objects without cloning
-JSON payloads. Treat loaded manifests as immutable; use the existing
-reset/setter methods to replace them.
-Pending fetches and resolver preparation follow the current cache revision after
-a reset, including warm-cache resets; obsolete completions cannot return a
+`createPreviewData().resolveLabel` and `.resolveDeclaration` invoke this policy
+through the site's shared VIR program using zero-copy `Js.Object` index handles
+built once during host manifest decoding (`decodeBlueprintManifestFile`). No
+manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
+only the candidate entries for the requested label or declaration and returns a
+typed lookup result whose `key` reattaches the original host entry and
+source-location objects without cloning. Treat loaded manifests as immutable; use
+the existing reset/setter methods to replace them.
+Pending fetches and runtime startup follow the current cache revision after a
+reset, including warm-cache resets; revision validation and the synchronous VIR
+lookup execute in the same continuation so obsolete completions cannot return a
 previous manifest's entries or a spurious missing-label result.
 
 Fetching, manifest and group decoding, and status/retry behavior remain
@@ -88,14 +88,14 @@ runtime served over HTTP. Direct Node file loading does not provide that browser
 resource environment. The JSON campaign covers generated-data values, not
 arbitrary cyclic objects or callbacks supplied by a JavaScript application.
 
-Source-provenance policy also runs in Lean. It inspects only the requested input,
-then may ask the host to fetch its manifest entry by key. An explicit optional
-origin flag identifies the original direct/nested entry; the browser does not
-repeat the classification policy. Lean normalizes source-document IDs and the
-host fetches each distinct document once, preserving original reference and span
-arrays. Direct entries without document IDs require no manifest fetch. This path
-does not construct a full manifest index in VIR. Group/document loading remains
-ordinary host-map access, not a second runtime or transport layer.
+Source-provenance policy also runs in Lean via a typed `program.call` boundary
+(no JSON serialization). The browser probes own-property `manifestEntry` presence
+explicitly and passes only structural markers and document IDs; Lean classifies
+the direct/nested/resolved entry and normalizes document IDs, then the host
+fetches each distinct document once while preserving original entry, reference,
+and span object identities. Direct entries without document IDs require no
+manifest fetch. Group/document loading remains ordinary host-map access, not a
+second runtime or transport layer.
 
 The fixture expectations, native reference campaign and real-browser consumer
 and lifetime gates are:
@@ -121,7 +121,8 @@ or example asset is needed by a production site. Builds prepare the program
 through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
-`Commands/blueprint-vir-client.mjs` owns the single lazy program and its disposal.
+`Commands/blueprint-vir-client.mjs` owns the single lazy program, opt-in idle
+pre-warming (`prewarmBlueprintProgram`), and disposal.
 Application bridges own argument encoding, result checks and JS object identity;
 they use VIR's existing `program.call`, not a separate invocation framework.
 The program is shared by concurrent calls and separate preview API instances on
@@ -168,12 +169,13 @@ attachment in preference order, skips native preferences, and preserves the
 existing missing-markup/missing-renderer failure precedence. The caller handles
 the native-preview path before requesting external-markup fallback.
 
-For this VIR pin, production and the example invoke a supported `String → String`
-export with ordinary JSON. Requests contain only normalized language/slot descriptors,
-content-presence flags and renderer-availability flags. Results identify the
-original attachment and preference by index. Raw source, provenance and
-renderer functions never round-trip through Lean; JavaScript retains their
-identity and uses VBP's existing host rendering helper.
+Production and the example invoke `VersoBlueprint.ExternalMarkup.selectMarkup`
+directly through VIR's typed `program.call` boundary (no JSON serialization).
+Requests contain only normalized language/slot descriptors, content-presence flags
+and renderer-availability flags. Results identify the original attachment and
+preference by index. Raw source, provenance and renderer functions never
+round-trip through Lean; JavaScript retains their identity and uses VBP's existing
+host rendering helper.
 
 String normalization remains in the JS adapter, using the existing browser
 normalizers: ECMAScript trimming and Unicode lowercasing are not silently

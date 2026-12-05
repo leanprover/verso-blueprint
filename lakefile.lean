@@ -107,7 +107,7 @@ lean_lib VersoBlueprintHtmlId where
 -- inherit the generator's precompiled shared-library dependency.
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
-  roots := #[`VersoBlueprintRuntime.ManifestResolver, `VersoBlueprint.Lib.BrowserString]
+  roots := #[`VersoBlueprintRuntime.ManifestPolicy, `VersoBlueprintRuntime.ManifestResolver, `VersoBlueprint.Lib.BrowserString]
 
 @[default_target]
 lean_exe «vbp» where

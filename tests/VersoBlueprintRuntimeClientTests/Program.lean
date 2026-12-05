@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintRuntime.ManifestResolver
-public import VersoBlueprintVir.Program
+public import Vir.Js
 meta import Vir.Attributes
 
 /-- Conformance entry only; not the production manifest transport. -/
@@ -14,13 +14,17 @@ meta import Vir.Attributes
 public def VersoBlueprintRuntimeClientTests.Program.resolve (source : String) : String :=
   VersoBlueprint.Runtime.ManifestResolver.resolveBatchJson source
 
-/-- Test the production retained-index entry without duplicating its body. -/
+/-- Standalone retained-index conformance entry for JSON oracle verification. -/
 @[vir_export]
-public def VersoBlueprintRuntimeClientTests.Program.prepare (source : String) :=
-  VersoBlueprint.Manifest.prepare source
+public def VersoBlueprintRuntimeClientTests.Program.prepare (source : String) :
+    IO (Lean.Vir.JSL VersoBlueprint.Runtime.ManifestResolver.PreparedManifest) := do
+  let prepared ← IO.ofExcept <|
+    VersoBlueprint.Runtime.ManifestResolver.prepareManifestJson source
+  Lean.Vir.RuntimeM.run (Lean.Vir.LeanRef.toJSL prepared)
 
 @[vir_export]
 public def VersoBlueprintRuntimeClientTests.Program.lookup
     (prepared : Lean.Vir.JSL VersoBlueprint.Runtime.ManifestResolver.PreparedManifest)
-    (requests : String) :=
-  VersoBlueprint.Manifest.lookup prepared requests
+    (requests : String) : Lean.Vir.RuntimeM String := do
+  return VersoBlueprint.Runtime.ManifestResolver.resolvePreparedJson
+    (← Lean.Vir.LeanRef.fromJSL prepared) requests

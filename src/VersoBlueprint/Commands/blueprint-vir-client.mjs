@@ -3,6 +3,7 @@
 let readyPromise;
 let program;
 let disposed = false;
+let prewarmCancel = null;
 
 export async function getBlueprintProgram() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");
@@ -28,8 +29,31 @@ export async function getBlueprintProgram() {
   return ready;
 }
 
+// Opt-in idle pre-warming for pages that expect VIR interactions; never called
+// automatically on native-only pages so zero Wasm/IR assets load unless requested.
+export function prewarmBlueprintProgram() {
+  if (disposed || readyPromise || prewarmCancel) return;
+  const start = () => {
+    prewarmCancel = null;
+    if (!disposed && !readyPromise) {
+      getBlueprintProgram().catch(() => {});
+    }
+  };
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(start, { timeout: 2000 });
+    prewarmCancel = () => cancelIdleCallback(id);
+  } else if (typeof setTimeout === "function") {
+    const id = setTimeout(start, 1500);
+    prewarmCancel = () => clearTimeout(id);
+  }
+}
+
 export function disposeBlueprintProgram() {
   disposed = true;
+  if (prewarmCancel) {
+    prewarmCancel();
+    prewarmCancel = null;
+  }
   program?.dispose();
   program = undefined;
   readyPromise = undefined;

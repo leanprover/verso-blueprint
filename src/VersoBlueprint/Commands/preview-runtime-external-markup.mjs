@@ -39,34 +39,49 @@ export function selectionInput(entry, preferences, facet = "") {
       canRender: externalMarkupPreferenceCanRender(preference),
       enabled: isObject(preference),
     })),
-    facet: typeof facet === "string" ? facet : "",
+    facet: typeof facet === "string" && facet.length > 0
+      ? { kind: "some", value: facet }
+      : { kind: "none" },
   };
+}
+
+function decodeOptionIndex(optionValue, values) {
+  if (!isObject(optionValue) || Array.isArray(optionValue)) {
+    throw new Error("VIR returned an invalid external markup selection index");
+  }
+  if (optionValue.kind === "none") return null;
+  if (optionValue.kind !== "some") {
+    throw new Error("VIR returned an invalid external markup selection index");
+  }
+  const raw = optionValue.value;
+  let index;
+  if (typeof raw === "bigint") {
+    if (raw < 0n || raw >= BigInt(values.length)) {
+      throw new Error("VIR returned an invalid external markup selection index");
+    }
+    index = Number(raw);
+  } else if (Number.isSafeInteger(raw) && raw >= 0 && raw < values.length) {
+    index = raw;
+  } else {
+    throw new Error("VIR returned an invalid external markup selection index");
+  }
+  return values[index];
 }
 
 export function createExternalMarkupSelector(program, entryName) {
   return (entry, preferences, facet = "") => {
     const markups = Array.isArray(entry?.externalMarkup) ? entry.externalMarkup : [];
-    const result = JSON.parse(
-      program.call(entryName, JSON.stringify(selectionInput(entry, preferences, facet)))
-    );
+    const result = program.call(entryName, selectionInput(entry, preferences, facet));
     if (!isObject(result) || Array.isArray(result)) {
       throw new Error("VIR returned an invalid external markup selection");
     }
-    if (typeof result.error === "string") throw new Error(result.error);
-    const at = (values, index) => {
-      if (index === null) return null;
-      if (!Number.isSafeInteger(index) || index < 0 || index >= values.length) {
-        throw new Error("VIR returned an invalid external markup selection index");
-      }
-      return values[index];
-    };
     if (typeof result.ok !== "boolean" || typeof result.reason !== "string") {
       throw new Error("VIR returned an invalid external markup selection");
     }
     const selected = {
       ok: result.ok,
-      markup: at(markups, result.markupIndex),
-      preference: at(preferences, result.preferenceIndex),
+      markup: decodeOptionIndex(result.markupIndex, markups),
+      preference: decodeOptionIndex(result.preferenceIndex, preferences),
     };
     const isMatch = selected.markup !== null && selected.preference !== null;
     const valid = result.ok ? isMatch && result.reason === "" :

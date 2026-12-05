@@ -1,7 +1,8 @@
 import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
-import { prepareManifestResolver } from "./manifest-resolver.mjs";
+import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
+import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resolver.mjs";
 
   // Generated-data URL helpers.
 
@@ -25,8 +26,6 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       map: null,
       decodedFile: null,
       promise: null,
-      rawData: null,
-      resolverPromise: null,
       revision: 0
     }, fields || {});
   }
@@ -210,8 +209,6 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       store.map = null;
       store.decodedFile = null;
       store.promise = null;
-      store.rawData = null;
-      store.resolverPromise = null;
     }
 
     function resetBlueprintDataStoresForApi() {
@@ -334,7 +331,6 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
             typeof store.decodeFile === "function"
               ? store.decodeFile(result.data, map)
               : null;
-          store.rawData = result.data;
           setBlueprintStoreStatusForApi(store, {
             state: "ready",
             attempts: attempts,
@@ -352,8 +348,6 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
               : String(err);
           store.map = null;
           store.decodedFile = null;
-          store.rawData = null;
-          store.resolverPromise = null;
           setBlueprintStoreStatusForApi(store, {
             state: "error",
             attempts: attempts,
@@ -388,31 +382,25 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       return loadBlueprintStoreForApi(blueprintManifestStoreForApi, options);
     }
 
-    async function resolveWithManifestResolverForApi(request, options) {
+    async function resolveWithManifestIndexForApi(options, invoke) {
       for (;;) {
         const store = blueprintManifestStoreForApi;
         const startRevision = store.revision;
         await loadBlueprintManifestForApi(options);
         if (store.revision !== startRevision) continue;
-        if (store.rawData === null) return null;
+        const file = store.decodedFile;
+        if (!file) return null;
         const revision = store.revision;
-        if (!store.resolverPromise) {
-          const promise = prepareManifestResolver(store.rawData, store.map).catch(error => {
-            if (store.resolverPromise === promise) store.resolverPromise = null;
-            throw error;
-          });
-          store.resolverPromise = promise;
-        }
-        let resolver;
+        let ready;
         try {
-          resolver = await store.resolverPromise;
+          ready = await getBlueprintProgram();
         } catch (error) {
           if (store.revision !== revision) continue;
           throw error;
         }
         if (store.revision !== revision) continue;
-        // Revision validation and synchronous resolve() run in the same continuation.
-        return resolver.resolve([request])[0];
+        // Revision validation and synchronous VIR lookup run in the same continuation.
+        return invoke(ready, file);
       }
     }
 
@@ -428,6 +416,12 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       return blueprintManifestStoreForApi.decodedFile || {
         previews: new Map(),
         defaultPreviewsByLabel: new Map(),
+        virIndex: {
+          defaultByLabel: Object.create(null),
+          entriesByKey: Object.create(null),
+          entriesByLabel: Object.create(null),
+          declsByLabel: Object.create(null)
+        },
         groups: [],
         groupsByLabel: new Map(),
         sourceDocuments: [],
@@ -501,10 +495,15 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
           reason: previewLookupReasons.missingLabel
         }, sourceLocationMessages.labelMissing);
       }
-      const resolved = await resolveWithManifestResolverForApi(
-        { id: "label", kind: "label", value: normalizedLabel,
-          facet: lookup.explicitFacet ? lookup.facet : null },
-        options
+      const resolved = await resolveWithManifestIndexForApi(
+        options,
+        (ready, file) => resolveLabelWithVir(
+          ready,
+          file,
+          normalizedLabel,
+          lookup.explicitFacet ? lookup.facet : "",
+          lookup.explicitFacet
+        )
       );
       if (!resolved) {
         return missingPreviewLookupResult({
@@ -527,9 +526,9 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
           reason: previewLookupReasons.missingDeclaration
         }, sourceLocationMessages.declarationMissing);
       }
-      const resolved = await resolveWithManifestResolverForApi(
-        { id: "declaration", kind: "declaration", value: normalizedDecl },
-        options
+      const resolved = await resolveWithManifestIndexForApi(
+        options,
+        (ready, file) => resolveDeclarationWithVir(ready, file, normalizedDecl)
       );
       if (!resolved) {
         return missingPreviewLookupResult({
@@ -826,7 +825,30 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
     const sourceData = decodeBlueprintSourceDocuments(data);
     const defaultPreviewsByLabel = new Map();
     const canonicalDefaults = new Set();
-    for (const entry of previewMap.values()) {
+    const defaultByLabel = Object.create(null);
+    const entriesByKey = Object.create(null);
+    const entriesByLabel = Object.create(null);
+    const declsByLabel = Object.create(null);
+    function pushBucket(table, key, value) {
+      const list = table[key];
+      if (list) list.push(value);
+      else table[key] = [value];
+    }
+    for (const [trimmedKey, entry] of previewMap.entries()) {
+      entriesByKey[trimmedKey] = entry;
+      if (entry.targetKind === "block" || entry.targetKind === "externalMarkup") {
+        if (typeof entry.label === "string" && entry.label) {
+          pushBucket(entriesByLabel, entry.label, entry);
+        }
+        if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
+            entry.authoredLabel !== entry.label) {
+          pushBucket(entriesByLabel, entry.authoredLabel, entry);
+        }
+      } else if (entry.targetKind === "leanDecl") {
+        if (typeof entry.label === "string" && entry.label) {
+          pushBucket(declsByLabel, entry.label, entry);
+        }
+      }
       if (entry.defaultPreview !== true) continue;
       if (typeof entry.label !== "string" || !entry.label ||
           (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
@@ -837,14 +859,17 @@ import { prepareManifestResolver } from "./manifest-resolver.mjs";
       }
       canonicalDefaults.add(entry.label);
       defaultPreviewsByLabel.set(entry.label, entry);
+      defaultByLabel[entry.label] = entry;
       if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
           entry.authoredLabel !== entry.label && !defaultPreviewsByLabel.has(entry.authoredLabel)) {
         defaultPreviewsByLabel.set(entry.authoredLabel, entry);
+        defaultByLabel[entry.authoredLabel] = entry;
       }
     }
     return {
       previews: previewMap,
       defaultPreviewsByLabel,
+      virIndex: { defaultByLabel, entriesByKey, entriesByLabel, declsByLabel },
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,

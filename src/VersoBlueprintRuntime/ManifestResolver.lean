@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import Lean.Data.Json.FromToJson
-import VersoBlueprint.Lib.BrowserString
+import VersoBlueprintRuntime.ManifestPolicy
 import Lean.Data.Json.Parser
 import Lean.Data.Json.Printer
 import Std.Data.HashMap
@@ -108,7 +108,7 @@ structure BatchOutput where
 deriving Inhabited, ToJson, FromJson
 
 private def trim (value : String) : String :=
-  Informal.BrowserString.trim value
+  ManifestPolicy.trim value
 
 private def requestString (request : Request) : String :=
   match request.value with
@@ -384,55 +384,37 @@ private def Index.decode (manifest : Json) : Except String Index := do
   let defaultPreviewsByLabel ← decodeDefaultPreviews entries
   pure { index with defaultPreviewsByLabel }
 
+private def Entry.toMeta (entry : Entry) : ManifestPolicy.EntryMeta := {
+  key := entry.key
+  targetKind := entry.targetKind
+  label := entry.label
+  authoredLabel := entry.authoredLabel
+  facet := entry.facet
+  defaultPreview := entry.defaultPreview
+  href := entry.href
+}
+
 private def previewKey (label facet : String) : String :=
-  let label := trim label
-  let facet := trim facet
-  let facet := if facet.isEmpty then "statement" else facet
-  if label.isEmpty then "" else s!"{label}--{facet}"
+  ManifestPolicy.previewKey label facet
 
 private def declarationPreviewKey (declaration : String) : String :=
-  let declaration := trim declaration
-  if declaration.isEmpty then
-    ""
-  else if declaration.startsWith "Informal.LeanCodePreview." then
-    declaration
-  else
-    "Informal.LeanCodePreview." ++ declaration
-
-private def entryMatchesLabel (entry : Entry) (label : String) : Bool :=
-  entry.label == label || entry.authoredLabel == label
-
-private def isBlockEntryForLabel (entry : Entry) (label : String) : Bool :=
-  entryMatchesLabel entry label && entry.targetKind == "block"
-
-private def isExternalMarkupEntryForLabel (entry : Entry) (label : String) : Bool :=
-  entryMatchesLabel entry label && entry.targetKind == "externalMarkup" && entry.facet == "statement"
+  ManifestPolicy.declarationPreviewKey declaration
 
 private def entryForLabel? (index : Index) (label facet : String) (explicitFacet : Bool) : Option Entry :=
-  let prepared? := if !explicitFacet then index.defaultPreviewsByLabel.get? label else none
-  let exact? := index.entriesByKey.get? (previewKey label facet) |>.filter (isBlockEntryForLabel · label)
-  prepared? <|> exact? <|> Id.run do
-    let mut first? := none
-    let mut blockStatement? := none
-    let mut externalStatement? := none
-    for entry in index.entries do
-      if isBlockEntryForLabel entry label then
-        if first?.isNone then first? := some entry
-        if explicitFacet && entry.facet == facet then return some entry
-        if entry.facet == "statement" && blockStatement?.isNone then blockStatement? := some entry
-      else if isExternalMarkupEntryForLabel entry label then
-        if first?.isNone then first? := some entry
-        if externalStatement?.isNone then externalStatement? := some entry
-    if explicitFacet then
-      if facet == "statement" then externalStatement? else none
-    else
-      blockStatement? <|> externalStatement? <|> first?
+  let defaultEntry? := index.defaultPreviewsByLabel.get? label |>.map Entry.toMeta
+  let exactEntry? := index.entriesByKey.get? (previewKey label facet) |>.map Entry.toMeta
+  let candidates := index.entries.map Entry.toMeta
+  match ManifestPolicy.selectLabelEntry? defaultEntry? exactEntry? candidates label facet explicitFacet with
+  | none => none
+  | some selected => index.entriesByKey.get? selected.key
 
 private def entryForDeclaration? (index : Index) (declaration : String) : Option Entry :=
   let key := declarationPreviewKey declaration
-  let exact? := index.entriesByKey.get? key |>.filter (·.targetKind == "leanDecl")
-  exact? <|> index.entries.find? fun entry =>
-    entry.targetKind == "leanDecl" && (entry.label == declaration || entry.key == key)
+  let exactEntry? := index.entriesByKey.get? key |>.map Entry.toMeta
+  let candidates := index.entries.map Entry.toMeta
+  match ManifestPolicy.selectDeclarationEntry? exactEntry? candidates declaration with
+  | none => none
+  | some selected => index.entriesByKey.get? selected.key
 
 private def missingResult
     (request : Request) (key reason message : String)
@@ -557,7 +539,7 @@ private def resolvedSource (index : Index) (rawRef : Json) : ResolvedSource :=
     spans := arrayField sourceRef "spans"
   }
 
-private def isSourceMetadataEntry (raw : Json) : Bool :=
+private def probeSourceJson (raw : Json) : ManifestPolicy.SourceEntryProbe :=
   let stringMarker := #["authoredLabel", "targetKind", "facet"].any fun name =>
     (field? raw name).any fun value => match value with
       | .str _ => true
@@ -566,7 +548,17 @@ private def isSourceMetadataEntry (raw : Json) : Bool :=
     (field? raw name).any fun value => match value with
       | .arr _ => true
       | _ => false
-  isObject raw && !(trim (stringField raw "key")).isEmpty && (stringMarker || arrayMarker)
+  let sourceDocIds := (arrayField raw "sources").map fun ref =>
+    if isObject ref then stringField ref "document" else ""
+  {
+    isObject := isObject raw
+    key := stringField raw "key"
+    hasMarker := stringMarker || arrayMarker
+    sourceDocIds
+  }
+
+private def isSourceMetadataEntry (raw : Json) : Bool :=
+  ManifestPolicy.isSourceMetadataProbe (probeSourceJson raw)
 
 private def sourceMetadataEntry? (source : Json) : Option (Json × Bool) :=
   match field? source "manifestEntry" with

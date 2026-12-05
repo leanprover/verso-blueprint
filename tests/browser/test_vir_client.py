@@ -93,7 +93,7 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         const [firstProgram, sameProgram] = await Promise.all([
             client.getBlueprintProgram(), client.getBlueprintProgram()]);
         const shared = firstProgram === sameProgram && firstProgram.program.call(
-            firstProgram.entries.externalMarkup, JSON.stringify(selector.selectionInput(entry, [preference])));
+            firstProgram.entries.externalMarkup, selector.selectionInput(entry, [preference]));
         // Explicit disposal and non-retained pagehide are both idempotent.
         client.disposeBlueprintProgram();
         window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: false}));
@@ -111,7 +111,7 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
             dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
                 htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false, diagnostics: false,
         });
-        return {identities, retained, disposed, shared: JSON.parse(shared).ok, reason: failed.reason, diagnostic,
+        return {identities, retained, disposed, shared: Boolean(shared && shared.ok), reason: failed.reason, diagnostic,
             quiet: quiet.reason === failed.reason && host.childNodes.length === 0,
             nativeAfterDisposal: (await window.renderNative()).renderMode};
     }""")
@@ -285,9 +285,20 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
                     ...(preference.canRender ? {display: 'source'} : {}),
                 } : null);
                 results.push({name: test.name, actual: compare(entry, preferences, test.expected, test.input.facet || ''), expected: test.expected});
-                const direct = JSON.parse(program.call(config.entries.externalMarkup, JSON.stringify(test.input)));
+                const directInput = {
+                    markups: test.input.markups,
+                    preferences: test.input.preferences,
+                    facet: test.input.facet ? {kind: 'some', value: test.input.facet} : {kind: 'none'},
+                };
+                const directRaw = program.call(config.entries.externalMarkup, directInput);
+                const optIdx = opt => opt && opt.kind === 'some' ? Number(opt.value) : null;
+                const direct = {
+                    ok: directRaw.ok,
+                    reason: directRaw.reason,
+                    markupIndex: optIdx(directRaw.markupIndex),
+                    preferenceIndex: optIdx(directRaw.preferenceIndex),
+                };
                 if (JSON.stringify(direct) !== JSON.stringify(test.expected)) {
-                    // JSON object order is not part of the wire contract.
                     for (const key of Object.keys(test.expected)) {
                         if (direct[key] !== test.expected[key]) throw new Error('Native/VIR differs: ' + test.name);
                     }
@@ -322,16 +333,18 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             sparsePreferences[3] = {display: 'source'};
             compare({externalMarkup: sparseMarkups}, sparsePreferences,
                     {ok: true, reason: '', markupIndex: 2, preferenceIndex: 3});
-            malformed = ['{', '{}', '{"markups":[],"preferences":17}'].every(input =>
-                typeof JSON.parse(program.call(config.entries.externalMarkup, input)).error === 'string');
+            malformed = [null, {}, {markups: [], preferences: 17}].every(input => {
+                try { program.call(config.entries.externalMarkup, input); return false; }
+                catch { return true; }
+            });
             const invalid = [null, [],
-                {ok: true, reason: '', markupIndex: null, preferenceIndex: null},
-                {ok: true, reason: '', markupIndex: 99, preferenceIndex: 2},
-                {ok: false, reason: 'external-markup-missing', markupIndex: 1, preferenceIndex: 2},
-                {ok: false, reason: 'external-markup-renderer-missing', markupIndex: null, preferenceIndex: null},
-                {ok: false, reason: 'unknown', markupIndex: null, preferenceIndex: null}];
+                {ok: true, reason: '', markupIndex: {kind: 'none'}, preferenceIndex: {kind: 'none'}},
+                {ok: true, reason: '', markupIndex: {kind: 'some', value: 99n}, preferenceIndex: {kind: 'some', value: 2n}},
+                {ok: false, reason: 'external-markup-missing', markupIndex: {kind: 'some', value: 1n}, preferenceIndex: {kind: 'some', value: 2n}},
+                {ok: false, reason: 'external-markup-renderer-missing', markupIndex: {kind: 'none'}, preferenceIndex: {kind: 'none'}},
+                {ok: false, reason: 'unknown', markupIndex: {kind: 'none'}, preferenceIndex: {kind: 'none'}}];
             badResults = invalid.every(output => {
-                const invalidSelect = createExternalMarkupSelector({call: () => JSON.stringify(output)}, 'test');
+                const invalidSelect = createExternalMarkupSelector({call: () => output}, 'test');
                 try { invalidSelect(entry, preferences); return false; } catch { return true; }
             });
             const providerError = new Error('provider identity');

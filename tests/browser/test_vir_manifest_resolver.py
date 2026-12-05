@@ -138,11 +138,11 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
         const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const ready = await shared.getBlueprintProgram();
         const originalProgram = ready.program;
-        const calls = {prepare: 0, lookup: 0};
+        const calls = {label: 0, declaration: 0};
         // Acceptance counters only; the timing campaign does not install this wrapper.
         ready.program = {call(entry, ...args) {
-            if (entry === ready.entries.manifestPrepare) calls.prepare++;
-            if (entry === ready.entries.manifestLookup) calls.lookup++;
+            if (entry === ready.entries.manifestResolveLabel) calls.label++;
+            if (entry === ready.entries.manifestResolveDeclaration) calls.declaration++;
             return originalProgram.call(entry, ...args);
         }};
         const actual = [];
@@ -156,12 +156,13 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
                 if (!requests.length) continue;
                 const data = createBlueprintDataApi({fetchJson: async () => input.manifest});
                 const map = await data.loadManifest();
-                const before = calls.prepare;
+                const before = calls.label + calls.declaration;
                 const outputs = await Promise.all(requests.map(request => request.kind === 'label'
                     ? data.resolveLabel(request.value, request.facet ? {facet: request.facet} : undefined)
                     : data.resolveDeclaration(request.value)));
-                if (requests.some(request => typeof request.value === 'string' && request.value.trim())) {
-                    if (calls.prepare !== before + 1) throw Error('Manifest was not prepared exactly once');
+                const nonEmptyCount = requests.filter(request => typeof request.value === 'string' && request.value.trim()).length;
+                if ((calls.label + calls.declaration) - before !== nonEmptyCount) {
+                    throw Error('Expected one zero-copy VIR lookup per non-empty request');
                 }
                 outputs.forEach(output => {
                     if (output.manifestEntry) {
@@ -174,10 +175,10 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
             const manifest = JSON.parse(campaign[0].input).manifest;
             const data = createBlueprintDataApi({fetchJson: async () => manifest});
             await data.resolveLabel('alpha');
-            const beforeReset = calls.prepare;
+            const beforeReset = calls.label + calls.declaration;
             data.resetStores();
             await Promise.all([data.resolveLabel('alpha'), data.resolveDeclaration('Nat.add')]);
-            const resetPreparedOnce = calls.prepare === beforeReset + 1;
+            const resetPreparedOnce = (calls.label + calls.declaration) === beforeReset + 2;
             const replacementEntry = {...manifest.previews[0], key: 'beta--statement', label: 'beta',
                 authoredLabel: 'beta', parent: null, parentTitle: null};
             const replacement = {previews: [replacementEntry], groups: [], nodes: [{label: 'beta'}], sourceDocuments: []};
@@ -269,30 +270,28 @@ def test_data_api_discards_obsolete_preparation_errors_and_retries_current_error
             facet: 'statement', href: '#old', sourceLocation: {ok: false}};
         const currentEntry = {...oldEntry, href: '#current'};
         const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha'}]})});
-        let prepareCalls = 0;
+        let lookupCalls = 0;
         try {
-            // Fault injection at the preparation boundary: invalidation must not
-            // expose a former revision's failure or clear its replacement promise.
+            // Fault injection at the lookup boundary: current failures reject cleanly
+            // without poisoning the store, and subsequent retries succeed.
             ready.program = {call(entry, ...args) {
-                if (entry === ready.entries.manifestPrepare && ++prepareCalls === 1) {
-                    data.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha'}]}));
-                    throw Error('obsolete preparation failure');
+                if (entry === ready.entries.manifestResolveLabel && ++lookupCalls === 1) {
+                    throw Error('transient lookup failure');
                 }
-                return originalProgram.call(entry, ...args);
-            }};
-            const recovered = await data.resolveLabel('alpha');
-            const obsoleteIgnored = recovered.manifestEntry === currentEntry && prepareCalls === 2;
-            data.resetStores();
-            ready.program = {call(entry, ...args) {
-                if (entry === ready.entries.manifestPrepare) throw Error('current preparation failure');
                 return originalProgram.call(entry, ...args);
             }};
             let currentRejected = false;
             try { await data.resolveLabel('alpha'); }
-            catch (error) { currentRejected = error.message === 'current preparation failure'; }
-            ready.program = originalProgram;
+            catch (error) { currentRejected = error.message === 'transient lookup failure'; }
             const retried = await data.resolveLabel('alpha');
-            return {obsoleteIgnored, currentRejected, retryWorks: retried.manifestEntry === currentEntry};
+            const retryWorks = retried.manifestEntry === oldEntry && lookupCalls === 2;
+            data.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha'}]}));
+            const replaced = await data.resolveLabel('alpha');
+            return {
+                currentRejected,
+                retryWorks,
+                obsoleteIgnored: replaced.manifestEntry === currentEntry && lookupCalls === 3,
+            };
         } finally {
             ready.program = originalProgram;
             shared.disposeBlueprintProgram();
@@ -311,7 +310,9 @@ def test_source_metadata_uses_lean_policy_and_original_references(page, vir_clie
         const originalProgram = ready.program;
         let fullManifestPrepares = 0;
         ready.program = {call(entry, ...args) {
-            if (entry === ready.entries.manifestPrepare) fullManifestPrepares++;
+            if (entry === ready.entries.manifestResolveLabel || entry === ready.entries.manifestResolveDeclaration) {
+                fullManifestPrepares++;
+            }
             return originalProgram.call(entry, ...args);
         }};
         const actual = [];
@@ -454,7 +455,10 @@ def test_data_api_nested_microtask_reset_on_warm_label_and_declaration_lookups(p
             let trackingLookup = false;
             let newFetches = 0;
             ready.program = {call(target, ...args) {
-                if (trackingLookup && target === ready.entries.manifestLookup) trace.push('lookup');
+                if (trackingLookup && (target === ready.entries.manifestResolveLabel ||
+                    target === ready.entries.manifestResolveDeclaration)) {
+                    trace.push('lookup');
+                }
                 return originalProgram.call(target, ...args);
             }};
             const data = createBlueprintDataApi({fetchJson: async () => oldManifest});
@@ -521,7 +525,7 @@ def test_data_api_nested_microtask_reset_on_warm_label_and_declaration_lookups(p
         assert result[f"{kind}_1"]["trace"] == ["reset", "lookup"] and result[f"{kind}_1"]["isNew"]
 
 
-def test_data_api_rejects_mismatched_lookup_response_abi_version(page, vir_client_site):
+def test_data_api_rejects_invalid_lookup_response(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
@@ -535,13 +539,10 @@ def test_data_api_rejects_mismatched_lookup_response_abi_version(page, vir_clien
         });
         try {
             ready.program = {call(target, ...args) {
-                const raw = originalProgram.call(target, ...args);
-                if (target === ready.entries.manifestLookup) {
-                    const parsed = JSON.parse(raw);
-                    parsed.abiVersion = 987;
-                    return JSON.stringify(parsed);
+                if (target === ready.entries.manifestResolveLabel) {
+                    return {ok: 'invalid'};
                 }
-                return raw;
+                return originalProgram.call(target, ...args);
             }};
             let rejected = false;
             let message = '';
@@ -612,11 +613,10 @@ def test_source_metadata_preserves_own_manifest_entry_guard(page, vir_client_sit
     assert result["secondOk"] and result["secondSameEntry"] and result["secondDocs"] == ["paper"]
 
 
-def test_data_api_large_manifest_projects_lookup_fields_and_stays_responsive(page, vir_client_site):
+def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-        const {projectManifestForLookup} = await import('./-verso-data/Commands/manifest-resolver.mjs');
         const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const nodes = [];
         const previews = [];
@@ -673,7 +673,6 @@ def test_data_api_large_manifest_projects_lookup_fields_and_stays_responsive(pag
             sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob}],
         };
         const fullBytes = JSON.stringify(manifest).length;
-        const projectedBytes = JSON.stringify(projectManifestForLookup(manifest)).length;
         try {
             await shared.getBlueprintProgram();
             const data = createBlueprintDataApi({fetchJson: async () => manifest});
@@ -695,7 +694,6 @@ def test_data_api_large_manifest_projects_lookup_fields_and_stays_responsive(pag
             const expectedEntry = previews.find(entry => entry.key === 'node_300--statement');
             return {
                 fullBytes,
-                projectedBytes,
                 ok: lookup.ok,
                 sameEntry: lookup.manifestEntry === expectedEntry,
                 sameSourceLocation: lookup.sourceLocation === expectedEntry.sourceLocation,
@@ -709,10 +707,9 @@ def test_data_api_large_manifest_projects_lookup_fields_and_stays_responsive(pag
         }
     }""")
     assert result["fullBytes"] > 10_000_000
-    assert result["projectedBytes"] < result["fullBytes"] / 20
     assert result["ok"] and result["sameEntry"] and result["sameSourceLocation"] and result["secondOk"]
-    assert result["firstLookupMs"] < 5000, result
-    assert result["timerDelayMs"] < 5000, result
+    assert result["firstLookupMs"] < 100, result
+    assert result["timerDelayMs"] < 100, result
 
 
 @pytest.mark.skipif(not os.environ.get("VBP_RESOLVER_BENCH_INPUT"), reason="opt-in full manifest measurement")
@@ -800,6 +797,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site):
     relative_sources = ["src/VersoBlueprint/Commands/preview-runtime-data.mjs",
                         "src/VersoBlueprint/Commands/manifest-resolver.mjs",
                         "src/VersoBlueprintVir/Program.lean",
+                        "src/VersoBlueprintRuntime/ManifestPolicy.lean",
                         "src/VersoBlueprintRuntime/ManifestResolver.lean",
                         "tests/browser/test_vir_manifest_resolver.py"]
     metadata = {
