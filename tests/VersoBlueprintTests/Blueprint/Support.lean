@@ -18,6 +18,17 @@ def hasSubstr (s needle : String) : Bool :=
 def countSubstr (s needle : String) : Nat :=
   (s.splitOn needle).length.pred
 
+/-- Collect rendered prose bodies separately from heading and code-panel HTML. -/
+partial def collectProseBodies : Output.Html → Array String
+  | .element _ attrs contents =>
+    let here :=
+      if attrs.any (fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content") then
+        #[contents.render]
+      else #[]
+    here ++ collectProseBodies contents
+  | .seq items => items.foldl (init := #[]) fun acc item => acc ++ collectProseBodies item
+  | .text .. | .raw .. => #[]
+
 def appearsBefore (s lhs rhs : String) : Bool :=
   match s.splitOn lhs with
   | _ :: tail => hasSubstr (String.intercalate lhs tail) rhs

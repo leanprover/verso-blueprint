@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprint.PreviewRender
 import VersoBlueprint.RenderModel
 
 open Lean Verso Doc Genre Manual
@@ -69,7 +70,43 @@ private def check (mode : Mode) (config : RenderConfig)
 to emitters. Traversal diagnostics also prevent admission. -/
 def traverse (mode : Mode) (config : RenderConfig) (text : Part Manual) :
     EmitM (Option HtmlDocument) := withoutErrors do
-  let (text, state) ← Verso.Genre.Manual.traverse text (effectiveConfig mode config)
+  let cfg := effectiveConfig mode config
+  let input := if cfg.draft then text else removeDraftParts text
+  let retained := Informal.collectPartIds {} input
+  let (text, state) ←
+    if retained.isEmpty then
+      Verso.Genre.Manual.traverse input cfg
+    else
+      let topCtxt : Manual.TraverseContext := { draft := cfg.draft }
+      let initial := TraverseState.ofConfig cfg.toHtmlConfig
+      let reserved ← match Informal.withTraversalIds initial
+          (Informal.collectPartIds initial.ids input) with
+        | .ok state => pure state
+        | .error error =>
+          reportError error
+          return none
+      let extensionImpls ← readThe ExtensionImpls
+      let mut text := input
+      let mut state := Informal.initTraverseState extensionImpls <|
+        reserved
+          |>.setDomainTitle sectionDomain "Sections or chapters of the manual"
+          |>.addQuickJumpMapper sectionDomain sectionDomainMapper
+      for i in [0:cfg.maxTraversals] do
+        if cfg.verbose then
+          IO.println s!"Traversal pass {i}"
+        let startTime ← IO.monoMsNow
+        let (text', state') ← traverseMulti cfg.htmlDepth #[] text
+          |>.run extensionImpls topCtxt state
+        let endTime ← IO.monoMsNow
+        if cfg.verbose then
+          IO.println s!"  ... pass {i} completed in {endTime - startTime} ms"
+        if text' == text && state' == state then
+          text := text'
+          state := state'
+          break
+        state := state'
+        text := text'
+      pure (text, state)
   check mode config text state
 
 private structure Checkpoint where

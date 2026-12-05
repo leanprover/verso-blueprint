@@ -113,6 +113,24 @@ private def modifyObjectData
     (f : Json → Json) : TraverseState :=
   state.modifyDomainObjectData domain canonicalName f
 
+namespace ResolvedPlacements
+
+def spec : StoreSpec := {
+  name := `informalResolvedPlacements
+  kind := .internalIndex
+  key := "Placement internal ID"
+  value := "SHA-256 of the selected default statement blocks"
+  summary := "Tracks which body each placement has spliced in this traversal."
+}
+
+def digest? (state : TraverseState) (id : Verso.Multi.InternalId) : Option String :=
+  objectData? state spec.name (toJson id).compress
+
+def saveDigest (state : TraverseState) (id : Verso.Multi.InternalId) (digest : String) : TraverseState :=
+  saveObjectData state spec.name (toJson id).compress (toJson digest)
+
+end ResolvedPlacements
+
 namespace TraversalPreviews
 
 def spec : StoreSpec := {
@@ -172,9 +190,14 @@ def selectedEntry? (state : TraverseState) (label : Name) : Option PreviewCache.
   (fromJson? object.data).toOption
 
 /-- Canonical links prefer a nonempty body but may target a bodyless occurrence. -/
-def canonicalOccurrence? (state : TraverseState) (label : Name) : Option PreviewCache.Occurrence := do
-  let (_, object) ← selectBody? state label <|> select? state label (fun _ => true)
-  (fromJson? object.data).toOption
+def canonicalTarget? (state : TraverseState) (label : Name) :
+    Option (PreviewCache.Facet × PreviewCache.Occurrence) := do
+  let (facet, object) ← selectBody? state label <|> select? state label (fun _ => true)
+  let occurrence ← (fromJson? object.data).toOption
+  return (facet, occurrence)
+
+def canonicalOccurrence? (state : TraverseState) (label : Name) : Option PreviewCache.Occurrence :=
+  (canonicalTarget? state label).map (·.2)
 
 def href? (state : TraverseState) (previewKey : String) : Option String :=
   (objectData? (α := PreviewCache.Occurrence) state domainName previewKey).bind (·.target) |>.bind fun id =>
@@ -320,24 +343,12 @@ def capture (state : Informal.Environment.State)
             statuses.insert (contract.realization, contract.object) checked.status
           else statuses
         | none => statuses
-    let rendered := Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
-      (assessmentFor? label) acceptedChecks
-    if let some snapshot := snapshot? then
-      if let some source := node.adoptedStatement? then
-        let verified := adoptedStatementVerified snapshot source
-        let defaultStatementBlocks :=
-          if node.hasAttributeAssociations && !node.hasAuthoredStatementBody then
-            if verified then
-              match source.payload with
-              | .prose body (.adopted _) => some body.blocks
-              | _ => some #[]
-            else some #[]
-          else rendered.defaultStatementBlocks
-        { rendered with
-          adoptedStatementAvailable := some verified
-          defaultStatementBlocks }
-      else rendered
-    else rendered
+    let adoptedAvailable? := do
+      let snapshot ← snapshot?
+      let source ← node.adoptedStatement?
+      return adoptedStatementVerified snapshot source
+    Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
+      (assessmentFor? label) acceptedChecks adoptedAvailable?
 
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=
   nodes.foldl saveNode state
@@ -769,6 +780,7 @@ def allSpecs : Array StoreSpec := #[
   ExternalMarkup.spec,
   Groups.spec,
   Graphs.spec,
+  ResolvedPlacements.spec,
   TraversalPreviews.spec,
   LeanCodePreviews.spec,
   ExternalDeclAnchors.spec,

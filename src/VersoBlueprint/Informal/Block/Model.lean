@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import Lean
 import VersoBlueprint.Data
+import VersoBlueprint.PreviewCache
 import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
@@ -320,13 +321,11 @@ deriving FromJson, ToJson, Quote
 /-- A compiled document occurrence: identity and presentation, without copied node semantics. -/
 structure BlockOccurrence extends BlockPresentation where
   label : Data.Label
-  isProof : Bool := false
-  /-- Whether this occurrence displays an adopted docstring rather than an authored body. -/
-  isAdoptedStatement : Bool := false
-  /-- Whether this occurrence is a default statement placement (such as `{blueprint_node}`)
-  whose body should resolve against the node's final captured default statement. -/
-  isDefaultPlacement : Bool := false
+  role : OccurrenceRole := .authoredStatement
 deriving FromJson, ToJson, Quote
+
+def BlockOccurrence.isProof (occurrence : BlockOccurrence) : Bool :=
+  occurrence.role.isProof
 
 /--
 The shared node record used by capture, traversal, and manifest construction.
@@ -340,9 +339,8 @@ structure RenderNode extends BlockMetadata where
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   /-- Final selected default statement blocks for attribute-backed nodes, so
-  `{blueprint_node}` placements compiled before a later statement contribution
-  resolve against the captured final source rather than stale elaboration-time
-  blocks. -/
+  `{blueprint_node}` placements resolve lazily against the captured final
+  source during traversal rather than baking elaboration-time blocks. -/
   defaultStatementBlocks : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) := none
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
@@ -361,11 +359,58 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   assessment : Option Realizations.NodeAssessment := none
   /-- Mathematical kind, independent of the rendered facet. -/
   kind : Data.NodeKind := .lemma
-  isProof : Bool := false
-  isAdoptedStatement : Bool := false
-  isDefaultPlacement : Bool := false
+  role : OccurrenceRole := .authoredStatement
   codeData : Option BlockCodeData := none
 deriving FromJson, ToJson
+
+def BlockData.isProof (data : BlockData) : Bool :=
+  data.role.isProof
+
+/-- Explicit allow-list of public cross-reference metadata emitted into
+`xref.json` and `find/index.html`. Intentionally does NOT extend
+`BlockMetadata` or `BlockPresentation`, so build-machine paths
+(`sourceLocation`), source refs, folding/numbering config, `codeData`,
+`defaultStatementBlocks`, and internal occurrence roles cannot leak into
+public cross-reference exports. -/
+structure PublicXrefData where
+  label : Data.Label
+  kind : Data.NodeKind := .lemma
+  facet : String := "statement"
+  parent : Option Data.Label := none
+  owner : Option Data.Label := none
+  ownerDisplayName : Option String := none
+  ownerUrl : Option String := none
+  ownerImageUrl : Option String := none
+  tags : Array String := #[]
+  effort : Option String := none
+  priority : Option String := none
+  prUrl : Option String := none
+  issueUrl : Option String := none
+  count : Nat := 0
+  partPrefix : Option String := none
+  globalCount : Option Nat := none
+  assessment : Option Realizations.NodeAssessment := none
+deriving FromJson, ToJson
+
+def BlockData.toPublicXrefData (data : BlockData) : PublicXrefData := {
+  label := data.label
+  kind := data.kind
+  facet := if data.isProof then "proof" else "statement"
+  parent := data.parent
+  owner := data.owner
+  ownerDisplayName := data.ownerDisplayName
+  ownerUrl := data.ownerUrl
+  ownerImageUrl := data.ownerImageUrl
+  tags := data.tags
+  effort := data.effort
+  priority := data.priority
+  prUrl := data.prUrl
+  issueUrl := data.issueUrl
+  count := data.count
+  partPrefix := data.partPrefix
+  globalCount := data.globalCount
+  assessment := data.assessment
+}
 
 /-- Match the same association selected by the facet's snapshot fold.
 Look up checks through the association's realization and full declaration
@@ -389,55 +434,66 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
     (name, status)
 
 def BlockData.visibleBody (data : BlockData) (blocks : Array α) : Array α :=
-  if !data.isProof && data.isAdoptedStatement && data.adoptedStatementAvailable != some true then
+  if data.role == .adoptedStatement && data.adoptedStatementAvailable != some true then
     #[]
   else
     blocks
+
+/-- Select the final default statement blocks for an attribute-backed node.
+Single source of truth shared by `RenderNode.ofNode` and `TraversalIndex.capture`. -/
+def selectDefaultStatementBlocks (node : Data.NodeInventory)
+    (verifiedAdoption : Bool := false) : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) :=
+  if !node.hasAttributeAssociations then none
+  else if node.hasAuthoredStatementBody then
+    (node.authoredProseView `statement).map (·.blocks)
+  else if let some source := node.defaultAdoptedStatement? then
+    if verifiedAdoption then
+      match source.payload with
+      | .prose body (.adopted _) => some body.blocks
+      | _ => some #[]
+    else some #[]
+  else
+    (node.defaultProseView `statement).map (·.blocks)
 
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (author : Option Data.AuthorInfo := none)
     (assessment : Option Realizations.NodeAssessment := none)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
-      none) : RenderNode := {
-  label
-  kind := node.kind
-  hasAuthoredStatement := node.hasAuthoredStatementBody
-  defaultStatementBlocks :=
-    if !node.hasAttributeAssociations then none
-    else if node.hasAuthoredStatementBody then
-      (node.authoredProseView `statement).map (·.blocks)
-    else if node.defaultAdoptedStatement?.isSome then
-      some #[]
-    else
-      (node.defaultProseView `statement).map (·.blocks)
-  initialCount := node.count
-  adoptedStatementAvailable := if node.adoptedStatement?.isSome then some false else none
-  externalRefs := node.nativeRefsOn `statement
-  proofExternalRefs := node.nativeRefsOn `proof
-  statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
-  proofExternalChecks := (nativeChecks.map (externalChecksOn node `proof)).getD #[]
-  literateDeclarations := .ofCodes node.inlineCodes
-  parent := node.parent
-  statementUses := node.usesOn `statement
-  proofUses := node.usesOn `proof
-  owner := node.owner
-  ownerDisplayName := author.map (·.displayName)
-  ownerUrl := author.bind (·.url)
-  ownerImageUrl := author.bind (·.imageUrl)
-  tags := node.tags
-  effort := node.effort
-  priority := node.priority
-  prUrl := node.prUrl
-  issueUrl := node.issueUrl
-  assessment
-}
+      none)
+    (adoptedStatementAvailable? : Option Bool := none) : RenderNode :=
+  let adoptedAvailable :=
+    if node.adoptedStatement?.isSome then some (adoptedStatementAvailable?.getD false) else none
+  {
+    label
+    kind := node.kind
+    hasAuthoredStatement := node.hasAuthoredStatementBody
+    defaultStatementBlocks := selectDefaultStatementBlocks node (adoptedAvailable == some true)
+    initialCount := node.count
+    adoptedStatementAvailable := adoptedAvailable
+    externalRefs := node.nativeRefsOn `statement
+    proofExternalRefs := node.nativeRefsOn `proof
+    statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
+    proofExternalChecks := (nativeChecks.map (externalChecksOn node `proof)).getD #[]
+    literateDeclarations := .ofCodes node.inlineCodes
+    parent := node.parent
+    statementUses := node.usesOn `statement
+    proofUses := node.usesOn `proof
+    owner := node.owner
+    ownerDisplayName := author.map (·.displayName)
+    ownerUrl := author.bind (·.url)
+    ownerImageUrl := author.bind (·.imageUrl)
+    tags := node.tags
+    effort := node.effort
+    priority := node.priority
+    prUrl := node.prUrl
+    issueUrl := node.issueUrl
+    assessment
+  }
 
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
   label := data.label
-  isProof := data.isProof
-  isAdoptedStatement := data.isAdoptedStatement
-  isDefaultPlacement := data.isDefaultPlacement
+  role := data.role
   toBlockPresentation := data.toBlockPresentation
 }
 
@@ -445,9 +501,7 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
   assessment := node.assessment
   toBlockMetadata := node.toBlockMetadata
   kind := node.kind
-  isProof := occurrence.isProof
-  isAdoptedStatement := occurrence.isAdoptedStatement
-  isDefaultPlacement := occurrence.isDefaultPlacement
+  role := occurrence.role
   codeData := ({
     externalDecls := if occurrence.isProof then node.proofExternalRefs else node.externalRefs
     externalChecks := if occurrence.isProof then node.proofExternalChecks else node.statementExternalChecks
@@ -456,11 +510,18 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
   toBlockPresentation := occurrence.toBlockPresentation
 }
 
+/-- Default statement occurrence role derived from the node's own provenance
+(shared by `RenderNode.toBlockData` and `RenderingResolution.Facet.ofNode`). -/
+def RenderNode.defaultStatementRole (node : RenderNode) : OccurrenceRole :=
+  if node.adoptedStatementAvailable.isSome && !node.hasAuthoredStatement then
+    .adoptedStatement
+  else .authoredStatement
+
 def RenderNode.toBlockData (node : RenderNode) : BlockData :=
   node.resolve (node.occurrence.getD {
     label := node.label
     count := node.initialCount
-    isAdoptedStatement := node.adoptedStatementAvailable.isSome && !node.hasAuthoredStatement
+    role := node.defaultStatementRole
   })
 
 /-- Whether this block's informal statement/proof shell should be collapsed. -/
@@ -472,7 +533,7 @@ def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
   assessment := data.assessment
   toBlockMetadata := data.toBlockMetadata
   kind := data.kind
-  hasAuthoredStatement := !data.isProof && !data.isAdoptedStatement
+  hasAuthoredStatement := data.role == .authoredStatement
   externalRefs := if data.isProof then #[] else data.codeData.map (·.externalDecls) |>.getD #[]
   proofExternalRefs := if data.isProof then data.codeData.map (·.externalDecls) |>.getD #[] else #[]
   statementExternalChecks := if data.isProof then #[] else data.codeData.map (·.externalChecks) |>.getD #[]

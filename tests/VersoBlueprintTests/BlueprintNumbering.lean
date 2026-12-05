@@ -129,7 +129,7 @@ private def header (title : String) (number? : Option Numbering) : PartHeader :=
   let state := completedOccurrence stored
   let proofRef : BlockData := {
     kind := stored.kind
-    isProof := true
+    role := .proof
     label := stored.label
     count := stored.count
   }

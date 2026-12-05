@@ -33,12 +33,18 @@ structure DirectiveDraft extends Data.NodeContribution where
   externalRefs : Array ExternalRef := #[]
   /-- Explicit external docstring plus its directly observed format. -/
   adoption : Option (SourceData.AdoptedDocstring × Name) := none
-  adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
   /-- Whether this directive supplies an authored Verso body rather than only metadata or an adoption. -/
   hasAuthoredBody : Bool := true
   priority : Option String := none
   uses : Array SourceData.UseDeclaration := #[]
 deriving Inhabited, Repr
+
+/-- Pure elaborated outputs returned by a directive body inside `withDirective`. -/
+structure DirectiveBodyOutput (α : Type) where
+  value : α
+  blocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
+  adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
+  sourceText : Option String := none
 
 private def DirectiveDraft.role (draft : DirectiveDraft) : Name :=
   if draft.kind.isSome then `statement else `proof
@@ -529,7 +535,7 @@ def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
     return false
 
 private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Nat) (ref : Syntax)
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
+    (blocks adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
   if !blocks.isEmpty then
@@ -537,7 +543,7 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
       (.prose { sourceText, blocks } .authored) ref
   if let some (selection, format) := current.adoption then
     sources := sources.push <| ← sourceAt current.label `docstring (some current.role) format
-      (.prose { sourceText := none, blocks := current.adoptedBlocks } (.adopted selection)) ref
+      (.prose { sourceText := none, blocks := adoptedBlocks } (.adopted selection)) ref
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     sources
@@ -600,7 +606,7 @@ messages are retained. Every exit restores the enclosing directive scope.
 -/
 def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     (prepare : m DirectiveDraft) (ref : Syntax)
-    (body : m (α × Array (Verso.Doc.Block Verso.Genre.Manual) × Option String)) :
+    (body : m (DirectiveBodyOutput α)) :
     m (Option (α × Nat)) := do
   reportImportedConflicts
   withRegistrationTransaction do
@@ -610,23 +616,17 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     if (← hasErrorsSince messageCount) ||
         !(← checkLabelAndNesting frame.label kind frame.hasAuthoredBody) then return none
     modify fun state => { state with activeDirective := some frame }
-    let (value, blocks, sourceText) ← body
+    let output ← body
     if ← hasErrorsSince messageCount then return none
     let state := informalExt.getState (← getEnv)
     let some current := state.activeDirective
       | logError "Internal error: Blueprint directive scope was closed during elaboration"; return none
-    let contribution ← liftM <| current.toRegistration state.nextCount ref blocks sourceText
+    let contribution ← liftM <|
+      current.toRegistration state.nextCount ref output.blocks output.adoptedBlocks output.sourceText
     let fact? ← liftM <| current.selectedFact? ref
     let some node ← commitContribution frame.label contribution fact?.toList | return none
     modify fun state => { state with activeDirective := none }
-    return some (value, node.count)
-
-def setAdoptedBlocks (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) : m Unit := do
-  match (informalExt.getState (← getEnv)).activeDirective with
-  | none => pure ()
-  | some current =>
-    modify fun state =>
-      { state with activeDirective := some { current with adoptedBlocks := blocks } }
+    return some (output.value, node.count)
 
 def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
   match (informalExt.getState (← getEnv)).activeDirective with

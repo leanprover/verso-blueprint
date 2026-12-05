@@ -54,6 +54,10 @@ def visibleBlocksWithoutMetadata
       body := body.push block
   pure body
 
+/-- Whether a directive contains any non-metadata content blocks. -/
+def hasVisibleBlocks (contents : Array (Lean.Doc.VersoBlock)) : DocElabM Bool :=
+  contents.anyM fun block => return !(← isMetadataBlock block)
+
 /-
 Verso section metadata stays as syntax until the generated `Part.mk` term is
 elaborated. Source provenance needs a typed value during directive expansion so

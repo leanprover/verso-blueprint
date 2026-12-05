@@ -466,16 +466,6 @@ Final authored Verso statement (separate doc) with $`x + 1`.
 
 private def modelAfterPlacementOverrides : RenderModel := blueprint_render_model%
 
-private partial def collectProseBodies : Verso.Output.Html → Array String
-  | .element _ attrs contents =>
-    let here :=
-      if attrs.any (fun (k, v) => k == "class" && (v.splitOn " ").contains "bp_content") then
-        #[contents.render]
-      else #[]
-    here ++ collectProseBodies contents
-  | .seq items => items.foldl (init := #[]) fun acc item => acc ++ collectProseBodies item
-  | .text .. | .raw .. => #[]
-
 /- `{blueprint_node}` placed before a later manual statement on an attributed
    theorem resolves both chapter prose and statement preview cache against the
    final authored Verso statement, whether in the same document or a later one. -/
