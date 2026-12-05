@@ -88,8 +88,12 @@ jobs:
           ./scripts/lean-low-priority lake build
           +VersoBlueprint.Contributions.Laws:olean
           +VersoBlueprint.NodeAssembly.Laws:olean
-      - name: Print contribution and assembly proof dependencies
+      - name: Enforce contribution and assembly axiom policy
         run: ./scripts/lean-low-priority lake lean tests/verification/AssemblyAxiomAudit.lean
+      - name: Check axiom policy rejection controls
+        run: ./scripts/lean-low-priority lake lean tests/verification/AxiomPolicyTests.lean
+      - name: Enforce leaf validation axiom policy
+        run: ./scripts/lean-low-priority lake lean tests/verification/LeafValidationAxiomAudit.lean
       - name: Run Lean tests
         run: ./scripts/run-lean-tests.sh
       - name: Check assessment freshness across source edits
