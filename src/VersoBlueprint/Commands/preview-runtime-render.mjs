@@ -1,6 +1,7 @@
 import { escapeHtml, readHtml, requireBlueprintDataApi, loadManifestEntry } from "./preview-runtime-base.mjs";
 import { missingPreviewKeyDiagnosticHtml, previewKey } from "./preview-runtime-data.mjs";
 import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
+import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, selectExternalMarkup } from "./preview-runtime-external-markup.mjs";
 
   // Preview resolution joins semantic manifest entries with opaque body fragments.
   //
@@ -250,91 +251,6 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     return loadManifestEntry(key, options);
   }
 
-  export function normalizeExternalMarkupPreferences(externalMarkup) {
-    if (!externalMarkup || typeof externalMarkup !== "object") return [];
-    if (Array.isArray(externalMarkup)) return externalMarkup;
-    if (Array.isArray(externalMarkup.prefer)) return externalMarkup.prefer;
-    return [externalMarkup];
-  }
-
-  export function normalizeExternalMarkupToken(value) {
-    return typeof value === "string" ? value.trim().toLowerCase() : "";
-  }
-
-  export function isNativeMarkupPreference(preference) {
-    if (!preference || typeof preference !== "object") return false;
-    const language = normalizeExternalMarkupToken(preference.language);
-    return language === "verso" || language === "native";
-  }
-
-  export function externalMarkupPreferenceDisplay(preference) {
-    return normalizeExternalMarkupToken(preference && preference.display);
-  }
-
-  export function externalMarkupPreferenceCanRender(preference) {
-    return (
-      preference &&
-      typeof preference === "object" &&
-      (typeof preference.render === "function" ||
-        externalMarkupPreferenceDisplay(preference) === "source")
-    );
-  }
-
-  export function externalMarkupMatchesPreference(markup, preference, facet) {
-    if (!markup || typeof markup !== "object") return false;
-    const language = normalizeExternalMarkupToken(preference && preference.language);
-    const slot =
-      preference && typeof preference.slot === "string" ? preference.slot.trim() : "";
-    const markupSlot = String(markup.slot || "").trim();
-    if (facet === "proof" && markupSlot !== "proof") return false;
-    if (language && normalizeExternalMarkupToken(markup.language) !== language) return false;
-    if (slot && markupSlot !== slot) return false;
-    return typeof markup.raw === "string" && markup.raw.length > 0;
-  }
-
-  export function firstExternalMarkupForPreference(entry, preference, facet) {
-    const markups =
-      entry && Array.isArray(entry.externalMarkup) ? entry.externalMarkup : [];
-    return markups.find(function (markup) {
-      return externalMarkupMatchesPreference(markup, preference, facet);
-    }) || null;
-  }
-
-  export function selectExternalMarkup(entry, preferences, facet) {
-    let missingRenderer = null;
-    let missingMarkupPreference = null;
-    for (const preference of preferences) {
-      if (!preference || typeof preference !== "object") continue;
-      if (isNativeMarkupPreference(preference)) continue;
-      const markup = firstExternalMarkupForPreference(entry, preference, facet);
-      if (!markup) {
-        if (!missingMarkupPreference) missingMarkupPreference = preference;
-        continue;
-      }
-      if (externalMarkupPreferenceCanRender(preference)) {
-        return {
-          ok: true,
-          markup,
-          preference
-        };
-      }
-      if (!missingRenderer) {
-        missingRenderer = {
-          ok: false,
-          reason: "external-markup-renderer-missing",
-          markup,
-          preference
-        };
-      }
-    }
-    return missingRenderer || {
-      ok: false,
-      reason: "external-markup-missing",
-      markup: null,
-      preference: missingMarkupPreference
-    };
-  }
-
   export function renderExternalMarkupSource(target, markup) {
     const pre = document.createElement("pre");
     pre.className = "bp_external_markup_source";
@@ -528,20 +444,85 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     }
 
     const preferences = normalizeExternalMarkupPreferences(normalized.externalMarkup);
-    const labelResult = await requireBlueprintDataApi(opts).resolveLabel(
-      normalized.label,
-      normalized.explicitFacet ? Object.assign({}, opts, { facet: normalized.facet }) : opts
+    const dataApi = requireBlueprintDataApi(opts);
+    const publishedDefaultEntry =
+      !normalized.explicitFacet && typeof dataApi.loadDefaultPreviewEntry === "function"
+        ? await dataApi.loadDefaultPreviewEntry(normalized.label, opts)
+        : null;
+    const directKey =
+      publishedDefaultEntry && typeof publishedDefaultEntry.key === "string" && publishedDefaultEntry.key
+        ? publishedDefaultEntry.key
+        : previewKey(normalized.label, normalized.facet);
+    const directResult = await resolveBlueprintPreview(directKey, opts);
+    const directEntry = directResult.manifestEntry;
+    const directMatchesLabel = !!(
+      directEntry &&
+      (directEntry.label === normalized.label || directEntry.authoredLabel === normalized.label)
     );
-    const resolvedEntry = labelResult && labelResult.ok ? labelResult.manifestEntry : null;
-    const selectedDefault = !normalized.explicitFacet &&
-      resolvedEntry?.defaultPreview === true &&
-      ((resolvedEntry.targetKind === "block" &&
-        resolvedEntry.sourceBackedPreview !== true) || preferences.length === 0)
-      ? labelResult : null;
-    const nativeKey = selectedDefault?.key ||
-      (normalized.explicitFacet && resolvedEntry ? labelResult.key : null) ||
-      previewKey(normalized.label, normalized.facet);
-    const nativeResult = await resolveBlueprintPreview(nativeKey, opts);
+    const directResolvesWithoutVir = normalized.explicitFacet
+      ? !!(directMatchesLabel && directEntry.targetKind === "block")
+      : !!(
+          directMatchesLabel &&
+          directEntry.defaultPreview === true &&
+          (directEntry.targetKind === "block" || directEntry.targetKind === "externalMarkup")
+        );
+
+    let resolvedEntry = directResolvesWithoutVir ? directEntry : null;
+    let selectedDefault = null;
+    let nativeKey = directKey;
+    let nativeResult = directResult;
+
+    if (directResolvesWithoutVir) {
+      if (!normalized.explicitFacet &&
+          directEntry.defaultPreview === true &&
+          ((directEntry.targetKind === "block" &&
+            directEntry.sourceBackedPreview !== true) || preferences.length === 0)) {
+        selectedDefault = {
+          key: directEntry.key || directKey,
+          facet: typeof directEntry.facet === "string" ? directEntry.facet : normalized.facet
+        };
+      }
+    } else {
+      let labelResult;
+      try {
+        labelResult = await requireBlueprintDataApi(opts).resolveLabel(
+          normalized.label,
+          normalized.explicitFacet ? Object.assign({}, opts, { facet: normalized.facet }) : opts
+        );
+      } catch (error) {
+        const result = renderNodePreviewResult({
+          ok: false,
+          key: directKey,
+          reason: "label-resolution-failed",
+          manifestEntry: null,
+          htmlCacheEntry: directResult.htmlCacheEntry || null,
+          html: "",
+          diagnosticHtml: renderNodeDiagnosticHtml(
+            "Blueprint label resolution failed.", errorMessage(error),
+            { label: normalized.label, key: directKey }
+          )
+        }, {
+          renderMode: "diagnostic",
+          label: normalized.label,
+          facet: normalized.facet,
+          nativePreview: directResult
+        });
+        renderHtmlInto(target, opts.diagnostics === false ? "" : result.diagnosticHtml, opts);
+        return result;
+      }
+      resolvedEntry = labelResult && labelResult.ok ? labelResult.manifestEntry : null;
+      selectedDefault = !normalized.explicitFacet &&
+        resolvedEntry?.defaultPreview === true &&
+        ((resolvedEntry.targetKind === "block" &&
+          resolvedEntry.sourceBackedPreview !== true) || preferences.length === 0)
+        ? labelResult : null;
+      nativeKey = selectedDefault?.key ||
+        (normalized.explicitFacet && resolvedEntry ? labelResult.key : null) ||
+        directKey;
+      nativeResult = nativeKey === directKey
+        ? directResult
+        : await resolveBlueprintPreview(nativeKey, opts);
+    }
     const isExternalFallback = !!(
       nativeResult.manifestEntry &&
       (nativeResult.manifestEntry.targetKind === "externalMarkup" ||
@@ -616,7 +597,28 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
       return result;
     }
 
-    const selection = selectExternalMarkup(manifestEntry, preferences, normalized.facet);
+    let selection;
+    try {
+      selection = await selectExternalMarkup(manifestEntry, preferences, normalized.facet);
+    } catch (error) {
+      const result = renderNodePreviewResult({
+        ok: false,
+        key: manifestEntry.key || nativeKey,
+        reason: "external-markup-selection-failed",
+        manifestEntry,
+        htmlCacheEntry: nativeResult.htmlCacheEntry || null,
+        html: "",
+        diagnosticHtml: renderNodeDiagnosticHtml(
+          "External markup selection failed.", errorMessage(error),
+          { label: normalized.label, key: manifestEntry.key || nativeKey }
+        )
+      }, {
+        renderMode: "diagnostic", label: normalized.label,
+        facet: normalized.facet, nativePreview: nativeResult
+      });
+      renderHtmlInto(target, opts.diagnostics === false ? "" : result.diagnosticHtml, opts);
+      return result;
+    }
     if (!selection.ok) {
       const preference = selection.preference || {};
       const result = renderNodePreviewResult({
@@ -1019,14 +1021,6 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     renderNodePreviewResult,
     externalMarkupEntryKey,
     loadExternalMarkupNodeEntry,
-    normalizeExternalMarkupPreferences,
-    normalizeExternalMarkupToken,
-    isNativeMarkupPreference,
-    externalMarkupPreferenceDisplay,
-    externalMarkupPreferenceCanRender,
-    externalMarkupMatchesPreference,
-    firstExternalMarkupForPreference,
-    selectExternalMarkup,
     renderExternalMarkupSource,
     renderExternalMarkupSelectionInto,
     callExternalMarkupRenderer,
