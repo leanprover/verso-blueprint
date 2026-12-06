@@ -300,6 +300,26 @@ run_meta do
       proof.codeData.any (·.externalDecls.map (·.canonical) == #[`Nat.add_comm, `Nat.add_left_comm]) &&
       proof.leanCodePreviewKeys.size == 2 do
     throw <| IO.userError "Manifest borrowed declarations from the other facet"
+  -- Rendered HTML bodies of external declarations belong in `htmlCache`, not `manifest.previews`.
+  unless proof.codeData.any (fun code =>
+        !code.externalDecls.isEmpty &&
+        code.externalDecls.all fun decl =>
+          match decl.render with
+          | .ok rendered => rendered.html.isEmpty && rendered.hoverPayloads.isEmpty
+          | .error _ => false) do
+    throw <| IO.userError "Manifest proof externalDecls did not preserve .ok with stripped rendered HTML"
+  let manifestHasRenderedExternalHtml :=
+    files.manifest.previews.any fun entry =>
+      entry.codeData.any fun code =>
+        code.externalDecls.any fun decl =>
+          match decl.render with
+          | .ok rendered => !rendered.html.isEmpty || !rendered.hoverPayloads.isEmpty
+          | .error _ => false
+  if manifestHasRenderedExternalHtml then
+    throw <| IO.userError "Manifest retained rendered external declaration HTML outside htmlCache"
+  for key in proof.leanCodePreviewKeys do
+    unless (files.htmlCache.findHtml? key).any (fun html => !html.isEmpty) do
+      throw <| IO.userError s!"HTML cache missing rendered external declaration preview for {key}"
   let noRefs := Name.mkSimple "proof.without.references"
   unless (files.manifest.findEntry? (PreviewCache.proofKey noRefs)).any
       (fun entry => entry.codeData.isNone && entry.leanCodePreviewKeys.isEmpty) do

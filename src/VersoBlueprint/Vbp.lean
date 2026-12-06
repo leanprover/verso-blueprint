@@ -127,24 +127,10 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow) : Json := I
     ("validation", validation),
     ("sourceDeclarationSnapshots", Json.arr declarations)]
 
-private def incrementCount (counts : Array (String × Nat)) (key : String) : Array (String × Nat) :=
-  let rec go (seen : Bool) (acc : Array (String × Nat)) : List (String × Nat) → Array (String × Nat)
-    | [] =>
-        if seen then acc else acc.push (key, 1)
-    | (name, count) :: rest =>
-        if name == key then
-          go true (acc.push (name, count + 1)) rest
-        else
-          go seen (acc.push (name, count)) rest
-  go false #[] counts.toList
-
-private def countsJson (counts : Array (String × Nat)) : Json :=
-  let counts := counts.qsort (fun a b => a.1 < b.1)
-  Json.mkObj (counts.toList.map fun (key, count) => (key, Json.num count))
-
 private def statsJson (manifest : ManifestFile) : Json :=
   let index := manifest.index
   let entries := manifest.nodes.filterMap index.nodeMetadata?
+  let census := siteCensus manifest index
   let byKind := entries.foldl (fun counts entry => incrementCount counts (kindString entry.kind)) #[]
   let byOwner := entries.foldl
     (fun counts entry => entry.ownerDisplayName.map (incrementCount counts ·) |>.getD counts)
@@ -154,6 +140,13 @@ private def statsJson (manifest : ManifestFile) : Json :=
     #[]
   responseJson [
     ("statements", Json.num entries.size),
+    ("capturedNodeCount", Json.num census.capturedNodeCount),
+    ("uncapturedNodeCount", Json.num census.uncapturedNodeCount),
+    ("actionableCount", Json.num census.actionableCount),
+    ("proseOnlyCount", Json.num census.proseOnlyCount),
+    ("readyProseCount", Json.num census.readyProseCount),
+    ("unresolvedReferenceCount", Json.num census.unresolvedReferenceCount),
+    ("byState", countsJson census.byState),
     ("byKind", countsJson byKind),
     ("byOwner", countsJson byOwner),
     ("byTag", countsJson byTag)

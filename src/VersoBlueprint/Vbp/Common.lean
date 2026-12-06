@@ -68,6 +68,21 @@ def optionNatJson : Option Nat → Json
 def stringArrayJson (values : Array String) : Json :=
   Json.arr (values.map Json.str)
 
+def incrementCount (counts : Array (String × Nat)) (key : String) : Array (String × Nat) :=
+  let rec go (seen : Bool) (acc : Array (String × Nat)) : List (String × Nat) → Array (String × Nat)
+    | [] =>
+        if seen then acc else acc.push (key, 1)
+    | (name, count) :: rest =>
+        if name == key then
+          go true (acc.push (name, count + 1)) rest
+        else
+          go seen (acc.push (name, count)) rest
+  go false #[] counts.toList
+
+def countsJson (counts : Array (String × Nat)) : Json :=
+  let counts := counts.qsort (fun a b => a.1 < b.1)
+  Json.mkObj (counts.toList.map fun (key, count) => (key, Json.num count))
+
 def kindString : Option Informal.Data.NodeKind → String
   | none => "unknown"
   | some kind => (toString kind).toLower

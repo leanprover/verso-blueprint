@@ -3858,6 +3858,32 @@ open Verso Genre Manual in
             ax.size == 1 && jsonArrayContainsString ax "proof") &&
           (jsonArrayField? r "axisOutcomes").any (·.size == 2))) do
     throw <| IO.userError s!"Live audit failed for live-audit-dual-axis-offsite: {fDualOff.compress}"
+  let liveStats ← query ["stats"]
+  let liveQueue ← query ["work-queue"]
+  let liveBacklog ← query ["prose-backlog"]
+  let queueCount := ((jsonArrayField? liveQueue "entries").map (·.size)).getD 999
+  let backlogTotal := jsonNatField? liveBacklog "totalCount"
+  let backlogReady := jsonNatField? liveBacklog "readyCount"
+  let backlogUnres := jsonNatField? liveBacklog "unresolvedReferenceCount"
+  let liveByState := jsonField? liveStats "byState"
+  let stateSum := match liveByState with
+    | some (.obj fields) =>
+        fields.foldl (init := 0) fun acc _ v =>
+          match fromJson? (α := Nat) v with
+          | .ok n => acc + n
+          | .error _ => acc
+    | _ => 0
+  unless jsonNatField? liveStats "statements" == some manifest.nodes.size &&
+      jsonNatField? liveStats "capturedNodeCount" == some manifest.nodes.size &&
+      jsonNatField? liveStats "uncapturedNodeCount" == some 0 &&
+      jsonNatField? liveStats "actionableCount" == some queueCount &&
+      jsonNatField? liveStats "proseOnlyCount" == backlogTotal &&
+      jsonNatField? liveStats "readyProseCount" == backlogReady &&
+      jsonNatField? liveStats "unresolvedReferenceCount" == backlogUnres &&
+      backlogUnres.any (· > 0) &&
+      stateSum == manifest.nodes.size &&
+      (liveByState.bind (jsonNatField? · "prose-only")) == backlogTotal do
+    throw <| IO.userError s!"Live audit stats census mismatch: stats={liveStats.compress} backlog={liveBacklog.compress}"
 
 -- Regression tests for partial-coverage / public-import proof observations (`insufficient-coverage`
 -- with `localStatus = "pending"`):
@@ -3999,5 +4025,35 @@ private def partialCoverageOriginManifest : ManifestFile :=
           (actions[0]?).any (fun a => jsonStringField? a "kind" == some "complete-native-proof")
       viaPubOk && hiddenPubOk && directPubOk
   | _, _, _ => false
+
+-- Tests for `stats` census fields on uncaptured and partial-coverage manifests.
+/-- info: true -/
+#guard_msgs in
+#eval show Bool from
+  let uncapturedOk :=
+    match executeQuery sampleManifest ["stats"] with
+    | .ok json =>
+        jsonNatField? json "statements" == some 2 &&
+        jsonNatField? json "capturedNodeCount" == some 0 &&
+        jsonNatField? json "uncapturedNodeCount" == some 2 &&
+        jsonNatField? json "actionableCount" == some 0 &&
+        jsonNatField? json "proseOnlyCount" == some 0 &&
+        jsonNatField? json "readyProseCount" == some 0 &&
+        jsonNatField? json "unresolvedReferenceCount" == some 0 &&
+        (jsonField? json "byState" >>= (jsonNatField? · "uncaptured")) == some 2
+    | .error _ => false
+  let partialOk :=
+    match executeQuery partialCoverageOriginManifest ["stats"] with
+    | .ok json =>
+        jsonNatField? json "statements" == some 3 &&
+        jsonNatField? json "capturedNodeCount" == some 3 &&
+        jsonNatField? json "uncapturedNodeCount" == some 0 &&
+        jsonNatField? json "actionableCount" == some 3 &&
+        jsonNatField? json "proseOnlyCount" == some 0 &&
+        jsonNatField? json "readyProseCount" == some 0 &&
+        jsonNatField? json "unresolvedReferenceCount" == some 0 &&
+        (jsonField? json "byState" >>= (jsonNatField? · "native-actionable")) == some 3
+    | .error _ => false
+  uncapturedOk && partialOk
 
 end Verso.VersoBlueprintTests.Vbp

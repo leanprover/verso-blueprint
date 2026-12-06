@@ -971,14 +971,8 @@ def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     ("status", compactAssessmentJson manifestLangByKey row.assessment)
   ]
 
-def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
-  let index := manifest.index
-  let reverseAuthored := reverseAuthoredMap manifest
-  let manifestLangByKey := manifestRealizationLanguages manifest
-  let mut capturedNodeCount : Nat := 0
-  let mut uncapturedNodeCount : Nat := 0
-  let mut readyCount : Nat := 0
-  let mut entries : Array Json := #[]
+private def collectUnresolvedReferences (manifest : ManifestFile) (index : ManifestIndex) :
+    Array Json := Id.run do
   let mut unresolvedReferences : Array Json := #[]
   let mut seenUnresolved : Std.HashSet (Name × Name) := {}
   for row in manifest.nodes do
@@ -1001,6 +995,59 @@ def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
                   ("diagnosticCode", optionStringJson summary.primary.info.diagnosticCode?),
                   ("axisOutcomes", Json.arr (summary.axisOutcomes.map offSiteAxisOutcomeJson))
                 ]
+  return unresolvedReferences
+
+structure SiteCensus where
+  capturedNodeCount : Nat
+  uncapturedNodeCount : Nat
+  byState : Array (String × Nat)
+  actionableCount : Nat
+  proseOnlyCount : Nat
+  readyProseCount : Nat
+  unresolvedReferenceCount : Nat
+
+def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
+  let mut capturedNodeCount : Nat := 0
+  let mut uncapturedNodeCount : Nat := 0
+  let mut byState : Array (String × Nat) := #[]
+  let mut proseOnlyCount : Nat := 0
+  let mut readyProseCount : Nat := 0
+  for row in manifest.nodes do
+    let some node := index.nodeMetadata? row | continue
+    byState := incrementCount byState (nodeAssessmentState row.assessment)
+    match row.assessment with
+    | none =>
+        uncapturedNodeCount := uncapturedNodeCount + 1
+    | some assessment =>
+        capturedNodeCount := capturedNodeCount + 1
+        if !assessment.hasNativeDeclarations then
+          proseOnlyCount := proseOnlyCount + 1
+          if (directOpenPrerequisites index row node).isEmpty then
+            readyProseCount := readyProseCount + 1
+  let actionableCount :=
+    (manifest.workQueueItems.filter fun item => (index.nodeMetadata? item.node).isSome).size
+  let unresolvedReferenceCount := (collectUnresolvedReferences manifest index).size
+  return {
+    capturedNodeCount
+    uncapturedNodeCount
+    byState
+    actionableCount
+    proseOnlyCount
+    readyProseCount
+    unresolvedReferenceCount
+  }
+
+def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
+  let index := manifest.index
+  let reverseAuthored := reverseAuthoredMap manifest
+  let manifestLangByKey := manifestRealizationLanguages manifest
+  let unresolvedReferences := collectUnresolvedReferences manifest index
+  let mut capturedNodeCount : Nat := 0
+  let mut uncapturedNodeCount : Nat := 0
+  let mut readyCount : Nat := 0
+  let mut entries : Array Json := #[]
+  for row in manifest.nodes do
+    let some node := index.nodeMetadata? row | continue
     match row.assessment with
     | none =>
         uncapturedNodeCount := uncapturedNodeCount + 1
@@ -1008,7 +1055,6 @@ def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
         capturedNodeCount := capturedNodeCount + 1
         if assessment.hasNativeDeclarations then
           continue
-        let some node := index.nodeMetadata? row | continue
         let entry := index.primaryEntry? row
         let openPrereqs := directOpenPrerequisites index row node
         let ready := openPrereqs.isEmpty
