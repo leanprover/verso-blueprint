@@ -10,16 +10,16 @@ open Realizations
 
 namespace VersoBlueprintTests.BlueprintRealizationAuthoring.Attachment
 
-def context : Realizations.Context := ⟨`rocq, `TranslationHarnessReuse⟩
+def context : Realizations.Context := ⟨some `rocq, `TranslationHarnessReuse⟩
 def source : DocumentKey := ⟨context, "tests/fixtures/realizations/rocq/Flag.v"⟩
 def config : DocumentKey := ⟨context, "tests/fixtures/realizations/rocq/_RocqProject"⟩
 def reference : ObjectKey := ⟨context, "TranslationHarnessReuse.Flag.toggle_involutive"⟩
 def batch : Environment.AuthoredBatch := {
-  sources := #[source, config]
+  sources := #[⟨source, `rocq⟩, ⟨config, `plain⟩]
   references := #[(reference, some source)]
   realizations := #[{
     key := Owner.rocqKey, context
-    role := `statement
+    origin := { kind := .authored }
     documents := #[source, config]
     declarations := #[{ object := reference, projection := .statement }] }] }
 

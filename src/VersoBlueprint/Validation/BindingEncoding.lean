@@ -26,7 +26,7 @@ private def tagged (tag : String) (parts : Array Json) : Json :=
   Json.arr (#[Json.str tag] ++ parts)
 
 def context (value : Context) : Json :=
-  tagged "context" #[name value.language, name value.project]
+  tagged "context" #[(value.system.map name).getD .null, name value.project]
 
 def objectKey (value : ObjectKey) : Json :=
   tagged "object-key" #[context value.context, Json.str value.native]
@@ -35,7 +35,7 @@ def documentKey (value : DocumentKey) : Json :=
   tagged "document-key" #[context value.context, Json.str value.path]
 
 def realizationKey (value : RealizationKey) : Json :=
-  tagged "realization-key" #[name value.node, name value.name]
+  tagged "realization-key" #[name value.node, name value.name, name value.role]
 
 def translationKey (value : TranslationKey) : Json :=
   tagged "translation-key" #[name value.project, name value.name]
@@ -53,9 +53,9 @@ def subject : Subject → Json
 def requirementKey (value : RequirementKey) : Json :=
   tagged "requirement-key" #[subject value.subject, name value.name]
 
-/-- Encode producer provenance using the existing binding tag. -/
+/-- Encode producer provenance separately from realization origin. -/
 def provenance (value : Provenance) : Json :=
-  tagged "origin" #[name value.id, name value.moduleName, .str value.source, .bool value.generated]
+  tagged "provenance" #[name value.id, name value.moduleName, .str value.source, .bool value.generated]
 
 private def useOriginTag : Data.UseOrigin → String
   | .manual => "manual"
@@ -66,20 +66,35 @@ private def useIntentTag : Data.UseIntent → String
   | .auxiliary => "auxiliary"
   | .technical => "technical"
 
+def useOwner : UseOwner → Json
+  | .concept => tagged "concept" #[]
+  | .realization base role => tagged "realization" #[name base, (role.map name).getD .null]
+
+private def originKindTag : OriginKind → String
+  | .authored => "authored"
+  | .ownDocstring => "own-docstring"
+  | .attachedDocstring => "attached-docstring"
+  | .namedDocstring => "named-docstring"
+  | .native => "native"
+
+/-- Presentation labels do not participate in the semantic origin encoding. -/
+def realizationOrigin (value : RealizationOrigin) : Json :=
+  tagged "realization-origin" #[.str (originKindTag value.kind), (value.sourceProject.map name).getD .null]
+
 /-- Bind exact use targets and resolved contracts. Unresolved selections retain
 their diagnostic code and producer identities independently of display text. -/
-def selectedUse (source : Name) (targetContext : Option Context) (realization : Option Name)
-    (role : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
+def selectedUse (source : Name) (targetContext : Option Context) (owner : UseOwner)
+    (axis : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
   let selection := match selected with
     | .ok keys => tagged "selected" #[.arr (keys.map requirementKey)]
     | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.provenance.map provenance)]
   tagged "selected-use" #[
-    name source, (targetContext.map context).getD .null, (realization.map name).getD .null,
-    name role, name reference.label, .str (useOriginTag reference.origin),
+    name source, (targetContext.map context).getD .null, useOwner owner,
+    name axis, name reference.label, .str (useOriginTag reference.origin),
     .str (useIntentTag reference.intent), selection]
 
 def document (value : Document) : Json :=
-  tagged "document" #[documentKey value.key, Json.str value.text]
+  tagged "document" #[documentKey value.key, name value.format, Json.str value.text]
 
 def goal (value : Goal) : Json :=
   tagged "goal" #[context value.context, Json.str value.fingerprint,

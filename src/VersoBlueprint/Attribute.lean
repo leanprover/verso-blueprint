@@ -162,13 +162,13 @@ private def collectAxisDeps
   let explicit ← resolveManualTargets currentDecl currentLabel manual.add
   let excluded ← resolveManualTargets currentDecl currentLabel manual.exclude
   let excluded := pushUnique excluded currentLabel
-  let mut out := inferred.filter fun use => use.role == role && !excluded.contains use.reference.label
+  let mut out := inferred.filter fun use => use.axis == role && !excluded.contains use.reference.label
   for dependency in docstringDeps do
     if !excluded.contains dependency.label then
-      out := out.push { node := currentLabel, role, reference := dependency }
+      out := out.push { node := currentLabel, axis := role, reference := dependency }
   for label in explicit do
     if !excluded.contains label then
-      out := out.push { node := currentLabel, role, reference := manualUseRef label }
+      out := out.push { node := currentLabel, axis := role, reference := manualUseRef label }
   return out
 
 private def resolveAutoDeps
@@ -214,12 +214,12 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
       slot := 0 }
     label
     nativeAssociations := #[{
-      realization := ⟨label, `lean⟩, context := ⟨`lean, project⟩
+      realization := ⟨label, `lean⟩, context := ⟨some `lean, project⟩
       placement := `statement, reference := extRef }]
     priority := none
     source }
   let sources ← docstring?.toArray.mapM fun doc =>
-    Environment.sourceAt label `docstring (some `statement) (Docstring.format doc)
+    Environment.sourceAt label `docstring (some `statement) none (Docstring.format doc)
       (.ownDocstring { moduleName, canonical := decl, directUses }) ref
   discard <| Environment.contributeAttribute fact {
     sources

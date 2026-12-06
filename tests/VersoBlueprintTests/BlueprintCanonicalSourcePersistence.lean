@@ -39,25 +39,25 @@ run_cmd Lean.Elab.Command.liftCoreM do
     throwError "Realization and facet identities were flattened"
   unless sources.any (fun source =>
       source.destination == ⟨⟨label, `rocqTranslation⟩, some `implementation⟩ &&
-      source.context.language == `rocq && source.document.path == attachmentPath &&
+      source.context.system == some `rocq && source.document.path == attachmentPath &&
       (match source.payload with
       | .text raw _ => raw == "Definition flag_identity (b : bool) := b."
       | _ => false)) do
     throwError "Imported Rocq source bytes or their named destination were lost"
   unless uses.any (fun use => use.reference.label == Name.mkSimple "storage.forward" &&
-      use.role == `statement && use.realization.isNone && use.reference.origin == .manual) &&
+      use.axis == `statement && use.owner == .concept && use.reference.origin == .manual) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
-      use.role == `proof && use.realization == some ((Realizations.RealizationKey.mk label `lean).forRole `implementation).name && use.reference.origin == .automatic) &&
+      use.axis == `proof && use.owner == .realization `lean (some `implementation) && use.reference.origin == .automatic) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
-      use.role == `proof && use.realization.isNone && use.reference.intent == .technical) &&
+      use.axis == `proof && use.owner == .concept && use.reference.intent == .technical) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.tagged" &&
-      use.realization.isNone && use.reference.origin == .automatic && use.reference.intent == .auxiliary) do
+      use.owner == .concept && use.reference.origin == .automatic && use.reference.intent == .auxiliary) do
     throwError "Shared forward references, scoped inference or proof intent were lost"
   let inline := nativeNames #[] sources
   unless inline == #[`storedInline] && (← Environment.labelsForLeanDecl `storedInline) == #[label] do
     throwError "Inline declaration membership/index was lost"
   let rust := sources.filterMap fun source =>
-    if source.context.language != `rust then none
+    if source.context.system != some `rust then none
     else match source.payload with | .text raw _ => some raw | _ => none
   unless rust == #["fn example() -> &'static str { \"𝒫::bad»name\" }\n"] do
     throwError "Original Rust text changed: {repr rust}"
@@ -81,22 +81,24 @@ run_cmd Lean.Elab.Command.liftCoreM do
     -- ensure adding them does not drop the existing Lean index.
     let beforeForeignSource ← getEnv
     try
-      let rustContext : Realizations.Context := ⟨`rust, `blueprintFixtures⟩
-      let rustKey : Realizations.RealizationKey := ⟨label, `rustTranslation⟩
+      let rustContext : Realizations.Context := ⟨some `rust, `blueprintFixtures⟩
+      let rustKey : Realizations.RealizationBase := ⟨label, `rustTranslation⟩
       let rustSource : SourceData.SourceSelection := {
         destination := ⟨rustKey, some `implementation⟩
         document := ⟨rustContext, "src/lib.rs"⟩
+        format := `rust
         source := .unavailable "Foreign fixture bytes are present without a provider range"
         payload := .text "pub fn value() -> u8 { 1 }" }
-      let rocqContext : Realizations.Context := ⟨`rocq, `blueprintFixtures⟩
-      let rocqKey : Realizations.RealizationKey := ⟨label, `rocqTranslation⟩
+      let rocqContext : Realizations.Context := ⟨some `rocq, `blueprintFixtures⟩
+      let rocqKey : Realizations.RealizationBase := ⟨label, `rocqTranslation⟩
       let rocqSource : SourceData.SourceSelection := {
         destination := ⟨rocqKey, some `proof⟩
         document := ⟨rocqContext, "theories/Flag.v"⟩
+        format := `rocq
         source := .unavailable "Foreign fixture bytes are present without a provider range"
         payload := .text "Theorem flag_involutive : forall x, flag (flag x) = x." }
       let scopedUse : SourceData.UseDeclaration := {
-        node := label, realization := some `rustTranslation, role := `implementation
+        node := label, owner := .realization `rustTranslation (some `implementation), axis := `proof
         reference := { label := `storage.native, origin := .automatic, intent := .technical } }
       let some foreignNode ← Environment.contribute label {
         sources := #[rustSource, rocqSource]
@@ -120,35 +122,37 @@ run_cmd Lean.Elab.Command.liftCoreM do
     -- Empty source payload avoids a duplicate-body failure, reaching context validation.
     CanonicalNativePersistence.rejected "source-context-mismatch" <|
       Environment.contribute label { sources := #[{ source with
-        document := ⟨⟨`verso, `otherProject⟩, source.document.path⟩
+        document := ⟨⟨none, `otherProject⟩, source.document.path⟩
         payload := .prose default }] }
     CanonicalNativePersistence.rejected "source-document-context" <|
       Environment.contribute label { sources := #[{ source with
-        document := ⟨⟨`verso, .anonymous⟩, source.document.path⟩
+        document := ⟨⟨none, .anonymous⟩, source.document.path⟩
         payload := .prose default }] }
     CanonicalNativePersistence.rejected "invalid-use-destination" <|
       Environment.contribute label { uses := #[{
-        node := `sibling, role := `proof, reference := { label := `target } }] }
-    -- Public registration rejects docstring origins targeting the `verso` realization.
+        node := `sibling, axis := `proof, reference := { label := `target } }] }
+    -- Public registration rejects docstrings targeting a proof role.
     let freshLabel := Name.mkSimple "storage.docstring.destination.control"
     CanonicalNativePersistence.rejected "invalid-docstring-adoption" <|
       Environment.contribute freshLabel { sources := #[{ source with
-        destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
-        document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
+        destination := ⟨⟨freshLabel, `verso⟩, some `proof⟩
+        document := ⟨⟨none, `blueprintFixtures⟩, source.document.path⟩
+        format := `markdown
         payload := .adoptedDocstring {
           consumerModule := ← getMainModule, canonical := `storedInline, moduleName := `Owner, package := none } }] }
     CanonicalNativePersistence.rejected "invalid-own-docstring" <|
       Environment.contribute freshLabel { sources := #[{ source with
-        destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
-        document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
+        destination := ⟨⟨freshLabel, `verso⟩, some `proof⟩
+        document := ⟨⟨none, `blueprintFixtures⟩, source.document.path⟩
+        format := `markdown
         payload := .ownDocstring { moduleName := ← getMainModule, canonical := `storedInline } }] }
     -- A source/native context mismatch also rejects when each group is valid alone.
-    let leanSource := (sources.find? (·.context.language == `lean)).get!
+    let leanSource := (sources.find? (·.context.system == some `lean)).get!
     CanonicalNativePersistence.rejected "source-context-mismatch" <|
       Environment.contributeRecord {
         id := ⟨← getMainModule, `test, label, 1, 0⟩, label, priority := none, source := none
         nativeAssociations := #[{
-          realization := ⟨label, `lean⟩, context := ⟨`lean, `otherProject⟩, placement := `statement
+          realization := ⟨label, `lean⟩, context := ⟨some `lean, `otherProject⟩, placement := `statement
           reference := Data.ExternalRef.ofName `storedInline }] } {}
     unless leanSource.destination.role == none do throwError "Control missed inline input"
   finally

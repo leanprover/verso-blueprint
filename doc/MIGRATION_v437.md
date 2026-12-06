@@ -119,3 +119,29 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue`, while their blocker remains visible on the node's own status report.
 
 For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` and read `validation.requiredComplete`, `validation.details.assessment`, and each requirement's `validation.details.assessment.requirements[].result.blockedBy`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
+
+
+## Realization binding v4
+
+The v4 realization model changes every review binding from
+`vbp-binding-sha256-v3:` to `vbp-binding-sha256-v4:`. Rebuild the project,
+review the intended evidence against its new binding, and record a new judgment
+for each approval you want to carry forward. The v3 judgments become stale.
+
+Update consumers of realization and assessment JSON to read the role from
+`key.role` and use the full `node/name/role` address, such as
+`toggle_involutive/lean/proof`. Match selected dependencies through their
+`owner` and `axis`. Read the optional formal checker from `context.system`
+and the syntax from the selected document's `format`. Prose contexts have a
+null system. Logical module document keys still select the Lean artifact provider.
+Diagnostic and contribution records use `provenance`.
+
+Each role's origin kind and source project participate in the binding.
+The origin's display label can be edited without invalidating a review.
+
+Attached docstrings bind `sourceProject` from the supplying Lake package name.
+Renaming the package or vendoring it under a new Lake package name invalidates
+reviews of its attached docstrings.
+
+`Realization` JSON carries `origin`, including the presentation-only
+`displayLabel`. Realization report documents carry `format` alongside `key`.

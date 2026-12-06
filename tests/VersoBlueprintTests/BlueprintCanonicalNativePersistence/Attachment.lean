@@ -20,7 +20,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let some _ ← Environment.contributeRecord {
     id := ⟨← getMainModule, `test.scopedNative, node, 1, 0⟩, label := node
     nativeAssociations := #[{
-      realization := ⟨node, `alternative⟩, context := ⟨`lean, ← Environment.sourceProject⟩
+      realization := ⟨node, `alternative⟩, context := ⟨some `lean, ← Environment.sourceProject⟩
       placement := `statement, reference }]
     priority := none, source := none } {}
     | throwError "Actual scoped native attachment was rejected"
@@ -30,7 +30,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let some _ ← Environment.contributeRecord {
     id := ⟨← getMainModule, `test.scopedNative, node, 2, 0⟩, label := node
     nativeAssociations := #[{
-      realization := ⟨node, `pending⟩, context := ⟨`lean, ← Environment.sourceProject⟩
+      realization := ⟨node, `pending⟩, context := ⟨some `lean, ← Environment.sourceProject⟩
       placement := `proof, reference := missing }]
     priority := none, source := none } {}
     | throwError "Missing source must remain raw selected evidence"

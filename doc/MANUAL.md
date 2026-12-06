@@ -575,7 +575,7 @@ selected comment, including when the declaration occurs inside a Lean fence.
 For authored realization endpoints, use the `docstring` base name with role
 `statement` for any Lean declaration docstring (whether written in plain
 Markdown or under `set_option doc.verso true`; the syntax format is recorded in
-`context.language`, so toggling `doc.verso` preserves the endpoint identity).
+`Document.format`, so toggling `doc.verso` preserves the endpoint identity).
 Use `verso` with role `statement` for an authored `:::theorem` / `:::definition`
 body and `verso` with role `proof` for a `:::proof` body. Pass
 `(docstring := false)` to `@[blueprint]` to omit a declaration's docstring from
@@ -1014,7 +1014,7 @@ use it as the displayed informal statement when the directive body is empty), se
 The chapter owns this selection under its `verso.blueprint.project`. The declaration
 and its source ranges belong to the upstream package. A direct Markdown or Verso
 comment supplies the `docstring` statement realization (with its syntax format
-recorded in `context.language`). If the directive also includes a Verso body,
+recorded in `Document.format`). If the directive also includes a Verso body,
 the Verso body supplies the `verso` statement realization and takes display
 precedence while both realizations remain independently addressable for
 correspondence claims and reviews. Add a normal `:::proof` to supply

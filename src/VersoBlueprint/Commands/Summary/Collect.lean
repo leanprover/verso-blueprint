@@ -107,7 +107,8 @@ private def realizationHasAvailableSource (snapshot : Realizations.Capture.Snaps
     (realization : Realizations.Realization) : Bool :=
   realization.documents.any fun key =>
     snapshot.registry.documents.any fun document =>
-      document.key == key && !document.text.trimAscii.toString.isEmpty
+      document.key == key && (document.format == `verso || document.format == `markdown) &&
+        !document.text.trimAscii.toString.isEmpty
 
 /- Summary detail rows preserve fresh native provider inventory for inspection.
 They are not closure/completion authority; semantic completion is projected from
@@ -169,7 +170,7 @@ private def nodeRenderFailures (state : Environment.State) (snapshot : Realizati
     for association in record.nativeAssociations do
       let selected := realizations.any fun realization =>
         association.context == realization.context &&
-          association.realization.forRole realization.role == realization.key &&
+          association.keyFor realization.key.role == realization.key &&
           realization.declarations.any (fun declaration =>
             declaration.object.native == association.reference.canonical.toString)
       if !selected then continue
@@ -392,18 +393,16 @@ private def Summary.bumpAxiomStatus (summary : Summary) (flags : EntryStatusFlag
 private def collectSummaryOverview (ctx : SummaryBuildContext) : Summary :=
   ctx.entries.foldl (init := ({} : Summary)) fun acc (label, node) =>
     let assessment := ctx.assessmentFor label
-    let versoStatementKey := (⟨label, `verso⟩ : Realizations.RealizationKey).forRole `statement
-    let docstringStatementKey := (⟨label, `docstring⟩ : Realizations.RealizationKey).forRole `statement
-    let versoProofKey := (⟨label, `verso⟩ : Realizations.RealizationKey).forRole `proof
     let proseRealizations := ctx.snapshot.registry.realizations.filter fun realization =>
-      realization.key.node == label &&
-        (realization.context.language == `verso || realization.context.language == `markdown)
+      realization.key.node == label && realization.context.system.isNone &&
+        match realization.origin.kind with
+        | .authored | .ownDocstring | .attachedDocstring => true
+        | .native | .namedDocstring => false
     let hasStatement := proseRealizations.any fun realization =>
-      (realization.key == versoStatementKey || realization.key == docstringStatementKey) &&
-        realization.role == `statement && realizationHasAvailableSource ctx.snapshot realization
+      realization.key.role == `statement && realizationHasAvailableSource ctx.snapshot realization
     let hasProof := proseRealizations.any fun realization =>
-      realization.key == versoProofKey &&
-        realization.role == `proof && realizationHasAvailableSource ctx.snapshot realization
+      realization.key.role == `proof && realization.origin.kind == .authored &&
+        realizationHasAvailableSource ctx.snapshot realization
     let hasCode := assessment.hasNativeDeclarations
     let statusFlags := entryStatusFlags assessment
     let leanSummary := ctx.leanSummaryFor label

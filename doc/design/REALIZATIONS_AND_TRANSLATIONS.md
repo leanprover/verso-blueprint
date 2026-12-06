@@ -22,22 +22,21 @@ assessments instead remain diagnostics on the admitted objects they affect.
 
 A node is the mathematical home with a stable global label. Its realizations are
 current independently addressable accounts, with no cross-revision identity promise.
-Each realization carries a language/project context, an explicit mathematical role,
-ordered document selections and declaration projections. Role is data: do not infer
-it from a realization key or from the word `lean`.
+Each realization carries a context with a project and optional formal system.
+Its key records the node, base name, and mathematical role. Its content records
+ordered document selections and declaration projections.
 
 A single Lean theorem supplies separate statement and proof realizations. Both
 refer to the same canonical declaration; the statement selects its meaning, and
 the proof selects its implementation. Proposition definitions and proof-valued
-`def`s are classified from their checked types, not command spelling. A prose
-statement or argument has its own byte-bound selection. Alternatives are separate
-realizations, rather than optional members of a single assessed object.
+`def`s are classified from their checked types. Authored prose binds the selected
+body. Adopted Lean docstrings bind the compiled Markdown text or a structural
+encoding of the compiled Verso content. Alternatives have independent realizations.
 
-`RealizationKey.forRole` constructs unambiguous keys for ordinary producer output.
-Consumers use the stored role, not that encoding. A realization cannot list one
-object twice with conflicting projections. Its explicit document bytes stay bound
-even when a native declaration shares that source file. Source association alone
-establishes neither proof nor correspondence.
+`RealizationBase.keyFor` constructs three-component keys for ordinary producer
+output. Consumers read the role from `key.role`. Each declaration has one
+projection per realization. Explicit document selections enter the binding even
+when a native declaration shares their source file.
 
 The existing `Translation` record represents a directed relation with its own key,
 kind, source and target realization endpoints, inert tags and required obligations.
@@ -121,7 +120,7 @@ new binding on rebuild. Unassessed prose does not block unrelated native proof.
 
 ## Bindings and prerequisites
 
-The `vbp-binding-sha256-v3` encoding binds each requirement's exact owner, selected
+The `vbp-binding-sha256-v4` encoding binds each requirement's exact owner, selected
 content, interpretation and own contract. Declaration projections select the native
 statement or implementation descriptor. Explicit prose/document selections bind
 bytes and their document identity. Composition order is significant; set-like

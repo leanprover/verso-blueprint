@@ -270,36 +270,45 @@ private def aggregateStatusStrings (statuses : Array String) : String :=
   else
     "unassessed"
 
-private def isProseLanguage (language : String) : Bool :=
-  language == "verso" || language == "markdown"
+private def realizationKeyId? (keyJson : Json) : Option Informal.Realizations.RealizationKey := do
+  let key ← (fromJson? (α := Informal.Realizations.RealizationKey) keyJson).toOption
+  guard (key.hasLosslessPublicWire && toJson key == keyJson)
+  return key
 
-private def realizationKeyId? (keyJson : Json) : Option (Name × Name) := do
-  let nodeJson ← jsonField? keyJson "node"
-  let nameJson ← jsonField? keyJson "name"
-  let node ← (fromJson? (α := Name) nodeJson).toOption
-  let name ← (fromJson? (α := Name) nameJson).toOption
-  return (node, name)
+private structure RealizationClassification where
+  system : Option String
+  isProse : Bool
 
-/-- Index realization keys to their declared logical languages across all
-captured nodes in the manifest so cross-node translations resolve cleanly. -/
-private def manifestRealizationLanguages (manifest : ManifestFile) :
-    Std.HashMap (Name × Name) String := Id.run do
-  let mut langByKey : Std.HashMap (Name × Name) String := {}
+private abbrev RealizationClassifications :=
+  Std.HashMap Informal.Realizations.RealizationKey RealizationClassification
+
+private def realizationClassification? (item : Json) : Option RealizationClassification := do
+  let systemJson ← jsonField? item "value" >>= (jsonField? · "context") >>= (jsonField? · "system")
+  let system ← match systemJson with
+    | .null => some none
+    | .str value => some (some value)
+    | _ => none
+  let documents := (jsonArrayField? item "documents").getD #[]
+  return { system, isProse := system.isNone && !documents.isEmpty && documents.all fun doc =>
+    let format := jsonStringField? doc "format"
+    format == some "verso" || format == some "markdown" }
+
+/-- Index rendered realizations so cross-node translations use the same classification. -/
+private def manifestRealizationClassifications (manifest : ManifestFile) : RealizationClassifications := Id.run do
+  let mut classifications : RealizationClassifications := {}
   for row in manifest.nodes do
     let some assessment := row.assessment | continue
     let some report := jsonField? assessment.details "assessment" | continue
     for item in (jsonArrayField? report "realizations").getD #[] do
-      let value? := jsonField? item "value"
-      let keyId? := value?.bind (jsonField? · "key") >>= realizationKeyId?
-      let lang? := value?.bind (jsonField? · "context") >>= (jsonStringField? · "language")
-      if let (some keyId, some lang) := (keyId?, lang?) then
-        langByKey := langByKey.insert keyId lang
-  return langByKey
+      let some key := jsonField? item "value" >>= (jsonField? · "key") >>= realizationKeyId? | continue
+      let some classification := realizationClassification? item | continue
+      classifications := classifications.insert key classification
+  return classifications
 
 /-- A prose-to-Lean correspondence relation connects at least one prose
 realization (`verso`/`markdown`) and at least one `lean` realization, with no
 foreign/unknown endpoints and `kind != "proves"`. -/
-private def isProseToLeanCorrespondence (realizationLangByKey : Std.HashMap (Name × Name) String)
+private def isProseToLeanCorrespondence (classifications : RealizationClassifications)
     (translationValue : Json) : Bool :=
   let kind := (jsonStringField? translationValue "kind").getD ""
   if kind == "proves" then
@@ -315,10 +324,10 @@ private def isProseToLeanCorrespondence (realizationLangByKey : Std.HashMap (Nam
         let mut hasLean := false
         for endpoint in endpoints do
           let some keyId := jsonField? endpoint "realization" >>= realizationKeyId? | return false
-          let some lang := realizationLangByKey.get? keyId | return false
-          if isProseLanguage lang then
+          let some classification := classifications[keyId]? | return false
+          if classification.isProse then
             hasProse := true
-          else if lang == "lean" then
+          else if classification.system == some "lean" then
             hasLean := true
           else
             return false
@@ -328,7 +337,7 @@ private def isProseToLeanCorrespondence (realizationLangByKey : Std.HashMap (Nam
 correspondence translations independently of native Lean completion and
 unrelated relations (such as Lean-to-Lean `proves` or foreign-language relations
 like Verso-to-Rocq). -/
-private def proseCorrespondenceJson (manifestLangByKey : Std.HashMap (Name × Name) String)
+private def proseCorrespondenceJson (manifestClassifications : RealizationClassifications)
     (assessment : Informal.Realizations.NodeAssessment) : Json := Id.run do
   let some report := jsonField? assessment.details "assessment"
     | return Json.mkObj [
@@ -350,30 +359,31 @@ private def proseCorrespondenceJson (manifestLangByKey : Std.HashMap (Name × Na
       ("translations", Json.arr #[]),
       ("otherTranslations", Json.arr #[])
     ]
-  let mut realizationLangByKey := manifestLangByKey
+  let mut classifications := manifestClassifications
   let mut proseRealizations : Array Json := #[]
   let mut otherRealizations : Array Json := #[]
   let mut proseStatuses : Array String := #[]
   for item in realizations?.getD #[] do
     let value? := jsonField? item "value"
     let context? := value?.bind (jsonField? · "context")
-    let language := (context?.bind (jsonStringField? · "language")).getD ""
     let keyJson? := value?.bind (jsonField? · "key")
-    if let some keyId := keyJson?.bind realizationKeyId? then
-      realizationLangByKey := realizationLangByKey.insert keyId language
-    if language == "lean" then
+    let some key := keyJson?.bind realizationKeyId? | continue
+    let some classification := realizationClassification? item | continue
+    classifications := classifications.insert key classification
+    if classification.system == some "lean" then
       continue
     let result? := jsonField? item "result"
     let status := (result?.bind (jsonStringField? · "status")).getD "unassessed"
     let row := Json.mkObj [
       ("name", optionStringJson (keyJson?.bind (jsonStringField? · "name"))),
-      ("language", Json.str language),
+      ("system", toJson classification.system),
+      ("address", toJson key.address),
       ("project", optionStringJson (context?.bind (jsonStringField? · "project"))),
-      ("role", optionStringJson (value?.bind (jsonStringField? · "role"))),
+      ("role", optionStringJson (keyJson?.bind (jsonStringField? · "role"))),
       ("status", Json.str status),
       ("localComplete", Json.bool ((result?.bind (jsonBoolField? · "localComplete")).getD false))
     ]
-    if isProseLanguage language then
+    if classification.isProse then
       proseStatuses := proseStatuses.push status
       proseRealizations := proseRealizations.push row
     else
@@ -397,7 +407,7 @@ private def proseCorrespondenceJson (manifestLangByKey : Std.HashMap (Name × Na
       ("blockedByCount", Json.num blockedByCount)
     ]
     let isProseCorrespondence :=
-      value?.any (isProseToLeanCorrespondence realizationLangByKey)
+      value?.any (isProseToLeanCorrespondence classifications)
     if isProseCorrespondence then
       proseTranslationStatuses := proseTranslationStatuses.push status
       proseTranslations := proseTranslations.push row
@@ -447,7 +457,7 @@ private def compactDeclarationsJson (manifest : ManifestFile) (label : String) :
       ]
   return declarations
 
-private def compactAssessmentJson (manifestLangByKey : Std.HashMap (Name × Name) String)
+private def compactAssessmentJson (manifestClassifications : RealizationClassifications)
     (assessment? : Option Informal.Realizations.NodeAssessment) : Json :=
   match assessment? with
   | none =>
@@ -475,7 +485,7 @@ private def compactAssessmentJson (manifestLangByKey : Std.HashMap (Name × Name
         ("actionableStage", optionStringJson actionableStage),
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText),
-        ("proseCorrespondence", proseCorrespondenceJson manifestLangByKey assessment)
+        ("proseCorrespondence", proseCorrespondenceJson manifestClassifications assessment)
       ]
 
 private def resolveSerializedLabel (manifest : ManifestFile) (rawLabel? : Option Json) :
@@ -504,23 +514,21 @@ private def requirementFinalStatuses (assessment : Informal.Realizations.NodeAss
   return statuses
 
 private structure NativeRealizationInfo where
-  node : Name
-  name : Name
+  key : Informal.Realizations.RealizationKey
   context : Json
-  role : Name
+  ordinary : Bool
 
 private def nativeLeanRealizationsFromReport (report : Json) : Array NativeRealizationInfo := Id.run do
   let mut models : Array NativeRealizationInfo := #[]
   for item in (jsonArrayField? report "realizations").getD #[] do
     let some value := jsonField? item "value" | continue
     let some context := jsonField? value "context" | continue
-    if jsonStringField? context "language" != some "lean" then continue
-    let some roleJson := jsonField? value "role" | continue
-    let .ok role := fromJson? (α := Name) roleJson | continue
-    unless Informal.Validation.NativeLean.isNativeRole role do continue
-    let some keyJson := jsonField? value "key" | continue
-    let some (node, name) := realizationKeyId? keyJson | continue
-    models := models.push { node, name, context, role }
+    if jsonStringField? context "system" != some "lean" then continue
+    let some key := jsonField? value "key" >>= realizationKeyId? | continue
+    unless Informal.Validation.NativeLean.isNativeRole key.role do continue
+    let ordinary := (jsonField? value "origin" >>= (jsonStringField? · "kind")) == some "native" &&
+      jsonBoolField? item "ordinaryNative" == some true
+    models := models.push { key, context, ordinary }
   return models
 
 /-- Whether a serialized requirement row represents an ordinary native Lean
@@ -540,18 +548,13 @@ private def isNativeLeanRequirement (nativeModels : Array NativeRealizationInfo)
       let matchesDeclarationObject (declObj : Json) : Bool :=
         let langOk :=
           (jsonField? declObj "object" >>= (jsonField? · "context") >>=
-            (jsonStringField? · "language")) == some "lean"
-        if !langOk then
-          false
-        else if nativeModels.isEmpty then
-          true
-        else
-          match jsonField? declObj "key" >>= realizationKeyId? with
-          | some (node, name) =>
-              nativeModels.any fun model =>
-                model.node == node && model.name == name &&
-                  Informal.PreviewManifest.labelString model.role == reqName
-          | none => true
+            (jsonStringField? · "system")) == some "lean"
+        langOk && match jsonField? declObj "key" with
+        | some keyJson =>
+          (realizationKeyId? keyJson).any fun key =>
+            nativeModels.any fun model =>
+              model.ordinary && model.key == key && Informal.PreviewManifest.labelString key.role == reqName
+        | none => nativeModels.isEmpty
       if let some expected := jsonField? value "expected" then
         let validator? :=
           (jsonField? expected "check" >>= (jsonStringField? · "validator")) <|>
@@ -581,46 +584,13 @@ private def isNativeLeanRequirement (nativeModels : Array NativeRealizationInfo)
         | _ => false
 
 private def useSelectsNativeRealization (use : Json) (models : Array NativeRealizationInfo) : Bool :=
-  let hasTargetContextField := (use.getObjVal? "targetContext").isOk
-  let targetContext? := jsonField? use "targetContext"
-  if hasTargetContextField then
-    match targetContext? with
-    | some (.obj _) =>
-        if jsonStringField? (targetContext?.getD Json.null) "language" != some "lean" then
-          false
-        else if models.isEmpty then
-          true
-        else
-          let ctx := targetContext?.getD Json.null
-          let role : Name := match jsonField? use "role" >>= fun j => (fromJson? (α := Name) j).toOption with
-            | some r => r
-            | none => .anonymous
-          let real? : Option Name := match jsonField? use "realization" with
-            | some .null | none => none
-            | some j => (fromJson? (α := Name) j).toOption
-          models.any fun model =>
-            model.context == ctx &&
-            Informal.Validation.NativeLean.roleOwnsAxis model.role role &&
-            real?.all fun reqName =>
-              reqName == model.name ||
-                (Informal.Realizations.RealizationKey.forRole ⟨model.node, reqName⟩ model.role).name == model.name
-    | _ => false
-  else
-    -- Synthetic mock fixtures that omit `targetContext` entirely stay supported when `selectedLeanUseCount > 0`.
-    let role : Name := match jsonField? use "role" >>= fun j => (fromJson? (α := Name) j).toOption with
-      | some r => r
-      | none => .anonymous
-    if models.isEmpty then
-      true
-    else
-      let real? : Option Name := match jsonField? use "realization" with
-        | some .null | none => none
-        | some j => (fromJson? (α := Name) j).toOption
-      models.any fun model =>
-        Informal.Validation.NativeLean.roleOwnsAxis model.role role &&
-        real?.all fun reqName =>
-          reqName == model.name ||
-            (Informal.Realizations.RealizationKey.forRole ⟨model.node, reqName⟩ model.role).name == model.name
+  let axis := (use.getObjValAs? Name "axis").toOption.getD .anonymous
+  let owner := (use.getObjValAs? Informal.Realizations.UseOwner "owner").toOption.getD .concept
+  let context? := jsonField? use "targetContext"
+  context?.all (fun ctx => jsonStringField? ctx "system" == some "lean") &&
+    (models.isEmpty || models.any fun model =>
+      model.ordinary && context?.all (· == model.context) &&
+      Informal.Validation.NativeLean.roleOwnsAxis model.key.role axis && owner.selects model.key)
 
 /-- Evaluate whether a selected use's `selection.ok` requirement keys are unfinished
 using the source node's exact `blockedBy` set, the target's captured requirement
@@ -723,7 +693,7 @@ private def classifyOffSiteUse (sourceRow : NodeRow) (targetLabel : Name) : OffS
     let ref? := jsonField? use "reference"
     unless serializedLabelMatches (ref?.bind (jsonField? · "label")) targetLabel do
       continue
-    let role := (jsonStringField? use "role").getD ""
+    let role := (jsonStringField? use "axis").getD ""
     let some selection := jsonField? use "selection" | continue
     if let some err := jsonField? selection "error" then
       let code? := jsonStringField? err "code"
@@ -899,7 +869,7 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
         continue
       let ref? := jsonField? use "reference"
       let (targetLabel, targetRow?) := resolveSerializedLabel manifest (ref?.bind (jsonField? · "label"))
-      let role := (jsonStringField? use "role").getD ""
+      let role := (jsonStringField? use "axis").getD ""
       let origin := (ref?.bind (jsonStringField? · "origin")).getD ""
       let intent := (ref?.bind (jsonStringField? · "intent")).getD ""
       if let some selection := jsonField? use "selection" then
@@ -1057,7 +1027,7 @@ private def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     if !seenUsedBy.contains downstreamLabel then
       seenUsedBy := seenUsedBy.insert downstreamLabel
       usedByLabels := usedByLabels.push (nameJson downstreamLabel)
-  let manifestLangByKey := manifestRealizationLanguages manifest
+  let manifestClassifications := manifestRealizationClassifications manifest
   return responseJson <| nodeSummaryFields node entry ++ [
     ("sourceLocation", sourceLocation),
     ("sources", sources),
@@ -1066,13 +1036,13 @@ private def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     ("usedByLabels", Json.arr usedByLabels),
     ("declarations", Json.arr (compactDeclarationsJson manifest labelStr)),
     ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-    ("status", compactAssessmentJson manifestLangByKey row.assessment)
+    ("status", compactAssessmentJson manifestClassifications row.assessment)
   ]
 
 private def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
   let index := manifest.index
   let reverseAuthored := reverseAuthoredMap manifest
-  let manifestLangByKey := manifestRealizationLanguages manifest
+  let manifestClassifications := manifestRealizationClassifications manifest
   let mut capturedNodeCount : Nat := 0
   let mut uncapturedNodeCount : Nat := 0
   let mut readyCount : Nat := 0
@@ -1139,7 +1109,7 @@ private def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
           ("openPrerequisites", Json.arr openPrereqs),
           ("blockingDownstreamCount", Json.num blockingDownstreamCount),
           ("blockingDownstream", Json.arr blockingDownstream),
-          ("proseCorrespondence", proseCorrespondenceJson manifestLangByKey assessment)
+          ("proseCorrespondence", proseCorrespondenceJson manifestClassifications assessment)
         ])
   let asOf :=
     if capturedNodeCount == 0 && uncapturedNodeCount > 0 then
@@ -1400,7 +1370,7 @@ private def shortestSccCycle? (index : ManifestIndex) (compSet : NameSet) (entry
 private def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     (rootNode : NodeOccurrenceMetadata) (rootEntry : Option Entry) : Json := Id.run do
   let index := manifest.index
-  let manifestLangByKey := manifestRealizationLanguages manifest
+  let manifestClassifications := manifestRealizationClassifications manifest
   let rootLabel := rootRow.label
   let mut visited : NameSet := ({} : NameSet).insert rootLabel
   let mut pathToNode : Std.HashMap Name (Array Json) := ({} : Std.HashMap Name (Array Json)).insert rootLabel #[]
@@ -1513,7 +1483,7 @@ private def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     let baseFields := nodeSummaryFields node entry ++ [
       ("sourceLocation", sourceLocation),
       ("path", Json.arr pathSteps),
-      ("assessment", compactAssessmentJson manifestLangByKey row.assessment)
+      ("assessment", compactAssessmentJson manifestClassifications row.assessment)
     ]
     match row.assessment with
     | none =>
@@ -1598,7 +1568,7 @@ private def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     | none => Json.null
   let targetJson := Json.mkObj (nodeSummaryFields rootNode rootEntry ++ [
     ("sourceLocation", rootSourceLocation),
-    ("assessment", compactAssessmentJson manifestLangByKey rootRow.assessment),
+    ("assessment", compactAssessmentJson manifestClassifications rootRow.assessment),
     ("declarations", Json.arr (compactDeclarationsJson manifest rootLabelStr)),
     ("localGaps", rootLocalGaps),
     ("inheritedBlockers", rootInheritedBlockers)

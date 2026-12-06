@@ -22,7 +22,7 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
   let records := state.factRecords.filter (·.label == label)
   let proofOnly := state.factRecords.filter (·.label == Name.mkSimple "proof.imported.associations")
   let refs (record : Contributions.Record) (facet : Name) :=
-    record.referencesAt ⟨record.label, `lean⟩ ⟨`lean, `blueprintFixtures⟩ facet
+    record.referencesAt ⟨record.label, `lean⟩ ⟨some `lean, `blueprintFixtures⟩ facet
   return records.length == 2 &&
     (records.filter fun r => !(refs r `statement).isEmpty && (refs r `proof).isEmpty).length == 1 &&
     (records.filter fun r => (refs r `statement).isEmpty && !(refs r `proof).isEmpty).length == 1 &&

@@ -29,7 +29,7 @@ private def issue (code : String) (witness : ObjectKey) (message : String) : Dia
   { code, subject := witness.native, message }
 
 private def nativeName (project : Name) (witness : ObjectKey) : Except Diagnostic Name := do
-  if project.isAnonymous || witness.context != { language := `lean, project } || !witness.valid then
+  if project.isAnonymous || witness.context != { system := some `lean, project } || !witness.valid then
     throw <| issue "wrong-context" witness "Witness is outside the selected Lean project"
   let name := witness.native.toName
   if name.isAnonymous || name.toString != witness.native then

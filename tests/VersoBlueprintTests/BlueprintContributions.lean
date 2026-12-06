@@ -229,11 +229,11 @@ private def highA : Record := { a with priority := some "high" }
 -- statement-axis references. A producer shorthand covers both exact owners.
 #eval show IO Unit from do
   let roleUse (role : Name) (intent : UseIntent) : Informal.SourceData.UseDeclaration :=
-    { node := `shared, realization := some ((⟨`shared, `lean⟩ : Informal.Realizations.RealizationKey).forRole role).name,
-      role := `statement, reference := { label := `dep, origin := .automatic, intent } }
+    { node := `shared, owner := .realization `lean (some role),
+      axis := `statement, reference := { label := `dep, origin := .automatic, intent } }
   let statement := roleUse `statement .regular
   let implementation := roleUse `implementation .auxiliary
-  let shorthand := { statement with realization := some `lean, reference := { statement.reference with intent := .technical } }
+  let shorthand := { statement with owner := .realization `lean none, reference := { statement.reference with intent := .technical } }
   let accepts := fun uses => (({} : NodeInventory).applyRegistrations `shared #[{ uses }]).isOk
   unless accepts #[statement, implementation] do
     throw <| IO.userError "Separate source owners lost their independent dependency intents"
@@ -245,7 +245,7 @@ private def highA : Record := { a with priority := some "high" }
 #guard match ({} : NodeInventory).applyRegistrations `shared #[{
     sources := #[BlueprintNativeFixture.source `shared `verso (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] }),
       BlueprintNativeFixture.source `shared `lean none `lean (.leanInline default)]
-    uses := Informal.SourceData.usesFor `shared (some `lean) `statement #[{ label := `dependency }]
+    uses := Informal.SourceData.usesFor `shared (.realization `lean none) `statement #[{ label := `dependency }]
   }] with
   | .ok node => (node.proseView `verso `statement).any (·.hasBody) &&
       node.usesOn `statement == #[{ label := `dependency }] && node.inlineCodes.size == 1
@@ -256,7 +256,7 @@ private def highA : Record := { a with priority := some "high" }
   | .error _ => false
   | .ok assembled => match assembled.node.applyRegistrations `shared #[{
       sources := #[BlueprintNativeFixture.source `shared `verso (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] })]
-      uses := Informal.SourceData.usesFor `shared (some `lean) `statement #[{ label := `dependency }]
+      uses := Informal.SourceData.usesFor `shared (.realization `lean none) `statement #[{ label := `dependency }]
     }] with
     | .error _ => false
     | .ok updated => updated.hasAttributeAssociations &&

@@ -17,10 +17,10 @@ open Lean Elab Command in
 run_cmd liftTermElabM do
   let .ok snapshot ← Realizations.Capture.capture
     | throwError "Could not capture the filled placeholder"
-  let prose : Realizations.RealizationKey := ⟨`filled_facet, `verso⟩
+  let prose : Realizations.RealizationBase := ⟨`filled_facet, `verso⟩
   for (role, text) in #[(`statement, "A completed statement from page one."),
       (`proof, "A completed proof from page two.")] do
-    let some realization := snapshot.registry.realization? (prose.forRole role)
+    let some realization := snapshot.registry.realization? (prose.keyFor role)
       | throwError "Missing filled {role} realization"
     let #[document] := realization.documents
       | throwError "Empty placeholder occurrences polluted the selected {role} documents"

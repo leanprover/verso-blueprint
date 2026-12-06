@@ -273,12 +273,12 @@ run_cmd liftTermElabM do
       (versoLabel, `docstring, `verso, `statement, "structurally emphasized Verso docstring body"),
       (reverseLabel, `verso, `verso, `statement, "Authored Verso statement registered first."),
       (reverseLabel, `docstring, `markdown, `statement, "Lean docstring registered after the Verso statement.")] do
-    let key := Realizations.RealizationKey.forRole ⟨label, baseName⟩ role
+    let key := (⟨label, baseName, role⟩ : Realizations.RealizationKey)
     let some model := snapshot.registry.realization? key
       | throwError "Missing {baseName}/{format} {role} realization for {label}"
     let some document := snapshot.registry.documents.find? fun doc => model.documents.contains doc.key
       | throwError "Missing document for {baseName}/{format} {role} of {label}"
-    unless model.context.language == format && document.key.context == model.context &&
+    unless model.context.system.isNone && document.format == format && document.key.context == model.context &&
         document.text.contains marker && (format != `markdown || document.text.trimAscii.toString == marker) do
       throwError "Captured {baseName}/{format} {role} lost its source context or bytes: {repr document}"
   -- In both orders, `defaultProseView` displays the authored `verso` statement over `docstring`.

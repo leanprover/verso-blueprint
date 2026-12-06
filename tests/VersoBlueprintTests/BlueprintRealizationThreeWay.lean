@@ -101,11 +101,11 @@ run_cmd liftTermElabM do
   finally
     setEnv env
   let native := nativeRegistry.contributions
-  let some prose := nativeRegistry.realizations.find? (·.context.language == `verso)
+  let some prose := nativeRegistry.realizations.find? (·.context.system == none)
     | throwError "Missing own Verso realization from ordinary capture"
   let informalKey := prose.key
-  let proofRealization := association.realization.forRole `proof
-  let statementRealization := association.realization.forRole `statement
+  let proofRealization := association.realization.keyFor `proof
+  let statementRealization := association.realization.keyFor `statement
   let proof : RequirementKey := ⟨.declaration proofRealization witness, `expectedProof⟩
   let some actualEvidence := nativeRegistry.evidence.find? (·.requirement == proof)
     | throwError "Missing captured expected proof evidence"
@@ -122,8 +122,8 @@ run_cmd liftTermElabM do
     "Compiled fixture bytes must equal current source and configuration"
   ensure (sourceText.contains "Theorem toggle_involutive" &&
     configText.startsWith "-Q . TranslationHarnessReuse\n") "Expected local source/config fixture"
-  let rocqContext : Informal.Realizations.Context := ⟨`rocq, `TranslationHarnessReuse⟩
-  let rocqKey : RealizationKey := ⟨label, `«rocq-reference»⟩
+  let rocqContext : Informal.Realizations.Context := ⟨some `rocq, `TranslationHarnessReuse⟩
+  let rocqKey : RealizationKey := ⟨label, `«rocq-reference», `statement⟩
   let rocqObject : ObjectKey := ⟨rocqContext, "TranslationHarnessReuse.Flag.toggle_involutive"⟩
   let sourceDoc : DocumentKey := ⟨rocqContext, sourcePath⟩
   let configDoc : DocumentKey := ⟨rocqContext, configPath⟩
@@ -135,14 +135,14 @@ run_cmd liftTermElabM do
   let rocqReview : RequirementKey := ⟨.claim rocqClaim, `correspondence⟩
   let input := { native with
     documents := native.documents ++ #[
-      authored `rocqSource { key := sourceDoc, text := sourceText },
-      authored `rocqConfig { key := configDoc, text := configText }]
+      authored `rocqSource { key := sourceDoc, format := `rocq, text := sourceText },
+      authored `rocqConfig { key := configDoc, format := `rocq, text := configText }]
     objects := native.objects.push (authored `rocqObject {
       key := rocqObject, resolution := .unsupported, document := some sourceDoc
       explanation := "Authored Rocq reference only: source-native resolver/checker is not connected" })
     realizations := native.realizations.push (authored `rocqRealization {
       key := rocqKey, context := rocqContext
-      role := `statement, documents := #[sourceDoc, configDoc]
+      origin := { kind := .authored }, documents := #[sourceDoc, configDoc]
       declarations := #[{ object := rocqObject, projection := .statement }] })
     translations := #[
       authored `versoTranslation {
@@ -173,7 +173,7 @@ run_cmd liftTermElabM do
   ensure ((r.resultFor (.realization informalKey)).status == .unassessed &&
       (r.resultFor (.realization proofRealization)).complete &&
       (r.realization? informalKey).any (fun model =>
-        model.role == `statement && model.context.language == `verso))
+        model.key.role == `statement && model.context.system == none))
     "Readable Verso source is not proofreading"
   ensure ((r.resultFor (.translation versoTranslation)).status == .pending &&
     (r.resultForRequirement versoReview).status == .pending) "Verso correspondence awaits its own review"
@@ -202,7 +202,8 @@ run_cmd liftTermElabM do
     return report
   let report ← checkReport r
   ensure ((← field report "nodes") == toJson r.nodes &&
-    (← field report "documents") == toJson (r.documents.map (·.key)) &&
+    (← field report "documents") == toJson (r.documents.map fun doc =>
+      ({ key := doc.key, format := doc.format } : Report.ReportedDocument)) &&
     (← field report "objects") == toJson r.objects)
     "Full authored source identity and resolution inventory is retained without document bytes"
   let leanEntry ← reportEntry report "realizations" (toJson proofRealization)
@@ -334,14 +335,14 @@ run_cmd liftTermElabM do
     "Missing selected source remains discoverable without erasing the native proof"
   let wrongProject := { input with realizations := input.realizations.map fun record =>
     if record.value.key == rocqKey then
-      { record with value := { record.value with context := ⟨`rocq, `otherProject⟩ } }
+      { record with value := { record.value with context := ⟨some `rocq, `otherProject⟩ } }
     else record }
   match admit wrongProject with
   | .error issues => ensure (issues.any (·.code == "wrong-project")) "Wrong project must be explicit"
   | .ok _ => throwError "Same-spelled source reference must not be silently rebound to another project"
-  let alternative := (⟨label, `alternativeSource⟩ : RealizationKey).forRole `statement
+  let alternative := (⟨label, `alternativeSource, `statement⟩ : RealizationKey)
   let withAlternative := { input with realizations := input.realizations.push (authored `alternative {
-    key := alternative, context := rocqContext, role := `statement,
+    key := alternative, context := rocqContext, origin := { kind := .authored },
     documents := #[sourceDoc, configDoc] }) }
   let alternativeRegistry ← obtain (admit withAlternative)
   let _ ← checkReport alternativeRegistry
