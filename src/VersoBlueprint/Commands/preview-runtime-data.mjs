@@ -1,6 +1,8 @@
 import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
+import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
+import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resolver.mjs";
 
   // Generated-data URL helpers.
 
@@ -23,7 +25,8 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       status: null,
       map: null,
       decodedFile: null,
-      promise: null
+      promise: null,
+      revision: 0
     }, fields || {});
   }
 
@@ -57,10 +60,6 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
     };
   }
 
-  function manifestEntryHref(entry) {
-    return entry && typeof entry.href === "string" ? entry.href : "";
-  }
-
   function validateManifestEntrySourceLocation(entry, index) {
     const sourceLocation = entry.sourceLocation;
     if (!sourceLocation || typeof sourceLocation !== "object" || Array.isArray(sourceLocation)) {
@@ -80,16 +79,6 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
     }, fields || {});
   }
 
-  function successfulPreviewLookupResult(fields, manifestEntry) {
-    return Object.assign({
-      ok: true,
-      reason: "",
-      manifestEntry: manifestEntry,
-      href: manifestEntryHref(manifestEntry),
-      sourceLocation: manifestEntry.sourceLocation
-    }, fields || {});
-  }
-
   function labelLookupOptions(options) {
     let rawFacet = null;
     if (typeof options === "string") {
@@ -102,84 +91,6 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       facet: explicitFacet ? rawFacet.trim() : "statement",
       explicitFacet: explicitFacet
     };
-  }
-
-  function entryMatchesLabel(entry, label) {
-    return !!(
-      entry &&
-      typeof entry === "object" &&
-      !Array.isArray(entry) &&
-      (entry.label === label || entry.authoredLabel === label)
-    );
-  }
-
-  function isBlockEntryForLabel(entry, label) {
-    return entryMatchesLabel(entry, label) && entry.targetKind === "block";
-  }
-
-  function isExternalMarkupEntryForLabel(entry, label) {
-    return (
-      entryMatchesLabel(entry, label) &&
-      entry.targetKind === "externalMarkup" &&
-      entry.facet === "statement"
-    );
-  }
-
-  function findManifestEntryByLabel(file, label, options) {
-    const manifestMap = file.previews;
-    const lookup = labelLookupOptions(options);
-    if (!lookup.explicitFacet) {
-      const prepared = file.defaultPreviewsByLabel.get(label);
-      if (prepared) return prepared;
-    }
-    const key = previewKey(label, lookup.facet);
-    const exact = manifestMap.get(key);
-    if (isBlockEntryForLabel(exact, label)) {
-      return exact;
-    }
-    let first = null;
-    let blockStatement = null;
-    let externalStatement = null;
-    for (const entry of manifestMap.values()) {
-      if (isBlockEntryForLabel(entry, label)) {
-        if (!first) first = entry;
-        if (lookup.explicitFacet && entry.facet === lookup.facet) return entry;
-        if (entry.facet === "statement" && !blockStatement) blockStatement = entry;
-      } else if (isExternalMarkupEntryForLabel(entry, label)) {
-        if (!first) first = entry;
-        if (!externalStatement) externalStatement = entry;
-      }
-    }
-    if (lookup.explicitFacet) {
-      return lookup.facet === "statement" ? externalStatement : null;
-    }
-    return blockStatement || externalStatement || first;
-  }
-
-  function isLeanDeclEntry(entry) {
-    return !!(
-      entry &&
-      typeof entry === "object" &&
-      !Array.isArray(entry) &&
-      entry.targetKind === "leanDecl"
-    );
-  }
-
-  function findLeanDeclManifestEntry(manifestMap, declName) {
-    if (!(manifestMap instanceof Map)) return null;
-    const trimmedDecl = typeof declName === "string" ? declName.trim() : "";
-    const key = declarationPreviewKey(trimmedDecl);
-    const exact = manifestMap.get(key);
-    if (isLeanDeclEntry(exact)) {
-      return exact;
-    }
-    for (const entry of manifestMap.values()) {
-      if (!isLeanDeclEntry(entry)) continue;
-      if (entry.label === trimmedDecl || entry.key === key) {
-        return entry;
-      }
-    }
-    return null;
   }
 
   export function createBlueprintDataApi(options) {
@@ -293,6 +204,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
     });
 
     function resetBlueprintStoreForApi(store) {
+      store.revision += 1;
       store.status = null;
       store.map = null;
       store.decodedFile = null;
@@ -398,6 +310,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
         return existingPromise;
       }
       const url = store.url();
+      const revision = store.revision;
       const previousStatus = readBlueprintStoreStatusForApi(store);
       const attempts =
         Number.isFinite(previousStatus.attempts) ? previousStatus.attempts + 1 : 1;
@@ -411,6 +324,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       let promise = null;
       promise = fetchBlueprintStoreDataForApi(store, blueprintDataLoadOptions(options))
         .then(function (result) {
+          if (store.revision !== revision) return loadBlueprintStoreForApi(store, options);
           const map = store.decode(result.data);
           store.map = map;
           store.decodedFile =
@@ -427,6 +341,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
           return map;
         })
         .catch(function (err) {
+          if (store.revision !== revision) return loadBlueprintStoreForApi(store, options);
           const message =
             err && typeof err.message === "string" && err.message.length > 0
               ? err.message
@@ -467,11 +382,46 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       return loadBlueprintStoreForApi(blueprintManifestStoreForApi, options);
     }
 
+    async function resolveWithManifestIndexForApi(options, invoke) {
+      for (;;) {
+        const store = blueprintManifestStoreForApi;
+        const startRevision = store.revision;
+        await loadBlueprintManifestForApi(options);
+        if (store.revision !== startRevision) continue;
+        const file = store.decodedFile;
+        if (!file) return null;
+        const revision = store.revision;
+        let ready;
+        try {
+          ready = await getBlueprintProgram();
+        } catch (error) {
+          if (store.revision !== revision) continue;
+          throw error;
+        }
+        if (store.revision !== revision) continue;
+        // Revision validation and synchronous VIR lookup run in the same continuation.
+        return invoke(ready, file);
+      }
+    }
+
+    async function loadBlueprintDefaultPreviewEntryForApi(label, options) {
+      const normalizedLabel = typeof label === "string" ? label.trim() : "";
+      if (!normalizedLabel) return null;
+      const file = await loadBlueprintManifestFileForApi(options);
+      return file.defaultPreviewsByLabel.get(normalizedLabel) || null;
+    }
+
     async function loadBlueprintManifestFileForApi(options) {
       await loadBlueprintManifestForApi(options);
       return blueprintManifestStoreForApi.decodedFile || {
         previews: new Map(),
         defaultPreviewsByLabel: new Map(),
+        virIndex: {
+          defaultByLabel: Object.create(null),
+          entriesByKey: Object.create(null),
+          entriesByLabel: Object.create(null),
+          declsByLabel: Object.create(null)
+        },
         groups: [],
         groupsByLabel: new Map(),
         sourceDocuments: [],
@@ -545,9 +495,17 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
           reason: previewLookupReasons.missingLabel
         }, sourceLocationMessages.labelMissing);
       }
-      const file = await loadBlueprintManifestFileForApi(options);
-      const manifestEntry = findManifestEntryByLabel(file, normalizedLabel, options);
-      if (!manifestEntry) {
+      const resolved = await resolveWithManifestIndexForApi(
+        options,
+        (ready, file) => resolveLabelWithVir(
+          ready,
+          file,
+          normalizedLabel,
+          lookup.explicitFacet ? lookup.facet : "",
+          lookup.explicitFacet
+        )
+      );
+      if (!resolved) {
         return missingPreviewLookupResult({
           label: normalizedLabel,
           facet: lookup.facet,
@@ -555,14 +513,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
           reason: previewLookupReasons.labelEntryMissing
         }, sourceLocationMessages.labelEntryMissing);
       }
-      const resolvedKey = typeof manifestEntry.key === "string" ? manifestEntry.key : key;
-      const resolvedFacet =
-        typeof manifestEntry.facet === "string" ? manifestEntry.facet : lookup.facet;
-      return successfulPreviewLookupResult({
-        label: normalizedLabel,
-        facet: resolvedFacet,
-        key: resolvedKey
-      }, manifestEntry);
+      return resolved;
     }
 
     async function resolveBlueprintDeclarationForApi(declName, options) {
@@ -575,21 +526,18 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
           reason: previewLookupReasons.missingDeclaration
         }, sourceLocationMessages.declarationMissing);
       }
-      const manifestMap = await loadBlueprintManifestForApi(options);
-      const manifestEntry = findLeanDeclManifestEntry(manifestMap, normalizedDecl);
-      if (!manifestEntry) {
+      const resolved = await resolveWithManifestIndexForApi(
+        options,
+        (ready, file) => resolveDeclarationWithVir(ready, file, normalizedDecl)
+      );
+      if (!resolved) {
         return missingPreviewLookupResult({
           declaration: normalizedDecl,
           key: key,
           reason: previewLookupReasons.declarationEntryMissing
         }, sourceLocationMessages.declarationEntryMissing);
       }
-      const resolvedKey = typeof manifestEntry.key === "string" ? manifestEntry.key : key;
-      const declaration = typeof manifestEntry.label === "string" ? manifestEntry.label : normalizedDecl;
-      return successfulPreviewLookupResult({
-        declaration: declaration,
-        key: resolvedKey
-      }, manifestEntry);
+      return resolved;
     }
 
     function resolveBlueprintSourceMetadataForApi(source, options) {
@@ -635,6 +583,7 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       resolveDeclaration: resolveBlueprintDeclarationForApi,
       loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
+      loadDefaultPreviewEntry: loadBlueprintDefaultPreviewEntryForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
       setDataBaseUrl: setBlueprintDataBaseUrlForApi,
@@ -810,7 +759,10 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       if (!row || typeof row !== "object") return;
       const label = typeof row.label === "string" ? row.label.trim() : "";
       if (label) nodeLabels.add(label);
-      if (row.bodyless && typeof row.bodyless === "object") {
+      if (row.bodyless !== null && typeof row.bodyless !== "undefined") {
+        if (typeof row.bodyless !== "object" || Array.isArray(row.bodyless)) {
+          throw new Error("Blueprint manifest node " + label + " has invalid bodyless metadata");
+        }
         checkJoin("bodyless node " + label, row.label, row.bodyless.parent, row.bodyless.parentTitle);
       }
     });
@@ -873,7 +825,30 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
     const sourceData = decodeBlueprintSourceDocuments(data);
     const defaultPreviewsByLabel = new Map();
     const canonicalDefaults = new Set();
-    for (const entry of previewMap.values()) {
+    const defaultByLabel = Object.create(null);
+    const entriesByKey = Object.create(null);
+    const entriesByLabel = Object.create(null);
+    const declsByLabel = Object.create(null);
+    function pushBucket(table, key, value) {
+      const list = table[key];
+      if (list) list.push(value);
+      else table[key] = [value];
+    }
+    for (const [trimmedKey, entry] of previewMap.entries()) {
+      entriesByKey[trimmedKey] = entry;
+      if (entry.targetKind === "block" || entry.targetKind === "externalMarkup") {
+        if (typeof entry.label === "string" && entry.label) {
+          pushBucket(entriesByLabel, entry.label, entry);
+        }
+        if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
+            entry.authoredLabel !== entry.label) {
+          pushBucket(entriesByLabel, entry.authoredLabel, entry);
+        }
+      } else if (entry.targetKind === "leanDecl") {
+        if (typeof entry.label === "string" && entry.label) {
+          pushBucket(declsByLabel, entry.label, entry);
+        }
+      }
       if (entry.defaultPreview !== true) continue;
       if (typeof entry.label !== "string" || !entry.label ||
           (entry.targetKind !== "block" && entry.targetKind !== "externalMarkup")) {
@@ -884,14 +859,17 @@ import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
       }
       canonicalDefaults.add(entry.label);
       defaultPreviewsByLabel.set(entry.label, entry);
+      defaultByLabel[entry.label] = entry;
       if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
           entry.authoredLabel !== entry.label && !defaultPreviewsByLabel.has(entry.authoredLabel)) {
         defaultPreviewsByLabel.set(entry.authoredLabel, entry);
+        defaultByLabel[entry.authoredLabel] = entry;
       }
     }
     return {
       previews: previewMap,
       defaultPreviewsByLabel,
+      virIndex: { defaultByLabel, entriesByKey, entriesByLabel, declsByLabel },
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,
