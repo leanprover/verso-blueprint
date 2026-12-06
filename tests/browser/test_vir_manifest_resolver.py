@@ -678,6 +678,69 @@ def test_source_metadata_snapshots_input_across_deferred_fetch(page, vir_client_
     assert result["sameEntry"] and result["docIds"] == ["alpha-doc"] and result["sameDoc"]
 
 
+def test_source_metadata_snapshots_source_slots_across_mutations(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
+        const docA = {id: 'a', title: 'Document A'};
+        const docB = {id: 'b', title: 'Document B'};
+        const manifest = {
+            previews: [],
+            groups: [],
+            nodes: [],
+            sourceDocuments: [docA, docB],
+        };
+        let releaseDocFetch;
+        let markDocFetchStarted;
+        const docFetchStarted = new Promise(resolve => { markDocFetchStarted = resolve; });
+        const data = createBlueprintDataApi({
+            fetchJson: () => new Promise(resolve => {
+                releaseDocFetch = () => resolve(manifest);
+                markDocFetchStarted();
+            }),
+        });
+        try {
+            // Case 1: replace the entire entry.sources array immediately while VIR startup is pending.
+            const spansA1 = [{page: '1'}];
+            const refA1 = {document: 'a', spans: spansA1};
+            const entry1 = {key: 'direct-1--statement', sources: [refA1]};
+            const pending1 = data.resolveSourceMetadata(entry1);
+            entry1.sources = [{document: 'b', spans: [{page: '99'}]}];
+
+            // Case 2: replace an individual element in entry.sources while document fetch is pending.
+            const spansA2 = [{page: '1'}];
+            const refA2 = {document: 'a', spans: spansA2};
+            const entry2 = {key: 'direct-2--statement', sources: [refA2]};
+            const pending2 = data.resolveSourceMetadata(entry2);
+
+            await docFetchStarted;
+            entry2.sources[0] = {document: 'b', spans: [{page: '99'}]};
+            releaseDocFetch();
+
+            const [res1, res2] = await Promise.all([pending1, pending2]);
+            return {
+                ok1: res1.ok,
+                docId1: res1.sources[0]?.documentId,
+                sameDoc1: res1.sources[0]?.document === docA,
+                sameRef1: res1.sources[0]?.sourceRef === refA1,
+                sameSpans1: res1.sources[0]?.spans === spansA1,
+                ok2: res2.ok,
+                docId2: res2.sources[0]?.documentId,
+                sameDoc2: res2.sources[0]?.document === docA,
+                sameRef2: res2.sources[0]?.sourceRef === refA2,
+                sameSpans2: res2.sources[0]?.spans === spansA2,
+            };
+        } finally {
+            disposeBlueprintProgram();
+        }
+    }""")
+    assert result["ok1"] and result["docId1"] == "a"
+    assert result["sameDoc1"] and result["sameRef1"] and result["sameSpans1"]
+    assert result["ok2"] and result["docId2"] == "a"
+    assert result["sameDoc2"] and result["sameRef2"] and result["sameSpans2"]
+
+
 def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
