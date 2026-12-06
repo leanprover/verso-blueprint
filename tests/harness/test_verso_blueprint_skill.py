@@ -84,6 +84,10 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("openProsePrerequisites", text)
         self.assertIn("proseCorrespondence", text)
         self.assertIn("readyForFormalization", text)
+        self.assertIn("pathLabels", text)
+        self.assertIn("unresolvedReferences", text)
+        self.assertIn("unresolvedReferenceCount", text)
+        self.assertIn("docstring", text)
 
     def test_vbp_reference_documents_adoption_boundary(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
@@ -110,6 +114,10 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn('Use `{bpref "target"}[]`', text)
         self.assertIn("Statement and proof dependencies are separate.", text)
         self.assertIn("Do not rename existing labels casually", text)
+        self.assertIn("origin-based `docstring`", text)
+        self.assertIn("`context.language`", text)
+        self.assertIn("`@[blueprint (docstring := false)]`", text)
+        self.assertIn("takes default display precedence", text)
 
     def test_openai_metadata_matches_skill(self) -> None:
         text = (SKILL_ROOT / "agents" / "openai.yaml").read_text(encoding="utf-8")

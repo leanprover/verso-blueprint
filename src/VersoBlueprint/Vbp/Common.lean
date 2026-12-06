@@ -1,0 +1,137 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+
+import Lean
+import VersoBlueprint.PreviewManifest
+
+namespace VersoBlueprint.Vbp
+
+open Lean
+open System
+
+abbrev ManifestFile := Informal.PreviewManifest.File
+abbrev HtmlCacheFile := Informal.PreviewManifest.HtmlCache.File
+abbrev Entry := Informal.PreviewManifest.Entry
+abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
+abbrev GroupRelation := Informal.PreviewManifest.GroupRelation
+abbrev PreviewArtifactIndex := Informal.PreviewManifest.PreviewArtifactIndex
+abbrev PersistedGeneratedData := Informal.PreviewManifest.PersistedFiles
+abbrev WorkQueueItem := Informal.PreviewManifest.WorkQueueItem
+abbrev NodeRow := Informal.PreviewManifest.NodeRow
+abbrev NodeOccurrenceMetadata := Informal.PreviewManifest.NodeOccurrenceMetadata
+abbrev ManifestIndex := Informal.PreviewManifest.Index
+
+def defaultSite : FilePath := "_out" / "site"
+
+def defaultOutput : FilePath := defaultSite
+
+def apiStability : String := "unstable"
+
+def responseJson (fields : List (String × Json)) : Json :=
+  Json.mkObj (("apiStability", Json.str apiStability) :: fields)
+
+def htmlDirForSite (site : FilePath) : IO FilePath := do
+  if ← (site / "-verso-data" / Informal.PreviewManifest.manifestFilename).pathExists then
+    pure site
+  else
+    pure (site / "html-multi")
+
+def dataDirForSite (site : FilePath) : IO FilePath := do
+  pure ((← htmlDirForSite site) / "-verso-data")
+
+def manifestPathForSite (site : FilePath) : IO FilePath := do
+  pure ((← dataDirForSite site) / Informal.PreviewManifest.manifestFilename)
+
+def htmlCachePathForSite (site : FilePath) : IO FilePath := do
+  pure ((← dataDirForSite site) / Informal.PreviewManifest.htmlCacheFilename)
+
+namespace Internal
+
+def nameJson (name : Name) : Json :=
+  Json.str (Informal.PreviewManifest.labelString name)
+
+def optionStringJson : Option String → Json
+  | none => Json.null
+  | some value => Json.str value
+
+def optionNameJson : Option Name → Json
+  | none => Json.null
+  | some value => nameJson value
+
+def optionNatJson : Option Nat → Json
+  | none => Json.null
+  | some value => Json.num value
+
+def stringArrayJson (values : Array String) : Json :=
+  Json.arr (values.map Json.str)
+
+def kindString : Option Informal.Data.NodeKind → String
+  | none => "unknown"
+  | some kind => (toString kind).toLower
+
+def useRefJson (useRef : Informal.Data.UseRef) : Json :=
+  Json.mkObj [
+    ("label", nameJson useRef.label),
+    ("origin", Json.str (toString useRef.origin)),
+    ("intent", Json.str (toString useRef.intent))
+  ]
+
+def relatedEntryJson (entry : RelatedEntry) : Json :=
+  Json.mkObj [
+    ("label", nameJson entry.label),
+    ("title", Json.str entry.title),
+    ("href", optionStringJson entry.href),
+    ("previewKey", toJson entry.previewKey),
+    ("dependencies", toJson entry.dependencies)
+  ]
+
+def groupRelationJson (group : GroupRelation) : Json :=
+  Json.mkObj [
+    ("label", nameJson group.label),
+    ("title", Json.str group.title),
+    ("declared", Json.bool group.declared),
+    ("entries", Json.arr (group.entries.map relatedEntryJson))
+  ]
+
+def jsonField? (json : Json) (field : String) : Option Json :=
+  (json.getObjVal? field).toOption
+
+def jsonStringField? (json : Json) (field : String) : Option String :=
+  (json.getObjValAs? String field).toOption
+
+def jsonBoolField? (json : Json) (field : String) : Option Bool :=
+  (json.getObjValAs? Bool field).toOption
+
+def jsonArrayField? (json : Json) (field : String) : Option (Array Json) :=
+  match jsonField? json field with
+  | some (.arr values) => some values
+  | _ => none
+
+def nodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
+    List (String × Json) := [
+    ("key", optionStringJson (entry.map (·.key))),
+    ("label", nameJson node.label),
+    ("authoredLabel", Json.str node.authoredLabel),
+    ("title", Json.str node.title),
+    ("kind", toJson node.kind),
+    ("facet", toJson (entry.map (·.facet))),
+    ("href", optionStringJson node.href),
+    ("parent", optionNameJson node.parent),
+    ("parentTitle", optionStringJson node.parentTitle),
+    ("owner", optionNameJson node.owner),
+    ("ownerDisplayName", optionStringJson node.ownerDisplayName),
+    ("tags", stringArrayJson node.tags),
+    ("priority", optionStringJson node.priority),
+    ("effort", optionStringJson node.effort),
+    ("prUrl", optionStringJson node.prUrl),
+    ("issueUrl", optionStringJson node.issueUrl),
+    ("issueNumber", optionNatJson (entry.bind (·.issueNumber))),
+    ("leanCodePreviewKeys", stringArrayJson ((entry.map (·.leanCodePreviewKeys)).getD #[]))
+  ]
+
+end Internal
+
+end VersoBlueprint.Vbp
