@@ -2004,13 +2004,26 @@ private def externalDeclsFromLeanPreviewKeys
     | some { source := .externalDecl decl, .. } => some decl
     | _ => none
 
+/-- Strip rendered HTML bodies from external declaration snapshots stored in the
+semantic manifest. Rendered fragments live in `blueprint-html-cache.json`, while
+manifest consumers only inspect declaration metadata and render error
+diagnostics. -/
+private def stripManifestCodeRender (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
+  { code with
+    externalDecls := code.externalDecls.map fun decl =>
+      match decl.render with
+      | .ok _ => { decl with render := .ok { html := "", hoverPayloads := #[] } }
+      | .error _ => decl }
+
 private def blockCodeData?
     (state : TraverseState)
     (entry : PreviewCache.Entry)
     (blockData : Informal.BlockData) : Option Informal.BlockCodeData :=
   let code := blockData.codeData.getD {}
-  if !code.externalDecls.isEmpty then code.nonempty? else
-    { code with externalDecls := externalDeclsFromLeanPreviewKeys state entry.leanCodePreviewKeys }.nonempty?
+  let code :=
+    if !code.externalDecls.isEmpty then code else
+      { code with externalDecls := externalDeclsFromLeanPreviewKeys state entry.leanCodePreviewKeys }
+  (stripManifestCodeRender code).nonempty?
 
 /-- Resolved inputs for one included node. A statement synthesized solely for
 external markup keeps its distinct resource key. -/
@@ -2335,7 +2348,7 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := panel.facts.nonempty?
+    codeData := (stripManifestCodeRender panel.facts).nonempty?
   }
 
 private def buildLeanCodeEntries
