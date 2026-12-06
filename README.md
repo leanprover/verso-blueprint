@@ -438,30 +438,21 @@ and publishes as release validation examples. They are useful for checking that
 the renderer still works on real projects and for inspecting representative
 generated output; they are not the starter template contract for new projects.
 
-The current published catalog is selected from `branch-policy.json` and
-`tests/harness/projects.json`; those files are the source of truth for which
-reference projects publish on each Lean release line. Maintainers can inspect
-the current checkout's selected projects with
+`branch-policy.json` and `tests/harness/projects.json` configure reference
+validation and central publication for each Lean release line. Maintainers can
+inspect the current checkout's selected projects with
 `python3 -m scripts.blueprint_reference_harness projects`.
 
-Each external Blueprint is published only for its intended current release.
-[FLT](https://github.com/ejgallego/verso-flt) uses Lean `v4.35.0-rc3`, and
-[Sphere Packing](https://github.com/ejgallego/verso-sphere-packing) uses
-`v4.35.0-rc4`, both targeting the retained `v4.35.0` maintenance line.
-Development now targets Lean `v4.36.0` on `v4.36.0`; external reference targets
-will be added after their upstream projects have been updated and validated.
-Their upstream Mathlib configurations determine each reference's exact
-toolchain and dependency pins. Further reference updates follow their upstream
-toolchains and validation. Noperthedron and Carleson are outside the published
-catalog while they require the retired 4.34 line; they can return after
-migration and validation on a maintained release. The in-repo starter template
-is a CI fixture rather than a public reference entry; it is validated on both
-maintained lines.
+Development takes place on `v4.37.0`. The reference catalog validates Sphere
+Packing on that line with Lean `v4.37.0-rc1` and FLT on the `v4.35.0`
+maintenance line with Lean `v4.35.0-rc3`. Each upstream project determines its
+exact toolchain and dependency pins. The in-repo starter template is a CI
+fixture validated on all maintained lines.
 
 - [`ejgallego/verso-flt`](https://github.com/ejgallego/verso-flt),
   [rendered site for v4.35.0](https://leanprover.github.io/verso-blueprint/reference-blueprints/v4.35.0/verso-flt/)
 - [`ejgallego/verso-sphere-packing`](https://github.com/ejgallego/verso-sphere-packing),
-  [rendered site for v4.35.0](https://leanprover.github.io/verso-blueprint/reference-blueprints/v4.35.0/spherepackingblueprint/)
+  [rendered site for v4.37.0](https://ejgallego.github.io/verso-sphere-packing/)
 
 ## Rendered Test Blueprints
 
