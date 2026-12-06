@@ -1762,9 +1762,11 @@ monad; the classifier fetches the canonical checked declaration itself.
 Direct callers of `ConstantInfo.blueprintBodyAccess` now pass `env` and its
 checked `info`, replacing the former declaration-name and axiom-footprint
 arguments. The environment supplies the original-kind evidence.
-`ProvedStatus.ofInspection_not_reachable` connects the production completion
-constructor to the closure certificate theorem. The expression extraction and
-checked-environment API form the trusted boundary of that theorem.
+`ProvedStatus.ofInspection_not_reachable` connects the standalone production
+completion constructor to the closure certificate theorem, and
+`certifiedNoSorryModulo_not_reachable` covers session/batch incremental deltas
+against an environment-pinned `CertifiedSorryRegion`. The expression extraction
+and checked-environment API form the trusted boundary of those theorems.
 For agents, use `lake exe vbp query status <label>` after building the current
 sources; see [API](API.md#lean-completeness-evidence).
 

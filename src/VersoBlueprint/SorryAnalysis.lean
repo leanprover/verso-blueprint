@@ -102,6 +102,154 @@ theorem certifiedNoSorry_not_reachable (roots : Array Name) (declarations : Insp
   certifiedNoSorry_not_reachable_of_mem roots declarations h root
     ((certifiedNoSorry_closed roots declarations h).1 root hroot)
 
+/-- An inspection certificate relative to an already-certified closed region `verified`.
+Every newly inspected node must be hole-free and every outgoing edge must land
+either in `verified` or in `declarations`. -/
+def certifiedNoSorryModulo (verified : InspectedDeclarations) (roots : Array Name)
+    (declarations : InspectedDeclarations) : Bool :=
+  roots.all (fun name => verified.contains name || declarations.contains name) &&
+    declarations.toList.all fun (name, info) =>
+      name != ``sorryAx && !info.directSorry && !info.cachedSorry && info.unverified.isNone &&
+        info.dependencies.all fun dep => verified.contains dep || declarations.contains dep
+
+/-- Merge a newly certified delta into an existing certified closed region without
+overwriting existing entries in `verified`. -/
+def mergeCertified (verified delta : InspectedDeclarations) : InspectedDeclarations :=
+  delta.fold (fun acc name info => if acc.contains name then acc else acc.insert name info) verified
+
+private def mergeCertifiedList (entries : List (Name × InspectedDeclaration))
+    (acc : InspectedDeclarations) : InspectedDeclarations :=
+  entries.foldl (fun m (name, info) => if m.contains name then m else m.insert name info) acc
+
+private theorem mergeCertified_eq_list (verified delta : InspectedDeclarations) :
+    mergeCertified verified delta = mergeCertifiedList delta.toList verified := by
+  unfold mergeCertified mergeCertifiedList
+  simpa using (Std.HashMap.fold_eq_foldl_toList (m := delta) (init := verified)
+    (f := fun acc name info => if acc.contains name then acc else acc.insert name info))
+
+private theorem mem_mergeCertifiedList_of_mem_acc (entries : List (Name × InspectedDeclaration))
+    (acc : InspectedDeclarations) {x : Name} (hx : x ∈ acc) :
+    x ∈ mergeCertifiedList entries acc := by
+  induction entries generalizing acc with
+  | nil => exact hx
+  | cons entry rest ih =>
+    rcases entry with ⟨k, v⟩
+    simp only [mergeCertifiedList, List.foldl_cons]
+    apply ih
+    split
+    · exact hx
+    · exact Std.HashMap.mem_insert.mpr (Or.inr hx)
+
+private theorem mem_mergeCertifiedList_of_mem_entries (entries : List (Name × InspectedDeclaration))
+    (acc : InspectedDeclarations) {entry : Name × InspectedDeclaration} (he : entry ∈ entries) :
+    entry.1 ∈ mergeCertifiedList entries acc := by
+  induction entries generalizing acc with
+  | nil => contradiction
+  | cons head rest ih =>
+    rcases head with ⟨k, v⟩
+    simp only [mergeCertifiedList, List.foldl_cons]
+    rcases List.mem_cons.mp he with rfl | hrest
+    · apply mem_mergeCertifiedList_of_mem_acc
+      split
+      · rename_i hcontains
+        exact Std.HashMap.contains_iff_mem.mp hcontains
+      · exact Std.HashMap.mem_insert.mpr (Or.inl (BEq.refl k))
+    · exact ih _ hrest
+
+private theorem mergeCertifiedList_all (P : Name → InspectedDeclaration → Prop)
+    (entries : List (Name × InspectedDeclaration)) (acc : InspectedDeclarations)
+    (hAcc : ∀ k v, acc[k]? = some v → P k v)
+    (hEntries : ∀ entry ∈ entries, P entry.1 entry.2) :
+    ∀ k v, (mergeCertifiedList entries acc)[k]? = some v → P k v := by
+  induction entries generalizing acc with
+  | nil => exact hAcc
+  | cons head rest ih =>
+    rcases head with ⟨k0, v0⟩
+    simp only [mergeCertifiedList, List.foldl_cons]
+    apply ih
+    · intro k v hget
+      split at hget
+      · exact hAcc k v hget
+      · rw [Std.HashMap.getElem?_insert] at hget
+        by_cases hk : k0 == k
+        · simp only [hk, ↓reduceIte, Option.some.injEq] at hget
+          have heq : k0 = k := beq_iff_eq.mp hk
+          subst heq
+          subst hget
+          exact hEntries (k0, v0) (List.mem_cons_self ..)
+        · simp only [hk, Bool.false_eq_true, ↓reduceIte] at hget
+          exact hAcc k v hget
+    · intro entry he
+      exact hEntries entry (List.mem_cons_of_mem _ he)
+
+/-- Union-closure law: merging a relative certificate `delta` into a certified closed
+region `verified` produces a certified closed region covering `roots`. -/
+theorem certifiedNoSorry_mergeCertified (verified delta : InspectedDeclarations) (roots : Array Name)
+    (hVerified : certifiedNoSorry #[] verified = true)
+    (hDelta : certifiedNoSorryModulo verified roots delta = true) :
+    certifiedNoSorry roots (mergeCertified verified delta) = true := by
+  have hVNodes := (Bool.and_eq_true_iff.mp hVerified).2
+  have hDRoots := (Bool.and_eq_true_iff.mp hDelta).1
+  have hDNodes := (Bool.and_eq_true_iff.mp hDelta).2
+  have hMemUnion : ∀ x, (verified.contains x || delta.contains x) = true →
+      (mergeCertified verified delta).contains x = true := by
+    intro x hx
+    rw [mergeCertified_eq_list]
+    apply Std.HashMap.contains_iff_mem.mpr
+    rcases Bool.or_eq_true_iff.mp hx with hv | hd
+    · exact mem_mergeCertifiedList_of_mem_acc delta.toList verified
+        (Std.HashMap.contains_iff_mem.mp hv)
+    · have hmem : x ∈ delta := Std.HashMap.contains_iff_mem.mp hd
+      obtain ⟨info, hget⟩ := Option.isSome_iff_exists.mp (Std.HashMap.mem_iff_isSome_getElem?.mp hmem)
+      exact mem_mergeCertifiedList_of_mem_entries delta.toList verified
+        (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hget)
+  unfold certifiedNoSorry
+  apply Bool.and_eq_true_iff.mpr
+  constructor
+  · apply Array.all_eq_true_iff_forall_mem.mpr
+    intro root hroot
+    have hr := Array.all_eq_true_iff_forall_mem.mp hDRoots root hroot
+    exact hMemUnion root hr
+  · apply List.all_eq_true.mpr
+    intro entry hentry
+    rcases entry with ⟨name, info⟩
+    have hget : (mergeCertified verified delta)[name]? = some info :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hentry
+    rw [mergeCertified_eq_list] at hget
+    let P (k : Name) (v : InspectedDeclaration) : Prop :=
+      (k != ``sorryAx && !v.directSorry && !v.cachedSorry && v.unverified.isNone &&
+        v.dependencies.all (mergeCertified verified delta).contains) = true
+    have hAcc : ∀ k v, verified[k]? = some v → P k v := by
+      intro k v hvk
+      have hchk := List.all_eq_true.mp hVNodes (k, v)
+        (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hvk)
+      have hflags := (Bool.and_eq_true_iff.mp hchk).1
+      have hdeps := (Bool.and_eq_true_iff.mp hchk).2
+      apply Bool.and_eq_true_iff.mpr
+      refine ⟨hflags, Array.all_eq_true_iff_forall_mem.mpr fun dep hdep => ?_⟩
+      have hd := Array.all_eq_true_iff_forall_mem.mp hdeps dep hdep
+      exact hMemUnion dep (Bool.or_eq_true_iff.mpr (Or.inl hd))
+    have hEntries : ∀ e ∈ delta.toList, P e.1 e.2 := by
+      intro e he
+      have hchk := List.all_eq_true.mp hDNodes e he
+      have hflags := (Bool.and_eq_true_iff.mp hchk).1
+      have hdeps := (Bool.and_eq_true_iff.mp hchk).2
+      apply Bool.and_eq_true_iff.mpr
+      refine ⟨hflags, Array.all_eq_true_iff_forall_mem.mpr fun dep hdep => ?_⟩
+      have hd := Array.all_eq_true_iff_forall_mem.mp hdeps dep hdep
+      exact hMemUnion dep hd
+    exact mergeCertifiedList_all P delta.toList verified hAcc hEntries name info hget
+
+/-- Relative soundness law: every root covered by a certified delta on top of a
+certified closed region cannot reach `sorryAx` in the merged closed region. -/
+theorem certifiedNoSorryModulo_not_reachable (verified delta : InspectedDeclarations)
+    (roots : Array Name) (hVerified : certifiedNoSorry #[] verified = true)
+    (hDelta : certifiedNoSorryModulo verified roots delta = true)
+    (root : Name) (hroot : root ∈ roots.toList) :
+    ¬(mergeCertified verified delta).reachable root ``sorryAx :=
+  certifiedNoSorry_not_reachable roots (mergeCertified verified delta)
+    (certifiedNoSorry_mergeCertified verified delta roots hVerified hDelta) root hroot
+
 /-- Runtime result of the full inspection, before axis attribution. -/
 structure SorryInspection where
   roots : Array Name := #[]
@@ -110,6 +258,10 @@ deriving Inhabited
 
 def SorryInspection.isComplete (inspection : SorryInspection) : Bool :=
   certifiedNoSorry inspection.roots inspection.declarations
+
+def SorryInspection.isCompleteModulo (verified : InspectedDeclarations)
+    (inspection : SorryInspection) : Bool :=
+  certifiedNoSorryModulo verified inspection.roots inspection.declarations
 
 def SorryInspection.hasSorry (inspection : SorryInspection) : Bool :=
   inspection.declarations.toList.any fun (name, info) =>
@@ -178,15 +330,12 @@ structure SorryInspectionState where
 
 abbrev SorryInspectionM (m : Type → Type) := StateT SorryInspectionState m
 
-def recordSorryCertificateScan [Monad m] : SorryInspectionM m Unit :=
-  modify fun state => { state with work.certificateScans := state.work.certificateScans + 1 }
-
-/-- Breadth-first inspection of actual checked dependencies. In blocker-search
-mode, stop at the first observed hole or verification failure. Partial graphs
-never certify absence: `isComplete` still requires closed coverage of every edge.
-Full mode collects the entire closure, including cycles, before certification. -/
-def inspectSorryDependencies [Monad m] [MonadEnv m] (roots : Array Name)
-    (stopAtBlocker : Bool := false) : SorryInspectionM m SorryInspection := do
+/-- Breadth-first inspection of actual checked dependencies relative to a
+caller-supplied certified boundary `verified`. Kept private so public callers
+cannot forge an unverified or cross-environment skip boundary. -/
+private def inspectSorryDependenciesRaw [Monad m] [MonadEnv m] (roots : Array Name)
+    (stopAtBlocker : Bool := false)
+    (verified : InspectedDeclarations := {}) : SorryInspectionM m SorryInspection := do
   let { inspected, work := priorWork } ← modifyGet fun state => (state, {})
   let mut cache := inspected
   let mut work := priorWork
@@ -195,7 +344,7 @@ def inspectSorryDependencies [Monad m] [MonadEnv m] (roots : Array Name)
   repeat
     let some (name, rest) := pending.dequeue? | break
     pending := rest
-    if declarations.contains name then continue
+    if verified.contains name || declarations.contains name then continue
     let cached := cache[name]?
     let info ← match cached with
       | some info => pure info
@@ -211,5 +360,57 @@ def inspectSorryDependencies [Monad m] [MonadEnv m] (roots : Array Name)
     pending := info.dependencies.foldl (fun queue dep => queue.enqueue dep) pending
   set ({ inspected := cache, work } : SorryInspectionState)
   return { roots, declarations }
+
+/-- Breadth-first inspection of actual checked dependencies. In blocker-search
+mode, stop at the first observed hole or verification failure. Partial graphs
+never certify absence: `isComplete` still requires closed coverage of every
+edge. Full mode collects the entire reachable closure, including cycles, before
+certification. -/
+def inspectSorryDependencies [Monad m] [MonadEnv m] (roots : Array Name)
+    (stopAtBlocker : Bool := false) : SorryInspectionM m SorryInspection :=
+  inspectSorryDependenciesRaw roots stopAtBlocker {}
+
+/-- Environment-pinned certified-closed sorry-free declaration set together with
+its private immediate-inspection cache and work counters. Keeping both the
+immediate cache and verified region under one private environment owner prevents
+unverified or cross-environment cache/certificate reuse. -/
+structure CertifiedSorryRegion where
+  private mk ::
+  private environment : Environment
+  private inspected : InspectedDeclarations := {}
+  private verified : InspectedDeclarations := {}
+  private work : SorryInspectionWork := {}
+
+def CertifiedSorryRegion.empty (env : Environment) : CertifiedSorryRegion :=
+  ⟨env, {}, {}, {}⟩
+
+def CertifiedSorryRegion.containsIn (region : CertifiedSorryRegion)
+    (env : Environment) (name : Name) : Bool :=
+  (unsafe ptrEq env region.environment) && region.verified.contains name
+
+def CertifiedSorryRegion.workStats (region : CertifiedSorryRegion) : SorryInspectionWork :=
+  region.work
+
+/-- Inspect `roots` relative to `region` using only `region`'s own
+environment-pinned cache and verified boundary (resetting both when `region`
+belongs to another environment snapshot). Counts the closed-graph certificate
+scan and returns `(inspection, complete, nextRegion)` where `nextRegion`
+monotonically extends `verified` iff `complete` holds. -/
+def CertifiedSorryRegion.inspectAndExtend [Monad m] [MonadEnv m]
+    (region : CertifiedSorryRegion) (roots : Array Name) (stopAtBlocker : Bool := false) :
+    m (SorryInspection × Bool × CertifiedSorryRegion) := do
+  let env ← getEnv
+  let sameEnv := unsafe ptrEq env region.environment
+  let activeInspected := if sameEnv then region.inspected else {}
+  let activeVerified := if sameEnv then region.verified else {}
+  let activeWork := if sameEnv then region.work else {}
+  let (inspection, state) ←
+    (inspectSorryDependenciesRaw roots stopAtBlocker activeVerified).run
+      { inspected := activeInspected, work := activeWork }
+  let work := { state.work with certificateScans := state.work.certificateScans + 1 }
+  let complete := inspection.isCompleteModulo activeVerified
+  let nextVerified :=
+    if complete then mergeCertified activeVerified inspection.declarations else activeVerified
+  return (inspection, complete, ⟨env, state.inspected, nextVerified, work⟩)
 
 end Informal.Data
