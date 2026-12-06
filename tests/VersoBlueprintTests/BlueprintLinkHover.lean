@@ -374,7 +374,7 @@ Mention {uses "lem:hover.reject.inline.intent.target" (intent := "aux")}[].
     )
 
 -- References are validated against the completed capture, independently of blocks or graphs.
-run_cmd discard <| Environment.contribute `reference_known_omitted {}
+run_cmd discard <| Environment.contribute `reference_known_omitted { kind := some .theorem }
 
 #docs (Genre.Manual) referenceOnlyDoc "References before their target" :=
 :::::::

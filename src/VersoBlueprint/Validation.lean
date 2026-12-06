@@ -188,8 +188,8 @@ structure ReviewJudgment where
 
 def Expectation.valid : Expectation → Bool
   | .proof goal witness =>
-    goal.context.valid && !blank goal.fingerprint && witness.valid && witness.context == goal.context
-  | .proves witness => witness.valid && witness.context.language == `lean
+    goal.context.valid && goal.context.system.isSome && !blank goal.fingerprint && witness.valid && witness.context == goal.context
+  | .proves witness => witness.valid && witness.context.system == some `lean
   | .review criterion reviewer => !criterion.isAnonymous && !reviewer.isAnonymous
   | .check validator => !validator.isAnonymous
 

@@ -81,7 +81,7 @@ private theorem mem_inlineCode_source (node : NodeInventory) {code : Code} :
   constructor
   · rintro ⟨source, hsource, hmatch⟩
     cases hp : source.payload with
-    | prose _ | ownDocstring _ | adoptedDocstring _ => simp [hp] at hmatch
+    | prose _ | ownDocstring _ | attachedDocstring _ | namedDocstring _ => simp [hp] at hmatch
     | leanInline inline =>
       simp only [hp] at hmatch
       cases hmatch

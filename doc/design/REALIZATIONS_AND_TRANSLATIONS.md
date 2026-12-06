@@ -22,22 +22,23 @@ assessments instead remain diagnostics on the admitted objects they affect.
 
 A node is the mathematical home with a stable global label. Its realizations are
 current independently addressable accounts, with no cross-revision identity promise.
-Each realization carries a language/project context, an explicit mathematical role,
-ordered document selections and declaration projections. Role is data: do not infer
-it from a realization key or from the word `lean`.
+The v4 model gives each realization a typed key with a node, base name, and
+mathematical role. Its context pairs a project with an optional formal system.
+Its origin records the source kind and optional source project. Its content
+records ordered document selections with explicit formats and declaration
+projections. These fields enter v4 review bindings.
 
 A single Lean theorem supplies separate statement and proof realizations. Both
 refer to the same canonical declaration; the statement selects its meaning, and
 the proof selects its implementation. Proposition definitions and proof-valued
-`def`s are classified from their checked types, not command spelling. A prose
-statement or argument has its own byte-bound selection. Alternatives are separate
-realizations, rather than optional members of a single assessed object.
+`def`s are classified from their checked types. Authored prose binds the selected
+body. Adopted Lean docstrings bind the compiled Markdown text or a structural
+encoding of the compiled Verso content. Alternatives have independent realizations.
 
-`RealizationKey.forRole` constructs unambiguous keys for ordinary producer output.
-Consumers use the stored role, not that encoding. A realization cannot list one
-object twice with conflicting projections. Its explicit document bytes stay bound
-even when a native declaration shares that source file. Source association alone
-establishes neither proof nor correspondence.
+`RealizationBase.keyFor` constructs three-component keys for ordinary producer
+output. Consumers read the role from `key.role`. Each declaration has one
+projection per realization. Explicit document selections enter the binding even
+when a native declaration shares their source file.
 
 The existing `Translation` record represents a directed relation with its own key,
 kind, source and target realization endpoints, inert tags and required obligations.
@@ -47,9 +48,10 @@ Grouped endpoints assert the authored joint connection; they imply no pairwise
 correspondences or automatic composition. Tags classify and do not supply policy.
 
 Semantic facets and `Requirement.scope` are removed. Raw `SourceSelection`s use
-`SourceDestination` roles, and authored uses carry a role. Native associations
-carry presentation placements, which cannot override a checked declaration's
-semantic role. Capture projects sources to directly owned realizations. Preview
+`SourceDestination` roles. Authored uses carry an `axis` and a `UseOwner`
+selecting the concept or a realization base with an optional role. Native
+associations carry presentation placements, which cannot override a checked
+declaration's semantic role. Capture projects sources to directly owned realizations. Preview
 facets, such as `PreviewCache.Facet`, remain presentation concepts; they are not
 independently assessed subobjects of a realization.
 
@@ -121,7 +123,7 @@ new binding on rebuild. Unassessed prose does not block unrelated native proof.
 
 ## Bindings and prerequisites
 
-The `vbp-binding-sha256-v3` encoding binds each requirement's exact owner, selected
+The `vbp-binding-sha256-v4` encoding binds each requirement's exact owner, selected
 content, interpretation and own contract. Declaration projections select the native
 statement or implementation descriptor. Explicit prose/document selections bind
 bytes and their document identity. Composition order is significant; set-like
@@ -214,7 +216,7 @@ source records; it does not admit a fragment or mutate query state. `expectNativ
 names a proposition definition owned by that specification module. If two modules
 state the same proposition for one ordinary proof, capture checks each
 specification's ownership in the loaded environment, compares the checked
-compiled goals, retains both origins, and binds the expected proposition/witness
+compiled goals, retains both provenances, and binds the expected proposition/witness
 semantic descriptor. Rebuilding updates the compiled input. Different structural
 goals still conflict. An ordinary proof
 dependency selects the target's native proof check regardless of the result of
@@ -281,9 +283,9 @@ as production Blueprint behavior.
 
 ### Document identity and relocation
 
-`DocumentKey` contains a language/project context and a path. For prose,
-foreign source and document-only content, that entire key participates in
-bindings. Relocating a selected path therefore invalidates old evidence even
+`DocumentKey` contains a `system`/`project` context and a path. A document
+also carries its `format`. For prose, foreign source and document-only
+content, the whole key and format participate in bindings. Relocating a selected path therefore invalidates old evidence even
 with identical bytes. Declaration-backed Lean content instead uses its native
 semantic descriptor as described above. This means the evidence no longer
 matches the current binding; it does not establish a semantic regression.

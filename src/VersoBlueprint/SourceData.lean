@@ -23,14 +23,15 @@ role of their selected content, such as `statement`, `proof` or `implementation`
 Compiled Lean payloads state no role: capture derives each declaration's roles
 from its checked classification. -/
 structure SourceDestination where
-  realization : RealizationKey
+  realization : RealizationBase
   role : Option Name
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
-def SourceDestination.subject (destination : SourceDestination) : Subject :=
-  match destination.role with
-  | some role => .realization (destination.realization.forRole role)
-  | none => .realization destination.realization
+def SourceDestination.keyFor (destination : SourceDestination) (role : Name) : RealizationKey :=
+  destination.realization.keyFor role
+
+def SourceDestination.address (destination : SourceDestination) : String :=
+  (destination.keyFor (destination.role.getD `compiled)).address
 
 /-- The direct doc comment of the declaration introducing an attribute node.
 The attribute site locates the registration. The declaration owns the comment. -/
@@ -56,7 +57,8 @@ structure AdoptedDocstring where
 inductive ProviderPayload where
   | prose (body : Data.InformalBody)
   | ownDocstring (owner : OwnDocstring)
-  | adoptedDocstring (selection : AdoptedDocstring)
+  | attachedDocstring (selection : AdoptedDocstring)
+  | namedDocstring (selection : AdoptedDocstring)
   | leanInline (code : Data.Code)
   | text (raw : String) (sourceText : Option String := none)
   /-- Raw markup and its authored external location. -/
@@ -66,6 +68,8 @@ inductive ProviderPayload where
 structure SourceSelection where
   destination : SourceDestination
   document : DocumentKey
+  format : Name
+  sourceProject : Option Name := none
   source : Data.SourceLocationResult
   payload : ProviderPayload
   deriving Repr, Inhabited
@@ -80,8 +84,27 @@ def SourceSelection.ownDocstring (selection : SourceSelection) : Option OwnDocst
 
 def SourceSelection.adoption (selection : SourceSelection) : Option AdoptedDocstring :=
   match selection.payload with
-  | .adoptedDocstring source => some source
+  | .attachedDocstring source | .namedDocstring source => some source
   | _ => none
+
+def SourceSelection.originKind (source : SourceSelection) : OriginKind :=
+  match source.payload with
+  | .prose _ | .markup .. | .text .. => .authored
+  | .leanInline _ => .native
+  | .ownDocstring _ => .ownDocstring
+  | .attachedDocstring _ => .attachedDocstring
+  | .namedDocstring _ => .namedDocstring
+
+def SourceSelection.origin (source : SourceSelection) : RealizationOrigin :=
+  { kind := source.originKind
+    sourceProject := source.sourceProject <|> source.adoption.bind (·.package.map String.toName) }
+
+def SourceSelection.adoptedProjectAgrees (source : SourceSelection) (selection : AdoptedDocstring) : Bool :=
+  source.sourceProject.all fun project => selection.package.map String.toName == some project
+
+def SourceSelection.adoptedProjectIssue (source : SourceSelection) : Diagnostic :=
+  { code := DiagnosticCode.docstringSourceProjectMismatch, subject := source.destination.address
+    message := "The selected docstring's source project must match its Lake package evidence" }
 
 /-- Stable identity of an owning Lean module, independent of its display name and checkout. -/
 def modulePath (moduleName : Name) : String :=
@@ -124,21 +147,23 @@ def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic 
   | .prose body => match body.sourceText with
     | some text => .ok text
     | none => .error {
-      code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
+      code := "source-selection-unavailable", subject := source.destination.address
       message := "No original prose text was retained when the module was elaborated" }
-  | .ownDocstring _ | .adoptedDocstring _ => .error {
-      code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
+  | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ => .error {
+      code := "source-selection-unavailable", subject := source.destination.address
       message := "Docstring content comes from compiled declaration metadata" }
   | .text raw text => .ok (interpretedOrPhysical raw text)
   | .markup markup text => .ok (interpretedOrPhysical markup.raw text)
   | .leanInline _ => .error {
-      code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
+      code := "source-selection-unavailable", subject := source.destination.address
       message := "Inline Lean content is a compiled declaration" }
 
 def SourceSelection.selectedDocumentKey (source : SourceSelection) : DocumentKey := Id.run do
   if let some selection := source.adoption then
-    return { source.document with path := source.document.path ++ "#adopted-docstring:" ++
+    let tag := if source.originKind == .namedDocstring then "#named-docstring:" else "#adopted-docstring:"
+    return { source.document with path := source.document.path ++ tag ++
       (toJson (Vir.nameKey selection.consumerModule, Vir.nameKey source.destination.realization.node,
+        Vir.nameKey source.destination.realization.name, Vir.nameKey (source.destination.role.getD .anonymous),
         selection.package, Vir.nameKey selection.moduleName, Vir.nameKey selection.canonical)).compress }
   let identity := match source.ownDocstring with
     | some owner => toJson ("own-docstring", Vir.nameKey owner.moduleName, Vir.nameKey owner.canonical)
@@ -150,38 +175,39 @@ def SourceSelection.selectedDocumentKey (source : SourceSelection) : DocumentKey
     Vir.nameKey (source.destination.role.getD .anonymous),
     identity)).compress }
 
-/-- Absent realization means an authored concept-level constraint. Automatic or
-manual origin is metadata, not a substitute for this explicit scope. -/
+/-- Dependency axis and scope are independent of reference metadata. -/
 structure UseDeclaration where
   node : Name
-  realization : Option Name := none
-  /-- Whose dependency this is: the statement's or the proof's. -/
-  role : Name
+  owner : UseOwner := .concept
+  axis : Name
   reference : Data.UseRef
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
-private def useNameSelects (name : Name) (owner : RealizationKey) (ownerRole : Name) : Bool :=
-  name == owner.name || (RealizationKey.forRole ⟨owner.node, name⟩ ownerRole) == owner
+/-- A computational implementation can own both ordinary axes. -/
+private def ownerSelectsAxis (owner : UseOwner) (axis : Name) (key : RealizationKey) : Bool :=
+  owner.selects key && Validation.NativeLean.roleOwnsAxis key.role axis
 
-/-- Source dependency axes retain their authored meaning. For a computational
-definition, both ordinary axes constrain its single implementation realization.
-Exact current keys and ordinary producer base-name shorthand use the same rule. -/
-def useSelectsRealization (node : Name) (realization : Option Name) (role : Name)
-    (model : Realization) : Bool :=
-  model.key.node == node && Validation.NativeLean.roleOwnsAxis model.role role &&
-    realization.all fun name => useNameSelects name model.key model.role
+def useSelectsRealization (node : Name) (owner : UseOwner) (axis : Name) (model : Realization) : Bool :=
+  model.key.node == node && ownerSelectsAxis owner axis model.key
 
-/-- Registration precedes capture. A scoped use and its producer shorthand must
-agree wherever their selectors overlap, including when one arrives on import.
+/-- Only uses exclusively owned by named docstrings are omitted from the concept view.
+Unresolved ownership stays visible. -/
+def isDefaultVisibleUse (owner : UseOwner) (axis : Name)
+    (owners : Array (RealizationKey × OriginKind)) : Bool :=
+  match owner with
+  | .concept => true
+  | .realization .. =>
+    let matching := owners.filter fun (key, _) => ownerSelectsAxis owner axis key
+    matching.isEmpty || matching.any (·.2 != .namedDocstring)
+
+/-- Explicit and base-wide scopes overlap where they can select the same role.
 Concept-wide declarations retain their own authority. -/
 def UseDeclaration.scopesOverlap (left right : UseDeclaration) : Bool :=
-  left.node == right.node && left.role == right.role && (
-    left.realization == right.realization || match left.realization, right.realization with
-      | some a, some b =>
-        let overlapsAt (role : Name) := useNameSelects a ⟨left.node, b⟩ role ||
-          useNameSelects b ⟨left.node, a⟩ role
-        overlapsAt left.role || (Validation.NativeLean.roleOwnsAxis `implementation left.role && overlapsAt `implementation)
-      | _, _ => false)
+  left.node == right.node && left.axis == right.axis && match left.owner, right.owner with
+  | .concept, .concept => true
+  | .realization a x, .realization b y =>
+    a == b && (x.isNone || y.isNone || x == y)
+  | _, _ => false
 
 /-- One registration in the existing Blueprint entry/transaction. Metadata is
 language independent; sources and dependencies retain their exact destinations.
@@ -193,23 +219,35 @@ structure Registration extends Data.NodeContribution where
 
 /-- Attach an explicit producer-chosen scope. Origin and intent are preserved
 metadata: an authored `origin := automatic` does not imply native inference. -/
-def usesFor (node : Name) (realization : Option Name) (role : Name)
+def usesFor (node : Name) (owner : UseOwner) (axis : Name)
     (references : Array Data.UseRef) : Array UseDeclaration :=
-  references.map fun reference => { node, realization, role, reference }
+  references.map fun reference => { node, owner, axis, reference }
+
+/-- Concept metadata and concept-wide uses can introduce a label alongside an extension. -/
+def Registration.establishesConcept (registration : Registration) : Bool :=
+  registration.kind.isSome || registration.count != 0 || registration.parent.isSome ||
+    registration.owner.isSome || !registration.tags.isEmpty || registration.effort.isSome ||
+    registration.prUrl.isSome || registration.issueUrl.isSome ||
+    registration.uses.any (·.owner == .concept) ||
+    registration.sources.any (·.originKind != .namedDocstring)
+
+/-- A concept may be established by a registration or by native/priority evidence. -/
+def hasConceptEvidence (registrations : Array Registration) (hasSelectedFacts : Bool) : Bool :=
+  hasSelectedFacts || registrations.any (·.establishesConcept)
 
 /-- A prose body or explicit authored kind establishes the concept's owning module. -/
 def Registration.claimsAuthoredNode (registration : Registration) : Bool :=
   registration.kind.isSome || registration.sources.any fun source =>
-    match source.payload with
-    | .prose body => body.hasBody
-    | .ownDocstring _ | .adoptedDocstring _ => true
-    | _ => false
+    match source.originKind, source.payload with
+    | .authored, .prose body => body.hasBody
+    | .ownDocstring, _ | .attachedDocstring, _ => true
+    | _, _ => false
 
 /-- Native associations preserve Lean's typed identity and every snapshot field.
 The collector must retain the whole association, including its destination, in
 producer equality. Foreign identifiers never enter this Lean-provider type. -/
 structure NativeAssociation where
-  realization : RealizationKey
+  realization : RealizationBase
   context : Context
   /-- Where the declaration is presented, such as `statement` or `proof`. Roles
   come from the checked declaration; this placement is their fallback only when
@@ -218,16 +256,19 @@ structure NativeAssociation where
   reference : Data.ExternalRef
   deriving Repr, Inhabited, DecidableEq, ToJson
 
+def NativeAssociation.keyFor (association : NativeAssociation) (role : Name) : RealizationKey :=
+  association.realization.keyFor role
+
 /-- Basic raw-envelope assertions, before a complete composed model exists.
 Retain malformed typed names for their separate native admission boundary. -/
 def NativeAssociation.rawIssues (association : NativeAssociation) (node : Name) : Array Diagnostic := Id.run do
-  let subject := (toJson (Subject.realization association.realization)).compress
+  let subject := (association.keyFor association.placement).address
   let diagnostic (code message : String) : Diagnostic := { code, subject, message }
   let mut issues := #[]
   if node.isAnonymous || !association.realization.valid || association.realization.node != node then
     issues := issues.push (diagnostic "source-destination-mismatch"
       "Native association destination must retain its enclosing concept")
-  if !association.context.valid || association.context.language != `lean then
+  if !association.context.valid || association.context.system != some `lean then
     issues := issues.push (diagnostic DiagnosticCode.wrongNativeContext
       "Native association requires an explicit Lean project context")
   if association.placement.isAnonymous then
@@ -235,7 +276,7 @@ def NativeAssociation.rawIssues (association : NativeAssociation) (node : Name) 
   return issues
 
 private def issue (code : String) (subject : Subject) (message : String) : Diagnostic :=
-  { code, subject := (toJson subject).compress, message }
+  { code, subject := (subject.realization?.map (·.address)).getD (toJson subject).compress, message }
 
 private def destinationIssues (node : Name) (key : RealizationKey) (context : Context)
     (model : Realization) : Array Diagnostic := Id.run do
@@ -249,13 +290,12 @@ private def destinationIssues (node : Name) (key : RealizationKey) (context : Co
       "Source context must equal its composed realization context")
   return issues
 
-private def SourceDestination.validDocstringTarget (destination : SourceDestination) (moduleName canonical : Name) : Bool :=
-  destination.realization.name != `verso && destination.role == some `statement &&
-    !moduleName.isAnonymous && !canonical.isAnonymous
+private def hasDocstringOwner (moduleName canonical : Name) : Bool :=
+  !moduleName.isAnonymous && !canonical.isAnonymous
 
 /-- Structural source assertions available before complete model composition. -/
 def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array Diagnostic := Id.run do
-  let subject := source.destination.subject
+  let subject := Subject.realization (source.destination.keyFor (source.destination.role.getD `compiled))
   let mut issues := #[]
   if node.isAnonymous || !source.destination.realization.valid || source.destination.realization.node != node then
     issues := issues.push (issue "source-destination-mismatch" subject "Source must retain its enclosing concept")
@@ -269,29 +309,33 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
   | _, some role =>
     if role.isAnonymous then
       issues := issues.push (issue "unknown-source-role" subject "Source requires an explicit role")
-  if !source.document.valid then
-    issues := issues.push (issue "source-document-context" subject "Source requires an explicit project, language and owning document")
+  if !source.document.valid || source.format.isAnonymous then
+    issues := issues.push (issue "source-document-context" subject "Source requires an explicit project, format and owning document")
   match source.payload with
   | .leanInline _ =>
-    if source.context.language != `lean then
+    if source.context.system != some `lean || source.format != `lean then
       issues := issues.push (issue "source-payload-context" subject "Compiled Lean payload requires a Lean source context")
-  | .prose _ | .ownDocstring _ | .adoptedDocstring _ =>
-    if source.context.language != `verso && source.context.language != `markdown then
+  | .prose _ | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ =>
+    if source.context.system.isSome || (source.format != `verso && source.format != `markdown) then
       issues := issues.push (issue "source-payload-context" subject
         "Prose requires its original Verso or Markdown source context")
   | .markup value _ =>
-    if source.context.language != Name.mkSimple value.language.key then
+    if source.context.system.isSome || source.format != Name.mkSimple value.language.key then
       issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
+  unless source.origin.sourceProject.all (! ·.isAnonymous) do
+    issues := issues.push (issue "invalid-source-project" subject "Source project must have an explicit name")
   if let some owner := source.ownDocstring then
-    unless source.destination.validDocstringTarget owner.moduleName owner.canonical do
+    unless source.destination.role == some `statement && hasDocstringOwner owner.moduleName owner.canonical do
       issues := issues.push (issue "invalid-own-docstring" subject
-        "An attribute docstring requires a non-'verso' prose statement and its owning declaration")
+        "An attribute docstring requires a prose statement and its owning declaration")
   if let some selection := source.adoption then
-    unless source.destination.validDocstringTarget selection.moduleName selection.canonical &&
-        !selection.consumerModule.isAnonymous do
+    unless hasDocstringOwner selection.moduleName selection.canonical && !selection.consumerModule.isAnonymous &&
+        (source.originKind != .attachedDocstring || source.destination.role == some `statement) do
       issues := issues.push (issue "invalid-docstring-adoption" subject
-        "Adoption requires one consumer-owned non-'verso' prose statement and a canonical declaration")
+        "Docstring adoption requires a consumer and a canonical declaration; attached adoptions require the statement role")
+    unless source.adoptedProjectAgrees selection do
+      issues := issues.push source.adoptedProjectIssue
   match source.source.ok, source.source.location, source.source.error with
   | true, some location, none =>
     if blank location.path then
@@ -306,12 +350,12 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
 /-- Structural assertions against the complete composed definition. This does
 not read source, compare producer envelopes, admit a fragment or check a proof. -/
 def SourceSelection.issues (source : SourceSelection) (node : Name) (model : Realization) : Array Diagnostic := Id.run do
-  let subject := source.destination.subject
+  let subject := Subject.realization (source.destination.keyFor (source.destination.role.getD `compiled))
   let mut issues := source.rawIssues node ++
     destinationIssues node model.key source.context model
-  if source.destination.role.all (fun role =>
-      model.key != source.destination.realization.forRole role || model.role != role) then
-    issues := issues.push (issue "source-role-mismatch" subject "Source must select its explicit realization role")
+  if model.key.base != source.destination.realization ||
+      source.destination.role.any (· != model.key.role) then
+    issues := issues.push (issue "source-role-mismatch" subject "Source must select its realization base and any explicit role")
   if !model.documents.contains source.selectedDocumentKey then
     issues := issues.push (issue "source-document-membership" subject "Composed realization must retain its selected source document")
   return issues
@@ -364,30 +408,30 @@ def nativeMembershipIssues (node : Name) (model : Realization)
   let subject := Subject.realization model.key
   let rolesFor (name : Name) : Array Name :=
     declarationRoles associations sources ((checkedRoles.find? (·.1 == name)).map (·.2) |>.getD #[]) name
-  let belongsHere (base : RealizationKey) : Bool := base.forRole model.role == model.key
+  let belongsHere (base : RealizationBase) : Bool := base.keyFor model.key.role == model.key
   let mut issues := destinationIssues node model.key model.context model
   issues := issues ++ associations.flatMap fun association => Id.run do
     let mut found := association.rawIssues node ++ destinationIssues node model.key association.context model
-    if (rolesFor association.reference.canonical).contains model.role && !belongsHere association.realization then
+    if (rolesFor association.reference.canonical).contains model.key.role && !belongsHere association.realization then
       found := found.push (issue "source-destination-mismatch" (.realization model.key)
         "Native association does not belong to this direct realization")
     return found
   issues := issues ++ sources.flatMap fun source => Id.run do
     let mut found := source.rawIssues node ++ destinationIssues node model.key source.context model
     let selectsHere := match source.payload with
-      | .leanInline code => code.definedDeclNames.any fun name => (rolesFor name).contains model.role
-      | _ => source.destination.role == some model.role
+      | .leanInline code => code.definedDeclNames.any fun name => (rolesFor name).contains model.key.role
+      | _ => source.destination.role == some model.key.role
     if selectsHere && !belongsHere source.destination.realization then
       found := found.push (issue "source-destination-mismatch" (.realization model.key)
         "Source belongs to a different direct realization")
     return found
-  if model.context.language != `lean then
+  if model.context.system != some `lean then
     issues := issues.push (issue DiagnosticCode.wrongNativeContext subject
       "Native membership checking requires an ordinary Lean realization")
-  match Validation.NativeLean.roleSpec? model.role with
+  match Validation.NativeLean.roleSpec? model.key.role with
   | none =>
-    issues := issues.push (issue "unknown-native-role" subject
-      "Lean declarations require a statement, proof, or implementation role")
+    return canonical (issues.push (issue "unknown-native-role" subject
+      "Lean declarations require a statement, proof, or implementation role"))
   | some spec =>
     if model.declarations.any (·.projection != spec.projection) then
       issues := issues.push (issue "native-role-projection" subject
@@ -400,7 +444,7 @@ def nativeMembershipIssues (node : Name) (model : Realization)
       issues := issues.push (issue "unsupported-native-identity" subject
         "Collected native identity cannot be represented losslessly by the current ObjectKey codec")
   let object (name : Name) : ObjectKey := ⟨model.context, name.toString⟩
-  let expectedNames := names.filter fun name => (rolesFor name).contains model.role
+  let expectedNames := names.filter fun name => (rolesFor name).contains model.key.role
   let expected := canonical (expectedNames.map object)
   if canonical (model.declarations.map (·.object)) != expected then
     issues := issues.push (issue "native-role-membership" (.realization model.key)
@@ -416,19 +460,15 @@ def UseDeclaration.issues (use : UseDeclaration) (node : Name)
   let mut issues := #[]
   if node.isAnonymous || use.node != node || (use.reference.label : Name).isAnonymous then
     issues := issues.push (diagnostic "use-destination-mismatch" "Use must preserve its enclosing concept and target label")
-  let role := use.role
-  match use.realization with
-  | none =>
-    if role != `statement && role != `proof then
-      issues := issues.push (diagnostic "unknown-shared-use-axis" "Shared uses require a statement or proof axis")
-  | some name =>
-    let candidates := (canonical models).filter (useSelectsRealization node use.realization use.role)
+  let axis := use.axis
+  if axis != `statement && axis != `proof then
+    issues := issues.push (diagnostic "unknown-shared-use-axis" "Uses require a statement or proof axis")
+  if let .realization name _ := use.owner then
+    let candidates := (canonical models).filter (useSelectsRealization node use.owner axis)
     if name.isAnonymous || candidates.isEmpty then
       issues := issues.push (diagnostic "missing-use-realization" "Use selects no declared realization")
-    else if candidates.size != 1 then
+    else if (canonical (candidates.map (·.key))).size != candidates.size then
       issues := issues.push (diagnostic "ambiguous-use-realization" "Use selects competing realization definitions")
-    else if role.isAnonymous then
-      issues := issues.push (diagnostic "unknown-use-role" "Use selects an empty realization role")
   return issues
 
 end Informal.SourceData

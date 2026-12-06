@@ -45,7 +45,7 @@ private def hasExactMutualAssociations (snapshot : Realizations.Capture.Snapshot
   let siblingChecks := snapshot.nativeChecks.filter (·.declaration == mutualSiblingObject)
   let some selectedSource := registry.objects.find? (·.key == mutualSelectedObject) | return false
   let some siblingSource := registry.objects.find? (·.key == mutualSiblingObject) | return false
-  return selected.role == `statement && sibling.role == `statement &&
+  return selected.key.role == `statement && sibling.key.role == `statement &&
     selected.declarations.size == 1 &&
     selected.declarations[0]!.object == mutualSelectedObject &&
     selected.declarations[0]!.projection == .statement &&
@@ -62,7 +62,7 @@ private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snaps
   let some statement := registry.realization? proofValueStatement | return false
   let some proof := registry.realization? proofValueProof | return false
   let checks := snapshot.nativeChecks.filter (·.declaration == proofValueObject)
-  return statement.role == `statement && proof.role == `proof &&
+  return statement.key.role == `statement && proof.key.role == `proof &&
     statement.declarations.size == 1 && statement.declarations[0]!.object == proofValueObject &&
     statement.declarations[0]!.projection == .statement &&
     proof.declarations.size == 1 && proof.declarations[0]!.object == proofValueObject &&
@@ -73,7 +73,7 @@ private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snaps
 
 private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
   let registry := snapshot.registry
-  let defaultLean : RealizationKey := ⟨customNativeLabel, `lean⟩
+  let defaultLean : RealizationBase := ⟨customNativeLabel, `lean⟩
   let some customStatement := registry.realization? customBaseStatement | return false
   let some customProof := registry.realization? customBaseProof | return false
   let some customProofRequirement := registry.requirement? customWitnessProofCheck | return false
@@ -86,8 +86,8 @@ private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Boo
       | .ok keys => keys == #[customWitnessProofCheck]
       | .error _ => false
     | none => false
-  return (registry.realization? defaultLean).isNone &&
-    customStatement.role == `statement && customProof.role == `proof &&
+  return !(registry.realizations.any (·.key.base == defaultLean)) &&
+    customStatement.key.role == `statement && customProof.key.role == `proof &&
     customStatement.declarations.size == 1 &&
     customStatement.declarations[0]!.object == customWitnessObject &&
     customStatement.declarations[0]!.projection == .statement &&
@@ -109,7 +109,7 @@ private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot)
   let selectedUses := snapshot.uses.filter fun use =>
     use.source == mainDependentLabel && use.reference.label == label
   let selects (role : Name) (requirement : RequirementKey) := selectedUses.any fun use =>
-    use.role == role && use.selected.toOption == some #[requirement]
+    use.axis == role && use.selected.toOption == some #[requirement]
   let some alternative := registry.realization? unfinishedAlternativeProof | return false
   let some alternativeRequirement := registry.requirement? unfinishedAlternativeCheck | return false
   let some alternativeDocument := registry.documents.find? (·.key == unfinishedAlternativeDocument) | return false
@@ -121,7 +121,7 @@ private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot)
   let statementSelection : RequirementKey := ⟨mainDependentStatementCheck.subject, `statement.dependencySelection⟩
   let proofSelection : RequirementKey := ⟨mainDependentProofCheck.subject, `proof.dependencySelection⟩
   return selectedUses.size == 2 && selects `statement statementCheck && selects `proof proofCheck &&
-    alternative.role == `proof &&
+    alternative.key.role == `proof &&
     alternative.required.contains unfinishedAlternativeCheck &&
     alternativeRequirement.expected == .check `blueprint.unfinishedAlternative &&
     !alternativeDocument.text.isEmpty && !alternativeResult.localComplete &&
@@ -136,9 +136,9 @@ private def defaultUseSelectionDetails (snapshot : Realizations.Capture.Snapshot
   let registry := snapshot.registry
   let selectedUses := snapshot.uses.filter fun use =>
     use.source == mainDependentLabel && use.reference.label == label
-  let selectedSummary := selectedUses.map fun use => (use.context, use.realization, use.role, use.selected)
+  let selectedSummary := selectedUses.map fun use => (use.context, use.owner, use.axis, use.selected)
   let alternativeSummary := match registry.realization? unfinishedAlternativeProof with
-    | some alternative => s!"role={alternative.role}, required={reprStr alternative.required}, documents={reprStr alternative.documents}"
+    | some alternative => s!"role={alternative.key.role}, required={reprStr alternative.required}, documents={reprStr alternative.documents}"
     | none => "missing"
   let alternativeRequirementSummary := match registry.requirement? unfinishedAlternativeCheck with
     | some requirement => reprStr requirement.expected
@@ -175,7 +175,7 @@ private def checkOwnDocstring (snapshot : Realizations.Capture.Snapshot) (swappe
   let proof := docstringProofCheck `documented
   let some contract := registry.requirement? proof
     | throwError "Missing documented declaration proof contract"
-  ensure (use.role == `proof && use.reference.label == docstringLabel target &&
+  ensure (use.axis == `proof && use.reference.label == docstringLabel target &&
     selection == #[docstringProofCheck target] &&
     contract.prerequisites.contains (docstringProofCheck target) &&
     !contract.prerequisites.contains (docstringProofCheck other) &&
@@ -197,10 +197,10 @@ private def checkHeaderUse (snapshot : Capture.Snapshot) (target : Name) (body :
     TermElabM Unit := do
   let uses := snapshot.uses.filter (·.source == docstringLabel `headerUse)
   let #[use] := uses | throwError "Expected a single theorem header use, got {repr uses}"
-  let witness : ObjectKey := ⟨⟨`lean, project⟩, (`BlueprintAssessmentSnapshot ++ target).toString⟩
-  let targetStatement := (⟨docstringLabel target, `lean⟩ : RealizationKey).forRole `statement
+  let witness : ObjectKey := ⟨⟨some `lean, project⟩, (`BlueprintAssessmentSnapshot ++ target).toString⟩
+  let targetStatement := (⟨docstringLabel target, `lean, `statement⟩ : RealizationKey)
   let expected : RequirementKey := ⟨.declaration targetStatement witness, `statement⟩
-  ensure (use.role == `statement && use.reference.label == docstringLabel target &&
+  ensure (use.axis == `statement && use.reference.label == docstringLabel target &&
     use.selected.toOption == some #[expected])
     s!"The header must select the expected authored use on {target}, got {repr use}"
   ensure (body ==
@@ -246,7 +246,7 @@ run_cmd liftCoreM do
   let moduleName ← getMainModule
   let association : SourceData.NativeAssociation := {
     realization := customBase
-    context := ⟨`lean, project⟩
+    context := ⟨some `lean, project⟩
     placement := `statement
     reference }
   let fact : Contributions.Record := {
@@ -265,7 +265,7 @@ run_cmd liftCoreM do
 
 run_cmd liftTermElabM do
   liftM (m := TermElabM) (α := Unit) <| Realizations.Authoring.stage `authoredAlternative {
-    sources := #[unfinishedAlternativeDocument]
+    sources := #[⟨unfinishedAlternativeDocument, `plain⟩]
     realizations := #[unfinishedAlternative]
     requirements := #[unfinishedAlternativeRequirement] }
   let mode := (← IO.getEnv "VBP_SNAPSHOT_MODE").getD "smoke"
@@ -501,14 +501,14 @@ run_cmd liftTermElabM do
     (reviewed.resultFor (.translation correspondence)).complete)
     "Native proofs and correspondence complete while the unreviewed informal alternative stays unfinished"
   ensure ((reviewed.realization? statement).any (fun value =>
-      value.role == `statement && value.declarations.any (fun declaration =>
+      value.key.role == `statement && value.declarations.any (fun declaration =>
         declaration.object == nativeObject && declaration.projection == .statement)) &&
     (reviewed.realization? nativeProof).any (fun value =>
-      value.role == `proof && value.declarations.any (fun declaration =>
+      value.key.role == `proof && value.declarations.any (fun declaration =>
         declaration.object == nativeObject && declaration.projection == .implementation)))
     "The shared declaration must have separately owned statement and proof selections"
   ensure ((reviewed.realization? prose).any (fun value =>
-      value.context.language == `verso && value.role == `statement && !value.documents.isEmpty))
+      value.context.system == none && value.key.role == `statement && !value.documents.isEmpty))
     "The Verso statement source must remain a separate byte-bound realization"
   ensure (hasExactProseSelection reviewed originalProseSentence)
     "The statement realization must own the complete Unicode prose body, not the Lean theorem"
@@ -522,7 +522,7 @@ run_cmd liftTermElabM do
     ("The native use must select its ordinary default proof while preserving the pending authored alternative: " ++
       defaultUseSelectionDetails reviewedSnapshot)
   ensure ((reviewed.realization? versoProof).any (fun value =>
-      value.context.language == `verso && value.role == `proof && !value.documents.isEmpty))
+      value.context.system == none && value.key.role == `proof && !value.documents.isEmpty))
     "The informal alternative proof must remain a separately owned source selection"
   ensure (reviewed.evidence.any fun item => item.requirement == proofCheck &&
       match item.observation with

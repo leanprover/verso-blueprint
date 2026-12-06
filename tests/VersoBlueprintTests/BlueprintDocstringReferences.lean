@@ -188,7 +188,7 @@ run_cmd liftTermElabM do
     | throwError "Expected one dependency from the adopted docstring"
   let graph := (Informal.Graph.buildModel snapshot #[adopted]).finish "adopted-docstring" {}
   unless !(adoptedNode.uses.any (·.reference.label == target)) &&
-      adoptedNode.usesOn `statement == #[expected] && use.role == `statement &&
+      adoptedNode.usesOn `statement == #[expected] && use.axis == `statement &&
       use.reference == expected && use.selected.isOk &&
       graph.edges.any (fun edge => edge.source == target && edge.target == adopted &&
         edge.axes == #[Informal.Graph.EdgeAxis.statement]) &&
@@ -262,7 +262,7 @@ run_cmd liftTermElabM do
   let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing ambiguous registration"
   let some selection := node.ownDocstringStatement? | throwError "The attribute discarded its ambiguous docstring"
   let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the ambiguous registration"
-  unless selection.context.language == `verso && selection.ownDocstring.any (·.directUses.isEmpty) &&
+  unless selection.format == `verso && selection.ownDocstring.any (·.directUses.isEmpty) &&
       (snapshot.verifiedDocstringBlocks? selection.selectedDocumentKey).isNone &&
       snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
         owner == label && issue.code == Informal.Realizations.DiagnosticCode.ambiguousDocstring) do
@@ -347,7 +347,7 @@ run_cmd liftTermElabM do
     let uses := snapshot.uses.filter (·.source == label)
     unless node.hasAuthoredStatementBody && node.defaultAdoptedStatement?.isNone &&
         adoption.directUses.any (·.label == docstringTarget) && node.usesOn `statement == expected &&
-        uses.map (fun use => (use.role, use.reference)) == #[(`statement, expected[0]!)] do
+        uses.map (fun use => (use.axis, use.reference)) == #[(`statement, expected[0]!)] do
       throwError "The composed authored statement {label} must keep only the explicit dependency"
     let widget ← buildFromCapture label (.ok snapshot)
     let html := (← widget.renderPreviewHtml).render

@@ -15,12 +15,12 @@ namespace VersoBlueprintTests.BlueprintRealizationAuthoring.Owner
 
 def node : Name := Name.mkSimple "authoring.flag"
 def projectName : Name := `authoringPilot
-def leanKey : RealizationKey := ⟨node, `lean⟩
-def leanStatementKey : RealizationKey := leanKey.forRole `statement
-def leanProofKey : RealizationKey := leanKey.forRole `proof
-def proseKey : RealizationKey := (⟨node, `docstring⟩ : RealizationKey).forRole `statement
-def rocqKey : RealizationKey := ⟨node, `«rocq-reference»⟩
-def native : ObjectKey := ⟨⟨`lean, projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.involutive"⟩
+def leanKey : RealizationBase := ⟨node, `lean⟩
+def leanStatementKey : RealizationKey := leanKey.keyFor `statement
+def leanProofKey : RealizationKey := leanKey.keyFor `proof
+def proseKey : RealizationKey := (⟨node, `docstring, `statement⟩ : RealizationKey)
+def rocqKey : RealizationKey := ⟨node, `«rocq-reference», `statement⟩
+def native : ObjectKey := ⟨⟨some `lean, projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.involutive"⟩
 def proof : RequirementKey := ⟨.declaration leanProofKey native, `proof⟩
 def expectedProof : RequirementKey := ⟨.declaration leanProofKey native, `expectedProof⟩
 def versoLink : TranslationKey := ⟨projectName, `versoToLean⟩

@@ -73,7 +73,7 @@ private def rustImpl : CodeBlockExpanderOf Informal.CodeConfig
     }
     let fenceRef ← getRef
     let sourceText := SourceData.originalCodeBlockText? contents
-    let source ← liftM <| Environment.sourceAt cfg.label `rust (some `implementation) `rust
+    let source ← liftM <| Environment.sourceAt cfg.label `rust (some `implementation) (some `rust) `rust
       (.text contents.getVersoCodeBlock sourceText) fenceRef
     let some _ ← Environment.contribute cfg.label { sources := #[source] }
       | ``(Block.concat #[])

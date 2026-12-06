@@ -611,8 +611,7 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
 
 def capturedUses (snapshot : Realizations.Capture.Snapshot) (label role : Name) :
     Array Data.UseRef :=
-  Data.UseRef.mergeByLabel #[] <| (snapshot.uses.filter fun use =>
-    use.source == label && use.role == role).map (·.reference)
+  Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses label role)
 
 private def expandLabels (snapshot : Realizations.Capture.Snapshot) (roots : Array Name) : Array Name :=
   Id.run <| do
@@ -626,12 +625,11 @@ private def expandLabels (snapshot : Realizations.Capture.Snapshot) (roots : Arr
       if seen.contains label then
         continue
       seen := seen.insert label
-      for use in snapshot.uses do
-        if use.source == label then
-          let dep := use.reference.label
-          if !enqueued.contains dep then
-            queue := queue.push dep
-            enqueued := enqueued.insert dep
+      for use in snapshot.defaultVisibleUses label do
+        let dep := use.reference.label
+        if !enqueued.contains dep then
+          queue := queue.push dep
+          enqueued := enqueued.insert dep
     return queue
 
 private def edgeAxes (isStatement isProof : Bool) : Array EdgeAxis :=

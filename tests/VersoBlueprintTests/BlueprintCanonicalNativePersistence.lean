@@ -15,7 +15,7 @@ open Lean Informal
 
 namespace CanonicalNativePersistence
 
-private def context : Realizations.Context := ⟨`lean, `blueprintFixtures⟩
+private def context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
 private def label : Name := Name.mkSimple "canonical.native"
 
 run_cmd Lean.Elab.Command.liftCoreM do
@@ -36,7 +36,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
       (refs `pending `proof).size == 1 && !(refs `pending `proof)[0]!.present do
     throwError "Exact native realization/placement selection borrowed or dropped a source"
   unless records.all (fun record =>
-      (record.referencesAt ⟨label, `alternative⟩ ⟨`lean, `wrongProject⟩ `proof).isEmpty) do
+      (record.referencesAt ⟨label, `alternative⟩ ⟨some `lean, `wrongProject⟩ `proof).isEmpty) do
     throwError "A same-spelled native reference from another project was selected"
   let some node := state.inventory.get? label | throwError "Ordinary imported concept was not accepted"
   unless node.leanDecls.size == 2 && node.leanDecls.contains ``original &&
@@ -65,7 +65,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let ref ← registerExternalRefAtCurrentDir (← getOptions)
       (Data.ExternalRef.ofName `Nat.add_assoc)
     unless ref.present do throwError "Arbitrary-facet control needs a real current native declaration"
-    let selected : Realizations.RealizationKey := ⟨label, `arbitraryFacet⟩
+    let selected : Realizations.RealizationBase := ⟨label, `arbitraryFacet⟩
     let arbitrary : SourceData.NativeAssociation := {
       realization := selected, context, placement := `body, reference := ref }
     let oldLabels ← Environment.labelsForLeanDecl `Nat.add_assoc
@@ -90,7 +90,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     nativeAssociations := #[{ association with realization := ⟨label, `changed⟩ }] } { tags := #["rejected"] }
   let fresh := { original with id := { original.id with moduleName := ← getMainModule, site := 100 } }
   rejected "source-context-mismatch" <| Environment.contributeRecord { fresh with
-    nativeAssociations := #[{ association with context := ⟨`lean, `otherProject⟩ }] } {}
+    nativeAssociations := #[{ association with context := ⟨some `lean, `otherProject⟩ }] } {}
   rejected "unknown-native-placement" <| Environment.contributeRecord { fresh with
     nativeAssociations := #[{ association with placement := .anonymous }] } {}
   rejected "source-destination-mismatch" <| Environment.contributeRecord { fresh with

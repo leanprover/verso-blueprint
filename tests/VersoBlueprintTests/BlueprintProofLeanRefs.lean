@@ -194,7 +194,7 @@ This imported statement association also has a proof-facet occurrence.
     association.placement == `proof && association.reference.canonical == name)
     | throwError "Missing proof association for the project isolation control"
   let checks : Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus := {}
-  let checks := checks.insert (association.realization.forRole `proof, ⟨⟨`lean, `otherProject⟩, name.toString⟩) .proved
+  let checks := checks.insert (association.realization.keyFor `proof, ⟨⟨some `lean, `otherProject⟩, name.toString⟩) .proved
   let model := RenderNode.ofNode (Name.mkSimple "proof.attachments.mixed") mixed (nativeChecks := some checks)
   unless (model.proofExternalChecks.find? (·.1 == name)) == some (name, none) do
     throwError "A declaration in another project supplied the display status"

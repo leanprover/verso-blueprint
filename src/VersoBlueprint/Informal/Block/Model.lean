@@ -442,7 +442,7 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
     let object : Realizations.ObjectKey := ⟨association.context, name.toString⟩
     let status := if association.reference.present then
       Validation.NativeLean.roleSpecs.findSome? fun (role, _) =>
-        acceptedStatuses.get? (association.realization.forRole role, object)
+        acceptedStatuses.get? (association.keyFor role, object)
       else some .missing
     (name, status)
 
@@ -468,7 +468,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (assessment : Option Realizations.NodeAssessment := none)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
-    (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false) : RenderNode :=
+    (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false)
+    (usesOn : Name → Array Data.UseRef := node.usesOn) : RenderNode :=
   let adoption := node.adoptedStatement?
   {
     label
@@ -483,8 +484,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     proofExternalChecks := (nativeChecks.map (externalChecksOn node `proof)).getD #[]
     literateDeclarations := .ofCodes node.inlineCodes
     parent := node.parent
-    statementUses := node.usesOn `statement
-    proofUses := node.usesOn `proof
+    statementUses := usesOn `statement
+    proofUses := usesOn `proof
     owner := node.owner
     ownerDisplayName := author.map (·.displayName)
     ownerUrl := author.bind (·.url)

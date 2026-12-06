@@ -118,7 +118,7 @@ private def ownDocstringMetadata (name : Name) : CoreM (Except Diagnostic (Strin
 
 private def preparedAt (request : Request) (ranges : DeclarationRanges) (info : ConstantInfo)
     (semantics : NativeLean.SemanticContext) : CoreM Prepared := do
-  let context : Context := ⟨`lean, request.project⟩
+  let context : Context := ⟨some `lean, request.project⟩
   let roles ← NativeLean.declarationRoles info
   let statement ← semantics .statement request.project #[request.canonical]
   let semantics ← semantics .implementation request.project #[request.canonical]

@@ -10,6 +10,7 @@ import VersoManual
 import VersoBlueprint.Data
 import VersoBlueprint.NodeAssembly
 import VersoBlueprint.Translations
+import VersoBlueprint.Validation.Lean
 
 namespace Informal.Environment
 
@@ -74,7 +75,7 @@ def AttributeLabelCatalog.insert (catalog : AttributeLabelCatalog) (label : Labe
 
 /-- Source-authored attachments and explicit human judgments. No nodes or native validation observations. -/
 structure AuthoredBatch where
-  sources : Array Realizations.DocumentKey := #[]
+  sources : Array Realizations.DocumentRequest := #[]
   references : Array (Realizations.ObjectKey × Option Realizations.DocumentKey) := #[]
   realizations : Array Realizations.Realization := #[]
   translations : Array Translations.Translation := #[]
@@ -125,7 +126,7 @@ structure NodeRegistrations where
   registrations : Array SourceData.Registration := #[]
   /-- The local subset is exported; imported registrations remain evidence only. -/
   localRegistrations : Array SourceData.Registration := #[]
-  /-- First contributing module. An authored introduction takes precedence on accepted nodes. -/
+  /-- First module establishing the concept. An authored introduction takes precedence. -/
   ownerModule : Name := .anonymous
   contributors : Array Name := #[]
   authoredOwnerModule? : Option Name := none
@@ -138,8 +139,12 @@ def NodeRegistrations.resolvedOwnerModule (pending : NodeRegistrations) : Name :
 
 /-- Pure registration-bucket update, public for admission law proofs. -/
 def NodeRegistrations.append (pending : NodeRegistrations) (incomingOwnerModule contributor : Name)
-    (incoming : Array SourceData.Registration) (isLocal authored : Bool) : NodeRegistrations :=
-  let ownerModule := if pending.contributors.isEmpty then incomingOwnerModule else pending.ownerModule
+    (incoming : Array SourceData.Registration) (facts : List Record) (isLocal : Bool) : NodeRegistrations :=
+  let authored := incoming.any (·.claimsAuthoredNode)
+  let establishesConcept := SourceData.hasConceptEvidence incoming <|
+    facts.any (fun fact => !fact.nativeAssociations.isEmpty || fact.priority.isSome)
+  let ownerModule := if pending.ownerModule.isAnonymous && establishesConcept then incomingOwnerModule
+    else pending.ownerModule
   let authoredOwnerConflict := pending.authoredOwnerConflict ||
     (authored && pending.authoredOwnerModule?.any (· != incomingOwnerModule))
   { pending with
@@ -261,7 +266,8 @@ def assembleNode (label : Label) (pending : NodeRegistrations)
     (records : List Record) : Except (Array String) NodeInventory := do
   if pending.authoredOwnerConflict then
     throw #[s!"Label {label} was independently introduced by authored contributions"]
-  let assembled ← NodeAssembly.assemble label pending.registrations records
+  -- Imported and local registrations can both be extended before capture.
+  let assembled ← NodeAssembly.assemble label pending.registrations records (complete := false)
   return { assembled.node with
     ownerModule := pending.resolvedOwnerModule
     modules := pending.contributors }
@@ -282,7 +288,7 @@ def State.addNode (state : State) (label : Label) (moduleName : Name)
     (incoming : SourceData.Registration) (facts : List Record) : Except (Array String) (State × NodeInventory) := do
   let previous := state.nodeRegistrations.getD label {}
   let ownerModule := previous.authoredOwnerModule?.getD moduleName
-  let pending := previous.append ownerModule moduleName #[incoming] true incoming.claimsAuthoredNode
+  let pending := previous.append ownerModule moduleName #[incoming] facts true
   let records := insertFacts facts state.factRecords
   let node ← assembleNode label pending records.reverse
   return ({ state.installNode label node with
@@ -306,8 +312,7 @@ def State.reassembleImported (state : State) : State := Id.run do
 def State.collectImportedEntry (state : State) : Entry → State
   | .authoring record => { state with authoringRecords := state.authoringRecords.push record }
   | .node label ownerModule contributor contributions facts =>
-    let authored := contributions.any (·.claimsAuthoredNode)
-    let pending := (state.nodeRegistrations.getD label {}).append ownerModule contributor contributions false authored
+    let pending := (state.nodeRegistrations.getD label {}).append ownerModule contributor contributions facts false
     let records := insertFacts facts state.factRecords
     { state with
       nodeRegistrations := state.nodeRegistrations.insert label pending
@@ -400,9 +405,9 @@ def sourceProject : CoreM Name := do
 /-- Capture the owning source identity at production time. Missing ranges stay
 explicit; no reader/provider runs before the owning module has finished building.
 Pass `role := none` only for compiled Lean payloads, whose roles are checked. -/
-def sourceAt (node realization : Name) (role : Option Name) (language : Name)
+def sourceAt (node realization : Name) (role : Option Name) (system : Option Name) (format : Name)
     (payload : SourceData.ProviderPayload) (ref : Syntax) : CoreM SourceData.SourceSelection := do
-  let context : Realizations.Context := ⟨language, ← sourceProject⟩
+  let context : Realizations.Context := ⟨system, ← sourceProject⟩
   let location ← SourceLocation.ofSyntax? ref
   return {
     destination := ⟨⟨node, realization⟩, role⟩
@@ -410,7 +415,7 @@ def sourceAt (node realization : Name) (role : Option Name) (language : Name)
     source := match location with
       | some location => .found location
       | none => .unavailable "Original source range unavailable at registration"
-    payload }
+    format, payload }
 
 /-- Pure authoring-record staging transition, public for admission law proofs. -/
 def State.planAuthoring (state : State) (record : AuthoringRecord) :
@@ -505,7 +510,8 @@ def contributeRecord (fact : Record) (contribution : SourceData.Registration) :
 /-- Admit an ordinary attribute association and export its catalog entry together. -/
 def contributeAttribute (fact : Record) (payload : SourceData.Registration) : CoreM (Option NodeInventory) := do
   let messageCount := (← Core.getMessageLog).reportedPlusUnreported.size
-  commitContribution fact.label payload [fact] (some (do return !(← hasErrorsSince messageCount)))
+  commitContribution fact.label payload [fact]
+    (some (do return !(← hasErrorsSince messageCount)))
 
 def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
     (incomingHasAuthoredBody : Bool := true) : m Bool := do
@@ -513,13 +519,13 @@ def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
   match (kind, inventory.get? label, activeDirective.isNone) with
   | (.statement _, none, true) => return true
   | (.statement _, some node, true) =>
-    if !incomingHasAuthoredBody || !node.hasAuthoredStatementBody then
+    if !incomingHasAuthoredBody || !node.hasProseBodyAt `verso `statement then
       return true
     else do
       logError m!"Label {label} already defined"
       return false
   | (.proof, some node, true) =>
-    if node.hasProofBody then
+    if node.hasProseBodyAt `verso `proof then
       logError m!"Label {label} already has a proof"
       return false
     else if !node.kindIsExplicit && !node.hasStatementBody && (node.defaultProseView `statement).isNone then
@@ -539,11 +545,11 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
   if !blocks.isEmpty then
-    sources := sources.push <| ← sourceAt current.label `verso (some current.role) `verso
+    sources := sources.push <| ← sourceAt current.label `verso (some current.role) none `verso
       (.prose { sourceText, blocks }) ref
   if let some (selection, format) := current.adoption then
-    sources := sources.push <| ← sourceAt current.label `docstring (some current.role) format
-      (.adoptedDocstring selection) ref
+    sources := sources.push <| ← sourceAt current.label `docstring (some current.role) none format
+      (.attachedDocstring selection) ref
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     sources
@@ -558,7 +564,7 @@ private def DirectiveDraft.selectedFact? (current : DirectiveDraft) (ref : Synta
   let source ← Data.SourceLocation.ofSyntax? ref
   let mut associations : Array SourceData.NativeAssociation := #[]
   unless externalRefs.isEmpty do
-    let context : Realizations.Context := ⟨`lean, ← sourceProject⟩
+    let context : Realizations.Context := ⟨some `lean, ← sourceProject⟩
     associations := externalRefs.map fun reference => {
       realization := ⟨current.label, `lean⟩, context
       placement := current.role
@@ -635,7 +641,7 @@ def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
     modify fun state =>
       { state with activeDirective := some { current with uses := current.uses.push {
         node := current.label
-        role := current.role
+        axis := current.role
         reference := useRef } } }
 
 def getNodeInventory? (label : Label) : m (Option NodeInventory) := do

@@ -13,10 +13,10 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let label := Name.mkSimple "storage.source"
   let state := Environment.informalExt.getState (← getEnv)
   let pending := state.nodeRegistrations.getD label {}
-  let some source := (pending.registrations.flatMap (·.sources)).find? (·.context.language == `lean)
+  let some source := (pending.registrations.flatMap (·.sources)).find? (·.context.system == some `lean)
     | throwError "Missing actual inline source"
   let variant : SourceData.Registration := { sources := #[{ source with
-    document := ⟨⟨`lean, `otherProject⟩, source.document.path⟩
+    document := ⟨⟨some `lean, `otherProject⟩, source.document.path⟩
     payload := .leanInline default }] }
   Environment.modify fun state => { state with
     nodeRegistrations := state.nodeRegistrations.insert label { pending with localRegistrations := #[variant] } }
