@@ -1,4 +1,4 @@
-/- 
+/-
 Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
@@ -55,7 +55,7 @@ pub fn log_label() -> &'static str {
 
 pub const RETRIES: u32 = 3;
 ```
-::::::: 
+:::::::
 
 /-- Captured in this fixture's environment before unrelated fixtures are imported. -/
 def rustCatalogDocBlueprint : Informal.BlueprintDocument := .capture rustCatalogDoc.toPart
@@ -92,5 +92,146 @@ pub fn broken( -> i32 { 1 }
     hasSubstr out "Rust code for rust_invalid" &&
     hasSubstr out "broken" &&
     hasSubstr out "bp_rust_kw"
+
+#docs (Genre.Manual) multiLanguageForeignDoc "Multi-Language Foreign Realizations" :=
+:::::::
+:::definition "foreign_multi"
+Multi-language realization node with Rust, Rocq, C, Isabelle, and Python blocks.
+:::
+
+```rust "foreign_multi"
+pub fn step(n: u64) -> u64 { n + 1 }
+```
+
+```rust "foreign_multi" (origin := "crate_v2")
+pub fn step_v2(n: u64) -> u64 { n.wrapping_add(1) }
+```
+
+```rocq "foreign_multi" (role := "statement")
+Definition step (n : nat) : nat := S n.
+```
+
+```c "foreign_multi"
+unsigned step(unsigned n) { return n + 1; }
+```
+
+```isabelle "foreign_multi" (role := "statement")
+definition step :: "nat => nat" where "step n = Suc n"
+```
+
+```foreign "foreign_multi" (language := "python") (display := "Python") (origin := "python.ref")
+def step(n: int) -> int:
+    return n + 1
+```
+:::::::
+
+def multiLanguageForeignDocBlueprint : Informal.BlueprintDocument := .capture multiLanguageForeignDoc.toPart
+
+/--
+error: Foreign code block '(key := ...)' requires '(context := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignKeyWithoutContextRejected "Key Without Context Rejected" :=
+:::::::
+```rust "foreign_multi" (key := "orphan")
+pub fn bad() {}
+```
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval! do
+  let out ← renderManualDocHtmlString manualImpls multiLanguageForeignDoc
+  pure <|
+    hasSubstr out ">Rust<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">Rocq<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">C<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">Isabelle<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out ">Python<span class=\"bp_code_for\"> code for Definition" &&
+    hasSubstr out "data-bp-owner=\"foreign_multi\"" &&
+    hasSubstr out "bp_rust_kw" &&
+    hasSubstr out "bp_foreign_code"
+
+run_cmd do
+  let .ok snapshot ← Lean.Elab.Command.liftTermElabM Informal.Realizations.Capture.capture
+    | throwError "Failed to capture multi-language realizations"
+  let defaultOrigin ← Lean.Elab.Command.liftTermElabM Informal.Environment.sourceProject
+  let captured := snapshot.registry.realizations.filter (·.key.node == `foreign_multi)
+  let tuples := captured.map fun r => (r.key.origin, r.key.format, r.key.role)
+  for expected in #[
+      (defaultOrigin, `rust, `implementation),
+      (`crate_v2, `rust, `implementation),
+      (defaultOrigin, `rocq, `statement),
+      (defaultOrigin, `c, `implementation),
+      (defaultOrigin, `isabelle, `statement),
+      (`python.ref, `python, `implementation)] do
+    unless tuples.contains expected do
+      throwError s!"Missing captured realization {expected}; got {tuples}"
+
+/--
+error: Foreign code block language 'verso' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignReservedVersoRejected "Reserved Verso Rejected" :=
+:::::::
+```foreign "foreign_multi" (language := "verso")
+some verso prose
+```
+:::::::
+
+/--
+error: Foreign code block language 'markdown' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignReservedMarkdownRejected "Reserved Markdown Rejected" :=
+:::::::
+```foreign "foreign_multi" (language := "markdown")
+some markdown prose
+```
+:::::::
+
+/--
+error: Foreign code block language 'docstring' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignReservedDocstringRejected "Reserved Docstring Rejected" :=
+:::::::
+```foreign "foreign_multi" (language := "docstring")
+some docstring
+```
+:::::::
+
+/--
+error: Foreign code block language 'versodocstring' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignReservedVersoDocstringRejected "Reserved Verso Docstring Rejected" :=
+:::::::
+```foreign "foreign_multi" (language := "versodocstring")
+some verso docstring
+```
+:::::::
+
+/--
+error: Foreign code block language 'lean' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignReservedLeanLanguageRejected "Reserved Lean Language Rejected" :=
+:::::::
+```foreign "foreign_multi" (language := "lean")
+def badLean : Nat := 0
+```
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval! do
+  let atomicDotted := Lean.Name.mkSimple "a.b"
+  let hierarchical := Lean.Name.str (Lean.Name.mkSimple "a") "b"
+  pure <|
+    Informal.ForeignCode.indexKey atomicDotted `proj `rust `implementation !=
+      Informal.ForeignCode.indexKey hierarchical `proj `rust `implementation &&
+    Informal.ForeignCode.indexKey `foo `proj_a `rust `implementation !=
+      Informal.ForeignCode.indexKey `foo `proj_b `rust `implementation
 
 end Verso.VersoBlueprintTests.BlueprintRustCode

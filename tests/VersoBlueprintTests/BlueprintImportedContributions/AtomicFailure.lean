@@ -235,7 +235,7 @@ private partial def hasSemanticCode (block : Verso.Doc.Block Manual) : Bool :=
   match block with
   | .other container contents =>
       #[``Informal.Block.informalCode, ``Informal.Block.externalMarkup,
-        ``Informal.Block.informalRustCode].contains container.name || contents.any hasSemanticCode
+        ``Informal.Block.informalForeignCode].contains container.name || contents.any hasSemanticCode
   | .concat contents => contents.any hasSemanticCode
   | _ => false
 

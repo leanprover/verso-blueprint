@@ -17,7 +17,7 @@ If you are starting a first project, read
 - [A First Chapter](#a-first-chapter)
 - [Core Block Forms](#core-block-forms)
 - [Connecting Blocks to Lean](#connecting-blocks-to-lean)
-- [Attached Rust Code](#attached-rust-code)
+- [Attached Foreign Code and Rosetta Analysis](#attached-foreign-code-and-rosetta-analysis)
 - [Math, TeX, and external markup](#math-tex-and-external-markup)
 - [Groups, Authors, and Metadata](#groups-authors-and-metadata)
 - [Rendering Surface](#rendering-surface)
@@ -1139,9 +1139,10 @@ Notes:
 - Blueprint labels are Blueprint-owned metadata
 - Blueprint label conventions do not rewrite external Lean names
 
-## Attached Rust Code
+## Attached Foreign Code and Rosetta Analysis
 
-Blueprint also supports labeled inline Rust code blocks as attached source:
+Blueprint supports labeled inline foreign-language code blocks (`rust`, `rocq`,
+`c`, `isabelle`, and generic `foreign`):
 
 ````md
 :::definition "ffi_helper"
@@ -1157,14 +1158,29 @@ pub fn ffi_helper(x: i32) -> i32 {
 
 Current behavior:
 
-- the `rust` block label is parsed the same way as a labeled `lean` block
-- the block attaches to the Blueprint node with the same label
-- the rendered page shows an associated Rust code panel for that node
-- Rust rendering currently uses a small built-in syntax highlighter
-- Rust attachments do not currently participate in Blueprint progress or proof
-  status computation
-- Rust diagnostics, hover information, and external Rust refs are not currently
-  part of the supported surface
+- every foreign code block attaches to the Blueprint node named by its label
+  and registers a 4-tuple `(node, origin, format, role)` realization source
+  (defaulting `origin` to the enclosing Blueprint project, `format` to the
+  language name, and `role` to `implementation`)
+- without a Rosetta analysis bundle, foreign blocks render in the standard
+  Blueprint code panel using built-in Rust highlighting or plain formatted text
+- adding `(context := "<ctx>")` (and optional `(key := "<key>")`) compiles a
+  relocatable `VersoRosetta.PendingRequest` with zero live server dependency
+- standalone `lspCode` blocks and inline `{lspRef}` references from
+  `VersoRosetta` work directly inside Blueprint chapters alongside foreign code
+  panels
+- live analysis runs out of band through the optional
+  `VersoBlueprint.Rosetta.Analysis` module (`analyzeBlueprintWithRosetta`,
+  `analyzeIsabelleBlueprint`, `saveRosettaBundle`) and Rosetta's
+  `Rosetta.ProverProfiles.IsabelleSessionConfig`
+- every Blueprint generator built on `blueprintMainWithPreviewData` natively
+  supports offline replay via `lake exe vbp build --rosetta-bundle analysis.json`
+  (or `--rosetta-bundle <file>`, repeatable `--rosetta-source-dir <dir>`, and
+  repeatable `--rosetta-package-src-dir <pkg>=<dir>` on the generator directly),
+  upgrading Rosetta-tagged blocks and references in place with semantic
+  highlighting, hovers, local links, and path-sanitized diagnostics
+- foreign attachments do not alter native Lean Blueprint proof status; see
+  [doc/design/ROSETTA_API.md](design/ROSETTA_API.md) for the full contract
 
 ## Math, TeX, and external markup
 

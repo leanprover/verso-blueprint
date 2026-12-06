@@ -25,6 +25,44 @@ block_extension Block.graftBlankPanelFixture where
   toTeX := none
   toHtml := some <| fun _ _ _ _ _ => pure (.text graftBlankPanelText)
 
+block_extension Block.graftAnchoredFixture where
+  traverse := fun _ _ _ => pure none
+  toTeX := none
+  toHtml := some <| fun _ _ _ _ _ => pure <|
+    .element "div" #[("class", "graft_anchored_fixture")] <| .seq #[
+      .element "section" #[("id", "canonical-anchor"), ("aria-labelledby", "outside-heading")] <|
+        .element "button" #[("aria-controls", "canonical-anchor outside-heading")] (.text "Toggle"),
+      .element "label" #[("for", "canonical-anchor")] (.text "Label"),
+      .element "a" #[("href", "#canonical-anchor")] (.text "Go to definition")]
+
+open Verso.Doc.Elab in
+@[directive]
+def graftAnchoredDirective : DirectiveExpanderOf Unit
+  | (), _ => ``(Doc.Block.other Block.graftAnchoredFixture #[])
+
+#docs (Genre.Manual) manualGraftAnchoredDoc "Manual Anchored Blueprint Graft" :=
+:::::::
+::::definition "def:graft.manual.anchored"
+:::graftAnchoredDirective
+:::
+::::
+
+{blueprint_node "def:graft.manual.anchored" -header +compact}
+:::::::
+
+#docs (Genre.Manual) manualGraftMarginChaptersDoc "Manual Margin Graft Chapters" :=
+:::::::
+# Source Chapter
+
+:::definition "def:graft.margin.source"
+Statement with a margin note{margin}[A grafted margin note.] in the source chapter.
+:::
+
+# Graft Chapter
+
+{blueprint_node "def:graft.margin.source"}
+:::::::
+
 def manualImpls : ExtensionImpls := extension_impls%
 
 def graftManualLeftValue : Nat := 2
@@ -826,5 +864,82 @@ assert.ok(incompleteCacheRes.diagnosticHtml.includes('missing-cache'));
     throw <| IO.userError s!"Browser code-only preview occurrence override check failed: {jsOut.stderr}"
 
 end CanonicalSpellingFixture
+
+-- Grafted copies of a Manual block must scope duplicated element IDs and
+-- internal ID references (including popovertarget, aria-details, and
+-- ASCII-whitespace-separated ARIA lists) while preserving canonical hrefs and
+-- external ID references.
+#eval show IO Unit from do
+  let sample : Html :=
+    .element "div" #[] <| .seq #[
+      .element "section" #[("id", "item-1"), ("aria-labelledby", "item-1\texternal-title")] <|
+        .element "button" #[
+          ("aria-controls", "item-1\n\texternal-title"),
+          ("aria-details", "item-1 external-note"),
+          ("popovertarget", "item-1")] (.text "Toggle"),
+      .element "button" #[("popovertarget", "external-popover")] (.text "External"),
+      .element "label" #[("for", "item-1")] (.text "Label"),
+      .element "a" #[("href", "#item-1")] (.text "Link")]
+  let scopedHtml := (VersoBlueprint.Html.scopeIds "bp-graft-9" sample).render
+  unless hasSubstr scopedHtml "id=\"bp-graft-9-item-1\"" &&
+      !hasSubstr scopedHtml "id=\"item-1\"" &&
+      hasSubstr scopedHtml "for=\"bp-graft-9-item-1\"" &&
+      hasSubstr scopedHtml "aria-labelledby=\"bp-graft-9-item-1\texternal-title\"" &&
+      hasSubstr scopedHtml "aria-controls=\"bp-graft-9-item-1\n\texternal-title\"" &&
+      hasSubstr scopedHtml "aria-details=\"bp-graft-9-item-1 external-note\"" &&
+      hasSubstr scopedHtml "popovertarget=\"bp-graft-9-item-1\"" &&
+      hasSubstr scopedHtml "popovertarget=\"external-popover\"" &&
+      hasSubstr scopedHtml "href=\"#item-1\"" do
+    throw <| IO.userError s!"Unexpected scoped HTML: {scopedHtml}"
+  let (blocks, state) ← traverseManualDocBlocksAndState manualImpls manualGraftAnchoredDoc
+  let rendered := (← renderManualBlocksHtmlWithState blocks manualImpls state).render
+  unless (rendered.splitOn "id=\"canonical-anchor\"").length == 2 &&
+      (rendered.splitOn "href=\"#canonical-anchor\"").length == 3 &&
+      hasSubstr rendered "id=\"bp-graft-" &&
+      hasSubstr rendered "-canonical-anchor\"" &&
+      hasSubstr rendered "for=\"bp-graft-" &&
+      hasSubstr rendered "aria-labelledby=\"outside-heading\"" do
+    throw <| IO.userError s!"Grafted copy duplicated canonical IDs or altered href targets: {rendered}"
+
+-- Two-chapter margin-note graft regression: a {margin}[...] note authored in
+-- one chapter and grafted into a second chapter must rewrite id, popovertarget,
+-- and aria-details consistently in the grafted chapter while leaving the source
+-- chapter's canonical margin note intact.
+#eval show IO Unit from do
+  let pid ← IO.Process.getPID
+  let stamp ← IO.monoNanosNow
+  let outDir : System.FilePath := s!"/tmp/vbp-graft-margin-test-{pid}-{stamp}"
+  try
+    let config : Verso.Genre.Manual.RenderConfig := {
+      destination := outDir, emitHtmlSingle := .no, features := {} }
+    let (output, code) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        manualGraftMarginChaptersDoc.toPart [] manualImpls (config := config)
+    unless code == 0 do
+      throw <| IO.userError s!"Failed to render two-chapter margin graft fixture: {output}"
+    let sourceHtml ← IO.FS.readFile (outDir / "html-multi" / "Source-Chapter" / "index.html")
+    let graftHtml ← IO.FS.readFile (outDir / "html-multi" / "Graft-Chapter" / "index.html")
+    let extractAttr (needle html : String) : Option String :=
+      match html.splitOn needle with
+      | _ :: rest :: _ => (rest.splitOn "\"").head?
+      | _ => none
+    let some sourceTarget := extractAttr "popovertarget=\"" sourceHtml
+      | throw <| IO.userError s!"Missing canonical margin popovertarget in Source-Chapter:\n{sourceHtml}"
+    unless !sourceTarget.startsWith "bp-graft-" &&
+        hasSubstr sourceHtml s!"id=\"{sourceTarget}\"" &&
+        hasSubstr sourceHtml s!"aria-details=\"{sourceTarget}\"" do
+      throw <| IO.userError s!"Canonical margin note attributes mismatched ({sourceTarget})"
+    let some graftTarget := extractAttr "popovertarget=\"" graftHtml
+      | throw <| IO.userError s!"Missing grafted margin popovertarget in Graft-Chapter:\n{graftHtml}"
+    unless graftTarget.startsWith "bp-graft-" &&
+        graftTarget.endsWith s!"-{sourceTarget}" &&
+        hasSubstr graftHtml s!"id=\"{graftTarget}\"" &&
+        hasSubstr graftHtml s!"aria-details=\"{graftTarget}\"" &&
+        !hasSubstr graftHtml s!"id=\"{sourceTarget}\"" &&
+        !hasSubstr graftHtml s!"popovertarget=\"{sourceTarget}\"" &&
+        !hasSubstr graftHtml s!"aria-details=\"{sourceTarget}\"" do
+      throw <| IO.userError s!"Grafted margin note attributes did not match scoped ID ({graftTarget} vs {sourceTarget})"
+  finally
+    try IO.FS.removeDirAll outDir catch _ => pure ()
 
 end Verso.VersoBlueprintTests.BlueprintGraft

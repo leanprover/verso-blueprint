@@ -16,7 +16,7 @@ import VersoBlueprint.Graph
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.Relation
 import VersoBlueprint.Resolve
-import VersoBlueprint.Rust
+import VersoBlueprint.ForeignCode
 import VersoBlueprint.Source.Data
 
 /-!
@@ -520,32 +520,36 @@ def saveData (state : TraverseState) (data : Informal.InlineCodeData) : Traverse
 
 end InlineCode
 
-namespace RustInlineCode
+namespace ForeignInlineCode
 
 def spec : StoreSpec := {
-  name := Informal.Rust.informalRustCodeDomain
+  name := Informal.ForeignCode.informalForeignCodeDomain
   kind := .internalIndex
-  key := "informal label"
-  value := "Rust.InlineCodeData plus code-panel anchor ids and folding settings"
-  summary := "Traversal-local index for Blueprint Rust code-panel sources keyed by informal label."
+  key := "foreign code key (label, origin, language, role)"
+  value := "ForeignCode.InlineCodeData plus code-panel anchor ids and folding settings"
+  summary := "Traversal-local index for Blueprint foreign-language code panels."
 }
 
 def domainName : Name := spec.name
 
-def object? (state : TraverseState) (label : Name) : Option Verso.Multi.Object :=
-  state.getDomainObject? domainName label.toString
+def object? (state : TraverseState) (label origin language role : Name) :
+    Option Verso.Multi.Object :=
+  state.getDomainObject? domainName (Informal.ForeignCode.indexKey label origin language role)
 
-def data? (state : TraverseState) (label : Name) : Option Informal.Rust.InlineCodeData :=
-  objectData? state domainName label.toString
+def data? (state : TraverseState) (label origin language role : Name) :
+    Option Informal.ForeignCode.InlineCodeData :=
+  objectData? state domainName (Informal.ForeignCode.indexKey label origin language role)
 
-def saveId (state : TraverseState) (label : Name) (id : Verso.Multi.InternalId) : TraverseState :=
-  saveObjectId state domainName label.toString id
+def saveId (state : TraverseState) (label origin language role : Name)
+    (id : Verso.Multi.InternalId) : TraverseState :=
+  saveObjectId state domainName (Informal.ForeignCode.indexKey label origin language role) id
 
-def saveData (state : TraverseState) (label : Name) (data : Informal.Rust.InlineCodeData) :
-    TraverseState :=
-  saveObjectData state domainName label.toString (toJson data)
+def saveData (state : TraverseState) (label origin language role : Name)
+    (data : Informal.ForeignCode.InlineCodeData) : TraverseState :=
+  saveObjectData state domainName (Informal.ForeignCode.indexKey label origin language role)
+    (toJson data)
 
-end RustInlineCode
+end ForeignInlineCode
 
 namespace SourceDocuments
 
@@ -864,7 +868,7 @@ def allSpecs : Array StoreSpec := #[
   RenderOverviews.spec,
   InlineCode.spec,
   InlineCode.labelSpec,
-  RustInlineCode.spec,
+  ForeignInlineCode.spec,
   SourceDocuments.spec,
   ExternalMarkup.spec,
   Groups.spec,

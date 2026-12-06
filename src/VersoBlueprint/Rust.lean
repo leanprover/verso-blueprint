@@ -5,22 +5,13 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
-import VersoBlueprint.Data
-import VersoBlueprint.Resolve
+import Verso.Output.Html
 import VersoBlueprint.Stylesheet
 
 namespace Informal.Rust
 
 open Lean
 open Verso.Output.Html
-
-def informalRustCodeDomain : Name := Resolve.informalRustCodeDomainName
-
-structure InlineCodeData where
-  label : Data.Label
-  raw : String
-  foldCodeBlock : Bool := false
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
 def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_rust_code {

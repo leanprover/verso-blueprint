@@ -1,0 +1,103 @@
+# Rosetta integration
+
+[Rosetta](https://github.com/ejgallego/rosetta) analyzes foreign-language code and
+references through LSP. Its Lean/Std core owns sessions, versioned documents,
+source projection, and saved results. The separate `verso-rosetta` package owns
+Manual authoring and rendering. Neither depends on Blueprint. VBP integrates
+offline replay directly into `VersoBlueprint` and `blueprintMainWithPreviewData`
+while keeping live language-server execution in the optional
+`VersoBlueprint.Rosetta.Analysis` module.
+
+## Current workflow
+
+1. Compile `lspCode` blocks, `lspRef` roles, or Blueprint foreign code blocks
+   (`rust`, `rocq`, `c`, `isabelle`, `foreign` with `(context := ...)`) into
+   relocatable `VersoRosetta.PendingRequest` values. Compilation starts no server
+   and does not require an installed foreign toolchain.
+2. In an offline or live analysis runner importing
+   `VersoBlueprint.Rosetta.Analysis`, configure one `ContextProfile` per context
+   (or use `Rosetta.ProverProfiles.IsabelleSessionConfig` and
+   `Informal.RosettaAnalysis.analyzeIsabelleBlueprint` for Isabelle/HOL Blueprints).
+3. Run `Informal.RosettaAnalysis.analyzeBlueprintWithRosetta` or
+   `Informal.RosettaAnalysis.analyzeIsabelleBlueprint` to open overlays in
+   caller-selected project files, gather explicit diagnostic evidence, and
+   produce a serializable `Bundle`.
+4. Save that bundle with `Informal.RosettaAnalysis.saveRosettaBundle`, then build
+   any Blueprint normally with `lake exe vbp build --rosetta-bundle analysis.json`
+   (or pass `--rosetta-bundle analysis.json` directly to a generator calling
+   `Informal.PreviewManifest.blueprintMainWithPreviewData`). Replay and HTML/TeX
+   generation require no running language server and no `Lake` workspace loading
+   inside core `VersoBlueprint`.
+
+Without `--rosetta-bundle`, `blueprintMainWithPreviewData` runs the standard
+Blueprint build and renders unanalyzed foreign panels with their lexical/plain
+fallback. Supplying `--rosetta-bundle` validates the bundle, resolves authored
+Lean modules through explicit `--rosetta-source-dir` and `--rosetta-package-src-dir`
+entries (forwarded automatically by `lake exe vbp build` from Lake's workspace
+metadata), verifies
+declared foreign languages against the bundle's `languageId`, strips host
+filesystem paths from rendered diagnostics and external definition locations, and
+enriches the document before traversal. Use a fresh traversal when supplying a
+bundle.
+
+See the [manual guide](../MANUAL.md#attached-foreign-code-and-rosetta-analysis),
+the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
+[Isabelle Blueprint fixture](../../tests/IsabelleBlueprintMain.lean), and
+[reproducible acceptance commands](../../tests/lsp/README.md).
+
+## Contract and use cases
+
+`lspCode` and Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
+`foreign`) analyze authored snippets. `lspRef` queries a written symbol in that
+context's composed scope using a profile-supplied language wrapper. Workspace
+symbol discovery and existing-source excerpts are separate core APIs; a server's
+display container name is not a compiler's qualified-name resolver.
+
+Results describe evidence with explicit diagnostic coverage. They do not certify
+foreign proofs or change Blueprint proof progress. Unsupported features, valid
+empty results, and optional-feature server errors remain distinct. Session-fatal
+failures abort analysis with typed errors, including incomplete cleanup.
+
+Bundle revision 3 stores each diagnostic in request coordinates and omits
+authored filesystem origins from `RequestSnapshot`, deriving authored source
+line numbers at render time from the compiled `PendingRequest` line map.
+Compiled Manuals store relocatable module names, content hashes
+(`VersoRosetta.AuthoredSource`), and compact UTF-16 line-start maps, allowing
+Lake's shared artifact cache to reuse compiled chapters across checkouts.
+Replay resolves authored modules against the active checkout's source
+directories (scoped to each module's compiled Lake package via active library
+source directories),
+verifies each referenced source file against its compiled content hash, and
+matches saved snapshots by `(key, context, kind, text)`
+(`RequestSnapshot.matchesRequest`), so saved bundles stay portable across
+checkout moves and line shifts until analyzable content changes. When analyzing
+or collecting requests from a document that places attribute-backed statements
+via `{blueprint_node}`, pass `(model? := some doc.model)` so spliced statements
+are expanded in document order before collection and enrichment.
+
+The Manual bridge encodes logical `(context, key)` pairs without delimiter
+collisions. Verso assigns occurrence IDs and page paths. Repeated inclusions and
+grafted Blueprint nodes share analysis and receive distinct HTML IDs; definition
+links select the first canonical occurrence in traversal order, across pages.
+Hover text is escaped; external filesystem targets do not become outbound
+browser links, and host paths are sanitized out of rendered diagnostics and
+feature-failure messages.
+
+## Repository boundary and validation
+
+VBP pins both Git packages to one URL/revision definition in `lakefile.lean`,
+selecting `subDir = "verso"` for the bridge. The explicit core Git dependency
+avoids inherited workspace-relative lockfile paths when VBP is itself a path
+dependency. Update both packages together and regenerate saved analysis after a
+schema or request-identity change.
+
+Core `VersoBlueprint` imports `Rosetta.Document` and `VersoRosetta` (pure data
+and rendering), never `Rosetta.Client`, `RosettaProverProfiles`, or `Lake`.
+Live analysis lives in the optional `VersoBlueprintRosettaAnalysis` library
+(`VersoBlueprint.Rosetta.Analysis`).
+
+For API signatures and migration details, use the standalone
+[API guide](https://github.com/ejgallego/rosetta/blob/main/doc/API.md),
+[bridge README](https://github.com/ejgallego/rosetta/blob/main/verso/README.md),
+and [migration notes](https://github.com/ejgallego/rosetta/blob/main/doc/MIGRATION.md).
+These are the API source of truth.

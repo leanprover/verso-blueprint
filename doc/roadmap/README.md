@@ -102,8 +102,11 @@ one exists.
 | Docstring spans | [`UPC-0023 Record Own Doc-Comment Source Ranges`](./cards/UPC-0023-record-declaration-docstring-ranges/README.md) | Lean | medium |
 | Verso fences | [`UPC-0024 Expose Verso Lean Fence Source Mapping`](./cards/UPC-0024-expose-verso-lean-fence-source-mapping/README.md) | Verso | medium |
 | Module provenance | [`UPC-0025 Loaded-Module Verified Source Query`](./cards/UPC-0025-loaded-module-verified-source-query/README.md) | Lake | high |
+| Workspace metadata | [`UPC-0037 Lightweight Read-Only Lake Workspace Metadata Query`](./cards/UPC-0037-lightweight-lake-workspace-metadata-query/README.md) | Lake | medium |
 | Compiled docstrings | [`UPC-0026 Persist Raw Text or a Canonical Docstring Hash`](./cards/UPC-0026-persist-verso-docstring-content/README.md) | Lean | medium |
 | Module system | [`UPC-0032 Module-Aware Coverage-Checked Axiom and Sorry Query`](./cards/UPC-0032-module-aware-axiom-and-sorry-query/README.md) | Lean | high |
+| Filesystem IO | [`UPC-0039 Atomic File Staging, mkdtemp, and O_NOFOLLOW Primitives`](./cards/UPC-0039-atomic-file-staging-and-nofollow-io/README.md) | Lean | medium |
+| HTML fragments | [`UPC-0038 HTML Fragment ID-Scoping Helper`](./cards/UPC-0038-html-fragment-id-scoping-helper/README.md) | Verso | low |
 
 ## Triage Candidates
 

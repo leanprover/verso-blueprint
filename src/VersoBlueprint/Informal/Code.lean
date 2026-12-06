@@ -376,15 +376,6 @@ def internal : CodeBlockExpanderOf Unit
   | cfg, contents => do
     Profile.withDocElab "code_block" "internal" <| internalImpl cfg contents
 
-private def rocqImpl : CodeBlockExpanderOf Unit
-  | _cfg, contents => do
-    ``(Block.code $(quote contents.getVersoCodeBlock))
-
-@[code_block]
-def rocq : CodeBlockExpanderOf Unit
-  | cfg, contents => do
-    Profile.withDocElab "code_block" "rocq" <| rocqImpl cfg contents
-
 private def ExternalMarkupConfig.location? (cfg : ExternalMarkupConfig) :
     DocElabM (Option Data.ExternalMarkupLocation) := do
   match cfg.path?, cfg.startLine?, cfg.startCharacter?, cfg.endLine?, cfg.endCharacter? with

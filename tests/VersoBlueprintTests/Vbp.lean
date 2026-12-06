@@ -1713,6 +1713,84 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions
+        ["--output", "_out/custom", "--rosetta-bundle", "analysis.json"] {} with
+    | .ok opts =>
+        opts.output.toString == "_out/custom" &&
+          opts.rosettaBundle?.map System.FilePath.toString == some "analysis.json"
+    | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--rosetta-bundle"] {} with
+    | .ok _ => false
+    | .error err => err.contains "Missing filename"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions ["--rosetta-bundle", ""] {} with
+    | .ok _ => false
+    | .error err => err == "empty path after --rosetta-bundle"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match VersoBlueprint.Vbp.Main.parseBuildOptions
+        ["--rosetta-bundle", "a.json", "--rosetta-bundle", "b.json"] {} with
+    | .ok _ => false
+    | .error err => err == "--rosetta-bundle may only be given once"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match Informal.PreviewManifest.parseRosettaReplayOptions
+        ["--rosetta-bundle", "a.json", "--rosetta-source-dir", "src", "--rosetta-source-dir", "manual",
+         "--rosetta-package-src-dir", "MyPkg=/tmp/a=b/pkg", "--verbose"] with
+    | .ok (opts, rest) =>
+        opts.bundle?.map System.FilePath.toString == some "a.json" &&
+          opts.sourceDirs.map System.FilePath.toString == #["src", "manual"] &&
+          opts.packageSrcDirs == #[("MyPkg", System.FilePath.mk "/tmp/a=b/pkg")] &&
+          rest == ["--verbose"]
+    | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match Informal.PreviewManifest.parseRosettaReplayOptions ["--rosetta-source-dir", "src"] with
+    | .ok _ => false
+    | .error err => err == "--rosetta-source-dir and --rosetta-package-src-dir require --rosetta-bundle"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    match Informal.PreviewManifest.parseRosettaReplayOptions ["--rosetta-bundle", "a.json", "--rosetta-package-src-dir", "bad"] with
+    | .ok _ => false
+    | .error err => err.contains "expected '<package>=<dir>'"
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    let target : Informal.ForeignCode.PackageSourceTarget := {
+      packageId := "MyPkg", dir := "/tmp/manual", modulePrefixes := #[`MyPkg]
+    }
+    match Informal.PreviewManifest.parseRosettaReplayOptions
+        ["--rosetta-bundle", "a.json", "--rosetta-package-target", (Lean.toJson target).compress] with
+    | .ok (opts, rest) => opts.packageTargets == #[target] && rest.isEmpty
+    | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
     match VersoBlueprint.Vbp.Main.parseSiteOptions ["--site", "_out/custom", "node", "addition_assoc"] {} with
     | .ok opts =>
         opts.site.toString == "_out/custom" &&
