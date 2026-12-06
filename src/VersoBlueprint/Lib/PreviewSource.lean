@@ -123,7 +123,7 @@ def environmentSelection? (env : Environment) (label : Name) : Option Selection 
     let owner ← source.ownDocstring
     let doc ← (Docstring.directCompiled env owner.canonical).toOption
     guard (Docstring.isNonEmpty doc && Docstring.format doc == source.context.language)
-    return Docstring.manualBlocks (Macros.texPreludeOfEnv env) doc
+    return Docstring.manualBlocks doc
 
 def capturedSelection? (env : Environment) (label : Name)
     (snapshot : Realizations.Capture.Snapshot) : Option Selection :=

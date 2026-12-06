@@ -6,7 +6,6 @@ Author: Emilio J. Gallego Arias
 
 import VersoManual
 import VersoBlueprint.Commands.Common
-import VersoBlueprint.Macros
 import VersoBlueprint.PageBehavior
 
 namespace Informal.Block.Assets
@@ -1775,7 +1774,7 @@ def codeAssetBundle : Informal.Commands.BlueprintAssetBundle :=
 def blockAssetBundle : Informal.Commands.BlueprintAssetBundle :=
   Informal.Commands.previewPanelAssetBundle
     (cssExtras := [css, Verso.Genre.Manual.docstringStyle])
-    (jsAfter := [Informal.Macros.blueprintMathJs, Informal.PageBehavior.jsInteractive])
+    (jsAfter := [Informal.PageBehavior.jsInteractive])
 
 def codeCssAssets : List String :=
   codeAssetBundle.css

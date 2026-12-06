@@ -1137,9 +1137,18 @@ After that, Blueprint math can use the macro in rendered pages:
 We write $`a \NatAdd b` for addition on natural numbers.
 ```
 
-Math converted from compiled docstrings uses the whole project's TeX macro
-prelude at capture. Each chapter uses the same definitions in project import
-order, so a later redefining `\def` applies to formulas from earlier chapters too.
+Authored Blueprint math and math converted from compiled docstrings share the
+project's `tex_prelude` chunks in import order. `tex_prelude` is for math macro
+definitions shared between HTML (KaTeX/MathJax) and TeX; custom TeX package
+loads and options belong in the document's TeX preamble before the Blueprint
+prelude, where Blueprint checks runtime availability of `amsmath`, `amssymb`,
+and `mathtools` via `\IfPackageLoadedTF` (without changing `@` category codes)
+before emitting `tex_prelude` chunks verbatim. Because both HTML and TeX share
+the same ordered prelude, a later `\def` can redefine a macro used by an
+earlier chapter. Capturing the render model warns when different chunks define
+the same macro differently or repeat a declaration that requires a fresh name,
+such as `\newcommand` or `\DeclareMathOperator`. The lexical check counts
+definitions inside TeX groups alongside other definitions in the chunk.
 
 Blueprint nodes can also store raw external markup through `tex` and `md`
 code blocks:

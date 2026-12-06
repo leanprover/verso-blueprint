@@ -2790,7 +2790,7 @@ where
           emitTeX cfg.toConfig text
           let initialized := Informal.initTraverseState extensionImpls (TraverseState.initialize {})
           let projectChunks := (Informal.Math.projectPreludeChunks? initialized).getD #[]
-          Informal.TeX.Cleanup.patchFile cfg.toConfig text projectChunks
+          Informal.TeX.Cleanup.patchFile cfg.toConfig projectChunks
 
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text

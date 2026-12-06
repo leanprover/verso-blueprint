@@ -62,8 +62,7 @@ private def panelCss (extras : List String) : List String :=
 #eval
   Informal.Block.Assets.blockAssetBundle.css ==
       panelCss [Informal.Block.Assets.css, Verso.Genre.Manual.docstringStyle] &&
-    Informal.Block.Assets.blockAssetBundle.js ==
-      [Informal.Macros.blueprintMathJs, Informal.PageBehavior.jsInteractive]
+    Informal.Block.Assets.blockAssetBundle.js == [Informal.PageBehavior.jsInteractive]
 
 /-- info: true -/
 #guard_msgs in

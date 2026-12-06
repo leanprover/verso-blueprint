@@ -155,7 +155,7 @@ def compileDocstring (name : Name) (doc : String ⊕ Lean.VersoDocString) :
   return {
     format := Docstring.format doc
     content
-    preparedBlocks := .ofBlocks (Docstring.manualBlocks (Macros.texPreludeOfEnv (← getEnv)) doc)
+    preparedBlocks := .ofBlocks (Docstring.manualBlocks doc)
     directUses := Docstring.directUses doc }
 
 /-- Verify this request before using the capture's shared docstring conversion. -/

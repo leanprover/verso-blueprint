@@ -58,10 +58,14 @@ elab "blueprint_render_model%" : term => do
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
+  let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv (← getEnv)
+  let conflicts := Macros.duplicateMacroDefinitions projectTexPreludeChunks
+  unless conflicts.isEmpty do
+    logWarning m!"Conflicting tex_prelude definitions for {String.intercalate ", " conflicts.toList}"
   let model : RenderModel := {
     nodes, graph, summary
     docstringBlocks := snapshot.renderDocstringBlocks
-    projectTexPreludeChunks := Macros.texPreludeChunksOfEnv (← getEnv) }
+    projectTexPreludeChunks }
   let serialized := (toJson model).compress
   Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
 
