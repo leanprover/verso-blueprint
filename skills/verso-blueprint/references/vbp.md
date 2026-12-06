@@ -106,7 +106,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
-- `stats`: counts of distinct included node labels by kind, owner, and tag.
+- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress.
 
 If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
 

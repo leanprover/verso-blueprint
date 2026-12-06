@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import Std.Data.HashMap
 import VersoBlueprint.PreviewManifest
 
 namespace VersoBlueprint.Vbp
@@ -67,6 +68,13 @@ def optionNatJson : Option Nat → Json
 
 def stringArrayJson (values : Array String) : Json :=
   Json.arr (values.map Json.str)
+
+def incrementCount (counts : Std.HashMap String Nat) (key : String) : Std.HashMap String Nat :=
+  counts.insert key ((counts.getD key 0) + 1)
+
+def countsJson (counts : Std.HashMap String Nat) : Json :=
+  let pairs := counts.toArray.qsort (fun a b => a.1 < b.1)
+  Json.mkObj (pairs.toList.map fun (key, count) => (key, Json.num count))
 
 def kindString : Option Informal.Data.NodeKind → String
   | none => "unknown"
