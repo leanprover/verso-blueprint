@@ -125,7 +125,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
     | throw <| IO.userError "Missing public node metadata"
   unless (data.getObjValAs? (Array String) "tags").toOption.any (·.contains "late") &&
       (data.getObjVal? "externalRefs").toOption.isNone &&
-      (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
+      (data.getObjVal? "defaultStatement").toOption.isNone &&
       (data.getObjVal? "codeData").toOption.isNone &&
       (data.getObjVal? "role").toOption.isNone &&
       (contents.getObjVal? "statement_dep").toOption.isNone do
@@ -171,7 +171,8 @@ end ProofOnlyXrefControl
   let files ← buildManualPreviewDataFiles manualImpls proofOnlyXrefProofDoc (model := model)
   let some renderNode := Informal.TraversalIndex.Nodes.node? state `proof_only_xref_node
     | throw <| IO.userError "Missing RenderNode for proof_only_xref_node"
-  unless renderNode.defaultStatementBlocks.any (fun blocks => hasSubstr (toJson blocks).compress marker) do
+  unless (model.resolveStatementBlocks? renderNode.defaultStatement).any (fun prepared =>
+      hasSubstr (toJson prepared.blocks).compress marker) do
     throw <| IO.userError "Positive control failed: traversal RenderNode missing omitted statement marker"
   let xref := Informal.PreviewManifest.buildPublicXrefJson state
   let .ok contents := do
@@ -190,7 +191,7 @@ end ProofOnlyXrefControl
         (·.role == .authoredStatement) && proofFacet == "proof" &&
       (proofTarget.getObjValAs? String "id").toOption == some "--informal-preview-xref_facet_control--proof" do
     throw <| IO.userError s!"Public facet and proof anchor disagree: {proofTarget.compress}"
-  unless (data.getObjVal? "defaultStatementBlocks").toOption.isNone &&
+  unless (data.getObjVal? "defaultStatement").toOption.isNone &&
       !hasSubstr html marker &&
       !hasSubstr (toJson (files.manifest, files.htmlCache)).compress marker &&
       !hasSubstr xref.compress marker do
@@ -210,8 +211,8 @@ end ProofOnlyXrefControl
         hasSubstr findText "proof_only_xref_node" &&
         !hasSubstr xrefText marker &&
         !hasSubstr findText marker &&
-        !hasSubstr xrefText "defaultStatementBlocks" &&
-        !hasSubstr findText "defaultStatementBlocks" do
+        !hasSubstr xrefText "defaultStatement" &&
+        !hasSubstr findText "defaultStatement" do
       throw <| IO.userError "Exported xref.json or find/index.html leaked omitted statement marker"
 
 section PlacementRetraversal
@@ -275,9 +276,10 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
     throw <| IO.userError "Re-traversal retained the previous model’s attribute docstring"
   let some id := (TraversalIndex.TraversalPreviews.entry? freshState key).bind (·.target)
     | throw <| IO.userError "Graft lost its selected placement ID"
-  let some selected := (updatedModel.nodes.find? (·.label == label)).bind (·.defaultStatementBlocks)
+  let some selected := (updatedModel.nodes.find? (·.label == label)).bind
+      (updatedModel.resolveStatementBlocks? ∘ RenderNode.defaultStatement)
     | throw <| IO.userError "Fresh model lost the authored default statement"
-  let digest := SHA256.text (toJson selected).compress
+  let digest := SHA256.text (toJson selected.blocks).compress
   let xref := PreviewManifest.buildPublicXrefJson freshState
   unless TraversalIndex.ResolvedPlacements.digest? freshState id == some digest &&
       !(xref.getObjVal? TraversalIndex.ResolvedPlacements.spec.name.toString).isOk do
@@ -289,7 +291,8 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
   let marker := "RemovedPlacementStatementMarker"
   let fail (message : String) : IO Unit := throw <| IO.userError message
   let codeOnly := modelBeforePlacementOverride
-  unless (codeOnly.nodes.find? (·.label == label)).any (·.defaultStatementBlocks.isNone) do
+  unless (codeOnly.nodes.find? (·.label == label)).any fun node =>
+      (codeOnly.resolveStatementBlocks? node.defaultStatement).isNone do
     throw <| IO.userError "Code-only fixture has a default statement selection"
   let render (blocks : Array (Doc.Block Genre.Manual)) (state : TraverseState) := do
     let html ← renderManualBlocksHtmlWithState blocks manualImpls state (logError := fail)

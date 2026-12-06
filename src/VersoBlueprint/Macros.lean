@@ -13,7 +13,7 @@ open Lean Elab Command
 private def normalizeChunk (chunk : String) : String :=
   chunk.trimAscii.toString
 
-private def joinChunks (chunks : Array String) : String :=
+def joinChunks (chunks : Array String) : String :=
   chunks.foldl (init := "") fun acc chunk =>
     if acc.isEmpty then
       chunk
@@ -47,14 +47,20 @@ initialize texPreludeExt : PersistentEnvExtension String String State ←
       state.localChunks
   }
 
+def texPreludeChunksOfEnv (env : Environment) : Array String :=
+  (texPreludeExt.getState env).chunks
+
 def getTexPreludeChunks [Monad m] [MonadEnv m] : m (Array String) := do
-  pure (texPreludeExt.getState (← getEnv)).chunks
+  pure <| texPreludeChunksOfEnv (← getEnv)
+
+def texPreludeOfEnv (env : Environment) : String :=
+  joinChunks (texPreludeChunksOfEnv env)
 
 def getTexPrelude [Monad m] [MonadEnv m] : m String := do
-  pure <| joinChunks (← getTexPreludeChunks)
+  pure <| texPreludeOfEnv (← getEnv)
 
-def texPreludeTableJs (prelude : String) : String :=
-  let payload : Json := Json.mkObj [("default", Json.str prelude)]
+def texPreludeTableJs (prelude : String) (key : String := "default") : String :=
+  let payload : Json := Json.mkObj [(key, Json.str prelude)]
   "window.bpTexPreludeTable = Object.assign({}, window.bpTexPreludeTable || {}, " ++
     Json.compress payload ++
     ");"

@@ -135,14 +135,13 @@ run_cmd Lean.Elab.Command.liftCoreM do
       Environment.contribute freshLabel { sources := #[{ source with
         destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
         document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
-        payload := .prose { sourceText := none, blocks := #[.para #[.text "Forged adoption"]] }
-          (.adopted { consumerModule := ← getMainModule, canonical := `storedInline, moduleName := `Owner, package := none }) }] }
+        payload := .adoptedDocstring {
+          consumerModule := ← getMainModule, canonical := `storedInline, moduleName := `Owner, package := none } }] }
     CanonicalNativePersistence.rejected "invalid-own-docstring" <|
       Environment.contribute freshLabel { sources := #[{ source with
         destination := ⟨⟨freshLabel, `verso⟩, some `statement⟩
         document := ⟨⟨`markdown, `blueprintFixtures⟩, source.document.path⟩
-        payload := .prose { sourceText := none, blocks := #[.para #[.text "Forged attribute docstring"]] }
-          (.attribute { moduleName := ← getMainModule, canonical := `storedInline }) }] }
+        payload := .ownDocstring { moduleName := ← getMainModule, canonical := `storedInline } }] }
     -- A source/native context mismatch also rejects when each group is valid alone.
     let leanSource := (sources.find? (·.context.language == `lean)).get!
     CanonicalNativePersistence.rejected "source-context-mismatch" <|

@@ -225,11 +225,12 @@ private def docstringSelection (refs : Array Data.ExternalRef) (name : String) (
     | throwError "'leanDocstring' requires an imported declaration"
   let some moduleName := ExternalModuleSource.moduleNameAt? env idx
     | throwError "'leanDocstring' could not determine the imported declaration's module"
-  let format := match Docstring.directCompiled env canonical with
-    | .ok (.inl _) | .error .missing => `markdown
-    | .ok (.inr _) | .error .ambiguous => `verso
+  let (format, directUses) := match Docstring.directCompiled env canonical with
+    | .ok doc => (Docstring.format doc, Docstring.directUses doc)
+    | .error .missing => (`markdown, #[])
+    | .error .ambiguous => (`verso, #[])
   return ({
-    consumerModule := env.mainModule, canonical, moduleName
+    consumerModule := env.mainModule, canonical, moduleName, directUses
     package := env.getModulePackageByIdx? idx }, format)
 
 /--
@@ -266,7 +267,9 @@ def Config.resolveForDirective {m}
       liftM <| DependencyAnalysis.inferDeclUses cfg.label names
     else pure #[]
   let authoredAxis := if isProof then `proof else `statement
-  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis cfg.metadataUses
+  let docstringUses := (adoption.map fun (selection, _) => selection.directUses).getD #[]
+  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis
+    (cfg.metadataUses ++ docstringUses)
   pure {
     label := cfg.label
     kind := if isProof then none else some kind

@@ -5,7 +5,9 @@ Author: Emilio J. Gallego Arias
 -/
 import Lean.Elab.DeclarationRange
 import VersoBlueprint.Docstring.Canonical
+import VersoBlueprint.Docstring.Manual
 import VersoBlueprint.ExternalModuleSource
+import VersoBlueprint.Realizations.PreparedBlocks
 import VersoBlueprint.Validation.Lean
 
 /-! Native declaration and docstring preparation from the compiled environment. -/
@@ -51,11 +53,16 @@ structure Prepared where
   statementContext : Option String := none
   semanticDiagnostics : Array Diagnostic := #[]
 
-/-- An owned declaration with a verified direct, nonempty docstring. -/
-structure Documented extends Prepared where
+/-- Project-level conversion of one verified declaration docstring. -/
+structure CompiledDocstring where
   format : Name
   /-- Canonical review content, which may be unavailable for a displayable docstring. -/
   content : Except Diagnostic String
+  preparedBlocks : Capture.PreparedBlocks
+  directUses : Array Data.UseRef
+
+/-- An owned declaration with a verified direct, nonempty docstring. -/
+structure Documented extends Prepared, CompiledDocstring
 
 private def checkOwner (request : Request) : CoreM (Except Diagnostic ConstantInfo) := do
   let name := request.canonical
@@ -138,9 +145,23 @@ def prepare (request : Request)
     | .error diagnostic => return .error diagnostic
   return .ok (← preparedAt request ranges info semantics)
 
-/-- Prepare the direct docstring from the owning compiled declaration. -/
+/-- Compile the selected comment independently of the selection's owner and package checks. -/
+def compileDocstring (name : Name) (doc : String ⊕ Lean.VersoDocString) :
+    CoreM CompiledDocstring := do
+  let content := match doc with
+    | .inl markdown => .ok markdown
+    | .inr verso => (Docstring.canonicalVersoDocstring verso).mapError fun diagnostic =>
+      { diagnostic with subject := name.toString }
+  return {
+    format := Docstring.format doc
+    content
+    preparedBlocks := .ofBlocks (Docstring.manualBlocks (Macros.texPreludeOfEnv (← getEnv)) doc)
+    directUses := Docstring.directUses doc }
+
+/-- Verify this request before using the capture's shared docstring conversion. -/
 def prepareDocumented (request : Request)
-    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext) :
+    (semantics : NativeLean.SemanticContext := NativeLean.semanticContext)
+    (compile : Name → (String ⊕ Lean.VersoDocString) → CoreM CompiledDocstring := compileDocstring) :
     CoreM (Except Diagnostic Documented) := do
   let info ← match ← checkOwner request with
     | .ok info => pure info
@@ -151,15 +172,10 @@ def prepareDocumented (request : Request)
   let doc ← match ← ownDocstringMetadata request.canonical with
     | .ok doc => pure doc
     | .error diagnostic => return .error diagnostic
-  let empty := issue DiagnosticCode.missingDocstring request.canonical "Empty compiled docstring"
-  let (format, content) ← match doc with
-    | .inl markdown =>
-      if blank markdown then return .error empty
-      pure (`markdown, .ok markdown)
-    | .inr verso =>
-      if verso.text.isEmpty && verso.subsections.isEmpty then return .error empty
-      pure (`verso, (Docstring.canonicalVersoDocstring verso).mapError fun diagnostic =>
-        { diagnostic with subject := request.canonical.toString })
-  return .ok { toPrepared := ← preparedAt request ranges info semantics, format, content }
+  unless Docstring.isNonEmpty doc do
+    return .error <| issue DiagnosticCode.missingDocstring request.canonical "Empty compiled docstring"
+  return .ok {
+    toPrepared := ← preparedAt request ranges info semantics
+    toCompiledDocstring := ← compile request.canonical doc }
 
 end Informal.Realizations.NativeSource

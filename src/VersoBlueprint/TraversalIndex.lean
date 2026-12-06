@@ -318,11 +318,6 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
     saveObjectData state domainName occurrence.label.toString
       (object.data.setObjVal! "occurrence" (toJson (some occurrence)))
 
-/-- Capture verified the exact adopted docstring for display. -/
-def adoptedStatementVerified (snapshot : Informal.Realizations.Capture.Snapshot)
-    (source : Informal.SourceData.SourceSelection) : Bool :=
-  source.adoption.isSome && snapshot.verifiedDocstrings.contains source.selectedDocumentKey
-
 /-- Project an optional completed capture into the node records used by rendering.
 Without a capture, checks are absent and adopted statement bodies stay hidden. -/
 def capture (state : Informal.Environment.State)
@@ -343,12 +338,9 @@ def capture (state : Informal.Environment.State)
             statuses.insert (contract.realization, contract.object) checked.status
           else statuses
         | none => statuses
-    let adoptedAvailable? := do
-      let snapshot ← snapshot?
-      let source ← node.adoptedStatement?
-      return adoptedStatementVerified snapshot source
     Informal.RenderNode.ofNode label node (node.owner.bind state.authors.get?)
-      (assessmentFor? label) acceptedChecks adoptedAvailable?
+      (assessmentFor? label) acceptedChecks fun key =>
+        (snapshot?.bind (·.verifiedDocstringBlocks? key)).isSome
 
 def install (state : TraverseState) (nodes : Array Informal.RenderNode) : TraverseState :=
   nodes.foldl saveNode state
@@ -370,6 +362,40 @@ def entries (state : TraverseState) :
           .ok { canonicalName := stored.canonicalName, data := stored.data.resolve occurrence }
 
 end Nodes
+
+namespace DocstringBlocks
+
+def spec : StoreSpec := {
+  name := `Informal.docstringBlocks
+  kind := .internalIndex
+  key := "body index"
+  value := "PreparedBlocks"
+  summary := "Verified compiled docstring bodies, shared by every statement placement."
+}
+
+def selectionSpec : StoreSpec := {
+  name := `Informal.docstringSelections
+  kind := .internalIndex
+  key := "structural document key"
+  value := "body index"
+  summary := "Locates the shared body for an independently verified docstring selection."
+}
+
+def install (state : TraverseState) (store : Informal.Realizations.Capture.RenderDocstrings) :
+    TraverseState := Id.run do
+  let mut state := state
+  for (prepared, index) in store.bodies.zipIdx do
+    state := saveObjectData state spec.name (toString index) (toJson prepared)
+  return store.selections.foldl (fun state (key, index) =>
+    saveObjectData state selectionSpec.name key (toJson index)) state
+
+def resolve? (state : TraverseState) (ref : Informal.StatementBlocksRef) :
+    Option Informal.Realizations.Capture.PreparedBlocks :=
+  ref.resolve? fun key => do
+    let index ← objectData? (α := Nat) state selectionSpec.name key
+    objectData? state spec.name (toString index)
+
+end DocstringBlocks
 
 /- Project overviews captured alongside the shared rendering nodes. -/
 namespace RenderOverviews
@@ -781,6 +807,8 @@ def allSpecs : Array StoreSpec := #[
   Groups.spec,
   Graphs.spec,
   ResolvedPlacements.spec,
+  DocstringBlocks.spec,
+  DocstringBlocks.selectionSpec,
   TraversalPreviews.spec,
   LeanCodePreviews.spec,
   ExternalDeclAnchors.spec,

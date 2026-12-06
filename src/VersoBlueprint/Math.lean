@@ -26,8 +26,15 @@ instance : Quote MathMode where
 structure BpMathData where
   mode : MathMode
   source : String
+  /-- An explicit prelude for programmatically constructed math. -/
   texPrelude : String := ""
+  /-- Elaboration retains whole prelude chunks for exact TeX deduplication. -/
+  texPreludeChunks : Array String := #[]
 deriving FromJson, ToJson, Repr, Quote
+
+def BpMathData.preludeChunks (data : BpMathData) : Array String :=
+  if data.texPrelude.trimAscii.isEmpty then data.texPreludeChunks
+  else #[data.texPrelude] ++ data.texPreludeChunks
 
 private def mathClasses (mode : MathMode) : String :=
   "bp_math " ++ match mode with
@@ -95,16 +102,28 @@ private def mathHtmlAssets (texPrelude : String) : HtmlAssets :=
     ]
   }
 
+private def mathToTeX (mode : MathMode) (source : String) : Verso.Output.TeX :=
+  match mode with
+  | .inline => .raw s!"${source}$"
+  | .display =>
+    if isDisplayMathSource source then .raw s!"\n{source.trimAscii.toString}\n"
+    else .raw s!"\\[{source}\\]"
+
+private def mathToHtml (mode : MathMode) (source : String) (preludeKey : Option String) : Output.Html :=
+  let attrs := #[("class", mathClasses mode)] ++
+    (preludeKey.map ("data-bp-tex-prelude-id", ·)).toArray
+  .element "code" attrs (.text source)
+
 inline_extension Inline.bpMath (data : BpMathData) where
   data := toJson data
   usePackages := Informal.TeX.standardMathUsePackages
   traverse _id data _contents := do
-    let some { texPrelude, .. } ← Informal.ExtensionDecode.decode? (α := BpMathData) data
+    let some math ← Informal.ExtensionDecode.decode? (α := BpMathData) data
         (fun _ => s!"Malformed blueprint math payload during traversal: {data}")
       | pure none
     modify fun st =>
       st.modifyHtmlAssets fun assets =>
-        assets.combine (mathHtmlAssets texPrelude)
+        assets.combine (mathHtmlAssets (Macros.joinChunks math.preludeChunks))
     pure none
   toTeX :=
     open Verso.Output.TeX in
@@ -112,42 +131,85 @@ inline_extension Inline.bpMath (data : BpMathData) where
       let some { mode, source, .. } ← Informal.ExtensionDecode.decode? (α := BpMathData) data
           (fun _ => s!"Malformed blueprint math payload: {data}")
         | pure .empty
-      pure <| match mode with
-        | .inline => .raw s!"${source}$"
-        | .display =>
-            if isDisplayMathSource source then
-              .raw s!"\n{source.trimAscii.toString}\n"
-            else
-              .raw s!"\\[{source}\\]"
+      pure (mathToTeX mode source)
   toHtml :=
     open Verso.Doc.Html in
     some <| fun _goI _id data _contents => do
-      let some { mode, source, texPrelude } ← Informal.ExtensionDecode.decode? (α := BpMathData) data
+      let some math ← Informal.ExtensionDecode.decode? (α := BpMathData) data
           (fun _ => s!"Malformed blueprint math payload: {data}")
         | pure .empty
-      let attrs :=
-        if texPrelude.isEmpty then
-          #[("class", mathClasses mode)]
-        else
-          #[("class", mathClasses mode), ("data-bp-tex-prelude-id", "default")]
-      pure <| .element "code" attrs (.text source)
+      pure (mathToHtml math.mode math.source (if math.preludeChunks.isEmpty then none else some "default"))
 
-/-- Manual extension node shared by authored math and converted docstrings. -/
+structure ProjectMathData where
+  mode : MathMode
+  source : String
+  hasPrelude : Bool
+deriving FromJson, ToJson
+
+def projectPreambleMarker : String := "% Blueprint compiled docstring TeX prelude"
+def projectPreambleEndMarker : String := "% End Blueprint compiled docstring TeX prelude"
+
+private def projectPreludeKey : Name := `Informal.Math.projectPrelude
+private def projectMathAssetsKey : Name := `Informal.Math.projectMathAssetsInstalled
+
+/-- Save the capture's ordered prelude chunks in the checkpointed traversal state. -/
+def installProjectPrelude (state : TraverseState) (chunks : Array String) : TraverseState :=
+  state.set projectPreludeKey chunks (by decide)
+
+def projectPreludeChunks? (state : TraverseState) : Option (Array String) :=
+  (state.get? projectPreludeKey).bind Except.toOption
+
+def projectPrelude? (state : TraverseState) : Option String :=
+  (projectPreludeChunks? state).map Macros.joinChunks
+
+private def installProjectMathAssets (state : TraverseState) : Except String TraverseState := do
+  if (state.get? (α := Bool) projectMathAssetsKey).isSome then return state
+  let prelude := (projectPrelude? state).getD ""
+  let assets : HtmlAssets := {
+    extraJs := [Macros.texPreludeTableJs prelude "project", Macros.blueprintMathJs] }
+  let tex := Informal.TeX.withStandardMathFallbacks <| String.intercalate "\n" [
+    projectPreambleMarker, prelude, projectPreambleEndMarker]
+  -- Verso exposes the preamble items through its checkpoint codec. Update them
+  -- once, at the first compiled math node, from the saved project prelude.
+  let patched := (toJson state).setObjVal! "texPreambleItems"
+    (toJson (state.texPreambleItems.insert tex).toArray)
+  let state : TraverseState ← (fromJson? patched).mapError fun error =>
+    s!"Could not install the compiled docstring TeX prelude: {error}"
+  return (state.modifyHtmlAssets (·.combine assets)).set projectMathAssetsKey true (by decide)
+
+inline_extension Inline.bpProjectMath (data : ProjectMathData) where
+  data := toJson data
+  usePackages := Informal.TeX.standardMathUsePackages
+  traverse _ _ _ := do
+    if let some state ← Informal.ExtensionDecode.report? (installProjectMathAssets (← get)) then
+      set state
+    pure none
+  toTeX := some <| fun _go _id data _contents => do
+    let some { mode, source, .. } ← Informal.ExtensionDecode.decode? (α := ProjectMathData) data
+        (fun _ => s!"Malformed compiled docstring math payload: {data}")
+      | pure .empty
+    pure (mathToTeX mode source)
+  toHtml := some <| fun _goI _id data _contents => do
+    let some { mode, source, hasPrelude } ← Informal.ExtensionDecode.decode? (α := ProjectMathData) data
+        (fun _ => s!"Malformed compiled docstring math payload: {data}")
+      | pure .empty
+    pure (mathToHtml mode source (if hasPrelude then some "project" else none))
+
+/-- Manual extension node for authored math. -/
 def bpMathInline (data : BpMathData) : Verso.Doc.Inline Verso.Genre.Manual :=
   .other (Inline.bpMath data) #[]
 
-def mkBpMathInline [Monad m] [MonadEnv m] (mode : MathMode) (source : String) :
-    m (Verso.Doc.Inline Verso.Genre.Manual) := do
-  let texPrelude ← Informal.Macros.getTexPrelude
-  pure (bpMathInline { mode, source, texPrelude })
+def projectMathInline (mode : MathMode) (source : String) (hasPrelude : Bool) :
+    Verso.Doc.Inline Verso.Genre.Manual :=
+  .other (Inline.bpProjectMath { mode, source, hasPrelude }) #[]
 
 /-- Emit an immediate warning before packaging a Manual math node. -/
 def mkBpMathInlineTermLinted [Monad m] [MonadEnv m] [MonadQuotation m]
     [MonadLiftT IO m] [MonadOptions m] [MonadRef m] [MonadLog m] [AddMessageContext m]
     (code : Lean.Doc.VersoCode) (mode : MathMode) (source : String) : m (TSyntax `term) := do
-  let texPrelude ← Informal.Macros.getTexPrelude
-  lintBpMathTerm code mode source texPrelude
-  let data : BpMathData := { mode, source, texPrelude }
+  let texPreludeChunks ← Macros.getTexPreludeChunks
+  lintBpMathTerm code mode source (Macros.joinChunks texPreludeChunks)
+  let data : BpMathData := { mode, source, texPreludeChunks }
   ``(bpMathInline $(quote data))
 
 @[inline_expander Lean.Doc.Parser.Inline.inline_math]

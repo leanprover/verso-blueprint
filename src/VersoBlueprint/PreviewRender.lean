@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.Math
 import Lean
 import VersoManual
 import VersoBlueprint.Lib.HoverRender
@@ -183,7 +184,8 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     (snapshot? : Option Realizations.Capture.Snapshot) :
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let impls ← getExtensionImpls
-  let state := Informal.Environment.informalExt.getState (← Lean.getEnv)
+  let env ← Lean.getEnv
+  let state := Informal.Environment.informalExt.getState env
   let assessments? := snapshot?.map fun snapshot =>
     snapshot.registry.nodes.foldl (init := ({} : Lean.NameMap Realizations.NodeAssessment)) fun acc node =>
       acc.insert node.label (snapshot.assessmentFor node.label)
@@ -203,7 +205,10 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
         | some assessment => assessment
         | none => snapshot.assessmentFor label)
   let impls := TraversalIndex.withInitializer impls fun traverseState =>
+    let traverseState := Math.installProjectPrelude traverseState (Macros.texPreludeChunksOfEnv env)
     let traverseState := TraversalIndex.Nodes.install traverseState nodes
+    let traverseState := TraversalIndex.DocstringBlocks.install traverseState
+      ((snapshot?.map (·.renderDocstringBlocks)).getD {})
     match graph? with
     | some graph => TraversalIndex.RenderOverviews.saveData traverseState `graph graph
     | none => traverseState

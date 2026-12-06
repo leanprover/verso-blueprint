@@ -600,9 +600,10 @@ def interpolationSpace : Nat := 0
 ```
 
 Lean elaborates the docstring once into its own docstring tree. The Blueprint
-handlers preserve typed references in that tree. When `@[blueprint]` adopts
-the docstring as its statement, it converts those references into ordinary
-Manual links and records `{uses}` as statement dependencies. The `origin` and
+handlers preserve typed references in that tree. When `@[blueprint]` selects
+the docstring as its statement, it records the declaration reference and its
+`{uses}` dependencies. Capture verifies and converts the compiled docstring
+into Manual prose and links. The `origin` and
 `intent` options have the same defaults and validation as the Manual role;
 `{bpref}` accepts neither option and never adds an edge. Labels can refer to
 nodes declared later or in the consuming Blueprint. Duplicate edges use the
@@ -972,7 +973,7 @@ the inferred dependency edges.
 | --- | --- |
 | Definitions, theorems, structures, and inductives | Supported. They become definition- or theorem-shaped Blueprint nodes. Constructors, recursors, axioms, and declarations introduced with `opaque` are not accepted as direct attribute targets. |
 | Omit an explicit Blueprint label | Supported with bare `@[blueprint]`; the label defaults to the declaration's qualified Lean name. Attribute options such as `uses`, `proofUses`, `autoDeps`, and `docstring` remain available. |
-| Direct and transitive imports | Supported. Attribute nodes, Lean associations, docstring bodies, and dependency metadata persist through imported `.olean` files. Independent bodyless attribute facts for one label compose; conflicting authored introductions, groups, and authors are diagnosed. |
+| Direct and transitive imports | Supported. Attribute nodes, Lean associations, docstring selections, and dependency metadata persist through imported `.olean` files. Capture reads the bodies from Lean’s compiled docstring metadata. Independent bodyless attribute facts for one label compose; conflicting authored introductions, groups, and authors are diagnosed. |
 | Include a regular Lean module as a Blueprint chapter | Supported in Manual documents with `{includeBlueprintModule 0 Some.Module}` after importing the module. Distinct directly owned labels are emitted in first attribute-application order; transitive modules must be named and included explicitly. |
 | Place a tagged declaration on a specific Manual page | Supported with `{blueprint_node "label"}` after importing its module. The placement participates in numbering, links, relations, previews, the manifest, and the rendered-fragment cache. |
 | Add chapter prose around the declaration | Supported with ordinary prose before and after the placement command. A matching statement directive can also supply authored `verso` statement prose inside the node shell (taking display precedence while keeping any declaration docstring addressable under `docstring`). |
@@ -1022,9 +1023,10 @@ docstring.
 
 Capture selects the direct docstring from the loaded declaration's compiled
 metadata, including server metadata in module-system imports. Rebuild the owner
-and consuming chapter after a docstring edit. Missing, empty, inherited,
-ambiguous, or unsupported comments leave the native declaration available and
-produce a source diagnostic.
+and consuming chapter after a docstring edit. Missing, empty, inherited, or
+ambiguous comments leave the native declaration available and produce a source
+diagnostic. A verified comment with unsupported review content can still display
+fallback prose, while a review requiring that content remains incomplete.
 When a declaration's own comment is identical to its `inherit_doc` target in the
 same module, Lean's `.olean` compaction can deduplicate the comment content.
 In that case, adoption can mistake the inherited comment for the declaration's own.
@@ -1134,6 +1136,10 @@ After that, Blueprint math can use the macro in rendered pages:
 ```md
 We write $`a \NatAdd b` for addition on natural numbers.
 ```
+
+Math converted from compiled docstrings uses the whole project's TeX macro
+prelude at capture. Each chapter uses the same definitions in project import
+order, so a later redefining `\def` applies to formulas from earlier chapters too.
 
 Blueprint nodes can also store raw external markup through `tex` and `md`
 code blocks:
