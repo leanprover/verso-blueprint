@@ -243,7 +243,7 @@ transaction rejects the registration if resolution logged any errors.
 def Config.resolveForDirective {m}
     [Monad m] [MonadResolveName m] [MonadOptions m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadLog m] [AddMessageContext m] [MonadFileMap m] [MonadError m]
-    (cfg : Config) (kind : Data.NodeKind) (isProof : Bool) : m Environment.DirectiveDraft := do
+    (cfg : Config) (kind : Data.NodeKind) (isProof hasAuthoredBody : Bool) : m Environment.DirectiveDraft := do
   let resolvedExternalCode ←
     ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax kind cfg.externalCode
   let adoption ← cfg.leanDocstring.mapM fun name =>
@@ -267,12 +267,11 @@ def Config.resolveForDirective {m}
       liftM <| DependencyAnalysis.inferDeclUses cfg.label names
     else pure #[]
   let authoredAxis := if isProof then `proof else `statement
-  let docstringUses := (adoption.map fun (selection, _) => selection.directUses).getD #[]
-  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis
-    (cfg.metadataUses ++ docstringUses)
+  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis cfg.metadataUses
   pure {
     label := cfg.label
     kind := if isProof then none else some kind
+    hasAuthoredBody
     adoption
     externalRefs := resolvedExternalCode
     parent := cfg.parent

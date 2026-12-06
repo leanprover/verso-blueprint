@@ -73,7 +73,6 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
         let ctxt ← HtmlT.context
         let some data ← ExtensionDecode.report? (RenderingResolution.occurrence s occurrence (some ctxt))
           | pure .empty
-        let blocks := data.visibleBody blocks
         let markup :=
           (Informal.TraversalIndex.ExternalMarkup.data? s data.label).map (·.markup.toArray) |>.getD #[]
         let selectedMarkupAndContent? :=
@@ -160,11 +159,11 @@ block_extension Block.informal (data : BlockOccurrence) where
     | some occurrence =>
       if occurrence.role == .adoptedStatement then
         let state ← get
-        if let some node := TraversalIndex.Nodes.node? state occurrence.label then
-          let selected := TraversalIndex.DocstringBlocks.resolve? state node.adoptedStatement
-          if let some updated ← splicePreparedBlocksIfChanged id
-              (Block.informal occurrence) contents selected #[(occurrence.label, "statement")] then
-            return some updated
+        let selected := (TraversalIndex.Nodes.node? state occurrence.label).bind (·.adoptedStatement) |>.bind
+          (TraversalIndex.DocstringBlocks.lookup? state)
+        if let some updated ← splicePreparedBlocksIfChanged id
+            (Block.informal occurrence) contents selected #[(occurrence.label, "statement")] then
+          return some updated
       registerTraversedBlock id occurrence contents
       return none
   toTeX := some <| fun _goI goB _id data blocks => do
@@ -175,7 +174,7 @@ block_extension Block.informal (data : BlockOccurrence) where
       let some data ← ExtensionDecode.report? (RenderingResolution.occurrence st occurrence)
         | pure .empty
       let title := data.displayTitle st
-      let body ← (data.visibleBody blocks).mapM goB
+      let body ← blocks.mapM goB
       pure <| Informal.TeX.quotedBlock title body
   extraCss := Informal.Block.Assets.blockCssAssets
   extraJs := Informal.Block.Assets.blockJsAssets
@@ -261,7 +260,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count) ←
       Environment.withDirective
-        (return { (← cfg.resolveForDirective kind isProof) with hasAuthoredBody }) blockRef do
+        (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
         let (blocks, retainedContents) ←
           if parsedContents.body.isEmpty then pure (#[], ← `(#[]))

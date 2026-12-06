@@ -1,4 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
+    if (typeof katex !== "object" || katex === null || typeof katex.render !== "function") return;
     const resolvePrelude = (node) => {
         const table =
             window.bpTexPreludeTable && typeof window.bpTexPreludeTable === "object"
@@ -15,8 +16,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const tex = node.textContent || "";
         const prelude = resolvePrelude(node);
         const renderInput = prelude ? `${prelude}\n${tex}` : tex;
-        katex.render(renderInput, node, { throwOnError: false, displayMode });
-        node.setAttribute("data-bp-math-rendered", "1");
+        try {
+            katex.render(renderInput, node, { throwOnError: false, displayMode });
+            node.setAttribute("data-bp-math-rendered", "1");
+        } catch (_err) {}
     };
     for (const m of document.querySelectorAll(".bp_math.inline")) {
         if (m.getAttribute("data-bp-math-rendered") === "1") continue;

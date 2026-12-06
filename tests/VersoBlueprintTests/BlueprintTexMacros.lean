@@ -30,47 +30,6 @@ set_option doc.verso true
       r#"\def\chapterconflict{Second}"#
     ])
 
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  let first := r#"
-\newcommand*{\new}[1][{default}]{First #1}
-\renewcommand{\renew}{First}
-\providecommand\provide{First}
-\def\direct#1{First {#1}}
-\DeclareMathOperator*{\operator}{First}
-\def\same{Same}
-\newcommand{\wrapper}{\def\ignored{Nested}}
-% \def\comment{Commented}
-"#
-  let second := r#"
-\newcommand*\new[1][{default}]{Second #1}
-\renewcommand{\renew}{Second}
-\providecommand{\provide}{Second}
-\def\direct#1{Second {#1}}
-\DeclareMathOperator*{\operator}{Second}
-\def\same{Same}
-\def\ignored{Standalone}
-\def\comment{Real}
-"#
-  Macros.duplicateMacroDefinitions #[first, second] ==
-    #["\\new", "\\renew", "\\provide", "\\direct", "\\operator"] &&
-  (Macros.duplicateMacroDefinitions #[r#"\def\within{First}\def\within{Second}"#]).isEmpty
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  let repeated := r#"
-\newcommand{\common}{K}
-\DeclareMathOperator{\commonOperator}{op}
-\def\sameDef{K}
-\renewcommand{\sameRenew}{K}
-\providecommand{\sameProvide}{K}
-"#
-  Macros.duplicateMacroDefinitions
-    #[repeated ++ r#"\def\one{1}"#, repeated ++ r#"\def\two{2}"#] ==
-      #["\\common", "\\commonOperator"]
-
 tex_prelude r#"\newcommand{\widgetmacro}{\mathsf{Widget}}"#
 
 /-- info: true -/
@@ -119,8 +78,34 @@ Second cell.
 :::
 :::::::
 
-/-- warning: Conflicting tex_prelude definitions for \chapterconflict -/
-#guard_msgs in
+set_option doc.verso false in
+/--
+Markdown preview uses $\widgetmacro$.
+
+---
+
+The paragraph after the separator.
+
+[Review link](audit:manual) [Valid](https://example.com)
+
+![](diagram.svg)
+
+![](audit:x.svg)
+
+&mdash; [Link](https://example.com)
+-/
+@[blueprint "widget_markdown"]
+def widgetMarkdown : Nat := 0
+
+#docs (Genre.Manual) docstringImages "Docstring images" :=
+:::::::
+:::definition "widget_swatch" (lean := "compiledMarkdownSwatch") (leanDocstring := "compiledMarkdownSwatch")
+:::
+
+:::definition "widget_verso_swatch" (lean := "compiledVersoSwatch") (leanDocstring := "compiledVersoSwatch")
+:::
+:::::::
+
 def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPreviewDoc.toPart
 
 /-- info: true -/
@@ -130,16 +115,14 @@ def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPre
     let out ← buildFor (Name.mkSimple "widget_preview")
     let some selection := out.previewSelection?
       | return false
-    let previewHtml := toJson (← Informal.PreviewSource.renderWidgetHtml (some selection.blocks))
-    let encoded := Json.compress previewHtml
+    let previewHtml := (← out.renderPreviewHtml).render
     pure (
       selection.facet == .statement &&
       out.validationMessage? == some "Native Lean requirements: unassessed" &&
       selection.key == PreviewCache.statementKey (Name.mkSimple "widget_preview") &&
       !selection.blocks.isEmpty &&
-      hasSubstr encoded "data-bp-tex-prelude-id" &&
-      !hasSubstr encoded "data-bp-tex-prelude=\\\"" &&
-      !hasSubstr encoded "\"texPrelude\"" &&
+      hasSubstr previewHtml "data-bp-tex-prelude-id=\"default\"" &&
+      !hasSubstr previewHtml "data-bp-tex-prelude=\"" &&
       !hasSubstr blueprintWidget.javascript "texPrelude"
     )
 
@@ -230,40 +213,80 @@ const katex = katexModule.exports;
 const window = {};
 Function('window', fixture.tableJs)(window);
 assert.equal(window.bpTexPreludeTable.default, fixture.projectMacros);
-if (fixture.reactAvailable) {
-  const { default: React } = await import('react');
-  const { renderToStaticMarkup } = await import('react-dom/server');
-  const calls = [];
-  const widgetSource = fixture.widgetJs.replace(/^\s*import .+$/gm, '').replace('export default', 'return');
-  const widget = Function('React', 'katex', 'window', widgetSource)(React, {
-    renderToString(input, options) {
-      calls.push(input);
-      return katex.renderToString(input, options);
+assert.ok(fixture.imageHtml.includes('<img') &&
+  fixture.imageHtml.includes('alt="Blueprint preview image"'));
+assert.ok(fixture.rowHtml.includes('class="verso-row"') &&
+  fixture.rowHtml.includes('align-items: center'));
+assert.ok(fixture.rawHtml.includes('<em>raw widget markup</em>'));
+assert.ok(fixture.markdownHtml.includes('<p>---</p>') &&
+  fixture.markdownHtml.includes('The paragraph after the separator.'));
+assert.ok(fixture.markdownHtml.includes('Review link') &&
+  !fixture.markdownHtml.includes('href="audit:manual"'), fixture.markdownHtml);
+assert.match(fixture.markdownHtml, /<a\b[^>]*href="https:\/\/example\.com"[^>]*>Valid<\/a>/);
+assert.match(fixture.markdownHtml, /<img\b[^>]*src="diagram\.svg"/);
+assert.ok(fixture.markdownHtml.includes('<p>audit:x.svg</p>') &&
+  !fixture.markdownHtml.includes('src="audit:x.svg"'), fixture.markdownHtml);
+assert.match(fixture.markdownHtml, /— <a\b[^>]*href="https:\/\/example\.com"[^>]*>Link<\/a>/);
+
+const widgetSource = fixture.widgetJs.replace(/^\s*import .+$/gm, '').replace('export default', 'return');
+const runWidgetPreview = (previewHtml, formulas, renderer, projectMacros = fixture.projectMacros) => {
+  const effects = [];
+  const preview = {
+    querySelectorAll(selector) {
+      assert.equal(this.innerHTML, previewHtml || '');
+      return formulas[selector] ?? [];
     }
-  }, { bpTexPreludeTable: { default: '\\def\\widgetmacro{Wrong}' } });
-  const errors = [];
-  const reportError = console.error;
-  console.error = (...args) => errors.push(args);
-  try {
-    const render = previewHtml => renderToStaticMarkup(
-      React.createElement(widget, { previewHtml, projectMacros: fixture.projectMacros, legends: [] })
-    );
-    const image = render(fixture.imageHtml);
-    assert.ok(image.includes('<img') && image.includes('alt="Blueprint preview image"'));
-    const row = render(fixture.rowHtml);
-    assert.ok(row.includes('class="verso-row"'));
-    assert.ok(row.includes('style="display:flex;flex-wrap:wrap;align-items:center;gap:1em"'));
-    assert.ok([image, row].every(html => html.includes('katex-mathml')));
-    assert.deepEqual(calls, Array(2).fill(fixture.projectMacros + '\n\\widgetmacro'));
-    assert.ok(render(fixture.rawHtml).includes('<em>raw widget markup</em>'));
-    const styleControl = render(fixture.styleHtml);
-    assert.ok(styleControl.includes('--Accent:blue;line-height:1.5'));
-    assert.ok(styleControl.includes('url(&quot;data:image/svg+xml;&quot;)'));
-  } finally {
-    console.error = reportError;
-  }
-  assert.deepEqual(errors, []);
+  };
+  const React = {
+    useRef(current) { return { current }; },
+    useEffect(effect, dependencies) { effects.push({ effect, dependencies }); },
+    createElement(_tag, props, ...children) {
+      if (props?.key === 'rv') {
+        assert.deepEqual(children, []);
+        props.ref.current = preview;
+      }
+    }
+  };
+  const widget = Function('React', 'katex', 'window', widgetSource)(React, renderer, window);
+  widget({ previewHtml, projectMacros, legends: [] });
+  const effect = effects.find(({ dependencies }) =>
+    dependencies.length === 2 &&
+    dependencies[0] === previewHtml && dependencies[1] === projectMacros);
+  assert.ok(effect, 'Widget must install a preview effect keyed by HTML and macros');
+  effect.effect();
+  assert.equal(preview.innerHTML, previewHtml || '');
+};
+const formula = (attrs = {}) => ({
+  textContent: '\\widgetmacro',
+  getAttribute(name) { return attrs[name] ?? null; }
+});
+for (const html of [fixture.imageHtml, fixture.rowHtml, fixture.markdownHtml]) {
+  const match = html.match(/<code class="bp_math inline" data-bp-tex-prelude-id="default">([^<]+)<\/code>/);
+  assert.ok(match, html);
+  const inline = { ...formula({ 'data-bp-tex-prelude-id': 'default' }), textContent: match[1] };
+  const display = formula({ 'data-bp-tex-prelude': '\\def\\widgetmacro{Detached}' });
+  const calls = [];
+  runWidgetPreview(html, { '.bp_math.inline': [inline], '.bp_math.display': [display] }, {
+    render(source, element, options) {
+      calls.push([source, options.displayMode]);
+      element.rendered = katex.renderToString(source, options);
+    }
+  });
+  assert.deepEqual(calls, [
+    [fixture.projectMacros + '\n\\widgetmacro', false],
+    ['\\def\\widgetmacro{Detached}\n\\widgetmacro', true]
+  ]);
+  assert.ok(inline.rendered.includes('katex-mathml') && display.rendered.includes('katex-display'));
 }
+runWidgetPreview(fixture.rawHtml, {}, undefined);
+const surviving = formula();
+runWidgetPreview(fixture.imageHtml, { '.bp_math.inline': [formula(), surviving] }, {
+  render(_source, element) {
+    if (element !== surviving) throw Error('A failed formula must not stop rendering');
+    element.rendered = true;
+  }
+});
+assert.equal(surviving.rendered, true);
 
 // The chapter's statement and raw external panel come from the same rendered page.
 const math = [...fixture.chapterHtml.matchAll(/<code\b([^>]*)>\\chapterconflict<\/code>/g)]
@@ -300,40 +323,42 @@ const pageMath = root => Function('document', 'window', 'katex', fixture.mathJs)
   querySelectorAll: root.querySelectorAll
 }, window, renderer);
 for (const render of [pageMath, renderBlueprintMath]) checkPage(render, math, 'Second');
+const checkWidgetPanel = (projectMacros, expected) => {
+  const node = new Element(panel, '\\chapterconflict');
+  runWidgetPreview(fixture.chapterHtml, { '.bp_math.inline': [node] }, renderer, projectMacros);
+  assert.equal(node.html, renderToHtml(expected));
+};
+checkWidgetPanel('\\def\\chapterconflict{Widget}', 'Widget');
+checkWidgetPanel('', 'Second');
 delete window.bpTexPreludeTable;
+checkWidgetPanel('', 'First');
 for (const render of [pageMath, renderBlueprintMath]) checkPage(render, [panel], 'First');
 "#
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let nodeAvailable ← try
-    pure ((← IO.Process.output { cmd := "node", args := #["--version"] }).exitCode == 0)
-  catch _ => pure false
   let image ← buildFor (Name.mkSimple "widget_image")
   let row ← buildFor (Name.mkSimple "widget_row")
-  let imageHtml := toJson (← image.renderPreviewHtml)
-  let rowHtml := toJson (← row.renderPreviewHtml)
+  let markdown ← buildFor (Name.mkSimple "widget_markdown")
+  let imageHtml := (← image.renderPreviewHtml).render
+  let rowHtml := (← row.renderPreviewHtml).render
+  let markdownHtml := (← markdown.renderPreviewHtml).render
   let model := widgetPreviewDocBlueprint.model
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
   let tableJs := Macros.texPreludeTableJs model.projectTexPrelude
   unless state.extraJs.toArray.any (·.js == tableJs) &&
       countSubstr chapterHtml "data-bp-tex-prelude-id=\"default\"" == 2 do
     throwError "Chapter A's statement and panel must both select the project macro table"
-  if nodeAvailable then
-    let reactAvailable ← (System.FilePath.mk "node_modules/react-dom/server.js").pathExists
-    let styleHtml := Lean.Html.element "span"
-      #[("style", "--Accent: blue; line-height: 1.5; background-image: url(\"data:image/svg+xml;\");")] (.text "CSS")
-    let response ← IO.Process.output {
-      cmd := "node", args := #["--input-type=module", "--eval", checkMathRenderingJs]
-      env := #[("NODE_ENV", some "development")] }
-      (some (Json.mkObj [
-        ("reactAvailable", toJson reactAvailable), ("imageHtml", imageHtml), ("rowHtml", rowHtml),
-        ("styleHtml", toJson styleHtml), ("chapterHtml", toJson chapterHtml),
-        ("rawHtml", toJson (Lean.Html.raw "<em>raw widget markup</em>")),
-        ("projectMacros", toJson model.projectTexPrelude), ("tableJs", toJson tableJs),
-        ("widgetJs", toJson blueprintWidget.javascript), ("mathJs", toJson Macros.blueprintMathJs),
-        ("katexSource", toJson Output.Html.katex.js)]).compress)
-    unless response.exitCode == 0 do
-      throwError "Blueprint math rendering failed: {response.stderr}"
+  let response ← IO.Process.output {
+    cmd := "node", args := #["--input-type=module", "--eval", checkMathRenderingJs] }
+    (some (Json.mkObj [
+      ("imageHtml", toJson imageHtml), ("rowHtml", toJson rowHtml),
+      ("markdownHtml", toJson markdownHtml), ("chapterHtml", toJson chapterHtml),
+      ("rawHtml", toJson (Lean.Html.raw "<em>raw widget markup</em>").render),
+      ("projectMacros", toJson model.projectTexPrelude), ("tableJs", toJson tableJs),
+      ("widgetJs", toJson blueprintWidget.javascript), ("mathJs", toJson Macros.blueprintMathJs),
+      ("katexSource", toJson Output.Html.katex.js)]).compress)
+  unless response.exitCode == 0 do
+    throwError "Blueprint math rendering failed: {response.stderr}"
 
 private def conditionalMathPreamble : String := r#"\ifPDFTeX \usepackage{mathtools} \fi"#
 private def engineOptionsPreamble : String :=
@@ -351,13 +376,16 @@ block_extension Block.engineOptionsMathPackage where
   toHtml := none
   toTeX := some (fun _ _ _ _ _ => pure .empty)
 
-#eval show IO Unit from do
-  let lualatexAvailable ← try
+private def lualatexAvailable : IO Bool := do
+  try
     let packages ← IO.Process.output {
       cmd := "kpsewhich", args := #["mathtools.sty", "fontspec.sty", "sourcecodepro.sty",
         "sourcesanspro.sty", "sourceserifpro.sty", "tcolorbox.sty", "newunicodechar.sty"] }
     pure (packages.exitCode == 0 && (← IO.Process.output { cmd := "lualatex", args := #["--version"] }).exitCode == 0)
   catch _ => pure false
+
+#eval show IO Unit from do
+  let pdfEnabled ← lualatexAvailable
   let renewal := r#"\renewcommand{\mathclap}{:=}"#
   let sameLineConditional := r#"\ifPDFTeX \usepackage{mathtools} \fi \renewcommand{\mathclap}{:=}"#
   let catcodeProbe := r#"\makeatletter \usepackage{mathtools} \@ifpackageloaded{mathtools}{}{} \makeatother"#
@@ -376,7 +404,7 @@ block_extension Block.engineOptionsMathPackage where
         (extensionImpls := extension_impls%)
         (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
         (config := { emitTeX := true }) (model := caseModel)
-        (pdfOptions := { enabled := lualatexAvailable, runs := 1 })
+        (pdfOptions := { enabled := pdfEnabled, runs := 1 })
       unless code == 0 do throw <| IO.userError messages
       let tex ← IO.FS.readFile (out / "tex" / "main.tex")
       let guarded := TeX.standardMathPackages.all fun pkg =>
@@ -385,8 +413,43 @@ block_extension Block.engineOptionsMathPackage where
           (match expectedPreamble? with
             | none => true
             | some expected => appearsBefore tex expected "% Blueprint TeX prelude") &&
-          (!lualatexAvailable || (← (out / "pdf" / "main.pdf").pathExists)) do
+          (!pdfEnabled || (← (out / "pdf" / "main.pdf").pathExists)) do
         throw <| IO.userError "Math-free generation did not check standard math packages cleanly at TeX runtime"
+
+#eval show IO Unit from do
+  let model := widgetPreviewDocBlueprint.model
+  let impls : ExtensionImpls := extension_impls%
+  let html ← renderManualDocHtmlString impls docstringImages (model := model)
+  unless hasSubstr html "<img src=\"data:image/png;base64," && hasSubstr html "alt=\"Swatch\"" &&
+      hasSubstr html "<img src=\"http://example.invalid/blank.png\"" &&
+      hasSubstr html "<img src=\"//assets.example.invalid/swatch.png\" alt=\"CDN swatch\"" &&
+      hasSubstr html "<img src=\"swatch.png?v=2\" alt=\"Query swatch\"" &&
+      hasSubstr html "<img src=\"swatch.png#fig\" alt=\"Fragment swatch\"" &&
+      hasSubstr html "<img src=\"swatch.png\" alt=\"Local swatch\"" &&
+      hasSubstr html "<img src=\"https://example.invalid/verso.png\" alt=\"Verso swatch\"" do
+    throw <| IO.userError "Docstring images did not preserve their URLs and alt text in HTML"
+  let pdfEnabled ← lualatexAvailable
+  let pngBytes : ByteArray := ByteArray.mk #[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+    0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83,
+    222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 96, 72, 91, 5,
+    0, 1, 122, 1, 17, 196, 82, 34, 183, 0, 0, 0, 0, 73, 69, 78,
+    68, 174, 66, 96, 130]
+  IO.FS.withTempDir fun out => do
+    IO.FS.createDirAll (out / "tex")
+    IO.FS.writeBinFile (out / "tex" / "swatch.png") pngBytes
+    let (messages, code) ← IO.FS.withIsolatedStreams <| PreviewManifest.blueprintMain docstringImages.toPart
+      (extensionImpls := impls) (options := ["--output", out.toString, "--without-html-single", "--without-html-multi"])
+      (config := { emitTeX := true }) (model := model) (pdfOptions := { enabled := pdfEnabled, runs := 1 })
+    unless code == 0 do throw <| IO.userError messages
+    let tex ← IO.FS.readFile (out / "tex" / "main.tex")
+    unless hasSubstr tex "Swatch" && hasSubstr tex "Verso swatch" && hasSubstr tex "[image]" &&
+        hasSubstr tex "CDN swatch" && hasSubstr tex "Query swatch" && hasSubstr tex "Fragment swatch" &&
+        hasSubstr tex "\\includegraphics{\"swatch.png\"}" &&
+        !hasSubstr tex "data:image/png;base64," && !hasSubstr tex "example.invalid" &&
+        !hasSubstr tex "swatch.png?v=2" && !hasSubstr tex "swatch.png#fig" &&
+        (!pdfEnabled || (← (out / "pdf" / "main.pdf").pathExists)) do
+      throw <| IO.userError "Docstring images must include plain local assets, fall back to alt text for non-file URLs, and compile to PDF"
 
 -- Checkpoint resumption must use the TeX/HTML assets selected by the original capture.
 #eval show IO Unit from do

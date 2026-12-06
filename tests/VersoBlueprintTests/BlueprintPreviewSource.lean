@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintPreviewSource.Provider
 import VersoBlueprint.GraphApi
+import VersoBlueprint.Widget
 
 open Lean
 open Informal
@@ -205,5 +206,23 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
         node.previewKey.isNone &&
         graph.variants.all (fun variant =>
           variant.previewKeyByNodeId.all (fun (_, key) => key != externalKey))
+
+#docs (Verso.Genre.Manual) embeddedGraphPreview "Embedded graph in a widget preview" :=
+:::::::
+:::definition "preview.embedded_graph"
+Text before the embedded graph.
+
+{blueprint_graph}
+
+Text after the embedded graph.
+:::
+:::::::
+
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let widget ← buildFor (Name.mkSimple "preview.embedded_graph")
+  let html := (← widget.renderPreviewHtml).render
+  unless hasSubstr html "Text before the embedded graph." &&
+      hasSubstr html "bp_graph_canvas" && hasSubstr html "Text after the embedded graph." do
+    throwError "The widget preview lost the embedded Blueprint graph"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSource

@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Lean
 import VersoManual
 import VersoBlueprint.Informal.Block.Model
+import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Informal.GroupData
@@ -389,13 +390,23 @@ def install (state : TraverseState) (store : Informal.Realizations.Capture.Rende
   return store.selections.foldl (fun state (key, index) =>
     saveObjectData state selectionSpec.name key (toJson index)) state
 
+def lookup? (state : TraverseState) (key : String) : Option Informal.Realizations.Capture.PreparedBlocks := do
+  let index ← objectData? (α := Nat) state selectionSpec.name key
+  objectData? state spec.name (toString index)
+
 def resolve? (state : TraverseState) (ref : Informal.StatementBlocksRef) :
     Option Informal.Realizations.Capture.PreparedBlocks :=
-  ref.resolve? fun key => do
-    let index ← objectData? (α := Nat) state selectionSpec.name key
-    objectData? state spec.name (toString index)
+  ref.resolve? (lookup? state)
 
 end DocstringBlocks
+
+/-- Install the shared rendering inputs for Manual documents and widget previews. -/
+def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderNode)
+    (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
+    (projectPreludeChunks : Array String) : TraverseState :=
+  let state := Informal.Math.installProjectPrelude state projectPreludeChunks
+  let state := Nodes.install state nodes
+  DocstringBlocks.install state docstringBlocks
 
 /- Project overviews captured alongside the shared rendering nodes. -/
 namespace RenderOverviews

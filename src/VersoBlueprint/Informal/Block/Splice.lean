@@ -45,8 +45,8 @@ def splicePreparedBlocksIfChanged [Monad m] [MonadStateOf TraverseState m] [Mona
   if finalBlocks.isEmpty && contents.isEmpty then
     set state
     return none
-  let some reserved ← ExtensionDecode.report?
-      (withTraversalIds state (state.ids.insert id))
+  let some reserved ← if state.ids.contains id then pure (some state)
+    else ExtensionDecode.report? (withTraversalIds state (state.ids.insert id))
     | return none
   set reserved
   let guarded ← finalBlocks.mapM (guardNestedGrafts ancestors)

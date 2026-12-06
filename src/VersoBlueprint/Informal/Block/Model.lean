@@ -260,8 +260,6 @@ structure BlockMetadata where
   prUrl : Option String := none
   /-- Tracking issue associated with this informal node, if any. -/
   issueUrl : Option String := none
-  /-- A requested external statement is shown only when capture verifies its current bytes. -/
-  adoptedStatementAvailable : Option Bool := none
 deriving Inhabited, Repr, BEq, FromJson, ToJson, Quote
 
 /--
@@ -355,7 +353,8 @@ structure RenderNode extends BlockMetadata where
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
-  adoptedStatement : StatementBlocksRef := .none
+  /-- Selection key for the verified adopted statement. -/
+  adoptedStatement : Option String := none
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
   statementExternalChecks : ExternalDeclarationChecks := #[]
@@ -447,16 +446,11 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
       else some .missing
     (name, status)
 
-def BlockData.visibleBody (data : BlockData) (blocks : Array α) : Array α :=
-  if data.role == .adoptedStatement && data.adoptedStatementAvailable != some true then
-    #[]
-  else
-    blocks
-
-private def docstringRef (verified : Realizations.DocumentKey → Bool)
-    (source : SourceData.SourceSelection) : StatementBlocksRef :=
+private def docstringKey? (verified : Realizations.DocumentKey → Bool)
+    (source : SourceData.SourceSelection) : Option String := do
   let key := source.selectedDocumentKey
-  if verified key then .docstring (Realizations.Capture.docstringBlockKey key) else .none
+  guard (verified key)
+  return Realizations.Capture.docstringBlockKey key
 
 private def selectDefaultStatement (node : Data.NodeInventory)
     (verified : Realizations.DocumentKey → Bool) : StatementBlocksRef :=
@@ -465,7 +459,8 @@ private def selectDefaultStatement (node : Data.NodeInventory)
     ((node.authoredProseView `statement).map fun body =>
       StatementBlocksRef.authored (.ofBlocks body.blocks)).getD .none
   else
-    ((node.defaultAdoptedStatement? <|> node.ownDocstringStatement?).map (docstringRef verified)).getD .none
+    let key := (node.defaultAdoptedStatement? <|> node.ownDocstringStatement?).bind (docstringKey? verified)
+    (key.map StatementBlocksRef.docstring).getD .none
 
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
@@ -480,9 +475,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     kind := node.kind
     hasAuthoredStatement := node.hasAuthoredStatementBody
     defaultStatement := selectDefaultStatement node verifiedDocstring
-    adoptedStatement := (adoption.map (docstringRef verifiedDocstring)).getD .none
+    adoptedStatement := adoption.bind (docstringKey? verifiedDocstring)
     initialCount := node.count
-    adoptedStatementAvailable := adoption.map fun source => verifiedDocstring source.selectedDocumentKey
     externalRefs := node.nativeRefsOn `statement
     proofExternalRefs := node.nativeRefsOn `proof
     statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
@@ -525,7 +519,7 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
 /-- Default statement occurrence role derived from the node's own provenance
 (shared by `RenderNode.toBlockData` and `RenderingResolution.Facet.ofNode`). -/
 def RenderNode.defaultStatementRole (node : RenderNode) : OccurrenceRole :=
-  if node.adoptedStatementAvailable.isSome && !node.hasAuthoredStatement then
+  if node.adoptedStatement.isSome && !node.hasAuthoredStatement then
     .adoptedStatement
   else .authoredStatement
 

@@ -391,7 +391,6 @@
  * @property {string | null} priority Authored triage priority.
  * @property {string | null} prUrl Associated pull request.
  * @property {string | null} issueUrl Associated tracking issue.
- * @property {boolean | null} adoptedStatementAvailable Current verification of a requested external statement.
  * @property {BlueprintUseRef[]} statementUses Direct statement dependencies.
  * @property {BlueprintUseRef[]} proofUses Direct proof dependencies.
  * @property {BlueprintRelatedEntry[]} uses Related dependencies.

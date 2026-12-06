@@ -16,11 +16,6 @@ open Verso.Genre.Manual
 
 namespace Informal
 
-/-- Compute the display assessment once for each label in this capture. -/
-def Realizations.Capture.Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
-    Lean.NameMap Realizations.NodeAssessment :=
-  snapshot.registry.nodes.foldl (fun map node => map.insert node.label (snapshot.assessmentFor node.label)) {}
-
 /--
 Runtime rendering data captured after project imports. Its nodes become the traversal's
 canonical registry; blocks contain references and presentation settings only.
@@ -59,9 +54,6 @@ elab "blueprint_render_model%" : term => do
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv (← getEnv)
-  let conflicts := Macros.duplicateMacroDefinitions projectTexPreludeChunks
-  unless conflicts.isEmpty do
-    logWarning m!"Conflicting tex_prelude definitions for {String.intercalate ", " conflicts.toList}"
   let model : RenderModel := {
     nodes, graph, summary
     docstringBlocks := snapshot.renderDocstringBlocks
@@ -76,9 +68,7 @@ def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBl
 
 /-- Initialize the same node registry later completed by document traversal. -/
 def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
-  let state := Math.installProjectPrelude state model.projectTexPreludeChunks
-  let state := TraversalIndex.Nodes.install state model.nodes
-  let state := TraversalIndex.DocstringBlocks.install state model.docstringBlocks
+  let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks model.projectTexPreludeChunks
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   TraversalIndex.RenderOverviews.saveData state `summary model.summary
 

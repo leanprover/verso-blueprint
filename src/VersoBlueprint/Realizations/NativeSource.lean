@@ -103,7 +103,7 @@ private def ownDocstringMetadata (name : Name) : CoreM (Except Diagnostic (Strin
   let effective? ← liftM <| Lean.findInternalDocString? env name (includeBuiltin := false)
   match direct, effective? with
   | .inl markdown, some (.inl effective) =>
-    if unsafe ptrEq markdown effective && markdown == effective then return .ok direct
+    if unsafe ptrEq markdown effective then return .ok direct
     else
       return .error <| issue DiagnosticCode.inheritedDocstring name
         "Compiled docstring is inherited from another declaration"

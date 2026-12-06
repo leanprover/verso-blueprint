@@ -31,11 +31,6 @@ deriving Repr, Inhabited
 def NodeInventory.toConcept (node : NodeInventory) (label : Name) (title : String) : Realizations.Node :=
   { toNodeMetadata := node.toNodeMetadata, label, title }
 
-/-- Effective edge metadata for presentation. Validation consumes the original
-scoped {name}`NodeInventory.uses` declarations. -/
-def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
-  UseRef.mergeByLabel #[] ((node.uses.filter (·.role == role)).map (·.reference))
-
 private def NodeInventory.proseBody? (node : NodeInventory) (realization role : Name) : Option InformalBody := Id.run do
   let bodies := node.sources.filterMap fun source =>
     if source.destination.realization.name != realization || source.destination.role != some role then none
@@ -80,6 +75,16 @@ def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
     Option SourceData.SourceSelection :=
   if node.hasAuthoredStatementBody then none
   else node.adoptedStatement?
+
+/-- Adopted dependencies belong to the composed default statement. -/
+def NodeInventory.defaultAdoptedUses (node : NodeInventory) : Array UseRef :=
+  ((node.defaultAdoptedStatement?.bind (·.adoption)).map (·.directUses)).getD #[]
+
+/-- Effective edge metadata for presentation, merged by target label. -/
+def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
+  let explicitUses := (node.uses.filter (·.role == role)).map (·.reference)
+  let adoptedUses := if role == `statement then node.defaultAdoptedUses else #[]
+  UseRef.mergeByLabel #[] (explicitUses ++ adoptedUses)
 
 /-- Native source snapshots at one presentation placement, across all realizations.
 The original association inventory retains the realization and context. -/

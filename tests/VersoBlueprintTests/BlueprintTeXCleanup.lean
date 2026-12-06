@@ -93,6 +93,24 @@ open Informal.TeX.Cleanup
 
 /-- info: true -/
 #guard_msgs in
+#eval show Bool from
+  let (updated, error?) := patchSource "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}"
+  error?.isNone &&
+    updated == "\\documentclass{article}\n% Blueprint TeX prelude\n" ++
+      Informal.TeX.standardMathFallbackPreamble ++
+      "\n% End Blueprint TeX prelude\n\\begin{document}\nText.\n\\end{document}"
+
+/-- info: true -/
+#guard_msgs in
+#eval show Bool from
+  let chunk := r#"\newcommand{\lateTitleMacro}{A}"#
+  let body := "\n\\begin{document}\n\\title{Late title}\n\\maketitle\n\\end{document}"
+  let (updated, error?) := patchSource ("\\documentclass{article}" ++ body) #[chunk]
+  error?.isNone && updated.contains ("\n" ++ chunk ++ "\n") &&
+    updated.endsWith ("\n% End Blueprint TeX prelude" ++ body)
+
+/-- info: true -/
+#guard_msgs in
 #eval
   show Bool from
     let (updated, error?) := patchSource "no title marker"

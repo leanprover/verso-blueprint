@@ -191,10 +191,13 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let some info := env.find? decl
     | throwError "unknown declaration '{decl}'"
   validateDeclKind decl info
-  let docstring? :=
-    if cfg.docstring then (Docstring.directCompiled env decl).toOption.filter Docstring.isNonEmpty
+  let docstring := if cfg.docstring then
+    match Docstring.directCompiled env decl with
+    | .ok doc => if Docstring.isNonEmpty doc then some (Docstring.format doc, Docstring.directUses doc) else none
+    | .error .ambiguous => some (`verso, #[])
+    | .error .missing => none
     else none
-  let directUses := (docstring?.map Docstring.directUses).getD #[]
+  let directUses := (docstring.map (·.2)).getD #[]
   let deps ← resolveAutoDeps decl label cfg directUses
   let opts ← getOptions
   let extRef ←
@@ -218,8 +221,8 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
       placement := `statement, reference := extRef }]
     priority := none
     source }
-  let sources ← docstring?.toArray.mapM fun doc =>
-    Environment.sourceAt label `docstring (some `statement) (Docstring.format doc)
+  let sources ← docstring.toArray.mapM fun (format, directUses) =>
+    Environment.sourceAt label `docstring (some `statement) format
       (.ownDocstring { moduleName, canonical := decl, directUses }) ref
   discard <| Environment.contributeAttribute fact {
     sources

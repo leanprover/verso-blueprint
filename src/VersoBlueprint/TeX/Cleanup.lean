@@ -139,7 +139,14 @@ def patchSourceBase (source : String) : String :=
 
 private def patchSourceWithPreamble (source insertion : String) : String × Option String :=
   let source := patchSourceBase source
-  match insertBeforeFirst source "\n\\title{" ("\n" ++ insertion) with
+  let insertion := "\n" ++ insertion
+  let documentStart := "\n\\begin{document}"
+  let updated := match source.splitOn documentStart with
+    | preamble :: body :: rest =>
+      let preamble := (insertBeforeFirst preamble "\n\\title{" insertion).getD (preamble ++ insertion)
+      some (preamble ++ documentStart ++ String.intercalate documentStart (body :: rest))
+    | _ => insertBeforeFirst source "\n\\title{" insertion
+  match updated with
   | some updated => (updated, none)
   | none => (source, some "marker not found")
 

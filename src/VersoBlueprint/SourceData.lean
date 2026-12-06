@@ -249,6 +249,10 @@ private def destinationIssues (node : Name) (key : RealizationKey) (context : Co
       "Source context must equal its composed realization context")
   return issues
 
+private def SourceDestination.validDocstringTarget (destination : SourceDestination) (moduleName canonical : Name) : Bool :=
+  destination.realization.name != `verso && destination.role == some `statement &&
+    !moduleName.isAnonymous && !canonical.isAnonymous
+
 /-- Structural source assertions available before complete model composition. -/
 def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array Diagnostic := Id.run do
   let subject := source.destination.subject
@@ -280,15 +284,12 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
       issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
   if let some owner := source.ownDocstring then
-    unless source.destination.realization.name != `verso &&
-        source.destination.role == some `statement &&
-        !owner.moduleName.isAnonymous && !owner.canonical.isAnonymous do
+    unless source.destination.validDocstringTarget owner.moduleName owner.canonical do
       issues := issues.push (issue "invalid-own-docstring" subject
         "An attribute docstring requires a non-'verso' prose statement and its owning declaration")
   if let some selection := source.adoption then
-    unless source.destination.realization.name != `verso &&
-        source.destination.role == some `statement &&
-        !selection.consumerModule.isAnonymous && !selection.canonical.isAnonymous do
+    unless source.destination.validDocstringTarget selection.moduleName selection.canonical &&
+        !selection.consumerModule.isAnonymous do
       issues := issues.push (issue "invalid-docstring-adoption" subject
         "Adoption requires one consumer-owned non-'verso' prose statement and a canonical declaration")
   match source.source.ok, source.source.location, source.source.error with

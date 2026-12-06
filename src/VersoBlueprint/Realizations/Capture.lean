@@ -78,7 +78,6 @@ structure Snapshot where
   registry : Registry
   uses : Array SelectedUse
   /-- Verified own docstring selections, including those without canonical review content. -/
-  verifiedDocstrings : Array DocumentKey := #[]
   docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   /-- Source/provider diagnostics are distinct from native proof outcomes. -/
   sourceDiagnostics : SourceDiagnostics := {}
@@ -86,13 +85,13 @@ structure Snapshot where
   nativeChecks : Array NativeLean.CheckedDeclaration := #[]
 
 /-- Display requires verification of this exact selection in the current capture. -/
-def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks := do
-  guard (snapshot.verifiedDocstrings.contains key)
+def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks :=
   snapshot.docstringBlocks[key]?
 
 /-- Prepare the traversal index in canonical selection order. -/
 def Snapshot.renderDocstringBlocks (snapshot : Snapshot) : RenderDocstrings :=
-  RenderDocstrings.ofSelections <| snapshot.verifiedDocstrings.filterMap fun key =>
+  let keys := canonical (snapshot.docstringBlocks.toArray.map (·.1))
+  RenderDocstrings.ofSelections <| keys.filterMap fun key =>
     snapshot.docstringBlocks[key]?.map (docstringBlockKey key, ·)
 
 /-- Aggregate provider errors, including authored documents not used by a node.
@@ -258,10 +257,14 @@ def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment
         selection := use.selected }
       sourceDiagnostics := diagnostics } : NodeAssessmentDetails) }
 
+/-- Compute the display assessment once for each label in this capture. -/
+def Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
+    Lean.NameMap Realizations.NodeAssessment :=
+  snapshot.registry.nodes.foldl (fun map node => map.insert node.label (snapshot.assessmentFor node.label)) {}
+
 private structure Collected where
   input : Input := {}
   observations : Array (Origin × RequirementKey × Observation) := #[]
-  verifiedDocstrings : Array DocumentKey := #[]
   docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   sourceDiagnostics : SourceDiagnostics := {}
   uses : Array UseDeclaration := #[]
@@ -574,13 +577,20 @@ private def prepareNative [Monad m] (providers : Providers m) (step : Declaratio
     return .error #[{ code := DiagnosticCode.ambiguousSource, subject := name.toString, message := "Competing owning sources for the same declaration" }]
   return .ok first
 
+private def adoptedStatementUses (label : Name) (node : Data.NodeInventory) : Array UseDeclaration :=
+  SourceData.usesFor label none `statement node.defaultAdoptedUses
+
 private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic :=
   if !raw.registered.contains node.label then
     some { code := DiagnosticCode.missingSourceEnvelope, subject := node.label.toString
            message := "Accepted concept has no retained source registrations" }
   else if let .error diagnostics := Contributions.resolve node.label raw.facts then
     some { code := DiagnosticCode.producerCollision, subject := node.label.toString, message := reprStr diagnostics }
-  else none
+  else
+    let adopted := adoptedStatementUses node.label node.accepted
+    let (_, conflicts) := (NodeAssembly.mergeUses node.label node.accepted.uses adopted).run #[]
+    conflicts[0]?.map fun message => {
+      code := DiagnosticCode.conflictingDependencyIntents, subject := node.label.toString, message }
 
 private def realizationContext (label : Name) (step : RealizationStep) : Except Diagnostic Context :=
   let contexts := canonical (step.sources.map (·.source.context) ++ step.associations.map (·.context))
@@ -601,6 +611,9 @@ private def Plan.scheduledChecks (p : Plan) : Array (Name × ObjectKey) := Id.ru
         if declaration.hasCheck then requests := requests.push (declaration.check.project, declaration.check.witness)
   return requests
 
+private def ordinaryUses (label : Name) (node : Data.NodeInventory) : Array UseDeclaration :=
+  node.uses ++ adoptedStatementUses label node
+
 private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : ExceptT (Array Diagnostic) m Collected := do
   let mut collected : Collected := {}
   let mut associationsByObject : Std.HashMap ObjectKey (Except (Array Diagnostic) Unit) := {}
@@ -609,7 +622,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
     let accepted := node.accepted
     if let some issue := ordinaryNodeIssue p.raw node then
       full (.error #[issue])
-    let uses := accepted.uses
+    let uses := ordinaryUses label accepted
     collected := { collected with
       input.nodes := collected.input.nodes.push (contribution `node (toJson (Vir.nameKey label))
         (accepted.toConcept label label.toString))
@@ -674,17 +687,17 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
                     message := "Direct native docstring format does not match its authored realization context" }
                   pure (.error diagnostic)
                 else
-                  collected := { collected with
-                    verifiedDocstrings := collected.verifiedDocstrings.push selectedKey
-                    docstringBlocks := collected.docstringBlocks.insert selectedKey documented.preparedBlocks }
                   let registeredUses := source.ownDocstring.map (·.directUses) <|>
                     source.adoption.map (·.directUses)
                   if registeredUses.any (· != documented.directUses) then
-                    collected := { collected with sourceDiagnostics := collected.sourceDiagnostics.addNode label #[{
+                    pure (.error {
                       code := DiagnosticCode.docstringUsesChanged
                       subject := request.name.toString
-                      message := "Compiled docstring references changed since registration; retained the registered dependencies" }] }
-                  pure documented.content
+                      message := "Compiled docstring references changed since registration; retained the registered dependencies" })
+                  else
+                    collected := { collected with
+                      docstringBlocks := collected.docstringBlocks.insert selectedKey documented.preparedBlocks }
+                    pure documented.content
           let selectedValue ← match selectedText with
             | .ok text => pure text
             | .error diagnostic => do
@@ -1019,7 +1032,7 @@ private def assemble [Monad m] (providers : Providers m) (p : Plan) : ExceptT (A
   let collected ← collectOrdinary providers p >>= collectAuthored providers p
   let models := collected.input.realizations.map (·.value)
   for node in p.ordinary do
-    let issues := node.accepted.uses.flatMap (·.issues node.label models)
+    let issues := (ordinaryUses node.label node.accepted).flatMap (·.issues node.label models)
     unless issues.isEmpty do full (.error (canonical issues))
   return collected
 
@@ -1064,7 +1077,6 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
       return { origin, value := { id := origin.id, requirement := key, binding, observation } }
   return {
     registry, uses
-    verifiedDocstrings := canonical collected.verifiedDocstrings
     docstringBlocks := collected.docstringBlocks
     sourceDiagnostics := {
       nodes := canonicalDiagnostics collected.sourceDiagnostics.nodes

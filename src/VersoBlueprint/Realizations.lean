@@ -123,6 +123,8 @@ def ambiguousSource : String := "ambiguous-source"
 def captureFailed : String := "capture-failed"
 /-- The current executable check did not pass. -/
 def checkNotPassed : String := "check-not-passed"
+/-- Equal-authority uses disagree on the intent of a shared dependency. -/
+def conflictingDependencyIntents : String := "conflicting-dependency-intents"
 /-- Several distinct judgments are selected for one review slot. -/
 def conflictingReviewSelections : String := "conflicting-review-selections"
 /-- A selected source or subject has no canonical content. -/

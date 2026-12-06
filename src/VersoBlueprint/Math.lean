@@ -92,11 +92,14 @@ private def mathHtmlAssets (prelude : String) : HtmlAssets :=
         [Macros.blueprintMathJs] }
 
 private def projectPreludeKey : Name := `Informal.Math.projectPrelude
+private def hasProjectPreludeKey : Name := `Informal.Math.hasProjectPrelude
 
 /-- Initialize the project's math assets and retain the ordered prelude in checkpoints. -/
 def installProjectPrelude (state : TraverseState) (chunks : Array String) : TraverseState :=
+  let prelude := Macros.joinChunks chunks
   let state := state.set projectPreludeKey chunks (by decide)
-  state.modifyHtmlAssets (·.combine (mathHtmlAssets (Macros.joinChunks chunks)))
+  let state := state.set hasProjectPreludeKey (!prelude.trimAscii.isEmpty) (by decide)
+  state.modifyHtmlAssets (·.combine (mathHtmlAssets prelude))
 
 def projectPreludeChunks? (state : TraverseState) : Option (Array String) :=
   (state.get? projectPreludeKey).bind Except.toOption
@@ -133,7 +136,10 @@ inline_extension Inline.bpMath (data : BpMathData) where
       let some math ← Informal.ExtensionDecode.decode? (α := BpMathData) data
           (fun _ => s!"Malformed blueprint math payload: {data}")
         | pure .empty
-      let hasPrelude := (projectPrelude? (← HtmlT.state)).any (! ·.trimAscii.isEmpty)
+      let state ← HtmlT.state
+      let hasPrelude : Bool := match (state.get? (α := Bool) hasProjectPreludeKey).bind Except.toOption with
+        | some hasPrelude => hasPrelude
+        | none => (projectPrelude? state).any (! ·.trimAscii.isEmpty)
       pure (mathToHtml math.mode math.source (if hasPrelude then some "default" else none))
 
 /-- The shared Manual extension node for Blueprint math. -/

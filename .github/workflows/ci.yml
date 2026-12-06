@@ -83,8 +83,6 @@ jobs:
             ${{ runner.os }}-lake-deps-
       - name: Install integration test dependencies
         run: python3 -m pip install -r tests/integration/requirements.txt
-      - name: Install widget test dependencies
-        run: npm ci
       - name: Verify contribution and assembly laws
         run: >
           ./scripts/lean-low-priority lake build
