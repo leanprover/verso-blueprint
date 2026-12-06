@@ -15,7 +15,7 @@ import VersoManual
 
 import VersoBlueprint.Commands.Common
 import VersoBlueprint.Data
-import VersoBlueprint.Docstring.Manual
+import VersoBlueprint.Docstring.References
 import VersoBlueprint.Environment
 import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
@@ -23,6 +23,7 @@ import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Block.RelatedPanel
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.Block.Store
+import VersoBlueprint.Informal.Block.Splice
 import VersoBlueprint.Informal.Block.Traversal
 import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.Informal.ExternalCode
@@ -72,7 +73,6 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
         let ctxt ← HtmlT.context
         let some data ← ExtensionDecode.report? (RenderingResolution.occurrence s occurrence (some ctxt))
           | pure .empty
-        let blocks := data.visibleBody blocks
         let markup :=
           (Informal.TraversalIndex.ExternalMarkup.data? s data.label).map (·.markup.toArray) |>.getD #[]
         let selectedMarkupAndContent? :=
@@ -150,14 +150,21 @@ block_extension Block.informal (data : BlockOccurrence) where
   -- localContentItem _ _ _ := none
   data := toJson data
   usePackages := Informal.TeX.standardMathUsePackages
-  traverse id data _contents := do
+  traverse id data contents := do
     -- XXX: (maybe) lift the Except into the main monad error thread
     match ← ExtensionDecode.decode? (α := BlockOccurrence) data
         (fun err => s!"Malformed data ({err}): {data}") with
     | none =>
       pure none
     | some occurrence =>
-      registerTraversedBlock id occurrence _contents
+      if occurrence.role == .adoptedStatement then
+        let state ← get
+        let selected := (TraversalIndex.Nodes.node? state occurrence.label).bind (·.adoptedStatement) |>.bind
+          (TraversalIndex.DocstringBlocks.lookup? state)
+        if let some updated ← splicePreparedBlocksIfChanged id
+            (Block.informal occurrence) contents selected #[(occurrence.label, "statement")] then
+          return some updated
+      registerTraversedBlock id occurrence contents
       return none
   toTeX := some <| fun _goI goB _id data blocks => do
       let .ok occurrence := fromJson? (α := BlockOccurrence) data
@@ -167,7 +174,7 @@ block_extension Block.informal (data : BlockOccurrence) where
       let some data ← ExtensionDecode.report? (RenderingResolution.occurrence st occurrence)
         | pure .empty
       let title := data.displayTitle st
-      let body ← (data.visibleBody blocks).mapM goB
+      let body ← blocks.mapM goB
       pure <| Informal.TeX.quotedBlock title body
   extraCss := Informal.Block.Assets.blockCssAssets
   extraJs := Informal.Block.Assets.blockJsAssets
@@ -253,37 +260,20 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count) ←
       Environment.withDirective
-        (return { (← cfg.resolveForDirective kind isProof) with hasAuthoredBody }) blockRef do
+        (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents
-        let (adoptedBlocks, adoptedTerms?) ← match cfg.leanDocstring with
-          | none => pure (#[], none)
-          | some raw => do
-            let env ← getEnv
-            let name := raw.trimAscii.toString.toName
-            match Docstring.directCompiled env name with
-            | .ok doc =>
-              let (docBlocks, deps, _) ← liftM <| Docstring.statementBlocks doc
-              for dependency in deps do
-                Environment.addUse blockRef dependency
-              let terms ← liftM <| Docstring.persistedManualBlockTerms docBlocks
-              pure (docBlocks, some (← `(#[$terms,*])))
-            | .error _ =>
-              pure (#[], some (← `(#[])))
         let (blocks, retainedContents) ←
-          if !parsedContents.body.isEmpty then
+          if parsedContents.body.isEmpty then pure (#[], ← `(#[]))
+          else
             let terms ← parsedContents.body.mapM elabBlock
             liftM <| retainElaboratedBlocks terms
-          else
-            match adoptedTerms? with
-            | some adoptedTerms => pure (#[], adoptedTerms)
-            | none => pure (#[], ← `(#[]))
         let sourceText := do
           let first ← parsedContents.body[0]?
           let last ← parsedContents.body.back?
           (SourceData.originalSourceSpan? first.raw last.raw).map (·.trimAscii.toString)
         pure {
           value := (retainedContents, parsedContents.sourceRef?)
-          blocks, adoptedBlocks, sourceText
+          blocks, sourceText
         }
       | return ← ``(Block.concat #[])
     let opts ← getOptions

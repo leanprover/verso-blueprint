@@ -8,7 +8,7 @@ import Lean
 import Lean.DocString.Extension
 import VersoManual
 import VersoBlueprint.DependencyAnalysis
-import VersoBlueprint.Docstring.Manual
+import VersoBlueprint.Docstring.References
 import VersoBlueprint.Environment
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.LabelNameParsing
@@ -135,16 +135,6 @@ private def elabBlueprintConfig (decl : Name) : Syntax → CoreM BlueprintAttrCo
     elabBlueprintOptions { label := defaultLabelForDecl decl } opts
   | _ => throwError "invalid syntax for '[blueprint]' attribute"
 
-private def statementFromDocstring? (decl : Name) :
-    CoreM (Option (Data.InformalBody × Array Data.UseRef × Name)) := do
-  let env ← getEnv
-  let .ok internalDoc := Informal.Docstring.directCompiled env decl | return none
-  let (blocks, deps, format) ← Informal.Docstring.statementBlocks internalDoc
-  if blocks.isEmpty then
-    pure none
-  else
-    pure <| some ({ blocks }, deps, format)
-
 private def labelsForManualTarget
     (currentDecl currentLabel : Name) (target : AutoDepTarget) : CoreM (Array Data.Label) := do
   match target with
@@ -197,11 +187,18 @@ private def resolveAutoDeps
 private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
   let decl := decl.eraseMacroScopes
   let label := cfg.label.eraseMacroScopes
-  let some info := (← getEnv).find? decl
+  let env ← getEnv
+  let some info := env.find? decl
     | throwError "unknown declaration '{decl}'"
   validateDeclKind decl info
-  let docstring? ← if cfg.docstring then statementFromDocstring? decl else pure none
-  let deps ← resolveAutoDeps decl label cfg (docstring?.map (fun (_, deps, _) => deps) |>.getD #[])
+  let docstring := if cfg.docstring then
+    match Docstring.directCompiled env decl with
+    | .ok doc => if Docstring.isNonEmpty doc then some (Docstring.format doc, Docstring.directUses doc) else none
+    | .error .ambiguous => some (`verso, #[])
+    | .error .missing => none
+    else none
+  let directUses := (docstring.map (·.2)).getD #[]
+  let deps ← resolveAutoDeps decl label cfg directUses
   let opts ← getOptions
   let extRef ←
     registerExternalRefAtCurrentDir opts (Data.ExternalRef.ofName decl .blueprintAttr)
@@ -224,9 +221,9 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
       placement := `statement, reference := extRef }]
     priority := none
     source }
-  let sources ← docstring?.toArray.mapM fun (body, _, format) => do
+  let sources ← docstring.toArray.mapM fun (format, directUses) =>
     Environment.sourceAt label `docstring (some `statement) format
-      (.prose body (.attribute { moduleName, canonical := decl })) ref
+      (.ownDocstring { moduleName, canonical := decl, directUses }) ref
   discard <| Environment.contributeAttribute fact {
     sources
     uses := deps }

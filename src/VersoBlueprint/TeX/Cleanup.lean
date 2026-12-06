@@ -5,62 +5,29 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
-import Std.Data.HashSet
 import VersoManual
-import VersoBlueprint.Math
+import VersoBlueprint.Macros
+import VersoBlueprint.TeX
 
 namespace Informal.TeX.Cleanup
 
-open Lean Verso Doc
-open Verso.Genre Manual
+open Verso
 
-private def insertNonempty (items : Std.HashSet String) (item : String) : Std.HashSet String :=
-  if item.trimAscii.isEmpty then items else items.insert item
+private def insertChunk (items : Array String) (item : String) : Array String :=
+  let item := item.trimAscii.toString
+  if item.isEmpty || items.contains item then items else items.push item
 
-private partial def collectBpMathTeXPreludesInline
-    (items : Std.HashSet String) : Doc.Inline Manual → Std.HashSet String
-  | .text .. | .code .. | .math .. | .linebreak .. | .image .. => items
-  | .emph inlines | .bold inlines | .concat inlines =>
-      inlines.foldl collectBpMathTeXPreludesInline items
-  | .link inlines _ | .footnote _ inlines =>
-      inlines.foldl collectBpMathTeXPreludesInline items
-  | .other inline inlines =>
-      let items := inlines.foldl collectBpMathTeXPreludesInline items
-      if inline.name == ``Informal.Math.Inline.bpMath then
-        match fromJson? (α := Informal.Math.BpMathData) inline.data with
-        | .ok data => insertNonempty items (Informal.TeX.withStandardMathFallbacks data.texPrelude)
-        | .error _ => items
-      else
-        items
+private def standardMathPackageChecks : List String :=
+  Informal.TeX.standardMathPackages.map fun pkg =>
+    "\\IfPackageLoadedTF{" ++ pkg ++ "}{}{" ++ Informal.TeX.usePackage pkg ++ "}"
 
-private partial def collectBpMathTeXPreludesBlock
-    (items : Std.HashSet String) : Doc.Block Manual → Std.HashSet String
-  | .para inlines => inlines.foldl collectBpMathTeXPreludesInline items
-  | .code .. => items
-  | .blockquote blocks | .concat blocks | .other _ blocks =>
-      blocks.foldl collectBpMathTeXPreludesBlock items
-  | .ul listItems | .ol _ listItems =>
-      listItems.foldl (init := items) fun items item =>
-        item.contents.foldl collectBpMathTeXPreludesBlock items
-  | .dl descItems =>
-      descItems.foldl (init := items) fun items item =>
-        let items := item.term.foldl collectBpMathTeXPreludesInline items
-        item.desc.foldl collectBpMathTeXPreludesBlock items
-
-private partial def collectBpMathTeXPreludesPart
-    (items : Std.HashSet String) (part : Part Manual) : Std.HashSet String :=
-  let items := part.title.foldl collectBpMathTeXPreludesInline items
-  let items := part.content.foldl collectBpMathTeXPreludesBlock items
-  part.subParts.foldl collectBpMathTeXPreludesPart items
-
-def blueprintTeXPreambleInsertion (text : Part Manual) : Option String :=
-  let preludes := collectBpMathTeXPreludesPart {} text |>.toArray
-  if preludes.isEmpty then
-    none
-  else
-    let preludes := preludes.qsort (· < ·)
-    some <| String.intercalate "\n" <|
-      ["% Blueprint TeX prelude"] ++ preludes.toList ++ ["% End Blueprint TeX prelude"]
+private def blueprintTeXPreambleInsertion (projectPreludeChunks : Array String) : String :=
+  let chunks := projectPreludeChunks.foldl insertChunk #[]
+  let projectPrelude := Macros.joinChunks chunks
+  let packageChecks := if chunks.isEmpty then [] else standardMathPackageChecks
+  String.intercalate "\n" <| ["% Blueprint TeX prelude"] ++ packageChecks ++ [
+    Informal.TeX.withStandardMathFallbacks projectPrelude,
+    "% End Blueprint TeX prelude"]
 
 def insertBeforeFirst (source marker insertion : String) : Option String :=
   match source.splitOn marker with
@@ -170,27 +137,29 @@ def simplifyDiagnosticDecorations (source : String) : String :=
 def patchSourceBase (source : String) : String :=
   simplifyDiagnosticDecorations <| compactVerbatimBlocks <| stripLineStartDisplayFences source
 
-def patchSourceWithPreamble (source : String) (insertion? : Option String) :
-    String × Option String :=
+private def patchSourceWithPreamble (source insertion : String) : String × Option String :=
   let source := patchSourceBase source
-  match insertion? with
-  | none => (source, none)
-  | some insertion =>
-      let marker := "\n\\title{"
-      match insertBeforeFirst source marker ("\n" ++ insertion) with
-      | some updated => (updated, none)
-      | none => (source, some "marker not found")
+  let insertion := "\n" ++ insertion
+  let documentStart := "\n\\begin{document}"
+  let updated := match source.splitOn documentStart with
+    | preamble :: body :: rest =>
+      let preamble := (insertBeforeFirst preamble "\n\\title{" insertion).getD (preamble ++ insertion)
+      some (preamble ++ documentStart ++ String.intercalate documentStart (body :: rest))
+    | _ => insertBeforeFirst source "\n\\title{" insertion
+  match updated with
+  | some updated => (updated, none)
+  | none => (source, some "marker not found")
 
-def patchSource (source : String) (text : Part Manual) : String × Option String :=
-  patchSourceWithPreamble source (blueprintTeXPreambleInsertion text)
+def patchSource (source : String) (projectPreludeChunks : Array String := #[]) : String × Option String :=
+  patchSourceWithPreamble source (blueprintTeXPreambleInsertion projectPreludeChunks)
 
 def patchFile (cfg : Verso.Genre.Manual.Config)
-    (text : Part Manual) : BuildLogT IO Unit := do
+    (projectPreludeChunks : Array String := #[]) : BuildLogT IO Unit := do
   let texPath := cfg.destination / "tex" / "main.tex"
   unless ← texPath.pathExists do
     return
   let original ← IO.FS.readFile texPath
-  let (updated, error?) := patchSource original text
+  let (updated, error?) := patchSource original projectPreludeChunks
   if let some error := error? then
     Verso.reportError s!"Could not insert Blueprint TeX prelude in {texPath}: {error}"
   unless updated == original do

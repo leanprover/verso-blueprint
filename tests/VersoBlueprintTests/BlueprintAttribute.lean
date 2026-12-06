@@ -54,13 +54,13 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
     pure (
       theoremNode.kind == .theorem &&
       theoremNode.hasAssociatedCode &&
-      (theoremNode.proseView `docstring `statement).isSome &&
+      (theoremNode.ownDocstringStatement?).isSome &&
       definitionNode.kind == .definition &&
       definitionNode.hasAssociatedCode &&
-      (definitionNode.proseView `docstring `statement).isSome &&
+      (definitionNode.ownDocstringStatement?).isSome &&
       inductiveNode.kind == .definition &&
       inductiveNode.hasAssociatedCode &&
-      (inductiveNode.proseView `docstring `statement).isSome &&
+      (inductiveNode.ownDocstringStatement?).isSome &&
       undocumentedNode.kind == .definition &&
       undocumentedNode.hasAssociatedCode
     )
@@ -174,11 +174,11 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
           `Verso.VersoBlueprintTests.BlueprintAttribute.Provider.exportedInductive
           .definition inductiveNode
 
-/-- Imported statement payloads should keep empty deps and at least one preview source. -/
+/-- Imported registrations retain the typed docstring reference and its dependencies. -/
 private def importedStatementExportOk (node : Informal.Data.NodeInventory) : Bool :=
-  match node.proseView `docstring `statement with
-  | some st => (node.usesOn `statement).isEmpty &&
-      st.hasBody
+  match node.ownDocstringStatement? with
+  | some source => (node.usesOn `statement).isEmpty &&
+      (match source.payload with | .ownDocstring _ => true | _ => false)
   | none => false
 
 /-- info: true -/

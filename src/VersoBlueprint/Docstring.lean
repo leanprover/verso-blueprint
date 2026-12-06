@@ -15,10 +15,9 @@ private def mathAttrs (mode : Lean.Doc.MathMode) (texPrelude : String) :
     "bp_math " ++ match mode with
       | .inline => "inline"
       | .display => "display"
-  if texPrelude.isEmpty then
-    #[("class", classes)]
-  else
-    #[("class", classes), ("data-bp-tex-prelude", texPrelude)]
+  let projectAttrs := #[("class", classes), ("data-bp-tex-prelude-id", "default")]
+  if texPrelude.isEmpty then projectAttrs
+  else projectAttrs.push ("data-bp-tex-prelude", texPrelude)
 
 private def elaboratedDocstringGenre : Verso.Doc.Genre where
   PartMetadata := Empty

@@ -393,9 +393,11 @@ def main() -> int:
         fail("missing Verso-docstring external code panel")
     if "<strong>structural external-panel docstring</strong>" not in verso_docstring_panel:
         fail("Verso-docstring panel missing structural emphasis")
-    if '<code class="bp_math inline">6 + 1 = 7</code>' not in verso_docstring_panel:
+    inline_math = '<code class="bp_math inline" data-bp-tex-prelude-id="default">'
+    display_math = '<code class="bp_math display" data-bp-tex-prelude-id="default">'
+    if f"{inline_math}6 + 1 = 7</code>" not in verso_docstring_panel:
         fail("Verso-docstring panel missing structural inline mathematics")
-    if '<code class="bp_math display">6 + 2 = 8</code>' not in verso_docstring_panel:
+    if f"{display_math}6 + 2 = 8</code>" not in verso_docstring_panel:
         fail("Verso-docstring panel missing structural display mathematics")
     if verso_docstring_panel.count("structural panel item") < 2:
         fail("Verso-docstring panel missing structural list items")
@@ -417,7 +419,7 @@ def main() -> int:
         fail("Verso structure panel missing structural declaration emphasis")
     if "<strong>structural field docstring</strong>" not in verso_structure_panel:
         fail("Verso structure panel missing structural field emphasis")
-    if '<code class="bp_math inline">8 + 1 = 9</code>' not in verso_structure_panel:
+    if f"{inline_math}8 + 1 = 9</code>" not in verso_structure_panel:
         fail("Verso structure panel missing structural field mathematics")
 
     theorem_docstring_panel = next(

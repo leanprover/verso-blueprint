@@ -4,9 +4,9 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoManual.Markdown
+import Verso.Output.Html.Markdown
 import VersoBlueprint.Docstring.Compiled
-import VersoBlueprint.Docstring.References
+import VersoBlueprint.Informal.Reference
 import VersoBlueprint.Math
 
 namespace Informal.Docstring
@@ -16,119 +16,143 @@ open Lean
 private abbrev ManualInline := Verso.Doc.Inline Verso.Genre.Manual
 private abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
-mutual
+open Verso Doc Elab
+open Verso.Genre Manual
 
-private partial def inlineToManual
-    (inl : Lean.Doc.Inline Lean.ElabInline) : StateT (Array Data.UseRef) CoreM ManualInline := do
-  match inl with
-  | .text s => return .text s
-  | .emph content => return .emph (← content.mapM inlineToManual)
-  | .bold content => return .bold (← content.mapM inlineToManual)
-  | .code s => return .code s
-  | .math .inline s => Informal.Math.mkBpMathInline .inline s
-  | .math .display s => Informal.Math.mkBpMathInline .display s
-  | .linebreak s => return .linebreak s
-  | .link content url => return .link (← content.mapM inlineToManual) url
-  | .footnote name content => return .footnote name (← content.mapM inlineToManual)
-  | .image alt url => return .image alt url
-  | .concat content => return .concat (← content.mapM inlineToManual)
-  | .other extension content =>
-    let content ← content.mapM inlineToManual
+open Verso.Output.Html.Markdown (attrText plain)
+
+/-- Mirror Verso's private Markdown scheme detection, including its treatment
+of ASCII whitespace and controls. -/
+private def urlScheme? (url : String) : Option String :=
+  let compact := url.toList.filter (·.toNat > 0x20)
+  let scheme := compact.takeWhile (fun c => c != ':' && c != '/' && c != '?' && c != '#')
+  if compact[scheme.length]? == some ':' then some (String.ofList scheme).toLower else none
+
+private def linkSchemes : List String := ["http", "https", "mailto"]
+private def imageSchemes : List String := linkSchemes ++ ["data"]
+
+private def allowedUrl? (schemes : List String) (url : String) : Option String :=
+  if (urlScheme? url).all schemes.contains then some url else none
+
+private structure ExternalImage where
+  url : String
+  alt : String
+  deriving FromJson, ToJson
+
+-- LaTeX cannot load these URLs as local files.
+inline_extension Inline.bpExternalImage (image : ExternalImage) where
+  data := toJson image
+  traverse := fun _ _ _ => pure none
+  toHtml := some <| fun _go _id data _contents => do
+    let some { url, alt } ← ExtensionDecode.decode? (α := ExternalImage) data
+        (fun error => s!"Malformed docstring image: {error}")
+      | pure .empty
+    pure (.element "img" #[("src", url), ("alt", alt)] .empty)
+  toTeX := some <| fun _go _id data _contents => do
+    let some image ← ExtensionDecode.decode? (α := ExternalImage) data
+        (fun error => s!"Malformed docstring image: {error}")
+      | pure .empty
+    pure (.text (if image.alt.trimAscii.isEmpty then "[image]" else image.alt))
+
+private def isPlainLocalImagePath (url : String) : Bool :=
+  let compact := url.toList.filter (·.toNat > 0x20)
+  !compact.isEmpty &&
+    !(compact[0]? == some '/' && compact[1]? == some '/') &&
+    !compact.contains '?' && !compact.contains '#'
+
+private def docstringImage? (alt url : String) : Option ManualInline :=
+  match urlScheme? url with
+  | none =>
+    if isPlainLocalImagePath url then
+      some (.image alt url)
+    else
+      some (.other (Inline.bpExternalImage { url, alt }) #[])
+  | some scheme => if imageSchemes.contains scheme then
+      some (.other (Inline.bpExternalImage { url, alt }) #[])
+    else none
+
+private partial def versoInlineToManual : Lean.Doc.Inline Lean.ElabInline → ManualInline
+  | .text s => .text s
+  | .emph content => .emph (content.map versoInlineToManual)
+  | .bold content => .bold (content.map versoInlineToManual)
+  | .code s => .code s
+  | .math mode s => Informal.Math.bpMathInline { mode, source := s }
+  | .linebreak s => .linebreak s
+  | .link content url => .link (content.map versoInlineToManual) url
+  | .footnote name content => .footnote name (content.map versoInlineToManual)
+  | .image alt url => (docstringImage? alt url).getD (.text (if alt.isEmpty then url else alt))
+  | .concat content => .concat (content.map versoInlineToManual)
+  | .other extension children => Id.run do
+    let content := children.map versoInlineToManual
     if let .custom payload := extension then
       if let some reference := payload.get? Reference then
-        if let .inr dependency := reference.target then
-          -- Preserve every dependency observation for the contribution reducer.
-          modify fun deps => deps.push dependency
-        return nodeReference reference.label (if reference.hasCustomText then content else #[])
+        return nodeReference (reference.target.elim id (·.label))
+          (if reference.hasCustomText then content else #[])
     return .concat content
 
-private partial def listItemToManual
-    (item : Lean.Doc.ListItem (Lean.Doc.Block Lean.ElabInline Lean.ElabBlock)) :
-    StateT (Array Data.UseRef) CoreM (Verso.Doc.ListItem ManualBlock) := do
-  return .mk (← item.contents.mapM blockToManual)
+private partial def versoBlockToManual : Lean.Doc.Block Lean.ElabInline Lean.ElabBlock → ManualBlock
+  | .para contents => .para (contents.map versoInlineToManual)
+  | .code content => .code content
+  | .ul items => .ul (items.map fun item => ⟨item.contents.map versoBlockToManual⟩)
+  | .ol start items => .ol start (items.map fun item => ⟨item.contents.map versoBlockToManual⟩)
+  | .dl items => .dl (items.map fun item =>
+    ⟨item.term.map versoInlineToManual, item.desc.map versoBlockToManual⟩)
+  | .blockquote items => .blockquote (items.map versoBlockToManual)
+  | .concat content | .other _ content => .concat (content.map versoBlockToManual)
 
-private partial def descItemToManual
-    (item :
-      Lean.Doc.DescItem
-        (Lean.Doc.Inline Lean.ElabInline)
-        (Lean.Doc.Block Lean.ElabInline Lean.ElabBlock)) :
-    StateT (Array Data.UseRef) CoreM (Verso.Doc.DescItem ManualInline ManualBlock) := do
-  return .mk (← item.term.mapM inlineToManual) (← item.desc.mapM blockToManual)
+private partial def partToManualBlocks
+    (part : Lean.Doc.Part Lean.ElabInline Lean.ElabBlock Empty) : Array ManualBlock :=
+  let title := if part.title.isEmpty then #[] else #[.para #[.bold (part.title.map versoInlineToManual)]]
+  title ++ part.content.map versoBlockToManual ++ part.subParts.flatMap partToManualBlocks
 
-private partial def blockToManual
-    (block : Lean.Doc.Block Lean.ElabInline Lean.ElabBlock) :
-    StateT (Array Data.UseRef) CoreM ManualBlock := do
-  match block with
-  | .para contents => return .para (← contents.mapM inlineToManual)
-  | .code content => return .code content
-  | .ul items => return .ul (← items.mapM listItemToManual)
-  | .ol start items => return .ol start (← items.mapM listItemToManual)
-  | .dl items => return .dl (← items.mapM descItemToManual)
-  | .blockquote items => return .blockquote (← items.mapM blockToManual)
-  -- Extensions without a Manual adapter retain their converted child content.
-  | .concat content | .other _ content => return .concat (← content.mapM blockToManual)
+private partial def markdownInlineToManual : MD4Lean.Text → ManualInline
+  | .normal text | .softbr text => .text text
+  | .nullchar => .text "�"
+  | .br text => .linebreak text
+  | .entity entity => .text (Verso.Output.Html.decodeEntity? entity |>.getD entity)
+  | .em children => .emph (children.map markdownInlineToManual)
+  | .strong children => .bold (children.map markdownInlineToManual)
+  | .del children | .u children | .wikiLink _ children => .concat (children.map markdownInlineToManual)
+  | .a href _ _ children =>
+    let label := children.map markdownInlineToManual
+    match allowedUrl? linkSchemes (attrText href) with
+    | some url => .link label url
+    | none => .concat label
+  | .img src _ alt =>
+    let source := attrText src
+    match docstringImage? (plain alt) source with
+    | some image => image
+    | none => if alt.isEmpty then .text source else .concat (alt.map markdownInlineToManual)
+  | .code text => .code (String.join text.toList)
+  | .latexMath text => Informal.Math.bpMathInline { mode := .inline, source := String.join text.toList }
+  | .latexMathDisplay text => Informal.Math.bpMathInline { mode := .display, source := String.join text.toList }
 
-end
+private partial def markdownBlockToManual : MD4Lean.Block → ManualBlock
+  | .p children => .para (children.map markdownInlineToManual)
+  | .header level children =>
+    let title := children.map markdownInlineToManual
+    .para #[if level == 1 then .bold title else .emph title]
+  | .ul _ _ items => .ul (items.map fun item => ⟨item.contents.map markdownBlockToManual⟩)
+  | .ol _ start _ items => .ol start (items.map fun item => ⟨item.contents.map markdownBlockToManual⟩)
+  | .blockquote children => .blockquote (children.map markdownBlockToManual)
+  | .code _ _ _ lines => .code (String.join lines.toList)
+  | .html lines => .para #[.text (String.join lines.toList)]
+  | .hr => .para #[.text "---"]
+  | .table head rows =>
+    .concat <| (#[head] ++ rows).map fun row =>
+      let cells : List ManualInline := row.toList.map fun cell => .concat (cell.map markdownInlineToManual)
+      .para (cells.intersperse (.text " | ")).toArray
 
-/--
-Convert an elaborated Verso docstring into the Manual blocks used by an
-attribute-owned Blueprint statement.
-
-The conversion preserves structural nodes and Blueprint references, collecting
-statement dependencies without a directive stack. Other custom extensions use
-their fallback children. Link destinations and numbering are resolved in traversal.
--/
-partial def versoDocstringToManualBlocks
-    (doc : Lean.VersoDocString) : CoreM (Array ManualBlock × Array Data.UseRef) :=
-  (do
-    let mut blocks ← doc.text.mapM blockToManual
-    for part in doc.subsections do
-      blocks := blocks ++ (← partToManualBlocks part)
-    pure blocks).run #[]
-where
-  partToManualBlocks
-      (part : Lean.Doc.Part Lean.ElabInline Lean.ElabBlock Empty) :
-      StateT (Array Data.UseRef) CoreM (Array ManualBlock) := do
-    let mut out : Array ManualBlock := #[]
-    if !part.title.isEmpty then
-      let title ← part.title.mapM inlineToManual
-      out := out.push (.para #[.bold title])
-    out := out ++ (← part.content.mapM blockToManual)
-    for child in part.subParts do
-      out := out ++ (← partToManualBlocks child)
-    pure out
-
-/-- Presentation from a compiled direct docstring. Capture separately verifies
-source selection and decides whether an adopted statement can be displayed. -/
-def statementBlocks (internalDoc : String ⊕ Lean.VersoDocString) :
-    CoreM (Array ManualBlock × Array Data.UseRef × Name) := do
-  match internalDoc with
-  | .inl doc => do
+/-- Convert compiled documentation to Manual blocks, retaining fallback content
+for extensions without a Manual adapter. Project macros are installed by the renderer. -/
+def manualBlocks : String ⊕ Lean.VersoDocString → Array ManualBlock
+  | .inl doc => Id.run do
     let doc := doc.trimAscii.toString
-    if doc.isEmpty then return (#[], #[], `markdown)
-    let fallback : Array ManualBlock := #[.para #[.text doc]]
-    let some ast := MD4Lean.parse doc | return (fallback, #[], `markdown)
-    let blocks := ast.blocks.mapM fun block =>
-      Verso.Genre.Manual.Markdown.blockFromMarkdown' block
-        (handleHeaders := Verso.Genre.Manual.Markdown.strongEmphHeaders')
-    return (blocks.toOption.getD fallback, #[], `markdown)
-  | .inr doc => do
-    let (blocks, deps) ← versoDocstringToManualBlocks doc
-    return (blocks, deps, `verso)
-
-/-- Decode the serialized Manual AST used at the final document term boundary. -/
-def decodePersistedManualBlock (jsonText : String) : Except String ManualBlock :=
-  Json.parse jsonText >>= fromJson?
-
-/-- Validate imported blocks before emitting their closed reconstruction terms. -/
-public meta def persistedManualBlockTermFromJson (jsonText : String) : CoreM (TSyntax `term) := do
-  match decodePersistedManualBlock jsonText with
-  | .error error => throwError "Blueprint persisted statement block could not be decoded: {error}"
-  | .ok _ =>
-    `((Informal.Docstring.decodePersistedManualBlock $(quote jsonText)).toOption.get!)
-
-public meta def persistedManualBlockTerms (blocks : Array ManualBlock) :
-    CoreM (Array (TSyntax `term)) :=
-  blocks.mapM fun block => persistedManualBlockTermFromJson (toJson block).compress
+    if doc.isEmpty then return #[]
+    let some ast := Verso.Output.Html.Markdown.parse doc (math := true)
+      | return #[.para #[.text doc]]
+    return ast.blocks.map markdownBlockToManual
+  | .inr doc =>
+    doc.text.map versoBlockToManual ++ doc.subsections.flatMap partToManualBlocks
 
 end Informal.Docstring

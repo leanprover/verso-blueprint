@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.Realizations.PreparedBlocks
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.PreviewCache
@@ -259,8 +260,6 @@ structure BlockMetadata where
   prUrl : Option String := none
   /-- Tracking issue associated with this informal node, if any. -/
   issueUrl : Option String := none
-  /-- A requested external statement is shown only when capture verifies its current bytes. -/
-  adoptedStatementAvailable : Option Bool := none
 deriving Inhabited, Repr, BEq, FromJson, ToJson, Quote
 
 /--
@@ -327,6 +326,21 @@ deriving FromJson, ToJson, Quote
 def BlockOccurrence.isProof (occurrence : BlockOccurrence) : Bool :=
   occurrence.role.isProof
 
+/-- The selected statement body. Compiled docstrings share the traversal store. -/
+inductive StatementBlocksRef where
+  | none
+  | authored (prepared : Realizations.Capture.PreparedBlocks)
+  | docstring (key : String)
+deriving Inhabited, FromJson, ToJson
+
+def StatementBlocksRef.resolve? (ref : StatementBlocksRef)
+    (lookup : String → Option Realizations.Capture.PreparedBlocks) :
+    Option Realizations.Capture.PreparedBlocks :=
+  match ref with
+  | .none => Option.none
+  | .authored prepared => some prepared
+  | .docstring key => lookup key
+
 /--
 The shared node record used by capture, traversal, and manifest construction.
 Traversal supplies the canonical occurrence; semantic metadata is captured once.
@@ -338,10 +352,9 @@ structure RenderNode extends BlockMetadata where
   assessment : Option Realizations.NodeAssessment := none
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
-  /-- Final selected default statement blocks for attribute-backed nodes, so
-  `{blueprint_node}` placements resolve lazily against the captured final
-  source during traversal rather than baking elaboration-time blocks. -/
-  defaultStatementBlocks : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) := none
+  defaultStatement : StatementBlocksRef := .none
+  /-- Selection key for the verified adopted statement. -/
+  adoptedStatement : Option String := none
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
   statementExternalChecks : ExternalDeclarationChecks := #[]
@@ -370,7 +383,7 @@ def BlockData.isProof (data : BlockData) : Bool :=
 `xref.json` and `find/index.html`. Intentionally does NOT extend
 `BlockMetadata` or `BlockPresentation`, so build-machine paths
 (`sourceLocation`), source refs, folding/numbering config, `codeData`,
-`defaultStatementBlocks`, and internal occurrence roles cannot leak into
+`defaultStatement`, `adoptedStatement`, and internal occurrence roles cannot leak into
 public cross-reference exports. -/
 structure PublicXrefData where
   label : Data.Label
@@ -433,27 +446,21 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
       else some .missing
     (name, status)
 
-def BlockData.visibleBody (data : BlockData) (blocks : Array α) : Array α :=
-  if data.role == .adoptedStatement && data.adoptedStatementAvailable != some true then
-    #[]
-  else
-    blocks
+private def docstringKey? (verified : Realizations.DocumentKey → Bool)
+    (source : SourceData.SourceSelection) : Option String := do
+  let key := source.selectedDocumentKey
+  guard (verified key)
+  return Realizations.Capture.docstringBlockKey key
 
-/-- Select the final default statement blocks for an attribute-backed node.
-Single source of truth shared by `RenderNode.ofNode` and `TraversalIndex.capture`. -/
-def selectDefaultStatementBlocks (node : Data.NodeInventory)
-    (verifiedAdoption : Bool := false) : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) :=
-  if !node.hasAttributeAssociations then none
+private def selectDefaultStatement (node : Data.NodeInventory)
+    (verified : Realizations.DocumentKey → Bool) : StatementBlocksRef :=
+  if !node.hasAttributeAssociations then .none
   else if node.hasAuthoredStatementBody then
-    (node.authoredProseView `statement).map (·.blocks)
-  else if let some source := node.defaultAdoptedStatement? then
-    if verifiedAdoption then
-      match source.payload with
-      | .prose body (.adopted _) => some body.blocks
-      | _ => some #[]
-    else some #[]
+    ((node.authoredProseView `statement).map fun body =>
+      StatementBlocksRef.authored (.ofBlocks body.blocks)).getD .none
   else
-    (node.defaultProseView `statement).map (·.blocks)
+    let key := (node.defaultAdoptedStatement? <|> node.ownDocstringStatement?).bind (docstringKey? verified)
+    (key.map StatementBlocksRef.docstring).getD .none
 
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
@@ -461,16 +468,15 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (assessment : Option Realizations.NodeAssessment := none)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
-    (adoptedStatementAvailable? : Option Bool := none) : RenderNode :=
-  let adoptedAvailable :=
-    if node.adoptedStatement?.isSome then some (adoptedStatementAvailable?.getD false) else none
+    (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false) : RenderNode :=
+  let adoption := node.adoptedStatement?
   {
     label
     kind := node.kind
     hasAuthoredStatement := node.hasAuthoredStatementBody
-    defaultStatementBlocks := selectDefaultStatementBlocks node (adoptedAvailable == some true)
+    defaultStatement := selectDefaultStatement node verifiedDocstring
+    adoptedStatement := adoption.bind (docstringKey? verifiedDocstring)
     initialCount := node.count
-    adoptedStatementAvailable := adoptedAvailable
     externalRefs := node.nativeRefsOn `statement
     proofExternalRefs := node.nativeRefsOn `proof
     statementExternalChecks := (nativeChecks.map (externalChecksOn node `statement)).getD #[]
@@ -513,7 +519,7 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
 /-- Default statement occurrence role derived from the node's own provenance
 (shared by `RenderNode.toBlockData` and `RenderingResolution.Facet.ofNode`). -/
 def RenderNode.defaultStatementRole (node : RenderNode) : OccurrenceRole :=
-  if node.adoptedStatementAvailable.isSome && !node.hasAuthoredStatement then
+  if node.adoptedStatement.isSome && !node.hasAuthoredStatement then
     .adoptedStatement
   else .authoredStatement
 

@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.Widget
 import VersoBlueprintTests.BlueprintAttribute.DocstringProvider
 import VersoBlueprintTests.Blueprint.Support
 
@@ -21,11 +22,11 @@ private def manualImpls : ExtensionImpls := extension_impls%
 #eval show CoreM Bool from do
   let state := Informal.Environment.informalExt.getState (← getEnv)
   let some node := state.inventory.get? (Name.mkSimple "attr.doc.source") | return false
-  let some statement := node.proseView `docstring `statement | return false
+  let some statement := node.ownDocstringStatement? | return false
   let some proof := node.proseView `verso `proof | return false
   let some late := state.inventory.get? (Name.mkSimple "attr.doc.late") | return false
   pure <|
-    statement.hasBody && !proof.hasBody &&
+    statement.ownDocstring.isSome && !proof.hasBody &&
     node.usesOn `statement == #[
       { label := Name.mkSimple "attr.doc.target", intent := .technical },
       { label := Name.mkSimple "attr.doc.automatic", origin := .automatic, intent := .auxiliary }
@@ -124,7 +125,7 @@ attribute [blueprint "attr.doc.invalid.recovered"] invalidDocstringIntent
 #eval show MetaM Bool from do
   let some (.inr doc) ← findInternalDocString? (← getEnv) ``invalidDocstringIntent
     | return false
-  let (_, dependencies) ← Informal.Docstring.versoDocstringToManualBlocks doc
+  let dependencies := Informal.Docstring.directUses (.inr doc)
   let some node ← Informal.Environment.getNodeInventory? (Name.mkSimple "attr.doc.invalid.recovered")
     | return false
   pure <| dependencies.isEmpty &&
@@ -137,7 +138,8 @@ set_option doc.verso true in
 /-- {bpref "attr.doc.target" (intent := "technical")}[] -/
 def rejectedLinkMetadata : Nat := 0
 
-#eval show CoreM Unit from do
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
   let some _ ← findInternalDocString? (← getEnv) ``BlueprintAttribute.DocstringProvider.inherited
     | throwError "Expected Lean to resolve the inherited documentation"
   let some inherited ← Informal.Environment.getNodeInventory? (Name.mkSimple "attr.doc.inherited")
@@ -147,9 +149,14 @@ def rejectedLinkMetadata : Nat := 0
     throwError "The attribute must not claim inherited prose or its dependencies"
   let some fallback ← Informal.Environment.getNodeInventory? (Name.mkSimple "attr.doc.markdownFallback")
     | throwError "Unsupported Markdown prevented native registration"
-  let some body := fallback.proseView `docstring `statement | throwError "Missing Markdown fallback"
-  let #[.para #[.text text]] := body.blocks | throwError "Expected a plain-text fallback"
-  unless text.contains "Before the Markdown separator.\n\n---\n\nAfter the Markdown separator." &&
+  let some source := fallback.ownDocstringStatement? | throwError "Missing Markdown fallback reference"
+  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture failed"
+  let some body := snapshot.verifiedDocstringBlocks? source.selectedDocumentKey
+    | throwError "Missing prepared Markdown fallback"
+  let #[.para before, .para #[.text separator], .para after] := body.blocks
+    | throwError "Expected each Markdown block to be retained"
+  unless separator == "---" && (toJson before).compress.contains "Before the Markdown separator." &&
+      (toJson after).compress.contains "After the Markdown separator." &&
       (fallback.nativeRefsOn `statement).size == 1 do
     throwError "The Markdown fallback lost comment text or native attachment"
 
@@ -180,11 +187,218 @@ run_cmd liftTermElabM do
   let #[use] := snapshot.uses.filter (·.source == adopted)
     | throwError "Expected one dependency from the adopted docstring"
   let graph := (Informal.Graph.buildModel snapshot #[adopted]).finish "adopted-docstring" {}
-  unless adoptedNode.usesOn `statement == #[expected] && use.role == `statement &&
+  unless !(adoptedNode.uses.any (·.reference.label == target)) &&
+      adoptedNode.usesOn `statement == #[expected] && use.role == `statement &&
       use.reference == expected && use.selected.isOk &&
       graph.edges.any (fun edge => edge.source == target && edge.target == adopted &&
         edge.axes == #[Informal.Graph.EdgeAxis.statement]) &&
       !(graph.nodes.any (·.label == Name.mkSimple "attr.doc.link")) do
     throwError "The adopted Verso uses must reach capture and the graph, with its intent and axis"
+
+section DocstringDrift
+
+set_option doc.verso true
+-- Read the post-declaration metadata from the synchronous environment.
+set_option Elab.async false
+
+-- Add replacement text with add_decl_doc. Lean rejects a second docstring on
+-- the same declaration, so overwrite the registered declaration's Verso
+-- metadata explicitly to model a post-attribute update.
+/-- Old drift marker {uses "attr.doc.target"}[]. -/
+@[blueprint "attr.doc.drift"]
+theorem driftedDocstring : True := trivial
+
+theorem replacementDocstring : True := trivial
+
+/-- New drift marker {uses "attr.doc.automatic"}[]. -/
+add_decl_doc replacementDocstring
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "attr.doc.drift"
+  let target := Name.mkSimple "attr.doc.target"
+  let env ← getEnv
+  let .ok (.inr replacement) := Informal.Docstring.directCompiled env ``replacementDocstring
+    | throwError "Missing the compiled add_decl_doc replacement"
+  try
+    modifyEnv fun env =>
+      Lean.versoDocStringExt.insert env ``driftedDocstring replacement (allowOverwrite := true)
+    let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture failed after docstring replacement"
+    let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing drifted registration"
+    let some selection := node.ownDocstringStatement? | throwError "Missing registered docstring reference"
+    let key := selection.selectedDocumentKey
+    unless (snapshot.verifiedDocstringBlocks? key).isNone &&
+        snapshot.registry.documents.any (fun doc => doc.key == key && doc.text.isEmpty) &&
+        (snapshot.uses.filter (·.source == label)).map (·.reference.label) == #[target] &&
+        snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
+          owner == label && issue.code == Informal.Realizations.DiagnosticCode.docstringUsesChanged) do
+      throwError "Capture did not reject the drifted docstring while retaining the registered dependencies"
+    let fallback ← buildFromCapture label (.error #[])
+    let html := (← fallback.renderPreviewHtml).render
+    unless fallback.snapshot?.isNone && fallback.dot.isEmpty && hasSubstr html "New drift marker" &&
+        fallback.previewSelection?.any (·.unverifiedDocstring) &&
+        fallback.validationMessage?.any (hasSubstr · "Docstring preview is unverified") do
+      throwError "Failed-capture widget preview did not label the updated own docstring as unverified"
+  finally
+    setEnv env
+
+end DocstringDrift
+
+section AmbiguousDocstring
+
+set_option doc.verso true
+set_option Elab.async false
+
+/-- Compiled Verso documentation. -/
+theorem ambiguousAttributeDocstring : True := trivial
+
+run_cmd Lean.addDocStringCore ``ambiguousAttributeDocstring "Competing Markdown documentation."
+
+attribute [blueprint "attr.doc.ambiguous"] ambiguousAttributeDocstring
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "attr.doc.ambiguous"
+  let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing ambiguous registration"
+  let some selection := node.ownDocstringStatement? | throwError "The attribute discarded its ambiguous docstring"
+  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the ambiguous registration"
+  unless selection.context.language == `verso && selection.ownDocstring.any (·.directUses.isEmpty) &&
+      (snapshot.verifiedDocstringBlocks? selection.selectedDocumentKey).isNone &&
+      snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
+        owner == label && issue.code == Informal.Realizations.DiagnosticCode.ambiguousDocstring) do
+    throwError "Capture must diagnose ambiguous attribute docstrings without verifying them for display"
+
+end AmbiguousDocstring
+
+
+#docs (Genre.Manual) sharedCompiledDocstring "An attributed docstring adopted under another label" :=
+:::::::
+:::definition "attr.doc.sharedAdoption" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.markdownFallback") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.markdownFallback")
+:::
+:::::::
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let ownLabel := Name.mkSimple "attr.doc.markdownFallback"
+  let adoptedLabel := Name.mkSimple "attr.doc.sharedAdoption"
+  let decl := ``BlueprintAttribute.DocstringProvider.markdownFallback
+  let state := Informal.Environment.informalExt.getState (← getEnv)
+  let raw := Informal.Realizations.Capture.Raw.ofState state
+  let plan := Informal.Realizations.Capture.plan { raw with
+    nodes := raw.nodes.filter (fun (label, _) => label == ownLabel || label == adoptedLabel)
+    authored := #[] }
+  let traceStart := (← getTraceState).traces.size
+  let .ok observed ← withOptions (·.setBool `trace.blueprint.capture.docstring true)
+      (Informal.Realizations.Capture.observe plan)
+    | throwError "Could not observe the shared declaration"
+  let traceEnd := (← getTraceState).traces.toArray
+  let messages ← (traceEnd.extract traceStart traceEnd.size).mapM fun entry => entry.msg.toString
+  let conversions := messages.filter (hasSubstr · "Compiled docstring for ")
+  let answers := observed.documented.filter (·.request.name == decl)
+  let #[first, second] := answers | throwError "Expected two requests for the same docstring"
+  unless answers.all (·.result.isOk) &&
+      answers.any (·.request.package?.isNone) && answers.any (·.request.package?.isSome) &&
+      first.request.context == second.request.context &&
+      conversions.size == 1 && conversions.any (hasSubstr · decl.toString) do
+    throwError "Expected two independently verified requests and one conversion in the same project"
+  let .ok snapshot := Informal.Realizations.Capture.evaluate plan observed
+    | throwError "Could not evaluate the shared docstring observations"
+  let store := snapshot.renderDocstringBlocks
+  unless snapshot.docstringBlocks.size == 2 && store.bodies.size == 1 &&
+      store.selections.size == 2 && store.selections.all (·.2 == 0) do
+    throwError "The verified selections did not share one prepared body"
+  let model : Informal.RenderModel := { docstringBlocks := store }
+  let renderModel := Informal.RenderModel.fromJsonString! (toJson model).compress
+  let installed := renderModel.install (TraverseState.initialize {})
+  for (key, _) in snapshot.docstringBlocks.toArray do
+    let ref := Informal.StatementBlocksRef.docstring (Informal.Realizations.Capture.docstringBlockKey key)
+    let blocks := Informal.TraversalIndex.DocstringBlocks.resolve? installed ref
+    unless blocks.any (fun prepared => hasSubstr (toJson prepared.blocks).compress "Before the Markdown separator") do
+      throwError "A verified selection lost the single stored body during model reconstruction"
+
+#docs (Genre.Manual) authoredOverAdoptedUses "Authored statement overrides adopted uses" :=
+:::::::
+:::definition "attr.doc.authoredOverride" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.automatic")
+The authored override is the visible statement.
+:::
+:::::::
+
+#docs (Genre.Manual) splitAuthoredOverAdoptedUses "Split authored statement and adoption" :=
+:::::::
+:::definition "attr.doc.splitOverride" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.automatic")
+:::
+
+:::definition "attr.doc.splitOverride"
+The authored override is the visible statement.
+:::
+:::::::
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let combined := Name.mkSimple "attr.doc.authoredOverride"
+  let split := Name.mkSimple "attr.doc.splitOverride"
+  let docstringTarget := Name.mkSimple "attr.doc.target"
+  let explicitTarget := Name.mkSimple "attr.doc.automatic"
+  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the authored overrides"
+  let expected : Array Informal.Data.UseRef := #[{ label := explicitTarget }]
+  for label in #[combined, split] do
+    let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing the authored override {label}"
+    let some adoption := node.adoptedStatement?.bind (·.adoption) | throwError "Missing the adopted source {label}"
+    let uses := snapshot.uses.filter (·.source == label)
+    unless node.hasAuthoredStatementBody && node.defaultAdoptedStatement?.isNone &&
+        adoption.directUses.any (·.label == docstringTarget) && node.usesOn `statement == expected &&
+        uses.map (fun use => (use.role, use.reference)) == #[(`statement, expected[0]!)] do
+      throwError "The composed authored statement {label} must keep only the explicit dependency"
+    let widget ← buildFromCapture label (.ok snapshot)
+    let html := (← widget.renderPreviewHtml).render
+    unless hasSubstr html "The authored override is the visible statement." &&
+        !hasSubstr html "Untagged documentation" do
+      throwError "The widget did not select the authored statement for {label}"
+
+#docs (Genre.Manual) adoptedIntentControls "Adopted dependency intent controls" :=
+:::::::
+:::definition "attr.doc.agreeingIntent" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.target") (uses_intent := "technical")
+:::
+
+:::definition "attr.doc.shadowedIntent" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.target") (uses_intent := "regular")
+The authored statement supplies its own dependency intent.
+:::
+:::::::
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let .ok snapshot ← Informal.Realizations.Capture.capture
+    | throwError "Capture rejected agreeing or shadowed adopted dependencies"
+  let target := Name.mkSimple "attr.doc.target"
+  for (labelText, adopted, intent) in
+      #[("attr.doc.agreeingIntent", true, Data.UseIntent.technical),
+        ("attr.doc.shadowedIntent", false, Data.UseIntent.regular)] do
+    let label := Name.mkSimple labelText
+    let some node ← Informal.Environment.getNodeInventory? label
+      | throwError "Missing the dependency control {label}"
+    let expected : Data.UseRef := { label := target, intent }
+    let edges := snapshot.uses.filter (·.source == label)
+    unless node.adoptedStatement?.isSome && node.defaultAdoptedStatement?.isSome == adopted &&
+        node.usesOn `statement == #[expected] && edges.map (·.reference) == #[expected] do
+      throwError "Unexpected selected dependency intent on {label}"
+
+#docs (Genre.Manual) conflictingAdoptedIntent "Conflicting selected dependency intents" :=
+:::::::
+:::definition "attr.doc.conflictingIntent" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.target") (uses_intent := "regular")
+:::
+:::::::
+
+open Lean.Elab.Command in
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "attr.doc.conflictingIntent"
+  let target := Name.mkSimple "attr.doc.target"
+  let .error issues ← Informal.Realizations.Capture.capture
+    | throwError "Capture accepted conflicting equal-authority dependency intents"
+  unless issues.any (fun issue =>
+      issue.code == Informal.Realizations.DiagnosticCode.conflictingDependencyIntents &&
+        issue.subject == label.toString &&
+        hasSubstr issue.message s!"conflicting statement dependency intents for '{target}'" &&
+        hasSubstr issue.message "existing 'regular', new 'technical'") do
+    throwError "Unexpected capture diagnostics for conflicting dependencies: {repr issues}"
 
 end Verso.VersoBlueprintTests.BlueprintDocstringReferences

@@ -625,6 +625,7 @@ private def renderDeclHtmlDocstringFromInfoE
     withOptions (verso.docstring.allowMissing.set · true) <|
       Verso.Genre.Manual.Block.Docstring.DeclType.ofName decl (hideStructureConstructor := true)
   let signature ← Verso.Genre.Manual.Signature.forName decl
+  -- Panel math uses the current page's project table, with this local prelude for detached HTML.
   let texPrelude ← Informal.Macros.getTexPrelude
   let docstring ← docstringHtmlForDecl env decl none texPrelude
   let nestedDocstrings ← nestedDocstrings env declType texPrelude

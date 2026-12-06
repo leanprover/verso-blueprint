@@ -37,6 +37,8 @@ The attribute site locates the registration. The declaration owns the comment. -
 structure OwnDocstring where
   moduleName : Name
   canonical : Name
+  /-- Raw uses before attribute exclusions or merging with other dependencies. -/
+  directUses : Array Data.UseRef := #[]
   deriving Repr
 
 /-- A consumer directive explicitly selects the direct docstring of one of its
@@ -47,18 +49,14 @@ structure AdoptedDocstring where
   canonical : Name
   moduleName : Name
   package : Option String
+  directUses : Array Data.UseRef := #[]
   deriving Repr, Inhabited
 
-/-- A prose selection has exactly one producer. -/
-inductive ProseOrigin where
-  | authored
-  | attribute (owner : OwnDocstring)
-  | adopted (selection : AdoptedDocstring)
-  deriving Repr, Inhabited
-
-/-- Only prose carries docstring ownership; text and markup can retain original fenced body text. -/
+/-- Authored prose carries blocks. Compiled docstrings carry their typed selection and uses. -/
 inductive ProviderPayload where
-  | prose (body : Data.InformalBody) (origin : ProseOrigin := .authored)
+  | prose (body : Data.InformalBody)
+  | ownDocstring (owner : OwnDocstring)
+  | adoptedDocstring (selection : AdoptedDocstring)
   | leanInline (code : Data.Code)
   | text (raw : String) (sourceText : Option String := none)
   /-- Raw markup and its authored external location. -/
@@ -77,12 +75,12 @@ def SourceSelection.context (selection : SourceSelection) : Context :=
 
 def SourceSelection.ownDocstring (selection : SourceSelection) : Option OwnDocstring :=
   match selection.payload with
-  | .prose _ (.attribute owner) => some owner
+  | .ownDocstring owner => some owner
   | _ => none
 
 def SourceSelection.adoption (selection : SourceSelection) : Option AdoptedDocstring :=
   match selection.payload with
-  | .prose _ (.adopted source) => some source
+  | .adoptedDocstring source => some source
   | _ => none
 
 /-- Stable identity of an owning Lean module, independent of its display name and checkout. -/
@@ -123,11 +121,14 @@ private def interpretedOrPhysical (interpreted : String) (physical? : Option Str
 selected separately from the compiled declaration's metadata. -/
 def SourceSelection.selectedText (source : SourceSelection) : Except Diagnostic String :=
   match source.payload with
-  | .prose body _ => match body.sourceText with
+  | .prose body => match body.sourceText with
     | some text => .ok text
     | none => .error {
       code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
       message := "No original prose text was retained when the module was elaborated" }
+  | .ownDocstring _ | .adoptedDocstring _ => .error {
+      code := "source-selection-unavailable", subject := (toJson source.destination.subject).compress
+      message := "Docstring content comes from compiled declaration metadata" }
   | .text raw text => .ok (interpretedOrPhysical raw text)
   | .markup markup text => .ok (interpretedOrPhysical markup.raw text)
   | .leanInline _ => .error {
@@ -199,7 +200,10 @@ def usesFor (node : Name) (realization : Option Name) (role : Name)
 /-- A prose body or explicit authored kind establishes the concept's origin. -/
 def Registration.claimsAuthoredNode (registration : Registration) : Bool :=
   registration.kind.isSome || registration.sources.any fun source =>
-    match source.payload with | .prose body _ => body.hasBody | _ => false
+    match source.payload with
+    | .prose body => body.hasBody
+    | .ownDocstring _ | .adoptedDocstring _ => true
+    | _ => false
 
 /-- Native associations preserve Lean's typed identity and every snapshot field.
 The collector must retain the whole association, including its destination, in
@@ -245,6 +249,10 @@ private def destinationIssues (node : Name) (key : RealizationKey) (context : Co
       "Source context must equal its composed realization context")
   return issues
 
+private def SourceDestination.validDocstringTarget (destination : SourceDestination) (moduleName canonical : Name) : Bool :=
+  destination.realization.name != `verso && destination.role == some `statement &&
+    !moduleName.isAnonymous && !canonical.isAnonymous
+
 /-- Structural source assertions available before complete model composition. -/
 def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array Diagnostic := Id.run do
   let subject := source.destination.subject
@@ -267,7 +275,7 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
   | .leanInline _ =>
     if source.context.language != `lean then
       issues := issues.push (issue "source-payload-context" subject "Compiled Lean payload requires a Lean source context")
-  | .prose .. =>
+  | .prose _ | .ownDocstring _ | .adoptedDocstring _ =>
     if source.context.language != `verso && source.context.language != `markdown then
       issues := issues.push (issue "source-payload-context" subject
         "Prose requires its original Verso or Markdown source context")
@@ -276,15 +284,12 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
       issues := issues.push (issue "source-payload-context" subject "Markup language must agree with its source context")
   | .text .. => pure ()
   if let some owner := source.ownDocstring then
-    unless source.destination.realization.name != `verso &&
-        source.destination.role == some `statement &&
-        !owner.moduleName.isAnonymous && !owner.canonical.isAnonymous do
+    unless source.destination.validDocstringTarget owner.moduleName owner.canonical do
       issues := issues.push (issue "invalid-own-docstring" subject
         "An attribute docstring requires a non-'verso' prose statement and its owning declaration")
   if let some selection := source.adoption then
-    unless source.destination.realization.name != `verso &&
-        source.destination.role == some `statement &&
-        !selection.consumerModule.isAnonymous && !selection.canonical.isAnonymous do
+    unless source.destination.validDocstringTarget selection.moduleName selection.canonical &&
+        !selection.consumerModule.isAnonymous do
       issues := issues.push (issue "invalid-docstring-adoption" subject
         "Adoption requires one consumer-owned non-'verso' prose statement and a canonical declaration")
   match source.source.ok, source.source.location, source.source.error with

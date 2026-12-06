@@ -323,7 +323,7 @@ run_cmd liftTermElabM do
       node.realizations.findSome? fun realization =>
         realization.sources.findSome? fun sourceStep =>
           match sourceStep.source.payload, sourceStep.documented with
-          | .prose _ (.attribute _), some (.ok _) => some (node.label, node.accepted, sourceStep.source)
+          | .ownDocstring _, some (.ok _) => some (node.label, node.accepted, sourceStep.source)
           | _, _ => none
     | throwError "Missing actual attribute-owned Verso source for destination identity control"
   let docLeft := { docSource with destination := { docSource.destination with

@@ -32,4 +32,46 @@ def directCompiled (env : Environment) (name : Name) :
   | none, none => .error .missing
   | some _, some _ => .error .ambiguous
 
+def isNonEmpty : String ⊕ Lean.VersoDocString → Bool
+  | .inl markdown => !markdown.trimAscii.isEmpty
+  | .inr verso => !verso.text.isEmpty || !verso.subsections.isEmpty
+
+def format : String ⊕ Lean.VersoDocString → Name
+  | .inl _ => `markdown
+  | .inr _ => `verso
+
+private partial def collectInlineUses (uses : Array Data.UseRef) :
+    Lean.Doc.Inline Lean.ElabInline → Array Data.UseRef
+  | .emph children | .bold children | .concat children | .footnote _ children | .link children _ =>
+    children.foldl collectInlineUses uses
+  | .other extension children =>
+    let uses := children.foldl collectInlineUses uses
+    if let .custom payload := extension then
+      if let some { target := .inr useRef, .. } := payload.get? Reference then
+        uses.push useRef
+      else uses
+    else uses
+  | _ => uses
+
+private partial def collectBlockUses (uses : Array Data.UseRef) :
+    Lean.Doc.Block Lean.ElabInline Lean.ElabBlock → Array Data.UseRef
+  | .para children => children.foldl collectInlineUses uses
+  | .ul items | .ol _ items =>
+    items.foldl (fun uses item => item.contents.foldl collectBlockUses uses) uses
+  | .dl items => items.foldl (fun uses item =>
+    item.desc.foldl collectBlockUses (item.term.foldl collectInlineUses uses)) uses
+  | .blockquote children | .concat children | .other _ children =>
+    children.foldl collectBlockUses uses
+  | .code _ => uses
+
+private partial def collectPartUses (uses : Array Data.UseRef)
+    (part : Lean.Doc.Part Lean.ElabInline Lean.ElabBlock Empty) : Array Data.UseRef :=
+  part.subParts.foldl collectPartUses <|
+    part.content.foldl collectBlockUses (part.title.foldl collectInlineUses uses)
+
+/-- Extract dependencies in document order without rendering or parsing Markdown. -/
+def directUses : String ⊕ Lean.VersoDocString → Array Data.UseRef
+  | .inl _ => #[]
+  | .inr doc => doc.subsections.foldl collectPartUses (doc.text.foldl collectBlockUses #[])
+
 end Informal.Docstring

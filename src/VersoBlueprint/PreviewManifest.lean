@@ -907,10 +907,7 @@ def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssess
   assessment
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
-  role :=
-    if entry.facet == .proof then .proof
-    else if entry.adoptedStatementAvailable == some false && entry.codeOnlyPreview then .adoptedStatement
-    else .authoredStatement
+  role := if entry.facet == .proof then .proof else .authoredStatement
   codeData := entry.codeData
   sourceRef := entry.primarySource?
   sourceLocation := entry.sourceLocation
@@ -2774,7 +2771,8 @@ private def blueprintMainCore (text : Part Manual)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
     (pdfOptions : PdfOptions := {})
-    (previewConfig? : Option Informal.ExternalMarkupRender.Config := none) : IO UInt32 :=
+    (previewConfig? : Option Informal.ExternalMarkupRender.Config := none)
+    (projectPreludeChunks : Array String := #[]) : IO UInt32 :=
   ReaderT.run go extensionImpls
 where
   go : ReaderT ExtensionImpls IO UInt32 := do
@@ -2788,7 +2786,7 @@ where
       if cfg.emitTeX then
         withTimedBuildProgress cfg.verbose "TeX emission" <| do
           emitTeX cfg.toConfig text
-          Informal.TeX.Cleanup.patchFile cfg.toConfig text
+          Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
 
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
@@ -2809,6 +2807,7 @@ def blueprintMain (text : Part Manual)
     (pdfOptions : PdfOptions := {})
     (model : RenderModel := by exact blueprint_render_model%) : IO UInt32 :=
   blueprintMainCore text (model.withExtensions extensionImpls) options config extraSteps pdfOptions
+    (projectPreludeChunks := model.projectTexPreludeChunks)
 
 def blueprintMainWithPreviewData
     (text : Part Manual)
@@ -2830,6 +2829,6 @@ def blueprintMainWithPreviewData
         return 2
   blueprintMainCore text (extensionImpls := extensionImpls) (options := options) (config := config)
     (extraSteps := extraSteps) (pdfOptions := pdfOptions)
-    (previewConfig? := some externalMarkupConfig)
+    (previewConfig? := some externalMarkupConfig) (projectPreludeChunks := model.projectTexPreludeChunks)
 
 end Informal.PreviewManifest

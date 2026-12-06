@@ -43,7 +43,6 @@ deriving Inhabited, Repr
 structure DirectiveBodyOutput (α : Type) where
   value : α
   blocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
-  adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]
   sourceText : Option String := none
 
 private def DirectiveDraft.role (draft : DirectiveDraft) : Name :=
@@ -522,7 +521,7 @@ def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
     if node.hasProofBody then
       logError m!"Label {label} already has a proof"
       return false
-    else if !node.kindIsExplicit && (node.defaultProseView `statement).isNone then
+    else if !node.kindIsExplicit && !node.hasStatementBody && (node.defaultProseView `statement).isNone then
       logError m!"Cannot add proof for {label}: statement/dependencies are missing"
       return false
     else
@@ -535,15 +534,15 @@ def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
     return false
 
 private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Nat) (ref : Syntax)
-    (blocks adoptedBlocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
+    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
   if !blocks.isEmpty then
     sources := sources.push <| ← sourceAt current.label `verso (some current.role) `verso
-      (.prose { sourceText, blocks } .authored) ref
+      (.prose { sourceText, blocks }) ref
   if let some (selection, format) := current.adoption then
     sources := sources.push <| ← sourceAt current.label `docstring (some current.role) format
-      (.prose { sourceText := none, blocks := adoptedBlocks } (.adopted selection)) ref
+      (.adoptedDocstring selection) ref
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     sources
@@ -622,7 +621,7 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let some current := state.activeDirective
       | logError "Internal error: Blueprint directive scope was closed during elaboration"; return none
     let contribution ← liftM <|
-      current.toRegistration state.nextCount ref output.blocks output.adoptedBlocks output.sourceText
+      current.toRegistration state.nextCount ref output.blocks output.sourceText
     let fact? ← liftM <| current.selectedFact? ref
     let some node ← commitContribution frame.label contribution fact?.toList | return none
     modify fun state => { state with activeDirective := none }

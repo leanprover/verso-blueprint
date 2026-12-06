@@ -225,11 +225,12 @@ private def docstringSelection (refs : Array Data.ExternalRef) (name : String) (
     | throwError "'leanDocstring' requires an imported declaration"
   let some moduleName := ExternalModuleSource.moduleNameAt? env idx
     | throwError "'leanDocstring' could not determine the imported declaration's module"
-  let format := match Docstring.directCompiled env canonical with
-    | .ok (.inl _) | .error .missing => `markdown
-    | .ok (.inr _) | .error .ambiguous => `verso
+  let (format, directUses) := match Docstring.directCompiled env canonical with
+    | .ok doc => (Docstring.format doc, Docstring.directUses doc)
+    | .error .missing => (`markdown, #[])
+    | .error .ambiguous => (`verso, #[])
   return ({
-    consumerModule := env.mainModule, canonical, moduleName
+    consumerModule := env.mainModule, canonical, moduleName, directUses
     package := env.getModulePackageByIdx? idx }, format)
 
 /--
@@ -242,7 +243,7 @@ transaction rejects the registration if resolution logged any errors.
 def Config.resolveForDirective {m}
     [Monad m] [MonadResolveName m] [MonadOptions m] [MonadLiftT CoreM m] [MonadEnv m]
     [MonadLog m] [AddMessageContext m] [MonadFileMap m] [MonadError m]
-    (cfg : Config) (kind : Data.NodeKind) (isProof : Bool) : m Environment.DirectiveDraft := do
+    (cfg : Config) (kind : Data.NodeKind) (isProof hasAuthoredBody : Bool) : m Environment.DirectiveDraft := do
   let resolvedExternalCode ←
     ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax kind cfg.externalCode
   let adoption ← cfg.leanDocstring.mapM fun name =>
@@ -270,6 +271,7 @@ def Config.resolveForDirective {m}
   pure {
     label := cfg.label
     kind := if isProof then none else some kind
+    hasAuthoredBody
     adoption
     externalRefs := resolvedExternalCode
     parent := cfg.parent

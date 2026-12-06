@@ -33,6 +33,23 @@ private def inferredNodeKind (external : Array ExternalRef) (literate : Array Co
   if external.any (·.kind.isTheoremLike) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
   else if !external.isEmpty || literate.any (! ·.definedDefs.isEmpty) then .definition else .lemma
 
+private def occupiesProseOrText : SourceData.ProviderPayload → Bool
+  | .prose body => body.hasBody
+  | .ownDocstring _ | .adoptedDocstring _ | .text .. => true
+  | _ => false
+
+/-- Append dependency declarations, reporting disagreements at equal authority and overlapping scope. -/
+def mergeUses (label : Label) (current incoming : Array SourceData.UseDeclaration) :
+    StateM (Array String) (Array SourceData.UseDeclaration) := do
+  let mut uses := current
+  for use in incoming do
+    for previous in uses do
+      if previous.reference.label == use.reference.label && previous.reference.origin == use.reference.origin &&
+          previous.reference.intent != use.reference.intent && previous.scopesOverlap use then
+        conflict s!"Label {label} declares conflicting {use.role} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
+    uses := uses.push use
+  return uses
+
 /-- Pure registration reducer step, public for specification and law proofs. -/
 def mergeContribution (label : Label) (node : NodeInventory)
     (incoming : SourceData.Registration) : StateM (Array String) NodeInventory := do
@@ -42,24 +59,14 @@ def mergeContribution (label : Label) (node : NodeInventory)
     for previous in sources do
       if previous.destination == source.destination then
         let occupied := match previous.payload, source.payload with
-          | .prose first _, .prose second _ =>
-            (first.hasBody || previous.adoption.isSome) && (second.hasBody || source.adoption.isSome)
-          | .text .., .text .. => true
-          | .prose body _, .text .. | .text .., .prose body _ => body.hasBody
           | .markup first _, .markup second _ => first.key == second.key
-          | _, _ => false
+          | first, second => occupiesProseOrText first && occupiesProseOrText second
         if occupied then
           let role := source.destination.role.map toString |>.getD "compiled Lean"
           let article := if "aeiou".contains role.front then "an" else "a"
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.name}' already has {article} {role} source"
     sources := sources.push source
-  let mut uses := node.uses
-  for use in incoming.uses do
-    for previous in uses do
-      if previous.reference.label == use.reference.label && previous.reference.origin == use.reference.origin &&
-          previous.reference.intent != use.reference.intent && previous.scopesOverlap use then
-        conflict s!"Label {label} declares conflicting {use.role} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
-    uses := uses.push use
+  let uses ← mergeUses label node.uses incoming.uses
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
   let effort ← mergeMetadata label "effort values" node.effort incoming.effort

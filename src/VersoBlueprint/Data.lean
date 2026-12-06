@@ -31,36 +31,30 @@ deriving Repr, Inhabited
 def NodeInventory.toConcept (node : NodeInventory) (label : Name) (title : String) : Realizations.Node :=
   { toNodeMetadata := node.toNodeMetadata, label, title }
 
-/-- Effective edge metadata for presentation. Validation consumes the original
-scoped {name}`NodeInventory.uses` declarations. -/
-def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
-  UseRef.mergeByLabel #[] ((node.uses.filter (·.role == role)).map (·.reference))
-
-/-- A named prose view for rendering. Admission permits one nonempty prose body
-per realization and role. Dependency-only views retain the ordinary placeholder behavior;
-this presentation value is never stored or used to infer validation scope. -/
-def NodeInventory.proseView (node : NodeInventory) (realization role : Name) : Option InformalBody := Id.run do
+private def NodeInventory.proseBody? (node : NodeInventory) (realization role : Name) : Option InformalBody := Id.run do
   let bodies := node.sources.filterMap fun source =>
     if source.destination.realization.name != realization || source.destination.role != some role then none
-    else match source.payload with | .prose body _ => some body | _ => none
-  return bodies.find? (·.hasBody) <|> bodies[0]? <|>
-    (if node.uses.any (·.role == role) then some default else none)
+    else match source.payload with | .prose body => some body | _ => none
+  return bodies.find? (·.hasBody) <|> bodies[0]?
+
+/-- A named authored prose view, with an empty placeholder for dependency-only roles. -/
+def NodeInventory.proseView (node : NodeInventory) (realization role : Name) : Option InformalBody :=
+  node.proseBody? realization role <|> (if node.uses.any (·.role == role) then some default else none)
 
 /-- Authored Verso prose at the verso realization for a role. Never treats
 an adopted or attribute docstring as authored manual prose. -/
-def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody := Id.run do
-  let bodies := node.sources.filterMap fun source =>
-    if source.destination.realization.name != `verso || source.destination.role != some role then none
-    else match source.payload with | .prose body .authored => some body | _ => none
-  return bodies.find? (·.hasBody) <|> bodies[0]?
+def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
+  node.proseBody? `verso role
 
-/-- The ordinary displayed prose for a role, preferring authored Verso prose
-over a declaration docstring, then placeholders. -/
+/-- The default authored prose or dependency placeholder for a role. -/
 def NodeInventory.defaultProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  let verso := node.authoredProseView role
-  let docstring := node.proseView `docstring role
-  verso.filter (·.hasBody) <|> docstring.filter (·.hasBody) <|> verso <|> docstring <|>
-    (if node.uses.any (·.role == role) then some default else none)
+  node.proseView `verso role
+
+def NodeInventory.ownDocstringStatement? (node : NodeInventory) : Option SourceData.SourceSelection :=
+  node.sources.find? fun source =>
+    source.destination.realization.name == `docstring &&
+      source.destination.role == some `statement &&
+      source.ownDocstring.isSome
 
 /-- Adopted docstring statement registered on this node, regardless of whether an
 authored Verso statement also exists. -/
@@ -81,6 +75,16 @@ def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
     Option SourceData.SourceSelection :=
   if node.hasAuthoredStatementBody then none
   else node.adoptedStatement?
+
+/-- Adopted dependencies belong to the composed default statement. -/
+def NodeInventory.defaultAdoptedUses (node : NodeInventory) : Array UseRef :=
+  ((node.defaultAdoptedStatement?.bind (·.adoption)).map (·.directUses)).getD #[]
+
+/-- Effective edge metadata for presentation, merged by target label. -/
+def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
+  let explicitUses := (node.uses.filter (·.role == role)).map (·.reference)
+  let adoptedUses := if role == `statement then node.defaultAdoptedUses else #[]
+  UseRef.mergeByLabel #[] (explicitUses ++ adoptedUses)
 
 /-- Native source snapshots at one presentation placement, across all realizations.
 The original association inventory retains the realization and context. -/
@@ -115,7 +119,7 @@ def NodeInventory.hasAssociatedCode (node : NodeInventory) : Bool :=
 
 /-- Whether the node has any default statement body (authored Verso or docstring). -/
 def NodeInventory.hasStatementBody (node : NodeInventory) : Bool :=
-  node.defaultAdoptedStatement?.isSome || (node.defaultProseView `statement).any (·.hasBody)
+  node.hasAuthoredStatementBody || node.ownDocstringStatement?.isSome || node.defaultAdoptedStatement?.isSome
 
 def NodeInventory.hasProofBody (node : NodeInventory) : Bool := (node.defaultProseView `proof).any (·.hasBody)
 

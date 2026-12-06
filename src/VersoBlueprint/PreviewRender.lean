@@ -4,10 +4,12 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.Math
 import Lean
 import VersoManual
 import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Graph
 
 namespace Informal
 
@@ -166,13 +168,6 @@ def renderManualBlocksHtmlWithState
   return (← renderManualBlocksHtmlWithStateAndHovers blocks impls st linkTargets
     (logError := logError)).html
 
-private def renderManualBlocksHtml
-    (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (impls : Verso.Genre.Manual.ExtensionImpls)
-    (logError : String → IO Unit := discardRenderError) : IO Verso.Output.Html := do
-  let (blocks, st) ← traverseManualBlocks blocks impls logError
-  renderManualBlocksHtmlWithState blocks impls st (logError := logError)
-
 private unsafe def getExtensionImpls : Lean.Elab.Term.TermElabM Verso.Genre.Manual.ExtensionImpls := do
   let tyExpr ← Lean.Elab.Term.elabType (← `(Verso.Genre.Manual.ExtensionImpls))
   let implExpr ← Lean.Elab.Term.elabTermAndSynthesize (← `(extension_impls%)) (some tyExpr)
@@ -183,31 +178,31 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     (snapshot? : Option Realizations.Capture.Snapshot) :
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let impls ← getExtensionImpls
-  let state := Informal.Environment.informalExt.getState (← Lean.getEnv)
-  let assessments? := snapshot?.map fun snapshot =>
-    snapshot.registry.nodes.foldl (init := ({} : Lean.NameMap Realizations.NodeAssessment)) fun acc node =>
-      acc.insert node.label (snapshot.assessmentFor node.label)
-  let assessmentFor? (label : Lean.Name) : Option Realizations.NodeAssessment := do
-    let snapshot ← snapshot?
-    let assessments ← assessments?
-    pure <| match assessments.get? label with
-      | some assessment => assessment
-      | none => snapshot.assessmentFor label
-  let nodes := TraversalIndex.Nodes.capture state snapshot? assessmentFor?
-  let graph? := snapshot?.map fun snapshot =>
-    let assessments := assessments?.getD {}
-    Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
-      (groupTitles := state.groups.toArray)
-      (assessmentFor := fun label =>
-        match assessments.get? label with
-        | some assessment => assessment
-        | none => snapshot.assessmentFor label)
+  let env ← Lean.getEnv
+  let state := Informal.Environment.informalExt.getState env
+  let assessments := (snapshot?.map (·.assessmentMap)).getD {}
+  let nodes := TraversalIndex.Nodes.capture state snapshot? assessments.get?
+  let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
+  let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
   let impls := TraversalIndex.withInitializer impls fun traverseState =>
-    let traverseState := TraversalIndex.Nodes.install traverseState nodes
-    match graph? with
-    | some graph => TraversalIndex.RenderOverviews.saveData traverseState `graph graph
-    | none => traverseState
-  monadLift <| renderManualBlocksHtml blocks impls
+    TraversalIndex.installRenderSources traverseState nodes docstringBlocks projectPreludeChunks
+  monadLift <| do
+    let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
+    -- Graph blocks register during traversal, including graphs introduced by grafts.
+    let needsGraph := (TraversalIndex.Graphs.entries traversal).any fun
+      | .ok entry => entry.data.model.isNone
+      | .error _ => false
+    let traversal := match snapshot?, needsGraph with
+      | some snapshot, true =>
+        let roots := snapshot.registry.nodes.map Realizations.Node.label
+        let graph := Graph.buildModel snapshot roots (groupTitles := state.groups.toArray)
+          (assessmentFor := fun label =>
+            match assessments.get? label with
+            | some assessment => assessment
+            | none => snapshot.assessmentFor label)
+        TraversalIndex.RenderOverviews.saveData traversal `graph graph
+      | _, _ => traversal
+    renderManualBlocksHtmlWithState rendered impls traversal
 
 @[implemented_by renderPreviewBlocksHtmlUsingCaptureUnsafe]
 private opaque renderPreviewBlocksHtmlUsingCapture

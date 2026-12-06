@@ -13,7 +13,7 @@ open Lean Elab Command
 private def normalizeChunk (chunk : String) : String :=
   chunk.trimAscii.toString
 
-private def joinChunks (chunks : Array String) : String :=
+def joinChunks (chunks : Array String) : String :=
   chunks.foldl (init := "") fun acc chunk =>
     if acc.isEmpty then
       chunk
@@ -47,11 +47,17 @@ initialize texPreludeExt : PersistentEnvExtension String String State ←
       state.localChunks
   }
 
+def texPreludeChunksOfEnv (env : Environment) : Array String :=
+  (texPreludeExt.getState env).chunks
+
 def getTexPreludeChunks [Monad m] [MonadEnv m] : m (Array String) := do
-  pure (texPreludeExt.getState (← getEnv)).chunks
+  pure <| texPreludeChunksOfEnv (← getEnv)
+
+def texPreludeOfEnv (env : Environment) : String :=
+  joinChunks (texPreludeChunksOfEnv env)
 
 def getTexPrelude [Monad m] [MonadEnv m] : m String := do
-  pure <| joinChunks (← getTexPreludeChunks)
+  pure <| texPreludeOfEnv (← getEnv)
 
 def texPreludeTableJs (prelude : String) : String :=
   let payload : Json := Json.mkObj [("default", Json.str prelude)]
@@ -60,14 +66,6 @@ def texPreludeTableJs (prelude : String) : String :=
     ");"
 
 def blueprintMathJs : String := include_str "../../static-web/math.js"
-
-syntax (name := texPreludeTableJsTerm) "tex_prelude_table_js%" : term
-
-@[term_elab texPreludeTableJsTerm]
-def elabTexPreludeTableJsTerm : Lean.Elab.Term.TermElab
-  | _stx, _expectedType? => do
-    let prelude ← getTexPrelude
-    return Lean.ToExpr.toExpr (texPreludeTableJs prelude)
 
 syntax (name := texPreludeCmd) "tex_prelude" str : command
 
