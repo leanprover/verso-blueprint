@@ -185,7 +185,7 @@ run_cmd liftTermElabM do
   let #[use] := snapshot.uses.filter (·.source == adopted)
     | throwError "Expected one dependency from the adopted docstring"
   let graph := (Informal.Graph.buildModel snapshot #[adopted]).finish "adopted-docstring" {}
-  unless adoptedNode.usesOn `statement == #[expected] && use.role == `statement &&
+  unless adoptedNode.usesOn `statement == #[expected] && use.axis == `statement &&
       use.reference == expected && use.selected.isOk &&
       graph.edges.any (fun edge => edge.source == target && edge.target == adopted &&
         edge.axes == #[Informal.Graph.EdgeAxis.statement]) &&

@@ -104,7 +104,7 @@ run_cmd do
   let bad : Data.ExternalRef := { written := malformedCanonical, canonical := malformedCanonical }
   let fact := testFact `checked_both_invalid 35 bad `implementation
   let fact := { fact with nativeAssociations := fact.nativeAssociations.map fun association =>
-    { association with context := ⟨`rust, `blueprintFixtures⟩ } }
+    { association with context := ⟨some `rust, `blueprintFixtures⟩ } }
   match NodeAssembly.assemble `checked_both_invalid #[] [fact] with
   | .ok _ => false
   | .error errors => errors[0]?.any (·.contains "wrong-native-context") &&

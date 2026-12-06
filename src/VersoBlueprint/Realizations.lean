@@ -4,7 +4,6 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.ConceptMetadata
-import Vir.Package.Name
 
 /-! Pure identities and authored realization data. No environment extension,
 language-server transport, renderer, or completion checker is installed here. -/
@@ -15,7 +14,7 @@ open Lean
 
 /-- Logical namespace, independent of checkout paths and compiler processes. -/
 structure Context where
-  language : Name
+  system : Option Name
   project : Name
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
 
@@ -32,12 +31,70 @@ structure DocumentKey where
 /-- Current canonical bytes supplied by the owning source provider. -/
 structure Document where
   key : DocumentKey
+  format : Name
   text : String
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+
+/-- The provider request retains the source format independently of the document identity. -/
+structure DocumentRequest where
+  key : DocumentKey
+  format : Name
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+
+/-- Registration groups source roles under a shared base before classification. -/
+structure RealizationBase where
+  node : Name
+  name : Name
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
 
 structure RealizationKey where
   node : Name
   name : Name
+  role : Name
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+
+def RealizationBase.keyFor (base : RealizationBase) (role : Name) : RealizationKey :=
+  ⟨base.node, base.name, role⟩
+
+def RealizationKey.base (key : RealizationKey) : RealizationBase :=
+  ⟨key.node, key.name⟩
+
+/-- The readable address. Structural equality remains on the three typed fields. -/
+def RealizationKey.address (key : RealizationKey) : String :=
+  s!"{key.node}/{key.name}/{key.role}"
+
+instance : ToString RealizationKey := ⟨RealizationKey.address⟩
+
+/-- The source of a dependency within its concept. -/
+inductive UseOwner where
+  | concept
+  | realization (name : Name) (role : Option Name)
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+
+def UseOwner.selects (owner : UseOwner) (key : RealizationKey) : Bool :=
+  match owner with
+  | .concept => true
+  | .realization name role => key.name == name && role.all (· == key.role)
+
+def UseOwner.valid : UseOwner → Bool
+  | .concept => true
+  | .realization name role => !name.isAnonymous && role.all (! ·.isAnonymous)
+
+/-- Policy classification of a single role's source. -/
+inductive OriginKind where
+  | authored
+  | ownDocstring
+  | attachedDocstring
+  | namedDocstring
+  | native
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+
+structure RealizationOrigin where
+  kind : OriginKind
+  /-- External source project or package, when applicable. -/
+  sourceProject : Option Name := none
+  /-- A presentation label outside the review binding. -/
+  displayLabel : Option String := none
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
 
 structure TranslationKey where
@@ -55,11 +112,6 @@ inductive ContentScope where
   | statement
   | implementation
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
-
-/-- Ordinary producers split their source roles into separately addressable objects.
-Role remains explicit data; consumers must not infer it from this key. -/
-def RealizationKey.forRole (key : RealizationKey) (role : Name) : RealizationKey :=
-  { key with name := Name.mkSimple (toJson (Vir.nameKey key.name, Vir.nameKey role)).compress }
 
 /-- Exact independently addressable assessment subjects. -/
 inductive Subject where
@@ -89,7 +141,7 @@ structure Node extends Data.NodeMetadata where
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-- Immutable producer-site identity and diagnostic provenance, not a semantic key. -/
-structure Origin where
+structure Provenance where
   id : Name
   moduleName : Name
   source : String := ""
@@ -101,12 +153,14 @@ structure Diagnostic where
   code : String
   subject : String
   message : String
-  origins : Array Origin := #[]
+  provenance : Array Provenance := #[]
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-! Shared identifiers for validation, source and capture diagnostics. -/
 namespace DiagnosticCode
 
+/-- Multiple occupied authored prose bases compete for the same default role. -/
+def ambiguousDefaultProse : String := "ambiguous-default-prose"
 /-- More than one direct docstring format or eligible source was found. -/
 def ambiguousDocstring : String := "ambiguous-docstring"
 /-- More than one native realization owns the selected declaration and role. -/
@@ -159,6 +213,9 @@ def invalidNode : String := "invalid-node"
 def invalidObject : String := "invalid-object"
 /-- A realization lacks a valid context or enclosing node. -/
 def invalidRealization : String := "invalid-realization"
+
+/-- Competing sources disagree on a role’s policy-driving origin. -/
+def realizationOriginConflict : String := "realization-origin-conflict"
 /-- A validation contract lacks a valid subject, name or expectation. -/
 def invalidRequirement : String := "invalid-requirement"
 /-- A current review selection does not name a reviewer obligation. -/
@@ -280,6 +337,14 @@ def wrongReview : String := "wrong-review"
 def wrongSubject : String := "wrong-subject"
 /-- An executable observation names another validator. -/
 def wrongValidator : String := "wrong-validator"
+/-- The selected docstring's explicit project disagrees with its package evidence. -/
+def docstringSourceProjectMismatch : String := "docstring-source-project-mismatch"
+/-- A named docstring has no independently established concept to extend. -/
+def namedDocstringMissingConcept : String := "named-docstring-missing-concept"
+/-- A typed realization key cannot be published without loss. -/
+def unsupportedPublicRealizationKey : String := "unsupported-public-realization-key"
+/-- Distinct typed realization keys serialize to the same public key. -/
+def ambiguousPublicRealizationKey : String := "ambiguous-public-realization-key"
 /-- A declaration-local proof contract names another witness. -/
 def wrongWitness : String := "wrong-witness"
 
@@ -298,7 +363,7 @@ structure Declaration where
 structure Realization where
   key : RealizationKey
   context : Context
-  role : Name := `account
+  origin : RealizationOrigin
   documents : Array DocumentKey := #[]
   declarations : Array Declaration := #[]
   required : Array RequirementKey := #[]
@@ -323,9 +388,14 @@ structure ObjectObservation where
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 structure Contribution (α : Type) where
-  origin : Origin
+  provenance : Provenance
   value : α
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+
+/-- Native Lean owners generated by ordinary capture, excluding authored alternatives. -/
+def Contribution.isOrdinaryNativeRealization (record : Contribution Realization) : Bool :=
+  record.provenance.generated && record.value.context.system == some `lean &&
+    record.value.origin.kind == .native
 
 /-- Current provider/build semantic inputs for a selected subject. These are
 materialized with current source, never exported by source authoring or reports. -/
@@ -367,14 +437,58 @@ def Realization.attachDeclarationRequirement? (model : Realization) (key : Requi
 def blank (s : String) : Bool := s.trimAscii.isEmpty
 
 def Context.valid (context : Context) : Bool :=
-  !context.language.isAnonymous && !context.project.isAnonymous
+  context.system.all (! ·.isAnonymous) && !context.project.isAnonymous
 
-def ObjectKey.valid (key : ObjectKey) : Bool := key.context.valid && !blank key.native
+def ObjectKey.valid (key : ObjectKey) : Bool := key.context.valid && key.context.system.isSome && !blank key.native
 
 def DocumentKey.valid (key : DocumentKey) : Bool := key.context.valid && !blank key.path
 
+/-- The provider that resolves this path. Compiled module paths belong to
+Lean even when the selected document has no formal system. -/
+def DocumentKey.provider (key : DocumentKey) : Name :=
+  if key.path.startsWith "module:" then `lean else key.context.system.getD `external
+
+def DocumentRequest.valid (request : DocumentRequest) : Bool :=
+  request.key.valid && !request.format.isAnonymous
+
+def RealizationBase.valid (base : RealizationBase) : Bool :=
+  !base.node.isAnonymous && !base.name.isAnonymous
+
 def RealizationKey.valid (key : RealizationKey) : Bool :=
-  !key.node.isAnonymous && !key.name.isAnonymous
+  key.base.valid && !key.role.isAnonymous
+
+/-- Public addresses and Name JSON must both preserve all three typed components. -/
+def RealizationKey.hasLosslessPublicWire (key : RealizationKey) : Bool :=
+  key.valid && #[key.node, key.name, key.role].all fun part =>
+    !part.toString.contains '/' && part.toString.toName == part &&
+      (fromJson? (α := Name) (toJson part)).toOption == some part
+
+/-- Parse a canonical public address with three losslessly encoded names. -/
+def RealizationKey.parseAddress? (address : String) : Option RealizationKey := do
+  let [node, name, role] := address.splitOn "/" | none
+  let key : RealizationKey := ⟨node.toName, name.toName, role.toName⟩
+  guard (key.hasLosslessPublicWire && key.address == address)
+  return key
+
+/-- Validate the public spellings as a batch, before typed keys reach JSON consumers. -/
+def publicRealizationKeyIssues (keys : Array RealizationKey) : Array Diagnostic := Id.run do
+  let mut addresses : Std.HashMap String RealizationKey := {}
+  let mut jsonKeys : Std.HashMap String RealizationKey := {}
+  let mut issues := #[]
+  for key in canonical keys do
+    let address := key.address
+    let json := (toJson key).compress
+    if !key.hasLosslessPublicWire then
+      issues := issues.push {
+        code := DiagnosticCode.unsupportedPublicRealizationKey, subject := address
+        message := "A public realization key must round-trip through its address and JSON" }
+    if addresses.contains address || jsonKeys.contains json then
+      issues := issues.push {
+        code := DiagnosticCode.ambiguousPublicRealizationKey, subject := address
+        message := "Distinct typed realization keys share a public address or JSON key" }
+    addresses := addresses.insert address key
+    jsonKeys := jsonKeys.insert json key
+  return issues
 
 def TranslationKey.valid (key : TranslationKey) : Bool :=
   !key.project.isAnonymous && !key.name.isAnonymous

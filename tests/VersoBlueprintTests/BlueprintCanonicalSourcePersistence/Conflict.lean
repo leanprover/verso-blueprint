@@ -14,7 +14,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let label := Name.mkSimple "storage.source"
     let state := Environment.informalExt.getState env
     let sources := (state.nodeRegistrations.getD label {}).registrations.flatMap (·.sources)
-    let nativeSources := sources.filter (·.context.language == `lean)
+    let nativeSources := sources.filter (·.context.system == some `lean)
     unless nativeSources.size == 2 &&
         nativeSources.any (·.context.project == `blueprintFixtures) &&
         nativeSources.any (·.context.project == `otherProject) &&

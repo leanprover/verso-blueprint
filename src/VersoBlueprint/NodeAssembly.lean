@@ -59,7 +59,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
     for previous in uses do
       if previous.reference.label == use.reference.label && previous.reference.origin == use.reference.origin &&
           previous.reference.intent != use.reference.intent && previous.scopesOverlap use then
-        conflict s!"Label {label} declares conflicting {use.role} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
+        conflict s!"Label {label} declares conflicting {use.axis} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
     uses := uses.push use
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
@@ -86,9 +86,8 @@ def registrationIssues (label : Label) (incoming : SourceData.Registration) : Ar
   let mut errors := incoming.sources.flatMap fun source =>
     (source.rawIssues label).map fun issue => s!"Label {label}: {issue.code}: {issue.message}"
   for use in incoming.uses do
-    if use.node != label || use.reference.label.isAnonymous || use.role.isAnonymous ||
-        use.realization.any (·.isAnonymous) ||
-        (use.realization.isNone && use.role != `statement && use.role != `proof) then
+    if use.node != label || use.reference.label.isAnonymous || use.axis.isAnonymous ||
+        !use.owner.valid || (use.axis != `statement && use.axis != `proof) then
       errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve its concept, scope and explicit role"
   return errors
 
@@ -166,6 +165,8 @@ private def collisionDifferenceMessage (first record : Record) : String := Id.ru
   if first.nativeAssociations.map (fun association => (association.realization, association.context, association.placement)) !=
       record.nativeAssociations.map (fun association => (association.realization, association.context, association.placement)) then
     differences := differences.push "native destinations"
+  if first.nativeAssociations.map (·.presentationRoles) != record.nativeAssociations.map (·.presentationRoles) then
+    differences := differences.push "native presentation roles"
   if first.allReferences.map (·.canonical) != record.allReferences.map (·.canonical) then
     differences := differences.push "native associations"
   if first.allReferences.map (·.origin) != record.allReferences.map (·.origin) then
@@ -230,30 +231,58 @@ private def project (node : NodeInventory) (view : View) : Assembly :=
     inferredNodeKind (nativeAssociations.map (·.reference)) node.inlineCodes
   { node := { node with nativeAssociations, priority := view.priority, kind }, view }
 
+/-- Validate default selection once the inventory includes all extensions of a label. -/
+def defaultProseIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
+  let roles := Realizations.canonical (node.sources.filterMap (·.destination.role))
+  roles.filterMap fun role =>
+    let bases := Realizations.canonical ((node.defaultProseCandidates role).map (·.1))
+    if bases.size > 1 then
+      some { code := Realizations.DiagnosticCode.ambiguousDefaultProse, subject := label.toString
+             message := s!"Role '{role}' has multiple occupied bases ({String.intercalate ", " (bases.toList.map toString)})" }
+    else none
+
 /-- Raw keyed destination checks shared by local planning and complete import
 reassembly. They do not establish composed membership or native-name stability. -/
-def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration) (records : List Record) : Array String := Id.run do
+def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration)
+    (records : List Record) (complete : Bool := true) : Array String := Id.run do
   let records := (recordsFor label records).toArray
   let mut issues := records.flatMap fun record =>
     record.nativeAssociations.flatMap fun association =>
       (association.rawIssues label).map fun issue =>
         s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
-  let mut contexts : Std.HashMap Realizations.RealizationKey Realizations.Context := {}
-  for source in payloads.flatMap (·.sources) do
-    let key := source.destination.realization
-    match contexts[key]? with
-    | some context =>
-      if context != source.context then
-        issues := issues.push s!"Label {label}: source-context-mismatch: Realization '{key.name}' has conflicting source contexts"
-    | none => contexts := contexts.insert key source.context
+  let sources := payloads.flatMap (·.sources)
+  if complete then
+    issues := issues ++ (defaultProseIssues label { sources }).map fun issue =>
+      s!"Label {label}: {issue.code}: {issue.message}"
+  let keys := sources.map (fun source =>
+      source.destination.keyFor (source.destination.role.getD `compiled)) ++
+    records.flatMap fun record => record.nativeAssociations.map fun association =>
+      association.keyFor association.placement
+  issues := issues ++ (Realizations.publicRealizationKeyIssues (keys.filter (·.valid))).map fun issue =>
+    s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
+  let mut sourceContexts : Std.HashMap (Realizations.RealizationBase × Name) Realizations.Context := {}
+  let mut nativeContexts : Std.HashMap Realizations.RealizationBase Realizations.Context := {}
+  for source in sources do
+    let destination := source.destination
+    if destination.role.isNone then
+      if let some previous := nativeContexts[destination.realization]? then
+        if previous != source.context then
+          issues := issues.push s!"Label {label}: source-context-mismatch: Native realization '{destination.realization.name}' has conflicting source contexts"
+      nativeContexts := nativeContexts.insert destination.realization source.context
+    else
+      let key := (destination.realization, destination.role.getD .anonymous)
+      if let some previous := sourceContexts[key]? then
+        if previous != source.context then
+          issues := issues.push s!"Label {label}: source-context-mismatch: Realization '{destination.address}' has conflicting source contexts"
+      sourceContexts := sourceContexts.insert key source.context
   for record in records do
     for association in record.nativeAssociations do
-      match contexts[association.realization]? with
-      | some context =>
-        if context != association.context then
+      if let some previous := nativeContexts[association.realization]? then
+        if previous != association.context then
           let message := s!"Label {label}: source-context-mismatch: Native realization '{association.realization.name}' has conflicting source contexts"
           unless issues.contains message do issues := issues.push message
-      | none => contexts := contexts.insert association.realization association.context
+      else
+        nativeContexts := nativeContexts.insert association.realization association.context
   return issues
 
 /-- Check every selected name without rewriting retained source evidence.
@@ -267,17 +296,19 @@ def referenceNameErrors (label : Label) (records : List Record) : Array String :
 /-- Both structural and selected-name errors remain visible, in that order.
 Payload and resolver conflicts still precede this final admission check. -/
 def admissionErrors (label : Label) (payloads : Array SourceData.Registration)
-    (records : List Record) : Array String :=
-  sourceDestinationIssues label payloads records ++ referenceNameErrors label records
+    (records : List Record) (complete : Bool := true) : Array String :=
+  sourceDestinationIssues label payloads records complete ++ referenceNameErrors label records
 
-def assemble (label : Label) (payloads : Array SourceData.Registration) (records : List Record) :
+/-- Assemble a complete label, or validate the accepted prefix of an open registration sequence. -/
+def assemble (label : Label) (payloads : Array SourceData.Registration) (records : List Record)
+    (complete : Bool := true) :
     Except (Array String) Assembly :=
   match NodeInventory.applyRegistrations label {} payloads with
   | .error errors => .error errors
   | .ok node => match resolve label records with
     | .error result => .error (diagnosticMessages label result)
     | .ok view =>
-      let issues := admissionErrors label payloads records
+      let issues := admissionErrors label payloads records complete
       if issues.isEmpty then .ok (project node view) else .error issues
 
 end Informal.NodeAssembly

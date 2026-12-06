@@ -268,7 +268,7 @@ def Config.resolveForDirective {m}
     else pure #[]
   let authoredAxis := if isProof then `proof else `statement
   let docstringUses := (adoption.map fun (selection, _) => selection.directUses).getD #[]
-  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis
+  let uses := inferredUses ++ SourceData.usesFor cfg.label .concept authoredAxis
     (cfg.metadataUses ++ docstringUses)
   pure {
     label := cfg.label

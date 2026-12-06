@@ -166,6 +166,8 @@ structure Code where
   moduleName : Name := .anonymous
   definedDefs : Array LiterateDef := #[]
   definedTheorems : Array LiterateThm := #[]
+  /-- Compiled declaration roles for presentation before capture. -/
+  presentationRoles : Array (Name × Array Name) := #[]
 deriving Repr, Inhabited
 
 /-- External markup languages that can be attached to a Blueprint label. -/

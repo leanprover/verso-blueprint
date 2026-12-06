@@ -471,7 +471,7 @@ Each review obligation names its criterion and required reviewer. A
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
 older approval. Requirement bindings include the selected subject/content and
 its local contract, while evidence and review-selection state affect eligibility
-and completion rather than the binding. The `vbp-binding-sha256-v3` encoding
+and completion rather than the binding. The `vbp-binding-sha256-v4` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.

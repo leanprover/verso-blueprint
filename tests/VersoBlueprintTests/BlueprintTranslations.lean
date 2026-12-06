@@ -185,11 +185,11 @@ def mockOwnType : Observation := .check {
   let otherObject := { leanObject with native := "Fixture.second_required_declaration" }
   let otherProof : RequirementKey := ⟨.declaration leanProofKey otherObject, `complete_proof⟩
   let otherGoal := { goal with fingerprint := "Second independently expected proposition" }
-  let alternativeBase : RealizationKey := ⟨leanKey.node, `alternative⟩
-  let alternativeKey := alternativeBase.forRole `proof
+  let alternativeBase : RealizationBase := ⟨leanKey.node, `alternative⟩
+  let alternativeKey := alternativeBase.keyFor `proof
   let alternativeProof : RequirementKey := ⟨.declaration alternativeKey leanObject, `complete_proof⟩
   let alternative : Realization := {
-    key := alternativeKey, role := `proof, context := leanContext
+    key := alternativeKey, origin := { kind := .authored }, context := leanContext
     declarations := #[{ object := leanObject, projection := .implementation, required := #[alternativeProof] }] }
   let input : Input := { fixture with
     objects := fixture.objects.push <| contribution `secondObject {
@@ -406,11 +406,11 @@ def mockOwnType : Observation := .check {
     contribution `conflictRequirement { fixture.requirements[0]!.value with coverage := .dependencyClosure } }
   for input in #[badTranslation, badClaim, badRequirement] do
     expect "P18: conflicting contract" (rejectsWith input "semantic-conflict")
-  let splitKey : RealizationKey := ⟨`split_target, `lean⟩
+  let splitKey : RealizationKey := ⟨`split_target, `lean, `statement⟩
   let split : Input := { fixture with
     nodes := fixture.nodes.push <| contribution `splitNode { label := splitKey.node, title := "Split target" }
     realizations := fixture.realizations.push <| contribution `splitRealization {
-      key := splitKey, role := `statement, context := leanContext, documents := #[leanDoc] }
+      key := splitKey, origin := { kind := .authored }, context := leanContext, documents := #[leanDoc] }
     translations := fixture.translations.map fun c => { c with value := { c.value with target := #[leanKey, splitKey] } } }
   let r ← registry split
   expect "P20: one-to-many across nodes" (r.translations.size == 1 && r.claims.size == 1)
@@ -487,8 +487,8 @@ def mockOwnType : Observation := .check {
 -- Cross-node mathematical obligations remain legal and reuse one checked
 -- theorem requirement/evidence for its declaration and proof realization.
 #eval show IO Unit from do
-  let obligationRealization := (⟨`external_obligation, `lean⟩ : RealizationKey).forRole `proof
-  let obligationContext : Context := ⟨`lean, `obligations_project⟩
+  let obligationRealization := (⟨`external_obligation, `lean, `proof⟩ : RealizationKey)
+  let obligationContext : Context := ⟨some `lean, `obligations_project⟩
   let obligationDocument : DocumentKey := ⟨obligationContext, "MockExternalObligation.lean"⟩
   let obligationObject : ObjectKey := ⟨obligationContext, "Fixture.external_preservation"⟩
   let obligationRole := obligationRealization
@@ -505,11 +505,11 @@ def mockOwnType : Observation := .check {
     nodes := fixture.nodes.push <| contribution `obligationNode {
       label := obligationRealization.node, title := "External mathematical obligation" }
     documents := fixture.documents.push <| contribution `obligationDocument {
-      key := obligationDocument, text := "MOCK independent preservation theorem source" }
+      key := obligationDocument, format := `lean, text := "MOCK independent preservation theorem source" }
     objects := fixture.objects.push <| contribution `obligationObject {
       key := obligationObject, resolution := .resolved, document := some obligationDocument }
     realizations := fixture.realizations.push <| contribution `obligationRealization {
-      key := obligationRole, role := `proof, context := obligationContext
+      key := obligationRole, origin := { kind := .authored }, context := obligationContext
       declarations := #[obligationDeclaration] }
     requirements := (fixture.requirements.map fun c =>
       if c.value.key == reviewKey then { c with value := { c.value with prerequisites := #[obligationProof] } } else c).push
@@ -658,7 +658,7 @@ def withMissingProofHelper : IO Input := do
     documents := #[correspondenceDocument] }
   let proofContract : Input := { noStatements with
     documents := noStatements.documents.push <| contribution `correspondenceDocument {
-      key := correspondenceDocument, text := "MOCK independent correspondence witness source" }
+      key := correspondenceDocument, format := `plain, text := "MOCK independent correspondence witness source" }
     objects := noStatements.objects.push <| contribution `correspondenceObject {
       key := correspondenceObject, resolution := .resolved, document := some correspondenceDocument }
     requirements := noStatements.requirements.map fun c =>
@@ -777,8 +777,8 @@ def withMissingProofHelper : IO Input := do
   let foreignProof : RequirementKey := ⟨.claim claimKey, `foreignProof⟩
   let input : Input := { fixture with
     documents := fixture.documents ++ #[
-      contribution `foreignProofSource { key := witnessDoc, text := "MOCK old witness proof" },
-      contribution `foreignGoalSource { key := goalDoc, text := "MOCK separately authored goal" }]
+      contribution `foreignProofSource { key := witnessDoc, format := `rocq, text := "MOCK old witness proof" },
+      contribution `foreignGoalSource { key := goalDoc, format := `rocq, text := "MOCK separately authored goal" }]
     objects := fixture.objects.push (contribution `foreignWitness {
       key := witness, resolution := .resolved, document := some witnessDoc })
     claims := fixture.claims.map fun record => { record with value.required := #[foreignProof] }
@@ -830,7 +830,7 @@ def withMissingProofHelper : IO Input := do
     message := "MOCK selected sibling source is unavailable" }
   let input : Input := { fixture with
     documents := fixture.documents.push (contribution `extraSource {
-      key := extraDoc, text := "MOCK source selected by the whole realization" })
+      key := extraDoc, format := `plain, text := "MOCK source selected by the whole realization" })
     objects := fixture.objects.push (contribution `siblingObject { key := sibling, resolution := .resolved })
     bindingInputs := fixture.bindingInputs.push (contribution `siblingSemantics {
       subject := .declaration leanProofKey sibling, name := NativeLean.sourceContext
@@ -949,12 +949,12 @@ def withMissingProofHelper : IO Input := do
 #eval show IO Unit from do
   let other := { leanDoc with context := { leanContext with project := `otherPackage } }
   let input := { fixture with documents := fixture.documents.push <| contribution `otherPackageDoc {
-    key := other, text := "MOCK distinct project source" } }
+    key := other, format := `plain, text := "MOCK distinct project source" } }
   let r ← registry input
   expect "pilot: same path in different projects is distinct"
     (other != leanDoc && r.documents.size == fixture.documents.size + 1)
   let conflicting := { input with documents := input.documents.push <| contribution `conflictingDocument {
-    key := leanDoc, text := "MOCK changed bytes under the same identity" } }
+    key := leanDoc, format := `lean, text := "MOCK changed bytes under the same identity" } }
   expect "pilot: conflicting bytes under one identity reject atomically"
     (rejectsWith conflicting "semantic-conflict")
 
@@ -1090,10 +1090,10 @@ def withMissingProofHelper : IO Input := do
   let siblingRegistry ← registry withSibling
   expect "selection: adding a sibling obligation does not stale the local review"
     (siblingRegistry.bindingFor reviewKey == before.bindingFor reviewKey)
-  let noteKey := (⟨leanKey.node, `unselected_notes⟩ : RealizationKey).forRole `account
+  let noteKey := (⟨leanKey.node, `unselected_notes, `account⟩ : RealizationKey)
   let noteModel : Informal.Realizations.Realization := {
     key := noteKey
-    role := `account
+    origin := { kind := .authored }
     context := leanContext
     documents := #[leanDoc]
   }

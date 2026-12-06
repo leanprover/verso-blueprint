@@ -5,14 +5,14 @@ import VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor
 
 open Lean Informal
 
--- A fact-only producer cannot become the origin of a later authored placeholder.
+-- A fact-only producer cannot become the owner module of a later authored placeholder.
 /-- info: true -/
 #guard_msgs in
 #eval show CoreM Bool from do
   let state := Environment.informalExt.getState (← getEnv)
   let some registered := state.inventory.get? `coherent_origin | return false
   let node := registered
-  pure ((state.nodeRegistrations.getD `coherent_origin {}).authoredOrigin? ==
+  pure ((state.nodeRegistrations.getD `coherent_origin {}).authoredOwnerModule? ==
       some `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
-    registered.origin == `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
+    registered.ownerModule == `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
       (node.nativeRefsOn `statement).map (·.canonical) == #[`CoherenceOriginFact.declaration])

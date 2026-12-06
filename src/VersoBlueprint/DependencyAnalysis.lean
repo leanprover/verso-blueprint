@@ -130,8 +130,7 @@ private def inferUses (label decl : Name) (info : ConstantInfo) : CoreM (Array S
   let typeOwner := Validation.NativeLean.roleForAxis roles `statement
   let bodyOwner := Validation.NativeLean.roleForAxis roles `proof
   let uses (owner axis : Name) (targets : Array Data.Label) :=
-    let source := (Realizations.RealizationKey.forRole ⟨label, `lean⟩ owner).name
-    SourceData.usesFor label (some source) axis ((targets.filter (· != label)).map automaticUseRef)
+    SourceData.usesFor label (.realization `lean (some owner)) axis ((targets.filter (· != label)).map automaticUseRef)
   let typeUses := uses typeOwner `statement refs.type
   let bodyUses := uses bodyOwner (if bodyOwner == `statement then `statement else `proof) refs.body
   return typeUses ++ bodyUses
@@ -139,12 +138,12 @@ private def inferUses (label decl : Name) (info : ConstantInfo) : CoreM (Array S
 def inferDeclUses (label : Name) (decls : Array Name) : CoreM (Array SourceData.UseDeclaration) := do
   let env ← getEnv
   let mut uses := #[]
-  let mut seen : Std.HashSet (Option Name × Name × Name) := {}
+  let mut seen : Std.HashSet (Realizations.UseOwner × Name × Name) := {}
   for decl in decls do
     let name := decl.eraseMacroScopes
     if let some info := env.find? name then
       for use in ← inferUses label name info do
-        let key := (use.realization, use.role, (use.reference.label : Name))
+        let key := (use.owner, use.axis, (use.reference.label : Name))
         unless seen.contains key do
           seen := seen.insert key
           uses := uses.push use

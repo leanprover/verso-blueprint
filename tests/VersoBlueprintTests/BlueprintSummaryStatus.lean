@@ -91,12 +91,12 @@ run_cmd liftTermElabM do
     "The summary must count unfinished mathematical proofs among definition nodes"
   let complete := snapshot.assessmentFor (Name.mkSimple "capture.complete")
   let dependent := snapshot.assessmentFor (Name.mkSimple "capture.dependent")
-  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring⟩ : RealizationKey).forRole `statement
+  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring, `statement⟩ : RealizationKey)
   ensure ((snapshot.registry.realization? proseStatement).isSome &&
     (snapshot.registry.resultFor (.realization proseStatement)).status == .unassessed)
     "The real docstring must remain present and unassessed without an authored review"
   let missingProse := snapshot.registry.realization?
-    ((⟨Name.mkSimple "capture.complete", `verso⟩ : RealizationKey).forRole `proof)
+    ((⟨Name.mkSimple "capture.complete", `verso, `proof⟩ : RealizationKey))
   ensure missingProse.isNone
     "Missing optional prose argument must not manufacture a realization or a validation obligation"
   ensure (complete.nativeBodyComplete && complete.requiredComplete)
@@ -108,8 +108,8 @@ run_cmd liftTermElabM do
     wrongExpected.requiredComplete && wrongExpected.proofDependenciesComplete)
     "The native summary must remain independent of a separately authored expected proposition"
   let expectedKey : RequirementKey := ⟨.declaration
-    ((⟨Name.mkSimple "capture.wrongExpected", `lean⟩ : RealizationKey).forRole `proof)
-    ⟨⟨`lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
+    ((⟨Name.mkSimple "capture.wrongExpected", `lean, `proof⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
   ensure ((snapshot.registry.requirement? expectedKey).isSome &&
     !(snapshot.registry.resultForRequirement expectedKey).complete)
     "The exact independent expectation must remain present and unfinished"
@@ -222,7 +222,7 @@ run_cmd liftTermElabM do
   -- not be miscounted as an incomplete generated native declaration in summary.
   let completeLabel := Name.mkSimple "capture.complete"
   let baseSnapshot ← obtain (← Capture.capture)
-  let some proofModel := (baseSnapshot.nativeRealizationsFor completeLabel).find? (·.role == `proof)
+  let some proofModel := (baseSnapshot.nativeRealizationsFor completeLabel).find? (·.key.role == `proof)
     | throwError "Missing proof realization on capture.complete"
   let some completeDecl := proofModel.declarations[0]?
     | throwError "Missing declaration on capture.complete proof realization"
@@ -231,7 +231,7 @@ run_cmd liftTermElabM do
     expected := .check Validation.NativeLean.bodyValidator
     coverage := .dependencyClosure }
   let authoredRecord : Environment.AuthoringRecord := {
-    origin := {
+    provenance := {
       id := `summaryAuthoredNativeCheck
       moduleName := (← getEnv).mainModule
       source := (← getFileName) }
