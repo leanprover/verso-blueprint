@@ -244,8 +244,10 @@ theorem ProvedStatus.mergeConservative_isProved (a b : ProvedStatus) :
     (a.mergeConservative b).isProved = (a.isProved && b.isProved) := by
   cases a <;> cases b <;> rfl
 
-/-- The only production completion boundary: actual closed inspection, no
-conflicting observed hole, and no remaining axis coverage gaps. -/
+/-- Standalone production completion boundary: actual closed inspection, no
+conflicting observed hole, and no remaining axis coverage gaps. Session-scoped
+and batch checks may also certify a delta against an environment-pinned
+`CertifiedSorryRegion` (`certifiedNoSorryModulo_not_reachable`). -/
 def ProvedStatus.ofInspection (inspection : SorryInspection) (info : IncompletenessInfo) : ProvedStatus :=
   if inspection.isComplete && info.knownSorry.isEmpty && info.unverified.isEmpty then .proved
   else .incomplete info
@@ -282,33 +284,46 @@ private def axisRoots (name : Name) (expressions : Array Expr) : Array Name :=
   (expressions.foldl (fun deps expr => deps ++ expr.getUsedConstants) #[]).filter
     fun dep => dep != name && dep != ``sorryAx
 
-/-- Analyze a canonical checked declaration with full transitive inspection.
-Ordinary hidden imports remain unverified even when cached footprints are empty.
-`collectAxioms` is used only for positive sorry evidence; original kind comes
-from Lean metadata. -/
-private def analyzeDeclarationIn [Monad m] [MonadEnv m] (name : Name) : SorryInspectionM m ProvedStatus := do
+/-- Membership comes from a successfully certified region. It establishes
+coverage for theorem and definition bodies, while a root axiom has no body. -/
+private def certifiedStatus (env : Environment) (name : Name) : ProvedStatus :=
+  match env.checked.get.find? name with
+  | some (.axiomInfo _) => .axiomLike
+  | _ => .proved
+
+/-- Analyze a canonical checked declaration with full transitive inspection,
+reusing and monotonically extending the environment-pinned certified region
+`region`. Ordinary hidden imports remain unverified even when cached footprints
+are empty. `collectAxioms` is used only for positive sorry evidence; original
+kind comes from Lean metadata. -/
+private def analyzeDeclarationWith [Monad m] [MonadEnv m]
+    (region : CertifiedSorryRegion) (name : Name) :
+    m (ProvedStatus × CertifiedSorryRegion) := do
   let env ← getEnv
+  if region.containsIn env name then
+    return (certifiedStatus env name, region)
   let some info := env.checked.get.find? name
-    | return .incomplete { unverified := #[{ declaration := name }] }
+    | return (.incomplete { unverified := #[{ declaration := name }] }, region)
   let body := ConstantInfo.blueprintBodyAccess env info
   if let .axiomInfo _ := info then
-    if let .absent := body then return .axiomLike
-  let whole ← inspectSorryDependencies #[name] (stopAtBlocker := true)
-  recordSorryCertificateScan
-  let completion := ProvedStatus.ofInspection whole {}
-  if completion.isProved then return completion
+    if let .absent := body then return (.axiomLike, region)
+  let (whole, wholeComplete, region) ← region.inspectAndExtend #[name] (stopAtBlocker := true)
+  if wholeComplete then
+    return (.proved, region)
   let mut statements := #[info.type]
   if let .inductInfo induct := info then
     for ctor in induct.ctors do
       if let some ctorInfo := (← getEnv).checked.get.find? ctor then
         statements := statements.push ctorInfo.type
-  let statement ← inspectSorryDependencies (axisRoots name statements) (stopAtBlocker := true)
+  let (statement, statementComplete, region) ←
+    region.inspectAndExtend (axisRoots name statements) (stopAtBlocker := true)
   let proofs := match body with
     | .available value => #[(proofBody info.type value)]
     | _ => match info with
       | .recInfo rec => rec.rules.toArray.map (·.rhs)
       | _ => #[]
-  let proof ← inspectSorryDependencies (axisRoots name proofs) (stopAtBlocker := true)
+  let (proof, _, region) ←
+    region.inspectAndExtend (axisRoots name proofs) (stopAtBlocker := true)
   let mut evidence : Array SorryInfo := #[]
   if statements.any (·.hasSorry) then evidence := evidence.push { location := .statement }
   if statement.hasSorry then evidence := evidence.push { location := .statement, origin := .dependency }
@@ -316,9 +331,8 @@ private def analyzeDeclarationIn [Monad m] [MonadEnv m] (name : Name) : SorryIns
   if proof.hasSorry then evidence := evidence.push { location := .proof, origin := .dependency }
   if whole.declarations[name]?.any (·.cachedSorry) then
     if let .unavailable := body then
-      recordSorryCertificateScan
       evidence := evidence.push {
-        location := if statement.isComplete && !statements.any (·.hasSorry) then .proof else .unknown
+        location := if statementComplete && !statements.any (·.hasSorry) then .proof else .unknown
         origin := .unknown }
   let mut gaps := statement.verificationGaps .statement ++ proof.verificationGaps .proof
   if let .unavailable := body then
@@ -332,40 +346,35 @@ private def analyzeDeclarationIn [Monad m] [MonadEnv m] (name : Name) : SorryIns
       let location := if gap.declaration == name && gap.reason == .bodyUnavailable then
         .proof else .unknown
       gaps := gaps.push { gap with location }
-  return .incomplete { knownSorry := evidence, unverified := gaps }
+  return (.incomplete { knownSorry := evidence, unverified := gaps }, region)
 
 /-- A standalone declaration check has no cache from earlier calls. -/
 def analyzeDeclaration [Monad m] [MonadEnv m] (name : Name) : m ProvedStatus := do
-  return (← (analyzeDeclarationIn name).run {}).1
+  return (← analyzeDeclarationWith (CertifiedSorryRegion.empty (← getEnv)) name).1
 
-private def inspectBatch [Monad m] [MonadEnv m] (names : Array Name) :
-    SorryInspectionM m (Option InspectedDeclarations) := do
-  if names.isEmpty then return none
-  let inspection ← inspectSorryDependencies names (stopAtBlocker := true)
-  recordSorryCertificateScan
-  if (ProvedStatus.ofInspection inspection {}).isProved then
-    return some inspection.declarations
-  return none
-
-/-- Membership comes from a successfully certified region. It establishes
-coverage for theorem and definition bodies, while a root axiom has no body. -/
-private def certifiedStatus (env : Environment) (name : Name) : ProvedStatus :=
-  match env.checked.get.find? name with
-  | some (.axiomInfo _) => .axiomLike
-  | _ => .proved
+private def inspectBatch [Monad m] [MonadEnv m] (names : Array Name)
+    (region : CertifiedSorryRegion) : m (Bool × CertifiedSorryRegion) := do
+  if names.isEmpty then return (false, region)
+  let (_, complete, nextRegion) ← region.inspectAndExtend names (stopAtBlocker := true)
+  return (complete, nextRegion)
 
 /-- A clean batch closes its union once. If that fails, the root-local checks
-share immediate inspections and classify their own blockers. -/
+share immediate inspections and monotonically grow the certified closed region. -/
 def analyzeDeclarations [Monad m] [MonadEnv m] (names : Array Name) : m (Array ProvedStatus) := do
-  let (verified, state) ← (inspectBatch names).run {}
-  if verified.isSome then
-    let env ← getEnv
+  let env ← getEnv
+  let (allClean, region) ← inspectBatch names (CertifiedSorryRegion.empty env)
+  if allClean then
     return names.map (certifiedStatus env)
-  return (← (names.mapM analyzeDeclarationIn).run state).1
+  let mut region := region
+  let mut results : Array ProvedStatus := #[]
+  for name in names do
+    let (status, nextRegion) ← analyzeDeclarationWith region name
+    region := nextRegion
+    results := results.push status
+  return results
 
 private structure SorryInspectionSessionState where
-  inspection : SorryInspectionState := {}
-  verified : InspectedDeclarations := {}
+  region : CertifiedSorryRegion
   fallback : Std.HashMap Name ProvedStatus := {}
 
 /-- Capture-local inspection. Environment identity covers the checked import
@@ -377,7 +386,8 @@ structure SorryInspectionSession where
   private state : IO.Ref SorryInspectionSessionState
 
 def newSorryInspectionSession : CoreM SorryInspectionSession := do
-  return ⟨← getEnv, ← IO.mkRef {}⟩
+  let env ← getEnv
+  return ⟨env, ← IO.mkRef { region := CertifiedSorryRegion.empty env }⟩
 
 /-- Publish only after the analysis has completed in the pinned environment
 and passed Lean's interrupt and resource checks. -/
@@ -393,32 +403,33 @@ private def SorryInspectionSession.run (session : SorryInspectionSession)
 
 /-- Batch the eligible own-declaration roots. Only a closed, hole-free union
 can be reused as coverage. A blocked attempt publishes immediate inspections
-and leaves root-specific classification to the callers. -/
+and leaves root-specific classification (which monotonically grows `verified`
+across clean roots and clean axes) to the callers. -/
 def SorryInspectionSession.prepare (session : SorryInspectionSession) (names : Array Name) : CoreM Unit :=
   session.run fun state => do
-    let (verified, inspection) ← (inspectBatch names).run state.inspection
-    return ((), { state with inspection, verified := verified.getD state.verified })
+    let (_, region) ← inspectBatch names state.region
+    return ((), { state with region })
 
 def SorryInspectionSession.analyzeDeclaration (session : SorryInspectionSession)
     (name : Name) : CoreM ProvedStatus :=
   session.run fun state => do
-    if state.verified.contains name then
+    if state.region.containsIn session.environment name then
       return (certifiedStatus session.environment name, state)
     if let some status := state.fallback[name]? then return (status, state)
-    let (status, inspection) ← (analyzeDeclarationIn name).run state.inspection
-    return (status, { state with inspection, fallback := state.fallback.insert name status })
+    let (status, region) ← analyzeDeclarationWith state.region name
+    return (status, { state with region, fallback := state.fallback.insert name status })
 
 /-- Independent expectations must close their own direct dependencies. The
 already certified region suffices only if it covers every direct dependency. -/
 def SorryInspectionSession.checkDependencies (session : SorryInspectionSession)
     (roots : Array Name) : CoreM Bool :=
   session.run fun state => do
-    if roots.all state.verified.contains then return (true, state)
-    let (verified, inspection) ← (inspectBatch roots).run state.inspection
-    return (verified.isSome, { state with inspection })
+    if roots.all (state.region.containsIn session.environment) then return (true, state)
+    let (complete, region) ← inspectBatch roots state.region
+    return (complete, { state with region })
 
 /-- Actual walk and certificate work committed by this session. -/
 def SorryInspectionSession.work (session : SorryInspectionSession) : IO SorryInspectionWork := do
-  return (← session.state.get).inspection.work
+  return (← session.state.get).region.workStats
 
 end Informal.Data
