@@ -287,14 +287,19 @@ structure Index where
   /-- Evidence recorded for each requirement. -/
   evidence : Std.HashMap Realizations.RequirementKey (Array Realizations.Report.EvidenceReport) := {}
 
+/-- The language the display names a realization by: its formal system, or for prose
+the format of its documents. -/
+private def realizationLanguage (report : Realizations.Report.RealizationReport) : Name :=
+  report.value.context.system.getD ((report.documents[0]?.map (·.format)).getD `prose)
+
 def Index.build (registry : Translations.Registry) : Index := Id.run do
   let report := Realizations.Report.ofRegistry registry
   let sorted := report.realizations.qsort (fun a b => compare a.value.key b.value.key == .lt)
   let mut slugs : Std.HashMap Realizations.RealizationKey String := {}
   let mut used : Std.HashMap (Name × String) Nat := {}
-  for realization in sorted do
-    let realization := realization.value
-    let base := s!"{slugPart (realization.context.language.toString (escape := false))}.{slugPart (realization.role.toString (escape := false))}"
+  for report in sorted do
+    let realization := report.value
+    let base := s!"{slugPart ((realizationLanguage report).toString (escape := false))}.{slugPart (realization.key.role.toString (escape := false))}"
     let count := used.getD (realization.key.node, base) 0 + 1
     used := used.insert (realization.key.node, base) count
     slugs := slugs.insert realization.key (if count == 1 then base else s!"{base}-{count}")
@@ -332,13 +337,15 @@ private def documentName (path : String) : String :=
   let file := (path.splitOn "#").headD path
   (file.splitOn "/").getLastD file
 
-/-- Languages whose content Blueprint renders itself, so their text is not copied. -/
-private def rendersOwnContent (language : Name) : Bool :=
-  language == `lean || language == `verso
+/-- Content Blueprint renders itself, so its text is not copied: Lean code and Verso
+prose. -/
+private def rendersOwnContent (system format : Option Name) : Bool :=
+  system == some `lean || format == some `verso
 
 private def Index.document (index : Index) (key : Realizations.DocumentKey) : Document :=
-  let text := if rendersOwnContent key.context.language then "" else
-    (index.registry.document? key).map (·.text) |>.getD ""
+  let document? := index.registry.document? key
+  let text := if rendersOwnContent key.context.system (document?.map (·.format)) then "" else
+    (document?.map (·.text)).getD ""
   { name := documentName key.path, text }
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
@@ -470,9 +477,9 @@ private def Index.realization (index : Index) (report : Realizations.Report.Real
   let value := report.value
   {
     slug := index.slugs.getD value.key ""
-    language := (value.context.language.toString (escape := false))
+    language := ((realizationLanguage report).toString (escape := false))
     project := (value.context.project.toString (escape := false))
-    role := (value.role.toString (escape := false))
+    role := (value.key.role.toString (escape := false))
     declarations := value.declarations.map (·.object.native)
     documents := value.documents.map index.document
     status := statusText report.result.status

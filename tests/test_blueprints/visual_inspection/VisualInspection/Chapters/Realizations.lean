@@ -12,8 +12,8 @@ namespace VisualInspection.Realizations
 
 private def project : Lean.Name := `VisualInspection
 private def node : Lean.Name := Lean.Name.mkSimple "realization_sort_perm"
-private def account (base role : Lean.Name) : RealizationKey := (⟨node, base⟩ : RealizationKey).forRole role
-private def rocqDocument : DocumentKey := ⟨⟨`rocq, project⟩, "Rocq/Insertion.v"⟩
+private def account (base role : Lean.Name) : RealizationKey := ⟨node, base, role⟩
+private def rocqDocument : DocumentKey := ⟨⟨some `rocq, project⟩, "Rocq/Insertion.v"⟩
 private def leanStatement := account `lean `statement
 private def proseStatement := account `verso `statement
 private def rocqStatement := account `rocq `statement
@@ -24,11 +24,12 @@ private def proseReview : RequirementKey := ⟨.claim proseClaim, `aliceReview�
 private def rocqReview : RequirementKey := ⟨.claim rocqClaim, `bobReview⟩
 
 -- A node attaching an existing declaration, with a plain-text reader statement,
--- shaped like a downstream project's reader pilot.
+-- shaped like a downstream project's reader pilot. The reader text is prose: no formal
+-- system, in its own `reader` format.
 private def externalNode : Lean.Name := Lean.Name.mkSimple "realization_external"
-private def readerDocument : DocumentKey := ⟨⟨`reader, project⟩, "Reader/realization_external.txt"⟩
-private def readerStatement : RealizationKey := (⟨externalNode, `reader⟩ : RealizationKey).forRole `statement
-private def externalLean : RealizationKey := (⟨externalNode, `lean⟩ : RealizationKey).forRole `statement
+private def readerDocument : DocumentKey := ⟨⟨none, project⟩, "Reader/realization_external.txt"⟩
+private def readerStatement : RealizationKey := ⟨externalNode, `reader, `statement⟩
+private def externalLean : RealizationKey := ⟨externalNode, `lean, `statement⟩
 private def readerClaim : ClaimKey := ⟨⟨project, `readerCorrespondence⟩, `statement⟩
 private def readerReview : RequirementKey := ⟨.claim readerClaim, `carolReview⟩
 
@@ -36,11 +37,14 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
 -- MOCK links, claims and reviews: nobody reviewed anything here.
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizations {
-  sources := #[rocqDocument, readerDocument]
+  sources := #[{ key := rocqDocument, format := `rocq }, { key := readerDocument, format := `reader }]
   realizations := #[
-    { key := readerStatement, context := readerDocument.context, role := `statement, documents := #[readerDocument] },
-    { key := rocqStatement, context := rocqDocument.context, role := `statement, documents := #[rocqDocument] },
-    { key := rocqProof, context := rocqDocument.context, role := `proof, documents := #[rocqDocument] }]
+    { key := readerStatement, context := readerDocument.context, origin := { kind := .authored },
+      documents := #[readerDocument] },
+    { key := rocqStatement, context := rocqDocument.context, origin := { kind := .authored },
+      documents := #[rocqDocument] },
+    { key := rocqProof, context := rocqDocument.context, origin := { kind := .authored },
+      documents := #[rocqDocument] }]
   translations := #[
     { key := ⟨project, `rocqProof⟩, kind := `proves,
       source := #[{ realization := rocqProof }], target := #[{ realization := rocqStatement }] },
@@ -64,7 +68,7 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
     { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock }]
   -- Recorded for other content, so it shows as out of date.
   reviews := #[{
-    id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v3:0000"
+    id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v4:0000"
     observation := {
       criterion := `mathematicalCorrespondence, reviewer := `AliceMock, outcome := .passed
       explanation := "MOCK judgment; not a human review" } }]
