@@ -2788,7 +2788,9 @@ where
       if cfg.emitTeX then
         withTimedBuildProgress cfg.verbose "TeX emission" <| do
           emitTeX cfg.toConfig text
-          Informal.TeX.Cleanup.patchFile cfg.toConfig text
+          let initialized := Informal.initTraverseState extensionImpls (TraverseState.initialize {})
+          let projectChunks := (Informal.Math.projectPreludeChunks? initialized).getD #[]
+          Informal.TeX.Cleanup.patchFile cfg.toConfig projectChunks
 
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
       emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text

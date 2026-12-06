@@ -177,6 +177,9 @@ def missingCurrentReview : String := "missing-current-review"
 def missingDeclaration : String := "missing-declaration"
 /-- The declaration's compiled own docstring is empty. -/
 def missingDocstring : String := "missing-docstring"
+
+/-- The capture-time compiled docstring's references differ from the registered dependencies. -/
+def docstringUsesChanged : String := "docstring-uses-changed"
 /-- A proves relation lacks a formal or mathematical review contract. -/
 def missingMathematicalSupport : String := "missing-mathematical-support"
 /-- A dependency has no eligible ordinary native declaration contracts. -/

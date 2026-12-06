@@ -6,15 +6,19 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.PreviewManifest
 import VersoBlueprintTests.Blueprint.Support
+import VersoBlueprintTests.BlueprintExternalDocstring.Owner
 
 namespace Verso.VersoBlueprintTests.BlueprintMainWrapper
 
-open Verso Genre Manual
+open Verso Genre Manual Informal
 open Verso.VersoBlueprintTests.Blueprint.Support
 
 #docs (Manual) pdfSmokeDoc "PDF Smoke" :=
 :::::::
 This tiny document exercises PDF engine invocation.
+
+:::theorem "pdf.adopted" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
+:::
 :::::::
 
 #docs (Manual) highlightedStartupPatchDoc "Highlighted Startup Patch" :=
@@ -231,6 +235,7 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
     let argsLog ← IO.FS.readFile (pdfDir / "fake-engine-args.txt")
     let envLog ← IO.FS.readFile (pdfDir / "fake-engine-env.txt")
     let staleBeforeLog ← IO.FS.readFile (pdfDir / "fake-stale-before.txt")
+    let tex ← IO.FS.readFile (outDir / "tex" / "main.tex")
     pure <|
       code1 == 0 &&
         code2 == 0 &&
@@ -239,7 +244,7 @@ private def writeFakePdfEngine (root : System.FilePath) : IO System.FilePath := 
         !(← (pdfDir / "main.toc").pathExists) &&
         !(← (pdfDir / "main.out").pathExists) &&
         !(← (pdfDir / "main.log").pathExists) &&
-        (← (outDir / "tex" / "main.tex").pathExists) &&
+        hasSubstr tex "upstream statement marker" &&
         hasSubstr argsLog "-shell-escape" &&
         hasSubstr argsLog "-halt-on-error" &&
         hasSubstr argsLog s!"-output-directory={pdfDir}" &&
@@ -299,7 +304,8 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
   let path := root / "checkpoint.json"
   let cfg : RenderConfig := { features := {}, htmlDepth := 2 }
   let model : Informal.RenderModel := {
-    nodes := #[Informal.RenderNode.ofBlockData { label := `savedSnapshot, count := 0, owner := some `alice }] }
+    nodes := #[Informal.RenderNode.ofBlockData { label := `savedSnapshot, count := 0, owner := some `alice },
+      Informal.RenderNode.ofBlockData { label := Lean.Name.mkSimple "pdf.adopted", count := 0 }] }
   let (some document, errors) ← runHtmlCheck
     (Informal.HtmlDocument.traverse .multi cfg pdfSmokeDoc.toPart)
     (model.withExtensions extension_impls%)

@@ -66,15 +66,29 @@ private def hasNativeProof (snapshot : Capture.Snapshot) (label : Name) (declara
       model.declarations.any (·.object.native == declaration.toString) &&
       (snapshot.registry.resultFor (.realization model.key)).complete
 
-private def ensureAdoptedBody (state : Environment.State) (nodes : Array RenderNode)
-    (label : Name) (available : Bool) : TermElabM Unit := do
-  let some source := (state.inventory.get? label).bind (·.sources.find? (·.adoption.isSome))
+private def adoptionOccurrences (blocks : Array (Verso.Doc.Block Manual)) :
+    Array (Manual.Block × Array (Verso.Doc.Block Manual)) :=
+  let visit := Verso.Doc.Block.rewriteOtherM (genre1 := Manual) (genre2 := Manual)
+    (m := StateM (Array (Manual.Block × Array (Verso.Doc.Block Manual))))
+    (fun go container children => .other container <$> children.mapM go)
+    (fun _ go container children => do
+      if (fromJson? (α := BlockOccurrence) container.data).toOption.any (·.role == .adoptedStatement) then
+        modify (·.push (container, children))
+      return .other container (← children.mapM go))
+  ((visit (.concat blocks)).run #[]).2
+
+private def ensureAdoptedBody (state : Environment.State) (snapshot : Capture.Snapshot)
+    (nodes : Array RenderNode) (label : Name) (available : Bool) : TermElabM Unit := do
+  let some source := (state.inventory.get? label).bind (·.adoptedStatement?)
     | throwError "Missing adoption for {label}"
-  let .prose body _ := source.payload | throwError "Expected adopted prose for {label}"
   let some node := nodes.find? (·.label == label) | throwError "Missing rendered node for {label}"
+  let model : RenderModel := { nodes, docstringBlocks := snapshot.renderDocstringBlocks }
+  let resolved := model.resolveStatementBlocks? node.adoptedStatement
   let data := node.toBlockData
   ensure (data.adoptedStatementAvailable == some available &&
-    (data.visibleBody body.blocks).size == (if available then 1 else 0) &&
+    resolved.isSome == available &&
+    (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).isSome == available &&
+    (data.visibleBody ((resolved.map (·.blocks)).getD #[])).size == (if available then 1 else 0) &&
     (data.visibleBody #[()]).size == (if available then 1 else 0))
     s!"Unexpected adopted body visibility for {label}"
 
@@ -139,6 +153,11 @@ run_cmd liftTermElabM do
   ensureWidgetPreview verso (.error #[]) none
   ensureNestedWidgetPreview (.ok valid) (adopted := true) (checked := true)
   ensureNestedWidgetPreview (.error #[]) (adopted := false) (checked := false)
+  -- Check the imported chapter, not a local directive term: only the occurrence
+  -- is serialized in the chapter, and its body is filled from capture.
+  let importedAdoptions := adoptionOccurrences ExternalDocstringFixture.chapter.toPart.content
+  ensure (importedAdoptions.size == 11 && importedAdoptions.all (·.2.isEmpty))
+    "Imported adoption occurrences persisted copied docstring blocks"
   let canonical := ``ExternalDocstringFixture.selected
   let ownerModule := `VersoBlueprintTests.BlueprintExternalDocstring.Owner
   let consumerModule := `VersoBlueprintTests.BlueprintExternalDocstring.Consumer
@@ -147,7 +166,7 @@ run_cmd liftTermElabM do
   for label in #[one, two] do
     let some node := state.inventory.get? label | throwError "Missing re-exported consumer node"
     let #[source] := node.sources.filter (·.adoption.isSome) | throwError "Missing exact adoption record"
-    let some adoption := source.adoption | throwError "Missing typed adoption"
+    let .adoptedDocstring adoption := source.payload | throwError "Missing reference-only adoption"
     ensure (adoption.canonical == canonical && adoption.moduleName == ownerModule &&
       adoption.package == some ownerPackage && adoption.consumerModule == consumerModule &&
       source.context == ⟨`markdown, project⟩ && source.document.path == SourceData.modulePath consumerModule)
@@ -165,7 +184,7 @@ run_cmd liftTermElabM do
       !model.documents.isEmpty)
     "The consumer proof did not retain its independently addressable realization"
   let reviews ← unsupportedAdoptions.mapM fun (label, declaration, marker) => do
-    ensureAdoptedBody state validNodes label true
+    ensureAdoptedBody state valid validNodes label true
     ensureWidgetPreview label (.ok valid) (some (.statement, marker))
     let #[document] := statementDocuments valid label `verso
       | throwError "Expected one canonical document selection for {label}"
@@ -208,7 +227,7 @@ run_cmd liftTermElabM do
     ensure (document.text.isEmpty && !valid.verifiedDocstrings.contains document.key &&
       hasNativeProof valid label name && scopedIssues.countP (·.2.code == code) == 1)
       s!"Unavailable own docstring for {label} must retain native completion and issue {code}; got {repr scopedIssues}"
-    ensureAdoptedBody state validNodes label false
+    ensureAdoptedBody state valid validNodes label false
     ensureWidgetPreview label (.ok valid) none
   ensure (!(valid.sourceDiagnostics.nodes.any (fun (label, _) => label == one || label == two)))
     "A valid sibling selection acquired the missing declaration's source diagnostic"
@@ -226,13 +245,13 @@ run_cmd liftTermElabM do
       fun adoption : SourceData.AdoptedDocstring => { adoption with package := some "WrongPackage" }] do
     let forged := { original with sources := original.sources.map fun source =>
       match source.payload with
-      | .prose body (.adopted adoption) => { source with payload := .prose body (.adopted (alter adoption)) }
+      | .adoptedDocstring adoption => { source with payload := .adoptedDocstring (alter adoption) }
       | _ => source }
     let wrongState := { state with inventory := state.inventory.insert one forged }
     let wrong ← capture (Capture.plan (Capture.Raw.ofState wrongState))
     let wrongNodes := TraversalIndex.Nodes.capture wrongState (some wrong)
-    ensureAdoptedBody wrongState wrongNodes one false
-    ensureAdoptedBody wrongState wrongNodes two true
+    ensureAdoptedBody wrongState wrong wrongNodes one false
+    ensureAdoptedBody wrongState wrong wrongNodes two true
     ensure (hasNoMarkdown wrong one && hasNativeProof wrong one canonical && hasStatement wrong two &&
       wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == one) &&
       !(wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == two)))
@@ -275,7 +294,7 @@ run_cmd liftTermElabM do
   let some node := state.inventory.get? label | throwError "Missing coexisting node"
   ensure (node.defaultAdoptedStatement?.isNone &&
       (node.proseView `verso `statement).any (·.hasBody) &&
-      (node.proseView `docstring `statement).any (·.hasBody))
+      node.adoptedStatement?.isSome)
     "Coexisting directive must retain both verso and docstring realizations with verso owning default display"
   let raw := Capture.Raw.ofState state
   let plan := Capture.plan { raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }
@@ -372,8 +391,7 @@ run_cmd liftTermElabM do
     let some node := state.inventory.get? label | throwError "Missing directive-order node {labelStr}"
     ensure (node.defaultAdoptedStatement?.isNone &&
         node.hasAuthoredStatementBody &&
-        node.adoptedStatement?.isSome &&
-        (node.proseView `docstring `statement).any (·.hasBody))
+        node.adoptedStatement?.isSome)
       s!"Directive-order node {labelStr} must retain both verso and docstring statement realizations"
 
 -- Adding an authored Verso statement for a label with a rejected imported adoption
@@ -418,7 +436,7 @@ private def modelAfterOverride : RenderModel := blueprint_render_model%
 
 -- Exhaustive display-precedence & OccurrenceRole truth-table test:
 -- covers all combinations of (hasAttrDocstring, adoptedState, hasAuthoredVerso)
--- across defaultProseView, defaultAdoptedStatement?, selectDefaultStatementBlocks,
+-- across defaultAdoptedStatement? and capture-verified statement selection,
 -- BlockData.visibleBody, OccurrenceRole.merge, RenderNode.ofBlockData, and PublicXrefData.
 run_cmd liftTermElabM do
   let label := Name.mkSimple "precedence.truthTable"
@@ -431,21 +449,19 @@ run_cmd liftTermElabM do
     destination := ⟨⟨label, `verso⟩, some `statement⟩
     document := docKey `verso
     source := .unavailable "truth table"
-    payload := .prose { sourceText := some "AUTHORED_BODY", blocks := #[authoredBlock] } .authored }
+    payload := .prose { sourceText := some "AUTHORED_BODY", blocks := #[authoredBlock] } }
   let attrSrc : SourceData.SourceSelection := {
     destination := ⟨⟨label, `docstring⟩, some `statement⟩
     document := docKey `markdown
     source := .unavailable "truth table"
-    payload := .prose { sourceText := none, blocks := #[attrBlock] }
-      (.attribute { moduleName := `TruthTableMod, canonical := `TruthTableDecl }) }
+    payload := .ownDocstring { moduleName := `TruthTableMod, canonical := `TruthTableDecl } }
   let adoptedSrc : SourceData.SourceSelection := {
     destination := ⟨⟨label, `docstring⟩, some `statement⟩
     document := docKey `markdown
     source := .unavailable "truth table"
-    payload := .prose { sourceText := none, blocks := #[adoptedBlock] }
-      (.adopted {
-        consumerModule := `TruthTableMod, canonical := `TruthTableDecl
-        moduleName := `TruthTableMod, package := none }) }
+    payload := .adoptedDocstring {
+      consumerModule := `TruthTableMod, canonical := `TruthTableDecl
+      moduleName := `TruthTableMod, package := none } }
   let allRoles : Array OccurrenceRole :=
     #[.authoredStatement, .adoptedStatement, .defaultPlacement, .proof]
   -- 1. OccurrenceRole.merge algebraic properties (commutative, idempotent, associative),
@@ -477,14 +493,14 @@ run_cmd liftTermElabM do
       for r3 in allRoles do
         ensure ((r1.merge r2).merge r3 == r1.merge (r2.merge r3))
           s!"OccurrenceRole.merge not associative for {repr r1}, {repr r2}, {repr r3}"
-  -- 2. All reachable cells of (docstringKind ∈ {none, attr, adoptedUnverified, adoptedVerified}) ×
+  -- 2. All cells of (docstringKind ∈ {none, attrUnverified, adoptedUnverified, adoptedVerified, attrVerified}) ×
   --    (hasAuthored ∈ {false, true}) × (hasAttributeAssociations ∈ {false, true}).
-  for docKind in #[0, 1, 2, 3] do
+  for docKind in #[0, 1, 2, 3, 4] do
     for hasAuthored in #[false, true] do
       for hasAttrAssoc in #[false, true] do
         let mut sources : Array SourceData.SourceSelection := #[]
         if hasAuthored then sources := sources.push authoredSrc
-        if docKind == 1 then sources := sources.push attrSrc
+        if docKind == 1 || docKind == 4 then sources := sources.push attrSrc
         if docKind == 2 || docKind == 3 then sources := sources.push adoptedSrc
         let attrAssoc : SourceData.NativeAssociation := {
           realization := ⟨label, `lean⟩
@@ -495,26 +511,25 @@ run_cmd liftTermElabM do
           sources
           nativeAssociations := if hasAttrAssoc then #[attrAssoc] else #[]
         }
-        let adoptedAvail? : Option Bool :=
-          if docKind == 2 then some false
-          else if docKind == 3 then some true
-          else none
-        let renderNode := RenderNode.ofNode label node
-          (adoptedStatementAvailable? := adoptedAvail?)
-        -- Authored statement always wins defaultAdoptedStatement? suppression.
+        let verified := docKind == 3 || docKind == 4
+        let selectedKey := (if docKind == 3 then adoptedSrc else attrSrc).selectedDocumentKey
+        let renderNode := RenderNode.ofNode label node (verifiedDocstring := fun key =>
+          verified && key == selectedKey)
+        let store := Capture.RenderDocstrings.ofSelections #[(Capture.docstringBlockKey selectedKey,
+          .ofBlocks #[if docKind == 3 then adoptedBlock else attrBlock])]
+        let model : RenderModel := { docstringBlocks := store }
         let expectDefaultAdopted := !hasAuthored && (docKind == 2 || docKind == 3)
         ensure (node.defaultAdoptedStatement?.isSome == expectDefaultAdopted)
           s!"defaultAdoptedStatement? mismatch for docKind={docKind}, hasAuthored={hasAuthored}"
-        -- selectDefaultStatementBlocks matches RenderNode.defaultStatementBlocks identically.
         let expectedBlocks? : Option (Array (Verso.Doc.Block Manual)) :=
           if !hasAttrAssoc then none
           else if hasAuthored then some #[authoredBlock]
-          else if docKind == 1 then some #[attrBlock]
-          else if docKind == 2 then some #[]
           else if docKind == 3 then some #[adoptedBlock]
+          else if docKind == 4 then some #[attrBlock]
           else none
-        ensure (toJson renderNode.defaultStatementBlocks == toJson expectedBlocks?)
-          s!"defaultStatementBlocks mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
+        let selected := (model.resolveStatementBlocks? renderNode.defaultStatement).map (·.blocks)
+        ensure (toJson selected == toJson expectedBlocks?)
+          s!"Default statement mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
         -- visibleBody gating across all 4 OccurrenceRoles:
         for role in allRoles do
           let data := renderNode.resolve { label, role, count := 0 }
@@ -548,14 +563,16 @@ run_cmd liftTermElabM do
   let some adoption := (sources.inventory.get? label).bind (·.defaultAdoptedStatement?)
     | throwError "Missing the adopted source selection for the re-traversal fixture"
   let forSnapshot (snapshot : Capture.Snapshot) : RenderModel :=
-    { nodes := TraversalIndex.Nodes.capture sources (some snapshot) }
+    { nodes := TraversalIndex.Nodes.capture sources (some snapshot)
+      docstringBlocks := snapshot.renderDocstringBlocks }
   let verifiedModel := forSnapshot captured
   ensure ((verifiedModel.nodes.find? (·.label == label)).any (·.adoptedStatementAvailable == some true))
     "Initial model did not verify the adopted statement"
   let unverifiedModel := forSnapshot { captured with
     verifiedDocstrings := captured.verifiedDocstrings.filter (· != adoption.selectedDocumentKey) }
   ensure ((unverifiedModel.nodes.find? (·.label == label)).any fun node =>
-    node.adoptedStatementAvailable == some false && node.defaultStatementBlocks.any (·.isEmpty))
+    node.adoptedStatementAvailable == some false &&
+      (unverifiedModel.resolveStatementBlocks? node.defaultStatement).isNone)
     "Unverified model did not select an empty statement"
   let check : IO Unit := do
     let fail (message : String) : IO Unit := throw <| IO.userError message
@@ -582,6 +599,25 @@ run_cmd liftTermElabM do
     unless (TraversalIndex.TraversalPreviews.entry? freshState key).any (·.blocks.isEmpty) &&
         !chapter.any (hasSubstr · markdownMarker) && !preview.any (hasSubstr · markdownMarker) do
       throw <| IO.userError "Fresh traversal retained unverified adopted prose"
+    -- Exercise the directive itself as well as a default placement. Each fresh
+    -- state must replace the retained child blocks and register one occurrence.
+    let adoptionOnly := (adoptionOccurrences adoptionAfterPlaceholder.toPart.content).map fun (container, blocks) =>
+      Verso.Doc.Block.other container blocks
+    unless adoptionOnly.size == 1 do fail "Expected one adoption-only directive"
+    let (filled, filledState) ← traverseManualBlocks adoptionOnly (verifiedModel.withExtensions impls) fail
+    let (blank, blankState) ← traverseManualBlocks filled (unverifiedModel.withExtensions impls) fail
+    let (refilled, refilledState) ← traverseManualBlocks blank (verifiedModel.withExtensions impls) fail
+    let knownTarget := TraversalIndex.Nodes.target? filledState label
+    for (blocks, state, expected) in #[(filled, filledState, true), (blank, blankState, false),
+        (refilled, refilledState, true)] do
+      let (chapter, preview) ← render blocks state
+      let entries := TraversalIndex.TraversalPreviews.entry? state key
+      unless knownTarget.isSome && TraversalIndex.Nodes.target? state label == knownTarget &&
+          entries.any (fun entry => entry.hasRenderedBody == expected) &&
+          chapter.any (hasSubstr · markdownMarker) == expected &&
+          preview.any (hasSubstr · markdownMarker) == expected &&
+          (TraversalIndex.Nodes.object? state label).any (·.ids.toArray.size == 1) do
+        fail "Adoption-only re-traversal lost or duplicated its selected body or target"
   liftM check
 
 end VersoBlueprintTests.BlueprintExternalDocstring

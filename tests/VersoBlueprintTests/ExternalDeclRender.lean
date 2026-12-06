@@ -152,11 +152,11 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
           bodyOut.contains "<p><strong>Counterexample Notes</strong></p>" &&
           !bodyOut.contains "<h1" &&
           bodyOut.contains "Given a counterexample-shaped input <code>x + y = y + x</code>" &&
-          bodyOut.contains "<code class=\"bp_math inline\">x \\le y</code>" &&
-          bodyOut.contains "<code class=\"bp_math display\">x + y = y + x</code>" &&
+          bodyOut.contains "<code class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\">x \\le y</code>" &&
+          bodyOut.contains "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">x + y = y + x</code>" &&
           !bodyOut.contains "class=\"math inline\"" &&
           !bodyOut.contains "class=\"math display\"" &&
-          preludeMath.contains "class=\"bp_math inline\"" &&
+          preludeMath.contains "class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\"" &&
           preludeMath.contains "data-bp-tex-prelude=\"\\newcommand{\\R}{\\mathbb{R}}\"" &&
           bodyOut.contains "produce a package." &&
           !out.contains "<span class=\"bp_external_decl_header_meta\">(docstring)</span>"

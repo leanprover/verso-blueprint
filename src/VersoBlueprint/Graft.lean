@@ -8,6 +8,7 @@ import VersoManual
 import VersoSlides
 import Verso.Doc.Elab
 import VersoBlueprint.Informal.Block.Assets
+import VersoBlueprint.Informal.Block.Splice
 import VersoBlueprint.Informal.Block.Traversal
 import VersoBlueprint.Informal.LeanCodePreview
 import VersoBlueprint.Attribute.Placement
@@ -20,7 +21,6 @@ import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Lib.PreviewResources
 import VersoBlueprint.Slides.Node
 import VersoBlueprint.TeX
-import VersoBlueprint.Util.SHA256
 
 set_option doc.verso true
 
@@ -166,24 +166,6 @@ private def renderManualGraftNode
           (fun label => (Informal.TraversalIndex.Nodes.capturedData? state label).map
             Informal.CodeSummary.blockStatusVisual)
 
-/-- Mark nested placements with the current expansion path. Sibling branches
-each receive the same path and can include the same target independently. -/
-private def guardNestedGrafts [Monad m] [MonadBuildLog m]
-    (graftName : Name) (ancestors : Array (Data.Label × String)) :
-    Doc.Block Manual → m (Doc.Block Manual) :=
-  Doc.Block.rewriteOtherM
-    (fun go container children => .other container <$> children.mapM go)
-    (fun _ go container children => do
-      let mut container := container
-      if container.name == graftName then
-        if let .ok (child : Placement) := fromJson? container.data then
-          let key := (LabelNameParsing.parse child.config.label, child.config.toNode.facet)
-          if ancestors.contains key then
-            Verso.reportError s!"Cyclic Blueprint placement for '{key.1}' ({key.2}) along active expansion path"
-            return .concat #[]
-          container := { container with data := toJson { child with expandingAncestors := ancestors } }
-      return .other container (← children.mapM go))
-
 /- A placement registers only destinations emitted by its visible renderer. -/
 open Verso Doc Elab Genre Manual in
 block_extension Block.blueprintGraftNode (placement : Informal.Graft.Placement) where
@@ -197,23 +179,11 @@ block_extension Block.blueprintGraftNode (placement : Informal.Graft.Placement) 
     if let some occurrence := placement.statement then
       if occurrence.role == .defaultPlacement then
         if let some renderNode := Informal.TraversalIndex.Nodes.node? (← get) occurrence.label then
-          let finalBlocks := renderNode.defaultStatementBlocks.getD #[]
-          let digest := Informal.SHA256.text (toJson finalBlocks).compress
-          if Informal.TraversalIndex.ResolvedPlacements.digest? (← get) id != some digest then
-            -- Verso immediately traverses the replacement with the same id.
-            modify fun state => Informal.TraversalIndex.ResolvedPlacements.saveDigest state id digest
-            if !finalBlocks.isEmpty || !contents.isEmpty then
-              let updated := Informal.Graft.Block.blueprintGraftNode placement
-              let ancestors := placement.expandingAncestors.push (occurrence.label, placement.config.toNode.facet)
-              let guardedBlocks ← finalBlocks.mapM (guardNestedGrafts updated.name ancestors)
-              -- The replacement can allocate descendants even in a direct Verso traversal.
-              let state ← get
-              unless state.ids.contains id do
-                let some reserved ← Informal.ExtensionDecode.report?
-                    (Informal.withTraversalIds state (state.ids.insert id))
-                  | return none
-                set reserved
-              return some (Verso.Doc.Block.other { updated with id := some id } guardedBlocks)
+          let selected := Informal.TraversalIndex.DocstringBlocks.resolve? (← get) renderNode.defaultStatement
+          let ancestors := placement.expandingAncestors.push (occurrence.label, placement.config.toNode.facet)
+          if let some updated ← Informal.splicePreparedBlocksIfChanged id
+              (Informal.Graft.Block.blueprintGraftNode placement) contents selected ancestors then
+            return some updated
       Informal.registerTraversedBlock id occurrence contents
         (showsCode := placement.showsCode)
     if placement.showsCode then

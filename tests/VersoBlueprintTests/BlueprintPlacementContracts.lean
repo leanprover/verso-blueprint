@@ -403,25 +403,4 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   unless cache.index.codeHtmlEntries statement == #[("visible", blank ++ "<code>True</code>")] do
     throw <| IO.userError "The cache treated Unicode whitespace as a rendered Lean fragment"
 
--- Persisted Manual blocks round-trip structurally, including an explicitly
--- empty body. Invalid serialized bodies are rejected at elaboration.
-#eval show IO Unit from do
-  for block in #[Verso.Doc.Block.para #[.bold #[.text "round trip"]], .concat #[]] do
-    let json := toJson (block : Doc.Block Genre.Manual)
-    let .ok restored := Docstring.decodePersistedManualBlock json.compress
-      | throw <| IO.userError "Persisted Manual body failed reconstruction"
-    unless toJson restored == json do throw <| IO.userError "Persisted Manual body changed"
-
-open Verso.Doc.Elab in
-@[block_command]
-meta def malformedPersistedBody : BlockCommandOf Graft.BlueprintNodeConfig
-  | _ => liftM <| Docstring.persistedManualBlockTermFromJson "null"
-
-/-- error: Blueprint persisted statement block could not be decoded: object expected -/
-#guard_msgs in
-#docs (Genre.Manual) rejectedPersistedBody "Rejected persisted body" :=
-:::::::
-{malformedPersistedBody "unused"}
-:::::::
-
 end Verso.VersoBlueprintTests.BlueprintPlacementContracts

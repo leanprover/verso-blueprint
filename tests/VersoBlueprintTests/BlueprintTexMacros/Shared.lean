@@ -7,3 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.Macros
 
 tex_prelude r#"\newcommand{\sharedmacro}{\mathsf{Shared}}"#
+
+set_option doc.verso true in
+/-- Each chapter displays the compiled formula $`\chapterconflict`. -/
+theorem compiledChapterFormula : True := trivial

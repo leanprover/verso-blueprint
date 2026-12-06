@@ -33,6 +33,11 @@ private def inferredNodeKind (external : Array ExternalRef) (literate : Array Co
   if external.any (·.kind.isTheoremLike) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
   else if !external.isEmpty || literate.any (! ·.definedDefs.isEmpty) then .definition else .lemma
 
+private def occupiesProseOrText : SourceData.ProviderPayload → Bool
+  | .prose body => body.hasBody
+  | .ownDocstring _ | .adoptedDocstring _ | .text .. => true
+  | _ => false
+
 /-- Pure registration reducer step, public for specification and law proofs. -/
 def mergeContribution (label : Label) (node : NodeInventory)
     (incoming : SourceData.Registration) : StateM (Array String) NodeInventory := do
@@ -42,12 +47,8 @@ def mergeContribution (label : Label) (node : NodeInventory)
     for previous in sources do
       if previous.destination == source.destination then
         let occupied := match previous.payload, source.payload with
-          | .prose first _, .prose second _ =>
-            (first.hasBody || previous.adoption.isSome) && (second.hasBody || source.adoption.isSome)
-          | .text .., .text .. => true
-          | .prose body _, .text .. | .text .., .prose body _ => body.hasBody
           | .markup first _, .markup second _ => first.key == second.key
-          | _, _ => false
+          | first, second => occupiesProseOrText first && occupiesProseOrText second
         if occupied then
           let role := source.destination.role.map toString |>.getD "compiled Lean"
           let article := if "aeiou".contains role.front then "an" else "a"

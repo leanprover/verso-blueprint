@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
+import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprint.TraversalIndex
 
@@ -28,12 +29,17 @@ structure RenderModel where
   nodes : Array RenderNode := #[]
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
-deriving Inhabited
+  docstringBlocks : Realizations.Capture.RenderDocstrings := {}
+  projectTexPreludeChunks : Array String := #[]
+deriving Inhabited, FromJson, ToJson
 
-def RenderModel.fromJsonString! (serialized : String) : RenderModel := Id.run do
-  match Json.parse serialized >>= fromJson? (α := Array RenderNode × Graph.GraphModel × Commands.Summary) with
+def RenderModel.projectTexPrelude (model : RenderModel) : String :=
+  Macros.joinChunks model.projectTexPreludeChunks
+
+def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
+  match Json.parse serialized >>= fromJson? with
   | .error error => panic! s!"Invalid Blueprint render model: {error}"
-  | .ok (nodes, graph, summary) => return { nodes, graph, summary }
+  | .ok model => model
 
 /-- Capture runtime data without carrying a Lean environment into the generator. -/
 elab "blueprint_render_model%" : term => do
@@ -52,13 +58,27 @@ elab "blueprint_render_model%" : term => do
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
-  let serialized := (toJson (nodes, graph, summary)).compress
+  let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv (← getEnv)
+  let conflicts := Macros.duplicateMacroDefinitions projectTexPreludeChunks
+  unless conflicts.isEmpty do
+    logWarning m!"Conflicting tex_prelude definitions for {String.intercalate ", " conflicts.toList}"
+  let model : RenderModel := {
+    nodes, graph, summary
+    docstringBlocks := snapshot.renderDocstringBlocks
+    projectTexPreludeChunks }
+  let serialized := (toJson model).compress
   Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
 
 
+def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBlocksRef) :
+    Option Realizations.Capture.PreparedBlocks :=
+  ref.resolve? model.docstringBlocks.lookup?
+
 /-- Initialize the same node registry later completed by document traversal. -/
 def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
+  let state := Math.installProjectPrelude state model.projectTexPreludeChunks
   let state := TraversalIndex.Nodes.install state model.nodes
+  let state := TraversalIndex.DocstringBlocks.install state model.docstringBlocks
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   TraversalIndex.RenderOverviews.saveData state `summary model.summary
 

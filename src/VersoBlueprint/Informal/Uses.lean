@@ -10,6 +10,7 @@ import VersoBlueprint.Data
 import VersoBlueprint.Environment
 import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.Informal.LabelArg
+import VersoBlueprint.Informal.Reference
 import VersoBlueprint.Informal.UseConfig
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Lib.HoverRender
@@ -101,10 +102,6 @@ def UsesConfig.validate [Monad m] [MonadLog m] [AddMessageContext m] [MonadOptio
     logErrorAt cfg.labelSyntax m!"uses reference to {cfg.label} has invalid '(intent := \"{raw}\")'; expected one of {UseConfig.allowedIntentValues}"
   return cfg.useRef?
 
-structure InlineData where
-  label : Data.Label
-deriving FromJson, ToJson, Quote
-
 /-- A prose reference previews its target block, named and marked as its heading is. -/
 private def RenderingResolution.Reference.withPreview
     (reference : RenderingResolution.Reference) (state : TraverseState) (label : Data.Label)
@@ -142,8 +139,8 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
         (defaultOnly := true)
       return {{<span>{{content}}</span>}}
 
-inline_extension Inline.informal (data : InlineData) where
-  data := toJson data
+@[inline_extension Inline.informal]
+def Inline.informal.descr : InlineDescr where
   usePackages := Informal.TeX.standardMathUsePackages
   traverse _id data _contents := do
     let some reference ← ExtensionDecode.decode? (α := InlineData) data
@@ -183,10 +180,6 @@ def Inline.withPreviewRendering (impls : ExtensionImpls)
 def Inline.withPreviewAvailability (impls : ExtensionImpls)
     (available : PreviewKey → Bool) : ExtensionImpls :=
   Inline.withPreviewRendering impls (PreviewResources.immediate available)
-
-def nodeReference (label : Data.Label) (contents : Array (Inline Genre.Manual)) :
-    Inline Genre.Manual :=
-  .other (Inline.informal { label }) contents
 
 def nodeReferenceTerm (label : Data.Label) (contents : Array Term) : CoreM Term :=
   ``(nodeReference $(quote label) #[$contents,*])

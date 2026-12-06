@@ -79,10 +79,21 @@ structure Snapshot where
   uses : Array SelectedUse
   /-- Verified own docstring selections, including those without canonical review content. -/
   verifiedDocstrings : Array DocumentKey := #[]
+  docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   /-- Source/provider diagnostics are distinct from native proof outcomes. -/
   sourceDiagnostics : SourceDiagnostics := {}
   /-- Fresh native classification for inventory only; Registry remains completion authority. -/
   nativeChecks : Array NativeLean.CheckedDeclaration := #[]
+
+/-- Display requires verification of this exact selection in the current capture. -/
+def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks := do
+  guard (snapshot.verifiedDocstrings.contains key)
+  snapshot.docstringBlocks[key]?
+
+/-- Prepare the traversal index in canonical selection order. -/
+def Snapshot.renderDocstringBlocks (snapshot : Snapshot) : RenderDocstrings :=
+  RenderDocstrings.ofSelections <| snapshot.verifiedDocstrings.filterMap fun key =>
+    snapshot.docstringBlocks[key]?.map (docstringBlockKey key, ·)
 
 /-- Aggregate provider errors, including authored documents not used by a node.
 This is a view of the scoped errors, not a separately maintained inventory. -/
@@ -251,6 +262,7 @@ private structure Collected where
   input : Input := {}
   observations : Array (Origin × RequirementKey × Observation) := #[]
   verifiedDocstrings : Array DocumentKey := #[]
+  docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   sourceDiagnostics : SourceDiagnostics := {}
   uses : Array UseDeclaration := #[]
   nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
@@ -662,7 +674,16 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
                     message := "Direct native docstring format does not match its authored realization context" }
                   pure (.error diagnostic)
                 else
-                  collected := { collected with verifiedDocstrings := collected.verifiedDocstrings.push selectedKey }
+                  collected := { collected with
+                    verifiedDocstrings := collected.verifiedDocstrings.push selectedKey
+                    docstringBlocks := collected.docstringBlocks.insert selectedKey documented.preparedBlocks }
+                  let registeredUses := source.ownDocstring.map (·.directUses) <|>
+                    source.adoption.map (·.directUses)
+                  if registeredUses.any (· != documented.directUses) then
+                    collected := { collected with sourceDiagnostics := collected.sourceDiagnostics.addNode label #[{
+                      code := DiagnosticCode.docstringUsesChanged
+                      subject := request.name.toString
+                      message := "Compiled docstring references changed since registration; retained the registered dependencies" }] }
                   pure documented.content
           let selectedValue ← match selectedText with
             | .ok text => pure text
@@ -1044,6 +1065,7 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
   return {
     registry, uses
     verifiedDocstrings := canonical collected.verifiedDocstrings
+    docstringBlocks := collected.docstringBlocks
     sourceDiagnostics := {
       nodes := canonicalDiagnostics collected.sourceDiagnostics.nodes
       documents := canonicalDiagnostics collected.sourceDiagnostics.documents }
@@ -1141,6 +1163,7 @@ private def entries [BEq κ] [Hashable κ] (answers : Std.HashMap κ α) : Array
   answers.toArray.map fun (request, result) => { request, result }
 
 initialize registerTraceClass `blueprint.capture.inspection
+initialize registerTraceClass `blueprint.capture.docstring
 
 /-- One effect scope for all providers, including dependent expected goals.
 The supplied reader is a byte-reading seam for tests, not a native-success hook.
@@ -1164,6 +1187,10 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
     let documents ← liftM <| IO.mkRef ({} : Std.HashMap DocumentKey (Document × Array Diagnostic))
     let native ← liftM <| IO.mkRef ({} : Std.HashMap NativeRequest (Except Diagnostic NativeSource.Prepared))
     let documented ← liftM <| IO.mkRef ({} : Std.HashMap NativeRequest (Except Diagnostic NativeSource.Documented))
+    let compiledDocstrings ← liftM <| IO.mkRef ({} : Std.HashMap Name NativeSource.CompiledDocstring)
+    let compileDocstring name doc := answerOnce compiledDocstrings name do
+      trace[blueprint.capture.docstring] "Compiled docstring for {name}"
+      NativeSource.compileDocstring name doc
     let checks ← liftM <| IO.mkRef ({} : Std.HashMap CheckRequest (Except Diagnostic NativeLean.CheckedDeclaration))
     let specifications ← liftM <| IO.mkRef ({} :
       Std.HashMap SpecificationRequest (Except (Array Diagnostic) Unit))
@@ -1177,7 +1204,7 @@ def observe (p : Plan) (readFile : System.FilePath → IO String := IO.FS.readFi
       documented := fun job => answerOnce documented job do
         match ← request job with
         | .error issue => pure (.error issue)
-        | .ok request => NativeSource.prepareDocumented request semantics
+        | .ok request => NativeSource.prepareDocumented request semantics compileDocstring
       check := fun job => answerOnce checks job do
         unless ← preparedBatch.get do
           NativeLean.prepareDeclarations inspection p.scheduledChecks

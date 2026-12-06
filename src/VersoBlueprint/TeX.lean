@@ -10,11 +10,11 @@ namespace Informal.TeX
 
 open Verso.Output.TeX
 
-def standardMathUsePackages : List String := [
-  "\\usepackage{amsmath}",
-  "\\usepackage{amssymb}",
-  "\\usepackage{mathtools}"
-]
+def standardMathPackages : List String := ["amsmath", "amssymb", "mathtools"]
+
+def usePackage (name : String) : String := "\\usepackage{" ++ name ++ "}"
+
+def standardMathUsePackages : List String := standardMathPackages.map usePackage
 
 def standardMathFallbackPreamble : String :=
   String.intercalate "\n" [

@@ -387,8 +387,10 @@ private def substringsInOrder (text : String) : List String → Bool
     -- links, emphasis and quotations, but not Blueprint math classes or subsection titles.
     let renderedAsExpected (html : String) : Bool :=
       countSubstr html "<strong>qualified default-label theorem</strong>" == 4 &&
-      countSubstr html "<code class=\"bp_math inline\">3 + 4 = 7</code>" == 2 &&
-      countSubstr html "<code class=\"bp_math display\">3 + 5 = 8</code>" == 2 &&
+      countSubstr html "<code class=\"bp_math inline\">3 + 4 = 7</code>" == 1 &&
+      countSubstr html "<code class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\">3 + 4 = 7</code>" == 1 &&
+      countSubstr html "<code class=\"bp_math display\">3 + 5 = 8</code>" == 1 &&
+      countSubstr html "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">3 + 5 = 8</code>" == 1 &&
       countSubstr html
           "href=\"https://example.com/qualified-docstring\"" == 4 &&
       countSubstr html "<blockquote>" == 4 &&
