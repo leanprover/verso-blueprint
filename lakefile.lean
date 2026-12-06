@@ -46,19 +46,6 @@ lean_exe «manifest-resolver-oracle» where
   srcDir := "tests"
   root := `ManifestResolverOracle
 
-lean_lib VersoBlueprintRuntimeClientTests where
-  srcDir := "tests"
-  roots := #[`VersoBlueprintRuntimeClientTests.Program]
-
-lean_lib VersoBlueprintRuntimeClientResources where
-  srcDir := "tests"
-  roots := #[`VersoBlueprintRuntimeClientTests.Resources]
-  needs := #[`+VersoBlueprintRuntimeClientTests.Program:virResourcePack]
-
-lean_exe «manifest-resolver-client» where
-  srcDir := "tests"
-  root := `ManifestResolverClientMain
-
 -- Public VIR API and the document-independent client program.
 lean_lib VersoBlueprintVir where
   srcDir := "src"

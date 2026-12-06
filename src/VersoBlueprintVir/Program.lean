@@ -56,19 +56,19 @@ private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
   if !(← jsIsPresent obj) then return none
   let key ← jsStringField obj "key"
   if (trim key).isEmpty then return none
-  let label? ← jsStringField? obj "label"
-  let facet? ← jsStringField? obj "facet"
   return some {
     key
     targetKind := ← jsStringField obj "targetKind"
-    label := label?.getD ""
-    hasLabel := label?.isSome
+    label := ← jsStringField? obj "label"
     authoredLabel := ← jsStringField obj "authoredLabel"
-    facet := facet?.getD ""
-    hasFacet := facet?.isSome
+    facet := ← jsStringField? obj "facet"
     defaultPreview := ← jsBoolField obj "defaultPreview"
     href := ← jsStringField obj "href"
   }
+
+private def readIndexedEntry? (indexObj : @& Lean.Vir.Js.Object) (key : String) :
+    Lean.Vir.RuntimeM (Option EntryMeta) := do
+  readEntryMeta? (← Lean.Vir.Js.Object.get indexObj (← Lean.Vir.JsValue.ofString key))
 
 private def readCandidateArray (indexObj : @& Lean.Vir.Js.Object) (key : String) :
     Lean.Vir.RuntimeM (Array EntryMeta) := do
@@ -93,27 +93,12 @@ public def VersoBlueprint.Manifest.resolveLabel
     (entriesByLabel : @& Lean.Vir.Js.Object)
     (rawLabel rawFacet : String)
     (explicitFacet : Bool) :
-    Lean.Vir.RuntimeM LookupResult := do
-  let label := trim rawLabel
-  let requestedFacet := if explicitFacet then trim rawFacet else ""
-  let hasExplicit := !requestedFacet.isEmpty
-  let effFacet := if hasExplicit then requestedFacet else "statement"
-  if label.isEmpty then
-    return resolveLabelMeta none none #[] rawLabel rawFacet explicitFacet
-  let defaultEntry? ←
-    if !hasExplicit then
-      readEntryMeta? (← Lean.Vir.Js.Object.get defaultByLabel (← Lean.Vir.JsValue.ofString label))
-    else
-      pure none
-  if defaultEntry?.isSome then
-    return resolveLabelMeta defaultEntry? none #[] rawLabel rawFacet explicitFacet
-  let exactKey := previewKey label effFacet
-  let exactEntry? ←
-    readEntryMeta? (← Lean.Vir.Js.Object.get entriesByKey (← Lean.Vir.JsValue.ofString exactKey))
-  if exactEntry?.any (isBlockEntryForLabel · label) then
-    return resolveLabelMeta none exactEntry? #[] rawLabel rawFacet explicitFacet
-  let candidates ← readCandidateArray entriesByLabel label
-  return resolveLabelMeta defaultEntry? exactEntry? candidates rawLabel rawFacet explicitFacet
+    Lean.Vir.RuntimeM LookupResult :=
+  resolveLabelM
+    (readIndexedEntry? defaultByLabel)
+    (readIndexedEntry? entriesByKey)
+    (readCandidateArray entriesByLabel)
+    rawLabel rawFacet explicitFacet
 
 /-- Zero-copy lazy declaration resolution via Js.Object handles (0 ms VIR prep, zero JSON). -/
 @[vir_export]
@@ -121,17 +106,11 @@ public def VersoBlueprint.Manifest.resolveDeclaration
     (entriesByKey : @& Lean.Vir.Js.Object)
     (declsByLabel : @& Lean.Vir.Js.Object)
     (rawDecl : String) :
-    Lean.Vir.RuntimeM LookupResult := do
-  let decl := trim rawDecl
-  if decl.isEmpty then
-    return resolveDeclarationMeta none #[] rawDecl
-  let exactKey := declarationPreviewKey decl
-  let exactEntry? ←
-    readEntryMeta? (← Lean.Vir.Js.Object.get entriesByKey (← Lean.Vir.JsValue.ofString exactKey))
-  if exactEntry?.any (·.targetKind == "leanDecl") then
-    return resolveDeclarationMeta exactEntry? #[] rawDecl
-  let candidates ← readCandidateArray declsByLabel decl
-  return resolveDeclarationMeta exactEntry? candidates rawDecl
+    Lean.Vir.RuntimeM LookupResult :=
+  resolveDeclarationM
+    (readIndexedEntry? entriesByKey)
+    (readCandidateArray declsByLabel)
+    rawDecl
 
 /-- Source selection/reference policy via typed VIR call (zero JSON). -/
 @[vir_export]

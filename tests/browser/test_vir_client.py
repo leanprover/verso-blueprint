@@ -659,3 +659,25 @@ def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostic
         assert defaults["authoredOk"] and defaults["authoredMode"] == "native"
         assert defaults["authoredKey"] == "«external-spec»--statement"
         assert "Authored-label default body." in defaults["authoredText"]
+
+
+def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    info = page.evaluate("""async () => {
+        const configUrl = new URL('./-verso-data/Commands/blueprint-vir.mjs', location.href).href;
+        const {default: config} = await import(configUrl);
+        const bundleUrl = new URL(config.programManifest, configUrl);
+        const bundle = await (await fetch(bundleUrl)).json();
+        const setEntry = bundle.descriptor.fileEntries.find(e => e.role === 'programSet');
+        const pkgSet = await (await fetch(new URL(setEntry.path, bundleUrl))).json();
+        const irFiles = bundle.descriptor.files.filter(f => f.path.endsWith('.irpkg'));
+        return {
+            modules: pkgSet.packages.map(m => m.module),
+            memberCount: pkgSet.packages.length,
+            totalIrBytes: irFiles.reduce((sum, f) => sum + f.byteLength, 0),
+        };
+    }""")
+    forbidden = [m for m in info["modules"] if m.startswith("Lean.Data.Json") or m.startswith("Std.Internal.Parsec")]
+    assert not forbidden, f"Production VIR program pulled forbidden JSON/Parsec modules: {forbidden}"
+    assert info["memberCount"] <= 25, info
+    assert info["totalIrBytes"] <= 250_000, info

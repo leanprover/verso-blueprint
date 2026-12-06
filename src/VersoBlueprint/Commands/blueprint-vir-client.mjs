@@ -52,8 +52,15 @@ export function prewarmBlueprintProgram() {
   }
 }
 
+const handlePageHide = event => {
+  if (!event.persisted) disposeBlueprintProgram();
+};
+
 export function disposeBlueprintProgram() {
   disposed = true;
+  if (typeof window !== "undefined") {
+    window.removeEventListener("pagehide", handlePageHide);
+  }
   if (prewarmCancel) {
     prewarmCancel();
     prewarmCancel = null;
@@ -64,7 +71,5 @@ export function disposeBlueprintProgram() {
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", event => {
-    if (!event.persisted) disposeBlueprintProgram();
-  });
+  window.addEventListener("pagehide", handlePageHide);
 }

@@ -27,7 +27,8 @@ function probeEntry(value) {
   const sourceDocIds = [];
   const slots = [];
   if (Array.isArray(rawSources)) {
-    for (let index = 0; index < rawSources.length; index++) {
+    const len = rawSources.length;
+    for (let index = 0; index < len; index++) {
       const original = ownEnumerable(rawSources, index);
       const sourceRef = isPlainObject(original) ? original : {};
       const doc = isPlainObject(original) ? ownEnumerable(original, "document") : undefined;

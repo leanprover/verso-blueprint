@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 module
 
-import VersoBlueprint.Lib.BrowserString
+public import VersoBlueprint.Lib.BrowserString
 
 public section
 
@@ -42,11 +42,9 @@ def declarationPreviewKey (declaration : String) : String :=
 structure EntryMeta where
   key : String
   targetKind : String
-  label : String
-  hasLabel : Bool := true
+  label : Option String
   authoredLabel : String
-  facet : String
-  hasFacet : Bool := true
+  facet : Option String
   defaultPreview : Bool
   href : String
 deriving Inhabited, BEq
@@ -63,108 +61,127 @@ structure LookupResult where
 deriving Inhabited, BEq
 
 def entryMatchesLabel (entry : EntryMeta) (label : String) : Bool :=
-  entry.label == label || entry.authoredLabel == label
+  entry.label == some label || entry.authoredLabel == label
 
 def isBlockEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
   entryMatchesLabel entry label && entry.targetKind == "block"
 
 def isExternalMarkupEntryForLabel (entry : EntryMeta) (label : String) : Bool :=
-  entryMatchesLabel entry label && entry.targetKind == "externalMarkup" && entry.facet == "statement"
+  entryMatchesLabel entry label && entry.targetKind == "externalMarkup" && entry.facet == some "statement"
 
-def selectLabelEntry?
-    (defaultEntry? exactEntry? : Option EntryMeta)
+def selectLabelFallback?
     (candidates : Array EntryMeta)
-    (label facet : String) (explicitFacet : Bool) : Option EntryMeta :=
-  let prepared? := if !explicitFacet then defaultEntry? else none
-  let exact? := exactEntry?.filter (isBlockEntryForLabel · label)
-  prepared? <|> exact? <|> Id.run do
-    let mut first? := none
-    let mut blockStatement? := none
-    let mut externalStatement? := none
-    for entry in candidates do
-      if isBlockEntryForLabel entry label then
-        if first?.isNone then first? := some entry
-        if explicitFacet && entry.facet == facet then return some entry
-        if entry.facet == "statement" && blockStatement?.isNone then blockStatement? := some entry
-      else if isExternalMarkupEntryForLabel entry label then
-        if first?.isNone then first? := some entry
-        if externalStatement?.isNone then externalStatement? := some entry
-    if explicitFacet then
-      if facet == "statement" then externalStatement? else none
-    else
-      blockStatement? <|> externalStatement? <|> first?
+    (label facet : String) (explicitFacet : Bool) : Option EntryMeta := Id.run do
+  let mut first? := none
+  let mut blockStatement? := none
+  let mut externalStatement? := none
+  for entry in candidates do
+    if isBlockEntryForLabel entry label then
+      if first?.isNone then first? := some entry
+      if explicitFacet && entry.facet == some facet then return some entry
+      if entry.facet == some "statement" && blockStatement?.isNone then blockStatement? := some entry
+    else if isExternalMarkupEntryForLabel entry label then
+      if first?.isNone then first? := some entry
+      if externalStatement?.isNone then externalStatement? := some entry
+  if explicitFacet then
+    if facet == "statement" then externalStatement? else none
+  else
+    blockStatement? <|> externalStatement? <|> first?
 
-def resolveLabelMeta
-    (defaultEntry? exactEntry? : Option EntryMeta)
-    (candidates : Array EntryMeta)
-    (rawLabel rawFacet : String) (explicitFacet : Bool) : LookupResult :=
+private def selectLabelM {m : Type → Type} [Monad m]
+    (getDefault : String → m (Option EntryMeta))
+    (getByKey : String → m (Option EntryMeta))
+    (getCandidates : String → m (Array EntryMeta))
+    (label facet key : String) (hasExplicit : Bool) : m (Option EntryMeta) := do
+  if !hasExplicit then
+    if let some entry ← getDefault label then
+      return some entry
+  if let some entry ← getByKey key then
+    if isBlockEntryForLabel entry label then
+      return some entry
+  return selectLabelFallback? (← getCandidates label) label facet hasExplicit
+
+/--
+Single-source label resolution parameterized over O(1) default/key probes and
+lazy candidate fallback so native (`Id`) and browser (`RuntimeM`) share exact
+normalization, short-circuiting, and fallback precedence.
+-/
+def resolveLabelM {m : Type → Type} [Monad m]
+    (getDefault : String → m (Option EntryMeta))
+    (getByKey : String → m (Option EntryMeta))
+    (getCandidates : String → m (Array EntryMeta))
+    (rawLabel rawFacet : String) (explicitFacet : Bool) : m LookupResult := do
   let label := trim rawLabel
   let requestedFacet := if explicitFacet then trim rawFacet else ""
-  let hasExplicitFacet := !requestedFacet.isEmpty
-  let facet := if hasExplicitFacet then requestedFacet else "statement"
+  let hasExplicit := !requestedFacet.isEmpty
+  let facet := if hasExplicit then requestedFacet else "statement"
   let key := previewKey label facet
   if label.isEmpty then
-    {
+    return {
       ok := false, key := "", reason := "missing-label", label := "", facet,
       declaration := "", href := "", sourceLocationError := "label missing"
     }
-  else
-    match selectLabelEntry? defaultEntry? exactEntry? candidates label facet hasExplicitFacet with
-    | none =>
-        {
-          ok := false, key, reason := "label-entry-missing", label, facet,
-          declaration := "", href := "", sourceLocationError := "label entry missing"
-        }
-    | some entry =>
-        {
-          ok := true
-          key := entry.key
-          reason := ""
-          label
-          facet := if entry.hasFacet then entry.facet else facet
-          declaration := ""
-          href := entry.href
-          sourceLocationError := ""
-        }
+  match ← selectLabelM getDefault getByKey getCandidates label facet key hasExplicit with
+  | none =>
+      return {
+        ok := false, key, reason := "label-entry-missing", label, facet,
+        declaration := "", href := "", sourceLocationError := "label entry missing"
+      }
+  | some entry =>
+      return {
+        ok := true
+        key := entry.key
+        reason := ""
+        label
+        facet := entry.facet.getD facet
+        declaration := ""
+        href := entry.href
+        sourceLocationError := ""
+      }
 
-def selectDeclarationEntry?
-    (exactEntry? : Option EntryMeta)
-    (candidates : Array EntryMeta)
-    (declaration : String) : Option EntryMeta :=
-  let key := declarationPreviewKey declaration
-  let exact? := exactEntry?.filter (·.targetKind == "leanDecl")
-  exact? <|> candidates.find? fun entry =>
-    entry.targetKind == "leanDecl" && (entry.label == declaration || entry.key == key)
+private def selectDeclarationM {m : Type → Type} [Monad m]
+    (getByKey : String → m (Option EntryMeta))
+    (getCandidates : String → m (Array EntryMeta))
+    (declaration key : String) : m (Option EntryMeta) := do
+  if let some entry ← getByKey key then
+    if entry.targetKind == "leanDecl" then
+      return some entry
+  let candidates ← getCandidates declaration
+  return candidates.find? fun entry =>
+    entry.targetKind == "leanDecl" && (entry.label == some declaration || entry.key == key)
 
-def resolveDeclarationMeta
-    (exactEntry? : Option EntryMeta)
-    (candidates : Array EntryMeta)
-    (rawDecl : String) : LookupResult :=
+/--
+Single-source declaration resolution parameterized over an O(1) key probe and
+lazy candidate fallback.
+-/
+def resolveDeclarationM {m : Type → Type} [Monad m]
+    (getByKey : String → m (Option EntryMeta))
+    (getCandidates : String → m (Array EntryMeta))
+    (rawDecl : String) : m LookupResult := do
   let declaration := trim rawDecl
   let key := declarationPreviewKey declaration
   if declaration.isEmpty then
-    {
+    return {
       ok := false, key := "", reason := "missing-declaration", label := "", facet := "",
       declaration := "", href := "", sourceLocationError := "declaration missing"
     }
-  else
-    match selectDeclarationEntry? exactEntry? candidates declaration with
-    | none =>
-        {
-          ok := false, key, reason := "declaration-entry-missing", label := "", facet := "",
-          declaration, href := "", sourceLocationError := "declaration entry missing"
-        }
-    | some entry =>
-        {
-          ok := true
-          key := entry.key
-          reason := ""
-          label := ""
-          facet := ""
-          declaration := if entry.hasLabel then entry.label else declaration
-          href := entry.href
-          sourceLocationError := ""
-        }
+  match ← selectDeclarationM getByKey getCandidates declaration key with
+  | none =>
+      return {
+        ok := false, key, reason := "declaration-entry-missing", label := "", facet := "",
+        declaration, href := "", sourceLocationError := "declaration entry missing"
+      }
+  | some entry =>
+      return {
+        ok := true
+        key := entry.key
+        reason := ""
+        label := ""
+        facet := ""
+        declaration := entry.label.getD declaration
+        href := entry.href
+        sourceLocationError := ""
+      }
 
 structure SourceEntryProbe where
   isObject : Bool

@@ -106,11 +106,13 @@ node tests/runtime_manifest_resolver_conformance.mjs .lake/build/bin/manifest-re
 uv run --project tests/browser --extra test python -m pytest tests/browser/test_vir_manifest_resolver.py -q --browser chromium
 ```
 
-The browser gate uses public VIR resources and runtime-owned opaque carriers;
-it checks same-runtime recovery, immutable retained lookup, foreign/stale carrier
-rejection and disposal, original object identity, source references, document
-fetch retries, concurrent preparation and cache invalidation. There is no JavaScript selection fallback, private codec,
-alternate loader or renderer.
+The browser gate replays the full 75-case native oracle campaign through the
+production `createPreviewData()` API and the site's published VIR resources;
+it checks native/browser parity, original host object identity, source
+provenance and deferred-fetch / mutation snapshotting, document fetch retries,
+warm-cache and cold-start reset ordering, idle prewarm failure recovery,
+disposal, and large-manifest responsiveness. There is no JavaScript selection
+fallback, private codec, alternate loader or renderer.
 
 ## Generated-site external-markup selection
 

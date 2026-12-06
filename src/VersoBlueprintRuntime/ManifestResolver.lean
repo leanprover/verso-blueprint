@@ -387,9 +387,9 @@ private def Index.decode (manifest : Json) : Except String Index := do
 private def Entry.toMeta (entry : Entry) : ManifestPolicy.EntryMeta := {
   key := entry.key
   targetKind := entry.targetKind
-  label := entry.label
+  label := match field? entry.raw "label" with | some (.str s) => some s | _ => none
   authoredLabel := entry.authoredLabel
-  facet := entry.facet
+  facet := match field? entry.raw "facet" with | some (.str s) => some s | _ => none
   defaultPreview := entry.defaultPreview
   href := entry.href
 }
@@ -401,24 +401,19 @@ private def declarationPreviewKey (declaration : String) : String :=
   ManifestPolicy.declarationPreviewKey declaration
 
 private def entryForLabel? (index : Index) (label facet : String) (explicitFacet : Bool) : Option Entry :=
-  let defaultEntry? := if !explicitFacet then index.defaultPreviewsByLabel.get? label else none
-  let exactEntry? := index.entriesByKey.get? (previewKey label facet)
-  let exactMatch? := exactEntry?.filter (ManifestPolicy.isBlockEntryForLabel ·.toMeta label)
-  defaultEntry? <|> exactMatch? <|>
-    match ManifestPolicy.selectLabelEntry? none (exactEntry?.map Entry.toMeta)
-      (index.entries.map Entry.toMeta) label facet explicitFacet with
-    | none => none
-    | some selected => index.entriesByKey.get? selected.key
+  let resolved := ManifestPolicy.resolveLabelM (m := Id)
+    (fun l => index.defaultPreviewsByLabel.get? l |>.map Entry.toMeta)
+    (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
+    (fun _ => index.entries.map Entry.toMeta)
+    label facet explicitFacet
+  if resolved.ok then index.entriesByKey.get? resolved.key else none
 
 private def entryForDeclaration? (index : Index) (declaration : String) : Option Entry :=
-  let key := declarationPreviewKey declaration
-  let exactEntry? := index.entriesByKey.get? key
-  let exactMatch? := exactEntry?.filter (·.targetKind == "leanDecl")
-  exactMatch? <|>
-    match ManifestPolicy.selectDeclarationEntry? (exactEntry?.map Entry.toMeta)
-      (index.entries.map Entry.toMeta) declaration with
-    | none => none
-    | some selected => index.entriesByKey.get? selected.key
+  let resolved := ManifestPolicy.resolveDeclarationM (m := Id)
+    (fun k => index.entriesByKey.get? k |>.map Entry.toMeta)
+    (fun _ => index.entries.map Entry.toMeta)
+    declaration
+  if resolved.ok then index.entriesByKey.get? resolved.key else none
 
 private def missingResult
     (request : Request) (key reason message : String)
