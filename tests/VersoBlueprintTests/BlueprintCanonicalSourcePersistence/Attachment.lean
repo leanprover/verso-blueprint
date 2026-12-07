@@ -19,7 +19,7 @@ This is prose, with no claim of proofreading or proof checking.
 open Lean Elab Command in
 run_cmd liftTermElabM do
   let label := Name.mkSimple "storage.source"
-  let source ← Environment.sourceAt label `rocqTranslation `implementation `rocq
+  let source ← Environment.sourceAt label `rocqTranslation (some `implementation) (some `rocq) `rocq
     (.text "Definition flag_identity (b : bool) := b.") (← getRef)
   unless (← Environment.contribute label { sources := #[source] }).isSome do
     throwError "Named foreign source registration failed"

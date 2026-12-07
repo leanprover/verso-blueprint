@@ -20,23 +20,23 @@ private def obtain [Repr ε] : Except ε α → IO α
   | .error error => throw <| IO.userError (reprStr error)
 
 private def contribution (id : Name) (value : α) : Contribution α :=
-  { origin := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
+  { provenance := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
 
-private def context : Context := ⟨`mockGraph, `mockGraph⟩
-private def key : RealizationKey := ⟨`graph, `implementation⟩
+private def context : Context := ⟨some `mockGraph, `mockGraph⟩
+private def key : RealizationKey := ⟨`graph, `implementation, `account⟩
 private def document : DocumentKey := ⟨context, "MOCK.lean"⟩
 private def realizationKey (n : Nat) : RealizationKey :=
-  { key with name := .num `realization n }
+  { key with name := .num `realization n, role := .num `mockRole n }
 private def requirement (n : Nat) : RequirementKey :=
   ⟨.realization (realizationKey n), `check⟩
 
 private def input (edges : Array (Array Nat)) : Input := {
   nodes := #[contribution `node { label := key.node, title := "MOCK graph" }]
-  documents := #[contribution `source { key := document, text := "MOCK selected content" }]
+  documents := #[contribution `source { key := document, format := `plain, text := "MOCK selected content" }]
   -- Independently owned mock content keeps these graph controls focused on
   -- prerequisite evaluation without bypassing source availability.
   realizations := edges.mapIdx fun n _ => contribution (.num `realization n) {
-    key := realizationKey n, context, role := .num `mockRole n, documents := #[document],
+    key := realizationKey n, context, origin := { kind := .authored }, documents := #[document],
     required := #[requirement n] }
   requirements := edges.mapIdx fun n prerequisites => contribution (.num `requirement n) {
     key := requirement n, expected := .check `MOCK_CHECK
@@ -68,7 +68,7 @@ private def checked (edges : Array (Array Nat)) (passed : Nat → Bool := fun _ 
     "Evidence attachment must preserve existing provenance and finalize the same closure"
   let conflict := { first with value.observation := .check {
     validator := `MOCK_CHECK, outcome := .failed } }
-  let changedOwner := { second with origin.id := full.nodes[0]!.origin.id }
+  let changedOwner := { second with provenance.id := full.nodes[0]!.provenance.id }
   let invalid := { second with value.requirement := requirement 99 }
   for (extra, code) in #[(conflict, "semantic-conflict"), (changedOwner, "producer-collision"),
       (invalid, "invalid-evidence")] do
@@ -178,11 +178,11 @@ private instance : ToJson CollidingJson where
   ensure (canonical #[metadataA, metadataB] == canonical #[metadataB, metadataA] &&
     (canonical #[metadataA, metadataB]).size == 2) "Nested metadata identity was lost"
   let original := contribution `same a
-  let changed := { original with origin := { original.origin with moduleName := right } }
-  let original := { original with origin := { original.origin with moduleName := left } }
+  let changed := { original with provenance := { original.provenance with moduleName := right } }
+  let original := { original with provenance := { original.provenance with moduleName := left } }
   match admit { nodes := #[original, changed] } with
-  | .ok _ => throw <| IO.userError "Producer origin collision hidden by display was accepted"
-  | .error issues => ensure (issues.any (·.code == "producer-collision")) "Producer origin must use typed equality"
+  | .ok _ => throw <| IO.userError "Producer provenance collision hidden by display was accepted"
+  | .error issues => ensure (issues.any (·.code == "producer-collision")) "Producer provenance must use typed equality"
   let replay ← obtain (admit { nodes := #[original, original] })
   ensure (replay.nodes.size == 1) "Exact producer replay must remain idempotent"
 
@@ -192,21 +192,21 @@ private instance : ToJson CollidingJson where
 #eval show IO Unit from do
   let a : ObjectKey := ⟨context, "MOCK.a"⟩
   let b : ObjectKey := ⟨context, "MOCK.b"⟩
-  let statementOwner := key.forRole `statement
-  let proofOwner := key.forRole `proof
+  let statementOwner := key.base.keyFor `statement
+  let proofOwner := key.base.keyFor `proof
   let qa : RequirementKey := ⟨.declaration statementOwner a, `proof⟩
   let qb : RequirementKey := ⟨.declaration proofOwner b, `proof⟩
   let raw : Input := {
     nodes := #[contribution `node { label := key.node, title := "Explicit requirements" }]
-    documents := #[contribution `document { key := document, text := "MOCK source" }]
+    documents := #[contribution `document { key := document, format := `plain, text := "MOCK source" }]
     objects := #[contribution `objectA { key := a, resolution := .resolved, document := some document },
       contribution `objectB { key := b, resolution := .resolved, document := some document }]
     realizations := #[
       contribution `statementOwner {
-        key := statementOwner, context, role := `statement,
+        key := statementOwner, context, origin := { kind := .authored },
         declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
       contribution `proofOwner {
-        key := proofOwner, context, role := `proof,
+        key := proofOwner, context, origin := { kind := .authored },
         declarations := #[{ object := b, projection := .implementation, required := #[qb] }] }]
     requirements := #[contribution `requirementA {
       key := qa, expected := .check `MOCK_CHECK, coverage := .dependencyClosure },
@@ -216,10 +216,10 @@ private instance : ToJson CollidingJson where
   -- rather than being hidden by a flattened document inventory.
   let borrowed : Input := { raw with realizations := #[
     contribution `statementOwner {
-      key := statementOwner, context, role := `statement,
+      key := statementOwner, context, origin := { kind := .authored },
       declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
     contribution `proofOwner {
-      key := proofOwner, context, role := `proof,
+      key := proofOwner, context, origin := { kind := .authored },
       declarations := #[{ object := b, projection := .implementation, required := #[qa, qb] }] }] }
   match admit borrowed with
   | .ok _ => throw <| IO.userError "A's requirement was borrowed by B's realization"

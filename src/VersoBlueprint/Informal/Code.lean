@@ -313,16 +313,16 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let codeBlock := res.block
       let definedDefs := res.definedDefs.map fun decl => CodeDeclData.ofLiterateDef decl decl.sourceLocation
       let definedTheorems := res.definedTheorems.map fun decl => CodeDeclData.ofLiterateThm decl decl.sourceLocation
+      let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
       let inferredUses ←
         if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-          let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
           liftM <| DependencyAnalysis.inferDeclUses cfg.label decls
         else pure #[]
       let code : Data.Code := {
         moduleName
         definedDefs := res.definedDefs
         definedTheorems := res.definedTheorems }
-      let source ← liftM <| Environment.sourceAt cfg.label `lean none `lean (.leanInline code) codeRef
+      let source ← liftM <| Environment.sourceAt cfg.label `lean none (some `lean) `lean (.leanInline code) codeRef
       let some _ ← Environment.contribute cfg.label { sources := #[source], uses := inferredUses }
         | return none
       let data : InlineCodeData := {
@@ -400,7 +400,7 @@ private def externalMarkupImpl
       let fenceRef ← getRef
       let sourceText := SourceData.originalCodeBlockText? contents
       let source ← liftM <| Environment.sourceAt label
-        (Name.str (Name.mkSimple language.key) cfg.slot) (some `statement) (Name.mkSimple language.key)
+        (Name.str (Name.mkSimple language.key) cfg.slot) (some `statement) none (Name.mkSimple language.key)
         (.markup markup sourceText) fenceRef
       let some _ ← Environment.contribute label { sources := #[source] }
         | ``(Block.concat #[])

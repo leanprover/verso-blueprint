@@ -25,7 +25,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 proof-axis dependency. -/
 private def selectedProof (snapshot : Capture.Snapshot) (consumer target : String) : TermElabM RequirementKey := do
   let some use := snapshot.uses.find? fun use => use.source == Name.mkSimple consumer &&
-      use.role == `proof && use.reference.label == Name.mkSimple target
+      use.axis == `proof && use.reference.label == Name.mkSimple target
     | throwError "Missing captured dependency {consumer} -> {target}"
   let #[key] := ← obtain use.selected
     | throwError "Dependency {consumer} -> {target} must select exactly one contract"
@@ -33,14 +33,14 @@ private def selectedProof (snapshot : Capture.Snapshot) (consumer target : Strin
   return key
 
 private def unassessedProofKey : RealizationKey :=
-  (⟨Name.mkSimple "authoring.unassessed", `lean⟩ : RealizationKey).forRole `proof
+  (⟨Name.mkSimple "authoring.unassessed", `lean, `proof⟩ : RealizationKey)
 
-private def unassessedWitness : ObjectKey := ⟨⟨`lean, Owner.projectName⟩,
+private def unassessedWitness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
   "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
 
 private def unassessedProofKeyRequirement : RequirementKey :=
   ⟨.declaration unassessedProofKey
-    ⟨⟨`lean, Owner.projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩,
+    ⟨⟨some `lean, Owner.projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩,
     `proof⟩
 
 /-- info: Authoring/import: native proof complete; prose unassessed; Verso link complete under explicit MOCK review; Rocq link blocked -/
@@ -89,25 +89,25 @@ run_cmd liftTermElabM do
       "Native prerequisites select exact complete-body checks without expected-goal duplication"
   -- A real complete native alternative is an explicitly constructed control;
   -- it must not donate completion to the ordinary admitted default.
-  let alternative : RealizationKey := ⟨Name.mkSimple "authoring.nativeAdmitted", `alternative⟩
-  let witness : ObjectKey := ⟨⟨`lean, Owner.projectName⟩,
+  let alternative : RealizationKey := ⟨Name.mkSimple "authoring.nativeAdmitted", `alternative, `account⟩
+  let witness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
     "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
   let fresh ← obtain (← NativeLean.checkDeclaration Owner.projectName witness)
   let alternativeKey : RequirementKey := ⟨.declaration alternative witness, `proof⟩
   let moduleName ← getMainModule
   let extended := { r.contributions with
     realizations := r.contributions.realizations.push {
-      origin := { id := `nativeAlternative, moduleName }
+      provenance := { id := `nativeAlternative, moduleName }
       value := {
-        key := alternative, context := witness.context
+        key := alternative, context := witness.context, origin := { kind := .native }
         declarations := #[{ object := witness, required := #[alternativeKey] }] } }
     requirements := r.contributions.requirements.push {
-      origin := { id := `nativeAlternativeRequirement, moduleName }
+      provenance := { id := `nativeAlternativeRequirement, moduleName }
       value := { key := alternativeKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure } } }
   let candidate ← obtain (admit extended)
   let some binding := candidate.bindingFor alternativeKey | throwError "Missing alternative binding"
   let alternatives ← obtain (admit { extended with evidence := extended.evidence.push {
-    origin := { id := `nativeAlternativeEvidence, moduleName }
+    provenance := { id := `nativeAlternativeEvidence, moduleName }
     value := {
       id := `nativeAlternativeCheck, requirement := alternativeKey, binding
       observation := .check fresh.body } } })
@@ -143,7 +143,7 @@ private def unchanged (before after : Environment.State) : TermElabM Unit := do
       a.nativeAssociations == b.nativeAssociations &&
       a.parent == b.parent && a.priority == b.priority && a.owner == b.owner && a.tags == b.tags &&
       a.effort == b.effort && a.prUrl == b.prUrl && a.issueUrl == b.issueUrl &&
-      a.origin == b.origin && a.modules == b.modules) "Accepted node fields changed"
+      a.ownerModule == b.ownerModule && a.modules == b.modules) "Accepted node fields changed"
   ensure (before.nextCount == after.nextCount &&
     decide (before.factRecords = after.factRecords) &&
     decide (before.localFactRecords = after.localFactRecords) &&
@@ -152,8 +152,8 @@ private def unchanged (before after : Environment.State) : TermElabM Unit := do
   for (label, a) in before.nodeRegistrations.toArray do
     let some b := after.nodeRegistrations.get? label | throwError "Pending node disappeared"
     ensure (a.registrations.size == b.registrations.size && a.localRegistrations.size == b.localRegistrations.size &&
-      a.origin == b.origin && a.contributors == b.contributors && a.authoredOrigin? == b.authoredOrigin? &&
-      a.authoredOriginConflict == b.authoredOriginConflict) "Pending payload/export/provenance changed"
+      a.ownerModule == b.ownerModule && a.contributors == b.contributors && a.authoredOwnerModule? == b.authoredOwnerModule? &&
+      a.authoredOwnerConflict == b.authoredOwnerConflict) "Pending payload/export/provenance changed"
   for (a, b) in #[(before.blueprintAttributeLabelsByModule, after.blueprintAttributeLabelsByModule),
       (before.localBlueprintAttributeLabelsByModule, after.localBlueprintAttributeLabelsByModule)] do
     ensure (a.toArray.map (·.1) == b.toArray.map (·.1)) "Catalog modules changed"
@@ -240,7 +240,7 @@ run_cmd liftTermElabM do
         "The only review evidence in this imported model must be its explicit MOCK correspondence control"
   let env ← getEnv
   ensure (((Environment.informalExt.getState env).authoringRecords.filter
-      (fun record => record.origin.moduleName == env.mainModule)).size == 2)
+      (fun record => record.provenance.moduleName == env.mainModule)).size == 2)
     "Consumer/Owner prefix site collided or query persisted observations"
 
 -- A second module independently states the same target and owns its source.
@@ -260,8 +260,8 @@ run_cmd liftTermElabM do
     let .proof goal _ := req.expected | throwError "Expected an independent proof requirement"
     let specs := r.contributions.requirements.filter (·.value.key == Owner.expectedProof)
     let evidence := r.evidence.filter (·.requirement == Owner.expectedProof)
-    ensure (specs.size == 2 && (canonical (specs.map (·.origin.moduleName))).size == 2 &&
-      goal.documents.isEmpty && observations.documents.all (·.request.context.language != `lean) &&
+    ensure (specs.size == 2 && (canonical (specs.map (·.provenance.moduleName))).size == 2 &&
+      goal.documents.isEmpty && observations.documents.all (·.request.key.context.system != some `lean) &&
       evidence.size == 2 && evidence.all (fun item => match item.observation with
         | .proof obs => obs.outcome == .passed
         | _ => false) &&
@@ -269,7 +269,7 @@ run_cmd liftTermElabM do
       (r.resultForRequirement Owner.proof).complete &&
       (r.resultForRequirement unassessedProofKeyRequirement).complete &&
       (snapshot.assessmentFor Owner.node).requiredComplete)
-      "Equivalent compiled specifications must retain both producer origins and passed observations"
+      "Equivalent compiled specifications must retain both producer sites and passed observations"
 
 @[blueprint "authoring.dependsOnlyOnNative" (proofUses := ["authoring.nativeDependent"])]
 theorem dependsOnlyOnNative : True := True.intro
@@ -300,7 +300,7 @@ run_cmd liftTermElabM do
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedTrue
     let r ← obtain (← query)
     let specs := r.contributions.requirements.filter (fun record =>
-      record.origin.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
+      record.provenance.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
     let expectedKey : RequirementKey := ⟨.declaration unassessedProofKey unassessedWitness, `expectedProof⟩
     let authoredSpecs := r.requirements.filter fun requirement =>
       requirement.key == expectedKey &&
@@ -312,24 +312,24 @@ run_cmd liftTermElabM do
         (match evidence.observation with
         | .proof observation => observation.outcome == .passed && observation.witness == unassessedWitness
         | _ => false)
-    ensure (specs.size == 2 && specs[0]!.origin.id != specs[1]!.origin.id &&
+    ensure (specs.size == 2 && specs[0]!.provenance.id != specs[1]!.provenance.id &&
       specs.all (·.value.key == expectedKey) && authoredSpecs.size == 1 &&
       (r.resultForRequirement expectedKey).complete && currentSpecs.size == 2 &&
       currentSpecs[0]!.id != currentSpecs[1]!.id)
-      s!"Equivalent expectations must retain both specification origins and current observations: origins={repr (specs.map (·.origin))}, requirements={repr authoredSpecs}, current={repr currentSpecs}"
+      s!"Equivalent expectations must retain both specification sites and current observations: provenance={repr (specs.map (·.provenance))}, requirements={repr authoredSpecs}, current={repr currentSpecs}"
   isolated do
     Realizations.Authoring.stage `sameProducer {}
     let before := Environment.informalExt.getState (← getEnv)
     discard <| rejected "producer-collision" (← Environment.stageAuthored `sameProducer {
-      realizations := #[{ key := ⟨Owner.node, `newFacet⟩, context := ⟨`lean, Owner.projectName⟩ }] })
+      realizations := #[{ key := ⟨Owner.node, `newFacet, `account⟩, origin := { kind := .authored }, context := ⟨some `lean, Owner.projectName⟩ }] })
     unchanged before (Environment.informalExt.getState (← getEnv))
   isolated do
     Realizations.Authoring.expectNative `competing Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.wrongExpected
     let issues ← rejected "semantic-conflict" (← query)
-    ensure (issues.any fun issue => issue.origins.any (·.moduleName ==
-      `VersoBlueprintTests.BlueprintRealizationAuthoring.Owner) && issue.origins.any (·.moduleName ==
-      `VersoBlueprintTests.BlueprintRealizationAuthoring)) "Both competing specification origins must survive"
+    ensure (issues.any fun issue => issue.provenance.any (·.moduleName ==
+      `VersoBlueprintTests.BlueprintRealizationAuthoring.Owner) && issue.provenance.any (·.moduleName ==
+      `VersoBlueprintTests.BlueprintRealizationAuthoring)) "Both competing specification sites must survive"
   isolated do
     Realizations.Authoring.expectNative `assumed Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.assumedExpected
@@ -359,9 +359,9 @@ run_cmd liftTermElabM do
       issue.subject == Owner.node.toString)) "Wrong native expectation subject"
   let conflict (reverse : Bool) := isolated do
     let a : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict⟩, context := ⟨`lean, Owner.projectName⟩ }] }
+      realizations := #[{ key := ⟨Owner.node, `conflict, `account⟩, origin := { kind := .authored }, context := ⟨some `lean, Owner.projectName⟩ }] }
     let b : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict⟩, context := ⟨`rocq, Owner.projectName⟩ }] }
+      realizations := #[{ key := ⟨Owner.node, `conflict, `account⟩, origin := { kind := .authored }, context := ⟨some `rocq, Owner.projectName⟩ }] }
     if reverse then
       Realizations.Authoring.stage `variantB b
       Realizations.Authoring.stage `variantA a
@@ -481,7 +481,7 @@ run_cmd liftTermElabM do
     -- Keep this request's actual consumer-owned proposition, while avoiding
     -- unrelated imported specification jobs in this focused source-failure case.
     let raw := { raw with authored := raw.authored.filter fun record =>
-      record.origin.moduleName == env.mainModule &&
+      record.provenance.moduleName == env.mainModule &&
         record.nativeGoals.any (fun goal => goal.1 == target) }
     let plan := Capture.plan raw
     let reader (_ : System.FilePath) : IO String := throw (IO.userError "Unexpected source read")
@@ -500,7 +500,7 @@ run_cmd liftTermElabM do
     let observations ← obtain observed
     let some expectedRequest := plan.expected.find? (·.node == target)
       | throwError "Missing focused independent expected-goal request"
-    let witness : ObjectKey := ⟨⟨`lean, Owner.projectName⟩,
+    let witness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
       "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
     let some expectedResult := observations.expected.find? fun entry =>
         entry.request.project == expectedRequest.project && entry.request.expected == expectedRequest.expected
@@ -544,18 +544,18 @@ run_cmd liftTermElabM do
         (`proofReview, Expectation.review `independentReview `MockReviewer),
         (`proof, Expectation.check NativeLean.bodyValidator)] do
       setEnv initialEnv
-      let alternative : RealizationKey := (⟨Owner.node, `reviewAlternative⟩ : RealizationKey).forRole `proof
+      let alternative : RealizationKey := (⟨Owner.node, `reviewAlternative, `proof⟩ : RealizationKey)
       let key : RequirementKey := ⟨.declaration alternative Owner.native, contractName⟩
       let model : Realization := {
-        key := alternative, context := Owner.native.context, role := `proof
+        key := alternative, context := Owner.native.context, origin := { kind := .authored }
         declarations := #[{ object := Owner.native, projection := .implementation, required := #[key] }] }
       let requirement : Requirement := {
         key, expected := expectation, coverage := .dependencyClosure }
       let pureInput := { base with
         realizations := base.realizations.push {
-          origin := { id := `alternativeModelControl, moduleName }, value := model }
+          provenance := { id := `alternativeModelControl, moduleName }, value := model }
         requirements := base.requirements.push {
-          origin := { id := `alternativeRequirementControl, moduleName }, value := requirement } }
+          provenance := { id := `alternativeRequirementControl, moduleName }, value := requirement } }
       let pureRegistry ← obtain (admit pureInput)
       let isReview := match expectation with
         | .review .. => true

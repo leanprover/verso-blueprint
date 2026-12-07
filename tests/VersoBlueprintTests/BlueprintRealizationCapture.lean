@@ -61,12 +61,12 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
   match value with | .ok value => pure value | .error issues => throwError "{repr issues}"
 
 private def key (label : String) (declaration : Name) (name : Name := `proof) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple label, `lean⟩ : RealizationKey).forRole `proof)
-    ⟨⟨`lean, `blueprintFixtures⟩, declaration.toString⟩, name⟩
+  ⟨.declaration ((⟨Name.mkSimple label, `lean, `proof⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, name⟩
 
 private def implementationKey (label : String) (declaration : Name) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple label, `lean⟩ : RealizationKey).forRole `implementation)
-    ⟨⟨`lean, `blueprintFixtures⟩, declaration.toString⟩, `implementation⟩
+  ⟨.declaration ((⟨Name.mkSimple label, `lean, `implementation⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `implementation⟩
 
 -- Real imported sources and fresh kernel observations; no mocked provider facts.
 run_cmd liftTermElabM do
@@ -217,9 +217,9 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "capture.complete"
   let some failedUse := snapshot.uses.find? (·.source == Name.mkSimple "capture.missing")
     | throwError "Missing actual unresolved selection control"
-  let nativeUse := { failedUse with source := label, realization := some `lean }
-  let foreignUse := { nativeUse with realization := some `rocqTranslation }
-  let foreignContext := { nativeUse with context := some ⟨`lean, `otherProject⟩ }
+  let nativeUse := { failedUse with source := label, owner := .realization `lean none }
+  let foreignUse := { nativeUse with owner := .realization `rocqTranslation none }
+  let foreignContext := { nativeUse with context := some ⟨some `lean, `otherProject⟩ }
   let completeUse := { nativeUse with
     reference := { nativeUse.reference with label }
     selected := .ok #[key "capture.complete" `RealizationCaptureFixture.complete] }
@@ -241,9 +241,9 @@ run_cmd liftTermElabM do
   ensure (!view.hasNativeDeclarations && view.selectedLeanUseCount == 0 &&
     view.leanDependencyMessage == "No Lean prerequisites selected")
     "A missing native realization was treated as selecting native prerequisites"
-  let foreignKey := (⟨Name.mkSimple "storage.source", `rocqTranslation⟩ : RealizationKey).forRole `implementation
+  let foreignKey := (⟨Name.mkSimple "storage.source", `rocqTranslation, `implementation⟩ : RealizationKey)
   let some foreign := registry.realization? foreignKey | throwError "Imported named realization disappeared"
-  ensure (foreign.context.language == `rocq && foreign.role == `implementation &&
+  ensure (foreign.context.system == some `rocq && foreign.key.role == `implementation &&
       foreign.declarations.isEmpty && (registry.resultFor (.realization foreignKey)).status == .unassessed)
     "Foreign source borrowed a native declaration or validation"
   ensure (before.inventory.get? (Name.mkSimple "storage.source") |>.any fun node =>
@@ -301,7 +301,7 @@ run_cmd liftTermElabM do
     ensure (single.registry.nodes.size == 1) "Either public spelling is supported when unambiguous"
   -- Unresolved targets also enter the public graph, and must not alias a node.
   let withUse : Data.NodeInventory := { accepted with uses := #[{
-      node := flat, role := `statement, reference := { label := hierarchical } }] }
+      node := flat, axis := `statement, reference := { label := hierarchical } }] }
   let targetPlan := Capture.plan { publicRaw with nodes := #[(flat, withUse)] }
   match Capture.evaluate targetPlan {} with
   | .ok _ => throwError "Unresolved dependency target aliased a public node label"
@@ -330,7 +330,8 @@ run_cmd liftTermElabM do
     realization := { docSource.destination.realization with name := displayLeft } } }
   let docRight := { docSource with destination := { docSource.destination with
     realization := { docSource.destination.realization with name := displayRight } } }
-  let docAccepted := { docNode with sources := #[docLeft, docRight] }
+  -- Keep the canonical default so the alternatives reach public-key validation.
+  let docAccepted := { docNode with sources := #[docSource, docLeft, docRight] }
   let docRaw : Capture.Raw := {
     nodes := #[(docLabel, docAccepted)]
     registered := ({} : NameSet).insert docLabel
@@ -338,29 +339,14 @@ run_cmd liftTermElabM do
     authored := #[]
     initialIssues := #[] }
   let docPlan := Capture.plan docRaw
-  let docObservations ← obtain (← Capture.observe docPlan)
-  let docSnapshot ← obtain (Capture.evaluate docPlan docObservations)
-  let generatedSelections := docSnapshot.registry.documents.filter (·.key.path.contains "#selection:")
-  let leftSelectionKey := docLeft.selectedDocumentKey
-  let rightSelectionKey := docRight.selectedDocumentKey
-  let docSourceSteps := docPlan.ordinary.flatMap fun node =>
-    node.realizations.flatMap (·.sources)
-  let some leftStep := docSourceSteps.find? (·.source.selectedDocumentKey == leftSelectionKey)
-    | throwError "Missing planned source step for the first typed docstring owner"
-  let some (.ok leftRequest) := leftStep.documented
-    | throwError "Expected a current documented-provider request for the first owner"
-  let some leftProvider := docObservations.documented.find? (·.request == leftRequest)
-    | throwError "Missing native docstring provider observation"
-  let expectedDocText ← match leftProvider.result with
-    | .ok documented => obtain documented.content
-    | .error issue => throwError "Native docstring provider failed: {repr issue}"
-  ensure (generatedSelections.size == 2 && !expectedDocText.trimAscii.isEmpty &&
-    leftSelectionKey != rightSelectionKey &&
-    generatedSelections.any (·.key == leftSelectionKey) &&
-    generatedSelections.any (·.key == rightSelectionKey) &&
-    generatedSelections.all (·.text == expectedDocText))
-    "Distinct typed realization owners must retain separate selection identities and the exact equal source text"
-  let grouped := (⟨Name.mkSimple "capture.grouped", `lean⟩ : RealizationKey).forRole `proof
+  ensure (docLeft.selectedDocumentKey != docRight.selectedDocumentKey)
+    "The internal docstring selection keys must retain distinct typed source owners"
+  let observed ← obtain (← Capture.observe docPlan)
+  let .error issues := Capture.evaluate docPlan observed
+    | throwError "Capture published colliding public realization keys"
+  ensure (issues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
+    s!"Capture lost the realization-key collision diagnostic: {repr issues}"
+  let grouped := (⟨Name.mkSimple "capture.grouped", `lean, `proof⟩ : RealizationKey)
   let some groupedModel := registry.realization? grouped | throwError "Missing multi-declaration realization"
   ensure (groupedModel.declarations.size == 2 && !(registry.resultFor (.realization grouped)).complete &&
     (registry.resultForRequirement (key "capture.grouped" `RealizationCaptureFixture.groupedComplete)).complete &&
@@ -374,7 +360,7 @@ run_cmd liftTermElabM do
   let allSourceSteps := plan.ordinary.flatMap fun node => node.realizations.flatMap (·.sources)
   for source in acceptedSources.sources do
     let some role := source.destination.role | continue
-    let model := source.destination.realization.forRole role
+    let model := source.destination.realization.keyFor role
     ensure (registry.realization? model |>.isSome) s!"Missing ordinary source role {model.name}"
     ensure ((registry.resultFor (.realization model)).status == .unassessed)
       s!"Source presence invented validation for {model.name}"
@@ -401,16 +387,16 @@ run_cmd liftTermElabM do
 
 -- Only explicit external inputs may use the document reader.
 run_cmd liftTermElabM do
-  let external : DocumentKey := ⟨⟨`rocq, `blueprintFixtures⟩, "tests/fixtures/realizations/rocq/Flag.v"⟩
+  let external : DocumentKey := ⟨⟨some `rocq, `blueprintFixtures⟩, "tests/fixtures/realizations/rocq/Flag.v"⟩
   let sameFile := { external with context.project := `otherProject }
   let leanFile := { external with path := "tests/VersoBlueprintTests/BlueprintRealizationCapture.lean" }
   let absolute := { external with path := "/unavailable/Flag.v" }
   let raw : Capture.Raw := {
     nodes := #[], registered := {}, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `externalSources, moduleName := ← getMainModule, source := "external source test" }
+      provenance := { id := `externalSources, moduleName := ← getMainModule, source := "external source test" }
       project := `blueprintFixtures
-      authored := { sources := #[external, sameFile, leanFile, absolute] } }] }
+      authored := { sources := #[external, sameFile, leanFile, absolute].map (⟨·, `rocq⟩) } }] }
   let plan := Capture.plan raw
   let reads ← IO.mkRef 0
   let observations ← obtain (← Capture.observe plan (fun path => do
@@ -419,7 +405,7 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (Capture.evaluate plan observations)
   let first := snapshot.registry.document? external
   ensure ((← reads.get) == 1 && first.any (·.text.contains "Theorem toggle_involutive") &&
-    first.map (·.text) == (snapshot.registry.document? sameFile).map (·.text) &&
+    first.any (·.format == `rocq) && first.map (·.text) == (snapshot.registry.document? sameFile).map (·.text) &&
     snapshot.sourceDiagnostics.documents.size == 2 &&
     snapshot.sourceDiagnostics.documents.all (·.2.code == "invalid-external-source"))
     "Capture must read the relative external file once and reject Lean and absolute inputs"
@@ -432,19 +418,19 @@ run_cmd liftTermElabM do
   let state := Environment.informalExt.getState (← getEnv)
   let some registered := state.inventory.get? label | throwError "Missing fenced source fixture"
   let sources := registered.sources.filter fun source =>
-    source.context.language == `tex || source.context.language == `rust
-  let texSources := sources.filter (·.context.language == `tex)
+    source.format == `tex || source.context.system == some `rust
+  let texSources := sources.filter (·.format == `tex)
   let some firstTex := texSources[0]? | throwError "Missing first TeX fence"
   let some secondTex := texSources[1]? | throwError "Missing second TeX fence"
-  let some rust := sources.find? (·.context.language == `rust) | throwError "Missing Rust fence"
+  let some rust := sources.find? (·.context.system == some `rust) | throwError "Missing Rust fence"
   ensure (firstTex.document == secondTex.document && firstTex.selectedDocumentKey != secondTex.selectedDocumentKey)
     "Two TeX fences in a shared source file must own distinct documents"
-  let review (source : SourceData.SourceSelection) : RequirementKey := ⟨source.destination.subject, `review⟩
+  let review (source : SourceData.SourceSelection) : RequirementKey := ⟨(.realization (source.destination.keyFor (source.destination.role.getD .anonymous))), `review⟩
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `fenceReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := sources.map fun source =>
         { key := review source, expected := .review `statementCorrespondence `MockReviewer } } }] }
@@ -516,7 +502,7 @@ run_cmd liftTermElabM do
   let build1 := rebase indentedNode
   let build2 := rebase colZeroNode
   let review (source : SourceData.SourceSelection) : RequirementKey :=
-    ⟨source.destination.subject, `review⟩
+    ⟨(.realization (source.destination.keyFor (source.destination.role.getD .anonymous))), `review⟩
   let captureBuild (node : Data.NodeInventory)
       (reviews : Array Validation.ReviewJudgment := #[])
       (reviewSelections : Array Validation.ReviewSelection := #[]) : TermElabM Capture.Snapshot := do
@@ -526,7 +512,7 @@ run_cmd liftTermElabM do
       facts := []
       initialIssues := #[]
       authored := #[{
-        origin := { id := `fenceIndentReview, moduleName := ← getMainModule, source := ← getFileName }
+        provenance := { id := `fenceIndentReview, moduleName := ← getMainModule, source := ← getFileName }
         project := `blueprintFixtures
         authored := {
           requirements := node.sources.map fun source =>
@@ -539,10 +525,10 @@ run_cmd liftTermElabM do
   let selectedText (snapshot : Capture.Snapshot) (source : SourceData.SourceSelection) : Option String :=
     (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
   let snap1 ← captureBuild build1
-  let some md1 := build1.sources.find? (·.context.language == `markdown) | throwError "Missing build 1 md source"
-  let some rust1 := build1.sources.find? (·.context.language == `rust) | throwError "Missing build 1 rust source"
-  let some md2 := build2.sources.find? (·.context.language == `markdown) | throwError "Missing build 2 md source"
-  let some rust2 := build2.sources.find? (·.context.language == `rust) | throwError "Missing build 2 rust source"
+  let some md1 := build1.sources.find? (·.format == `markdown) | throwError "Missing build 1 md source"
+  let some rust1 := build1.sources.find? (·.context.system == some `rust) | throwError "Missing build 1 rust source"
+  let some md2 := build2.sources.find? (·.format == `markdown) | throwError "Missing build 2 md source"
+  let some rust2 := build2.sources.find? (·.context.system == some `rust) | throwError "Missing build 2 rust source"
   ensure (selectedText snap1 md1 == some "# Heading\n  second\n" &&
     selectedText snap1 rust1 == some "fn example() {\n  let x = 1;\n}\n")
     s!"Indented fence build selected wrong body: {repr snap1.registry.documents}"
@@ -552,7 +538,7 @@ run_cmd liftTermElabM do
     let req := review source
     let some binding := snap1.registry.bindingFor req
       | throwError "Missing build 1 review binding for {repr req}"
-    let id := Name.str source.context.language "indentApproval"
+    let id := Name.str source.format "indentApproval"
     approvals := approvals.push {
       id, requirement := req, binding
       observation := {
@@ -575,7 +561,7 @@ run_cmd liftTermElabM do
     let some b2 := snap2.registry.bindingFor req | throwError "Missing build 2 binding"
     let res := snap2.registry.localResult req
     ensure (b1 != b2 && !res.complete && res.diagnostics.any (·.code == DiagnosticCode.staleContent))
-      s!"Saved approval from indented fence survived indentation change on {s2.context.language}: b1={b1}, b2={b2}, res={repr res}"
+      s!"Saved approval from indented fence survived indentation change on {s2.format}: b1={b1}, b2={b2}, res={repr res}"
 
 -- Display paths cannot grant a module ownership of an inline declaration.
 run_cmd liftTermElabM do
@@ -592,8 +578,9 @@ run_cmd liftTermElabM do
       let label := Name.mkSimple label
       let selection : SourceData.SourceSelection := {
         destination := ⟨⟨label, `lean⟩, none⟩
-        document := ⟨⟨`lean, `blueprintFixtures⟩, path⟩
+        document := ⟨⟨some `lean, `blueprintFixtures⟩, path⟩
         source := .found { path, range := default }
+        format := `lean
         payload := .leanInline { moduleName, definedDefs := #[{ name := native }] } }
       let some _ ← Environment.contribute label { sources := #[selection] }
         | throwError "Inline test registration rejected"
@@ -623,13 +610,14 @@ run_cmd liftTermElabM do
   ensure (atomic != nested && atomic.toString == nested.toString) "Expected ambiguous printed module names"
   let documentKey (moduleName : Name) : TermElabM DocumentKey := do
     setEnv (env.setMainModule moduleName)
-    let source ← Environment.sourceAt `moduleKeyFixture `verso (some `statement) `verso
+    let source ← Environment.sourceAt `moduleKeyFixture `verso (some `statement) none `verso
       (.text "module key fixture") .missing
     return source.document
   try
     let atomicKey ← documentKey atomic
     let nestedKey ← documentKey nested
-    ensure (atomicKey.context == nestedKey.context && atomicKey.path != nestedKey.path)
+    ensure (atomicKey.context == nestedKey.context && atomicKey.path != nestedKey.path &&
+      atomicKey.context.system.isNone && atomicKey.provider == `lean)
       "Distinct typed module names selected the same logical document path"
   finally
     setEnv env
@@ -677,7 +665,7 @@ run_cmd liftTermElabM do
     let details := (scopedSnapshot.assessmentFor label).details
     let errors := (details.getObjValAs? (Array Json) "sourceDiagnostics").toOption.getD #[]
     ensure (errors.contains (toJson documentIssue) == belongs)
-      "Document diagnostics did not use the full language/project/path identity"
+      "Document diagnostics did not use the full system/project/path identity"
     ensure (scopedSnapshot.diagnostics.contains documentIssue)
       "An unattached document error disappeared from the aggregate capture diagnostics"
 
@@ -691,13 +679,13 @@ run_cmd liftTermElabM do
   let proseSources := registered.sources.filter fun source => source.payload matches .prose ..
   let some prose := proseSources[0]? | throwError "Missing directive prose source"
   let some role := prose.destination.role | throwError "Directive prose needs a role"
-  let model := prose.destination.realization.forRole role
+  let model := prose.destination.realization.keyFor role
   let review : RequirementKey := ⟨.realization model, `correspondence⟩
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources := proseSources, uses := #[], nativeAssociations := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `proseOnlyReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `proseOnlyReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := #[{ key := review, expected := .review `statementCorrespondence `MockReviewer }] } }] }
   let plan := Capture.plan raw
@@ -726,13 +714,13 @@ run_cmd liftTermElabM do
   let state := Environment.informalExt.getState (← getEnv)
   let label := Name.mkSimple "capture.complete"
   let .some registered := state.inventory.get? label | throwError "Missing plain native fixture"
-  let proofModel := (⟨label, `lean⟩ : RealizationKey).forRole `proof
+  let proofModel := (⟨label, `lean, `proof⟩ : RealizationKey)
   let review : RequirementKey := ⟨.realization proofModel, `proofReview⟩
   let raw : Capture.Raw := {
     nodes := #[(label, { registered with sources := #[], uses := #[] })]
     registered := ({} : NameSet).insert label, facts := [], initialIssues := #[]
     authored := #[{
-      origin := { id := `plainNativeReview, moduleName := ← getMainModule, source := ← getFileName }
+      provenance := { id := `plainNativeReview, moduleName := ← getMainModule, source := ← getFileName }
       project := `blueprintFixtures
       authored := { requirements := #[{ key := review, expected := .review `proofCorrespondence `MockReviewer }] } }] }
   let plan := Capture.plan raw
@@ -790,7 +778,7 @@ run_cmd liftTermElabM do
   let plan := Capture.plan raw
   let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
   let snapshot ← obtain (Capture.evaluate plan observations)
-  let implementation := (⟨label, `lean⟩ : RealizationKey).forRole `implementation
+  let implementation := (⟨label, `lean, `implementation⟩ : RealizationKey)
   ensure (observations.native.all (·.result.isOk) && snapshot.diagnostics.isEmpty &&
     (snapshot.registry.resultFor (.realization implementation)).complete)
     "A plain native declaration must complete without a source read"
@@ -811,7 +799,7 @@ run_cmd liftTermElabM do
       (snapshot.registry.document? source.selectedDocumentKey).any (·.text.trimAscii.toString == comment))
       "A fenced definition lost its direct compiled docstring"
 
--- Specifications remain independently authored, with all origin variants kept.
+-- Specifications remain independently authored, with all producer sites retained.
 def expectedTrue : Prop := True
 def expectedFalse : Prop := False
 
@@ -866,7 +854,7 @@ run_cmd liftTermElabM do
   let replay ← obtain (Capture.evaluate plan { observations with
     specifications := observations.specifications.reverse, expected := observations.expected.reverse })
   ensure (replay.registry.contributions == snapshot.registry.contributions)
-    "Expected-goal table order changed origins, goal documents or bindings"
+    "Expected-goal table order changed provenance, goal documents or bindings"
   let rejects (code : String) (batch : Capture.Observations) : TermElabM Unit := do
     match Capture.evaluate plan batch with
     | .ok _ => throwError "Malformed authored observation batch was admitted"
@@ -921,7 +909,7 @@ run_cmd liftTermElabM do
   let wrongWitness := { expected.request.witness with native := "Other.witness" }
   rejects "missing-observation" { observations with expected := observations.expected.modify 0 fun entry =>
     { entry with request := { entry.request with witness := wrongWitness } } }
-  let unrelated : DocumentKey := ⟨⟨`rocq, `unrequested⟩, "foreign.v"⟩
+  let unrelated : DocumentKey := ⟨⟨some `rocq, `unrequested⟩, "foreign.v"⟩
   rejects "mismatched-observation" { observations with expected := observations.expected.modify 0 fun entry =>
     { entry with result := .ok { originalChecked with goal := { originalChecked.goal with documents := #[unrelated] } } } }
   rejects "missing-observation" { observations with specifications := observations.specifications.modify 0 fun entry =>
@@ -1019,26 +1007,26 @@ run_cmd liftTermElabM do
   let some targetNode := state.inventory.get? target | throwError "Missing complete declaration"
   let some sourceNode := state.inventory.get? source | throwError "Missing proof dependent"
   let #[association] := targetNode.nativeAssociations | throwError "Expected one native attachment"
-  let bases : Array RealizationKey := #[⟨target, `firstCustom⟩, ⟨target, `secondCustom⟩]
+  let bases : Array RealizationBase := #[⟨target, `firstCustom⟩, ⟨target, `secondCustom⟩]
   let targetNode := { targetNode with
     sources := #[]
     nativeAssociations := bases.map fun realization => { association with realization } }
   let sourceNode := { sourceNode with
     sources := #[]
-    uses := SourceData.usesFor source none `proof #[{ label := target }] }
+    uses := SourceData.usesFor source .concept `proof #[{ label := target }] }
   let plan := Capture.plan { (Capture.Raw.ofState state) with
     nodes := #[(target, targetNode), (source, sourceNode)], authored := #[] }
   let observations ← obtain (← Capture.observe plan)
   let snapshot ← obtain (Capture.evaluate plan observations)
   for base in bases do
-    let some proof := snapshot.registry.realization? (base.forRole `proof)
+    let some proof := snapshot.registry.realization? (base.keyFor `proof)
       | throwError "Missing custom proof realization"
     ensure (proof.declarations.map (·.object.native) == #[toString ``complete])
       "Both ordinary custom bases must own the same checked declaration"
   let #[use] := snapshot.uses | throwError "Expected one dependent proof use"
   let .error diagnostic := use.selected | throwError "Selected one of the competing custom bases"
   let proof := key "capture.dependent" ``dependent
-  ensure (use.source == source && use.role == `proof && diagnostic.code == "ambiguous-native-contract" &&
+  ensure (use.source == source && use.axis == `proof && diagnostic.code == "ambiguous-native-contract" &&
     diagnostic.subject == target.toString && (snapshot.assessmentFor target).requiredComplete &&
     (snapshot.registry.localResult proof).complete && !(snapshot.registry.resultForRequirement proof).complete)
     "Competing owners must block the dependency without invalidating either local proof"
@@ -1060,13 +1048,13 @@ run_cmd liftTermElabM do
         | throwError "An authored duplicate took ownership of a generated dependency gate"
       ensure (issues.any fun issue =>
         issue.code == "semantic-conflict" && issue.subject == (toJson selection).compress &&
-        issue.origins.size == 2 && issue.origins.any (·.generated) && issue.origins.any (! ·.generated))
+        issue.provenance.size == 2 && issue.provenance.any (·.generated) && issue.provenance.any (! ·.generated))
         s!"Expected a collision naming both producers, got {repr issues}"
     rejectsCollision (← Capture.capture)
     let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
     let forged := raw.authored.map fun record =>
       if record.authored.requirements.contains contract then
-        { record with origin.generated := true }
+        { record with provenance.generated := true }
       else record
     ensure ((Environment.authoringRecordIssues forged).any (·.code == "invalid-authoring"))
       "A persisted authoring record cannot mark itself generated"
@@ -1083,18 +1071,25 @@ run_cmd liftTermElabM do
   let #[association] := node.nativeAssociations | throwError "Expected one native attachment"
   let raw := { raw with nodes := #[(label, { node with sources := #[], uses := #[] })], authored := #[] }
   let observations ← obtain (← Capture.observe (Capture.plan raw))
-  let source : SourceData.SourceSelection := {
-    destination := ⟨association.realization, some `unexpected⟩
-    document := ⟨association.context, "invalid-role-control"⟩
-    source := .unavailable "This role control has no presentation range"
-    payload := .text "This source claims an unrecognized Lean role." }
-  let plan := Capture.plan { raw with nodes := #[(label, { node with sources := #[source], uses := #[] })] }
+  let absent := { association with
+    placement := `unexpected
+    reference := { Data.ExternalRef.ofName `RealizationCaptureFixture.unclassified with present := false } }
+  let plan := Capture.plan { raw with nodes := #[(label, {
+    node with sources := #[], uses := #[], nativeAssociations := #[association, absent] })] }
   let rejectsUnknownRole {α : Type} (result : Except (Array Diagnostic) α) : TermElabM Unit := do
     let .error #[issue] := result | throwError "Expected a single unknown native role diagnostic"
-    ensure (issue.code == "unknown-native-role" && issue.subject == (toJson source.destination.subject).compress)
+    ensure (issue.code == "unknown-native-role" && issue.subject == (absent.keyFor `unexpected).address)
       s!"Wrong native role rejection: {repr issue}"
   rejectsUnknownRole (← Capture.observe plan)
-  rejectsUnknownRole (Capture.evaluate plan observations)
+  let some request := plan.native.find? (! ·.present)
+    | throwError "Missing the unresolved native request"
+  let replay := { observations with native := observations.native.push {
+    request
+    result := .error {
+      code := DiagnosticCode.missingDeclaration
+      subject := request.name.toString
+      message := "Unresolved attachment" } } }
+  rejectsUnknownRole (Capture.evaluate plan replay)
 
 -- A proposition definition genuinely has one statement contract.
 @[blueprint "capture.propositionOnly"]
@@ -1106,13 +1101,13 @@ run_cmd liftTermElabM do
   let env ← getEnv
   try
     let node := Name.mkSimple "capture.propositionOnly"
-    let realization := (⟨node, `lean⟩ : RealizationKey).forRole `proof
-    let context : Realizations.Context := ⟨`lean, `blueprintFixtures⟩
+    let realization := (⟨node, `lean, `proof⟩ : RealizationKey)
+    let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
     let witness : ObjectKey := ⟨context, "RealizationCaptureFixture.complete"⟩
     for role in #[`account, `proof] do
       setEnv env
       Authoring.stage `borrowedProofOwner {
-        realizations := #[{ key := realization, context, role, declarations := #[{ object := witness }] }] }
+        realizations := #[{ key := { realization with role }, context, origin := { kind := .native }, declarations := #[{ object := witness }] }] }
       Authoring.expectNative `borrowedExpectedProof node `RealizationCaptureFixture.expectedTrue
       match ← Capture.capture with
       | .ok _ => throwError "An authored realization supplied another node's native expected proof"
@@ -1128,7 +1123,7 @@ run_cmd liftTermElabM do
     let target := Name.mkSimple "capture.grouped"
     let dependent := Name.mkSimple "capture.groupedDependent"
     let absentName := `RealizationCaptureFixture.absentNative
-    let absent : ObjectKey := ⟨⟨`lean, `blueprintFixtures⟩, absentName.toString⟩
+    let absent : ObjectKey := ⟨⟨some `lean, `blueprintFixtures⟩, absentName.toString⟩
     for placement in #[`statement, `proof] do
       setEnv env
       Environment.modify fun state => Id.run do
@@ -1139,7 +1134,7 @@ run_cmd liftTermElabM do
           else association
         return { state with inventory := state.inventory.insert target { node with nativeAssociations := associations } }
       let snapshot ← obtain (← Capture.capture)
-      let missingRole := (⟨target, `lean⟩ : RealizationKey).forRole placement
+      let missingRole := (⟨target, `lean, placement⟩ : RealizationKey)
       let missingResult := snapshot.registry.resultFor (.declaration missingRole absent)
       ensure (missingResult.status == .blocked && missingResult.diagnostics.any (·.code == "missing-declaration") &&
         (snapshot.registry.resultFor (.realization missingRole)).status == .blocked)
@@ -1303,8 +1298,8 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (Capture.evaluate plan observations)
 
   let mixedLabel := Name.mkSimple "capture.statementWithMissingProof"
-  let context : Realizations.Context := ⟨`lean, `blueprintFixtures⟩
-  let statement := (⟨mixedLabel, `lean⟩ : RealizationKey).forRole `statement
+  let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
+  let statement := (⟨mixedLabel, `lean, `statement⟩ : RealizationKey)
   let propositionKey : RequirementKey := ⟨.declaration statement ⟨context, toString ``propositionOnly⟩, `statement⟩
   let absentProof := key "capture.statementWithMissingProof" `RealizationCaptureFixture.absentProof
   let missingProof := snapshot.registry.resultFor absentProof.subject
@@ -1332,7 +1327,7 @@ run_cmd liftTermElabM do
 
   let forwardLabel := Name.mkSimple "capture.forwardNative"
   let forwardObject : ObjectKey := ⟨context, toString ``declaredLater⟩
-  let forwardStatement := (⟨forwardLabel, `lean⟩ : RealizationKey).forRole `statement
+  let forwardStatement := (⟨forwardLabel, `lean, `statement⟩ : RealizationKey)
   let forwardView := snapshot.assessmentFor forwardLabel
   ensure ((env.checked.get.find? ``declaredLater).isSome &&
     (← Environment.labelsForLeanDecl ``declaredLater).isEmpty)
@@ -1442,8 +1437,8 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (Capture.evaluate plan changed)
   let name := original.reference.canonical
   let object : ObjectKey := ⟨original.context, name.toString⟩
-  let accepted : RequirementKey := ⟨.declaration (original.realization.forRole `implementation) object, `implementation⟩
-  let rejected : RequirementKey := ⟨.declaration (alternate.realization.forRole `statement) object, `statement⟩
+  let accepted : RequirementKey := ⟨.declaration (original.realization.keyFor `implementation) object, `implementation⟩
+  let rejected : RequirementKey := ⟨.declaration (alternate.realization.keyFor `statement) object, `statement⟩
   ensure ((snapshot.registry.localResult accepted).complete && (snapshot.registry.requirement? rejected).isSome &&
     !(snapshot.registry.localResult rejected).complete &&
     snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
@@ -1459,10 +1454,10 @@ run_cmd liftTermElabM do
   let flat := Name.mkSimple "foo.bar»"
   let nested := Name.str (Name.mkSimple "foo") "bar»"
   let edge : Capture.SelectedUse := {
-    source := `using, context := none, realization := none, role := `proof
+    source := `using, context := none, owner := .concept, axis := `proof
     reference := { label := `target }, selected := .ok #[] }
   let withKey (name : Name) : Capture.SelectedUse :=
-    { edge with selected := .ok #[⟨.realization ⟨`target, `lean⟩, name⟩] }
+    { edge with selected := .ok #[⟨.realization ⟨`target, `lean, `proof⟩, name⟩] }
   ensure (toJson flat == toJson nested && flat != nested) "Control requires colliding display names"
   ensure ((withKey flat).bindingData != (withKey nested).bindingData)
     "Selected requirement identities must preserve typed names"
@@ -1510,7 +1505,7 @@ run_cmd liftTermElabM do
       owner == label && diagnostic.subject == declaration.toString &&
         diagnostic.code == "unsupported-docstring-extension" &&
         diagnostic.message == "Compiled highlighted local variable has no captured local-context binder identity"
-    let statement := (⟨label, `docstring⟩ : RealizationKey).forRole `statement
+    let statement := (⟨label, `docstring, `statement⟩ : RealizationKey)
     let some model := snapshot.registry.realization? statement
       | throwError "Missing compiled docstring realization for {label}"
     let #[key] := model.documents | throwError "Expected one docstring selection for {label}"
@@ -1544,7 +1539,7 @@ run_cmd liftTermElabM do
       | throwError "Missing generated proof contract for middle theorem"
     let topSelectedMiddle (snapshot : Capture.Snapshot) : Bool :=
       match snapshot.uses.find? fun use =>
-          use.source == top && use.role == `proof && use.reference.label == middle with
+          use.source == top && use.axis == `proof && use.reference.label == middle with
       | some use => match use.selected with
         | .ok keys => keys == #[middleProof]
         | .error _ => false
@@ -1568,17 +1563,17 @@ run_cmd liftTermElabM do
 -- `selectNativeTarget` must enforce the role-spec projection check on both axes.
 run_cmd liftTermElabM do
   let target := Name.mkSimple "capture.wrongProjection"
-  let context : Realizations.Context := ⟨`lean, `blueprintFixtures⟩
+  let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
   let object : ObjectKey := ⟨context, "RealizationCaptureFixture.wrongProjectionDef"⟩
-  let realization := (⟨target, `lean⟩ : RealizationKey).forRole `implementation
+  let realization := (⟨target, `lean, `implementation⟩ : RealizationKey)
   let implKey : RequirementKey := ⟨.declaration realization object, `implementation⟩
-  let generated : Realizations.Origin := {
+  let generated : Realizations.Provenance := {
     id := `wrongProjectionGenerated, moduleName := `VersoBlueprint.Realizations.Capture
     source := "ordinary Blueprint source collection", generated := true }
   let mkInput (projection : ContentScope) : Translations.Input := {
     nodes := #[⟨generated, { label := target, title := "Wrong projection fixture" }⟩]
     realizations := #[⟨generated, {
-      key := realization, context, role := `implementation
+      key := realization, context, origin := { kind := .native }
       declarations := #[{ object, projection, required := #[implKey] }] }⟩]
     requirements := #[⟨generated, {
       key := implKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure }⟩] }
@@ -1601,5 +1596,79 @@ run_cmd liftTermElabM do
     | .error issue =>
       ensure (issue.code == DiagnosticCode.invalidNativeContract)
         s!"Expected invalid-native-contract for wrong projection on {axis}, got {repr issue}"
+
+-- A base can combine different source origins across roles. Competing
+-- origins within the same captured role remain an admission error.
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "capture.complete"
+  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing mixed-origin fixture"
+  let some statement := node.ownDocstringStatement? | throwError "Missing owned statement"
+  let proof : SourceData.SourceSelection := {
+    statement with
+    destination.role := some `proof
+    format := `verso
+    payload := .prose { sourceText := some "Proof prose under the same base." } }
+  let plan (sources : Array SourceData.SourceSelection) :=
+    Capture.plan { raw with nodes := #[(label, { node with sources })], authored := #[] }
+  let recipe := plan #[statement, proof]
+  let snapshot ← obtain (Capture.evaluate recipe (← obtain (← Capture.observe recipe)))
+  let statementKey := statement.destination.keyFor `statement
+  let proofKey := proof.destination.keyFor `proof
+  ensure (statementKey.base == proofKey.base && statementKey != proofKey &&
+    (snapshot.registry.realization? statementKey).any (·.origin.kind == .ownDocstring) &&
+    (snapshot.registry.realization? proofKey).any (·.origin.kind == .authored))
+    "The source origins did not remain scoped to their realization roles"
+  let secondProof := { proof with payload := .prose { sourceText := some "More proof prose." } }
+  let combined := plan #[statement, proof, secondProof]
+  let combinedSnapshot ← obtain (Capture.evaluate combined (← obtain (← Capture.observe combined)))
+  ensure ((combinedSnapshot.registry.realization? proofKey).any fun model =>
+    model.documents.size == 2 && model.origin == { kind := .authored })
+    "Sources of a role with the same origin must compose"
+
+  let conflict := plan #[statement, { proof with destination := statement.destination }]
+  let .error issues ← Capture.observe conflict | throwError "Competing realization origins were admitted"
+  ensure (issues.any fun issue =>
+    issue.code == DiagnosticCode.realizationOriginConflict && issue.subject == statementKey.address)
+    s!"Wrong origin conflict diagnostic: {repr issues}"
+
+run_cmd liftTermElabM do
+  let label := `foreignOnlySource
+  let context := Context.forSystem `rocq `ForeignProject
+  let base : RealizationBase := ⟨label, `rocq⟩
+  let source : SourceData.SourceSelection := {
+    destination := ⟨base, some `implementation⟩
+    document := ⟨context, "foreign.v"⟩
+    format := `rocq
+    source := .unavailable "Synthetic fixture has no physical source"
+    payload := .text "Example foreign source." }
+  let use : SourceData.UseDeclaration := {
+    node := label, owner := .realization `rocq none, axis := `statement,
+    reference := { label := `foreignDependency } }
+  let raw : Capture.Raw := {
+    nodes := #[(label, { sources := #[source], uses := #[use] })]
+    registered := ({} : NameSet).insert label
+    facts := [], authored := #[], initialIssues := #[] }
+  let snapshot ← obtain (Capture.evaluate (Capture.plan raw) {})
+  ensure ((snapshot.registry.realization? (base.keyFor `implementation)).any (·.context == context) &&
+    snapshot.uses.size == 1 && snapshot.uses.all (·.context.isNone))
+    "A foreign-only realization must not synthesize a Lean dependency target"
+
+run_cmd liftTermElabM do
+  let label := `inlineRoleCheck
+  let context := Context.forSystem `lean `Fixture
+  let base : RealizationBase := ⟨label, `lean⟩
+  let source : SourceData.SourceSelection := {
+    destination := ⟨base, none⟩, document := ⟨context, "module:inline"⟩, format := `lean
+    source := .unavailable "Synthetic fixture has no physical source"
+    payload := .leanInline { moduleName := `Fixture } }
+  let model : Realization := {
+    key := base.keyFor `implementation, context, origin := { kind := .native }
+    documents := #[source.selectedDocumentKey] }
+  ensure ((source.issues label model).isEmpty)
+    "An inline registration without a role must accept the composed native role"
+  let wrongBase := { model with key.name := `different }
+  ensure ((source.issues label wrongBase).any (·.code == "source-role-mismatch"))
+    "A role-less inline registration must still match the realization base"
 
 end RealizationCaptureFixture

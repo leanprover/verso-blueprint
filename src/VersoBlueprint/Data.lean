@@ -21,8 +21,8 @@ structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
   uses : Array SourceData.UseDeclaration := #[]
   nativeAssociations : Array SourceData.NativeAssociation := #[]
-  /-- The module that introduced the label; an authored origin takes precedence. -/
-  origin : Name := .anonymous
+  /-- The module that introduced the label. An authored introduction takes precedence. -/
+  ownerModule : Name := .anonymous
   /-- Every module that contributed an accepted registration. -/
   modules : Array Name := #[]
 deriving Repr, Inhabited
@@ -31,50 +31,114 @@ deriving Repr, Inhabited
 def NodeInventory.toConcept (node : NodeInventory) (label : Name) (title : String) : Realizations.Node :=
   { toNodeMetadata := node.toNodeMetadata, label, title }
 
-private def NodeInventory.proseBody? (node : NodeInventory) (realization role : Name) : Option InformalBody := Id.run do
-  let bodies := node.sources.filterMap fun source =>
-    if source.destination.realization.name != realization || source.destination.role != some role then none
-    else match source.payload with | .prose body => some body | _ => none
-  return bodies.find? (·.hasBody) <|> bodies[0]?
+/-- Before capture, a native association or inline source may own any role on its base.
+Hide a use only when every possible matching source is a named docstring. -/
+def NodeInventory.defaultVisibleUses (node : NodeInventory) : Array SourceData.UseDeclaration :=
+  node.uses.filter fun use =>
+    match use.owner with
+    | .concept => true
+    | .realization name role =>
+      let matchesSource (source : SourceData.SourceSelection) :=
+        source.destination.realization.name == name &&
+          match source.destination.role with
+          | some sourceRole => role.all (· == sourceRole) &&
+              Validation.NativeLean.roleOwnsAxis sourceRole use.axis
+          | none => source.payload matches .leanInline _
+      let matching := node.sources.filter matchesSource
+      matching.isEmpty || matching.any (·.originKind != .namedDocstring) ||
+        node.nativeAssociations.any (·.realization.name == name)
+
+private def NodeInventory.proseBodies (node : NodeInventory) (role : Name) :
+    Array (Name × InformalBody) :=
+  node.sources.filterMap fun source => do
+    guard (source.destination.role == some role)
+    let .prose body := source.payload | none
+    return (source.destination.realization.name, body)
+
+/-- Occupied default candidates, giving the canonical Verso base precedence. -/
+def NodeInventory.defaultProseCandidates (node : NodeInventory) (role : Name) :
+    Array (Name × InformalBody) :=
+  let occupied := (node.proseBodies role).filter (·.2.hasBody)
+  let canonical := occupied.filter (·.1 == `verso)
+  if canonical.isEmpty then occupied else canonical
 
 /-- A named authored prose view, with an empty placeholder for dependency-only roles. -/
 def NodeInventory.proseView (node : NodeInventory) (realization role : Name) : Option InformalBody :=
-  node.proseBody? realization role <|> (if node.uses.any (·.role == role) then some default else none)
+  let bodies := ((node.proseBodies role).filter (·.1 == realization)).map (·.2)
+  bodies.find? (·.hasBody) <|> bodies[0]? <|>
+    (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
 
-/-- Authored Verso prose at the verso realization for a role. Never treats
-an adopted or attribute docstring as authored manual prose. -/
+/-- The unique occupied authored body at the default base or sole alternative. -/
 def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  node.proseBody? `verso role
+  match node.defaultProseCandidates role with
+  | #[(_, body)] => some body
+  | _ => none
 
 /-- The default authored prose or dependency placeholder for a role. -/
 def NodeInventory.defaultProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  node.proseView `verso role
+  node.authoredProseView role <|> (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
+
+private def NodeInventory.docstringCandidates (node : NodeInventory)
+    (kind : Realizations.OriginKind) : Array SourceData.SourceSelection :=
+  let matching := node.sources.filter fun source =>
+    source.originKind == kind && source.destination.role == some `statement
+  let canonical := matching.filter (·.destination.realization.name == `docstring)
+  if canonical.isEmpty then matching else canonical
+
+/-- Own statement candidates, giving the canonical docstring base precedence. -/
+def NodeInventory.ownDocstringCandidates (node : NodeInventory) : Array SourceData.SourceSelection :=
+  node.docstringCandidates .ownDocstring
+
+/-- Attached statement candidates, giving the canonical docstring base precedence. -/
+def NodeInventory.attachedDocstringCandidates (node : NodeInventory) : Array SourceData.SourceSelection :=
+  node.docstringCandidates .attachedDocstring
 
 def NodeInventory.ownDocstringStatement? (node : NodeInventory) : Option SourceData.SourceSelection :=
-  node.sources.find? fun source =>
-    source.destination.realization.name == `docstring &&
-      source.destination.role == some `statement &&
-      source.ownDocstring.isSome
+  match node.ownDocstringCandidates with
+  | #[source] => some source
+  | _ => none
 
-/-- Adopted docstring statement registered on this node, regardless of whether an
-authored Verso statement also exists. -/
-def NodeInventory.adoptedStatement? (node : NodeInventory) :
-    Option SourceData.SourceSelection :=
-  node.sources.find? fun source =>
-    source.destination.realization.name == `docstring &&
-      source.destination.role == some `statement &&
-      source.adoption.isSome
+/-- The unique attached docstring candidate, independently of authored prose. -/
+def NodeInventory.adoptedStatement? (node : NodeInventory) : Option SourceData.SourceSelection :=
+  match node.attachedDocstringCandidates with
+  | #[source] => some source
+  | _ => none
 
-/-- Whether the node has an authored Verso statement body. -/
+/-- Whether an occupied authored prose body is already registered at one base and role. -/
+def NodeInventory.hasProseBodyAt (node : NodeInventory) (realization role : Name) : Bool :=
+  (node.proseBodies role).any fun (base, body) => base == realization && body.hasBody
+
+/-- Whether the node has a selected authored statement body. -/
 def NodeInventory.hasAuthoredStatementBody (node : NodeInventory) : Bool :=
   (node.authoredProseView `statement).any (·.hasBody)
 
 /-- Adopted docstring governing the default statement display, present only when
-no authored Verso statement body takes precedence. -/
+no authored statement body takes precedence. -/
 def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
     Option SourceData.SourceSelection :=
   if node.hasAuthoredStatementBody then none
   else node.adoptedStatement?
+
+/-- Occupied authored prose source selections for a role, giving the canonical
+verso base precedence when the selection is unique. -/
+private def NodeInventory.defaultAuthoredSource? (node : NodeInventory) (role : Name) :
+    Option SourceData.SourceSelection :=
+  let occupied := node.sources.filter fun source =>
+    source.destination.role == some role && match source.payload with
+      | .prose body => body.hasBody
+      | _ => false
+  let canonical := occupied.filter (·.destination.realization.name == `verso)
+  match (if canonical.isEmpty then occupied else canonical) with
+  | #[source] => some source
+  | _ => none
+
+/-- Effective default curated prose source for a role, matching the statement
+and proof renderers. -/
+def NodeInventory.defaultCuratedSource? (node : NodeInventory) (role : Name) :
+    Option SourceData.SourceSelection :=
+  node.defaultAuthoredSource? role <|>
+    if role == `statement then node.defaultAdoptedStatement? <|> node.ownDocstringStatement?
+    else none
 
 /-- Adopted dependencies belong to the composed default statement. -/
 def NodeInventory.defaultAdoptedUses (node : NodeInventory) : Array UseRef :=
@@ -82,7 +146,7 @@ def NodeInventory.defaultAdoptedUses (node : NodeInventory) : Array UseRef :=
 
 /-- Effective edge metadata for presentation, merged by target label. -/
 def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
-  let explicitUses := (node.uses.filter (·.role == role)).map (·.reference)
+  let explicitUses := (node.defaultVisibleUses.filter (·.axis == role)).map (·.reference)
   let adoptedUses := if role == `statement then node.defaultAdoptedUses else #[]
   UseRef.mergeByLabel #[] (explicitUses ++ adoptedUses)
 

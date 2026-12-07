@@ -18,71 +18,71 @@ def label : Name := Name.mkSimple "assessment.statementProof"
 def mutualSelectedLabel : Name := Name.mkSimple "assessment.mutualSelected"
 def mutualSiblingLabel : Name := Name.mkSimple "assessment.mutualSibling"
 def proofValueLabel : Name := Name.mkSimple "assessment.proofValue"
-def leanBase : RealizationKey := ⟨label, `lean⟩
-def statement : RealizationKey := leanBase.forRole `statement
-def nativeProof : RealizationKey := leanBase.forRole `proof
+def leanBase : RealizationBase := ⟨label, `lean⟩
+def statement : RealizationKey := leanBase.keyFor `statement
+def nativeProof : RealizationKey := leanBase.keyFor `proof
 def mutualSelectedStatement : RealizationKey :=
-  (⟨mutualSelectedLabel, `lean⟩ : RealizationKey).forRole `statement
+  (⟨mutualSelectedLabel, `lean, `statement⟩ : RealizationKey)
 def mutualSiblingStatement : RealizationKey :=
-  (⟨mutualSiblingLabel, `lean⟩ : RealizationKey).forRole `statement
+  (⟨mutualSiblingLabel, `lean, `statement⟩ : RealizationKey)
 def proofValueStatement : RealizationKey :=
-  (⟨proofValueLabel, `lean⟩ : RealizationKey).forRole `statement
+  (⟨proofValueLabel, `lean, `statement⟩ : RealizationKey)
 def proofValueProof : RealizationKey :=
-  (⟨proofValueLabel, `lean⟩ : RealizationKey).forRole `proof
-def prose : RealizationKey := (⟨label, `verso⟩ : RealizationKey).forRole `statement
-def versoProof : RealizationKey := (⟨label, `verso⟩ : RealizationKey).forRole `proof
-def nativeObject : ObjectKey := ⟨⟨`lean, project⟩,
+  (⟨proofValueLabel, `lean, `proof⟩ : RealizationKey)
+def prose : RealizationKey := (⟨label, `verso, `statement⟩ : RealizationKey)
+def versoProof : RealizationKey := (⟨label, `verso, `proof⟩ : RealizationKey)
+def nativeObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.witness"⟩
-def mutualSelectedObject : ObjectKey := ⟨⟨`lean, project⟩,
+def mutualSelectedObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.mutualSelected"⟩
-def mutualSiblingObject : ObjectKey := ⟨⟨`lean, project⟩,
+def mutualSiblingObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.mutualSibling"⟩
-def proofValueObject : ObjectKey := ⟨⟨`lean, project⟩,
+def proofValueObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.proofValue"⟩
 def statementCheck : RequirementKey := ⟨.declaration statement nativeObject, `statement⟩
 def proofCheck : RequirementKey := ⟨.declaration nativeProof nativeObject, `proof⟩
 def proofValueStatementCheck : RequirementKey := ⟨.declaration proofValueStatement proofValueObject, `statement⟩
 def proofValueProofCheck : RequirementKey := ⟨.declaration proofValueProof proofValueObject, `proof⟩
 def customNativeLabel : Name := Name.mkSimple "assessment.customBase"
-def customBase : RealizationKey := ⟨customNativeLabel, `customNative⟩
-def customBaseStatement : RealizationKey := customBase.forRole `statement
-def customBaseProof : RealizationKey := customBase.forRole `proof
-def customWitnessObject : ObjectKey := ⟨⟨`lean, project⟩,
+def customBase : RealizationBase := ⟨customNativeLabel, `customNative⟩
+def customBaseStatement : RealizationKey := customBase.keyFor `statement
+def customBaseProof : RealizationKey := customBase.keyFor `proof
+def customWitnessObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.customWitness"⟩
 def customWitnessStatementCheck : RequirementKey :=
   ⟨.declaration customBaseStatement customWitnessObject, `statement⟩
 def customWitnessProofCheck : RequirementKey :=
   ⟨.declaration customBaseProof customWitnessObject, `proof⟩
 def customDependentLabel : Name := Name.mkSimple "assessment.customDependent"
-def customDependentBase : RealizationKey := ⟨customDependentLabel, `lean⟩
-def customDependentStatement : RealizationKey := customDependentBase.forRole `statement
-def customDependentProof : RealizationKey := customDependentBase.forRole `proof
-def customDependentObject : ObjectKey := ⟨⟨`lean, project⟩,
+def customDependentBase : RealizationBase := ⟨customDependentLabel, `lean⟩
+def customDependentStatement : RealizationKey := customDependentBase.keyFor `statement
+def customDependentProof : RealizationKey := customDependentBase.keyFor `proof
+def customDependentObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.customDependent"⟩
 def customDependentStatementCheck : RequirementKey :=
   ⟨.declaration customDependentStatement customDependentObject, `statement⟩
 def customDependentProofCheck : RequirementKey :=
   ⟨.declaration customDependentProof customDependentObject, `proof⟩
 def mainDependentLabel : Name := Name.mkSimple "assessment.mainDependent"
-def mainDependentBase : RealizationKey := ⟨mainDependentLabel, `lean⟩
-def mainDependentStatement : RealizationKey := mainDependentBase.forRole `statement
-def mainDependentProof : RealizationKey := mainDependentBase.forRole `proof
-def mainDependentObject : ObjectKey := ⟨⟨`lean, project⟩,
+def mainDependentBase : RealizationBase := ⟨mainDependentLabel, `lean⟩
+def mainDependentStatement : RealizationKey := mainDependentBase.keyFor `statement
+def mainDependentProof : RealizationKey := mainDependentBase.keyFor `proof
+def mainDependentObject : ObjectKey := ⟨⟨some `lean, project⟩,
   "BlueprintAssessmentSnapshot.mainDependent"⟩
 def mainDependentStatementCheck : RequirementKey :=
   ⟨.declaration mainDependentStatement mainDependentObject, `statement⟩
 def mainDependentProofCheck : RequirementKey :=
   ⟨.declaration mainDependentProof mainDependentObject, `proof⟩
-def unfinishedAlternativeBase : RealizationKey := ⟨label, `authoredAlternative⟩
-def unfinishedAlternativeProof : RealizationKey := unfinishedAlternativeBase.forRole `proof
+def unfinishedAlternativeBase : RealizationBase := ⟨label, `authoredAlternative⟩
+def unfinishedAlternativeProof : RealizationKey := unfinishedAlternativeBase.keyFor `proof
 def unfinishedAlternativeDocument : DocumentKey :=
-  ⟨⟨`rocq, project⟩, "tests/fixtures/realizations/rocq/Flag.v"⟩
+  ⟨⟨some `rocq, project⟩, "tests/fixtures/realizations/rocq/Flag.v"⟩
 def unfinishedAlternativeCheck : RequirementKey :=
   ⟨.realization unfinishedAlternativeProof, `localCheck⟩
 def unfinishedAlternative : Realization := {
   key := unfinishedAlternativeProof
   context := unfinishedAlternativeDocument.context
-  role := `proof
+  origin := { kind := .authored }
   documents := #[unfinishedAlternativeDocument]
   required := #[unfinishedAlternativeCheck] }
 def unfinishedAlternativeRequirement : Requirement := {
@@ -99,24 +99,24 @@ def correspondenceClaim : ClaimKey := ⟨correspondence, `statement⟩
 def aliceReview : RequirementKey := ⟨.claim correspondenceClaim, `aliceReview⟩
 def docstringLabel (decl : Name) : Name := Name.mkSimple s!"assessment.{decl}"
 def docstringStatement : RealizationKey :=
-  (⟨docstringLabel `documented, `docstring⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `documented, `docstring, `statement⟩ : RealizationKey)
 def docstringReview : RequirementKey := ⟨.realization docstringStatement, `docstringReview⟩
 def localDocStatement : RealizationKey :=
-  (⟨docstringLabel `localDoc, `docstring⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `localDoc, `docstring, `statement⟩ : RealizationKey)
 def localDocReview : RequirementKey := ⟨.realization localDocStatement, `localDocReview⟩
 def highlightedDocStatement : RealizationKey :=
-  (⟨docstringLabel `highlightedDoc, `docstring⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `highlightedDoc, `docstring, `statement⟩ : RealizationKey)
 def highlightedDocReview : RequirementKey := ⟨.realization highlightedDocStatement, `highlightedDocReview⟩
 def macroDocStatement : RealizationKey :=
-  (⟨docstringLabel `macroDoc, `docstring⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `macroDoc, `docstring, `statement⟩ : RealizationKey)
 def macroDocReview : RequirementKey := ⟨.realization macroDocStatement, `macroDocReview⟩
 def headerUseStatement : RealizationKey :=
-  (⟨docstringLabel `headerUse, `verso⟩ : RealizationKey).forRole `statement
+  (⟨docstringLabel `headerUse, `verso, `statement⟩ : RealizationKey)
 def headerUseReview : RequirementKey := ⟨.realization headerUseStatement, `headerUseReview⟩
 def docstringProofCheck (decl : Name) : RequirementKey :=
-  let base : RealizationKey := ⟨docstringLabel decl, `lean⟩
-  let object : ObjectKey := ⟨⟨`lean, project⟩, (`BlueprintAssessmentSnapshot ++ decl).toString⟩
-  ⟨.declaration (base.forRole `proof) object, `proof⟩
+  let base : RealizationBase := ⟨docstringLabel decl, `lean⟩
+  let object : ObjectKey := ⟨⟨some `lean, project⟩, (`BlueprintAssessmentSnapshot ++ decl).toString⟩
+  ⟨.declaration (base.keyFor `proof) object, `proof⟩
 
 run_cmd liftCoreM <| Realizations.Authoring.configureProject project
 

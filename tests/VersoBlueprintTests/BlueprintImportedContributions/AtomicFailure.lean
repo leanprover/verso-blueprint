@@ -32,7 +32,7 @@ run_cmd discard <| Environment.contributeRecord (testRecord `key_theorem 1 (prio
   discard <| Environment.contributeRecord
     (testRecord `rejected_new_node 2 #[{ canonical := `rejectedNewDecl, written := `rejectedNewDecl, present := true }]) {
     count := before.nextCount + 100
-    uses := SourceData.usesFor `rejected_new_node (some `lean) `proof #[{ label := `dep }, { label := `dep, intent := .technical }]
+    uses := SourceData.usesFor `rejected_new_node (.realization `lean none) `proof #[{ label := `dep }, { label := `dep, intent := .technical }]
   }
   let after := Environment.informalExt.getState (← getEnv)
   unless reprStr before == reprStr after do
@@ -94,11 +94,11 @@ theorem atomicWitness : True := atomicDependency
 /--
 error: Label atomic_directive declares conflicting priorities including 'high'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3905/0 label=atomic_directive refs=[] priority=(some high)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3918/0 label=atomic_directive refs=[] priority=(some high)
 ---
 error: Label atomic_directive declares conflicting priorities including 'low'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4608/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4621/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
 -/
 #guard_msgs in
 #check_blueprint_atomic
@@ -183,12 +183,12 @@ run_cmd do
 -- Standalone producers must agree with the accepted registry, even during recovery.
 run_cmd do
   discard <| Environment.contribute `atomic_standalone {
-    uses := SourceData.usesFor `atomic_standalone (some `lean) `proof #[{ label := `atomic_dependency, origin := .automatic, intent := .technical }] }
+    uses := SourceData.usesFor `atomic_standalone (.realization `lean none) `proof #[{ label := `atomic_dependency, origin := .automatic, intent := .technical }] }
   discard <| Environment.contribute `atomic_standalone_markup {
-    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `markdown.default `statement `markdown
+    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `markdown.default (some `statement) none `markdown
       (.markup { language := .markdown, slot := Data.defaultExternalMarkupSlot, raw := "Accepted markup" }) (← getRef)] }
   discard <| Environment.contribute `atomic_standalone_rust {
-    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_rust `rust (some `implementation) `rust
+    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_rust `rust (some `implementation) (some `rust) `rust
       (.text "pub fn accepted() {}") (← getRef)] }
 
 -- Attribute registration must not publish a module-catalog entry when its
@@ -333,7 +333,7 @@ Manual external-code authoring retains the same authority evidence.
 run_cmd do
   for label in #[`attr_authorities, `manual_authorities] do
     let some node ← Environment.getNodeInventory? label | throwError "Missing node"
-    let statementUses := (node.uses.filter (·.role == `statement)).map (·.reference)
+    let statementUses := (node.uses.filter (·.axis == `statement)).map (·.reference)
     let expectedUses := if label == `attr_authorities then #[
         { label := `atomic_type, origin := .automatic },
         { label := `atomic_type }, { label := `atomic_type }, { label := `atomic_type }]
@@ -346,13 +346,13 @@ run_cmd do
 #guard_msgs in
 #check_blueprint_atomic
 run_cmd discard <| Environment.contribute `attr_authorities {
-  uses := SourceData.usesFor `attr_authorities (some `lean) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
+  uses := SourceData.usesFor `attr_authorities (.realization `lean none) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
 
 /-- error: Label manual_authorities declares conflicting statement dependency intents for 'atomic_type' (automatic): existing 'regular', new 'technical' -/
 #guard_msgs in
 #check_blueprint_atomic
 run_cmd discard <| Environment.contribute `manual_authorities {
-  uses := SourceData.usesFor `manual_authorities (some `lean) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
+  uses := SourceData.usesFor `manual_authorities (.realization `lean none) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
 
 -- A failed standalone fence leaves all Blueprint stores as they were, even
 -- when an earlier recovered Lean command ran the Blueprint attribute.

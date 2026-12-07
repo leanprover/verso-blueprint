@@ -17,7 +17,7 @@ import VersoBlueprintTests.BlueprintImportedContributions.Combined
 #eval show Lean.CoreM Unit from do
   let state := Informal.Environment.informalExt.getState (← Lean.getEnv)
   let some node := state.inventory.get? `key_theorem | throwError "Missing registered node"
-  unless node.origin == `VersoBlueprintTests.BlueprintImportedContributions.Statement &&
+  unless node.ownerModule == `VersoBlueprintTests.BlueprintImportedContributions.Statement &&
       node.modules.size == 3 &&
       node.modules.contains `VersoBlueprintTests.BlueprintImportedContributions.Statement &&
       node.modules.contains `VersoBlueprintTests.BlueprintImportedContributions.Proof &&

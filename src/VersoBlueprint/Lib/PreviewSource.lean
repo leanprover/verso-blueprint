@@ -122,7 +122,7 @@ def environmentSelection? (env : Environment) (label : Name) : Option Selection 
   selection? env label (unverified := true) fun source => do
     let owner ← source.ownDocstring
     let doc ← (Docstring.directCompiled env owner.canonical).toOption
-    guard (Docstring.isNonEmpty doc && Docstring.format doc == source.context.language)
+    guard (Docstring.isNonEmpty doc && Docstring.format doc == source.format)
     return Docstring.manualBlocks doc
 
 def capturedSelection? (env : Environment) (label : Name)

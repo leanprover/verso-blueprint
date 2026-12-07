@@ -36,7 +36,7 @@ private def unsupportedAdoptions : Array (Name × Name × String) := #[
     "<strong>snippet binder marker</strong>")]
 
 private def adoptedReview (label : Name) : RequirementKey :=
-  ⟨.realization ((⟨label, `docstring⟩ : RealizationKey).forRole `statement), `adoptedReview⟩
+  ⟨.realization ((⟨label, `docstring, `statement⟩ : RealizationKey)), `adoptedReview⟩
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure
@@ -49,8 +49,8 @@ private def obtain [Repr ε] (result : Except ε α) : TermElabM α :=
 private def statementDocuments (snapshot : Capture.Snapshot) (label : Name) (language : Name) :
     Array Document :=
   snapshot.registry.realizations.flatMap fun model =>
-    if model.key.node == label && model.role == `statement && model.context == ⟨language, project⟩ then
-      model.documents.filterMap snapshot.registry.document?
+    if model.key.node == label && model.key.role == `statement && model.context == ⟨none, project⟩ then
+      (model.documents.filterMap snapshot.registry.document?).filter (·.format == language)
     else #[]
 
 private def hasStatement (snapshot : Capture.Snapshot) (label : Name)
@@ -62,7 +62,7 @@ private def hasNoMarkdown (snapshot : Capture.Snapshot) (label : Name) : Bool :=
 
 private def hasNativeProof (snapshot : Capture.Snapshot) (label : Name) (declaration : Name) : Bool :=
   (snapshot.nativeRealizationsFor label).any fun model =>
-    model.context == ⟨`lean, project⟩ && model.role == `proof &&
+    model.context == ⟨some `lean, project⟩ && model.key.role == `proof &&
       model.declarations.any (·.object.native == declaration.toString) &&
       (snapshot.registry.resultFor (.realization model.key)).complete
 
@@ -165,10 +165,10 @@ run_cmd liftTermElabM do
   for label in #[one, two] do
     let some node := state.inventory.get? label | throwError "Missing re-exported consumer node"
     let #[source] := node.sources.filter (·.adoption.isSome) | throwError "Missing exact adoption record"
-    let .adoptedDocstring adoption := source.payload | throwError "Missing reference-only adoption"
+    let .attachedDocstring adoption := source.payload | throwError "Missing reference-only adoption"
     ensure (adoption.canonical == canonical && adoption.moduleName == ownerModule &&
       adoption.package == some ownerPackage && adoption.consumerModule == consumerModule &&
-      source.context == ⟨`markdown, project⟩ && source.document.path == SourceData.modulePath consumerModule)
+      source.context == ⟨none, project⟩ && source.format == `markdown && source.document.path == SourceData.modulePath consumerModule)
       "Re-export lost the independent producer, source owner, package, or project"
     ensure (hasStatement valid label && hasNativeProof valid label canonical)
       "Two labels must be able to adopt the same exact comment independently of native proof coverage"
@@ -179,7 +179,7 @@ run_cmd liftTermElabM do
     hasNativeProof valid verso ``ExternalDocstringFixture.versoSelected)
     "A direct Verso docstring must keep its format, compiled payload and native proof"
   ensure (valid.registry.realizations.any fun model =>
-    model.key.node == one && model.context == ⟨`verso, project⟩ && model.role == `proof &&
+    model.key.node == one && model.context == ⟨none, project⟩ && model.key.role == `proof &&
       !model.documents.isEmpty)
     "The consumer proof did not retain its independently addressable realization"
   let reviews ← unsupportedAdoptions.mapM fun (label, declaration, marker) => do
@@ -245,7 +245,7 @@ run_cmd liftTermElabM do
       fun adoption : SourceData.AdoptedDocstring => { adoption with package := some "WrongPackage" }] do
     let forged := { original with sources := original.sources.map fun source =>
       match source.payload with
-      | .adoptedDocstring adoption => { source with payload := .adoptedDocstring (alter adoption) }
+      | .attachedDocstring adoption => { source with payload := .attachedDocstring (alter adoption) }
       | _ => source }
     let wrongState := { state with inventory := state.inventory.insert one forged }
     let wrong ← capture (Capture.plan (Capture.Raw.ofState wrongState))
@@ -300,8 +300,8 @@ run_cmd liftTermElabM do
   let plan := Capture.plan { raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }
   let observations ← obtain (← Capture.observe plan)
   let valid ← obtain (Capture.evaluate plan observations)
-  let versoKey := Realizations.RealizationKey.forRole ⟨label, `verso⟩ `statement
-  let docKey := Realizations.RealizationKey.forRole ⟨label, `docstring⟩ `statement
+  let versoKey := (⟨label, `verso, `statement⟩ : Realizations.RealizationKey)
+  let docKey := (⟨label, `docstring, `statement⟩ : Realizations.RealizationKey)
   ensure ((valid.registry.realization? versoKey).isSome && (valid.registry.realization? docKey).isSome &&
       hasStatement valid label `verso "An independently authored statement." &&
       hasStatement valid label `markdown upstreamBody)
@@ -440,23 +440,26 @@ run_cmd liftTermElabM do
   let authoredBlock : Verso.Doc.Block Manual := .para #[.text "AUTHORED_BODY"]
   let attrBlock : Verso.Doc.Block Manual := .para #[.text "ATTR_DOC_BODY"]
   let adoptedBlock : Verso.Doc.Block Manual := .para #[.text "ADOPTED_DOC_BODY"]
-  let docKey (lang : Name) : Realizations.DocumentKey :=
-    ⟨⟨lang, project⟩, SourceData.modulePath `TruthTableMod⟩
+  let docKey : Realizations.DocumentKey :=
+    ⟨Context.prose project, SourceData.modulePath `TruthTableMod⟩
   let authoredSrc : SourceData.SourceSelection := {
     destination := ⟨⟨label, `verso⟩, some `statement⟩
-    document := docKey `verso
+    document := docKey
     source := .unavailable "truth table"
+    format := `verso
     payload := .prose { sourceText := some "AUTHORED_BODY", blocks := #[authoredBlock] } }
   let attrSrc : SourceData.SourceSelection := {
     destination := ⟨⟨label, `docstring⟩, some `statement⟩
-    document := docKey `markdown
+    document := docKey
     source := .unavailable "truth table"
+    format := `markdown
     payload := .ownDocstring { moduleName := `TruthTableMod, canonical := `TruthTableDecl } }
   let adoptedSrc : SourceData.SourceSelection := {
     destination := ⟨⟨label, `docstring⟩, some `statement⟩
-    document := docKey `markdown
+    document := docKey
     source := .unavailable "truth table"
-    payload := .adoptedDocstring {
+    format := `markdown
+    payload := .attachedDocstring {
       consumerModule := `TruthTableMod, canonical := `TruthTableDecl
       moduleName := `TruthTableMod, package := none } }
   let allRoles : Array OccurrenceRole :=
@@ -501,7 +504,7 @@ run_cmd liftTermElabM do
         if docKind == 2 || docKind == 3 then sources := sources.push adoptedSrc
         let attrAssoc : SourceData.NativeAssociation := {
           realization := ⟨label, `lean⟩
-          context := ⟨`lean, project⟩
+          context := ⟨some `lean, project⟩
           placement := `statement
           reference := { Data.ExternalRef.ofName `TruthTableDecl with origin := .blueprintAttr } }
         let node : Data.NodeInventory := {
@@ -530,6 +533,170 @@ run_cmd liftTermElabM do
         ensure (renderNode.adoptedStatement ==
             (if docKind == 3 then some (Capture.docstringBlockKey selectedKey) else none))
           s!"Adoption verification mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
+
+@[blueprint "mixedNativeControl" (docstring := false)]
+private def mixedNamedImplementation : Nat := 7
+
+-- Named adoptions can be registered before their concept, including on proof roles.
+run_cmd liftTermElabM do
+  let original ← getEnv
+  try
+    let state := Environment.informalExt.getState original
+    let some source := (state.inventory.get? one).bind (·.adoptedStatement?)
+      | throwError "Missing the imported adoption fixture"
+    let some adoption := source.adoption | throwError "Missing compiled adoption"
+    let package := some "VersoBlueprint"
+    let named (node role : Name) : SourceData.SourceSelection := {
+      source with
+      destination := ⟨⟨node, `notes⟩, some role⟩
+      payload := .namedDocstring { adoption with package } }
+    let proofLabel := `namedForwardProof
+    let proof := named proofLabel `proof
+    let some _ ← Environment.contribute proofLabel { sources := #[proof] }
+      | throwError "A named proof docstring should register before its concept"
+    let .error standalone ← Capture.capture
+      | throwError "A standalone named docstring created a public concept"
+    ensure (standalone.any (·.code == DiagnosticCode.namedDocstringMissingConcept))
+      s!"Wrong standalone named-docstring rejection: {repr standalone}"
+    let scopedUse : SourceData.UseDeclaration := {
+      node := proofLabel, owner := .realization `notes (some `proof), axis := `proof,
+      reference := { label := one } }
+    for extension in #[({} : SourceData.Registration), { uses := #[scopedUse] }] do
+      let some _ ← Environment.contribute proofLabel extension
+        | throwError "An extension must be allowed to wait for concept evidence"
+      let extState := Environment.informalExt.getState (← getEnv)
+      ensure (!extension.establishesConcept && !(Capture.Raw.ofState extState).registered.contains proofLabel)
+        "An empty or realization-scoped registration established a concept"
+      let .error issues ← Capture.capture
+        | throwError "A named docstring and a metadata-free extension created a concept"
+      ensure (issues.any (·.code == DiagnosticCode.namedDocstringMissingConcept))
+        s!"Wrong metadata-free extension rejection: {repr issues}"
+    let attached := { proof with payload := .attachedDocstring { adoption with package } }
+    ensure (attached.selectedDocumentKey != proof.selectedDocumentKey)
+      "Attached and named docstrings must have distinct document keys"
+    let some _ ← Environment.contribute proofLabel { kind := some .theorem }
+      | throwError "Independent concept registration did not compose with the named proof docstring"
+    let completed ← obtain (← Capture.capture)
+    ensure ((completed.registry.realization? (proof.destination.keyFor `proof)).any
+        (fun model => model.origin.kind == .namedDocstring && model.origin.sourceProject == some `VersoBlueprint) &&
+      (completed.verifiedDocstringBlocks? proof.selectedDocumentKey).isSome)
+      s!"The forward proof docstring was not verified: {repr completed.diagnostics}"
+
+    let bundledLabel := `namedBundledProof
+    let bundledProof := named bundledLabel `proof
+    let some _ ← Environment.contribute bundledLabel { kind := some .theorem, sources := #[bundledProof] }
+      | throwError "An explicit concept and named proof docstring should register together"
+    let bundled ← obtain (← Capture.capture)
+    ensure ((bundled.registry.nodes.any (·.label == bundledLabel)) &&
+      (bundled.verifiedDocstringBlocks? bundledProof.selectedDocumentKey).isSome)
+      "Capture lost concept evidence bundled with the named proof docstring"
+
+    let importedLabel := `namedImportedConcept
+    let extension : SourceData.Registration := { sources := #[named importedLabel `proof] }
+    let emptyState : Environment.State := {}
+    let (conceptState, _) ← obtain (emptyState.addNode importedLabel `Concept { kind := some .theorem } [])
+    let (notesState, _) ← obtain (emptyState.addNode importedLabel `Notes extension [])
+    let conceptEntries := conceptState.exportEntries `Concept
+    let notesEntries := notesState.exportEntries `Notes
+    for entries in #[conceptEntries ++ notesEntries, notesEntries ++ conceptEntries] do
+      let imported := (entries.foldl Environment.State.collectImportedEntry emptyState).reassembleImported
+      let some node := imported.inventory.get? importedLabel | throwError "Imported concept was lost"
+      ensure (node.ownerModule == `Concept && node.modules.contains `Notes && node.sources.size == 1 &&
+        (Capture.Raw.ofState imported).registered.contains importedLabel)
+        "The explicit concept must own its imported label in both import orders"
+
+    let badProject := { proof with sourceProject := some `OtherPackage }
+    let state := Environment.informalExt.getState (← getEnv)
+    let .error mismatch := state.addNode proofLabel (← getMainModule) { sources := #[badProject] } []
+      | throwError "An explicitly wrong source project was accepted"
+    ensure (mismatch.any (·.contains DiagnosticCode.docstringSourceProjectMismatch))
+      s!"Wrong source-project registration rejection: {repr mismatch}"
+    let raw := Capture.Raw.ofState state
+    let plan := Capture.plan { raw with nodes := raw.nodes.map fun (name, node) =>
+      if name == proofLabel then (name, { node with sources := #[badProject] }) else (name, node) }
+    let .error mismatch ← Capture.observe plan
+      | throwError "Capture accepted an explicitly wrong source project with a registered concept"
+    ensure (mismatch.any (·.code == DiagnosticCode.docstringSourceProjectMismatch))
+      s!"Wrong source-project capture rejection: {repr mismatch}"
+
+    let root := `namedUseRoot
+    let target := `namedUseTarget
+    let rootSource := named root `statement
+    let use : SourceData.UseDeclaration := {
+      node := root, owner := .realization `notes (some `statement), axis := `statement
+      reference := { label := target } }
+    for label in #[root, target] do
+      let some _ ← Environment.contribute label { kind := some .theorem }
+        | throwError "Could not register the independent concept {label}"
+    let some rootInventory ← Environment.contribute root { sources := #[rootSource], uses := #[use] }
+      | throwError "Could not register the named statement and its dependency"
+    let snapshot ← obtain (← Capture.capture)
+    let graph := (Graph.buildModel snapshot #[root]).finish "named-uses" {}
+    let rendered := RenderNode.ofNode root rootInventory (assessment := some (snapshot.assessmentFor root))
+    ensure (snapshot.uses.any (fun edge => edge.source == root && edge.reference.label == target &&
+        edge.owner == use.owner) && (Graph.capturedUses snapshot root `statement).isEmpty &&
+      graph.nodes.size == 1 && graph.edges.isEmpty &&
+      (rootInventory.usesOn `statement).isEmpty && rendered.statementUses.isEmpty &&
+      (rootInventory.defaultProseView `statement).isNone)
+      "A named-docstring use escaped into the default graph, panel, or prose placeholder"
+    let mixedRoles := `namedStatementAuthoredProof
+    let namedStatement := named mixedRoles `statement
+    let authoredProof := { namedStatement with
+      destination.role := some `proof
+      format := `verso
+      payload := .prose { blocks := #[.para #[.text "A proof."]], sourceText := some "A proof." } }
+    let baseWide := { use with node := mixedRoles, owner := .realization `notes none }
+    let some mixedInventory ← Environment.contribute mixedRoles {
+      kind := some .theorem, sources := #[namedStatement, authoredProof], uses := #[baseWide] }
+      | throwError "Could not register the mixed prose roles"
+    let mixedSnapshot ← obtain (← Capture.capture)
+    let mixedGraph := (Graph.buildModel mixedSnapshot #[mixedRoles]).finish "mixed-prose-roles" {}
+    ensure ((RenderNode.ofNode mixedRoles mixedInventory).statementUses.isEmpty &&
+      (Graph.capturedUses mixedSnapshot mixedRoles `statement).isEmpty &&
+      mixedGraph.edges.isEmpty &&
+      mixedSnapshot.uses.any (fun edge => edge.source == mixedRoles && edge.owner == baseWide.owner))
+      "An authored proof must not expose a statement use owned only by a named docstring"
+    let some native := state.inventory.get? (Name.mkSimple "mixedNativeControl") >>=
+        fun inventory => inventory.nativeAssociations[0]?
+      | throwError "Missing the compiled native implementation control"
+    for (mixed, role, visible) in #[
+        (`mixedBaseWideUse, none, true),
+        (`mixedImplementationUse, some `implementation, true),
+        (`mixedNamedStatementUse, some `statement, false)] do
+      let source := named mixed `statement
+      let freshAssociation : SourceData.NativeAssociation := {
+        realization := source.destination.realization
+        context := ⟨some `lean, source.context.project⟩
+        placement := `statement
+        reference := native.reference }
+      let fact : Contributions.Record := {
+        id := { moduleName := ← getMainModule, producer := `mixedOwnerFixture, subject := mixed, site := 0, slot := 0 }
+        label := mixed, priority := none, source := none
+        nativeAssociations := #[freshAssociation] }
+      let use : SourceData.UseDeclaration := {
+        node := mixed, owner := .realization `notes role, axis := `statement, reference := { label := target } }
+      let some inventory ← Environment.contributeRecord fact { sources := #[source], uses := #[use] }
+        | throwError "Could not register mixed native and named-docstring owners"
+      let preCaptureRendered := RenderNode.ofNode mixed inventory (assessment := none)
+      let snapshot ← obtain (← Capture.capture)
+      let graph := (Graph.buildModel snapshot #[mixed]).finish "mixed-owners" {}
+      let assessment := snapshot.assessmentFor mixed
+      let state := Environment.informalExt.getState (← getEnv)
+      let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == mixed)
+        | throwError "Missing mixed-owner panel"
+      ensure ((snapshot.nativeRealizationsFor mixed).any (·.key.role == `implementation) &&
+        snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.owner == use.owner) &&
+        assessment.selectedLeanUseCount == (if visible then 1 else 0) &&
+        assessment.statementDependenciesComplete == !visible &&
+        (Graph.capturedUses snapshot mixed `statement).any (·.label == target) == visible &&
+        (graph.nodes.size == 2) == visible && (graph.edges.size == 1) == visible &&
+        (inventory.usesOn `statement).any (·.label == target) &&
+        preCaptureRendered.statementUses.any (·.label == target) &&
+        rendered.statementUses.any (·.label == target) == visible &&
+        (inventory.defaultProseView `statement).isSome)
+        s!"Incorrect named-docstring visibility for owner {repr use.owner}"
+  finally
+    setEnv original
 
 -- The attribute supplies a default placement without contributing a second docstring.
 @[blueprint "external.docstring.adoptionRetraversal"]
@@ -613,5 +780,132 @@ run_cmd liftTermElabM do
           (TraversalIndex.Nodes.object? state label).any (·.ids.toArray.size == 1) do
         fail "Adoption-only re-traversal lost or duplicated its selected body or target"
   liftM check
+
+-- Canonical directives must succeed regardless of whether an alternative prose body
+-- was registered before or after the directive on both statement and proof axes.
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "external.docstring.altBeforeDirective"
+  let altStmt ← Environment.sourceAt label `alternative (some `statement) none `verso
+    (.prose { sourceText := some "Alternative statement body", blocks := #[.para #[.text "Alternative statement body"]] })
+    Syntax.missing
+  let altProof ← Environment.sourceAt label `alternative (some `proof) none `verso
+    (.prose { sourceText := some "Alternative proof body", blocks := #[.para #[.text "Alternative proof body"]] })
+    Syntax.missing
+  let some _ ← Environment.contribute label { sources := #[altStmt, altProof] }
+    | throwError "Could not pre-register alternative statement and proof"
+
+#docs (Manual) directiveAfterAlternative "Canonical directives after an alternative" :=
+:::::::
+:::theorem "external.docstring.altBeforeDirective"
+Canonical statement body.
+:::
+
+:::proof "external.docstring.altBeforeDirective"
+Canonical proof body.
+:::
+
+:::theorem "external.docstring.directiveBeforeAlt"
+Canonical statement body first.
+:::
+
+:::proof "external.docstring.directiveBeforeAlt"
+Canonical proof body first.
+:::
+:::::::
+
+run_cmd liftTermElabM do
+  let labelFirst := Name.mkSimple "external.docstring.directiveBeforeAlt"
+  let altStmt ← Environment.sourceAt labelFirst `alternative (some `statement) none `verso
+    (.prose { sourceText := some "Alternative statement after", blocks := #[.para #[.text "Alternative statement after"]] })
+    Syntax.missing
+  let altProof ← Environment.sourceAt labelFirst `alternative (some `proof) none `verso
+    (.prose { sourceText := some "Alternative proof after", blocks := #[.para #[.text "Alternative proof after"]] })
+    Syntax.missing
+  let some _ ← Environment.contribute labelFirst { sources := #[altStmt, altProof] }
+    | throwError "Could not register alternative statement and proof after directives"
+  let snapshot ← obtain (← Capture.capture)
+  let state := Environment.informalExt.getState (← getEnv)
+  for (label, expectedStmt, expectedProof) in #[
+      (Name.mkSimple "external.docstring.altBeforeDirective", "Canonical statement body.", "Canonical proof body."),
+      (labelFirst, "Canonical statement body first.", "Canonical proof body first.")] do
+    let some node := state.inventory.get? label
+      | throwError "Missing directive/alternative order node {label}"
+    ensure ((node.authoredProseView `statement).bind (·.sourceText) == some expectedStmt &&
+      (node.authoredProseView `proof).bind (·.sourceText) == some expectedProof &&
+      (node.proseView `alternative `statement).any (·.hasBody) &&
+      (node.proseView `alternative `proof).any (·.hasBody) &&
+      (snapshot.registry.realization? ⟨label, `verso, `statement⟩).isSome &&
+      (snapshot.registry.realization? ⟨label, `alternative, `statement⟩).isSome &&
+      (snapshot.registry.realization? ⟨label, `verso, `proof⟩).isSome &&
+      (snapshot.registry.realization? ⟨label, `alternative, `proof⟩).isSome)
+      s!"Directive/alternative registration order broke default selection or retention for {label}"
+
+/-- The canonical owned docstring. -/
+@[blueprint "external.docstring.ownDefault"]
+private theorem ownDefaultDocstring : True := trivial
+
+/-- An alternative owned docstring. -/
+@[blueprint "external.docstring.ownAlternative"]
+private theorem ownAlternateDocstring : True := trivial
+
+run_cmd liftTermElabM do
+  let fixture := Environment.informalExt.getState (← getEnv)
+  let ownLabel := Name.mkSimple "external.docstring.ownDefault"
+  let alternateLabel := Name.mkSimple "external.docstring.ownAlternative"
+  let some attached := (fixture.inventory.get? one).bind (·.adoptedStatement?)
+    | throwError "Missing the canonical attached docstring"
+  let some adoption := attached.adoption | throwError "Missing the attached declaration"
+  let some own := (fixture.inventory.get? ownLabel).bind (·.ownDocstringStatement?)
+    | throwError "Missing the canonical owned docstring"
+  let some ownAlternative := (fixture.inventory.get? alternateLabel).bind (·.ownDocstringStatement?)
+    | throwError "Missing the alternative owned docstring"
+  let setBase (source : SourceData.SourceSelection) (label base : Name) : SourceData.SourceSelection :=
+    { source with destination.realization := ⟨label, base⟩ }
+  let attachedAlternative := { (setBase attached one `alternate) with
+    payload := .attachedDocstring { adoption with canonical := ``ExternalDocstringFixture.alternative } }
+  let ownAlternative := setBase ownAlternative ownLabel `alternate
+  let owners := fixture.factRecords.filter (fun fact => fact.label == ownLabel || fact.label == alternateLabel)
+  let owners := owners.map fun fact => { fact with
+    label := ownLabel
+    nativeAssociations := fact.nativeAssociations.map fun association =>
+      { association with realization.node := ownLabel } }
+  let importedFacts := fixture.factRecords.filter (·.label == one)
+  let moduleName ← getMainModule
+  for (label, first, second, owner, facts) in #[
+      (one, attached, attachedAlternative, adoption.consumerModule, importedFacts),
+      (ownLabel, own, ownAlternative, moduleName, owners)] do
+    for canonical in #[true, false] do
+      let first := if canonical then first else setBase first label `other
+      for sources in #[#[first, second], #[second, first]] do
+        let compose (sources : Array SourceData.SourceSelection) : TermElabM Environment.State := do
+          let mut state : Environment.State := {}
+          for source in sources do
+            let (next, _) ← obtain (state.addNode label owner { sources := #[source] } facts)
+            state := next
+          return state
+        let state ← compose sources
+        let some node := state.inventory.get? label | throwError "Missing the composed docstring fixture"
+        let choose (node : Data.NodeInventory) :=
+          if first.originKind == .ownDocstring then node.ownDocstringStatement? else node.adoptedStatement?
+        let plan := Capture.plan (Capture.Raw.ofState state)
+        if canonical then
+          let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+          ensure ((choose node).any (·.selectedDocumentKey == first.selectedDocumentKey) &&
+            sources.all (fun source => (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).isSome))
+            "The canonical docstring must win in either registration order, with both bodies retained"
+        else
+          let issues := NodeAssembly.defaultProseIssues label node
+          let .error rejected ← Capture.observe plan
+            | throwError "Capture accepted ambiguous non-canonical docstrings"
+          ensure ((choose node).isNone && rejected == issues &&
+            issues.size == 1 && issues.all (·.code == DiagnosticCode.ambiguousDefaultProse))
+            "Competing docstring defaults must be diagnosed independently of registration order"
+          let body : Data.InformalBody := {
+            blocks := #[.para #[.text "Authored override."]]
+            sourceText := some "Authored override." }
+          let shadow := { (setBase first label `verso) with format := `verso, payload := .prose body }
+          let shadowed ← compose (sources.push shadow)
+          let shadowedPlan := Capture.plan (Capture.Raw.ofState shadowed)
+          discard <| obtain (Capture.evaluate shadowedPlan (← obtain (← Capture.observe shadowedPlan)))
 
 end VersoBlueprintTests.BlueprintExternalDocstring

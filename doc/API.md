@@ -364,7 +364,7 @@ clients must not depend on the value of the internal schema marker.
 
 `Informal.Data.NodeInventory` is the compiled node information for one Blueprint
 label: the checked assembly of every registration, with its module provenance
-(`origin`, `modules`). It stores keyed `sources`, scoped `uses`, and typed
+(`ownerModule`, `modules`). It stores keyed `sources`, scoped `uses`, and typed
 `nativeAssociations`; it no longer stores a fixed statement/proof body or fixed
 external-reference arrays. The persisted input is the label's
 `Environment.NodeRegistrations`; the inventory is rebuilt from it on import and is
@@ -378,14 +378,14 @@ arrays.
 Custom source producers submit an `Informal.SourceData.Registration` through
 `Informal.Environment.contribute`. The registration extends the shared node
 metadata and carries `SourceData.SourceSelection` values with a
-`SourceDestination` (realization and role), language/project context, document
-identity, source location, and typed payload. Prose, text and markup sources
+`SourceDestination` (realization base and role), a document key with `system` and
+`project` context, an explicit source `format`, source location, and typed payload. Prose, text and markup sources
 state their role, such as `statement`, `proof` or `implementation`; Rust code
 blocks are `implementation`. Compiled Lean payloads state no role
 (`role := none`): capture derives each declaration's roles from its checked
-classification. Each use also carries its role, the statement's or the proof's
-dependency, and an optional realization scope. A missing scope means a
-concept-level prerequisite, not an unknown or default realization.
+classification. Each use carries a dependency `axis`, such as `statement` or
+`proof`, and a `UseOwner`. The owner selects the concept as a whole or a
+realization base with an optional specific role.
 
 A `SourceData.NativeAssociation` attaches a compiled declaration to a node. Its
 `placement`, such as `statement` or `proof`, only says where the declaration is
@@ -471,7 +471,7 @@ Each review obligation names its criterion and required reviewer. A
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
 older approval. Requirement bindings include the selected subject/content and
 its local contract, while evidence and review-selection state affect eligibility
-and completion rather than the binding. The `vbp-binding-sha256-v3` encoding
+and completion rather than the binding. The `vbp-binding-sha256-v4` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.
@@ -742,9 +742,9 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema marker (`Informal.PreviewManifest.manifestInternalSchemaVersion`,
-serialized in `vbpInternalSchemaVersion`) is checked by manifest readers; rebuild
-generated sites with `lake exe vbp build` when migrating across versions.
+The internal manifest schema is version 19. Manifest readers check the
+`vbpInternalSchemaVersion` marker. Rebuild generated sites with
+`lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `workQueueItems` reports the next actionable statement or proof step from each
 node's assessment. A graph-free chapter has the same work queue as one that
@@ -1965,7 +1965,7 @@ Source/provider errors in `Snapshot.sourceDiagnostics` retain typed node or
 document associations; their human-readable subjects can name a transitive
 dependency. `Snapshot.diagnostics` is the aggregate view, including unused
 authored-document errors. Node assessments select errors by the originating
-node or complete document identity (language, project and path), never by
+node or complete document identity (system, project and path), never by
 matching diagnostic text. These diagnostics do not change completion policy.
 For bounded performance diagnosis, `set_option trace.blueprint.capture.semantic true`
 reports each semantic request's roots, content scope, elapsed time, raw heartbeat delta and

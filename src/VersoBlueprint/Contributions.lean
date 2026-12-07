@@ -40,7 +40,7 @@ def Record.allReferences (r : Record) : Array ExternalRef :=
 
 /-- Exact selected source membership; independent of resolution/completion and
 the node-wide union. Missing native snapshots remain selected inputs. -/
-def Record.referencesAt (r : Record) (key : Informal.Realizations.RealizationKey)
+def Record.referencesAt (r : Record) (key : Informal.Realizations.RealizationBase)
     (context : Informal.Realizations.Context) (placement : Name) : Array ExternalRef :=
   (r.nativeAssociations.filter fun association =>
     association.realization == key && association.context == context &&

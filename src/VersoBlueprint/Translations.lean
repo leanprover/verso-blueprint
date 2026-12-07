@@ -129,8 +129,8 @@ def Registry.requirement? (r : Registry) (key : RequirementKey) : Option Require
 def Registry.claim? (r : Registry) (key : ClaimKey) : Option Claim := r.claimIndex[key]?
 
 private def issue [ToJson α] (code : String) (subject : α) (message : String)
-    (origins : Array Origin := #[]) : Diagnostic :=
-  { code, subject := (toJson subject).compress, message, origins := canonical origins }
+    (provenance : Array Provenance := #[]) : Diagnostic :=
+  { code, subject := (toJson subject).compress, message, provenance := canonical provenance }
 
 private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
     (family : String) (key : α → κ) (records : Array (Contribution α))
@@ -143,22 +143,22 @@ private def familyIssues [BEq α] [Ord α] [BEq κ] [Hashable κ] [ToJson κ]
   for (k, bucket) in buckets do
     if (values bucket).size > 1 || extraConflict bucket then
       diagnostics := diagnostics.push <| issue DiagnosticCode.semanticConflict k
-        s!"Incompatible {family} definitions" (bucket.map (·.origin))
+        s!"Incompatible {family} definitions" (bucket.map (·.provenance))
   return diagnostics
 
 /-- Check same-family records by typed equality, not lossy display serialization.
 The tag below only distinguishes families sharing a producer id. -/
 private def producerRecords [BEq α] (tag : String) (records : Array (Contribution α)) :
-    Array (Name × String × Origin × Bool) := Id.run do
+    Array (Name × String × Provenance × Bool) := Id.run do
   let mut seen : Std.HashMap Name (Contribution α) := {}
   let mut result := #[]
   for record in records do
-    let compatible :=  (seen[record.origin.id]?).all (· == record)
-    seen := seen.insert record.origin.id record
-    result := result.push (record.origin.id, tag, record.origin, compatible)
+    let compatible :=  (seen[record.provenance.id]?).all (· == record)
+    seen := seen.insert record.provenance.id record
+    result := result.push (record.provenance.id, tag, record.provenance, compatible)
   return result
 
-private def Input.structuralProducers (input : Input) : Array (Name × String × Origin × Bool) :=
+private def Input.structuralProducers (input : Input) : Array (Name × String × Provenance × Bool) :=
   producerRecords "node" input.nodes ++ producerRecords "document" input.documents ++
     producerRecords "object" input.objects ++ producerRecords "realization" input.realizations ++
     producerRecords "translation" input.translations ++ producerRecords "claim" input.claims ++
@@ -166,16 +166,16 @@ private def Input.structuralProducers (input : Input) : Array (Name × String ×
     producerRecords "reviewSelection" input.reviewSelections ++
     producerRecords "bindingInput" input.bindingInputs
 
-private abbrev ProducerBuckets := Std.HashMap Name (Array (String × Origin × Bool))
+private abbrev ProducerBuckets := Std.HashMap Name (Array (String × Provenance × Bool))
 
 /-- Extend only the affected producer buckets. An old structural bucket is
 available by identity when an evidence producer tries to reuse that identity. -/
-private def producerBuckets (records : Array (Name × String × Origin × Bool))
+private def producerBuckets (records : Array (Name × String × Provenance × Bool))
     (prior : ProducerBuckets := {}) : ProducerBuckets := Id.run do
   let mut buckets : ProducerBuckets := {}
-  for (id, family, origin, compatible) in records do
+  for (id, family, provenance, compatible) in records do
     let bucket := buckets[id]?.getD (prior[id]?.getD #[])
-    buckets := buckets.insert id (bucket.push (family, origin, compatible))
+    buckets := buckets.insert id (bucket.push (family, provenance, compatible))
   return buckets
 
 private def producerIssues (buckets : ProducerBuckets) : Array Diagnostic := Id.run do
@@ -199,7 +199,7 @@ def Registry.ownTypeEndpoints (r : Registry) (relation : Translation) (witness :
   if relation.source.size != 1 || relation.target.size != 1 then return false
   let some proof := r.realization? relation.source[0]!.realization | return false
   let some statement := r.realization? relation.target[0]!.realization | return false
-  return proof.role == `proof && statement.role == `statement &&
+  return proof.key.role == `proof && statement.key.role == `statement &&
     proof.context == witness.context && statement.context == witness.context &&
     proof.documents.isEmpty && statement.documents.isEmpty &&
     proof.declarations.size == 1 && statement.declarations.size == 1 &&
@@ -212,7 +212,7 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
     if node.label.isAnonymous then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidNode node.label "Empty node label"
   for doc in r.documents do
-    if !doc.key.valid then
+    if !doc.key.valid || doc.format.isAnonymous then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidDocument doc.key "Invalid document identity"
   for object in r.objects do
     if !object.key.valid then
@@ -221,10 +221,11 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
       if doc.context != object.key.context || !r.documentIndex.contains doc then
         diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument object.key "Missing/wrong-context source"
   for realization in r.realizations do
-    if !realization.key.valid || !realization.context.valid ||
+    if !realization.key.base.valid || !realization.context.valid ||
+        !realization.origin.sourceProject.all (! ·.isAnonymous) ||
         !r.nodeIndex.contains realization.key.node then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key "Missing node/context"
-    if realization.role.isAnonymous then
+    if realization.key.role.isAnonymous then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRole realization.key "Missing mathematical role"
     if (canonical (realization.declarations.map (·.object))).size != realization.declarations.size then
       diagnostics := diagnostics.push <| issue DiagnosticCode.duplicateDeclaration realization.key "Duplicate declaration"
@@ -265,7 +266,7 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
       if key.subject != .claim claim.key then
         diagnostics := diagnostics.push <| issue DiagnosticCode.wrongClaimSubject claim.key
           "Claim validation must name this claim; link external obligations through prerequisites"
-          ((r.contributions.claims.filter (·.value.key == claim.key)).map (·.origin))
+          ((r.contributions.claims.filter (·.value.key == claim.key)).map (·.provenance))
   for requirement in r.requirements do
     if !r.hasSubject requirement.key.subject || requirement.key.name.isAnonymous || !requirement.expected.valid then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
@@ -280,7 +281,7 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
     if requirement.expected.isNativeDeclarationCheck then
       match requirement.key.subject with
       | .declaration _ object =>
-        if object.context.language != `lean then
+        if object.context.system != some `lean then
           diagnostics := diagnostics.push <| issue DiagnosticCode.wrongNativeContext requirement.key
             "Native Lean checks require a Lean declaration subject"
       | _ =>
@@ -375,7 +376,7 @@ private def Registry.selectObject (r : Registry) (documents : Std.HashMap Docume
     (key : ObjectKey) : SelectedContent := Id.run do
   let some observation := r.objectIndex[key]? | return {
     availability.sourceIssues := #[issue DiagnosticCode.objectUnavailable key "No source resolution observation"] }
-  let native := key.context.language == `lean
+  let native := key.context.system == some `lean
   let source := if native then {} else match observation.document with
     | some document => selectDocument documents document
     | none => {
@@ -418,12 +419,13 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     for declaration in model.declarations do
       let object := declaration.object
       let subject := Subject.declaration model.key object
-      let native := object.context.language == `lean
+      let native := object.context.system == some `lean
       let source := r.selectObject documents object
       let inputs := inputs subject declaration.projection native
       let selection : SelectedContent := {
         parts := #[(BindingEncoding.subject subject).compress,
-            (BindingEncoding.contentScope declaration.projection).compress] ++
+            (BindingEncoding.contentScope declaration.projection).compress,
+            (BindingEncoding.realizationOrigin model.origin).compress] ++
           inputs.map bindingInputPart ++ source.parts
         availability := {
           sourceIssues := declaration.sourceIssues ++ source.availability.sourceIssues
@@ -442,15 +444,15 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     content := content.insert subject {
       parts := if !boundModels.contains subject then #[] else
         #[(BindingEncoding.realizationKey model.key).compress,
-        (BindingEncoding.context model.context).compress, Vir.nameKey model.role] ++
+        (BindingEncoding.context model.context).compress, (BindingEncoding.realizationOrigin model.origin).compress] ++
         (inputs subject .statement false).map bindingInputPart ++ selectedDocuments.flatMap (·.parts) ++
-        declarations.map (fun declaration => SHA256.tagged "vbp.owned-declaration.v3" declaration.parts)
+        declarations.map (fun declaration => SHA256.tagged "vbp.owned-declaration.v4" declaration.parts)
       availability := {
         sourceIssues, semanticIssues := declarations.flatMap (·.availability.semanticIssues) } }
   let models := content
   let endpoint (value : Endpoint) := models[Subject.realization value.realization]?.getD {}
   let endpointParts (values : Array SelectedContent) :=
-    values.map (fun value => SHA256.tagged "vbp.endpoint.v3" value.parts)
+    values.map (fun value => SHA256.tagged "vbp.endpoint.v4" value.parts)
   let claimsByRelation := r.claims.foldl (fun out claim =>
     out.insert claim.key.translation ((out[claim.key.translation]?.getD #[]).push claim))
     ({} : Std.HashMap TranslationKey (Array Claim))
@@ -459,8 +461,8 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     let target := relation.target.map endpoint
     let availability := combineAvailability (source ++ target)
     let endpoints := #[(BindingEncoding.translationKey relation.key).compress, Vir.nameKey relation.kind,
-      SHA256.tagged "vbp.source-endpoints.v3" (endpointParts source),
-      SHA256.tagged "vbp.target-endpoints.v3" (endpointParts target)]
+      SHA256.tagged "vbp.source-endpoints.v4" (endpointParts source),
+      SHA256.tagged "vbp.target-endpoints.v4" (endpointParts target)]
     let claims := claimsByRelation[relation.key]?.getD #[]
     let insert (content : Std.HashMap Subject SelectedContent) (subject : Subject) (claims : Array Claim) :=
       content.insert subject {
@@ -500,7 +502,7 @@ private def Registry.selectRequirementContent (r : Registry)
   let witnessIssues := witnessSelection.availability.sourceIssues
   let witnessIssues := if witnessIssues.isEmpty then witnessIssues else
     witnessIssues.push (issue DiagnosticCode.witnessUnavailable witness "No current resolved witness source")
-  let goalSources := (goal.documents.filter (·.context.language != `lean)).map (selectDocument documents)
+  let goalSources := (goal.documents.filter (·.context.system != some `lean)).map (selectDocument documents)
   let descriptors := contractInputs.filter (·.name == NativeLean.expectedContext)
   -- For a proof of an exact Lean declaration, the independent provider's
   -- descriptor covers that witness. Whole models and endpoints select the
@@ -522,7 +524,7 @@ and evidence do not become selections of this contract. -/
 private def Registry.deriveBindings (r : Registry) : Registry := Id.run do
   let documents := r.documents.foldl (fun out document =>
     out.insert document.key {
-      parts := #[fingerprint "vbp.document.v3" (BindingEncoding.document document)]
+      parts := #[fingerprint "vbp.document.v4" (BindingEncoding.document document)]
       availability.sourceIssues := if blank document.text then
         #[issue DiagnosticCode.contentUnavailable document.key "Selected canonical source is empty"] else #[] })
     ({} : Std.HashMap DocumentKey SelectedContent)
@@ -535,7 +537,7 @@ private def Registry.deriveBindings (r : Registry) : Registry := Id.run do
   for requirement in r.requirements do
     let key := requirement.key
     let selected := r.selectRequirementContent content documents (subjectInputs[key.subject]?.getD #[]) requirement
-    bindings := bindings.insert key ("vbp-binding-sha256-v3:" ++ SHA256.tagged "vbp.assessment.v3" selected.parts)
+    bindings := bindings.insert key ("vbp-binding-sha256-v4:" ++ SHA256.tagged "vbp.assessment.v4" selected.parts)
     requirementAvailability := requirementAvailability.insert key selected.availability.issues
   let contentAvailability := content.fold (fun out subject selected => out.insert subject selected.availability) {}
   return { r with bindings, contentAvailability, requirementAvailability }
@@ -689,8 +691,8 @@ def admitWithEvidence (input : Input)
   -- Capture owns dependency-selection gates, even if an authored contract
   -- with the same key happens to describe the identical check.
   let requirementIssues := familyIssues "requirement" (·.key) requirementRecords fun bucket =>
-    bucket.any (! ·.origin.generated) && bucket.any fun record =>
-      record.origin.generated && record.value.expected == .check dependencySelectionValidator
+    bucket.any (! ·.provenance.generated) && bucket.any fun record =>
+      record.provenance.generated && record.value.expected == .check dependencySelectionValidator
   let diagnostics := producerIssues allProducers ++
     familyIssues "node" (·.label) input.nodes ++ familyIssues "document" (·.key) input.documents ++
     familyIssues "object" (·.key) input.objects ++ familyIssues "realization" (·.key) input.realizations ++
@@ -788,7 +790,7 @@ def Registry.selectRequirement (r : Registry) (selection : Selection) : Except D
         selection.realization.all (· == key.name) &&
         (r.realization? key).any (·.context == selection.context) &&
         req.key.name == selection.requirement &&
-        (r.realization? key).any (fun model => selection.role.all (· == model.role))
+        selection.role.all (· == key.role)
   match candidates.toList with
   | [req] => .ok req.key
   | [] => .error (issue DiagnosticCode.missingPrerequisite selection.node "No matching selected requirement")

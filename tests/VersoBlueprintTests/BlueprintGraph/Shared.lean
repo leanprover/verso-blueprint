@@ -42,7 +42,7 @@ def mkTheoremCode (decl : Name) (typeSorry : Bool := false) (proofSorry : Bool :
 
 def mkState (entries : List (Name × NodeInventory)) : Environment.State :=
   let inventory := entries.foldl (init := ({} : Lean.NameMap NodeInventory)) fun acc (label, node) =>
-    acc.insert label { node with origin := `BlueprintGraph.Shared }
+    acc.insert label { node with ownerModule := `BlueprintGraph.Shared }
   { inventory }
 
 def hasNodeWith {Ref : Type} (g : Graph Ref) (label : Name) (p : GraphNode Ref → Bool) : Bool :=

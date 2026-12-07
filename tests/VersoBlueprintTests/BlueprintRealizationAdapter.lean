@@ -25,7 +25,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
   | .ok value => pure value
   | .error error => throwError "Unexpected rejection: {repr error}"
 
-private def witness (name : Name) : ObjectKey := ⟨⟨`lean, `adapterFixture⟩, name.toString⟩
+private def witness (name : Name) : ObjectKey := ⟨⟨some `lean, `adapterFixture⟩, name.toString⟩
 
 -- Exhaust the checked classifier's inputs, including the unknown-kind case.
 example (kind : Option ConstantKind) (proofValued propositionValued : Bool) :
@@ -121,14 +121,14 @@ run_cmd liftTermElabM do
   let admitted ← obtain (← NativeLean.checkDeclaration `adapterFixture sibling.declaration)
   ensure (own.body.outcome == .passed && admitted.body.outcome == .failed)
     "Borrowing control requires real passing and admitted declarations"
-  let firstKey : RealizationKey := ⟨`first, `lean⟩
-  let siblingKey : RealizationKey := ⟨`sibling, `lean⟩
-  let firstProof := firstKey.forRole `proof
-  let siblingProof := siblingKey.forRole `proof
+  let firstKey : RealizationBase := ⟨`first, `lean⟩
+  let siblingKey : RealizationBase := ⟨`sibling, `lean⟩
+  let firstProof := firstKey.keyFor `proof
+  let siblingProof := siblingKey.keyFor `proof
   let q : RequirementKey := ⟨.declaration firstProof first.declaration, `proof⟩
   let siblingCheck : RequirementKey := ⟨.declaration siblingProof sibling.declaration, `proof⟩
   let record {α : Type} (id : Name) (value : α) : Contribution α :=
-    { origin := { id, moduleName := first.moduleName, source := s!"module:{first.moduleName}" }, value }
+    { provenance := { id, moduleName := first.moduleName, source := s!"module:{first.moduleName}" }, value }
   let input : Input := {
     nodes := #[record `firstNode { label := firstKey.node, title := "First" },
       record `siblingNode { label := siblingKey.node, title := "Sibling" }]
@@ -136,13 +136,13 @@ run_cmd liftTermElabM do
       record `siblingObject { key := sibling.declaration, resolution := .resolved }]
     realizations := #[
       record `firstStatement {
-        key := firstKey.forRole `statement, context := first.declaration.context, role := `statement
+        key := firstKey.keyFor `statement, context := first.declaration.context, origin := { kind := .native }
         declarations := #[{ object := first.declaration, projection := .statement }] },
       record `firstProof {
-        key := firstProof, context := first.declaration.context, role := `proof
+        key := firstProof, context := first.declaration.context, origin := { kind := .native }
         declarations := #[{ object := first.declaration, required := #[q] }] },
       record `siblingProof {
-        key := siblingProof, context := sibling.declaration.context, role := `proof
+        key := siblingProof, context := sibling.declaration.context, origin := { kind := .native }
         declarations := #[{ object := sibling.declaration, required := #[q] }] }]
     requirements := #[
       record `nativeRequirement {
@@ -197,9 +197,9 @@ run_cmd liftTermElabM do
       id := `actualSiblingDeclaration, requirement := siblingCheck, binding := siblingBinding,
       observation := .check admitted.body }] }
   let r ← obtain (admit withFirst)
-  let some statementModel := r.realization? (firstKey.forRole `statement)
+  let some statementModel := r.realization? (firstKey.keyFor `statement)
     | throwError "The declaration lost its separate statement realization"
-  ensure (statementModel.role == `statement && statementModel.declarations[0]!.projection == .statement &&
+  ensure (statementModel.key.role == `statement && statementModel.declarations[0]!.projection == .statement &&
     (r.resultFor (.realization firstProof)).complete &&
     !(r.resultFor (.declaration siblingProof sibling.declaration)).complete)
     "One declaration keeps separate statement/proof roles without completing its sibling"
@@ -535,8 +535,8 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let snapshot ← obtain (Capture.evaluate plan observations)
   let registry := snapshot.registry
   let key (label : String) (name role : Name) : RequirementKey :=
-    ⟨.declaration ((⟨Name.mkSimple label, `lean⟩ : RealizationKey).forRole role)
-      ⟨⟨`lean, `blueprintFixtures⟩, name.toString⟩, role⟩
+    ⟨.declaration ((⟨Name.mkSimple label, `lean, role⟩ : RealizationKey))
+      ⟨⟨some `lean, `blueprintFixtures⟩, name.toString⟩, role⟩
   let checked (name : Name) : TermElabM NativeLean.CheckedDeclaration := do
     let some result := snapshot.nativeChecks.find? (·.declaration.native == name.toString)
       | throwError "Missing native check for {name}"
@@ -580,7 +580,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let assessment := snapshot.assessmentFor dependentLabel
   let some requirement := registry.requirement? dependent | throwError "Missing dependent proof contract"
   let result := registry.resultForRequirement dependent
-  ensure (snapshot.uses.any (fun use => use.source == dependentLabel && use.role == `proof &&
+  ensure (snapshot.uses.any (fun use => use.source == dependentLabel && use.axis == `proof &&
     use.reference.label == Name.mkSimple "hidden.admitted" &&
     match use.selected with | .ok keys => keys == #[admitted] | .error _ => false) &&
     requirement.prerequisites.contains admitted && (registry.localResult dependent).complete &&

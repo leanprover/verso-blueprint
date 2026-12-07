@@ -29,7 +29,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     CanonicalNativePersistence.rejected "native destinations" <| Environment.contributeRecord {
       id := ⟨← getMainModule, `test.validLater, label, 1, 0⟩, label
       nativeAssociations := #[{
-        realization := ⟨label, `lean⟩, context := ⟨`lean, `blueprintFixtures⟩
+        realization := ⟨label, `lean⟩, context := ⟨some `lean, `blueprintFixtures⟩
         placement := `statement, reference }]
       priority := none, source := none } { tags := #["must not restore rejected concept"] }
   finally

@@ -267,7 +267,7 @@ def Config.resolveForDirective {m}
       liftM <| DependencyAnalysis.inferDeclUses cfg.label names
     else pure #[]
   let authoredAxis := if isProof then `proof else `statement
-  let uses := inferredUses ++ SourceData.usesFor cfg.label none authoredAxis cfg.metadataUses
+  let uses := inferredUses ++ SourceData.usesFor cfg.label .concept authoredAxis cfg.metadataUses
   pure {
     label := cfg.label
     kind := if isProof then none else some kind

@@ -17,14 +17,15 @@ def associations (node : Name) (placement : Name) (references : Array Data.Exter
     (project : Name := `blueprintFixtures) (realization : Name := `lean) :
     Array SourceData.NativeAssociation :=
   references.map fun reference => {
-    realization := ⟨node, realization⟩, context := ⟨`lean, project⟩, placement, reference }
+    realization := ⟨node, realization⟩, context := ⟨some `lean, project⟩, placement, reference }
 
 /-- Synthetic source provenance for pure reducer/rollback tests only. -/
 def source (node realization : Name) (role : Option Name) (language : Name) (payload : SourceData.ProviderPayload)
     (project : Name := `blueprintFixtures) : SourceData.SourceSelection := {
   destination := ⟨⟨node, realization⟩, role⟩
-  document := ⟨⟨language, project⟩, "synthetic-fixture.lean"⟩
+  document := ⟨⟨if language == `verso || language == `markdown || language == `tex then none else some language, project⟩, "synthetic-fixture.lean"⟩
   source := .unavailable "Synthetic reducer fixture; no provider lookup"
+  format := language
   payload }
 
 end BlueprintNativeFixture

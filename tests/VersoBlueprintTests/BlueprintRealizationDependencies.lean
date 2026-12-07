@@ -157,16 +157,16 @@ def inlineNumber : Nat := definitionTarget
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
-private def context : Realizations.Context := ⟨`lean, `dependencyFixtures⟩
+private def context : Realizations.Context := ⟨some `lean, `dependencyFixtures⟩
 
 private def contract (label : String) (declaration : Name) (role : Name) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `lean⟩ : RealizationKey).forRole role)
+  ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `lean, role⟩ : RealizationKey))
     ⟨context, declaration.toString⟩, role⟩
 
 private def selection (snapshot : Capture.Snapshot) (source : String) (role : Name) (target : String) :
     TermElabM (Except Diagnostic (Array RequirementKey)) := do
   let matching := snapshot.uses.filter fun use => use.source == Name.mkSimple ("dependencies." ++ source) &&
-    use.role == role && use.reference.label == Name.mkSimple ("dependencies." ++ target)
+    use.axis == role && use.reference.label == Name.mkSimple ("dependencies." ++ target)
   let #[use] := matching | throwError "Expected one {role} use {source} -> {target}, found {matching.size}"
   ensure (use.context == some context) "A use was selected outside its source project context"
   return use.selected
@@ -226,9 +226,9 @@ run_cmd liftTermElabM do
   let edges := snapshot.uses.filter (·.source == group)
   ensure (edges.size == 3) "Unexpected inferred dependency in the mixed inline block"
   for (target, owner) in #[("proposition", `statement), ("unfinishedTarget", `proof), ("definition", `implementation)] do
-    let key := (⟨group, `lean⟩ : RealizationKey).forRole owner
+    let key := (⟨group, `lean, owner⟩ : RealizationKey)
     ensure (edges.any fun edge => edge.reference.label == Name.mkSimple ("dependencies." ++ target) &&
-      edge.realization == some key.name) s!"Wrong source realization for {target}"
+      edge.owner == .realization key.name (some key.role)) s!"Wrong source realization for {target}"
 
   -- Authored proofUses may acquire an informal owner later. A genuinely
   -- ownerless edge stays visible without opening a native proof work item.
@@ -236,7 +236,7 @@ run_cmd liftTermElabM do
   let orphanEdges := snapshot.uses.filter (·.source == Name.mkSimple "dependencies.orphan")
   let #[edge] := orphanEdges | throwError "Expected one ownerless proof dependency"
   let .error diagnostic := edge.selected | throwError "An ownerless use acquired a target contract"
-  ensure (edge.context.isNone && edge.role == `proof && diagnostic.code == "missing-use-owner" &&
+  ensure (edge.context.isNone && edge.axis == `proof && diagnostic.code == "missing-use-owner" &&
     diagnostic.message.contains "dependencies.orphan" && diagnostic.message.contains "dependencies.clean" &&
     diagnostic.message.contains "proof") "Missing author-facing proof owner diagnostic"
   for label in #["derived", "proposition", "orphan", "lateOwner"] do
@@ -365,7 +365,7 @@ run_cmd liftTermElabM do
   let review : RequirementKey := ⟨sourceStatement.subject, `mockStatementReview⟩
   let captured := registry.contributions
   let withReview : Input := { captured with requirements := captured.requirements.push {
-    origin := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
+    provenance := { id := `mockStatementReview, moduleName := `MockProvider, source := "synthetic-test-input" }
     value := { key := review, expected := .review `statementCorrespondence `MockReviewer } } }
   let selectionRecord (input : BindingInput) : Bool :=
     input.requirement == some gate && input.name == selectedUses

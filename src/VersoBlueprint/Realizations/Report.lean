@@ -24,10 +24,15 @@ structure DeclarationReport where
   result : Result
   deriving Repr, Inhabited, BEq, ToJson
 
+private def reportedDocument (value : Document) : DocumentRequest :=
+  { key := value.key, format := value.format }
+
 structure RealizationReport where
   value : Realization
   result : Result
   declarations : Array DeclarationReport
+  documents : Array DocumentRequest
+  ordinaryNative : Bool
   deriving Repr, Inhabited, BEq, ToJson
 
 structure RequirementReport where
@@ -51,7 +56,7 @@ structure EvidenceReport where
 
 structure SnapshotReport where
   nodes : Array Node
-  documents : Array DocumentKey
+  documents : Array DocumentRequest
   objects : Array ObjectObservation
   realizations : Array RealizationReport
   translations : Array (Assessed Translation)
@@ -63,9 +68,12 @@ structure SnapshotReport where
   actionable : Array TranslationKey
   deriving Repr, Inhabited, BEq, ToJson
 
-private def realization (registry : Registry) (value : Realization) : RealizationReport := {
+private def realization (registry : Registry) (ordinaryNative : Std.HashSet RealizationKey)
+    (value : Realization) : RealizationReport := {
   value
   result := registry.resultFor (.realization value.key)
+  documents := value.documents.filterMap fun key => (registry.document? key).map reportedDocument
+  ordinaryNative := ordinaryNative.contains value.key
   declarations := value.declarations.map fun declaration =>
     let subject := Subject.declaration value.key declaration.object
     { value := declaration, subject, result := registry.resultFor subject } }
@@ -89,7 +97,13 @@ private def evidence (registry : Registry) (value : Evidence) : EvidenceReport :
     suitability
     selectedCurrentReview := (registry.selectedReview value.requirement).toOption == some (some value.id) }
 
-private def selectedReport (registry : Registry) (node : Option Name) : SnapshotReport :=
+/-- Index ordinary native provenance once for a batch of node reports. -/
+def ordinaryNativeKeys (registry : Registry) : Std.HashSet RealizationKey :=
+  registry.contributions.realizations.foldl (init := {}) fun keys record =>
+    if record.isOrdinaryNativeRealization then keys.insert record.value.key else keys
+
+private def selectedReport (registry : Registry) (ordinaryNative : Std.HashSet RealizationKey)
+    (node : Option Name) : SnapshotReport :=
   let models := registry.realizations.filter fun value => node.all (· == value.key.node)
   let translations := registry.translations.filter fun value => node.all fun node =>
     (value.source ++ value.target).any (·.realization.node == node)
@@ -104,9 +118,9 @@ private def selectedReport (registry : Registry) (node : Option Name) : Snapshot
     requirements.flatMap fun value => match value.expected with | .proof goal _ => goal.documents | _ => #[]
   {
     nodes := registry.nodes.filter fun value => node.all (· == value.label)
-    documents := registry.documents.filter (fun value => node.isNone || documents.contains value.key) |>.map (·.key)
+    documents := registry.documents.filter (fun value => node.isNone || documents.contains value.key) |>.map reportedDocument
     objects
-    realizations := models.map (realization registry)
+    realizations := models.map (realization registry ordinaryNative)
     translations := translations.map fun value => { value, result := registry.resultFor (.translation value.key) }
     claims := registry.claims.filter (fun value => selected (.claim value.key)) |>.map fun value =>
       { value, result := registry.resultFor (.claim value.key) }
@@ -121,10 +135,15 @@ private def selectedReport (registry : Registry) (node : Option Name) : Snapshot
 methods. Provider observations and exact-current-binding suitability are distinct;
 neither authenticates the provider or implies aggregate readiness. Source bytes,
 bindings and raw contributions are not exported. There is no report import path. -/
-def ofRegistry (registry : Registry) : SnapshotReport := selectedReport registry none
+def ofRegistry (registry : Registry) : SnapshotReport := selectedReport registry (ordinaryNativeKeys registry) none
 
 /-- The same safe assessment projection restricted to a concept and its incident
 correspondences. This filters output; it never admits or evaluates a partial model. -/
-def ofNode (registry : Registry) (node : Name) : SnapshotReport := selectedReport registry (some node)
+def ofNodeWith (registry : Registry) (ordinaryNative : Std.HashSet RealizationKey) (node : Name) :
+    SnapshotReport := selectedReport registry ordinaryNative (some node)
+
+/-- Inspect one concept and its incident correspondences. -/
+def ofNode (registry : Registry) (node : Name) : SnapshotReport :=
+  ofNodeWith registry (ordinaryNativeKeys registry) node
 
 end Informal.Realizations.Report

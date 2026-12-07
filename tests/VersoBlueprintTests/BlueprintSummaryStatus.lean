@@ -26,6 +26,17 @@ theorem mixedProof : True := True.intro
 @[blueprint "summary.mixedBodies"]
 def mixedImplementation : Nat := by sorry
 
+open Verso Genre Manual in
+#docs (Manual) bodylessWithMarkupProof "External Markdown proof coverage" :=
+:::::::
+:::theorem "summary.externalProofOnly"
+:::
+
+```md "summary.externalProofOnly" (slot := proof)
+An external Markdown proof.
+```
+:::::::
+
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
@@ -56,6 +67,16 @@ run_cmd liftTermElabM do
     "Summary inventory must come from admitted realization nodes"
   ensure (summary.pendingInformalEntries.any (·.label == Name.mkSimple "capture.complete"))
     "Optional prose assessment must not erase informational missing-prose coverage"
+  let externalProof := Name.mkSimple "summary.externalProofOnly"
+  let raw := Capture.Raw.ofState state
+  let proofOnly ← obtain (Capture.evaluate (Capture.plan {
+    raw with nodes := raw.nodes.filter (·.1 == externalProof), authored := #[] }) {})
+  let proofSummary ← liftM (m := CoreM) (Commands.buildSummary proofOnly)
+  ensure (proofOnly.registry.realizations.any (fun model =>
+      model.key.node == externalProof && model.documents.any fun key =>
+        (proofOnly.registry.document? key).any (·.format == `markdown)) &&
+    proofSummary.totalEntries == 1 && proofSummary.informalOnlyEntries == 0)
+    "A Markdown proof attachment must leave an otherwise bodyless theorem without a statement"
   ensure (summary.leanDecls > 0 && summary.incompleteDecls > 0)
     "Summary native counts should come from captured declaration requirements"
   ensure (summary.incompleteDetails.any (·.label == Name.mkSimple "capture.admitted"))
@@ -91,12 +112,12 @@ run_cmd liftTermElabM do
     "The summary must count unfinished mathematical proofs among definition nodes"
   let complete := snapshot.assessmentFor (Name.mkSimple "capture.complete")
   let dependent := snapshot.assessmentFor (Name.mkSimple "capture.dependent")
-  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring⟩ : RealizationKey).forRole `statement
+  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring, `statement⟩ : RealizationKey)
   ensure ((snapshot.registry.realization? proseStatement).isSome &&
     (snapshot.registry.resultFor (.realization proseStatement)).status == .unassessed)
     "The real docstring must remain present and unassessed without an authored review"
   let missingProse := snapshot.registry.realization?
-    ((⟨Name.mkSimple "capture.complete", `verso⟩ : RealizationKey).forRole `proof)
+    ((⟨Name.mkSimple "capture.complete", `verso, `proof⟩ : RealizationKey))
   ensure missingProse.isNone
     "Missing optional prose argument must not manufacture a realization or a validation obligation"
   ensure (complete.nativeBodyComplete && complete.requiredComplete)
@@ -108,8 +129,8 @@ run_cmd liftTermElabM do
     wrongExpected.requiredComplete && wrongExpected.proofDependenciesComplete)
     "The native summary must remain independent of a separately authored expected proposition"
   let expectedKey : RequirementKey := ⟨.declaration
-    ((⟨Name.mkSimple "capture.wrongExpected", `lean⟩ : RealizationKey).forRole `proof)
-    ⟨⟨`lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
+    ((⟨Name.mkSimple "capture.wrongExpected", `lean, `proof⟩ : RealizationKey))
+    ⟨⟨some `lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
   ensure ((snapshot.registry.requirement? expectedKey).isSome &&
     !(snapshot.registry.resultForRequirement expectedKey).complete)
     "The exact independent expectation must remain present and unfinished"
@@ -222,7 +243,7 @@ run_cmd liftTermElabM do
   -- not be miscounted as an incomplete generated native declaration in summary.
   let completeLabel := Name.mkSimple "capture.complete"
   let baseSnapshot ← obtain (← Capture.capture)
-  let some proofModel := (baseSnapshot.nativeRealizationsFor completeLabel).find? (·.role == `proof)
+  let some proofModel := (baseSnapshot.nativeRealizationsFor completeLabel).find? (·.key.role == `proof)
     | throwError "Missing proof realization on capture.complete"
   let some completeDecl := proofModel.declarations[0]?
     | throwError "Missing declaration on capture.complete proof realization"
@@ -231,7 +252,7 @@ run_cmd liftTermElabM do
     expected := .check Validation.NativeLean.bodyValidator
     coverage := .dependencyClosure }
   let authoredRecord : Environment.AuthoringRecord := {
-    origin := {
+    provenance := {
       id := `summaryAuthoredNativeCheck
       moduleName := (← getEnv).mainModule
       source := (← getFileName) }
@@ -245,5 +266,101 @@ run_cmd liftTermElabM do
   let withAuthoredSummary ← liftM (m := CoreM) (Commands.buildSummary withAuthored)
   ensure (withAuthoredSummary.incompleteDecls == baseSummary.incompleteDecls)
     "Authored check with native validator inflated ordinary summary incompleteDecls"
+
+run_cmd liftTermElabM do
+  let original ← getEnv
+  try
+    let body : Data.InformalBody := {
+      blocks := #[.para #[.text "A curated statement."]], sourceText := some "A curated statement." }
+    let cases : Array (Name × Name × SourceData.ProviderPayload × Nat) := #[
+      (`markdownBody, `markdown, .prose body, 1),
+      (`versoBody, `verso, .prose body, 1),
+      (`versoText, `verso, .text "Raw annotation.", 0),
+      (`missingBodyText, `verso, .prose { body with sourceText := none }, 0)]
+    for (name, format, payload, expected) in cases do
+      let label := `summaryCurated ++ name
+      let source : SourceData.SourceSelection := {
+        destination := ⟨⟨label, `verso⟩, some `statement⟩
+        document := ⟨Context.prose `blueprintFixtures, "fixture"⟩, format, payload
+        source := .unavailable "Synthetic fixture has no physical path" }
+      let some _ ← Environment.contribute label { kind := some .lemma, sources := #[source] }
+        | throwError "Could not register the curated coverage fixture {label}"
+      let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+      let snapshot ← obtain (Capture.evaluate (Capture.plan {
+        raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }) {})
+      let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
+      ensure (summary.totalEntries == 1 && summary.informalOnlyEntries == expected)
+        s!"Incorrect curated coverage for {label}: {summary.informalOnlyEntries}"
+  finally
+    setEnv original
+
+-- Summary coverage must follow the effective default statement source rather than
+-- clearing "Missing informal coverage" when only a non-default alternative is available.
+open Verso Genre Manual in
+#docs (Manual) defaultCoverageControls "Default statement coverage controls" :=
+:::::::
+:::theorem "summary.defaultMissing" (lean := "RealizationCaptureFixture.groupedAdmitted, RealizationCaptureFixture.groupedComplete") (leanDocstring := "RealizationCaptureFixture.groupedAdmitted")
+:::
+
+:::proof "summary.defaultMissing"
+An available informal proof.
+:::
+
+:::theorem "summary.defaultMissingWithAlt" (lean := "RealizationCaptureFixture.groupedAdmitted, RealizationCaptureFixture.groupedComplete") (leanDocstring := "RealizationCaptureFixture.groupedAdmitted")
+:::
+
+:::proof "summary.defaultMissingWithAlt"
+An available informal proof.
+:::
+
+:::theorem "summary.defaultAuthoredControl" (lean := "RealizationCaptureFixture.groupedAdmitted, RealizationCaptureFixture.groupedComplete") (leanDocstring := "RealizationCaptureFixture.groupedAdmitted")
+An authored default statement.
+:::
+
+:::proof "summary.defaultAuthoredControl"
+An available informal proof.
+:::
+:::::::
+
+run_cmd liftTermElabM do
+  let original ← getEnv
+  try
+    let missing := Name.mkSimple "summary.defaultMissing"
+    let withAlt := Name.mkSimple "summary.defaultMissingWithAlt"
+    let authored := Name.mkSimple "summary.defaultAuthoredControl"
+    let env ← getEnv
+    let altDecl := ``RealizationCaptureFixture.groupedComplete
+    let some altIdx := env.getModuleIdxFor? altDecl
+      | throwError "Expected imported alternative declaration"
+    let some altModule := env.header.moduleNames[altIdx.toNat]?
+      | throwError "Expected module name for alternative declaration"
+    let altDoc : SourceData.AdoptedDocstring := {
+      consumerModule := env.mainModule
+      canonical := altDecl
+      moduleName := altModule
+      package := env.getModulePackageByIdx? altIdx }
+    let some directiveSource := (Environment.informalExt.getState env).inventory.get? withAlt
+      |>.bind (·.adoptedStatement?.map (·.source))
+      | throwError "Expected directive source location for alternative adoption"
+    let altSource : SourceData.SourceSelection := {
+      destination := ⟨⟨withAlt, `alternate⟩, some `statement⟩
+      document := ⟨Context.prose `blueprintFixtures, SourceData.modulePath altModule⟩
+      format := `markdown
+      payload := .attachedDocstring altDoc
+      source := directiveSource }
+    let some _ ← Environment.contribute withAlt { sources := #[altSource] }
+      | throwError "Could not register the alternative statement realization"
+    let snapshot ← obtain (← Capture.capture)
+    let altKey : RealizationKey := ⟨withAlt, `alternate, `statement⟩
+    ensure ((snapshot.registry.realization? altKey).any fun r =>
+        r.documents.any fun docKey =>
+          (snapshot.registry.document? docKey).any fun doc => !doc.text.trimAscii.isEmpty)
+      "The verified alternative must remain selectable in its own realization"
+    let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
+    let pending := summary.pendingInformalEntries.map (·.label)
+    ensure (pending.contains missing && pending.contains withAlt && !pending.contains authored)
+      s!"Summary coverage must track the effective default statement (pending: {pending})"
+  finally
+    setEnv original
 
 end Verso.VersoBlueprintTests.BlueprintSummaryStatus
