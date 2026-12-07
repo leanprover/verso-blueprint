@@ -1217,22 +1217,15 @@ private def blockPartOwner? (state : TraverseState) (container : Manual.Block) :
     | .ok _ => none
     | .error _ => some none
   else if container.name == ``Informal.Block.informal then
-    match container.id, fromJson? (α := Informal.BlockOccurrence) container.data with
-    | some id, .ok occ => some (some (id, s!"{occ.label}"))
+    match container.id, container.data.getObjValAs? Data.Label "label" with
+    | some id, .ok label => some (some (id, s!"{label}"))
     | _, _ => none
-  else if container.name == `Informal.Block.informalCode then
-    match container.id, fromJson? (α := Informal.InlineCodeData) container.data with
-    | some id, .ok cdata =>
-      if (Informal.TraversalIndex.Nodes.display? state cdata.label).isSome then
-        some (some (id, s!"{cdata.label}"))
-      else
-        none
-    | _, _ => none
-  else if container.name == `Informal.Block.informalRustCode then
-    match container.id, fromJson? (α := Informal.Rust.InlineCodeData) container.data with
-    | some id, .ok cdata =>
-      if (Informal.TraversalIndex.Nodes.display? state cdata.label).isSome then
-        some (some (id, s!"{cdata.label}"))
+  else if container.name == `Informal.Block.informalCode ||
+      container.name == `Informal.Block.informalRustCode then
+    match container.id, container.data.getObjValAs? Data.Label "label" with
+    | some id, .ok label =>
+      if (Informal.TraversalIndex.Nodes.display? state label).isSome then
+        some (some (id, s!"{label}"))
       else
         none
     | _, _ => none

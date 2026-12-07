@@ -209,7 +209,7 @@ def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
     s!"Lean declarations (all present: {found}/{total})"
 
 private def hasCssClass (classAttr token : String) : Bool :=
-  (classAttr.splitOn " ").any (· == token)
+  (classAttr.splitToList Char.isWhitespace).any (· == token)
 
 private def bpWrapperOwner? (attrs : Array (String × String)) : Option String := do
   let (_, cls) ← attrs.find? (·.1 == "class")
