@@ -30,7 +30,7 @@ theorem dependentAttachedResult : True := True.intro
 -- discard the original provider inventory.
 #eval show IO Unit from do
   let good : Data.ExternalRef := { Data.ExternalRef.ofName `Example.repeated with
-    present := true, kind := .theorem, provedStatus := some .proved }
+    present := true, kind := .thm, provedStatus := some .proved }
   let known : Data.ProvedStatus := .incomplete { knownSorry := #[{
     location := .proof, origin := .dependency, refs? := some 2 }] }
   let unverified : Data.ProvedStatus := .incomplete { unverified := #[{
@@ -184,7 +184,7 @@ This imported statement association also has a proof-facet occurrence.
     | throwError "Missing mixed proof associations"
   let refs := mixed.nativeRefsOn `proof
   unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
-      (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .theorem &&
+      (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
         ref.range?.isSome && ref.selectionRange?.isSome && ref.render.isOk) do
     throwError "Registration lost source facts or inspected a proof body"
   let preview := (ExternalCode.renderPreviewHtml refs).render

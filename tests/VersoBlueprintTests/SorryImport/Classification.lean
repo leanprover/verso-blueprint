@@ -136,12 +136,11 @@ private def batchingAndKindControl : CoreM Bool := do
     `sorryImportAdmitted, `sorryImportAxiom]
   let statuses ← analyzeDeclarations names
   let individual ← names.mapM statusOf
-  let refs ← registerExternalRefsAtCurrentDir {} <| names.map fun name =>
-    { (ExternalRef.ofName name) with kind := .theorem }
+  let refs ← registerExternalRefsAtCurrentDir {} <| names.map ExternalRef.ofName
   return statuses == individual && statuses[0]!.isProved &&
     statuses[1]!.isUnverified && statuses[2]!.hasKnownSorry &&
     statuses[3]!.isAxiomLike && refs.all (fun ref => ref.present && ref.provedStatus.isNone) &&
-    refs[1]!.kind == .theorem && refs[2]!.kind == .theorem
+    refs[1]!.kind == .thm && refs[2]!.kind == .thm
 
 -- Independently inspecting actual bodies resolves both clean and omitted-hole
 -- cases. Import-all must verify complete controls, not merely lack evidence.
@@ -167,14 +166,14 @@ private def externalRefRenderingControl : CoreM Bool := do
     let reference ← registerExternalRefAtCurrentDir {} reference
     return { reference with provedStatus := some (← statusOf reference.canonical) }
   let ref ← checkedReference {
-    (ExternalRef.ofName `sorryImportTypeOnly) with kind := .theorem }
+    (ExternalRef.ofName `sorryImportTypeOnly) with kind := .thm }
   let proofRef ← checkedReference {
-    (ExternalRef.ofName `sorryImportComposed) with kind := .theorem }
+    (ExternalRef.ofName `sorryImportComposed) with kind := .thm }
   let completeRef ← registerExternalRefAtCurrentDir {} {
-    (ExternalRef.ofName `sorryImportComplete) with kind := .theorem }
+    (ExternalRef.ofName `sorryImportComplete) with kind := .thm }
   let missingRef ← registerExternalRefAtCurrentDir {} (ExternalRef.ofName `unknownSorryImport)
   let nestedRef ← checkedReference {
-    (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .theorem }
+    (ExternalRef.ofName `sorryImportNestedHypothesis) with kind := .thm }
   let html := (ExternalCode.renderPreviewHtml #[ref]).render
   let proofHtml := (ExternalCode.renderPreviewHtml #[proofRef]).render
   let renderHasUnknown := html.contains "depends on sorry"

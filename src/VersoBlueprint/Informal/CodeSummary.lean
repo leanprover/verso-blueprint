@@ -169,15 +169,7 @@ private def incompleteSummaryItems (items : Array DeclSummaryItem) : Array DeclS
   items.filter fun item => !item.present || item.status.any (·.isIncomplete)
 
 def externalDeclKindText? (decl : Data.ExternalRef) : Option String :=
-  if !decl.present then
-    none
-  else
-    match decl.kind with
-    | .definition => some "definition"
-    | .proposition => some "proposition"
-    | .lemma => some "lemma"
-    | .theorem => some "theorem"
-    | .corollary => some "corollary"
+  if decl.present then some decl.kind.text else none
 
 
 private def externalDeclSummaryItems (decls : Array Data.ExternalRef)

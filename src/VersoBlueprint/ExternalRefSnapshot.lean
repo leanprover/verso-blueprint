@@ -701,17 +701,14 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       render := .error (.moduleUnavailable canonical)
     }
   | some cinfo =>
-    let nodeKind ←
-      match Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo ref.kind with
-      | some nodeKind => pure nodeKind
-      | none =>
-        throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
+    unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
+      throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
     let ref : Data.ExternalRef := {
       ref with
       canonical
       present := true
       provedStatus := none
-      kind := nodeKind
+      kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
     let ranges? ← findDeclarationRanges? canonical
     let selectionRange? := ranges?.map (fun r => r.selectionRange)

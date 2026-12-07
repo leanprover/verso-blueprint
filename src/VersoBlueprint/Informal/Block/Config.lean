@@ -245,7 +245,7 @@ def Config.resolveForDirective {m}
     [MonadLog m] [AddMessageContext m] [MonadFileMap m] [MonadError m]
     (cfg : Config) (kind : Data.NodeKind) (isProof hasAuthoredBody : Bool) : m Environment.DirectiveDraft := do
   let resolvedExternalCode ←
-    ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax kind cfg.externalCode
+    ExternalCode.resolveExternalCodeList cfg.label cfg.labelSyntax cfg.externalCode
   let adoption ← cfg.leanDocstring.mapM fun name =>
     liftM <| docstringSelection resolvedExternalCode name isProof
   let hasExternalRaw := !resolvedExternalCode.isEmpty

@@ -28,7 +28,7 @@ private def importedNodeByName? (label : Name) : CoreM (Option Informal.Data.Nod
 private def importedNodeHasLocalContributions (label : String) : CoreM Bool := do
   pure <| !((← importedState).nodeRegistrations.getD (Name.mkSimple label) {}).localRegistrations.isEmpty
 
-private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Data.NodeKind)
+private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Data.DeclarationKind)
     (node : Informal.Data.NodeInventory) : Bool :=
   match node.nativeRefsOn `statement with
   | #[ref] =>
@@ -166,13 +166,13 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
     pure <|
       isBlueprintAttrRef
           `Verso.VersoBlueprintTests.BlueprintAttribute.Provider.exportedTheorem
-          .theorem theoremNode &&
+          .thm theoremNode &&
       isBlueprintAttrRef
           `Verso.VersoBlueprintTests.BlueprintAttribute.Provider.exportedDefinition
-          .definition definitionNode &&
+          .defn definitionNode &&
       isBlueprintAttrRef
           `Verso.VersoBlueprintTests.BlueprintAttribute.Provider.exportedInductive
-          .definition inductiveNode
+          .induct inductiveNode
 
 /-- Imported registrations retain the typed docstring reference and its dependencies. -/
 private def importedStatementExportOk (node : Informal.Data.NodeInventory) : Bool :=
@@ -333,10 +333,10 @@ run_cmd liftTermElabM do
       | return false
     pure <|
       (node.usesOn `statement).map (·.label) == #[Name.mkSimple "attr.exported.theorem"] &&
-      isBlueprintAttrRef decl .theorem node &&
+      isBlueprintAttrRef decl .thm node &&
       isBlueprintAttrRef
         `Verso.VersoBlueprintTests.BlueprintAttribute.DefaultLabelProvider.qualifiedDefaultDefinition
-        .definition
+        .defn
         definitionNode
 
 -- Local additions follow imported declarations; repeated assembly must not

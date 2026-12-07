@@ -507,7 +507,8 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
       (nativeStatementComplete nativeBodyComplete requiredComplete : Bool)
       (kind : Informal.Data.NodeKind := .theorem) : Bool :=
     let statementSource : Informal.BlockCodeData := { externalDecls := #[{
-      (Informal.Data.ExternalRef.ofName `truthDecl) with kind, provedStatus := some statement }] }
+      (Informal.Data.ExternalRef.ofName `truthDecl) with
+        kind := if kind == .definition then .defn else .thm, provedStatus := some statement }] }
     let proofSource : Informal.BlockCodeData := { literateDeclarations := { definedTheorems := #[{
       kind := .thm
       name := `truthDecl, provedStatus := proof }] } }
@@ -2033,7 +2034,7 @@ private def frontierRegressionManifest : ManifestFile :=
   let renderedExternal : Informal.Data.ExternalRef := {
     written := `FIR.NatAdd.preservation
     canonical := `FIR.NatAdd.preservation
-    kind := .theorem
+    kind := .thm
     present := true
     provenance := .inWorkspace `FIR.NatAdd "FIR/NatAdd.lean"
     range? := some { pos := ⟨10, 0⟩, charUtf16 := 0, endPos := ⟨25, 2⟩, endCharUtf16 := 2 }

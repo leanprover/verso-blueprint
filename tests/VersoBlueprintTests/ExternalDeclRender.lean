@@ -287,7 +287,7 @@ private def htmlTestContext :
     let failedRef : Informal.Data.ExternalRef := {
       (Informal.Data.ExternalRef.ofName `Ext.external.strategy_render_fail) with
         present := true
-        kind := .theorem
+        kind := .thm
         provedStatus := some .proved
         sourceHref? := some "https://example.invalid/Lean.lean#L7"
         render := .error (.exception `Ext.external.strategy_render_fail "synthetic render failure")
@@ -339,20 +339,20 @@ private def htmlTestContext :
     let importedDef ← Informal.registerExternalRefAtCurrentDir opts
       (Informal.Data.ExternalRef.ofName `Nat.add)
     let importedThm ← Informal.registerExternalRefAtCurrentDir opts
-      ({ (Informal.Data.ExternalRef.ofName `Nat.add_assoc) with kind := .theorem })
+      (Informal.Data.ExternalRef.ofName `Nat.add_assoc)
     let missing ← Informal.registerExternalRefAtCurrentDir opts
       (Informal.Data.ExternalRef.ofName `No.Such.Declaration)
     pure <|
       sameDef.present &&
       sameDef.render.isOk &&
       sameAbbrev.present &&
-      sameAbbrev.kind == .definition &&
+      sameAbbrev.kind == .defn &&
       sameAbbrev.render.isOk &&
       sameUnsafeDef.present &&
-      sameUnsafeDef.kind == .definition &&
+      sameUnsafeDef.kind == .defn &&
       sameUnsafeDef.render.isOk &&
       sameUnsafeAbbrev.present &&
-      sameUnsafeAbbrev.kind == .definition &&
+      sameUnsafeAbbrev.kind == .defn &&
       sameUnsafeAbbrev.render.isOk &&
       importedDef.present &&
       importedDef.render.isOk &&

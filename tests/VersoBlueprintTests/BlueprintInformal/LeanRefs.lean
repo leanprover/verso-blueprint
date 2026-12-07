@@ -157,7 +157,7 @@ Simple body.
       match node.nativeRefsOn `statement with
       | #[ref] =>
         ref.present &&
-        ref.kind == .definition &&
+        ref.kind == .induct &&
         ref.canonical == `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AttachedInductive &&
         ref.render.isOk
       | _ => false

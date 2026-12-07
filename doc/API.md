@@ -749,7 +749,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 20. Manifest readers check the
+The internal manifest schema is version 21. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -1966,8 +1966,8 @@ and `ProvedStatus.ofInspection_not_reachable` for the precise trusted boundary.
 `analyzeDeclarations names` certifies related roots together when their whole
 checked union is clean; blocked batches retain individual evidence and policy.
 This shares no negative cache across environments. External directive snapshots
-use this batch entrypoint, and snapshots preserve authored expected kinds when
-import visibility hides the original declaration kind.
+use this batch entrypoint. When import visibility shows a body-hidden theorem or
+definition as an axiom, snapshots record its original kind.
 
 `Informal.Realizations.Capture.capture` collects ordinary accepted source registrations,
 checks their native declarations, admits the full candidate, and binds fresh
@@ -2049,7 +2049,7 @@ or `authoredLabel`, and `{ facet: "statement" }` falls back to a statement-facet
 imports. `externalChecks` contains pairs of canonical names and statuses from
 the current capture. A null result in one of these pairs means the declaration
 could not be checked. Eager producers can supply a registration-time status.
-Inline facts carry their status and each declaration's kind as readers name it
+Inline facts and `externalDecls` entries carry each declaration's kind as readers name it
 (`"definition"`, `"theorem"`, `"structure"`, `"class"`, `"instance"`, `"inductive"`,
 `"constructor"`, `"recursor"`, `"axiom"`, `"opaque"` or `"quotient"`; Lean's kernel
 alone would call a structure inductive and an instance a definition) in
