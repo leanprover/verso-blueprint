@@ -320,7 +320,8 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
   ("pdf", schemaHasStringNull),
   ("pageRoot", schemaHasStringNull),
   ("imageRoot", schemaHasStringNull),
-  ("textBaseUrl", schemaHasStringNull)
+  ("textRoot", schemaHasStringNull),
+  ("textUrl", schemaHasStringNull)
 ] #["toDocumentMetadata"]
 
 #guard_msgs in

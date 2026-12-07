@@ -624,7 +624,8 @@ when absent, rather than omitted:
       "pdf": "source/paper.pdf",
       "pageRoot": "source/pages",
       "imageRoot": "source/pages/images",
-      "textBaseUrl": null
+      "textRoot": null,
+      "textUrl": null
     }
   ],
   "previews": [

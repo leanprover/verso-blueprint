@@ -1330,10 +1330,27 @@ imageRoot := "source/pages/images"
 :::
 ````
 
-When a document's text lives in a repository, set `textBaseUrl` to a pinned
-URL that its text span paths are relative to, such as
-`https://github.com/owner/repo/blob/<commit>/`. The source popup then links each
-text span to its lines, using GitHub's `#L<start>-L<end>` fragment.
+A span may give a text range: a file path and its lines. Such spans require
+their document to set `textRoot`, the directory, relative to the project root,
+that the paths are relative to, for example a checkout of the source's
+repository:
+
+````md
+:::source_document "grh-public-theorems"
+%%%
+title := "Public GRH theorems"
+kind := .text
+textRoot := "riemann-hypothesis"
+%%%
+:::
+````
+
+Paths and `textRoot` must be relative and may not leave their root with `..`.
+The build checks that each file exists under `textRoot` and that its line
+range lies within it. When `textRoot` is inside a GitHub checkout, the source
+popup links each text span to its lines at the checkout's current commit,
+using GitHub's `#L<start>-L<end>` fragment; otherwise the span is shown
+without a link.
 
 Attach source provenance to a Blueprint node with a leading metadata block
 inside the node directive. The metadata block must be the first block in the

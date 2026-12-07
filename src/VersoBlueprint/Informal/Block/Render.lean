@@ -416,9 +416,9 @@ private def pushOptionalSourceSummary (parts : Array String) (key : String)
   | some value => parts.push s!"{key} {value}"
   | none => parts
 
-/-- A span's parts in reading order. With `textBaseUrl?`, its text range links to
-its lines. -/
-private def sourceSpanParts (textBaseUrl? : Option String) (span : Source.Span) :
+/-- A span's parts in reading order. With its document's `textUrl?`, its text range
+links to its lines. -/
+private def sourceSpanParts (textUrl? : Option String) (span : Source.Span) :
     Array Verso.Output.Html :=
   open Verso.Output.Html in
   let parts := pushOptionalSourceSummary #[] "citation" span.citation
@@ -426,9 +426,9 @@ private def sourceSpanParts (textBaseUrl? : Option String) (span : Source.Span) 
   let parts := pushOptionalSourceSummary parts "page" span.page
   let parts : Array Verso.Output.Html := parts.map .text
   let parts :=
-    match span.text, textBaseUrl? with
-    | some range, some baseUrl =>
-      parts.push {{ "text " <a href={{range.url baseUrl}}>{{.text (sourceTextRangeLabel range)}}</a> }}
+    match span.text, textUrl? with
+    | some range, some textUrl =>
+      parts.push {{ "text " <a href={{range.url textUrl}}>{{.text (sourceTextRangeLabel range)}}</a> }}
     | some range, none => parts.push (.text s!"text {sourceTextRangeLabel range}")
     | none, _ => parts
   match span.pdf with
@@ -449,9 +449,9 @@ private def sourceDocumentName (documents : Array Source.Document) (id : String)
   | some document => if document.title.trimAscii.isEmpty then id else document.title
   | none => id
 
-private def sourceDocumentTextBaseUrl? (documents : Array Source.Document) (id : String) :
+private def sourceDocumentTextUrl? (documents : Array Source.Document) (id : String) :
     Option String :=
-  (documents.find? (·.id == id)).bind (trimmedOptionalString ·.textBaseUrl)
+  (documents.find? (·.id == id)).bind (·.textUrl)
 
 private def sourceRefSummary (documents : Array Source.Document) (sourceRef : Source.Ref) : String :=
   let name := sourceDocumentName documents sourceRef.document
@@ -486,10 +486,10 @@ private def sourceRefsChipTitle (documents : Array Source.Document) (sourceRefs 
   else
     s!"Original source provenance: {String.intercalate " | " summaries}"
 
-private def renderSourceSpanPreview (textBaseUrl? : Option String) (span : Source.Span) :
+private def renderSourceSpanPreview (textUrl? : Option String) (span : Source.Span) :
     Verso.Output.Html :=
   open Verso.Output.Html in
-  let parts := sourceSpanParts textBaseUrl? span
+  let parts := sourceSpanParts textUrl? span
   let summary : Verso.Output.Html :=
     if parts.isEmpty then
       .text "Source span recorded without page, anchor, text, or PDF location"
@@ -518,7 +518,7 @@ private def renderSourceRefPreviewItem (documents : Array Source.Document) (sour
       }}]
     else
       sourceRef.spans.map
-        (renderSourceSpanPreview (sourceDocumentTextBaseUrl? documents sourceRef.document))
+        (renderSourceSpanPreview (sourceDocumentTextUrl? documents sourceRef.document))
   {{
     <li class="bp_source_ref_panel_item"
         title={{title}}

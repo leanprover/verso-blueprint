@@ -1920,13 +1920,19 @@ class TestPreviewRuntimeRegressions:
         span = source_ref["spans"][0]
         page_less_span = source_ref["spans"][1]
 
+        # textUrl is read from the fixture's git checkout: its remote and commit.
+        text_url = source_document.pop("textUrl")
+        assert re.fullmatch(
+            r"https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/source/",
+            text_url,
+        ), text_url
         assert source_document == {
             "id": "custom-client-paper",
             "imageRoot": "source/pages/images",
             "kind": "pdf",
             "pageRoot": "source/pages",
             "pdf": "source/paper.pdf",
-            "textBaseUrl": "https://example.invalid/representation-theory/blob/0000000/",
+            "textRoot": "source",
             "title": "Representation Theory",
         }
         assert entry["targetKind"] == "block"
@@ -1937,7 +1943,7 @@ class TestPreviewRuntimeRegressions:
         assert span["page"] == "42"
         assert span["anchor"] == "thm:custom-client"
         assert span["citation"] == "Theorem 4.2"
-        assert span["text"]["path"] == "source/pages/page-42.md"
+        assert span["text"]["path"] == "pages/page-42.md"
         assert span["text"]["startLine"] == 10
         assert span["text"]["endLine"] == 12
         assert span["pdf"]["path"] == "source/pages/page-42.pdf"
@@ -1959,7 +1965,7 @@ class TestPreviewRuntimeRegressions:
             "text": {
                 "endCharacter": None,
                 "endLine": 82,
-                "path": "source/custom-client.tex",
+                "path": "custom-client.tex",
                 "startCharacter": None,
                 "startLine": 80,
             },
@@ -2769,15 +2775,19 @@ class TestPreviewRuntimeRegressions:
         expect(body).to_contain_text("citation Theorem 4.2")
         expect(body).to_contain_text("anchor thm:custom-client")
         expect(body).to_contain_text("page 42")
-        # The document gives a pinned base URL, so each text span links to its lines.
-        text_link = body.get_by_role("link", name="source/pages/page-42.md:10-12")
+        # The document's textRoot is in a GitHub checkout, so each text span links to its
+        # lines at the checkout's commit.
+        text_link = body.get_by_role("link", name="pages/page-42.md:10-12")
         expect(text_link).to_have_attribute(
             "href",
-            "https://example.invalid/representation-theory/blob/0000000/source/pages/page-42.md#L10-L12",
+            re.compile(
+                r"^https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/"
+                r"tests/test_blueprints/preview_runtime_showcase/source/pages/page-42\.md#L10-L12$"
+            ),
         )
         expect(body).to_contain_text("source/pages/page-42.pdf")
         expect(body).to_contain_text("anchor itm:custom-client")
-        expect(body).to_contain_text("source/custom-client.tex:80-82")
+        expect(body).to_contain_text("custom-client.tex:80-82")
         expect(statement.locator(".bp_label").first).to_have_text("3.1")
 
         assert_no_runtime_errors(errors)

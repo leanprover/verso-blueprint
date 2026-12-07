@@ -21,10 +21,11 @@ def literateBlueprint : BlueprintDocument := .capture
     let source : Source.Ref := {
       document := "literate-notes"
       spans := #[{ page := "1", text := some {
-        path := "source/notes.md", startLine := 1, endLine := 1 } }]
+        path := "source/custom-client.tex", startLine := 1, endLine := 1 } }]
     }
     let state := TraversalIndex.SourceDocuments.saveData state source.document {
-      id := source.document, title := "Literate notes", kind := .text }
+      id := source.document, title := "Literate notes", kind := .text
+      textRoot := some "tests/test_blueprints/preview_runtime_showcase" }
     let key := PreviewCache.key `key_theorem .statement
     let some preview := TraversalIndex.TraversalPreviews.entry? state key
       | throw <| IO.userError "Missing statement occurrence"
@@ -60,6 +61,37 @@ def literateBlueprint : BlueprintDocument := .capture
         unless block.foldCodeBlock && !block.foldProofs do
           throw <| IO.userError "Literate occurrence folding options were lost"
 
+
+-- Text spans are checked against their document's files when the manifest is built:
+-- the document needs a textRoot, the file must exist under it, and the lines must
+-- lie within the file.
+#eval show IO Unit from do
+  let doc : Doc.VersoDoc Genre.Manual := .mk (fun _ => literateBlueprint.text) "{}"
+  let (_, state) ← renderManualDocHtmlStringAndState extension_impls% doc
+  let key := PreviewCache.key `key_theorem .statement
+  let some preview := TraversalIndex.TraversalPreviews.entry? state key
+    | throw <| IO.userError "Missing statement occurrence"
+  let root := "tests/test_blueprints/preview_runtime_showcase"
+  let cases : Array (String × Option String × String × Nat × Option String) := #[
+    ("valid", some root, "source/custom-client.tex", 82, none),
+    ("no root", none, "source/custom-client.tex", 1, some "declares no textRoot"),
+    ("missing file", some root, "source/absent.tex", 1, some "does not exist under textRoot"),
+    ("lines beyond the file", some root, "source/custom-client.tex", 100000, some "which has")]
+  for (name, textRoot, path, endLine, expected) in cases do
+    let source : Source.Ref := {
+      document := "notes", spans := #[{ text := some { path, startLine := 1, endLine } }] }
+    let state := TraversalIndex.SourceDocuments.saveData state source.document {
+      id := source.document, kind := .text, textRoot }
+    let state := TraversalIndex.TraversalPreviews.saveData state key (toJson { preview with sourceRef := some source })
+    let errors ← IO.mkRef (#[] : Array String)
+    discard <| PreviewManifest.buildPreviewDataFiles extension_impls%
+      (fun message => errors.modify (·.push message)) (PreviewManifest.PreparedPreviewState.prepare state)
+    let errors ← errors.get
+    let ok := match expected with
+      | none => errors.isEmpty
+      | some text => errors.size == 1 && hasSubstr errors[0]! text
+    unless ok do
+      throw <| IO.userError s!"{name}: unexpected text span errors {errors}"
 
 -- Importing a statement does not number a document that renders only its code.
 #eval show IO Unit from do

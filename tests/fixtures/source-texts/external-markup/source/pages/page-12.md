@@ -1,0 +1,26 @@
+<!-- Test fixture: stand-in text for Page 12 of the imported paper. Source spans cite line ranges in this file. -->
+Line 2 of Page 12 of the imported paper.
+Line 3 of Page 12 of the imported paper.
+Line 4 of Page 12 of the imported paper.
+Line 5 of Page 12 of the imported paper.
+Line 6 of Page 12 of the imported paper.
+Line 7 of Page 12 of the imported paper.
+Line 8 of Page 12 of the imported paper.
+Line 9 of Page 12 of the imported paper.
+Line 10 of Page 12 of the imported paper.
+Line 11 of Page 12 of the imported paper.
+Line 12 of Page 12 of the imported paper.
+Line 13 of Page 12 of the imported paper.
+Line 14 of Page 12 of the imported paper.
+Line 15 of Page 12 of the imported paper.
+Line 16 of Page 12 of the imported paper.
+Line 17 of Page 12 of the imported paper.
+Line 18 of Page 12 of the imported paper.
+Line 19 of Page 12 of the imported paper.
+Line 20 of Page 12 of the imported paper.
+Line 21 of Page 12 of the imported paper.
+Line 22 of Page 12 of the imported paper.
+Line 23 of Page 12 of the imported paper.
+Line 24 of Page 12 of the imported paper.
+Line 25 of Page 12 of the imported paper.
+Line 26 of Page 12 of the imported paper.

@@ -2522,16 +2522,37 @@ private def buildSourceDocuments
       documents := documents.push stored.data
   pure <| documents.qsort (fun a b => a.id < b.id)
 
+/-- Check a text span against its document's files: the document declares `textRoot`,
+the file exists under it, and the line range lies within the file. -/
+private def validateTextSpan
+    (logError : String → IO Unit) (projectRoot : System.FilePath) (key : String)
+    (document : Informal.Source.Document) (range : Informal.Source.TextRange) : IO Unit := do
+  let some root := document.textRoot
+    | logError s!"Blueprint manifest: source ref for facet {key} gives text range '{range.path}', but source document '{document.id}' declares no textRoot"
+  let file := projectRoot / root / range.path
+  unless ← file.pathExists do
+    logError s!"Blueprint manifest: source ref for facet {key} names text file '{range.path}', which does not exist under textRoot '{root}' of source document '{document.id}'"
+    return
+  let lines := (← IO.FS.lines file).size
+  if range.endLine > lines then
+    logError s!"Blueprint manifest: source ref for facet {key} gives lines {range.startLine}-{range.endLine} of '{range.path}', which has {lines} lines"
+
 private def validateSourceRefs
     (logError : String → IO Unit)
     (documents : Array Informal.Source.Document)
     (inputs : Array SiteInput) : IO Unit := do
+  let projectRoot ← IO.currentDir
   for input in inputs do
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
-        unless documents.any (fun doc => doc.id == sourceRef.document) do
-          let key := PreviewCache.key facet.preview.label facet.preview.facet
+        let key := PreviewCache.key facet.preview.label facet.preview.facet
+        match documents.find? (·.id == sourceRef.document) with
+        | none =>
           logError s!"Blueprint manifest: source ref for facet {key} references unknown source document '{sourceRef.document}'"
+        | some document =>
+          for span in sourceRef.spans do
+            if let some range := span.text then
+              validateTextSpan logError projectRoot key document range
 
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a

@@ -1,0 +1,20 @@
+<!-- Test fixture: stand-in text for Page 17 of the external paper. Source spans cite line ranges in this file. -->
+Line 2 of Page 17 of the external paper.
+Line 3 of Page 17 of the external paper.
+Line 4 of Page 17 of the external paper.
+Line 5 of Page 17 of the external paper.
+Line 6 of Page 17 of the external paper.
+Line 7 of Page 17 of the external paper.
+Line 8 of Page 17 of the external paper.
+Line 9 of Page 17 of the external paper.
+Line 10 of Page 17 of the external paper.
+Line 11 of Page 17 of the external paper.
+Line 12 of Page 17 of the external paper.
+Line 13 of Page 17 of the external paper.
+Line 14 of Page 17 of the external paper.
+Line 15 of Page 17 of the external paper.
+Line 16 of Page 17 of the external paper.
+Line 17 of Page 17 of the external paper.
+Line 18 of Page 17 of the external paper.
+Line 19 of Page 17 of the external paper.
+Line 20 of Page 17 of the external paper.

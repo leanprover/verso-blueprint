@@ -180,6 +180,7 @@ The source body is imported from Markdown.
 title := "External Paper"
 kind := .pdf
 pdf := "source/external-paper.pdf"
+textRoot := "tests/fixtures/source-texts/external-markup"
 %%%
 :::
 
@@ -285,6 +286,7 @@ kind := .pdf
 pdf := "source/imported-paper.pdf"
 pageRoot := "source/pages"
 imageRoot := "source/pages/images"
+textRoot := "tests/fixtures/source-texts/external-markup"
 %%%
 :::
 
