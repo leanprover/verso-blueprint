@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-06
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -82,13 +82,19 @@ one exists.
 | Manual pipeline | [`UPC-0001 Private Xref Domain Export`](./cards/UPC-0001-private-xref-domain-export/README.md) | Verso | high |
 | Manual pipeline | [`UPC-0002 Manual HTML Extension Hooks`](./cards/UPC-0002-manual-html-extension-hooks/README.md) | Verso | high |
 | Manual pipeline | [`UPC-0028 Reserve Retained Traversal IDs`](./cards/UPC-0028-reserve-retained-traversal-ids/README.md) | Verso | medium |
+| Manual pipeline | [`UPC-0035 Private Traversal State, HtmlT Context, and Hover Seeding`](./cards/UPC-0035-private-traversal-state-html-context-and-hover-seeding/README.md) | Verso | high |
 | Manual emission | [`UPC-0015 Single-Owner Compact Xref Emission`](./cards/UPC-0015-single-owner-compact-xref-emission/README.md) | Verso | high |
+| Manual TeX | [`UPC-0031 Manual TeX Preamble Hook and Clean TeX Output`](./cards/UPC-0031-manual-tex-preamble-hook-and-clean-output/README.md) | Verso | medium |
 | HTML serialization | [`UPC-0016 One-Pass HTML Escaping`](./cards/UPC-0016-one-pass-manual-html-escaping/README.md) | Verso | high |
+| HTML serialization | [`UPC-0034 Fix Html.text Ampersand Escaping and Derive BEq Html`](./cards/UPC-0034-html-text-ampersand-escaping-and-beq/README.md) | Verso | high |
 | Manual layout | [`UPC-0003 Wide Content Page Mode`](./cards/UPC-0003-wide-content-page-mode/README.md) | Verso | medium |
 | Manual emission | [`UPC-0027 Ordered Manual Inline Stylesheets`](./cards/UPC-0027-ordered-manual-inline-stylesheets/README.md) | Verso | medium |
 | Browser assets | [`UPC-0004 Structured Runtime Assets`](./cards/UPC-0004-structured-runtime-assets/README.md) | Verso | high |
 | Slides pipeline | [`UPC-0006 Verso Slides Pipeline Hooks`](./cards/UPC-0006-verso-slides-pipeline-hooks/README.md) | verso-slides | medium |
 | Highlighted code | [`UPC-0014 Portable Hover Fragment Transfer`](./cards/UPC-0014-portable-hover-fragment-transfer/README.md) | Verso | medium |
+| Highlighted code | [`UPC-0033 Structural Proof-Body Spans in Highlighted Lean Code`](./cards/UPC-0033-structural-proof-body-spans/README.md) | Verso | medium |
+| Declaration rendering | [`UPC-0029 Standalone Declaration and Docstring Rendering APIs`](./cards/UPC-0029-standalone-declaration-and-docstring-rendering/README.md) | Verso | high |
+| InlineLean blocks | [`UPC-0030 Composable InlineLean Block Elaboration and Highlight Serialization`](./cards/UPC-0030-composable-inline-lean-elaboration/README.md) | Verso | high |
 | Lake build graph | [`UPC-0019 Module-Level Lake Input Dependencies`](./cards/UPC-0019-module-level-lake-input-dependencies/README.md) | Lake | medium |
 | Directive parsing | [`UPC-0011 List-Valued Directive Arguments`](./cards/UPC-0011-list-valued-directive-arguments/README.md) | Verso | medium |
 | Docstring metadata | [`UPC-0022 Expose Inherited Docstring Target Query`](./cards/UPC-0022-expose-inherited-docstring-target/README.md) | Lean | medium |
@@ -96,6 +102,7 @@ one exists.
 | Verso fences | [`UPC-0024 Expose Verso Lean Fence Source Mapping`](./cards/UPC-0024-expose-verso-lean-fence-source-mapping/README.md) | Verso | medium |
 | Module provenance | [`UPC-0025 Loaded-Module Verified Source Query`](./cards/UPC-0025-loaded-module-verified-source-query/README.md) | Lake | medium |
 | Compiled docstrings | [`UPC-0026 Persist Raw Text or a Canonical Docstring Hash`](./cards/UPC-0026-persist-verso-docstring-content/README.md) | Lean | medium |
+| Module system | [`UPC-0032 Module-Aware Coverage-Checked Axiom and Sorry Query`](./cards/UPC-0032-module-aware-axiom-and-sorry-query/README.md) | Lean | high |
 
 ## Triage Candidates
 
