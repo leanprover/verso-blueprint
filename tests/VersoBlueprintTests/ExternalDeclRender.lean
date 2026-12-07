@@ -230,6 +230,28 @@ private def htmlTestContext :
     "before data-verso-hover=\"11\" " ++
     "literal data-bp-external-hover-not-a-marker INLINE after"
 
+-- A row whose docstring the block adopted as its statement carries a note in its
+-- place; other rows, and blocks that adopted nothing, keep their docstrings.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Lean.CoreM Bool from do
+    let opts ← Lean.getOptions
+    let add ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
+    let mul ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.mul)
+    let adopted := Informal.ExternalCode.renderPreviewHtml #[add, mul]
+      (adoptedDocstring? := some `Nat.add) |>.render
+    let plain := Informal.ExternalCode.renderPreviewHtml #[add, mul] |>.render
+    let rows (html : String) := (html.splitOn "<li ").drop 1
+    let adoptedRows := rows adopted
+    pure <|
+      adoptedRows.length == 2 &&
+      (adoptedRows[0]!.contains "bp_external_decl_docstring_adopted" &&
+        adoptedRows[0]!.contains "Its docstring is the statement above.") &&
+      !(adoptedRows[1]!.contains "bp_external_decl_docstring_adopted") &&
+      !plain.contains "bp_external_decl_docstring_adopted" &&
+      !plain.contains "Its docstring is the statement above."
+
 /-- info: true -/
 #guard_msgs in
 #eval

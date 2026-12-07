@@ -85,8 +85,13 @@ private def ensureAdoptedBody (state : Environment.State) (snapshot : Capture.Sn
   let key := source.selectedDocumentKey
   let store := snapshot.renderDocstringBlocks
   let traversal := TraversalIndex.DocstringBlocks.install (Manual.TraverseState.initialize {}) store
-  let resolved := node.adoptedStatement.bind (TraversalIndex.DocstringBlocks.lookup? traversal)
-  ensure (node.adoptedStatement == (if available then some (Capture.docstringBlockKey key) else none) &&
+  let resolved := node.adoptedStatement.bind fun adopted =>
+    TraversalIndex.DocstringBlocks.lookup? traversal adopted.key
+  let data := node.toBlockData
+  let shown := if available then source.adoption.map (·.canonical) else none
+  ensure (node.adoptedStatement.map (·.key) == (if available then some (Capture.docstringBlockKey key) else none) &&
+    node.adoptedStatement.map (·.decl) == shown &&
+    data.shownAdoptedDocstring? == (if data.role == .adoptedStatement then shown else none) &&
     (snapshot.verifiedDocstringBlocks? key).isSome == available &&
     (resolved.map (·.blocks.size)).getD 0 == (if available then 1 else 0))
     s!"Unexpected adopted body visibility for {label}"
@@ -530,7 +535,7 @@ run_cmd liftTermElabM do
         let selected := (model.resolveStatementBlocks? renderNode.defaultStatement).map (·.blocks)
         ensure (toJson selected == toJson expectedBlocks?)
           s!"Default statement mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
-        ensure (renderNode.adoptedStatement ==
+        ensure (renderNode.adoptedStatement.map (·.key) ==
             (if docKind == 3 then some (Capture.docstringBlockKey selectedKey) else none))
           s!"Adoption verification mismatch for docKind={docKind}, hasAuthored={hasAuthored}, hasAttrAssoc={hasAttrAssoc}"
 

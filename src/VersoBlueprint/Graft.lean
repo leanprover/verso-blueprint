@@ -79,7 +79,8 @@ private def renderLeanCodePreviewBody?
     (state : TraverseState)
     (id : Verso.Multi.InternalId)
     (label : Name)
-    (key : String) :
+    (key : String)
+    (adoptedDocstring? : Option Name := none) :
     Doc.Html.HtmlT Verso.Genre.Manual m (Option (Html × Informal.BlockCodeData)) := do
   let some panel ← ExtensionDecode.report? (RenderingResolution.codePanelByKey state key)
     | pure none
@@ -88,7 +89,8 @@ private def renderLeanCodePreviewBody?
     | .externalDecl decl =>
       pure (Informal.ExternalCode.renderPreviewHtml #[decl]
         (Informal.Resolve.resolveInformalDeclHref? state label)
-        (fun decl => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id decl.canonical))
+        (fun decl => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id decl.canonical)
+        adoptedDocstring?)
   pure <| some (body, panel.facts)
 
 private def renderLeanCodeBodies
@@ -102,7 +104,8 @@ private def renderLeanCodeBodies
   let mut bodies := #[]
   let mut facts := {}
   for key in RenderingResolution.codePreviewKeys state resolved do
-    match ← renderLeanCodePreviewBody? goB state id resolved.preview.label key with
+    match ← renderLeanCodePreviewBody? goB state id resolved.preview.label key
+        resolved.data.shownAdoptedDocstring? with
     | none => pure ()
     | some (body, codeData) =>
         if PreviewResources.htmlIsBlank body then

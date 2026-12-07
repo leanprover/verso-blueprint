@@ -1026,6 +1026,11 @@ correspondence claims and reviews. Add a normal `:::proof` to supply
 independently authored proof prose. A declaration list still selects exactly one
 docstring.
 
+The statement's Lean panel does not repeat the adopted docstring: that
+declaration's row shows its signature and a note pointing to the statement.
+Lean-code previews in generated preview data are shared by every block that
+attaches the declaration, so they keep the docstring.
+
 Capture selects the direct docstring from the loaded declaration's compiled
 metadata, including server metadata in module-system imports. Rebuild the owner
 and consuming chapter after a docstring edit. Missing, empty, inherited, or

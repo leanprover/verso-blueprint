@@ -1613,6 +1613,19 @@ a.bp_external_decl_source_path:hover {
   width: auto;
 }
 
+/* A block that adopted this declaration's docstring shows it as its statement; the
+   row's note says so instead of repeating it. Constructor docstrings stay. */
+.bp_external_decl_docstring_adopted .bp_external_decl_body > div.docstring {
+  display: none;
+}
+
+.bp_external_decl_adopted_note {
+  margin: 0.3rem 0 0;
+  color: var(--bp-color-text-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
 .bp_external_decl_rendered div.docstring {
   white-space: normal;
 }
