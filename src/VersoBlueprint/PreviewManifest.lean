@@ -661,8 +661,6 @@ private def graphRuntimeIdModuleMjs : String := include_str "Commands/graph-runt
 
 private def relationPanelModuleMjs : String := include_str "Informal/Block/relation-panel.mjs"
 
-private def blockPartsModuleMjs : String := include_str "Informal/Block/block-parts.mjs"
-
 private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.mjs"
 
 private def previewRuntimeDataModuleFilename : String := "preview-runtime-data.mjs"
@@ -727,7 +725,6 @@ private def pageRuntimeModules : Array (String × String) := #[
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
   ("Commands/graph.mjs", graphRuntimeModuleMjs),
   ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs),
-  ("Informal/Block/block-parts.mjs", blockPartsModuleMjs),
   ("Informal/Block/relation-panel.mjs", relationPanelModuleMjs)
 ]
 
@@ -1210,11 +1207,102 @@ structure PreparedRendererState where private mk ::
   /-- Prepared once before HTML emission, then reused for export. -/
   previewFiles? : Option Files := none
 
+private def blockPartOwner? (state : TraverseState) (container : Manual.Block) :
+    Option (Option (Verso.Multi.InternalId × String)) :=
+  if container.name == ``Informal.Block.groupMetadata then
+    some none
+  else if container.name == `Informal.Block.externalMarkup then
+    match container.data.getObjValAs? String "display" with
+    | .ok "hidden" => some none
+    | .ok _ => none
+    | .error _ => some none
+  else if container.name == ``Informal.Block.informal then
+    match container.id, fromJson? (α := Informal.BlockOccurrence) container.data with
+    | some id, .ok occ => some (some (id, s!"{occ.label}"))
+    | _, _ => none
+  else if container.name == `Informal.Block.informalCode then
+    match container.id, fromJson? (α := Informal.InlineCodeData) container.data with
+    | some id, .ok cdata =>
+      if (Informal.TraversalIndex.Nodes.display? state cdata.label).isSome then
+        some (some (id, s!"{cdata.label}"))
+      else
+        none
+    | _, _ => none
+  else if container.name == `Informal.Block.informalRustCode then
+    match container.id, fromJson? (α := Informal.Rust.InlineCodeData) container.data with
+    | some id, .ok cdata =>
+      if (Informal.TraversalIndex.Nodes.display? state cdata.label).isSome then
+        some (some (id, s!"{cdata.label}"))
+      else
+        none
+    | _, _ => none
+  else
+    none
+
+private partial def flattenBlockSeq (blocks : Array (Doc.Block Manual))
+    (acc : Array (Doc.Block Manual) := #[]) : Array (Doc.Block Manual) :=
+  blocks.foldl (fun a block =>
+    match block with
+    | .concat children => flattenBlockSeq children a
+    | other => a.push other) acc
+
+private partial def collectBlockPartJoinsInSeq (state : TraverseState)
+    (blocks : Array (Doc.Block Manual))
+    (joins : Std.HashMap Verso.Multi.InternalId Informal.BlockPartJoin) :
+    Std.HashMap Verso.Multi.InternalId Informal.BlockPartJoin := Id.run do
+  let flat := flattenBlockSeq blocks
+  let mut joins := joins
+  let mut prev? : Option (Verso.Multi.InternalId × String) := none
+  for block in flat do
+    match block with
+    | .other container children =>
+      match blockPartOwner? state container with
+      | some none => pure ()
+      | some (some (id, owner)) =>
+        if let some (prevId, prevOwner) := prev? then
+          if prevOwner == owner then
+            let prevJoin := (joins.getD prevId {}).merge { continues := true }
+            let currJoin := (joins.getD id {}).merge { joined := true }
+            joins := joins.insert prevId prevJoin
+            joins := joins.insert id currJoin
+        prev? := some (id, owner)
+      | none =>
+        prev? := none
+      if !children.isEmpty then
+        joins := collectBlockPartJoinsInSeq state children joins
+    | .blockquote children =>
+      prev? := none
+      joins := collectBlockPartJoinsInSeq state children joins
+    | .ul items | .ol _ items =>
+      prev? := none
+      for item in items do
+        joins := collectBlockPartJoinsInSeq state item.contents joins
+    | .dl items =>
+      prev? := none
+      for item in items do
+        joins := collectBlockPartJoinsInSeq state item.desc joins
+    | _ =>
+      prev? := none
+  joins
+
+private partial def collectPartBlockPartJoins (state : TraverseState) (part : Part Manual)
+    (joins : Std.HashMap Verso.Multi.InternalId Informal.BlockPartJoin := {}) :
+    Std.HashMap Verso.Multi.InternalId Informal.BlockPartJoin :=
+  let joins := collectBlockPartJoinsInSeq state part.content joins
+  part.subParts.foldl (fun acc sub => collectPartBlockPartJoins state sub acc) joins
+
+/-- Precompute build-time `bp_part_continues` / `bp_part_joined` flags for adjacent
+same-owner Blueprint blocks across the document tree. -/
+def computeBlockPartJoins (state : TraverseState) (text : Part Manual) : TraverseState :=
+  let joins := collectPartBlockPartJoins state text
+  joins.fold (fun st id join => Informal.TraversalIndex.BlockPartJoins.saveData st id join) state
+
 /-- Prepare preview state for a checked document. Retain its text and output
 configuration so emission and post-render steps cannot receive a different pair. -/
 def PreparedRendererState.prepare (document : HtmlDocument) : PreparedRendererState :=
+  let state := computeBlockPartJoins document.state document.text
   PreparedRendererState.mk
-    (PreparedPreviewState.prepare document.state)
+    (PreparedPreviewState.prepare state)
     document.text document.config document.mode none
 
 /-- The underlying traversal state used by Verso's HTML emitters. -/

@@ -208,11 +208,102 @@ def externalCodeEntryTitle (found total missing withGaps : Nat) : String :=
   else
     s!"Lean declarations (all present: {found}/{total})"
 
+private def hasCssClass (classAttr token : String) : Bool :=
+  (classAttr.splitOn " ").any (· == token)
+
+private def bpWrapperOwner? (attrs : Array (String × String)) : Option String := do
+  let (_, cls) ← attrs.find? (·.1 == "class")
+  guard (hasCssClass cls "bp_wrapper")
+  let (_, owner) ← attrs.find? (·.1 == "data-bp-owner")
+  pure owner
+
+private def addHtmlClasses (node : Output.Html) (extra : Array String) : Output.Html :=
+  if extra.isEmpty then
+    node
+  else
+    match node with
+    | .element tag attrs contents => Id.run do
+      let mut foundClass := false
+      let mut updated := Array.mkEmpty (attrs.size + 1)
+      for (k, v) in attrs do
+        if k == "class" then
+          foundClass := true
+          let mut cls := v
+          for tok in extra do
+            if !hasCssClass cls tok then
+              cls := if cls.isEmpty then tok else s!"{cls} {tok}"
+          updated := updated.push (k, cls)
+        else
+          updated := updated.push (k, v)
+      if !foundClass then
+        updated := updated.push ("class", " ".intercalate extra.toList)
+      .element tag updated contents
+    | other => other
+
+private partial def flattenHtmlSeq (html : Output.Html) (acc : Array Output.Html := #[]) :
+    Array Output.Html :=
+  match html with
+  | .seq children => children.foldl (fun a child => flattenHtmlSeq child a) acc
+  | other => acc.push other
+
+/--
+Mark directly adjacent `.bp_wrapper[data-bp-owner]` elements sharing the same owner with
+`bp_part_continues` (on the earlier part) and `bp_part_joined` (on the later part), and
+apply outer cross-block join flags to the first/last wrapper in the sequence.
+-/
+def joinAdjacentHtmlParts (html : Output.Html) (outer : BlockPartJoin := {}) : Output.Html :=
+  let nodes := flattenHtmlSeq html
+  if nodes.isEmpty then
+    .empty
+  else Id.run do
+    let mut addContinues := Array.replicate nodes.size false
+    let mut addJoined := Array.replicate nodes.size false
+    let mut firstElemIdx? : Option Nat := none
+    let mut lastElemIdx? : Option Nat := none
+    let mut lastOwner? : Option (Nat × String) := none
+    for h : i in [0:nodes.size] do
+      match nodes[i] with
+      | .element _ attrs _ =>
+        if firstElemIdx?.isNone then
+          firstElemIdx? := some i
+        lastElemIdx? := some i
+        match bpWrapperOwner? attrs with
+        | some owner =>
+          if let some (prevIdx, prevOwner) := lastOwner? then
+            if prevOwner == owner then
+              addContinues := addContinues.set! prevIdx true
+              addJoined := addJoined.set! i true
+          lastOwner? := some (i, owner)
+        | none =>
+          lastOwner? := none
+      | .raw s =>
+        if !s.trimAscii.isEmpty then
+          lastOwner? := none
+      | _ => pure ()
+    if outer.joined then
+      if let some idx := firstElemIdx? then
+        if let .element _ attrs _ := nodes[idx]! then
+          if (bpWrapperOwner? attrs).isSome then
+            addJoined := addJoined.set! idx true
+    if outer.continues then
+      if let some idx := lastElemIdx? then
+        if let .element _ attrs _ := nodes[idx]! then
+          if (bpWrapperOwner? attrs).isSome then
+            addContinues := addContinues.set! idx true
+    let mut out := Array.mkEmpty nodes.size
+    for h : i in [0:nodes.size] do
+      let mut extra : Array String := #[]
+      if addContinues[i]! then extra := extra.push "bp_part_continues"
+      if addJoined[i]! then extra := extra.push "bp_part_joined"
+      out := out.push (addHtmlClasses nodes[i] extra)
+    if out.size == 1 then out[0]! else .seq out
+
 def mkCodePanel
     (header : CodePanelHeader) (summaryTitle : String)
     (indicator body : Output.Html)
     (attrs : Array (String × String) := #[])
-    (folded : Bool := false) : Output.Html :=
+    (folded : Bool := false)
+    (partJoin : BlockPartJoin := {}) : Output.Html :=
   open Verso.Output.Html in
   let attrs :=
     if folded then attrs else attrs.push ("open", "open")
@@ -223,7 +314,7 @@ def mkCodePanel
     | none, some owner =>
       {{ {{.text header.language}}<span class="bp_code_for">{{.text s!" code for {owner}"}}</span> }}
     | none, none => .text s!"{header.language} code"
-  .element "div" wrapperAttrs {{
+  let panel : Output.Html := .element "div" wrapperAttrs {{
     <details class="bp_code_block bp_code_panel" {{attrs}}>
       <summary class="bp_heading lemma_thmheading" title={{summaryTitle}}>
         <span class="bp_heading_title_row">
@@ -234,5 +325,6 @@ def mkCodePanel
       {{body}}
     </details>
   }}
+  joinAdjacentHtmlParts panel (outer := partJoin)
 
 end Informal

@@ -828,6 +828,28 @@ def saveData (state : TraverseState) (label : Data.Label) (members : Array Data.
 
 end RelatedPanelGroupMembersCache
 
+namespace BlockPartJoins
+
+def spec : StoreSpec := {
+  name := `_versoBlueprintBlockPartJoins
+  kind := .internalIndex
+  key := "block internal ID"
+  value := "adjacency card-join flags (continues / joined) for sibling Blueprint wrappers"
+  summary := "Precomputed build-time card-join classes for adjacent same-owner Blueprint blocks."
+}
+
+def domainName : Name := spec.name
+
+def joinOf (state : TraverseState) (id : Verso.Multi.InternalId) : BlockPartJoin :=
+  (objectData? state domainName (toJson id).compress).getD {}
+
+def saveData (state : TraverseState) (id : Verso.Multi.InternalId) (join : BlockPartJoin) :
+    TraverseState :=
+  if join.isEmpty then state
+  else saveObjectData state domainName (toJson id).compress (toJson join)
+
+end BlockPartJoins
+
 /--
 Code-side inventory of the traversal indexes owned by Blueprint.
 
@@ -855,7 +877,8 @@ def allSpecs : Array StoreSpec := #[
   Bibliography.spec,
   CitationUsages.spec,
   RelatedPanelUsedByCache.spec,
-  RelatedPanelGroupMembersCache.spec
+  RelatedPanelGroupMembersCache.spec,
+  BlockPartJoins.spec
 ]
 
 end Informal.TraversalIndex

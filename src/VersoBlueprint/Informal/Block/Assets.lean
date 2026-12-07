@@ -21,8 +21,8 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   background: var(--bp-color-surface);
 }
 
-/* A node's statement, proof and Lean code, placed together, read as one card: the
-   page marks each part that continues into the next (block-parts.mjs). */
+/* A node's statement, proof and Lean code, placed together, read as one card: Lean
+   marks each part that continues into the next at HTML emission time. */
 .bp_wrapper.bp_part_continues {
   margin-bottom: 0;
   border-bottom-width: 0;

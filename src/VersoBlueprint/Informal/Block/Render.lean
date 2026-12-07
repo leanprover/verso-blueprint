@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Informal.MetadataView
 import VersoBlueprint.Lib.HoverRender
@@ -719,6 +720,7 @@ structure InformalBlockRenderModel where
   companionPanels : Array Verso.Output.Html := #[]
   wrapperClass? : Option String := none
   showHeader : Bool := true
+  partJoin : BlockPartJoin := {}
 
 /--
 Genre-neutral inputs for the reusable Blueprint informal-block shell.
@@ -847,7 +849,9 @@ def htmlClassAttrs (className : String) : Array (String × String) :=
 def renderInformalBlockModel (model : InformalBlockRenderModel) : Verso.Output.Html :=
   let blockHtml := renderInformalBlockHtml model.data model.context model.content
     (showHeader := model.showHeader)
-  let html := Verso.Output.Html.seq (#[blockHtml] ++ model.companionPanels)
+  let html := joinAdjacentHtmlParts
+    (Verso.Output.Html.seq (#[blockHtml] ++ model.companionPanels))
+    (outer := model.partJoin)
   match model.wrapperClass? with
   | some className => Lean.Html.element "div" (htmlClassAttrs className) html
   | none => html
