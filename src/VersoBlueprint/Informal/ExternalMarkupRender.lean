@@ -9,12 +9,13 @@ import MD4Lean
 import VersoBlueprint.Data
 import VersoBlueprint.Html
 import VersoBlueprint.Informal.ExternalMarkupView
+import VersoBlueprint.Stylesheet
 
 namespace Informal.ExternalMarkupRender
 
 open Verso.Genre Manual
 
-def css : String := r##"
+def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_external_markup_node .bp_external_markup_notice {
   margin: 0 0 0.65rem;
   padding: 0.42rem 0.55rem;

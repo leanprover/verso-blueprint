@@ -7,6 +7,7 @@ from playwright.sync_api import Page, expect
 from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
+    open_source_popup,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -101,9 +102,9 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         "A completed statement from page one.",
         "A completed proof from page two.",
     ]
-    for entry, source_page, source_module, source_document in [
-        (statement, "1", "FacetStatement.lean", "facet-paper"),
-        (proof, "2", "FacetProof.lean", "facet-proof-paper"),
+    for entry, source_page, source_module, source_document, source_title in [
+        (statement, "1", "FacetStatement.lean", "facet-paper", "Facet source"),
+        (proof, "2", "FacetProof.lean", "facet-proof-paper", "Proof source"),
     ]:
         assert [span["page"] for source in entry["sources"] for span in source["spans"]] == [source_page]
         assert [source["document"] for source in entry["sources"]] == [source_document]
@@ -111,14 +112,22 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         assert len(entry["leanCodePreviewKeys"]) == (2 if entry["facet"] == "statement" else 1)
         code = entries[entry["leanCodePreviewKeys"][0]]
         assert {source["document"] for source in code["sources"]} == {"facet-paper", "facet-proof-paper"}
+        # The pointer stays where the previous page's popup was hovered; move it
+        # off, or a hover preview opened there can cover this page's chip.
+        page.mouse.move(0, 0)
         page.goto(urljoin(f"{server}/", entry["href"]))
         if entry["facet"] == "proof":
             expect(page.get_by_text("Lean declarations attached to this proof", exact=True)).to_be_visible()
         source_slot = page.locator(":target .bp_extra_slot_source")
-        source_slot.locator(".bp_source_ref_chip").hover()
-        source_preview = source_slot.locator(".bp_source_ref_preview_body")
+        source_preview = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
         expect(source_preview).to_be_visible()
-        expect(source_preview).to_contain_text(f"{source_document} p. {source_page}")
+        # The document is named by its registered title, and its id stays in the tooltip.
+        document = source_preview.locator(".bp_source_ref_panel_document")
+        expect(document).to_have_text(source_title)
+        expect(source_preview.locator(".bp_source_ref_panel_item")).to_have_attribute(
+            "title", f"Source document {source_document}"
+        )
+        expect(source_preview).to_contain_text(f"page {source_page}")
     graph_node = next(
         node for graph in manifest["graphs"] for node in graph["nodes"]
         if node["label"] == label
@@ -133,7 +142,7 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
 
 def test_closing_every_popup_keeps_source_popups_working(named_site, page: Page):
     """Closing every popup at once, as Slides do on each slide change, leaves source
-    popups, which open on hover through CSS alone, able to open again."""
+    popups able to open again."""
     server = named_site("imported-filled-facets")
     errors = record_runtime_errors(page)
     _manifest, entries = manifest_entries(server)
@@ -141,8 +150,8 @@ def test_closing_every_popup_keeps_source_popups_working(named_site, page: Page)
     wait_for_blueprint_render_api(page)
     page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
     source_slot = page.locator(":target .bp_extra_slot_source")
-    source_slot.locator(".bp_source_ref_chip").hover()
-    expect(source_slot.locator(".bp_source_ref_preview_body")).to_be_visible()
+    source_popup = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
+    expect(source_popup.locator(".bp_source_ref_panel_list")).to_be_visible()
     assert_no_runtime_errors(errors)
 
 

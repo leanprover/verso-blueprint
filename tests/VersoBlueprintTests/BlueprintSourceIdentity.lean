@@ -33,6 +33,7 @@ set_option verso.blueprint.numbering "global" in
 %%%
 title := "Original paper"
 pdf := "source/paper.pdf"
+textRoot := "tests/fixtures/source-texts/source-identity"
 %%%
 :::
 
@@ -40,6 +41,7 @@ pdf := "source/paper.pdf"
 %%%
 title := "Independent notes"
 kind := .text
+textRoot := "tests/fixtures/source-texts/source-identity"
 %%%
 :::
 

@@ -350,6 +350,32 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
       ambiguousHtml?.any (hasSubstr · "source 1") &&
       !ambiguousHtml?.any (hasSubstr · "source:")
 
+-- A popup names its document by registered title, keeping the id only in the
+-- tooltip, and links a text span to its lines when the document has a pinned URL.
+#eval show IO Unit from do
+  let notes : Informal.Source.Document := {
+    id := "notes", title := "Lecture Notes", kind := .text
+    textRoot := some "notes", textUrl := some "https://github.com/owner/notes/blob/abc123" }
+  let untitled : Informal.Source.Document := { id := "untitled", kind := .text }
+  let span : Informal.Source.Span := { text := some { path := "src/Main.lean", startLine := 14, endLine := 17 } }
+  let some linked := Informal.renderSourceHeaderExtra? #[{ document := "notes", spans := #[span] }] #[notes]
+    | throw <| IO.userError "source chip missing"
+  let linked := linked.html.render
+  unless hasSubstr linked ">Lecture Notes<" && !hasSubstr linked "<code>notes</code>" &&
+      hasSubstr linked "title=\"Source document notes\"" &&
+      hasSubstr linked "href=\"https://github.com/owner/notes/blob/abc123/src/Main.lean#L14-L17\"" &&
+      hasSubstr linked ">src/Main.lean:14-17</a>" do
+    throw <| IO.userError s!"titled document with a pinned URL rendered wrongly: {linked}"
+  let some plain := Informal.renderSourceHeaderExtra? #[{ document := "untitled", spans := #[span] }] #[untitled]
+    | throw <| IO.userError "source chip missing"
+  let plain := plain.html.render
+  unless hasSubstr plain "<code>untitled</code>" && hasSubstr plain "text src/Main.lean:14-17" &&
+      !hasSubstr plain "<a href" do
+    throw <| IO.userError s!"untitled document without a pinned URL rendered wrongly: {plain}"
+  unless ({ path := "a.lean", startLine := 3, endLine := 3 } : Informal.Source.TextRange).url "https://x/" ==
+      "https://x/a.lean#L3" do
+    throw <| IO.userError "single-line text URL is wrong"
+
 #eval show IO Unit from do
   let cited : Informal.Source.Span := { page := "12", citation := "Lemma 2.1(1)" }
   let uncited : Informal.Source.Span := { page := "13" }
@@ -460,3 +486,16 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
         hasSubstr message "source ref for facet «source.missing»--statement references unknown source document 'missing-paper'"
 
 end Verso.VersoBlueprintTests.BlueprintSource
+
+-- Text paths and textRoot must be relative and stay inside their root.
+#eval show IO Unit from do
+  for path in #["/abs/main.lean", "../outside.lean", "src/../../outside.lean"] do
+    let range : Informal.Source.TextRange := { path, startLine := 1, endLine := 1 }
+    unless range.validationErrors == #[.pathNotRelative "source text path" path] do
+      throw <| IO.userError s!"text path {path} was accepted"
+  let document : Informal.Source.Document := { id := "notes", kind := .text, textRoot := some "../notes" }
+  unless document.validationErrors == #[.pathNotRelative "source document textRoot" "../notes"] do
+    throw <| IO.userError "a textRoot outside the project was accepted"
+  let inside : Informal.Source.Document := { id := "notes", kind := .text, textRoot := some "vendor/notes" }
+  unless inside.validationErrors.isEmpty do
+    throw <| IO.userError "a relative textRoot was rejected"

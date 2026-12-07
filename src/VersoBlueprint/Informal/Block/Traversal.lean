@@ -60,6 +60,7 @@ def registerBlockPreviewData
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock
     isAuthoredStatement := blockData.role == .authoredStatement && !contents.isEmpty
+    relationPanelsOpenOnHover := blockData.relationPanelsOpenOnHover
   }
   let existingPreview? := Informal.TraversalIndex.TraversalPreviews.entry? (← get) previewKey
   let fillsPlaceholder :=

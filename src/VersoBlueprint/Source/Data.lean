@@ -23,11 +23,19 @@ structure DocumentMetadata where
   pdf : Option String := none
   pageRoot : Option String := none
   imageRoot : Option String := none
+  /-- The directory, relative to the project root, that this document's text span paths
+  are relative to. Spans with a text range require it: the build checks each path and
+  line range against the files there, and links them to their pinned lines when the
+  directory is in a GitHub checkout. -/
+  textRoot : Option String := none
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
 
 /-- A source document known to the Blueprint. -/
 structure Document extends DocumentMetadata where
   id : String
+  /-- The pinned URL of `textRoot`, read from its git checkout when the directive is
+  elaborated, such as `https://github.com/owner/repo/blob/<commit>/<root>/`. -/
+  textUrl : Option String := none
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
 
 def DocumentMetadata.toDocument (id : String) (metadata : DocumentMetadata) : Document := {
@@ -53,6 +61,7 @@ inductive ValidationError where
   | pdfBoxYMaxBeyondPageHeight
   | spanMissingLocation
   | refMissingSpan
+  | pathNotRelative (field path : String)
 deriving Inhabited, Repr, BEq, DecidableEq
 
 def ValidationError.message : ValidationError → String
@@ -73,6 +82,8 @@ def ValidationError.message : ValidationError → String
   | .spanMissingLocation =>
       "source spans require a page, source anchor, text range, or PDF location"
   | .refMissingSpan => "source metadata must include at least one source span"
+  | .pathNotRelative field path =>
+      s!"{field} '{path}' must be a relative path that stays inside its root (no leading '/' and no '..')"
 
 instance : ToString ValidationError where
   toString := ValidationError.message
@@ -94,12 +105,19 @@ private def addMany {α : Type} (errors : Array ValidationError) (values : Array
     (validationErrors : α → Array ValidationError) : Array ValidationError :=
   values.foldl (fun errors value => errors ++ validationErrors value) errors
 
+/-- A non-empty relative path with no `..` component, so it stays inside its root. -/
+private def relativePathField (field path : String) : Array ValidationError :=
+  if path.trimAscii.isEmpty then #[.emptyField field]
+  else if path.startsWith "/" || (path.splitOn "/").any (· == "..") then #[.pathNotRelative field path]
+  else #[]
+
 def Document.validationErrors (document : Document) : Array ValidationError :=
   let errors := nonEmptyField "source document id" document.id
   let errors := addOptional errors document.pdf (nonEmptyField "source document pdf")
   let errors := addIf errors (document.kind == .pdf && document.pdf.isNone) .pdfDocumentMissingPath
   let errors := addOptional errors document.pageRoot (nonEmptyField "source document pageRoot")
-  addOptional errors document.imageRoot (nonEmptyField "source document imageRoot")
+  let errors := addOptional errors document.imageRoot (nonEmptyField "source document imageRoot")
+  addOptional errors document.textRoot (relativePathField "source document textRoot")
 
 /-- Text-line range for a source span. Lines are 1-based and inclusive. -/
 structure TextRange where
@@ -110,8 +128,17 @@ structure TextRange where
   endCharacter : Option Nat := none
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
 
+/-- The range's lines under a document's `textUrl`, marked with a GitHub-style
+`#L<start>-L<end>` fragment. -/
+def TextRange.url (range : TextRange) (textUrl : String) : String :=
+  let base := if textUrl.endsWith "/" then textUrl else textUrl ++ "/"
+  let lines :=
+    if range.startLine == range.endLine then s!"L{range.startLine}"
+    else s!"L{range.startLine}-L{range.endLine}"
+  s!"{base}{range.path}#{lines}"
+
 def TextRange.validationErrors (range : TextRange) : Array ValidationError :=
-  let errors := nonEmptyField "source text path" range.path
+  let errors := relativePathField "source text path" range.path
   let errors := addIf errors (range.startLine == 0) .textStartLineNotOneBased
   let errors := addIf errors (range.endLine == 0) .textEndLineNotOneBased
   let errors := addIf errors (range.startLine > range.endLine) .textStartLineAfterEndLine

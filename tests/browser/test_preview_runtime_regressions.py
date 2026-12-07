@@ -8,6 +8,7 @@ from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
     open_relation_popup,
+    open_source_popup,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -97,7 +98,11 @@ class TestPreviewRuntimeRegressions:
         expect(missing.locator("a.bp_relation_target")).to_have_attribute("href", blank_link.get_attribute("href"))
         heading = single.locator(".bp_relation_preview_heading")
         expect(heading.locator(".bp_relation_badge_intent_technical")).to_be_visible()
-        expect(heading.locator(".bp_relation_preview_status .bp_relation_status")).to_have_count(1)
+        status = heading.locator(".bp_relation_preview_status .bp_relation_status")
+        expect(status).to_have_count(1)
+        # The mark itself shows, not only its wrapper.
+        expect(status).to_be_visible()
+        expect(status).to_have_text(re.compile(r"\S"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")
@@ -1915,12 +1920,19 @@ class TestPreviewRuntimeRegressions:
         span = source_ref["spans"][0]
         page_less_span = source_ref["spans"][1]
 
+        # textUrl is read from the fixture's git checkout: its remote and commit.
+        text_url = source_document.pop("textUrl")
+        assert re.fullmatch(
+            r"https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/source/",
+            text_url,
+        ), text_url
         assert source_document == {
             "id": "custom-client-paper",
             "imageRoot": "source/pages/images",
             "kind": "pdf",
             "pageRoot": "source/pages",
             "pdf": "source/paper.pdf",
+            "textRoot": "source",
             "title": "Representation Theory",
         }
         assert entry["targetKind"] == "block"
@@ -1931,7 +1943,7 @@ class TestPreviewRuntimeRegressions:
         assert span["page"] == "42"
         assert span["anchor"] == "thm:custom-client"
         assert span["citation"] == "Theorem 4.2"
-        assert span["text"]["path"] == "source/pages/page-42.md"
+        assert span["text"]["path"] == "pages/page-42.md"
         assert span["text"]["startLine"] == 10
         assert span["text"]["endLine"] == 12
         assert span["pdf"]["path"] == "source/pages/page-42.pdf"
@@ -1953,7 +1965,7 @@ class TestPreviewRuntimeRegressions:
             "text": {
                 "endCharacter": None,
                 "endLine": 82,
-                "path": "source/custom-client.tex",
+                "path": "custom-client.tex",
                 "startCharacter": None,
                 "startLine": 80,
             },
@@ -2749,22 +2761,33 @@ class TestPreviewRuntimeRegressions:
         uses_bottom = uses_box["y"] + uses_box["height"]
         assert abs(source_bottom - uses_bottom) < 1
 
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
         expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Source provenance")
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("Original source")
+        # The placement engine keeps the popup inside the viewport, beside its chip.
+        panel_box = require_box(panel)
+        viewport = page.viewport_size
+        assert panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= viewport["width"]
 
-        body = panel.locator(".bp_source_ref_preview_body").first
-        expect(body).to_contain_text("custom-client-paper")
-        expect(body).to_contain_text("custom-client-paper p. 42")
+        body = panel.locator(".bp_source_ref_panel_list").first
+        expect(body.locator(".bp_source_ref_panel_document")).to_have_text("Representation Theory")
         expect(body).to_contain_text("citation Theorem 4.2")
         expect(body).to_contain_text("anchor thm:custom-client")
-        expect(body).to_contain_text("source/pages/page-42.md:10-12")
+        expect(body).to_contain_text("page 42")
+        # The document's textRoot is in a GitHub checkout, so each text span links to its
+        # lines at the checkout's commit.
+        text_link = body.get_by_role("link", name="pages/page-42.md:10-12")
+        expect(text_link).to_have_attribute(
+            "href",
+            re.compile(
+                r"^https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/"
+                r"tests/test_blueprints/preview_runtime_showcase/source/pages/page-42\.md#L10-L12$"
+            ),
+        )
         expect(body).to_contain_text("source/pages/page-42.pdf")
         expect(body).to_contain_text("anchor itm:custom-client")
-        expect(body).to_contain_text("source/custom-client.tex:80-82")
+        expect(body).to_contain_text("custom-client.tex:80-82")
         expect(statement.locator(".bp_label").first).to_have_text("3.1")
 
         assert_no_runtime_errors(errors)
@@ -2780,11 +2803,9 @@ class TestPreviewRuntimeRegressions:
         source_slot = statement.locator(".bp_extra_slot_source").first
         chip = source_slot.locator(".bp_source_ref_chip").first
         expect(chip).to_have_text("source 1")
-        chip.hover()
-
-        panel = source_slot.locator(".bp_source_ref_panel").first
+        panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
-        body = panel.locator(".bp_source_ref_preview_body").first
+        body = panel.locator(".bp_source_ref_panel_list").first
         expect(body).to_contain_text("citation Remark A")
         expect(body).to_contain_text("page 42")
         expect(body).to_contain_text("page 43")
@@ -2911,7 +2932,7 @@ class TestPreviewRuntimeRegressions:
             '.bp_wrapper.bp_kind_theorem_wrapper[title="used_grouped_proof_panel"]'
         ).first
         expect(statement.locator(".bp_extra_slot_group .bp_relation_chip").first).to_have_text(
-            "group"
+            "Preview relation group."
         )
         statement_uses_chip = statement.locator(".bp_extra_slot_uses .bp_relation_chip").first
         expect(statement_uses_chip).to_have_text("uses 0")
@@ -2940,6 +2961,39 @@ class TestPreviewRuntimeRegressions:
         assert abs(statement_uses_box["x"] - proof_uses_box["x"]) < 1
         assert abs(text_baseline(proof.locator(".bp_caption").first) - text_baseline(chip)) < 1
 
+        assert_no_runtime_errors(errors)
+
+    def test_closing_every_popup_cancels_a_popup_still_loading(self, server: str, page: Page):
+        """A popup whose content is still loading when every popup is closed, as Slides
+        do on each slide change, stays closed when the content arrives."""
+        errors = record_runtime_errors(page)
+        held = []
+        page.route("**/-verso-data/blueprint-html-cache.json", lambda route: held.append(route))
+        page.goto(f"{server}/Blueprint-Summary/")
+        wait_for_blueprint_render_api(page)
+        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+
+        trigger = page.locator(
+            '.bp_summary_item_head '
+            '.bp_summary_preview_wrap_active'
+            '[data-bp-preview-key="externalMarkup:custom_client_external_markdown"]'
+        ).first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+        for _ in range(50):
+            if held:
+                break
+            page.wait_for_timeout(100)
+        assert held, "the popup must be waiting on the preview cache"
+
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document); return true;"))
+        for route in held:
+            route.continue_()
+        page.wait_for_timeout(800)
+
+        # The pointer never left the trigger, so only the dismissal keeps it closed.
+        expect(page.locator(".bp_summary_preview_panel:not([hidden])")).to_have_count(0)
         assert_no_runtime_errors(errors)
 
     def test_bibliography_hover_does_not_throw_and_opens_panel(self, server: str, page: Page):

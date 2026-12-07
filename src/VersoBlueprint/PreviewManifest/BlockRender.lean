@@ -58,6 +58,8 @@ structure RenderConfig where
   titleRowAttrs? :
     Entry → Option (Array (String × String)) := fun _ => none
   relationPanels : RelationPanelsConfig := {}
+  /-- The site's source documents, so source popups name them by title. -/
+  sourceDocuments : Array Informal.Source.Document := #[]
 
 /-- Per-node render options for a preview-data-backed Blueprint block. -/
 structure RenderOptions where
@@ -92,7 +94,8 @@ private def renderRelatedPanel
     Html :=
   let panelEntries := Informal.PreviewManifest.relatedPanelEntries
     entries currentLabel (cfg.idPrefix kind entry) statusOf
-  Informal.RelatedPanel.renderPanel (cfg.apply kind panelCfg) owner panelEntries
+  Informal.RelatedPanel.renderPanel ((cfg.apply kind panelCfg).forBlock entry.blockData) owner
+    panelEntries
 
 private def entryOwner (entry : Entry) : Informal.RelatedPanel.PanelOwner :=
   { title := entry.title, label := entry.label, href := entry.href }
@@ -211,6 +214,7 @@ def renderWithRenderedContent
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
         (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData group? statusOf)
         (sourceRefs := entry.sources)
+        (sourceDocuments := cfg.sourceDocuments)
         (folded := blockData.foldInformalShell)
       content := #[content.body]
       companionPanels := #[codePanel]

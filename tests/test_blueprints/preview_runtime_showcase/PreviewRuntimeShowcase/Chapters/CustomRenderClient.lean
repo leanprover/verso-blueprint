@@ -488,6 +488,7 @@ kind := .pdf
 pdf := "source/paper.pdf"
 pageRoot := "source/pages"
 imageRoot := "source/pages/images"
+textRoot := "source"
 %%%
 :::
 
@@ -501,7 +502,7 @@ source := {
       anchor := "thm:custom-client"
       citation := "Theorem 4.2"
       text := some {
-        path := "source/pages/page-42.md"
+        path := "pages/page-42.md"
         startLine := 10
         endLine := 12
       }
@@ -523,7 +524,7 @@ source := {
       anchor := "itm:custom-client"
       citation := "Theorem 4.2"
       text := some {
-        path := "source/custom-client.tex"
+        path := "custom-client.tex"
         startLine := 80
         endLine := 82
       }

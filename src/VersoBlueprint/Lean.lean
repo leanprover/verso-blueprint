@@ -196,10 +196,12 @@ private def getDefinedDeclsImpl (fileMap : FileMap) (before after : Environment)
     let sourceLocation := match ← Data.SourceLocation.ofSyntax? commandStx with
       | some location => Data.SourceLocationResult.found location
       | none => Data.SourceLocationResult.unavailable s!"inline Lean declaration source location unavailable for {name}"
+    let kind := Data.DeclarationKind.ofConstantInfo (← getEnv) info
     match info with
     | .thmInfo _ =>
       theorems := theorems.push ({
         name
+        kind
         sourceLocation
         commandIndex
         commandLines
@@ -208,6 +210,7 @@ private def getDefinedDeclsImpl (fileMap : FileMap) (before after : Environment)
     | _ =>
       defs := defs.push ({
         name
+        kind
         sourceLocation
         commandIndex
         commandLines

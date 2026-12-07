@@ -120,6 +120,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               getDeclHref
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
+              (adoptedDocstring? := data.shownAdoptedDocstring?)
         let content ←
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
@@ -139,6 +140,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             (proofOf? := some (data.display s).title)
             (attrs := attrs)
             (headerExtras := headerExtras)
+            (sourceDocuments :=
+              Informal.TraversalIndex.SourceDocuments.forRefs s data.sourceRef.toArray)
             (folded := data.foldInformalShell)
           content
           companionPanels := #[externalPanel]
@@ -159,8 +162,8 @@ block_extension Block.informal (data : BlockOccurrence) where
     | some occurrence =>
       if occurrence.role == .adoptedStatement then
         let state ← get
-        let selected := (TraversalIndex.Nodes.node? state occurrence.label).bind (·.adoptedStatement) |>.bind
-          (TraversalIndex.DocstringBlocks.lookup? state)
+        let adopted := (TraversalIndex.Nodes.node? state occurrence.label).bind (·.adoptedStatement)
+        let selected := adopted.bind fun adopted => TraversalIndex.DocstringBlocks.lookup? state adopted.key
         if let some updated ← splicePreparedBlocksIfChanged id
             (Block.informal occurrence) contents selected #[(occurrence.label, "statement")] then
           return some updated
@@ -293,6 +296,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
       sourceLocation
       foldProofBlock := verso.blueprint.foldProofBlocks.get opts
       foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
+      relationPanelsOpenOnHover := verso.blueprint.relationPanels.openOnHover.get opts
       count
       numberingMode := numberingMode opts
       subNumberingPrefix := subNumberingPrefix opts

@@ -343,7 +343,7 @@ open Informal
 #doc (Manual) "Addition" =>
 
 :::group "addition_core"
-Core statements about addition on natural numbers.
+Addition basics
 :::
 
 :::author "project_author" (name := "Project Author")
@@ -1026,6 +1026,11 @@ correspondence claims and reviews. Add a normal `:::proof` to supply
 independently authored proof prose. A declaration list still selects exactly one
 docstring.
 
+The statement's Lean panel does not repeat the adopted docstring: that
+declaration's row shows its signature and a note pointing to the statement.
+Lean-code previews in generated preview data are shared by every block that
+attaches the declaration, so they keep the docstring.
+
 Capture selects the direct docstring from the loaded declaration's compiled
 metadata, including server metadata in module-system imports. Rebuild the owner
 and consuming chapter after a docstring edit. Missing, empty, inherited, or
@@ -1306,7 +1311,7 @@ This phase stores the source-document catalog and source spans for each
 statement/proof facet.
 Generated Blueprint node shells show a compact source chip when a node has
 source provenance. The chip opens a lightweight source preview with the
-document id and recorded span details. Fuller source review interfaces such as
+document's title and recorded span details. Fuller source review interfaces such as
 PDF page viewers, crop overlays, and side-by-side text review remain interface
 work for clients or later Blueprint UI.
 
@@ -1324,6 +1329,28 @@ imageRoot := "source/pages/images"
 %%%
 :::
 ````
+
+A span may give a text range: a file path and its lines. Such spans require
+their document to set `textRoot`, the directory, relative to the project root,
+that the paths are relative to, for example a checkout of the source's
+repository:
+
+````md
+:::source_document "grh-public-theorems"
+%%%
+title := "Public GRH theorems"
+kind := .text
+textRoot := "riemann-hypothesis"
+%%%
+:::
+````
+
+Paths and `textRoot` must be relative and may not leave their root with `..`.
+The build checks that each file exists under `textRoot` and that its line
+range lies within it. When `textRoot` is inside a GitHub checkout, the source
+popup links each text span to its lines at the checkout's current commit,
+using GitHub's `#L<start>-L<end>` fragment; otherwise the span is shown
+without a link.
 
 Attach source provenance to a Blueprint node with a leading metadata block
 inside the node directive. The metadata block must be the first block in the
@@ -1474,9 +1501,12 @@ Use `:::group` to define reusable group metadata:
 
 ```md
 :::group "group_1"
-Core statements for the first chapter.
+First chapter
 :::
 ```
+
+The body is the group's title. Keep it short: the group chip in each member's
+header shows it.
 
 Use `:::author` to define author metadata:
 
@@ -1519,6 +1549,8 @@ uses, used by, external-markup badge, then Lean status. The statement `uses`
 chip shows statement-side dependencies; proof headers show their own `uses`
 chip for proof-side dependencies on the same label. This keeps prerequisites
 for the statement and prerequisites used only by the proof visually distinct.
+The group chip shows the title of a declared `:::group`, cut short when it is
+long; its tooltip and popup give the whole title.
 When local or external Lean material is available, the rendered page links or
 previews the associated content. A uses popup covers one facet, so its rows
 show only non-default dependency origin or intent badges; used-by rows also
@@ -1529,10 +1561,11 @@ grafts, use the same rule. Statement headers retain empty dependency chips and a
 missing Lean association indicator; proof headers show their own dependencies
 without repeating statement-only group, used-by, markup, or Lean status controls.
 
-Relation chips open a popup on click. Custom renderers can set
-`PanelConfig.openMode` to `.hover` (the package default is the Lean constant
-`RelatedPanel.relationPanelOpenMode`, not a document option); a click then pins
-the popup. The popup closes
+Relation chips open a popup on click. A document that sets
+`verso.blueprint.relationPanels.openOnHover` opens them when the pointer rests on
+the chip instead, and closes them when it leaves; a click then keeps the popup
+open. Custom renderers choose with `PanelConfig.openMode`, or take the block's
+choice with `PanelConfig.forBlock`. The popup closes
 with Escape, its close button, or a click outside it. Opened from the keyboard,
 it takes focus to its first row, and closing it with focus inside returns focus
 to the chip. The popup header names the relation and its count (`Statement uses
@@ -2215,6 +2248,12 @@ prefixes with document-order block counts.
   - renders Lean, Rust, and external code panels as collapsed disclosure blocks,
     including panels produced by attribute-owned `{blueprint_node}` placements
     and `{includeBlueprintModule}`
+- `verso.blueprint.relationPanels.openOnHover`
+  - default: `false`
+  - opens each block's relation popups (uses, used by, group) on hover rather
+    than on click; a click still keeps a popup open. Grafts, Slides, and
+    `{blueprint_node}` placements follow the option in effect where the block,
+    or the placement, is elaborated
 - `verso.blueprint.trimTeXLabelPrefix`
   - default: `false`
   - trims TeX-style label prefixes when deriving Lean names

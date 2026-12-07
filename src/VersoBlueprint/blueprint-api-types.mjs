@@ -178,6 +178,8 @@
  * @property {string | null} pdf Source PDF path, or `null` when the document is not PDF-backed.
  * @property {string | null} pageRoot Root for extracted source pages, or `null` when unavailable.
  * @property {string | null} imageRoot Root for extracted page images, or `null` when unavailable.
+ * @property {string | null} textRoot Directory, relative to the project root, that text span paths are relative to, or `null` when the document has no text spans.
+ * @property {string | null} textUrl Pinned URL of `textRoot`, or `null` when it is not in a GitHub checkout.
  */
 
 /**
@@ -298,11 +300,17 @@
  */
 
 /**
+ * A declaration's kind as readers name it: Lean's kernel kind, with structures,
+ * classes and instances named as such.
+ * @typedef {"definition" | "theorem" | "axiom" | "opaque" | "quotient" | "inductive" | "constructor" | "recursor" | "structure" | "class" | "instance"} BlueprintDeclarationKind
+ */
+
+/**
  * Declaration display snapshots retained even without a visible code panel.
  * These provider facts support inventory and rendering; the current admitted
  * node assessment and its requirements remain the validation authority.
  * @typedef {Object} BlueprintCodeData
- * @property {{definedDefs: Array<{name: string, provedStatus: BlueprintProvedStatus}>, definedTheorems: Array<{name: string, provedStatus: BlueprintProvedStatus}>}} literateDeclarations
+ * @property {{definedDefs: Array<{name: string, kind: BlueprintDeclarationKind, provedStatus: BlueprintProvedStatus}>, definedTheorems: Array<{name: string, kind: BlueprintDeclarationKind, provedStatus: BlueprintProvedStatus}>}} literateDeclarations
  * @property {Array<{canonical: string, present: boolean, provedStatus: BlueprintProvedStatus | null}>} externalDecls Registration-time source inventory.
  * @property {Array<{0: string, 1: (BlueprintProvedStatus | null), length: number}>} externalChecks Per-declaration results from the current capture.
  */

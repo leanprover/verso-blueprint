@@ -56,7 +56,7 @@ lake exe vbp query status thm:main --site _out/site-v437 > _out/status-main-v437
 
 ## 3. Required Setup Changes in `v4.37`
 
-Most existing Blueprint projects need at most two setup edits to build on `v4.37`:
+Most existing Blueprint projects need at most three setup edits to build on `v4.37`:
 
 ### A. Configure `verso.blueprint.project`
 
@@ -89,6 +89,28 @@ def main (args : List String) : IO UInt32 :=
 ```
 
 (`4000000` is a tested setting for Sphere Packing.)
+
+### C. Give Text Source Spans a `textRoot`
+
+A source span's text range (`text := some { path, startLine, endLine }`) now
+names a real file. Its `:::source_document` must set `textRoot`, the directory,
+relative to the project root, that the paths are relative to. The build fails
+when a text span's document has no `textRoot`, when the file does not exist
+under it, or when the line range runs past the end of the file. Paths and
+`textRoot` must be relative and may not leave their root with `..`.
+
+```lean
+:::source_document "grh-public-theorems"
+%%%
+title := "Public GRH theorems"
+kind := .text
+textRoot := "riemann-hypothesis"
+%%%
+:::
+```
+
+When `textRoot` is in a GitHub checkout, the source popup links each text span
+to its lines at the checkout's current commit.
 
 ## 4. Migrating Dependency Axes (`uses` vs `:::proof` vs `bpref`)
 

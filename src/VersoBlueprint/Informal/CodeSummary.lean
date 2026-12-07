@@ -98,6 +98,10 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
   items.map fun item =>
     let view := declarationStatusPresentation item.status item.present
     let (markSuffix, markSymbol) := declarationStatusMark item.status item.present
+    -- An axiom's status already says it is axiom-like; its kind would repeat that.
+    let kindText :=
+      if item.kindText == Data.DeclarationKind.axiom.text && item.status.any (·.isAxiomLike) then ""
+      else item.kindText
     let nameNode : Output.Html :=
       let txt := {{<code>{{.text s!"{item.displayName}"}}</code>}}
       match item.href with
@@ -113,8 +117,8 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
           <span class="bp_code_status_symbol">{{.text markSymbol}}</span>
         </span>
         <span class="bp_code_decl_name">{{nameNode}}</span>
-        {{if item.kindText.isEmpty then .empty else
-          {{<span class="bp_code_decl_kind">{{.text item.kindText}}</span>}}}}
+        {{if kindText.isEmpty then .empty else
+          {{<span class="bp_code_decl_kind">{{.text kindText}}</span>}}}}
         <span class={{s!"bp_code_decl_status {view.codeDeclClass}"}}>
           {{.text view.summaryText}}
         </span>
@@ -147,10 +151,7 @@ private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDecl
       previewName := decl.name
       previewLookupKey?
       href := hrefOf decl.name
-      -- Inline code lists theorems apart from every other declaration, so this list
-      -- also holds axioms and opaque constants. Their status already says
-      -- "axiom-like (no body)", so they get no kind rather than "definition".
-      kindText := if decl.provedStatus.isAxiomLike then "" else "definition"
+      kindText := decl.kind.text
       status := some decl.provedStatus
     }
   let theoremLikes := definedTheorems.map fun decl =>
@@ -159,7 +160,7 @@ private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDecl
       previewName := decl.name
       previewLookupKey?
       href := hrefOf decl.name
-      kindText := "theorem"
+      kindText := decl.kind.text
       status := some decl.provedStatus
     }
   defs ++ theoremLikes
@@ -363,27 +364,16 @@ private def codeSummaryText (label : Data.Label)
   if definedDefs.isEmpty && definedTheorems.isEmpty then
     s!"{label}"
   else
-    let definedDefNames := definedDefs.map (·.name)
-    let definedTheoremNames := definedTheorems.map (·.name)
-    let defs :=
-      if definedDefNames.isEmpty then
-        "none"
-      else
-        String.intercalate ", " (definedDefNames.toList.map toString)
-    let thms :=
-      if definedTheoremNames.isEmpty then
-        "none"
-      else
-        String.intercalate ", " (definedTheoremNames.toList.map toString)
     let summaryItems := inlineDeclSummaryItems definedDefs definedTheorems (fun _ => none)
+    let decls := String.intercalate ", " <| summaryItems.toList.map fun item =>
+      s!"{item.displayName} ({item.kindText})"
     let sorries := incompleteSummaryItems summaryItems
     let sorriesTxt :=
       if sorries.isEmpty then
         "none"
       else
         String.intercalate ", " (sorries.toList.map fun item => s!"{item.displayName} [{declSummaryStatusText item}]")
-    -- Inline code lists theorems apart from every other declaration, axioms included.
-    s!"{label}\nLean theorems/lemmas: {thms}\nOther Lean declarations: {defs}\nIncomplete source snapshots: {sorriesTxt}"
+    s!"{label}\nLean declarations: {decls}\nIncomplete source snapshots: {sorriesTxt}"
 
 private def isProvedStatus : Data.ProvedStatus → Bool
   | .proved => true

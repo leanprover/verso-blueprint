@@ -7,10 +7,11 @@ Author: Emilio J. Gallego Arias
 import VersoManual
 import VersoBlueprint.Commands.Common
 import VersoBlueprint.PageBehavior
+import VersoBlueprint.Stylesheet
 
 namespace Informal.Block.Assets
 
-def css : String := r##"
+def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_wrapper {
   scroll-margin-top: 1rem;
   margin: 0.85rem 0;
@@ -111,6 +112,16 @@ def css : String := r##"
 
 .bp_extra_slot_group {
   grid-area: group;
+}
+
+/* The group chip names its group; a long title is cut short, and the chip's
+   tooltip and popup give it whole. */
+.bp_extra_slot_group .bp_relation_chip {
+  display: inline-block;
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 
 .bp_extra_slot_uses {
@@ -1130,19 +1141,12 @@ a.bp_relation_target:hover {
   }
 }
 
-/* Source provenance is static: its popup shows while its chip is hovered or focused. */
-.bp_source_ref_wrap > .bp_preview_panel.bp_source_ref_panel {
-  display: none;
-  position: absolute;
-  top: calc(100% + 0.4rem);
-  right: 0;
-  z-index: 26;
+/* The page runtime builds the source provenance panel and places it beside its chip. */
+.bp_preview_panel.bp_source_ref_panel {
+  position: fixed;
+  z-index: 36;
   width: min(32rem, calc(100vw - 1.5rem));
   max-height: min(24rem, 70vh);
-}
-
-.bp_source_ref_wrap:is(:hover, :focus-within) > .bp_preview_panel.bp_source_ref_panel {
-  display: flex;
 }
 
 .bp_source_ref_panel_list {
@@ -1166,21 +1170,6 @@ a.bp_relation_target:hover {
 }
 
 .bp_source_ref_panel_document {
-  display: flex;
-  align-items: baseline;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  color: var(--bp-color-text-strong);
-}
-
-.bp_source_ref_panel_key {
-  color: var(--bp-color-text-faint);
-  font-size: 0.66rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.bp_source_ref_panel_summary {
   color: var(--bp-color-text-strong);
   font-weight: 700;
 }
@@ -1624,6 +1613,19 @@ a.bp_external_decl_source_path:hover {
   width: auto;
 }
 
+/* A block that adopted this declaration's docstring shows it as its statement; the
+   row's note says so instead of repeating it. Constructor docstrings stay. */
+.bp_external_decl_docstring_adopted .bp_external_decl_body > div.docstring {
+  display: none;
+}
+
+.bp_external_decl_adopted_note {
+  margin: 0.3rem 0 0;
+  color: var(--bp-color-text-muted);
+  font-size: 0.82rem;
+  font-style: italic;
+}
+
 .bp_external_decl_rendered div.docstring {
   white-space: normal;
 }
@@ -1742,6 +1744,13 @@ div.theorem-style-plain div[class$="_thmheading"] {
 div.theorem-style-plain div[class$="_thmcontent"] {
   font-style: italic;
   font-weight: normal;
+}
+
+/* Code is set upright inside an italic statement: a slanted monospace name reads
+   as a different identifier. */
+.bp_wrapper.bp_style_plain .bp_content code,
+div.theorem-style-plain div[class$="_thmcontent"] code {
+  font-style: normal;
 }
 
 .bp_wrapper.bp_style_definition .bp_heading,

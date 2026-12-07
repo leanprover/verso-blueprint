@@ -581,7 +581,7 @@ run_cmd liftTermElabM do
         document := ⟨⟨some `lean, `blueprintFixtures⟩, path⟩
         source := .found { path, range := default }
         format := `lean
-        payload := .leanInline { moduleName, definedDefs := #[{ name := native }] } }
+        payload := .leanInline { moduleName, definedDefs := #[{ kind := .defn, name := native }] } }
       let some _ ← Environment.contribute label { sources := #[selection] }
         | throwError "Inline test registration rejected"
     let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))

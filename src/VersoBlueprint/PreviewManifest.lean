@@ -37,6 +37,7 @@ import VersoBlueprint.Source.Data
 import VersoBlueprint.TeX.Cleanup
 import VersoBlueprint.TeX.Pdf
 import VersoBlueprint.TraversalIndex
+import VersoBlueprint.Stylesheet
 
 namespace Informal.PreviewManifest
 
@@ -61,7 +62,7 @@ private def readJsonFileAs [FromJson α] (path : System.FilePath) (description :
     IO α := do
   decodeJsonAs path description (← readJsonFile path description)
 
-private def buildMetadataCss : String := r##"
+private def buildMetadataCss : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##"
 .bp_build_metadata {
   display: flex;
   flex-wrap: wrap;
@@ -604,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 19
+def manifestInternalSchemaVersion : Nat := 20
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -909,6 +910,8 @@ structure Entry extends Informal.BlockMetadata where
   foldProofBlock : Bool := false
   /-- Whether the associated Lean code panel is collapsed for this canonical traversal entry. -/
   foldCodeBlock : Bool := false
+  /-- Whether this entry's relation popups open on hover rather than on click. -/
+  relationPanelsOpenOnHover : Bool := false
   /-- Raw external markup attachments keyed by language and slot. -/
   externalMarkup : Array Informal.Data.ExternalMarkup := #[]
   /-- Original-source provenance attached to this entry. Lean entries may aggregate several nodes. -/
@@ -948,6 +951,7 @@ def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssess
   sourceLocation := entry.sourceLocation
   foldProofBlock := entry.foldProofBlock
   foldCodeBlock := entry.foldCodeBlock
+  relationPanelsOpenOnHover := entry.relationPanelsOpenOnHover
   count := 0
 }
 
@@ -1242,9 +1246,11 @@ structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
   groupsByLabel : Std.HashMap Name GroupRelation := {}
+  sourceDocuments : Array Informal.Source.Document := #[]
 deriving Inhabited
 
 def Index.ofFile (file : File) : Index := {
+  sourceDocuments := file.sourceDocuments
   entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
   nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
   groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
@@ -2206,6 +2212,7 @@ private def blockSemanticManifestEntry
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
     foldProofBlock := preview.foldProofBlock
     foldCodeBlock := preview.foldCodeBlock
+    relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
     externalMarkup
     sources := preview.sourceRef.toArray
     uses := buildUsesRelations state blockData
@@ -2301,6 +2308,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let selected ← ExternalMarkupRender.selected? markupConfig markup
     let heading := entry.heading
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData heading.caption heading.label selected markup entry.sources
+      (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
     return { key := entry.key, html := .raw html : RenderedResource }
   return (some (entry, resource), hovers)
@@ -2514,16 +2522,37 @@ private def buildSourceDocuments
       documents := documents.push stored.data
   pure <| documents.qsort (fun a b => a.id < b.id)
 
+/-- Check a text span against its document's files: the document declares `textRoot`,
+the file exists under it, and the line range lies within the file. -/
+private def validateTextSpan
+    (logError : String → IO Unit) (projectRoot : System.FilePath) (key : String)
+    (document : Informal.Source.Document) (range : Informal.Source.TextRange) : IO Unit := do
+  let some root := document.textRoot
+    | logError s!"Blueprint manifest: source ref for facet {key} gives text range '{range.path}', but source document '{document.id}' declares no textRoot"
+  let file := projectRoot / root / range.path
+  unless ← file.pathExists do
+    logError s!"Blueprint manifest: source ref for facet {key} names text file '{range.path}', which does not exist under textRoot '{root}' of source document '{document.id}'"
+    return
+  let lines := (← IO.FS.lines file).size
+  if range.endLine > lines then
+    logError s!"Blueprint manifest: source ref for facet {key} gives lines {range.startLine}-{range.endLine} of '{range.path}', which has {lines} lines"
+
 private def validateSourceRefs
     (logError : String → IO Unit)
     (documents : Array Informal.Source.Document)
     (inputs : Array SiteInput) : IO Unit := do
+  let projectRoot ← IO.currentDir
   for input in inputs do
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
-        unless documents.any (fun doc => doc.id == sourceRef.document) do
-          let key := PreviewCache.key facet.preview.label facet.preview.facet
+        let key := PreviewCache.key facet.preview.label facet.preview.facet
+        match documents.find? (·.id == sourceRef.document) with
+        | none =>
           logError s!"Blueprint manifest: source ref for facet {key} references unknown source document '{sourceRef.document}'"
+        | some document =>
+          for span in sourceRef.spans do
+            if let some range := span.text then
+              validateTextSpan logError projectRoot key document range
 
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
@@ -2745,16 +2774,20 @@ def handleCliFlags
       pure (none, options, externalMarkupConfig)
 
 /--
-Blueprint's stylesheets in a fixed order. Emitted last, these win specificity ties
-against Verso's rules.
+Blueprint's own stylesheets, the ones marked by `Informal.Stylesheet.mark`, in a fixed
+order: by rank, then by content. Emitted last, these win specificity ties against
+Verso's rules. Stylesheets from Verso or the project are left where they are, even
+when they style Blueprint classes.
 
 Verso keeps `extraCss` in a `HashSet` and emits it in hash order, so without this the
 content of one stylesheet decides the cascade order of all the others. `extraCss` cannot
-be rewritten here, so each page carries these rules twice until Verso orders it.
+be rewritten here, so each page carries these rules twice until Verso orders it
+(roadmap card UPC-0027).
 -/
 def blueprintCascadeCss (blocks : Array String) : String :=
-  let isBlueprint (css : String) := css.contains "bp_" || css.contains "--bp-"
-  "\n\n".intercalate ((blocks.filter isBlueprint).qsort (· < ·)).toList
+  let ranked := blocks.filterMap fun css => (Informal.Stylesheet.rank? css).map (·, css)
+  let ordered := ranked.qsort fun (rank, css) (rank', css') => rank < rank' || (rank == rank' && css < css')
+  "\n\n".intercalate (ordered.map (·.2)).toList
 
 /-- Head entries with Blueprint's ordered stylesheet first. Verso emits `extraHead` after
 its own styles, so Blueprint rules follow Verso's, and a project's own head entries

@@ -86,6 +86,7 @@ def subNumberingCounter (opts : Lean.Options) : SubNumberingCounter :=
 
 structure CodeDeclData where
   name : Name
+  kind : Data.DeclarationKind
   commandIndex : Nat := 0
   weight : Nat := 1
   provedStatus : Data.ProvedStatus := .incomplete {}
@@ -99,6 +100,7 @@ def CodeDeclData.ofLiterateDef (d : Data.LiterateDef)
     CodeDeclData :=
   {
     name := d.name
+    kind := d.kind
     commandIndex := d.commandIndex
     weight := max d.commandLines 1
     provedStatus := d.provedStatus
@@ -111,6 +113,7 @@ def CodeDeclData.ofLiterateThm (d : Data.LiterateThm)
     CodeDeclData :=
   {
     name := d.name
+    kind := d.kind
     commandIndex := d.commandIndex
     weight := max d.commandLines 1
     provedStatus := d.provedStatus
@@ -171,6 +174,9 @@ structure BlockCodeData where
   literateDeclarations : LiterateDeclarations := {}
   externalDecls : Array Data.ExternalRef := #[]
   externalChecks : ExternalDeclarationChecks := #[]
+  /-- The declaration whose docstring this block shows as its statement, so its code
+  panel need not repeat that docstring. -/
+  adoptedDocstring : Option Name := none
 deriving Repr, Inhabited, FromJson, ToJson, Quote
 
 def BlockCodeData.displayExternalDecls (code : BlockCodeData) : Array Data.ExternalRef :=
@@ -292,6 +298,9 @@ structure BlockPresentation where
     Data.SourceLocationResult.unavailable "label source location unavailable"
   foldProofBlock : Bool := false
   foldCodeBlock : Bool := false
+  /-- Relation popups open on hover rather than on click
+  (`verso.blueprint.relationPanels.openOnHover`). -/
+  relationPanelsOpenOnHover : Bool := false
   /--
   Elaboration-assigned source-local count. Zero requests generated allocation.
   Traversal offsets authored counts only for preceding generated placements in
@@ -341,6 +350,14 @@ def StatementBlocksRef.resolve? (ref : StatementBlocksRef)
   | .authored prepared => some prepared
   | .docstring key => lookup key
 
+/-- A docstring adopted as the statement, shown because capture verified its bytes. -/
+structure AdoptedStatement where
+  /-- Selection key of the prepared docstring blocks. -/
+  key : String
+  /-- The declaration whose docstring is adopted. -/
+  decl : Name
+deriving Repr, Inhabited, BEq, FromJson, ToJson
+
 /--
 The shared node record used by capture, traversal, and manifest construction.
 Traversal supplies the canonical occurrence; semantic metadata is captured once.
@@ -353,8 +370,8 @@ structure RenderNode extends BlockMetadata where
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
-  /-- Selection key for the verified adopted statement. -/
-  adoptedStatement : Option String := none
+  /-- The verified adopted statement, if any. -/
+  adoptedStatement : Option AdoptedStatement := none
   externalRefs : Array Data.ExternalRef := #[]
   proofExternalRefs : Array Data.ExternalRef := #[]
   statementExternalChecks : ExternalDeclarationChecks := #[]
@@ -378,6 +395,10 @@ deriving FromJson, ToJson
 
 def BlockData.isProof (data : BlockData) : Bool :=
   data.role.isProof
+
+/-- The declaration whose docstring this block shows as its statement. -/
+def BlockData.shownAdoptedDocstring? (data : BlockData) : Option Name :=
+  data.codeData.bind (·.adoptedDocstring)
 
 /-- Explicit allow-list of public cross-reference metadata emitted into
 `xref.json` and `find/index.html`. Intentionally does NOT extend
@@ -476,7 +497,9 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     kind := node.kind
     hasAuthoredStatement := node.hasAuthoredStatementBody
     defaultStatement := selectDefaultStatement node verifiedDocstring
-    adoptedStatement := adoption.bind (docstringKey? verifiedDocstring)
+    adoptedStatement := adoption.bind fun source => do
+      let adopted ← source.adoption
+      return { key := ← docstringKey? verifiedDocstring source, decl := adopted.canonical }
     initialCount := node.count
     externalRefs := node.nativeRefsOn `statement
     proofExternalRefs := node.nativeRefsOn `proof
@@ -513,6 +536,8 @@ def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : Bloc
     externalDecls := if occurrence.isProof then node.proofExternalRefs else node.externalRefs
     externalChecks := if occurrence.isProof then node.proofExternalChecks else node.statementExternalChecks
     literateDeclarations := if occurrence.isProof then {} else node.literateDeclarations
+    adoptedDocstring := if occurrence.role == .adoptedStatement then
+      node.adoptedStatement.map (·.decl) else none
   } : BlockCodeData).nonempty?
   toBlockPresentation := occurrence.toBlockPresentation
 }

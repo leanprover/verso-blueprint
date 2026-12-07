@@ -142,7 +142,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 19 &&
+        manifestInternalSchemaVersion == 20 &&
         fileProps.contains "nodes" &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
@@ -319,7 +319,9 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
   ("kind", refSchema "#/$defs/Informal.Source.DocumentKind"),
   ("pdf", schemaHasStringNull),
   ("pageRoot", schemaHasStringNull),
-  ("imageRoot", schemaHasStringNull)
+  ("imageRoot", schemaHasStringNull),
+  ("textRoot", schemaHasStringNull),
+  ("textUrl", schemaHasStringNull)
 ] #["toDocumentMetadata"]
 
 #guard_msgs in

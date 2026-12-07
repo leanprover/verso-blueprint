@@ -539,6 +539,10 @@ def domainName : Name := spec.name
 def data? (state : TraverseState) (id : String) : Option Informal.Source.Document :=
   objectData? state domainName id
 
+/-- The registered documents that `refs` name. -/
+def forRefs (state : TraverseState) (refs : Array Informal.Source.Ref) : Array Informal.Source.Document :=
+  refs.filterMap fun ref => data? state ref.document
+
 def saveData (state : TraverseState) (id : String) (data : Informal.Source.Document) :
     TraverseState :=
   saveObjectData state domainName id (toJson data)

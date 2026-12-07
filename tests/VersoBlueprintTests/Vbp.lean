@@ -121,6 +121,7 @@ private def sampleInlineCodeManifest : ManifestFile := withNodeRows {
     leanCodePreviewKeys := #["Informal.LeanCodePreview.Inline.inline_code_block"]
     codeData := some { literateDeclarations := {
       definedDefs := #[{
+        kind := .defn
         name := Name.str (Name.str .anonymous "Inline") "localDef"
       }]
     } }
@@ -507,6 +508,7 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
     let statementSource : Informal.BlockCodeData := { externalDecls := #[{
       (Informal.Data.ExternalRef.ofName `truthDecl) with kind, provedStatus := some statement }] }
     let proofSource : Informal.BlockCodeData := { literateDeclarations := { definedTheorems := #[{
+      kind := .thm
       name := `truthDecl, provedStatus := proof }] } }
     let source := statementSource.append proofSource
     let assessment : Informal.Realizations.NodeAssessment := {

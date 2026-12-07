@@ -130,8 +130,10 @@ public def renderNodeFromManifestCache
         | none =>
             pure <| cfg.renderMissingNode node "Blueprint HTML cache entry not found" entry.key
         | some content =>
-            pure <| renderNodeWithContent cfg node entry content (index.groupOfEntry? entry)
-              index.statusOf
+            let blockRenderConfig :=
+              { cfg.blockRenderConfig with sourceDocuments := index.sourceDocuments }
+            pure <| renderNodeWithContent { cfg with blockRenderConfig } node entry content
+              (index.groupOfEntry? entry) index.statusOf
 
 public def readBlueprintManifest (path : System.FilePath) :
     IO Informal.PreviewManifest.File :=

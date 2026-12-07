@@ -5,8 +5,10 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprint.Git
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
+import VersoBlueprint.RuntimeCache
 import VersoBlueprint.Source.Metadata
 import VersoBlueprint.TraversalIndex
 
@@ -75,15 +77,38 @@ private def sourceDocumentMetadataTerm
         reportUnexpectedSourceDocumentBlock cfg block
       pure (some term)
 
+/-- The pinned GitHub URL of `dir`, ending in `/`, or `none` when `dir` is not inside a
+GitHub checkout. -/
+def pinnedDirectoryUrl? (dir : System.FilePath) : IO (Option String) := do
+  let dir ← IO.FS.realPath dir
+  let some gitRoot ← RuntimeCache.cachedGitRoot? dir (Git.toplevelAt? dir) | return none
+  let some repo ← RuntimeCache.cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
+    | return none
+  let gitRoot := (← IO.FS.realPath gitRoot).toString
+  let dirText := dir.toString
+  let relative ←
+    if dirText == gitRoot then pure ""
+    else if dirText.startsWith (gitRoot ++ "/") then pure ((dirText.drop (gitRoot.length + 1)).toString ++ "/")
+    else return none
+  return some s!"{repo.githubUrl}/blob/{repo.commit}/{relative}"
+
 private def sourceDocumentExpanderImpl : DirectiveExpanderOf DocumentConfig
   | cfg, contents => do
     let some metadataTerm ← sourceDocumentMetadataTerm cfg contents
       | ``(Block.concat #[])
     let metadata ← Metadata.evalDocumentMetadata metadataTerm
-    let document := metadata.toDocument cfg.id
+    let mut document := metadata.toDocument cfg.id
     let validationErrors := Document.validationErrors document
     for error in validationErrors do
       logErrorAt cfg.idSyntax m!"Source document '{cfg.id}' is invalid: {toString error}"
+    if let some root := document.textRoot then
+      if validationErrors.isEmpty then
+        let dir := (← IO.currentDir) / root
+        if ← dir.isDir then
+          document := { document with textUrl := ← pinnedDirectoryUrl? dir }
+        else
+          logErrorAt cfg.idSyntax
+            m!"Source document '{cfg.id}' textRoot '{root}' is not a directory under the project root"
     ``(Block.other (Block.sourceDocument $(quote document)) #[])
 
 def sourceDocumentDirective : DirectiveExpanderOf DocumentConfig

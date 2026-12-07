@@ -286,8 +286,16 @@ private def missingExternalDeclBody : Output.Html :=
     </pre>
   }}
 
+/-- Said in place of a docstring that the block shows as its statement. -/
+private def adoptedDocstringNote : Output.Html :=
+  open Verso.Output.Html in
+  {{<p class="bp_external_decl_adopted_note">"Its docstring is the statement above."</p>}}
+
+/-- A row renders its declaration's docstring unless the block adopted it as its
+statement (`adoptedDocstring?`), in which case a note stands in for it. -/
 private def externalDeclRowDataWith [Monad m]
     (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
+    (adoptedDocstring? : Option Name)
     (item : LinkedExternalDecl) : m ExternalDeclRowData := do
   let status := externalDeclStatusView item
   if !item.decl.present then
@@ -306,6 +314,14 @@ private def externalDeclRowDataWith [Monad m]
         head := externalDeclHead item status
         body
         footer := externalDeclRenderedMeta item status
+      }
+    else if adoptedDocstring? == some item.decl.canonical then
+      pure {
+        liAttrs := #[("class",
+          "bp_external_decl_item bp_external_decl_item_rendered bp_external_decl_docstring_adopted")] ++
+          item.anchorAttrs
+        body
+        footer := adoptedDocstringNote
       }
     else
       pure {
@@ -333,13 +349,16 @@ paths share the row status, anchors, and footer layout.
 -/
 private def renderExternalDeclRowsWith [Monad m]
     (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
-    (linkedDecls : Array LinkedExternalDecl) : m (Array Output.Html) :=
+    (linkedDecls : Array LinkedExternalDecl)
+    (adoptedDocstring? : Option Name := none) : m (Array Output.Html) :=
   linkedDecls.mapM fun item => do
-    let rowData ← externalDeclRowDataWith renderBody item
+    let rowData ← externalDeclRowDataWith renderBody adoptedDocstring? item
     pure <| renderExternalDeclRow rowData
 
-private def renderExternalDeclRows (linkedDecls : Array LinkedExternalDecl) : Array Output.Html :=
-  Id.run <| renderExternalDeclRowsWith (fun status item => pure <| externalDeclRendered status item) linkedDecls
+private def renderExternalDeclRows (linkedDecls : Array LinkedExternalDecl)
+    (adoptedDocstring? : Option Name) : Array Output.Html :=
+  Id.run <| renderExternalDeclRowsWith (fun status item => pure <| externalDeclRendered status item)
+    linkedDecls adoptedDocstring?
 
 private def renderExternalDeclList (rows : Array Output.Html) : Output.Html :=
   open Verso.Output.Html in
@@ -364,17 +383,19 @@ Render the canonical hover-preview body for external Lean code references.
 
 This is the standalone variant for callers that do not have a page or generated
 cache hover table. Generated HTML-cache entries should use
-`renderPreviewHtmlWithCacheHovers` instead.
+`renderPreviewHtmlWithCacheHovers` instead. `adoptedDocstring?` names a declaration
+whose docstring the block shows as its statement.
 -/
 def renderPreviewHtml
     (externalDecls : Array Data.ExternalRef)
     (getDeclHref : Name → Option String := fun _ => none)
-    (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[]) : Output.Html :=
+    (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[])
+    (adoptedDocstring? : Option Name := none) : Output.Html :=
   if externalDecls.isEmpty then
     .empty
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref getDeclAnchorAttrs)
-    renderExternalDeclList <| renderExternalDeclRows linkedDecls
+    renderExternalDeclList <| renderExternalDeclRows linkedDecls adoptedDocstring?
 
 /--
 Render the canonical hover-preview body for external Lean code references into
@@ -383,6 +404,8 @@ the generated HTML-cache hover table.
 Unlike `renderPreviewHtml`, this does not expand isolated hover payloads inline.
 Generated cache entries carry normal `data-verso-hover` attributes and the
 payloads live in `HtmlCache.hoverDocs`, matching other cached Lean fragments.
+An entry is shared by every block that attaches the declaration, so it keeps the
+docstring even where a block adopted it.
 -/
 def renderPreviewHtmlWithCacheHovers
     (externalDecls : Array Data.ExternalRef)
@@ -409,13 +432,15 @@ def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
     (summaryTitle : String) (indicator : Output.Html)
     (externalDecls : Array Data.ExternalRef) (getDeclHref : Name → Option String)
     (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[])
-    (folded : Bool := false) :
+    (folded : Bool := false)
+    (adoptedDocstring? : Option Name := none) :
     Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html := do
   if externalDecls.isEmpty then
     pure .empty
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref getDeclAnchorAttrs)
     let rows ← renderExternalDeclRowsWith externalDeclRenderedWithPageHovers linkedDecls
+      adoptedDocstring?
     pure <| mkCodePanel panelHeader summaryTitle indicator
       (renderExternalDeclList rows)
       (folded := folded)

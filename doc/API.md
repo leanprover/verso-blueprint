@@ -623,7 +623,9 @@ when absent, rather than omitted:
       "kind": "pdf",
       "pdf": "source/paper.pdf",
       "pageRoot": "source/pages",
-      "imageRoot": "source/pages/images"
+      "imageRoot": "source/pages/images",
+      "textRoot": null,
+      "textUrl": null
     }
   ],
   "previews": [
@@ -742,7 +744,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 19. Manifest readers check the
+The internal manifest schema is version 20. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -1873,8 +1875,8 @@ callbacks, or generated preview code still need them directly.
 
 `hidePreviewSurfaces(root)` closes every preview panel under `root`. A panel
 with a surface from `createPreviewSurface` closes through that surface's
-`onClose`, so its owner's cleanup runs too. A static panel marked
-`data-bp-preview-open="css"` opens on CSS hover or focus and is left alone.
+`onClose`, so its owner's cleanup runs too, even for a panel that is still
+waiting for its content.
 
 Template-preview roots emitted by Lean carry `data-bp-template-preview-*`
 descriptor attributes. The shared runtime binds those descriptors on page load
@@ -2042,8 +2044,13 @@ or `authoredLabel`, and `{ facet: "statement" }` falls back to a statement-facet
 imports. `externalChecks` contains pairs of canonical names and statuses from
 the current capture. A null result in one of these pairs means the declaration
 could not be checked. Eager producers can supply a registration-time status.
-Inline facts carry their status in
-`literateDeclarations.definedDefs` and `definedTheorems`. Missing external
+Inline facts carry their status and each declaration's kind as readers name it
+(`"definition"`, `"theorem"`, `"structure"`, `"class"`, `"instance"`, `"inductive"`,
+`"constructor"`, `"recursor"`, `"axiom"`, `"opaque"` or `"quotient"`; Lean's kernel
+alone would call a structure inductive and an instance a definition) in
+`literateDeclarations.definedDefs` and
+`definedTheorems`. `definedTheorems` holds the theorems; `definedDefs` holds every
+other declaration. Missing external
 references (`present: false`) are visible in this display inventory. The captured
 assessment is completion authority. A declaration-keyed preview or
 a missing facet is not an aggregate completeness certificate. `readManifestStatus`
