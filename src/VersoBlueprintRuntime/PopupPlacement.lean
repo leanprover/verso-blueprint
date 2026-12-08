@@ -32,7 +32,7 @@ def Rect.height (r : Rect) : Float :=
   r.bottom - r.top
 
 def Rect.isPositiveSize (r : Rect) : Bool :=
-  r.width > 0.0 && r.height > 0.0
+  r.width > (0 : Float) && r.height > (0 : Float)
 
 def Rect.containsPoint (r : Rect) (x y : Float) : Bool :=
   x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
@@ -40,10 +40,10 @@ def Rect.containsPoint (r : Rect) (x y : Float) : Bool :=
 structure PlacementOptions where
   /-- `true` places below/above (`side != "beside"`); `false` places right/left (`side == "beside"`). -/
   vertical : Bool := true
-  margin : Float := 12.0
-  offset : Float := 8.0
+  margin : Float := (12 : Float)
+  offset : Float := (8 : Float)
   /-- An open panel keeps its current side while at least this much room (or its own size) remains. -/
-  stickySideMinRoom : Float := 160.0
+  stickySideMinRoom : Float := (160 : Float)
 deriving Repr, BEq, Inhabited
 
 structure PlacementResult where
@@ -67,7 +67,7 @@ def floatMin (a b : Float) : Float :=
 
 /-- Match ECMAScript `Math.round` (round half toward `+∞`) on finite floats. -/
 def jsRound (x : Float) : Float :=
-  Float.floor (x + 0.5)
+  Float.floor (x + ((1 : Float) / (2 : Float)))
 
 /-- Clamp `value` into `[low, high]`, preferring `low` if `high < low` (matching JS `Math.max(low, Math.min(value, high))`). -/
 def clampToRange (value low high : Float) : Float :=
@@ -76,15 +76,16 @@ def clampToRange (value low high : Float) : Float :=
 /-- Compute the usable placement bounds inside the viewport and optional boundary element, inset by `margin`. -/
 def computeBounds (viewportWidth viewportHeight : Float)
     (boundary? : Option Rect) (margin : Float) : Rect :=
+  let zero : Float := (0 : Float)
   let (left, top, right, bottom) :=
     match boundary? with
     | some b =>
-      ( floatMax 0.0 b.left
-      , floatMax 0.0 b.top
+      ( floatMax zero b.left
+      , floatMax zero b.top
       , floatMin viewportWidth b.right
       , floatMin viewportHeight b.bottom )
     | none =>
-      (0.0, 0.0, viewportWidth, viewportHeight)
+      (zero, zero, viewportWidth, viewportHeight)
   { left := left + margin
   , top := top + margin
   , right := right - margin
@@ -92,7 +93,7 @@ def computeBounds (viewportWidth viewportHeight : Float)
 
 /-- Convert an outer pixel cap into a content-box `maxWidth`/`maxHeight` limit after subtracting padding+border. -/
 def capInnerLimit (limit frame : Float) : Float :=
-  floatMax 0.0 (limit - frame)
+  floatMax (0 : Float) (limit - frame)
 
 /-- Step 1: if the panel is wider than the available bounds width, return the outer width cap to apply. -/
 def widthCapIfNeeded (panelWidth : Float) (bounds : Rect) : Option Float :=
@@ -114,7 +115,7 @@ def chooseSideAndMainCap (anchor bounds : Rect) (panelWidth panelHeight : Float)
     if previousSide == "after" && keeps after then true
     else if previousSide == "before" && keeps before then false
     else mainSize <= after || after >= before
-  let room := floatMax 0.0 (if useAfter then after else before)
+  let room := floatMax (0 : Float) (if useAfter then after else before)
   let cap? := if mainSize > room then some room else none
   (useAfter, cap?)
 
@@ -146,8 +147,8 @@ def finalizePlacement (anchor bounds : Rect) (panelWidth panelHeight : Float)
 
 /-- Default positioning math for `bindAnchoredPopover` (returns `(top, right)` px relative to `root`). -/
 def anchoredPopoverOffsets (rootRect triggerRect : Rect) (offset : Float) : Float × Float :=
-  let top := floatMax 0.0 (jsRound (triggerRect.bottom - rootRect.top + offset))
-  let right := floatMax 0.0 (jsRound (rootRect.right - triggerRect.right))
+  let top := floatMax (0 : Float) (jsRound (triggerRect.bottom - rootRect.top + offset))
+  let right := floatMax (0 : Float) (jsRound (rootRect.right - triggerRect.right))
   (top, right)
 
 /-- Single-shot pure placement simulation (for tests where capping shrinks the capped axis directly). -/
@@ -156,22 +157,23 @@ def simulatePlacement (viewportWidth viewportHeight : Float)
     (opts : PlacementOptions := {})
     (boundary? : Option Rect := none)
     (previousSide : String := "")
-    (originLeft originTop : Float := 0.0) : Option (PlacementResult × Float × Float) :=
+    (originLeft originTop : Float := (0 : Float)) : Option (PlacementResult × Float × Float) :=
+  let zero : Float := (0 : Float)
   let bounds := computeBounds viewportWidth viewportHeight boundary? opts.margin
   let w := match widthCapIfNeeded panelWidth bounds with
-    | some cap => floatMax 0.0 cap
+    | some cap => floatMax zero cap
     | none => panelWidth
   let h := panelHeight
-  if !(w > 0.0) || !(h > 0.0) then
+  if !(w > zero) || !(h > zero) then
     none
   else
     let (useAfter, mainCap?) := chooseSideAndMainCap anchor bounds w h opts previousSide
     let (w, h) := match mainCap? with
       | some cap =>
-        if opts.vertical then (w, floatMax 0.0 cap) else (floatMax 0.0 cap, h)
+        if opts.vertical then (w, floatMax zero cap) else (floatMax zero cap, h)
       | none => (w, h)
     let h := match crossHeightCapIfNeeded h bounds opts.vertical with
-      | some cap => floatMax 0.0 cap
+      | some cap => floatMax zero cap
       | none => h
     let res := finalizePlacement anchor bounds w h opts useAfter originLeft originTop
     some (res, w, h)

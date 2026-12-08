@@ -679,5 +679,8 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     }""")
     forbidden = [m for m in info["modules"] if m.startswith("Lean.Data.Json") or m.startswith("Std.Internal.Parsec")]
     assert not forbidden, f"Production VIR program pulled forbidden JSON/Parsec modules: {forbidden}"
-    assert info["memberCount"] <= 25, info
-    assert info["totalIrBytes"] <= 250_000, info
+    # VIR-2a adds the full Lean DomM PageUi subsystem (`Dom`, `Placement`, `Surface`,
+    # `InlinePreview`, `RelationPanel`, `Template`) on top of VIR-1 manifest/markup exports.
+    # Tightened further once `lean-vir` lands format v13 name-interning/varints.
+    assert info["memberCount"] <= 35, info
+    assert info["totalIrBytes"] <= 1_500_000, info

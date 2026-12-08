@@ -649,17 +649,13 @@ private def previewApiModuleMjs : String := include_str "blueprint-preview-api.m
 
 private def pageRuntimeModuleMjs : String := include_str "blueprint-page-runtime.mjs"
 
-private def openTargetDetailsModuleMjs : String := include_str "Commands/open-target-details.mjs"
-
-private def inlinePreviewModuleMjs : String := include_str "Commands/inline-preview.mjs"
+private def pageUiVirModuleMjs : String := include_str "Commands/page-ui-vir.mjs"
 
 private def graphRuntimeCoreModuleMjs : String := include_str "Commands/graph-runtime-core.mjs"
 
 private def graphRuntimeModuleMjs : String := include_str "Commands/graph.mjs"
 
 private def graphRuntimeIdModuleMjs : String := include_str "Commands/graph-runtime-id.mjs"
-
-private def relationPanelModuleMjs : String := include_str "Informal/Block/relation-panel.mjs"
 
 private def previewRuntimeBaseModuleFilename : String := "preview-runtime-base.mjs"
 
@@ -674,8 +670,6 @@ private def previewRuntimeHydrationModuleFilename : String := "preview-runtime-h
 private def previewRuntimeLifecycleModuleFilename : String := "preview-runtime-lifecycle.mjs"
 
 private def previewRuntimeSurfaceModuleFilename : String := "preview-runtime-surface.mjs"
-
-private def previewRuntimeTemplateModuleFilename : String := "preview-runtime-template.mjs"
 
 private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs"
 
@@ -693,8 +687,6 @@ private def previewRuntimeLifecycleModuleMjs : String := include_str "Commands/p
 
 private def previewRuntimeSurfaceModuleMjs : String := include_str "Commands/preview-runtime-surface.mjs"
 
-private def previewRuntimeTemplateModuleMjs : String := include_str "Commands/preview-runtime-template.mjs"
-
 private def previewRuntimeApiModuleMjs : String := include_str "Commands/preview-runtime-api.mjs"
 
 private def externalMarkupModuleMjs : String := include_str "Commands/preview-runtime-external-markup.mjs"
@@ -711,8 +703,8 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeLifecycleModuleFilename, previewRuntimeLifecycleModuleMjs),
   (previewRuntimeSurfaceModuleFilename, previewRuntimeSurfaceModuleMjs),
-  (previewRuntimeTemplateModuleFilename, previewRuntimeTemplateModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
+  ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("manifest-resolver.mjs", manifestResolverModuleMjs)
@@ -720,12 +712,9 @@ private def previewRuntimeModules : Array (String × String) := #[
 
 private def pageRuntimeModules : Array (String × String) := #[
   (pageRuntimeModuleFilename, pageRuntimeModuleMjs),
-  ("Commands/open-target-details.mjs", openTargetDetailsModuleMjs),
-  ("Commands/inline-preview.mjs", inlinePreviewModuleMjs),
   ("Commands/graph-runtime-core.mjs", graphRuntimeCoreModuleMjs),
   ("Commands/graph.mjs", graphRuntimeModuleMjs),
-  ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs),
-  ("Informal/Block/relation-panel.mjs", relationPanelModuleMjs)
+  ("Commands/graph-runtime-id.mjs", graphRuntimeIdModuleMjs)
 ]
 
 private def writeDataFile (dataDir : System.FilePath) (relativePath contents : String) : IO Unit := do

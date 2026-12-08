@@ -239,11 +239,18 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
 
     def test_template_preview_descriptors_are_runtime_bound(self) -> None:
         runtime = blueprint_js_source()
+        template_lean = (
+            BLUEPRINT_SRC.parent / "VersoBlueprintVir" / "PageUi" / "Template.lean"
+        ).read_text(encoding="utf-8")
 
-        self.assertIn("function bindTemplatePreviewDescriptor(root, options)", runtime)
-        self.assertIn("function bindTemplatePreviewDescriptors(root, options)", runtime)
-        self.assertIn('const selector = "[data-bp-template-preview-root]";', runtime)
-        self.assertIn("bindTemplatePreviewDescriptors(root, opts);", runtime)
+        self.assertIn("export function bindTemplatePreviewDescriptorsViaVir(root)", runtime)
+        self.assertIn(
+            "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",
+            runtime,
+        )
+        self.assertIn("def bindTemplatePreviewRoot", template_lean)
+        self.assertIn("def bindTemplatePreviewDescriptors", template_lean)
+        self.assertIn('"[data-bp-template-preview-root]"', template_lean)
         self.assertNotIn("bindTemplatePreviewRoots", runtime)
 
     def test_preview_runtime_state_stays_runtime_local(self) -> None:
@@ -265,7 +272,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             "Canonical generated-node rendering.",
             "Bundled preview lifecycle helpers.",
             "Bundled preview surface, panel, and content helpers.",
-            "Template preview binding adapts the shared helpers to concrete surfaces.",
+            "Thin Option A lazy bootstrap for the Lean VIR Page UI engine",
             "API assembly and readiness synchronization.",
         ):
             self.assertIn(marker, runtime)
@@ -298,9 +305,9 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         surface = (BLUEPRINT_SRC / "Commands" / "preview-runtime-surface.mjs").read_text(
             encoding="utf-8"
         )
-        template = (
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-template.mjs"
-        ).read_text(encoding="utf-8")
+        page_ui_vir = (BLUEPRINT_SRC / "Commands" / "page-ui-vir.mjs").read_text(
+            encoding="utf-8"
+        )
         api = (BLUEPRINT_SRC / "Commands" / "preview-runtime-api.mjs").read_text(
             encoding="utf-8"
         )
@@ -369,13 +376,20 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("export const previewRuntimeSurface = {", surface)
         self.assertIn("async function renderBlueprintNodeInto(target, request, options)", render)
         self.assertIn("function externalMarkupRendererPayload", render)
-        self.assertIn("function bindTemplatePreview(options)", template)
-        self.assertIn("function bindTemplatePreviewDescriptor(root, options)", template)
-        self.assertIn("export const previewRuntimeTemplate = {", template)
+        self.assertIn("export function startPageUi(preview)", page_ui_vir)
+        self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
         self.assertIn(
-            "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptors)",
-            template,
+            "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",
+            page_ui_vir,
         )
+        for deleted_js in (
+            BLUEPRINT_SRC / "Commands" / "block-parts.mjs",
+            BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
+            BLUEPRINT_SRC / "Commands" / "inline-preview.mjs",
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-template.mjs",
+            BLUEPRINT_SRC / "Informal" / "Block" / "relation-panel.mjs",
+        ):
+            self.assertFalse(deleted_js.exists(), f"{deleted_js} should be retired by VIR-2a")
         self.assertIn("const publicCustomClientApi = {", api)
         self.assertIn("export function createPreviewRuntimeApi(options)", api)
         self.assertNotIn("export function installPreviewRuntimeApi(options)", api)
@@ -446,9 +460,10 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('from "./api/preview.mjs";', page_runtime)
-        self.assertIn('from "./Commands/inline-preview.mjs";', page_runtime)
+        self.assertIn('from "./Commands/page-ui-vir.mjs";', page_runtime)
         self.assertIn('from "./Commands/graph.mjs";', page_runtime)
-        self.assertIn('from "./Informal/Block/relation-panel.mjs";', page_runtime)
+        self.assertNotIn('from "./Commands/inline-preview.mjs";', page_runtime)
+        self.assertNotIn('from "./Informal/Block/relation-panel.mjs";', page_runtime)
         self.assertNotIn("window.VersoBlueprint", page_runtime)
 
     def test_graph_helpers_are_owned_by_graph_core(self) -> None:
@@ -519,9 +534,10 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn('include_str "blueprint-data-api.mjs"', preview_manifest)
         self.assertIn('include_str "blueprint-preview-core.mjs"', preview_manifest)
         self.assertIn('include_str "blueprint-page-runtime.mjs"', preview_manifest)
-        self.assertIn('include_str "Commands/inline-preview.mjs"', preview_manifest)
+        self.assertIn('include_str "Commands/page-ui-vir.mjs"', preview_manifest)
         self.assertIn('include_str "Commands/graph.mjs"', preview_manifest)
-        self.assertIn('include_str "Informal/Block/relation-panel.mjs"', preview_manifest)
+        self.assertNotIn('include_str "Commands/inline-preview.mjs"', preview_manifest)
+        self.assertNotIn('include_str "Informal/Block/relation-panel.mjs"', preview_manifest)
         self.assertIn('include_str "Commands/preview-runtime-api.mjs"', preview_manifest)
         self.assertIn("IO.FS.writeFile (dataDir / previewCoreModuleFilename)", preview_manifest)
         self.assertIn("IO.FS.writeFile (dataDir / apiCommonModuleFilename)", preview_manifest)

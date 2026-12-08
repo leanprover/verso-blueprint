@@ -421,9 +421,21 @@ class TestPreviewRuntimeRegressions:
         assert status["state"] == "idle"
 
         used_by_wrap.locator(".bp_relation_chip").first.click()
-        page.wait_for_function(
+        page.locator(".bp_preview_panel.bp_relation_panel:not([hidden])").wait_for()
+        page.evaluate(
             blueprint_render_api_script(
-                'return api.readHtmlCacheStatus().state === "ready";'
+                """
+                const deadline = Date.now() + 10000;
+                while (api.readHtmlCacheStatus().state !== "ready") {
+                    if (Date.now() > deadline) {
+                        throw new Error(
+                            "Timed out waiting for HTML cache ready: " +
+                            JSON.stringify(api.readHtmlCacheStatus())
+                        );
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                }
+                """
             )
         )
         assert attempts["count"] == 1
