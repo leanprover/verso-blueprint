@@ -287,22 +287,40 @@ private def highlightedToHtml (h : SubVerso.Highlighting.Highlighted) :
     ExternalDeclHighlightRender ExternalDeclHtml :=
   runHighlightedHtml (h.toHtml (g := Verso.Genre.Manual))
 
-private def renderExternalDeclSignatureVariant
+/-- The declaration's own name token, with its namespace muted: in a panel of
+`A.B.foo` and `A.B.fooTwo`, the part that tells them apart stands out. The token
+keeps its hover and binding, so the full name is still there. -/
+private def muteSignatureNamespace (name : Name) (html : ExternalDeclHtml) : ExternalDeclHtml :=
+  let full := name.toString
+  let nsText := name.getPrefix.toString ++ "."
+  if name.getPrefix.isAnonymous || !full.startsWith nsText then html else
+  let binding := s!"const-{full}"
+  let muted : ExternalDeclHtml :=
+    .seq #[.element "span" #[("class", "bp_decl_namespace")] (.text nsText),
+      .text (full.drop nsText.length).toString]
+  Id.run <| html.rewritePostM fun
+    | .element "span" attrs (.text t) =>
+      pure <| if t == full && attrs.contains ("data-binding", binding) then
+        .element "span" attrs muted
+      else .element "span" attrs (.text t)
+    | other => pure other
+
+private def renderExternalDeclSignatureVariant (name : Name)
     (keywordText : String) (signature : SubVerso.Highlighting.Highlighted) :
     ExternalDeclHighlightRender ExternalDeclHtml :=
   open Verso.Output.Html in do
-  let signatureHtml ← highlightedToHtml signature
+  let signatureHtml := muteSignatureNamespace name (← highlightedToHtml signature)
   pure {{
     <pre class="bp_external_decl_signature signature hl lean block">
       <span class="keyword token">{{.text keywordText}}</span> " " {{signatureHtml}}
     </pre>
   }}
 
-private def signatureToHtml (keywordText : String) (sig : Verso.Genre.Manual.Signature) :
-    ExternalDeclHighlightRender ExternalDeclHtml :=
+private def signatureToHtml (name : Name) (keywordText : String)
+    (sig : Verso.Genre.Manual.Signature) : ExternalDeclHighlightRender ExternalDeclHtml :=
   open Verso.Output.Html in do
-  let wide ← renderExternalDeclSignatureVariant keywordText sig.wide
-  let narrow ← renderExternalDeclSignatureVariant keywordText sig.narrow
+  let wide ← renderExternalDeclSignatureVariant name keywordText sig.wide
+  let narrow ← renderExternalDeclSignatureVariant name keywordText sig.narrow
   pure {{
     <div class="bp_external_decl_signature_wrap">
       <div class="wide-only">{{wide}}</div>
@@ -648,7 +666,7 @@ private def renderDeclHtmlDocstringFromInfoE
       sections := sections.push s
 
     let presentation := externalDeclPresentation env declType cinfo
-    let signatureHtml ← signatureToHtml presentation.keywordText signature
+    let signatureHtml ← signatureToHtml decl presentation.keywordText signature
 
     let body : ExternalDeclHtml :=
       if sections.isEmpty then

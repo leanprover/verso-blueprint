@@ -240,6 +240,10 @@ class TestPreviewRuntimeRegressions:
         expect(doc_def).to_have_count(1)
         expect(doc_def).to_have_attribute("data-kind", "def")
         expect(doc_def.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
+        # The signature mutes the declaration's namespace; its own name stays plain.
+        name_token = doc_def.locator(".wide-only .bp_external_decl_signature .const.token").first
+        expect(name_token.locator(".bp_decl_namespace")).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.")
+        expect(name_token).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedDefinition")
         # The first line is the signature; nothing above it restates the kind.
         expect(doc_def.locator(".bp_external_decl_kicker")).to_have_count(0)
         doc_def_line = doc_def.locator(".bp_external_decl_line").first

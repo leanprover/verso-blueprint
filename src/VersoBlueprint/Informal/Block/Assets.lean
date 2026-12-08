@@ -781,6 +781,10 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   font-size: 0.85rem;
 }
 
+.bp_code_panel .bp_external_decl_rendered .bp_external_decl_signature.hl.lean {
+  padding-left: 4ch;
+}
+
 /* In a panel, the body's rule lines up under the signature's first character. */
 .bp_code_panel .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
   margin-left: 1.45rem;
@@ -1328,8 +1332,12 @@ a.bp_relation_target:hover {
   padding: 0 0 0.1rem;
 }
 
+/* Declarations in one panel are separated by a faint rule, so where one ends and the
+   next begins does not rest on spacing alone. */
 .bp_external_decl_list > .bp_external_decl_item + .bp_external_decl_item {
-  margin-top: 0.8rem;
+  margin-top: 0.5rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--bp-color-border-soft);
 }
 
 .bp_external_decl_head {
@@ -1501,6 +1509,17 @@ a.bp_code_origin:hover {
 .bp_external_decl_rendered .bp_external_decl_signature.hl.lean,
 .bp_external_decl_rendered .name-and-type.hl.lean {
   white-space: pre-wrap;
+}
+
+/* A signature that wraps continues indented, so its type is not read as a new line. */
+.bp_external_decl_rendered .bp_external_decl_signature.hl.lean {
+  padding-left: calc(0.35rem + 4ch);
+  text-indent: -4ch;
+}
+
+/* The declaration's namespace is muted, so its own name stands out. */
+.bp_external_decl_rendered .bp_decl_namespace {
+  color: var(--bp-color-text-muted);
 }
 
 .bp_external_decl_rendered .bp_external_decl_signature .token,
@@ -1724,7 +1743,7 @@ a.bp_code_origin:hover {
   }
 
   .bp_external_decl_list > .bp_external_decl_item + .bp_external_decl_item {
-    margin-top: 0.7rem;
+    margin-top: 0.4rem;
   }
 }
 
