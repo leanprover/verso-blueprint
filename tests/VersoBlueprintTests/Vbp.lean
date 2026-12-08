@@ -2038,10 +2038,6 @@ private def frontierRegressionManifest : ManifestFile :=
     present := true
     provenance := .inWorkspace `FIR.NatAdd "FIR/NatAdd.lean"
     range? := some { pos := ⟨10, 0⟩, charUtf16 := 0, endPos := ⟨25, 2⟩, endCharUtf16 := 2 }
-    render := .ok {
-      html := "<pre class=\"huge\">" ++ String.ofList (List.replicate 400 'x') ++ "</pre>"
-      hoverPayloads := #[]
-    }
   }
   let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
     if name == label "nat_add_compiler_preservation" ||
@@ -2181,6 +2177,16 @@ private def frontierRegressionManifest : ManifestFile :=
         codeData := some { externalDecls := #[renderedExternal] }
         usedBy := #[related "nat_add_compiler_preservation" "Nat.add compiler preservation"
           "informal:nat_add_compiler_preservation:statement"]
+      },
+      {
+        key := "informal:nat_add_preservation_of_lowering:proof"
+        targetKind := .block
+        label := label "nat_add_preservation_of_lowering"
+        facet := .proof
+        title := "Proof of preservation of lowering"
+        parent := some (label "nat_add_group")
+        parentTitle := some "Nat.add group"
+        proofUses := #[{ label := label "nat_add_supported_lowering" }]
       },
       {
         key := "informal:validated_return:statement"

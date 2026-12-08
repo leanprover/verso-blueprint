@@ -563,4 +563,36 @@ private def writeSlidesPreviewDataFiles
         !hasSubstr index "Blueprint node not found" &&
         !hasSubstr index "Loading Blueprint node"
 
+-- Detached slide decks carry the source project's TeX prelude both in the copied
+-- HTML cache and in the generated slide page's `bpTexPreludeTable` script, with
+-- `<` escaped as `\u003c` so a prelude cannot terminate the inline `<script>` tag.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show IO Bool from do
+    let files ← buildPreviewDataFor slideGraftSourceDoc
+    let customPrelude := "\\def\\slidemacro{SlideRendered}</script><script>"
+    let root ← freshSlidesSmokeRoot
+    let outDir := root / "slides-tex-prelude"
+    let manifestPath := root / Informal.PreviewManifest.manifestFilename
+    let htmlCachePath := root / Informal.PreviewManifest.htmlCacheFilename
+    IO.FS.createDirAll root
+    IO.FS.writeFile manifestPath (Lean.toJson files.manifest).compress
+    IO.FS.writeFile htmlCachePath (Lean.toJson { files.htmlCache with texPrelude := customPrelude }).compress
+    let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
+      { outputDir := outDir }
+      (previewManifest? := some manifestPath)
+      sideBySideBlueprintNodeSlideFixture.toPart
+      (quiet := true)
+    if rc != 0 then
+      return false
+    let index ← IO.FS.readFile (outDir / "index.html")
+    let copiedCache ← IO.FS.readFile (Informal.Slides.blueprintSlidesHtmlCachePath outDir)
+    pure <|
+      hasSubstr index "bpTexPreludeTable" &&
+        hasSubstr index "slidemacro" &&
+        hasSubstr index "\\u003c/script>" &&
+        !hasSubstr index "SlideRendered}</script>" &&
+        hasSubstr copiedCache "slidemacro"
+
 end Verso.VersoBlueprintTests.BlueprintSlides

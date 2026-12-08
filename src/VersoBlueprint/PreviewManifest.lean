@@ -605,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 21
+def manifestInternalSchemaVersion : Nat := 22
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1083,6 +1083,8 @@ structure File where
   entries : Array Entry := #[]
   /-- Verso hover payloads referenced by the rendered fragments. -/
   hoverDocs : Array HoverDoc := #[]
+  /-- Project-wide TeX macro prelude used by detached consumers hydrating math fragments. -/
+  texPrelude : String := ""
 deriving Inhabited, Repr, ToJson, FromJson
 
 structure Index where
@@ -2055,16 +2057,13 @@ private def externalDeclsFromLeanPreviewKeys
     | some { source := .externalDecl decl, .. } => some decl
     | _ => none
 
-/-- Strip rendered HTML bodies from external declaration snapshots stored in the
-semantic manifest. Rendered fragments live in `blueprint-html-cache.json`, while
-manifest consumers only inspect declaration metadata and render error
-diagnostics. -/
-private def stripManifestCodeRender (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
+/-- Resolve missing canonical external-declaration HTML fragments into explicit
+render-error diagnostics before emitting manifest `codeData`. -/
+private def resolveManifestCodeRenderErrors (state : TraverseState)
+    (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
+  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
   { code with
-    externalDecls := code.externalDecls.map fun decl =>
-      match decl.render with
-      | .ok _ => { decl with render := .ok { html := "", hoverPayloads := #[] } }
-      | .error _ => decl }
+    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError lookupHtml) }
 
 private def blockCodeData?
     (state : TraverseState)
@@ -2074,7 +2073,7 @@ private def blockCodeData?
   let code :=
     if !code.externalDecls.isEmpty then code else
       { code with externalDecls := externalDeclsFromLeanPreviewKeys state entry.leanCodePreviewKeys }
-  (stripManifestCodeRender code).nonempty?
+  (resolveManifestCodeRenderErrors state code).nonempty?
 
 /-- Resolved inputs for one included node. A statement synthesized solely for
 external markup keeps its distinct resource key. -/
@@ -2086,6 +2085,31 @@ private structure SiteInput where
 
 private def SiteInput.facets (input : SiteInput) : Array RenderingResolution.Facet :=
   (input.statement?.map (·.2)).toArray ++ input.proof?.toArray
+
+/-- Materialize canonical `LeanCodePreview` entries for any external declarations
+referenced by site facets (including external-Markdown-only facets that bypass
+ordinary Manual block traversal). -/
+private def materializeExternalCodePreviews
+    (state : TraverseState) (inputs : Array SiteInput) : TraverseState :=
+  inputs.foldl (init := state) fun state input =>
+    input.facets.foldl (init := state) fun state facet =>
+      let decls := facet.data.codeData.toArray.flatMap (·.externalDecls)
+      decls.foldl (init := state) fun state decl =>
+        let key := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
+        let canonicalDecl := Informal.LeanCodePreview.canonicalExternalDeclRef state decl
+        let existingDecl? :=
+          match Informal.TraversalIndex.LeanCodePreviews.entry? state key with
+          | some { source := .externalDecl existingDecl, .. } => some existingDecl
+          | _ => none
+        let shouldWrite :=
+          (Informal.TraversalIndex.LeanCodePreviews.object? state key).isNone ||
+            (existingDecl?.isSome &&
+              Informal.LeanCodePreview.shouldUpgradeExternalDecl existingDecl? canonicalDecl)
+        if !shouldWrite then
+          state
+        else
+          let entry := Informal.LeanCodePreview.Entry.ofExternalDecl decl.canonical canonicalDecl
+          state.saveDomainObjectData Informal.LeanCodePreview.domainName key (toJson entry)
 
 private def prepareSiteInputs (state : TraverseState) (logError : String → IO Unit) :
     IO (Array SiteInput) := do
@@ -2401,7 +2425,7 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := (stripManifestCodeRender panel.facts).nonempty?
+    codeData := (resolveManifestCodeRenderErrors state panel.facts).nonempty?
   }
 
 private def buildLeanCodeEntries
@@ -2691,6 +2715,7 @@ def buildPreviewDataFiles
     |> Informal.Commands.withDeferredGraphs
   let inputs ← withTimedBuildProgress verbose "preparing facet export inputs" <|
     prepareSiteInputs state logError
+  let state := materializeExternalCodePreviews state inputs
   let hoverState := HtmlCache.initialHoverState
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
@@ -2746,6 +2771,7 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
+    texPrelude := (Informal.Math.projectPrelude? state).getD ""
   }
   pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache
 

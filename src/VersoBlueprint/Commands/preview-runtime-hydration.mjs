@@ -95,14 +95,23 @@
       runPreviewHydrators(root, opts);
     }
     if (opts.renderMath !== false) {
-      renderBlueprintMath(root);
+      renderBlueprintMath(root, opts);
     }
     return true;
   }
 
-  export function renderBlueprintMath(root) {
+  export function renderBlueprintMath(root, options) {
     if (!isHydratableRoot(root)) return;
     if (typeof katex !== "object" || typeof katex.render !== "function") return;
+    const opts = options && typeof options === "object" ? options : {};
+    const rawScopedTexPrelude =
+      typeof opts.texPrelude === "string"
+        ? opts.texPrelude
+        : opts.dataApi && typeof opts.dataApi.readHtmlCacheTexPrelude === "function"
+          ? opts.dataApi.readHtmlCacheTexPrelude()
+          : null;
+    const hasScopedTexPrelude = typeof rawScopedTexPrelude === "string";
+    const scopedTexPrelude = hasScopedTexPrelude ? rawScopedTexPrelude.trim() : "";
     const resolvePrelude = function (m) {
       if (!(m instanceof Element)) return "";
       const table =
@@ -110,6 +119,9 @@
           ? window.bpTexPreludeTable
           : {};
       const preludeId = (m.getAttribute("data-bp-tex-prelude-id") || "").trim();
+      if (preludeId === "default" && hasScopedTexPrelude) {
+        return scopedTexPrelude;
+      }
       if (preludeId && typeof table[preludeId] === "string") {
         return table[preludeId].trim();
       }

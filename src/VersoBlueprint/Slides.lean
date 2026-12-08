@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoSlides
 import Verso.Doc.Elab
+import VersoBlueprint.Macros
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Slides.Assets
 import VersoBlueprint.Slides.Node
@@ -56,12 +57,27 @@ Backport note: the supported 4.30 branch keeps its older
 still mirroring the small `slidesMain` output loop so `quiet := true` remains
 supported and the rendered-fragment cache can seed the generated hover table.
 -/
+private def withBlueprintSlideTexPrelude
+    (config : VersoSlides.Config)
+    (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File) : VersoSlides.Config :=
+  match htmlCache?.map (·.texPrelude) with
+  | some prelude =>
+    if prelude.trimAscii.isEmpty then
+      config
+    else
+      let script : Verso.Output.Html :=
+        .element "script" #[] (.raw (Informal.Macros.texPreludeTableJs prelude))
+      { config with
+        extraHead := VersoBlueprint.Html.pushIfRenderedMissing config.extraHead script }
+  | none => config
+
 private def slidesMainWithBlueprintRenderer
     (config : VersoSlides.Config)
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File)
     (doc : Verso.Doc.Part VersoSlides.Slides)
     (quiet : Bool := false) : IO UInt32 := do
+  let config := withBlueprintSlideTexPrelude config htmlCache?
   let assetPlan ← collectSlideAssets config
   let hasError ← IO.mkRef false
   let logError (msg : String) : IO Unit := do

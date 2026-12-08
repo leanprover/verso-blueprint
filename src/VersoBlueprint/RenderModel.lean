@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
+import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprint.TraversalIndex
@@ -25,6 +26,7 @@ structure RenderModel where
   graph : Graph.GraphModel := {}
   summary : Commands.Summary := {}
   docstringBlocks : Realizations.Capture.RenderDocstrings := {}
+  externalDeclHtml : RenderExternalDeclHtml := {}
   projectTexPreludeChunks : Array String := #[]
 deriving Inhabited, FromJson, ToJson
 
@@ -39,7 +41,9 @@ def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
 /-- Capture runtime data without carrying a Lean environment into the generator. -/
 elab "blueprint_render_model%" : term => do
   Environment.reportImportedConflicts
-  let state := Environment.informalExt.getState (← getEnv)
+  let externalDeclHtml ← checkedExternalDeclHtmlStore
+  let env ← getEnv
+  let state := Environment.informalExt.getState env
   let snapshot ← Realizations.Capture.capture
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
@@ -49,14 +53,21 @@ elab "blueprint_render_model%" : term => do
     match assessments.get? label with
     | some assessment => assessment
     | none => snapshot.assessmentFor label
-  let nodes := TraversalIndex.Nodes.capture state (some snapshot) (fun label => some (assessmentFor label))
+  let projectOpts ← getOptions
+  let root ← workspaceRoot
+  let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
+    (fun label => some (assessmentFor label))).mapM fun node => do
+      let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
+      let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
+      pure { node with externalRefs, proofExternalRefs }
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
-  let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv (← getEnv)
+  let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
   let model : RenderModel := {
     nodes, graph, summary
     docstringBlocks := snapshot.renderDocstringBlocks
+    externalDeclHtml
     projectTexPreludeChunks }
   let serialized := (toJson model).compress
   Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
@@ -68,7 +79,8 @@ def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBl
 
 /-- Initialize the same node registry later completed by document traversal. -/
 def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
-  let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks model.projectTexPreludeChunks
+  let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
+    model.projectTexPreludeChunks model.externalDeclHtml
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   TraversalIndex.RenderOverviews.saveData state `summary model.summary
 

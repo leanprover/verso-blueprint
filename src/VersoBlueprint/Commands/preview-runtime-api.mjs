@@ -49,6 +49,7 @@ function previewRuntimeRenderOptions(options) {
   if ("fetchJson" in opts) renderOptions.fetchJson = opts.fetchJson;
   if ("hydrate" in opts) renderOptions.hydrate = opts.hydrate;
   if ("renderMath" in opts) renderOptions.renderMath = opts.renderMath;
+  if ("texPrelude" in opts) renderOptions.texPrelude = opts.texPrelude;
   if ("hydrators" in opts) renderOptions.hydrators = opts.hydrators;
   if ("inheritPageHydrators" in opts) {
     renderOptions.inheritPageHydrators = opts.inheritPageHydrators;

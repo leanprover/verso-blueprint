@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Math
 import Lean
 import VersoManual
@@ -181,11 +182,18 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
   let env ← Lean.getEnv
   let state := Informal.Environment.informalExt.getState env
   let assessments := (snapshot?.map (·.assessmentMap)).getD {}
-  let nodes := TraversalIndex.Nodes.capture state snapshot? assessments.get?
+  let projectOpts ← Lean.getOptions
+  let root ← workspaceRoot
+  let nodes ← (TraversalIndex.Nodes.capture state snapshot? assessments.get?).mapM fun node => do
+    let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
+    let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
+    pure { node with externalRefs, proofExternalRefs }
   let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
+  let externalDeclHtml ← checkedExternalDeclHtmlStore
   let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
   let impls := TraversalIndex.withInitializer impls fun traverseState =>
-    TraversalIndex.installRenderSources traverseState nodes docstringBlocks projectPreludeChunks
+    TraversalIndex.installRenderSources traverseState nodes docstringBlocks
+      projectPreludeChunks externalDeclHtml
   monadLift <| do
     let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
     -- Graph blocks register during traversal, including graphs introduced by grafts.

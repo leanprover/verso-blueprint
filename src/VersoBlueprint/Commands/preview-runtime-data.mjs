@@ -195,6 +195,14 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     const blueprintHtmlCacheStoreForApi = createBlueprintStore({
       url: blueprintHtmlCacheUrlForApi,
       decode: decodeBlueprintHtmlCache,
+      decodeFile: function (data) {
+        return {
+          texPrelude:
+            data && typeof data === "object" && typeof data.texPrelude === "string"
+              ? data.texPrelude
+              : ""
+        };
+      },
       debugLabel: "htmlCache.loadFailed",
       consoleLabel: "Blueprint HTML cache",
       unavailableTitle: "Preview HTML cache unavailable.",
@@ -253,6 +261,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
     function readBlueprintHtmlCacheStatusForApi() {
       return readBlueprintStoreStatusForApi(blueprintHtmlCacheStoreForApi);
+    }
+
+    function readBlueprintHtmlCacheTexPreludeForApi() {
+      const decoded = blueprintHtmlCacheStoreForApi.decodedFile;
+      if (!decoded || typeof decoded !== "object") return null;
+      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
     }
 
     function blueprintStoreDiagnosticHtmlForApi(store, previewKey) {
@@ -565,6 +579,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       setStoreStatus: setBlueprintStoreStatusForApi,
       readManifestStatus: readBlueprintManifestStatusForApi,
       readHtmlCacheStatus: readBlueprintHtmlCacheStatusForApi,
+      readHtmlCacheTexPrelude: readBlueprintHtmlCacheTexPreludeForApi,
       storeDiagnosticHtml: blueprintStoreDiagnosticHtmlForApi,
       manifestDiagnosticHtml: blueprintManifestDiagnosticHtmlForApi,
       htmlCacheDiagnosticHtml: blueprintHtmlCacheDiagnosticHtmlForApi,

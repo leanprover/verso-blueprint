@@ -16,9 +16,9 @@ open Verso Doc Elab
 open Verso.Genre Manual
 open Lean Elab
 
-def renderErrorMessage? : Data.ExternalDeclRender → Option String
-  | .ok _ => none
-  | .error error => some error.message
+def renderErrorMessage? : Option ExternalDeclRenderError → Option String
+  | none => none
+  | some error => some error.message
 
 structure ExternalRenderFailure where
   decl : Data.ExternalRef
@@ -29,7 +29,7 @@ def externalRenderFailure? (decl : Data.ExternalRef) : Option ExternalRenderFail
   if !decl.present then
     none
   else
-    let message ← renderErrorMessage? decl.render
+    let message ← renderErrorMessage? decl.renderError?
     some { decl, message }
 
 def externalRenderFailures (decls : Array Data.ExternalRef) : Array ExternalRenderFailure :=

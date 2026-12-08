@@ -149,6 +149,7 @@ Simple body.
 #guard_msgs in
 #eval
   show CoreM Bool from do
+    let env ← getEnv
     let state ← currentState
     let some node := state.inventory.get? (Name.mkSimple "inductive.external")
       | pure false
@@ -159,7 +160,8 @@ Simple body.
         ref.present &&
         ref.kind == .induct &&
         ref.canonical == `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AttachedInductive &&
-        ref.render.isOk
+        ref.renderError?.isNone &&
+        (Informal.externalDeclHtmlLookup? env ref.canonical).isSome
       | _ => false
 
 /-- info: true -/

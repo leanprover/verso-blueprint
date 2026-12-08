@@ -68,17 +68,18 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     | _ => false
   let register (name : Name) :=
     Informal.registerExternalRef {} (System.FilePath.mk ".") { written := name, canonical := name }
-  let htmlOf (ref : ExternalRef) : String := match ref.render with
-    | .ok rendered => rendered.html
-    | .error _ => ""
+  let htmlOf (env : Environment) (ref : ExternalRef) : String :=
+    if ref.renderError?.isSome then ""
+    else (Informal.externalDeclHtmlLookup? env ref.canonical).map (·.html) |>.getD ""
   let thmRef ← register `PrivateSorryBoundary.completeBridge
   let defRef ← register `PrivateSorryBoundary.hiddenDef
   let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
   let axRef ← register `PrivateSorryBoundary.genuineAxiom
-  let thmHtml := htmlOf thmRef
-  let defHtml := htmlOf defRef
-  let opaqueHtml := htmlOf opaqueRef
-  let axHtml := htmlOf axRef
+  let envAfter ← getEnv
+  let thmHtml := htmlOf envAfter thmRef
+  let defHtml := htmlOf envAfter defRef
+  let opaqueHtml := htmlOf envAfter opaqueRef
+  let axHtml := htmlOf envAfter axRef
   let some thmInfo := env.find? `PrivateSorryBoundary.completeBridge | return false
   let some defInfo := env.find? `PrivateSorryBoundary.hiddenDef | return false
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
@@ -133,9 +134,10 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     written := `PrivateSorryBoundary.hiddenOpaque
     canonical := `PrivateSorryBoundary.hiddenOpaque
   }
-  let opaqueHtml := match opaqueRef.render with
-    | .ok rendered => rendered.html
-    | .error _ => ""
+  let envAfter ← getEnv
+  let opaqueHtml :=
+    if opaqueRef.renderError?.isSome then ""
+    else (Informal.externalDeclHtmlLookup? envAfter opaqueRef.canonical).map (·.html) |>.getD ""
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&

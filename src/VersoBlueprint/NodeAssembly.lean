@@ -150,9 +150,9 @@ private def registrationSourceMessage : Option SourceLocation → String
   | some source =>
     s!"{source.path}:{source.range.start.line}:{source.range.start.character}-{source.range.end.line}:{source.range.end.character}"
 
-private def renderStateMessage : ExternalDeclRender → String
-  | .ok _ => "ok"
-  | .error error => s!"error({error.message})"
+private def renderStateMessage : Option ExternalDeclRenderError → String
+  | none => "ok"
+  | some error => s!"error({error.message})"
 
 private def referenceFieldMessage (references : Array ExternalRef)
     (field : ExternalRef → String) : String :=
@@ -189,8 +189,8 @@ private def collisionDifferenceMessage (first record : Record) : String := Id.ru
     let statuses := referenceFieldMessage first.allReferences snapshotStatusMessage
     let recordStatuses := referenceFieldMessage record.allReferences snapshotStatusMessage
     differences := differences.push s!"status ({statuses} → {recordStatuses})"
-  if first.allReferences.map (·.render) != record.allReferences.map (·.render) then
-    differences := differences.push s!"render differs ({referenceFieldMessage first.allReferences (renderStateMessage ·.render)} → {referenceFieldMessage record.allReferences (renderStateMessage ·.render)})"
+  if first.allReferences.map (·.renderError?) != record.allReferences.map (·.renderError?) then
+    differences := differences.push s!"render differs ({referenceFieldMessage first.allReferences (renderStateMessage ·.renderError?)} → {referenceFieldMessage record.allReferences (renderStateMessage ·.renderError?)})"
   if first.allReferences != record.allReferences && differences.isEmpty then
     differences := differences.push "reference snapshot"
   return s!"differs from first support in {String.intercalate "; " differences.toList}"
