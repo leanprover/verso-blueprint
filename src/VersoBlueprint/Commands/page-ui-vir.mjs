@@ -240,13 +240,24 @@ export function startPageUi(preview) {
   }
 }
 
+export function disposePageUi() {
+  if (cleanupBootstrap) {
+    cleanupBootstrap();
+    cleanupBootstrap = null;
+  }
+  bootstrapBound = false;
+  if (mountedController) {
+    try { mountedController.dispose(); } catch (_err) {}
+    mountedController = null;
+    mountedProgram = null;
+    mountPromise = null;
+  }
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", event => {
-    if (!event.persisted && mountedController) {
-      try { mountedController.dispose(); } catch (_err) {}
-      mountedController = null;
-      mountedProgram = null;
-      mountPromise = null;
+    if (!event.persisted) {
+      disposePageUi();
     }
   });
 }
@@ -255,5 +266,6 @@ export default {
   startPageUi,
   ensurePageUiMounted,
   currentPageUi,
+  disposePageUi,
   bindTemplatePreviewDescriptorsViaVir
 };

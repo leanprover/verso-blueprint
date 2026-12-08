@@ -360,7 +360,7 @@ def openTargetDetails (targetId : String) : DomM Bool := do
       let win ← Window.current
       let loc ← Window.getLocation win
       let hash ← JsValue.toString (← Location.getHash loc)
-      pure (if hash.startsWith "#" then (hash.drop 1).toString else hash)
+      pure (Informal.BrowserString.decodeHashFragment hash)
   if id.isEmpty then
     return false
   let doc ← Document.current

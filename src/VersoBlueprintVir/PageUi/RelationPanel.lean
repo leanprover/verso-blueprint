@@ -475,7 +475,14 @@ def mountRelationPanels
     try
       let insts ← instancesRef.modifyGet fun arr => (arr, #[])
       for inst in insts do
-        try inst.closePopup finally inst.viewScope.dispose
+        try
+          inst.closePopup
+        finally
+          try
+            inst.viewScope.dispose
+          finally
+            if let some v ← inst.viewRef.modifyGet fun cur => (cur, none) then
+              Element.remove v.panel
     finally
       scope.dispose
 

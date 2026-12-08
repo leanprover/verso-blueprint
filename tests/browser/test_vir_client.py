@@ -1,5 +1,7 @@
+import gzip
 import subprocess
 import json
+import urllib.request
 
 import pytest
 from playwright.sync_api import expect
@@ -675,8 +677,14 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
             modules: pkgSet.packages.map(m => m.module),
             memberCount: pkgSet.packages.length,
             totalIrBytes: irFiles.reduce((sum, f) => sum + f.byteLength, 0),
+            irUrls: irFiles.map(f => new URL(f.path, bundleUrl).href),
         };
     }""")
+    total_gzip_bytes = 0
+    for ir_url in info["irUrls"]:
+        with urllib.request.urlopen(ir_url) as resp:
+            total_gzip_bytes += len(gzip.compress(resp.read(), compresslevel=6))
+    info["totalGzipBytes"] = total_gzip_bytes
     forbidden = [m for m in info["modules"] if m.startswith("Lean.Data.Json") or m.startswith("Std.Internal.Parsec")]
     assert not forbidden, f"Production VIR program pulled forbidden JSON/Parsec modules: {forbidden}"
     # VIR-2a adds the full Lean DomM PageUi subsystem (`Dom`, `Placement`, `Surface`,
@@ -684,3 +692,4 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     # Tightened further once `lean-vir` lands format v13 name-interning/varints.
     assert info["memberCount"] <= 35, info
     assert info["totalIrBytes"] <= 1_500_000, info
+    assert info["totalGzipBytes"] <= 240_000, info

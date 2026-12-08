@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Informal.Block.Common
+import VersoBlueprint.Lib.BrowserString
 import VersoBlueprint.PreviewManifest
 import VersoBlueprintRuntime.PopupPlacement
 import VersoBlueprintRuntime.PopupState
@@ -314,5 +315,20 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
   let okHiddenCancel :=
     !wasOpen && rAfterClose.requestToken > pendingTok && !rAfterClose.shouldRenderRow pendingTok
   okClickFlow && okHiddenCancel
+
+-- 4. Pure URL hash percent-decoding (`BrowserString.decodeUriComponent?` / `decodeHashFragment`)
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  Informal.BrowserString.decodeUriComponent? "plain_id--statement" == some "plain_id--statement" &&
+  Informal.BrowserString.decodeUriComponent? "a%20b%2Fc" == some "a b/c" &&
+  Informal.BrowserString.decodeUriComponent? "%C2%ABexternal-spec%C2%BB" == some "«external-spec»" &&
+  Informal.BrowserString.decodeUriComponent? "bad%2" == none &&
+  Informal.BrowserString.decodeUriComponent? "bad%ZZ" == none &&
+  Informal.BrowserString.decodeUriComponent? "%FF" == none &&
+  Informal.BrowserString.decodeHashFragment "#%C2%ABexternal-spec%C2%BB--statement" == "«external-spec»--statement" &&
+  Informal.BrowserString.decodeHashFragment "#malformed%2G" == "malformed%2G" &&
+  Informal.BrowserString.decodeHashFragment "" == ""
 
 end Verso.VersoBlueprintTests.BlueprintPageUiCore
