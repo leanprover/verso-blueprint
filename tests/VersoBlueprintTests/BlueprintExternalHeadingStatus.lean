@@ -143,7 +143,8 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   hasSubstr html "class=\"bp_code_decl_item\"" &&
   hasSubstr html "inlineDef" &&
   hasSubstr html "inlineThm" &&
-  hasSubstr html ">complete</span>" &&
+  -- A complete row's ✓ says so; only the unfinished one gets a word.
+  !hasSubstr html ">complete</span>" &&
   hasSubstr html ">sorry in proof</span>"
 
 /-- info: true -/

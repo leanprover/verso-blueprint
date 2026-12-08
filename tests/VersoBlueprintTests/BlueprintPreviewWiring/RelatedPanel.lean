@@ -220,7 +220,10 @@ private def cachedStatement
       proofCfg.eyebrow 2 == "Proof uses · 2" &&
       proofCfg.chipTitle 1 == "Proof dependencies used by source" &&
       (Informal.RelatedPanel.usedByPanelConfig none).eyebrow 1 == "Used by · 1" &&
-      (Informal.RelatedPanel.groupPanelConfig source "Group" true).eyebrow 1 == "Group · 1 block" &&
+      -- A declared group's header names it; an undeclared one has no title to name.
+      (Informal.RelatedPanel.groupPanelConfig source "Public results" true).eyebrow 2 ==
+        "Group · Public results · 2 blocks" &&
+      (Informal.RelatedPanel.groupPanelConfig source "Public results" false).eyebrow 1 == "Group · 1 block" &&
       (Informal.RelatedPanel.groupPanelConfig source "Group" true).note?.isNone &&
       (Informal.RelatedPanel.groupPanelConfig source "Group" false).note?.isSome
 

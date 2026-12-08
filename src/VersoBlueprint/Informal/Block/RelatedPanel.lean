@@ -64,17 +64,18 @@ structure PanelEntry where
 derive it from the related block's own manifest entry, so the mark has one source. -/
 abbrev StatusLookup := Data.Label → Option CodeSummary.StatusVisual
 
-/-- The block or group a related-entry panel belongs to, named in its header. -/
+/-- The block or group a related-entry panel belongs to. Its header names what the
+panel lists, so the owner appears in the panel's accessible name and, by label, in the
+header's tooltip. -/
 structure PanelOwner where
   title : String
   label : Data.Label
-  href : Option String := none
 
 /-- Rendering configuration for a Blueprint related-entry panel. -/
 structure PanelConfig where
   chipText : Nat → String
   chipTitle : Nat → String
-  /-- Names the kind of popup and its size in the panel header, e.g. "Statement uses · 2". -/
+  /-- The panel header: what it lists and how many, e.g. "Statement uses · 2". -/
   eyebrow : Nat → String
   /-- A warning shown above the list, for example for an undeclared group. -/
   note? : Option String := none
@@ -175,7 +176,9 @@ def groupPanelConfig (groupLabel : Data.Label) (groupTitle : String) (declared :
       s!"Other entries in group {groupTitle}"
     else
       s!"Undeclared group '{groupLabel}'"
-  eyebrow := fun n => s!"Group · {n} {if n == 1 then "block" else "blocks"}"
+  eyebrow := fun n =>
+    let count := s!"{n} {if n == 1 then "block" else "blocks"}"
+    if declared && !groupTitle.isEmpty then s!"Group · {groupTitle} · {count}" else s!"Group · {count}"
   note? := if declared then none else
     some s!"No :::group declaration was found for '{groupLabel}'; these blocks share it as their parent."
   chipClass := groupChipClass declared
@@ -469,7 +472,8 @@ private def panelEntryDataHtml (cfg : PanelConfig) (renderPreview : PreviewResou
 Render a relation chip and the data its popup is built from.
 
 The runtime builds the popup from the shared preview panel shell on first open: the
-header names the popup (`cfg.eyebrow`) and its `owner`, and the body lists the rows
+one-line header is `cfg.eyebrow`, with the `owner` in the popup's accessible name and
+its label in the header's tooltip, and the body lists the rows
 beside a preview of the selected one. Rows keep their labels, links, badges and
 status even when their preview resource is unavailable; only the optional preview
 key depends on resource availability.
@@ -489,8 +493,7 @@ def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelE
       ("data-bp-relation-eyebrow", cfg.eyebrow entries.size),
       ("data-bp-relation-title", owner.title),
       ("data-bp-relation-label", Data.Label.publicString owner.label)
-    ] ++ (owner.href.map (("data-bp-relation-href", ·))).toArray
-      ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
+    ] ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
     .element "div" wrapAttrs {{
       <button type="button" class={{cfg.chipClass}} title={{cfg.chipTitle listed}}
           "aria-haspopup"="dialog" "aria-expanded"="false">
@@ -501,7 +504,7 @@ def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelE
 
 private def blockOwner (state : TraverseState) (data : BlockData) : PanelOwner :=
   let reference := RenderingResolution.referenceOfData state data
-  { title := reference.title, label := data.label, href := reference.href }
+  { title := reference.title, label := data.label }
 
 /-- Shared reverse-relation projection, independent of HTML and resource availability. -/
 def usedByEntries (state : TraverseState) (data : BlockData) : Array PanelEntry :=

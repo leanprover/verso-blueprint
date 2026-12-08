@@ -23,8 +23,10 @@ import { createPreviewPanel, createPreviewSurface, previewResultTitle, resolvePr
     });
     const readTitle = readFunctionOption(opts, "readTitle", function (trigger, key) {
       if (!(trigger instanceof Element)) return key;
-      const heading = (trigger.getAttribute(titleAttr) || "").trim();
-      return heading || key;
+      // An empty title is a choice: a popup whose eyebrow says it all, such as
+      // "Lean code" beside its own block, has none.
+      if (!trigger.hasAttribute(titleAttr)) return key;
+      return (trigger.getAttribute(titleAttr) || "").trim();
     });
     const readLookupKey = readFunctionOption(opts, "readLookupKey", function (trigger) {
       if (!(trigger instanceof Element)) return "";
@@ -45,7 +47,6 @@ import { createPreviewPanel, createPreviewSurface, previewResultTitle, resolvePr
     });
     const surface = createPreviewSurface({
       panel: panel,
-      footerHtmlAttr: "data-bp-preview-footer-html",
       defaults: defaults,
       margin: margin,
       offset: offset,

@@ -82,9 +82,10 @@ body {
 "##
 
 /--
-The shared preview panel shell. Every Blueprint popup uses it: a header with an
-eyebrow naming the kind of popup, a title and label link, and a close button; a
-scrolling body; and an optional footer. Role classes add only size and placement.
+The shared preview panel shell. Every Blueprint popup uses it: a one-line header
+naming what the popup shows ("Used by · 6", "Lean code", "Lean declaration · foo"),
+with a close button when pinned, then a scrolling body. Role classes add only size
+and placement.
 -/
 def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.panelShellRank r##"
 .bp_preview_panel {
@@ -128,43 +129,58 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 .bp_preview_panel_header {
   flex: none;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 0.75rem;
-  padding: 0.7rem 0.5rem 0.6rem 1rem;
+  padding: 0.55rem 0.5rem 0.55rem 1rem;
   border-bottom: 1px solid var(--bp-color-border-soft);
 }
 
+/* One line: the eyebrow, then the title when there is one, wrapping only when the
+   title is long. */
 .bp_preview_panel_heading {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.4rem;
+  font-size: 0.9375rem;
+  line-height: 1.35;
 }
 
 .bp_preview_panel_eyebrow {
-  color: var(--bp-color-text-faint);
-  font-size: 0.6875rem;
+  color: var(--bp-color-text-strong);
+  font-weight: 700;
+}
+
+/* Before a title, the eyebrow says what kind of thing the title is. */
+.bp_preview_panel_heading:has(.bp_preview_panel_title:not(:empty)) .bp_preview_panel_eyebrow {
+  color: var(--bp-color-text-subtle);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  line-height: 1.3;
-  text-transform: uppercase;
+}
+
+.bp_preview_panel_eyebrow:not([hidden]) + .bp_preview_panel_titleline:has(.bp_preview_panel_title:not(:empty))::before {
+  content: "·";
+  color: var(--bp-color-text-faint);
+  font-weight: 400;
 }
 
 .bp_preview_panel_titleline {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0.15rem 0.5rem;
+  gap: 0.15rem 0.4rem;
   min-width: 0;
+}
+
+.bp_preview_panel_titleline:not(:has(.bp_preview_panel_title:not(:empty))):not(:has(.bp_preview_panel_status:not([hidden]))) {
+  display: none;
 }
 
 .bp_preview_panel_title {
   min-width: 0;
   color: var(--bp-color-text-strong);
-  font-size: 0.9375rem;
   font-weight: 700;
-  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
@@ -173,18 +189,9 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
   text-decoration: none;
 }
 
-.bp_preview_panel_title a:hover,
-.bp_preview_panel_label[href]:hover {
+.bp_preview_panel_title a:hover {
   color: var(--bp-color-link);
   text-decoration: underline;
-}
-
-.bp_preview_panel_label {
-  color: var(--bp-color-text-faint);
-  font-family: var(--bp-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-  text-decoration: none;
 }
 
 .bp_preview_panel_status {
@@ -192,9 +199,7 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 }
 
 .bp_preview_panel_eyebrow[hidden],
-.bp_preview_panel_status[hidden],
-.bp_preview_panel_label[hidden],
-.bp_preview_panel_footer[hidden] {
+.bp_preview_panel_status[hidden] {
   display: none;
 }
 
@@ -253,25 +258,6 @@ def previewPanelCss : String := Informal.Stylesheet.mark Informal.Stylesheet.pan
 .bp_preview_panel_body > :last-child,
 .bp_preview_panel_body > :last-child > :last-child {
   margin-bottom: 0;
-}
-
-.bp_preview_panel_footer {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.75rem;
-  padding: 0.55rem 1rem;
-  border-top: 1px solid var(--bp-color-border-soft);
-  border-radius: 0 0 var(--bp-preview-panel-radius) var(--bp-preview-panel-radius);
-  background: var(--bp-color-surface-muted);
-  color: var(--bp-color-text-subtle);
-  font-size: 0.78rem;
-}
-
-.bp_preview_panel_footer code {
-  font-size: 0.75rem;
 }
 
 /* Loading and error messages shown in place of previewed content. */

@@ -36,7 +36,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
    * @property {Element} title
    * @property {HTMLElement | null} headerLabel
    * @property {Element} body
-   * @property {HTMLElement | null} footer
    * @property {HTMLElement | null} closeButton
    * @property {object} behavior
    * @property {PreviewTriggerLifecycle | null} triggerLifecycle
@@ -45,7 +44,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
    * @property {() => boolean} isOpen
    * @property {(nextBehavior: unknown) => object} setBehavior
    * @property {(sourceNode: unknown) => void} setSource
-   * @property {(sourceNode: unknown) => void} setFooterSource
    * @property {() => void} clearChrome
    * @property {() => void} hideContent
    * @property {(content: unknown) => boolean} showContent
@@ -137,10 +135,8 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     titleLine: "bp_preview_panel_titleline",
     status: "bp_preview_panel_status",
     title: "bp_preview_panel_title",
-    label: "bp_preview_panel_label",
     close: "bp_preview_panel_close",
-    body: "bp_preview_panel_body",
-    footer: "bp_preview_panel_footer"
+    body: "bp_preview_panel_body"
   });
 
   function slotSelector(slot) {
@@ -157,9 +153,11 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       eyebrow: slot("eyebrow", "eyebrowSelector"),
       status: slot("status", "statusSelector"),
       title: slot("title", "titleSelector"),
-      headerLabel: slot("label", "headerLabelSelector"),
+      // The shell's header has no label of its own: a label goes in the title's
+      // tooltip. A popup with its own label slot, such as a relation preview's
+      // heading, names it here.
+      headerLabel: readPanelSlot(panel, readStringOption(opts, "headerLabelSelector", "")),
       body: slot("body", "bodySelector"),
-      footer: slot("footer", "footerSelector"),
       closeButton: slot("close", "closeSelector")
     };
   }
@@ -175,21 +173,18 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     const titleElement = titleSlot;
     const bodyElement = bodySlot;
     const headerLabelSlot = slots.headerLabel instanceof HTMLElement ? slots.headerLabel : null;
-    const footerSlot = slots.footer instanceof HTMLElement ? slots.footer : null;
     const closeButtonSlot = slots.closeButton instanceof HTMLElement ? slots.closeButton : null;
 
     const defaults = readObjectOption(opts, "defaults", {});
     const margin = readNumberOption(opts, "margin", 12);
     const offset = readNumberOption(opts, "offset", 10);
     const side = readStringOption(opts, "side", "below");
-    const footerHtmlAttr = readStringOption(opts, "footerHtmlAttr", "");
     const eyebrowSlot = slots.eyebrow instanceof HTMLElement ? slots.eyebrow : null;
     const defaultEyebrow = readStringOption(
       opts,
       "eyebrow",
       eyebrowSlot ? (eyebrowSlot.textContent || "").trim() : ""
     );
-    const renderFooter = readFunctionOption(opts, "renderFooter", null);
     const onClose = readFunctionOption(opts, "onClose", null);
     const clearBody = readFunctionOption(opts, "clearBody", function (body) {
       body.replaceChildren();
@@ -244,7 +239,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       title: titleElement,
       headerLabel: headerLabelSlot,
       body: bodyElement,
-      footer: footerSlot,
       closeButton: closeButtonSlot,
       behavior: normalizePanelBehavior(panel, defaults, null),
       triggerLifecycle: /** @type {typeof triggerLifecycle} */ (null),
@@ -270,34 +264,14 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       setSource: function (sourceNode) {
         setPreviewEyebrow(eyebrowSlot, sourceNode, defaultEyebrow);
         setPreviewStatus(slots.status, sourceNode);
-        setPreviewHeaderLink(slots.headerLabel, sourceNode);
-        surface.setFooterSource(sourceNode);
-      },
-      setFooterSource: function (sourceNode) {
-        if (!(slots.footer instanceof HTMLElement)) return;
-        const footerSlot = slots.footer;
-        if (renderFooter) {
-          renderFooter(footerSlot, sourceNode, surface);
-          return;
-        }
-        if (!footerHtmlAttr) return;
-        const footerHtml =
-          sourceNode instanceof Element
-            ? (sourceNode.getAttribute(footerHtmlAttr) || "").trim()
-            : "";
-        if (footerHtml.length > 0) {
-          renderHtmlInto(footerSlot, footerHtml);
-          footerSlot.hidden = false;
-        } else {
-          footerSlot.replaceChildren();
-          footerSlot.hidden = true;
-        }
+        if (headerLabelSlot) setPreviewHeaderLink(headerLabelSlot, sourceNode);
+        else setPreviewTitleLabel(titleElement, sourceNode);
       },
       clearChrome: function () {
         setPreviewEyebrow(eyebrowSlot, null, defaultEyebrow);
         setPreviewStatus(slots.status, null);
-        setPreviewHeaderLink(slots.headerLabel, null);
-        surface.setFooterSource(null);
+        if (headerLabelSlot) setPreviewHeaderLink(headerLabelSlot, null);
+        else setPreviewTitleLabel(titleElement, null);
       },
       hideContent: function () {
         panel.hidden = true;
@@ -581,9 +555,9 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
   }
 
   /**
-   * Build the shared preview panel shell: a header with an optional eyebrow (what
-   * kind of popup this is), a title and label link, and a close button; a body; and
-   * an optional footer. `roleClass` names the popup's role for sizing and placement.
+   * Build the shared preview panel shell: a one-line header naming what the popup
+   * shows (its eyebrow, then its title when it has one) and a close button, then a
+   * body. `roleClass` names the popup's role for sizing and placement.
    */
   export function createPreviewPanel(options) {
     const opts = options && typeof options === "object" ? options : {};
@@ -619,9 +593,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     status.setAttribute("aria-hidden", "true");
     titleLine.appendChild(status);
     titleLine.appendChild(element("div", "title"));
-    const label = element("a", "label");
-    label.hidden = true;
-    titleLine.appendChild(label);
     heading.appendChild(eyebrow);
     heading.appendChild(titleLine);
     const close = element("button", "close");
@@ -632,9 +603,6 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     header.appendChild(close);
     panel.appendChild(header);
     panel.appendChild(element("div", "body"));
-    const footer = element("div", "footer");
-    footer.hidden = true;
-    panel.appendChild(footer);
 
     if (opts.append !== false && parent instanceof Element) {
       parent.appendChild(panel);
@@ -727,6 +695,27 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     }
   }
 
+  /**
+   * A one-line header keeps the target's label out of sight: it becomes the title's
+   * tooltip, and its link, when the title has none, the title's link.
+   */
+  export function setPreviewTitleLabel(titleNode, sourceNode) {
+    if (!(titleNode instanceof HTMLElement)) return;
+    const read = function (name) {
+      return sourceNode instanceof Element ? (sourceNode.getAttribute(name) || "").trim() : "";
+    };
+    const label = read("data-bp-preview-header-label");
+    const href = read("data-bp-preview-header-href");
+    if (label.length > 0) titleNode.setAttribute("title", label);
+    else titleNode.removeAttribute("title");
+    const text = titleNode.textContent || "";
+    if (href.length === 0 || text.length === 0 || titleNode.querySelector("a")) return;
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.textContent = text;
+    titleNode.replaceChildren(link);
+  }
+
   export const previewRuntimeSurface = {
     resetPanelPosition,
     hidePreviewSurfaces,
@@ -743,7 +732,8 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     previewPanelSlotClasses,
     setPreviewEyebrow,
     setPreviewStatus,
-    setPreviewHeaderLink
+    setPreviewHeaderLink,
+    setPreviewTitleLabel
   };
 
 export default previewRuntimeSurface;

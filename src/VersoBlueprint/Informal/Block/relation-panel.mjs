@@ -146,7 +146,6 @@ export function bindRelationPanel(previewUtils, wrap) {
     const eyebrow = wrap.getAttribute("data-bp-relation-eyebrow") || "";
     const ownerTitle = wrap.getAttribute("data-bp-relation-title") || "";
     const ownerLabel = wrap.getAttribute("data-bp-relation-label") || "";
-    const ownerHref = wrap.getAttribute("data-bp-relation-href") || "";
     const note = wrap.getAttribute("data-bp-relation-note") || "";
     const panel = previewUtils.createPreviewPanel({
       roleClass: "bp_relation_panel" +
@@ -162,14 +161,10 @@ export function bindRelationPanel(previewUtils, wrap) {
     panel.setAttribute("aria-label", [eyebrow, ownerTitle].filter(Boolean).join(": "));
     panel.id = "bp-relation-popup-" + (++panelCount);
     chip.setAttribute("aria-controls", panel.id);
-    const title = panel.querySelector(".bp_preview_panel_title");
-    if (title) title.textContent = ownerTitle;
-    const label = panel.querySelector(".bp_preview_panel_label");
-    if (label instanceof HTMLAnchorElement && ownerLabel) {
-      label.textContent = ownerLabel;
-      if (ownerHref) label.href = ownerHref;
-      label.hidden = false;
-    }
+    // The header names what the popup lists ("Used by · 6"); the block it belongs to
+    // is the one whose chip opened it, so only its label stays, as a tooltip.
+    const panelHeading = panel.querySelector(".bp_preview_panel_heading");
+    if (panelHeading instanceof HTMLElement && ownerLabel) panelHeading.title = ownerLabel;
 
     const body = panel.querySelector(".bp_preview_panel_body");
     if (note) body.appendChild(element("div", "bp_relation_note", note));
@@ -314,6 +309,19 @@ export function bindRelationPanel(previewUtils, wrap) {
     if (target) target.focus();
   }
 
+  // A popup listing rows fits its rows and its first preview, then keeps that height
+  // while open: hovering a row swaps the preview, and a panel opened above its chip
+  // that resized with it would move every row under the pointer. A taller preview
+  // scrolls instead.
+  async function fitHeight(rendered) {
+    if (rows.length < 2) return rendered;
+    view.panel.style.height = "";
+    await rendered;
+    if (!isOpen() || view.panel.style.height) return;
+    view.panel.style.height = view.panel.getBoundingClientRect().height + "px";
+    if (!inSlide) view.surface.position(chip);
+  }
+
   function open(pin) {
     cancelHide();
     if (!view) view = buildView();
@@ -326,7 +334,7 @@ export function bindRelationPanel(previewUtils, wrap) {
     wrap.classList.add("bp_relation_wrap_open");
     document.addEventListener("pointerdown", onOutsidePointer, true);
     document.addEventListener("keydown", onKeydown);
-    activate(selectedRow());
+    fitHeight(activate(selectedRow()));
   }
 
   function close() {

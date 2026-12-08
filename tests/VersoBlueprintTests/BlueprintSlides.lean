@@ -463,7 +463,7 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "bp_slide_used-by_wrap" &&
         -- The popup lists the whole group, as on Manual pages: both peers and the
         -- block itself, which is the one current row.
-        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · 3 blocks\"" &&
+        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · Preview group title. · 3 blocks\"" &&
         (rendered.splitOn ",true]").length == 2 &&
         hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
         -- Rows carry their blocks' status marks, read from the manifest entries;

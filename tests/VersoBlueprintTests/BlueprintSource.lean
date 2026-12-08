@@ -350,8 +350,10 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
       ambiguousHtml?.any (hasSubstr · "source 1") &&
       !ambiguousHtml?.any (hasSubstr · "source:")
 
--- A popup names its document by registered title, keeping the id only in the
--- tooltip, and links a text span to its lines when the document has a pinned URL.
+-- A popup's one-line header names its document by registered title ("Source · Lecture
+-- Notes"), keeping the id only in the tooltip; the spans follow with no card around
+-- them, and a text span links to its lines when the document has a pinned URL. With
+-- several documents, the header counts them and each is named above its spans.
 #eval show IO Unit from do
   let notes : Informal.Source.Document := {
     id := "notes", title := "Lecture Notes", kind := .text
@@ -361,7 +363,9 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
   let some linked := Informal.renderSourceHeaderExtra? #[{ document := "notes", spans := #[span] }] #[notes]
     | throw <| IO.userError "source chip missing"
   let linked := linked.html.render
-  unless hasSubstr linked ">Lecture Notes<" && !hasSubstr linked "<code>notes</code>" &&
+  unless hasSubstr linked "data-bp-template-preview-eyebrow=\"Source\"" &&
+      hasSubstr linked "data-bp-preview-title=\"Lecture Notes\"" &&
+      !hasSubstr linked "bp_source_ref_panel_document" && !hasSubstr linked "<code>notes</code>" &&
       hasSubstr linked "title=\"Source document notes\"" &&
       hasSubstr linked "href=\"https://github.com/owner/notes/blob/abc123/src/Main.lean#L14-L17\"" &&
       hasSubstr linked ">src/Main.lean:14-17</a>" do
@@ -369,9 +373,18 @@ private def checkSpanValidation (name : String) (span : Informal.Source.Span)
   let some plain := Informal.renderSourceHeaderExtra? #[{ document := "untitled", spans := #[span] }] #[untitled]
     | throw <| IO.userError "source chip missing"
   let plain := plain.html.render
-  unless hasSubstr plain "<code>untitled</code>" && hasSubstr plain "text src/Main.lean:14-17" &&
+  unless hasSubstr plain "data-bp-preview-title=\"untitled\"" && hasSubstr plain "text src/Main.lean:14-17" &&
       !hasSubstr plain "<a href" do
     throw <| IO.userError s!"untitled document without a pinned URL rendered wrongly: {plain}"
+  let some both := Informal.renderSourceHeaderExtra?
+      #[{ document := "notes", spans := #[span] }, { document := "untitled", spans := #[span] }] #[notes, untitled]
+    | throw <| IO.userError "source chip missing"
+  let both := both.html.render
+  unless hasSubstr both "data-bp-template-preview-eyebrow=\"Sources · 2\"" &&
+      hasSubstr both "data-bp-preview-title>" &&
+      hasSubstr both "<div class=\"bp_source_ref_panel_document\">Lecture Notes</div>" &&
+      hasSubstr both "<code>untitled</code>" do
+    throw <| IO.userError s!"two documents rendered wrongly: {both}"
   unless ({ path := "a.lean", startLine := 3, endLine := 3 } : Informal.Source.TextRange).url "https://x/" ==
       "https://x/a.lean#L3" do
     throw <| IO.userError "single-line text URL is wrong"

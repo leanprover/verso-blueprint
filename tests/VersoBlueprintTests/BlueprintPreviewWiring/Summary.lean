@@ -35,7 +35,7 @@ private def sourceLocationOkWithPath
       hasSubstr out "bp_summary_preview_wrap_active" &&
       hasSubstr out "data-bp-preview-key=\"«def:preview.base»--statement\"" &&
       hasExtraCss st ".bp_preview_panel[hidden]" &&
-      hasExtraCss st ".bp_preview_panel_footer" &&
+      hasExtraCss st ".bp_preview_panel_heading" &&
       hasExtraCss st ".bp_preview_panel.bp_summary_preview_panel" &&
       !hasSubstr out "data-bp-tex-prelude=\"" &&
       !hasSubstr out "bp_preview_tex_prelude" &&

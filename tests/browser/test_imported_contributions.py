@@ -121,9 +121,10 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
         source_slot = page.locator(":target .bp_extra_slot_source")
         source_preview = open_source_popup(page, source_slot.locator(".bp_source_ref_chip"))
         expect(source_preview).to_be_visible()
-        # The document is named by its registered title, and its id stays in the tooltip.
-        document = source_preview.locator(".bp_source_ref_panel_document")
-        expect(document).to_have_text(source_title)
+        # The header names the document by its registered title, and its id stays in
+        # the tooltip.
+        expect(source_preview.locator(".bp_preview_panel_title")).to_have_text(source_title)
+        expect(source_preview.locator(".bp_source_ref_panel_document")).to_have_count(0)
         expect(source_preview.locator(".bp_source_ref_panel_item")).to_have_attribute(
             "title", f"Source document {source_document}"
         )

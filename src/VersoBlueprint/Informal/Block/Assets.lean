@@ -417,10 +417,11 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   list-style: none;
 }
 
+/* One line per declaration. A long name breaks inside itself rather than pushing
+   the row's mark onto a line of its own. */
 .bp_code_decl_item {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
   gap: 0.2rem 0.5rem;
 }
 
@@ -438,6 +439,12 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
 
 .bp_code_decl_name code {
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.bp_code_decl_kind,
+.bp_code_decl_item .bp_code_decl_status {
+  flex: none;
 }
 
 .bp_code_decl_kind {
@@ -471,17 +478,6 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   line-height: 1.45;
 }
 
-.bp_code_summary_go {
-  margin-left: auto;
-  color: var(--bp-color-link);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.bp_code_summary_go:hover {
-  text-decoration: underline;
-}
-
 .bp_code_decl_status {
   display: inline-flex;
   align-items: center;
@@ -495,12 +491,6 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1.2;
-}
-
-.bp_code_decl_status_ok {
-  border-color: rgba(22, 101, 52, 0.18);
-  background: rgba(22, 101, 52, 0.08);
-  color: var(--bp-color-status-success-text);
 }
 
 .bp_code_decl_status_warning,
@@ -911,14 +901,6 @@ button.bp_relation_chip:focus-visible {
   max-height: min(32rem, 80vh);
 }
 
-/* A popup listing rows keeps one height while open. Hovering a row swaps the
-   preview; if the panel resized with it, a panel opened above its chip would move
-   every row under the pointer, which then selects another row and resizes it back.
-   The placement engine still caps the height when the room is smaller. */
-.bp_preview_panel.bp_relation_panel:not(.bp_relation_panel_single) {
-  height: min(32rem, 80vh);
-}
-
 .bp_preview_panel.bp_relation_panel_single {
   width: min(34rem, calc(100vw - 1.5rem));
 }
@@ -1178,24 +1160,22 @@ a.bp_relation_target:hover {
   max-height: min(24rem, 70vh);
 }
 
+/* The spans sit directly in the panel body, with no card around them; several
+   documents are separated by their names. */
 .bp_source_ref_panel_list {
   list-style: none;
   display: grid;
-  gap: 0.55rem;
+  gap: 0.7rem;
   margin: 0;
   padding: 0;
 }
 
 .bp_source_ref_panel_item {
   display: grid;
-  gap: 0.32rem;
-  padding: 0.56rem 0.62rem;
-  border: 1px solid var(--bp-color-border-panel);
-  border-radius: var(--bp-radius-md);
-  background: var(--bp-color-surface-muted);
+  gap: 0.25rem;
   color: var(--bp-color-text-muted);
-  font-size: 0.76rem;
-  line-height: 1.35;
+  font-size: 0.85rem;
+  line-height: 1.4;
 }
 
 .bp_source_ref_panel_document {
