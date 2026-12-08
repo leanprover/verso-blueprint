@@ -154,8 +154,8 @@ private structure RelationCtx where
   stateRef : RuntimeRef RelationPopupState
   viewRef : RuntimeRef (Option RelationView)
   hideTimerRef : RuntimeRef (Option (Js Timeout))
-  outsideListenerRef : RuntimeRef (Option (Js EventListener))
-  keydownListenerRef : RuntimeRef (Option (Js EventListener))
+  viewScope : DomScope
+  openScope : DomScope
 
 private def RelationCtx.cancelHide (ctx : RelationCtx) : DomM Unit := do
   if let some tok ← ctx.hideTimerRef.get then
@@ -170,22 +170,13 @@ private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option (Js Elem
     if ← elContains v.panel node then return true
   return (← closestEl node ".bp_inline_preview_panel").isSome
 
-private def RelationCtx.removeGlobalListeners (ctx : RelationCtx) : DomM Unit := do
-  let doc ← Document.current
-  if let some l ← ctx.outsideListenerRef.get then
-    ctx.outsideListenerRef.set none
-    Js.Function.call3Void ctx.bridge.removeCaptureListener (toAny doc) (← jsStr "pointerdown") l
-  if let some l ← ctx.keydownListenerRef.get then
-    ctx.keydownListenerRef.set none
-    Document.removeEventListener doc (← jsStr "keydown") l
-
 private def RelationCtx.hidePanelDom (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
   setHidden v.panel true
   let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
   if !ctx.inSlide then v.surface.position none
   setAttr ctx.chip "aria-expanded" "false"
   removeClass ctx.wrap "bp_relation_wrap_open"
-  ctx.removeGlobalListeners
+  ctx.openScope.dispose
 
 private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
   ctx.cancelHide
@@ -355,14 +346,11 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   }
   for row in rows do
     if !row.current then
-      let onRowEnter ← EventListener.ofLean fun _ => ctx.activateRow view row
-      Element.addEventListener row.element (← jsStr "mouseenter") onRowEnter
-      Element.addEventListener row.element (← jsStr "focusin") onRowEnter
-  let onPanelEnter ← EventListener.ofLean fun _ => ctx.cancelHide
-  Element.addEventListener panel (← jsStr "mouseenter") onPanelEnter
+      ctx.viewScope.onElement row.element "mouseenter" fun _ => ctx.activateRow view row
+      ctx.viewScope.onElement row.element "focusin" fun _ => ctx.activateRow view row
+  ctx.viewScope.onElement panel "mouseenter" fun _ => ctx.cancelHide
   if ctx.configuredMode == "hover" then
-    let onPanelLeave ← EventListener.ofLean ctx.scheduleHide
-    Element.addEventListener panel (← jsStr "mouseleave") onPanelLeave
+    ctx.viewScope.onElement panel "mouseleave" ctx.scheduleHide
   ctx.viewRef.set (some view)
   return some view
 
@@ -399,15 +387,12 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   setAttr ctx.chip "aria-expanded" "true"
   addClass ctx.wrap "bp_relation_wrap_open"
   let doc ← Document.current
-  let onOutside ← EventListener.ofLean fun ev => do
+  ctx.openScope.dispose
+  ctx.openScope.onDocumentCapture ctx.bridge doc "pointerdown" fun ev => do
     if !(← ctx.withinPopup (← Event.targetOption ev)) then ctx.closePopup
-  let onKeydown ← EventListener.ofLean fun ev => do
+  ctx.openScope.onDocument doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
       if (← JsValue.toString (← KeyboardEvent.getKey kb)) == "Escape" then ctx.closePopup
-  ctx.outsideListenerRef.set (some onOutside)
-  ctx.keydownListenerRef.set (some onKeydown)
-  Js.Function.call3Void ctx.bridge.addCaptureListener (toAny doc) (← jsStr "pointerdown") onOutside
-  Document.addEventListener doc (← jsStr "keydown") onKeydown
   if let some row := selectedRow v.rows then
     ctx.activateRow v row
 
@@ -431,12 +416,12 @@ private def createRelationInstance
   let stateRef ← RuntimeRef.new ({ configuredMode } : RelationPopupState)
   let viewRef ← RuntimeRef.new (none : Option RelationView)
   let hideTimerRef ← RuntimeRef.new (none : Option (Js Timeout))
-  let outsideListenerRef ← RuntimeRef.new (none : Option (Js EventListener))
-  let keydownListenerRef ← RuntimeRef.new (none : Option (Js EventListener))
+  let viewScope ← DomScope.create
+  let openScope ← DomScope.create
   return {
     bridge, tracker, registry, panelCounterRef, wrap, chip
     configuredMode, inSlide, loadingHtml
-    stateRef, viewRef, hideTimerRef, outsideListenerRef, keydownListenerRef
+    stateRef, viewRef, hideTimerRef, viewScope, openScope
   }
 
 structure RelationPanelController where
@@ -467,19 +452,18 @@ def mountRelationPanels
     let some wrap ← closestEl chip ".bp_relation_wrap" | return none
     return some (wrap, chip)
 
-  let onDocClick ← EventListener.ofLean fun ev => do
+  let scope ← DomScope.create
+  scope.onDocument doc "click" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
     Event.preventDefault ev
     let inst ← getOrCreateInstance wrap chip
     inst.handleClick (← eventDetail ev)
-
-  let onDocMouseOver ← EventListener.ofLean fun ev => do
+  scope.onDocument doc "mouseover" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
     let inst ← getOrCreateInstance wrap chip
     if inst.configuredMode == "hover" then
       inst.openPopup false
-
-  let onDocMouseOut ← EventListener.ofLean fun ev => do
+  scope.onDocument doc "mouseout" fun ev => do
     let some (wrap, _) ← resolveChipWrap ev | return ()
     for inst in ← instancesRef.get do
       if ← sameElement inst.wrap wrap then
@@ -487,19 +471,13 @@ def mountRelationPanels
           inst.scheduleHide ev
         return ()
 
-  Document.addEventListener doc (← jsStr "click") onDocClick
-  Document.addEventListener doc (← jsStr "mouseover") onDocMouseOver
-  Document.addEventListener doc (← jsStr "mouseout") onDocMouseOut
-
   let dispose : DomM Unit := do
     try
-      for inst in ← instancesRef.get do
-        inst.closePopup
-      instancesRef.set #[]
+      let insts ← instancesRef.modifyGet fun arr => (arr, #[])
+      for inst in insts do
+        try inst.closePopup finally inst.viewScope.dispose
     finally
-      Document.removeEventListener doc (← jsStr "click") onDocClick
-      Document.removeEventListener doc (← jsStr "mouseover") onDocMouseOver
-      Document.removeEventListener doc (← jsStr "mouseout") onDocMouseOut
+      scope.dispose
 
   return { dispose }
 

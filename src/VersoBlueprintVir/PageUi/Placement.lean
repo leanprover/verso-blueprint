@@ -150,13 +150,15 @@ structure TrackedPanel where
 structure PlacementTracker where
   bridge : HostBridge
   entriesRef : RuntimeRef (Array TrackedPanel)
-  windowListenerRef : RuntimeRef (Option (Js EventListener))
+  windowBoundRef : RuntimeRef Bool
+  windowScope : DomScope
 
 def PlacementTracker.create (bridge : HostBridge) : DomM PlacementTracker := do
   return {
     bridge
     entriesRef := ← RuntimeRef.new #[]
-    windowListenerRef := ← RuntimeRef.new none
+    windowBoundRef := ← RuntimeRef.new false
+    windowScope := ← DomScope.create
   }
 
 private def PlacementTracker.repositionOne (tracker : PlacementTracker) (panel : Js Element) :
@@ -181,13 +183,12 @@ private def PlacementTracker.repositionAll (tracker : PlacementTracker) : DomM U
     tracker.repositionOne entry.panel
 
 private def PlacementTracker.ensureWindowListeners (tracker : PlacementTracker) : DomM Unit := do
-  if (← tracker.windowListenerRef.get).isSome then
+  if ← tracker.windowBoundRef.get then
     return ()
-  let listener ← EventListener.ofLean fun _ => tracker.repositionAll
+  tracker.windowBoundRef.set true
   let win ← Window.current
-  Window.addEventListener win (← jsStr "resize") listener
-  Js.Function.call3Void tracker.bridge.addCaptureListener (toAny win) (← jsStr "scroll") listener
-  tracker.windowListenerRef.set (some listener)
+  tracker.windowScope.onWindow win "resize" fun _ => tracker.repositionAll
+  tracker.windowScope.onWindowCapture tracker.bridge win "scroll" fun _ => tracker.repositionAll
 
 /-- Untrack a panel, disconnect its `ResizeObserver`, and clear its inline placement styles. -/
 def PlacementTracker.untrack (tracker : PlacementTracker) (panel : @& Js Element) : DomM Unit := do
@@ -231,16 +232,12 @@ def PlacementTracker.placeAnchoredPanel
 /-- Dispose all panel `ResizeObserver`s and window resize/scroll listeners. -/
 def PlacementTracker.dispose (tracker : PlacementTracker) : DomM Unit := do
   try
-    let entries ← tracker.entriesRef.get
+    let entries ← tracker.entriesRef.modifyGet fun arr => (arr, #[])
     for entry in entries do
       ResizeObserver.disconnect entry.observer
-    tracker.entriesRef.set #[]
   finally
-    if let some listener ← tracker.windowListenerRef.get then
-      let win ← Window.current
-      Window.removeEventListener win (← jsStr "resize") listener
-      Js.Function.call3Void tracker.bridge.removeCaptureListener (toAny win) (← jsStr "scroll") listener
-      tracker.windowListenerRef.set none
+    tracker.windowBoundRef.set false
+    tracker.windowScope.dispose
 
 def pointerWithinPanel (panel : @& Js Element) (ev : @& Js Event) : DomM Bool := do
   let some (x, y) ← eventClientXY? ev

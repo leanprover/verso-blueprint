@@ -147,7 +147,7 @@ private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Js Event) : D
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (root : Js Element) : DomM Bool := do
+    (scope : DomScope) (root : Js Element) : DomM Bool := do
   if (← getAttr root "data-bp-template-preview-vir-bound") == "1" then
     return false
   let templateSelector ← readTemplateAttr root "template-selector" ""
@@ -185,21 +185,19 @@ def bindTemplatePreviewRoot
     | return false
   ctx.surfaceRef.set (some surface)
 
-  let onEnter ← EventListener.ofLean fun ev => do
+  scope.onElement root "mouseover" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
-  let onLeave ← EventListener.ofLean ctx.handleTriggerLeave
-  let onPanelEnter ← EventListener.ofLean fun _ => ctx.cancelHide
-  let onPanelLeave ← EventListener.ofLean ctx.handlePanelLeave
-
-  Element.addEventListener root (← jsStr "mouseover") onEnter
-  Element.addEventListener root (← jsStr "focusin") onEnter
-  Element.addEventListener root (← jsStr "mouseout") onLeave
-  Element.addEventListener root (← jsStr "focusout") onLeave
-  Element.addEventListener panel (← jsStr "mouseenter") onPanelEnter
-  Element.addEventListener panel (← jsStr "focusin") onPanelEnter
-  Element.addEventListener panel (← jsStr "mouseleave") onPanelLeave
-  Element.addEventListener panel (← jsStr "focusout") onPanelLeave
+  scope.onElement root "focusin" fun ev => do
+    let some trigger ← ctx.resolveTrigger ev | return ()
+    ctx.showTrigger trigger
+  scope.onElement root "mouseout" ctx.handleTriggerLeave
+  scope.onElement root "focusout" ctx.handleTriggerLeave
+  scope.onElement panel "mouseenter" fun _ => ctx.cancelHide
+  scope.onElement panel "focusin" fun _ => ctx.cancelHide
+  scope.onElement panel "mouseleave" ctx.handlePanelLeave
+  scope.onElement panel "focusout" ctx.handlePanelLeave
+  scope.addDisposer ctx.hidePanel
 
   setAttr root "data-bp-template-preview-vir-bound" "1"
   setAttr root "data-bp-template-preview-bound" "1"
@@ -208,7 +206,7 @@ def bindTemplatePreviewRoot
 /-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
 def bindTemplatePreviewDescriptors
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (root? : Option (Js Element) := none) : DomM Nat := do
+    (scope : DomScope) (root? : Option (Js Element) := none) : DomM Nat := do
   let roots ← match root? with
     | some r => do
       let mut arr : Array (Js Element) := #[]
@@ -220,7 +218,7 @@ def bindTemplatePreviewDescriptors
       docQuerySelAllArray doc "[data-bp-template-preview-root]"
   let mut count : Nat := 0
   for r in roots do
-    if ← bindTemplatePreviewRoot bridge tracker registry r then
+    if ← bindTemplatePreviewRoot bridge tracker registry scope r then
       count := count + 1
   return count
 

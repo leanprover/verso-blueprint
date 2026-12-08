@@ -34,28 +34,23 @@ structure PageController where
   bridge : HostBridge
   tracker : PlacementTracker
   registry : DismissRegistry
+  scope : DomScope
   inline? : Option InlinePreviewController
   relations : RelationPanelController
-  hashListener : Js EventListener
-
-/-- Single active page controller stored in Lean (initialised lazily via `mountPage`). -/
-private def installHashListener : DomM (Js EventListener) := do
-  let _ ← openTargetDetails ""
-  let listener ← EventListener.ofLean fun _ => do
-    let _ ← openTargetDetails ""
-  let win ← Window.current
-  Window.addEventListener win (← jsStr "hashchange") listener
-  return listener
 
 def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let bridge ← parseHostBridge bridgeObj
   let tracker ← PlacementTracker.create bridge
   let registry ← RuntimeRef.new (#[] : Array (Js Element × DomM Unit))
-  let hashListener ← installHashListener
+  let scope ← DomScope.create
+  let _ ← openTargetDetails ""
+  let win ← Window.current
+  scope.onWindow win "hashchange" fun _ => do
+    let _ ← openTargetDetails ""
   let inline? ← mountInlinePreview bridge tracker registry
   let relations ← mountRelationPanels bridge tracker registry
-  let _ ← bindTemplatePreviewDescriptors bridge tracker registry none
-  return { bridge, tracker, registry, inline?, relations, hashListener }
+  let _ ← bindTemplatePreviewDescriptors bridge tracker registry scope none
+  return { bridge, tracker, registry, scope, inline?, relations }
 
 def PageController.dispose (ctrl : PageController) : DomM Unit := do
   try
@@ -64,16 +59,17 @@ def PageController.dispose (ctrl : PageController) : DomM Unit := do
     ctrl.relations.dispose
   finally
     try
-      ctrl.tracker.dispose
+      ctrl.scope.dispose
     finally
-      let win ← Window.current
-      Window.removeEventListener win (← jsStr "hashchange") ctrl.hashListener
-      ctrl.registry.set #[]
+      try
+        ctrl.tracker.dispose
+      finally
+        ctrl.registry.set #[]
 
 def PageController.hideAllPopups (ctrl : PageController) (root? : Option (Js Element)) : DomM Unit :=
   hidePreviewSurfaces ctrl.tracker ctrl.registry root?
 
 def PageController.refreshTemplates (ctrl : PageController) (root? : Option (Js Element)) : DomM Nat :=
-  bindTemplatePreviewDescriptors ctrl.bridge ctrl.tracker ctrl.registry root?
+  bindTemplatePreviewDescriptors ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope root?
 
 end VersoBlueprint.Vir.PageUi

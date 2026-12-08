@@ -292,6 +292,66 @@ def focusElement (el : @& Js Element) : DomM Unit := do
   if let some htmlEl := Js.Nullable.toOption (← HTMLElement.fromElementNullable el) then
     HTMLElement.focus htmlEl
 
+/-- Lightweight RAII disposer stack for DOM listeners and observers.
+Disposers run in LIFO order with `MonadFinally` isolation, and `dispose` is idempotent. -/
+structure DomScope where
+  disposersRef : RuntimeRef (Array (DomM Unit))
+
+def DomScope.create : DomM DomScope := do
+  return { disposersRef := ← RuntimeRef.new #[] }
+
+def DomScope.addDisposer (scope : DomScope) (cleanup : DomM Unit) : DomM Unit :=
+  scope.disposersRef.modify (·.push cleanup)
+
+def DomScope.dispose (scope : DomScope) : DomM Unit := do
+  let disposers ← scope.disposersRef.modifyGet fun arr => (arr, #[])
+  let rec runReverse : Nat → DomM Unit
+    | 0 => pure ()
+    | k + 1 =>
+      if h : k < disposers.size then
+        try
+          disposers[k]
+        finally
+          runReverse k
+      else
+        runReverse k
+  runReverse disposers.size
+
+def DomScope.onElement (scope : DomScope) (el : Js Element) (eventType : String)
+    (handler : Js Event → DomM Unit) : DomM Unit := do
+  let listener ← EventListener.ofLean handler
+  let evName ← jsStr eventType
+  Element.addEventListener el evName listener
+  scope.addDisposer (Element.removeEventListener el evName listener)
+
+def DomScope.onDocument (scope : DomScope) (doc : Js Document) (eventType : String)
+    (handler : Js Event → DomM Unit) : DomM Unit := do
+  let listener ← EventListener.ofLean handler
+  let evName ← jsStr eventType
+  Document.addEventListener doc evName listener
+  scope.addDisposer (Document.removeEventListener doc evName listener)
+
+def DomScope.onWindow (scope : DomScope) (win : Js Window) (eventType : String)
+    (handler : Js Event → DomM Unit) : DomM Unit := do
+  let listener ← EventListener.ofLean handler
+  let evName ← jsStr eventType
+  Window.addEventListener win evName listener
+  scope.addDisposer (Window.removeEventListener win evName listener)
+
+def DomScope.onDocumentCapture (scope : DomScope) (bridge : HostBridge) (doc : Js Document)
+    (eventType : String) (handler : Js Event → DomM Unit) : DomM Unit := do
+  let listener ← EventListener.ofLean handler
+  let evName ← jsStr eventType
+  Js.Function.call3Void bridge.addCaptureListener (toAny doc) evName listener
+  scope.addDisposer (Js.Function.call3Void bridge.removeCaptureListener (toAny doc) evName listener)
+
+def DomScope.onWindowCapture (scope : DomScope) (bridge : HostBridge) (win : Js Window)
+    (eventType : String) (handler : Js Event → DomM Unit) : DomM Unit := do
+  let listener ← EventListener.ofLean handler
+  let evName ← jsStr eventType
+  Js.Function.call3Void bridge.addCaptureListener (toAny win) evName listener
+  scope.addDisposer (Js.Function.call3Void bridge.removeCaptureListener (toAny win) evName listener)
+
 def openTargetDetails (targetId : String) : DomM Bool := do
   let id ←
     if !targetId.isEmpty then

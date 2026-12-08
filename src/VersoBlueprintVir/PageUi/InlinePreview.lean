@@ -372,54 +372,34 @@ def mountInlinePreview
   ctx.mainSurfaceRef.set (some mainSurface)
   ctx.childSurfaceRef.set (some childSurface)
 
-  let onDocMouseOver ← EventListener.ofLean ctx.handleTriggerEnter
-  let onDocFocusIn ← EventListener.ofLean ctx.handleTriggerEnter
-  let onDocMouseOut ← EventListener.ofLean ctx.handleTriggerLeave
-  let onDocFocusOut ← EventListener.ofLean ctx.handleTriggerLeave
-  let onDocKeyDown ← EventListener.ofLean fun ev => do
+  let scope ← DomScope.create
+  scope.onDocument doc "mouseover" ctx.handleTriggerEnter
+  scope.onDocument doc "focusin" ctx.handleTriggerEnter
+  scope.onDocument doc "mouseout" ctx.handleTriggerLeave
+  scope.onDocument doc "focusout" ctx.handleTriggerLeave
+  scope.onDocument doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
       let key ← JsValue.toString (← KeyboardEvent.getKey kb)
       if key == "Escape" then ctx.hideMain
 
-  Document.addEventListener doc (← jsStr "mouseover") onDocMouseOver
-  Document.addEventListener doc (← jsStr "focusin") onDocFocusIn
-  Document.addEventListener doc (← jsStr "mouseout") onDocMouseOut
-  Document.addEventListener doc (← jsStr "focusout") onDocFocusOut
-  Document.addEventListener doc (← jsStr "keydown") onDocKeyDown
-
-  let onMainPanelEnter ← EventListener.ofLean fun _ => ctx.cancelMainHide
-  let onMainPanelLeave ← EventListener.ofLean ctx.handleMainPanelLeave
-  let onChildPanelEnter ← EventListener.ofLean fun _ => do
+  scope.onElement mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
+  scope.onElement mainSurface.panel "focusin" fun _ => ctx.cancelMainHide
+  scope.onElement mainSurface.panel "mouseleave" ctx.handleMainPanelLeave
+  scope.onElement mainSurface.panel "focusout" ctx.handleMainPanelLeave
+  scope.onElement childSurface.panel "mouseenter" fun _ => do
     ctx.cancelMainHide
     ctx.cancelChildHide
-  let onChildPanelLeave ← EventListener.ofLean ctx.handleChildPanelLeave
-
-  Element.addEventListener mainSurface.panel (← jsStr "mouseenter") onMainPanelEnter
-  Element.addEventListener mainSurface.panel (← jsStr "focusin") onMainPanelEnter
-  Element.addEventListener mainSurface.panel (← jsStr "mouseleave") onMainPanelLeave
-  Element.addEventListener mainSurface.panel (← jsStr "focusout") onMainPanelLeave
-  Element.addEventListener childSurface.panel (← jsStr "mouseenter") onChildPanelEnter
-  Element.addEventListener childSurface.panel (← jsStr "focusin") onChildPanelEnter
-  Element.addEventListener childSurface.panel (← jsStr "mouseleave") onChildPanelLeave
-  Element.addEventListener childSurface.panel (← jsStr "focusout") onChildPanelLeave
+  scope.onElement childSurface.panel "focusin" fun _ => do
+    ctx.cancelMainHide
+    ctx.cancelChildHide
+  scope.onElement childSurface.panel "mouseleave" ctx.handleChildPanelLeave
+  scope.onElement childSurface.panel "focusout" ctx.handleChildPanelLeave
 
   let dispose : DomM Unit := do
     try
       ctx.hideMain
     finally
-      Document.removeEventListener doc (← jsStr "mouseover") onDocMouseOver
-      Document.removeEventListener doc (← jsStr "focusin") onDocFocusIn
-      Document.removeEventListener doc (← jsStr "mouseout") onDocMouseOut
-      Document.removeEventListener doc (← jsStr "focusout") onDocFocusOut
-      Document.removeEventListener doc (← jsStr "keydown") onDocKeyDown
-      Element.removeEventListener mainSurface.panel (← jsStr "mouseenter") onMainPanelEnter
-      Element.removeEventListener mainSurface.panel (← jsStr "focusin") onMainPanelEnter
-      Element.removeEventListener mainSurface.panel (← jsStr "mouseleave") onMainPanelLeave
-      Element.removeEventListener mainSurface.panel (← jsStr "focusout") onMainPanelLeave
-      Element.removeEventListener childSurface.panel (← jsStr "mouseenter") onChildPanelEnter
-      Element.removeEventListener childSurface.panel (← jsStr "focusin") onChildPanelEnter
-      Element.removeEventListener childSurface.panel (← jsStr "mouseleave") onChildPanelLeave
-      Element.removeEventListener childSurface.panel (← jsStr "focusout") onChildPanelLeave
+      scope.dispose
 
   return some {
     mainSurface
