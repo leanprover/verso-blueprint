@@ -17,7 +17,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let some record := state.factRecords.find? (·.label == label)
     | throwError "Missing real original native source record"
   let variant := { record with nativeAssociations := record.nativeAssociations.map fun association =>
-    { association with realization := ⟨label, `differentDestination⟩ } }
+    { association with realization := ⟨label, `differentDestination, `lean⟩ } }
   Environment.modify fun state => { state with
     nodeRegistrations := state.nodeRegistrations.insert label {
       state.nodeRegistrations.getD label {} with localRegistrations := #[{}] }

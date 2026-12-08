@@ -126,11 +126,11 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
     let versoDoc? ← liftM <| findInternalDocString? (← getEnv)
       `Verso.VersoBlueprintTests.BlueprintAttribute.HybridProvider.hybridVersoDocstring
     let bodyWasPersisted :=
-      match bodyNode.proseView `verso `statement with
+      match bodyNode.proseView `blueprintFixtures `verso `statement with
       | some statement => statement.hasBody
       | none => false
     let lateDocstringDidNotFill :=
-      match lateDocstringNode.proseView `verso `statement with
+      match lateDocstringNode.proseView `blueprintFixtures `verso `statement with
       | some statement =>
         !statement.hasBody &&
           (lateDocstringNode.usesOn `statement).map (·.label) ==
@@ -243,7 +243,7 @@ theorem reverseCoexistThm : True := trivial
 theorem reverseCoexistOptOut : True := trivial
 
 /--
-error: Label «attr.reverse.coexist»: duplicate-source: realization 'docstring' already has a statement source
+error: Label «attr.reverse.coexist»: duplicate-source: realization '«attr.reverse.coexist»/blueprintFixtures/docstring' already has a statement source
 -/
 #guard_msgs (error) in
 /-- Second competing Lean docstring without opt-out must fail. -/
@@ -273,13 +273,14 @@ run_cmd liftTermElabM do
       (versoLabel, `docstring, `verso, `statement, "structurally emphasized Verso docstring body"),
       (reverseLabel, `verso, `verso, `statement, "Authored Verso statement registered first."),
       (reverseLabel, `docstring, `markdown, `statement, "Lean docstring registered after the Verso statement.")] do
-    let key := (⟨label, baseName, role⟩ : Realizations.RealizationKey)
+    let format := if baseName == `docstring then Realizations.docstringFormat format else format
+    let key : Realizations.RealizationKey := ⟨label, `blueprintFixtures, format, role⟩
     let some model := snapshot.registry.realization? key
       | throwError "Missing {baseName}/{format} {role} realization for {label}"
     let some document := snapshot.registry.documents.find? fun doc => model.documents.contains doc.key
       | throwError "Missing document for {baseName}/{format} {role} of {label}"
     unless model.context.system.isNone && document.format == format && document.key.context == model.context &&
-        document.text.contains marker && (format != `markdown || document.text.trimAscii.toString == marker) do
+        document.text.contains marker && (format != `docstring || document.text.trimAscii.toString == marker) do
       throwError "Captured {baseName}/{format} {role} lost its source context or bytes: {repr document}"
   -- In both orders, `defaultProseView` displays the authored `verso` statement over `docstring`.
   for (labelStr, expectedText) in #[
@@ -287,7 +288,7 @@ run_cmd liftTermElabM do
       ("attr.reverse.coexist", "Authored Verso statement registered first.")] do
     let some node ← importedNode? labelStr | throwError "Missing node {labelStr}"
     let some shown := node.defaultProseView `statement | throwError "Missing defaultProseView for {labelStr}"
-    let some versoBody := node.proseView `verso `statement | throwError "Missing verso prose for {labelStr}"
+    let some versoBody := node.proseView `blueprintFixtures `verso `statement | throwError "Missing verso prose for {labelStr}"
     unless reprStr shown == reprStr versoBody && shown.sourceText == some expectedText do
       throwError "Expected defaultProseView for {labelStr} to prefer authored verso statement"
 

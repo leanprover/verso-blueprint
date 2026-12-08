@@ -314,16 +314,17 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let definedDefs := res.definedDefs.map fun decl => CodeDeclData.ofLiterateDef decl decl.sourceLocation
       let definedTheorems := res.definedTheorems.map fun decl => CodeDeclData.ofLiterateThm decl decl.sourceLocation
       let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
+      let project ← liftM <| Environment.sourceProject
       let inferredUses ←
         if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-          liftM <| DependencyAnalysis.inferDeclUses cfg.label decls
+          liftM <| DependencyAnalysis.inferDeclUses ⟨cfg.label, project, `lean⟩ decls
         else pure #[]
       let code : Data.Code := {
         moduleName
         definedDefs := res.definedDefs
         definedTheorems := res.definedTheorems }
-      let source ← liftM <| Environment.sourceAt cfg.label `lean none (some `lean) `lean (.leanInline code) codeRef
-      let some _ ← Environment.contribute cfg.label { sources := #[source], uses := inferredUses }
+      let source ← liftM <| Environment.sourceAt cfg.label project none (some `lean) `lean (.leanInline code) codeRef
+      let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source], uses := inferredUses }
         | return none
       let data : InlineCodeData := {
         blockId
@@ -399,10 +400,11 @@ private def externalMarkupImpl
     | some label =>
       let fenceRef ← getRef
       let sourceText := SourceData.originalCodeBlockText? contents
-      let source ← liftM <| Environment.sourceAt label
-        (Name.str (Name.mkSimple language.key) cfg.slot) (some `statement) none (Name.mkSimple language.key)
+      let project ← liftM <| Environment.sourceProject
+      let origin := if cfg.slot == "statement" then project else Name.str project cfg.slot
+      let source ← liftM <| Environment.sourceAt label origin (some `statement) none (Name.mkSimple language.key)
         (.markup markup sourceText) fenceRef
-      let some _ ← Environment.contribute label { sources := #[source] }
+      let some _ ← Environment.contribute label { introduces := true, sources := #[source] }
         | ``(Block.concat #[])
       let display := cfg.display.getD <| ExternalMarkupDisplayMode.fromOptions (← getOptions)
       let data : ExternalMarkupBlockData := {

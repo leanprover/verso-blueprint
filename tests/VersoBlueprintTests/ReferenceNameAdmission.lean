@@ -23,7 +23,7 @@ open Verso.VersoBlueprintTests.ReferenceNameAdmission
   unless before.importedConflicts.any (fun conflict => conflict.label == `checked_imported_bad &&
       conflict.reasons.any (·.contains "unstable canonical name")) do return false
   unless before.leanNameLabels.toList.all (fun (_, labels) =>
-      !labels.contains `checked_imported_bad) do return false
+      !labels.any (·.node == `checked_imported_bad)) do return false
   let some pendingBefore := before.nodeRegistrations.get? `checked_imported_bad
     | return false
   let good := testFact `checked_imported_bad 42 (Data.ExternalRef.ofName `Nat.add_comm)

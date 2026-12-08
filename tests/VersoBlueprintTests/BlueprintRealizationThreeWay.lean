@@ -83,7 +83,7 @@ private def flagSpecification : Prop :=
 run_cmd liftTermElabM do
   let label := Name.mkSimple "adapter.flag.involutive"
   let before ← Informal.Environment.getNodeInventory? label
-  let labelsBefore ← Informal.Environment.labelsForLeanDecl `RealizationAdapterFixture.flagInvolutive
+  let labelsBefore ← Informal.Environment.attachmentsForLeanDecl `RealizationAdapterFixture.flagInvolutive
   let some node := before | throwError "Missing accepted Flag node"
   let #[association] := node.nativeAssociations | throwError "Expected one accepted Flag declaration"
   let project := association.context.project
@@ -123,7 +123,7 @@ run_cmd liftTermElabM do
   ensure (sourceText.contains "Theorem toggle_involutive" &&
     configText.startsWith "-Q . TranslationHarnessReuse\n") "Expected local source/config fixture"
   let rocqContext : Informal.Realizations.Context := ⟨some `rocq, `TranslationHarnessReuse⟩
-  let rocqKey : RealizationKey := ⟨label, `«rocq-reference», `statement⟩
+  let rocqKey : RealizationKey := ⟨label, `«rocq-reference», `rocq, `statement⟩
   let rocqObject : ObjectKey := ⟨rocqContext, "TranslationHarnessReuse.Flag.toggle_involutive"⟩
   let sourceDoc : DocumentKey := ⟨rocqContext, sourcePath⟩
   let configDoc : DocumentKey := ⟨rocqContext, configPath⟩
@@ -142,7 +142,7 @@ run_cmd liftTermElabM do
       explanation := "Authored Rocq reference only: source-native resolver/checker is not connected" })
     realizations := native.realizations.push (authored `rocqRealization {
       key := rocqKey, context := rocqContext
-      origin := { kind := .authored }, documents := #[sourceDoc, configDoc]
+      documents := #[sourceDoc, configDoc]
       declarations := #[{ object := rocqObject, projection := .statement }] })
     translations := #[
       authored `versoTranslation {
@@ -340,9 +340,9 @@ run_cmd liftTermElabM do
   match admit wrongProject with
   | .error issues => ensure (issues.any (·.code == "wrong-project")) "Wrong project must be explicit"
   | .ok _ => throwError "Same-spelled source reference must not be silently rebound to another project"
-  let alternative := (⟨label, `alternativeSource, `statement⟩ : RealizationKey)
+  let alternative := (⟨label, `alternativeSource, `verso, `statement⟩ : RealizationKey)
   let withAlternative := { input with realizations := input.realizations.push (authored `alternative {
-    key := alternative, context := rocqContext, origin := { kind := .authored },
+    key := alternative, context := rocqContext,
     documents := #[sourceDoc, configDoc] }) }
   let alternativeRegistry ← obtain (admit withAlternative)
   let _ ← checkReport alternativeRegistry
@@ -352,7 +352,7 @@ run_cmd liftTermElabM do
     "A readable alternative is not silently selected instead of the authored Rocq endpoint"
   let after ← Informal.Environment.getNodeInventory? label
   ensure (reprStr before == reprStr after && labelsBefore ==
-    (← Informal.Environment.labelsForLeanDecl `RealizationAdapterFixture.flagInvolutive))
+    (← Informal.Environment.attachmentsForLeanDecl `RealizationAdapterFixture.flagInvolutive))
     "Composition/querying does not mutate accepted Blueprint membership"
   logInfo m!"Flag: Lean proof={statusText (r.resultForRequirement proof)}; Verso={statusText (r.resultFor (.realization informalKey))}; Verso-to-Lean={statusText (r.resultFor (.translation versoTranslation))}; Rocq-to-Lean={statusText rocqResult}; realizations={r.realizations.size}; translations={r.translations.size}"
 

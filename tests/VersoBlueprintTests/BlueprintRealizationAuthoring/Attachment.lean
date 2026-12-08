@@ -19,7 +19,7 @@ def batch : Environment.AuthoredBatch := {
   references := #[(reference, some source)]
   realizations := #[{
     key := Owner.rocqKey, context
-    origin := { kind := .authored }
+
     documents := #[source, config]
     declarations := #[{ object := reference, projection := .statement }] }] }
 

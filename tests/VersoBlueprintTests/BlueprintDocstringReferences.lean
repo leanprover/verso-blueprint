@@ -23,7 +23,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let state := Informal.Environment.informalExt.getState (← getEnv)
   let some node := state.inventory.get? (Name.mkSimple "attr.doc.source") | return false
   let some statement := node.ownDocstringStatement? | return false
-  let some proof := node.proseView `verso `proof | return false
+  let some proof := node.proseView `blueprintFixtures `verso `proof | return false
   let some late := state.inventory.get? (Name.mkSimple "attr.doc.late") | return false
   pure <|
     statement.ownDocstring.isSome && !proof.hasBody &&
@@ -32,7 +32,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
       { label := Name.mkSimple "attr.doc.automatic", origin := .automatic, intent := .auxiliary }
     ] &&
       node.usesOn `proof == #[{ label := Name.mkSimple "attr.doc.proof" }] &&
-    (late.proseView `verso `statement).any (fun body => !body.hasBody) &&
+    (late.proseView `blueprintFixtures `verso `statement).any (fun body => !body.hasBody) &&
     (late.usesOn `statement).map (·.label) == #[Name.mkSimple "attr.doc.target"] &&
     (state.nodeRegistrations.getD (Name.mkSimple "attr.doc.source") {}).localRegistrations.isEmpty && state.activeDirective.isNone
 
@@ -262,7 +262,7 @@ run_cmd liftTermElabM do
   let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing ambiguous registration"
   let some selection := node.ownDocstringStatement? | throwError "The attribute discarded its ambiguous docstring"
   let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the ambiguous registration"
-  unless selection.format == `verso && selection.ownDocstring.any (·.directUses.isEmpty) &&
+  unless selection.format == `versodocstring && selection.ownDocstring.any (·.directUses.isEmpty) &&
       (snapshot.verifiedDocstringBlocks? selection.selectedDocumentKey).isNone &&
       snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
         owner == label && issue.code == Informal.Realizations.DiagnosticCode.ambiguousDocstring) do

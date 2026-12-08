@@ -70,9 +70,9 @@ def roleForAxis (roles : Array Name) (axis : Name) : Name :=
   else if axis == `proof && roles.contains `proof then `proof
   else `statement
 
-/-- A computational implementation owns dependencies on both ordinary axes. -/
+/-- The implementation owns body dependencies. Its type has a statement role. -/
 def roleOwnsAxis (ownerRole axis : Name) : Bool :=
-  axis == ownerRole || (ownerRole == `implementation && (axis == `statement || axis == `proof))
+  axis == ownerRole || (ownerRole == `implementation && axis == `proof)
 
 def roleSpec? (role : Name) : Option RoleSpec :=
   roleSpecs.lookup role

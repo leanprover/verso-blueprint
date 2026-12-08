@@ -69,10 +69,11 @@ def CheckedDeclaration.kind (checked : CheckedDeclaration) : Option Data.NodeKin
 def CheckedDeclaration.roles (checked : CheckedDeclaration) : Array Name :=
   (checked.classification.map (·.roles)).getD #[]
 
-private def statementDisposition (status : Data.ProvedStatus) (kind : Data.NodeKind) :
+private def statementDisposition (status : Data.ProvedStatus) (includesBody : Bool) :
     Outcome × Coverage :=
-  let unknown := status.hasUnverifiedStatement kind
-  let outcome := if status.hasStatementGap kind then Outcome.failed
+  let unknown := status.hasUnverifiedType || (includesBody && status.hasUnverifiedProof)
+  let gap := status.hasTypeGap || status.hasUnlocalizedSorry || (includesBody && status.hasProofGap)
+  let outcome := if gap then Outcome.failed
     else if unknown then .unavailable else .passed
   (outcome, if unknown then .subject else .dependencyClosure)
 
@@ -94,7 +95,8 @@ private def CheckedDeclaration.observation (checked : CheckedDeclaration) (valid
 
 /-- An unclassified declaration cannot supply a passing statement check. -/
 def CheckedDeclaration.statement (checked : CheckedDeclaration) : CheckObservation :=
-  checked.observation statementValidator false (checked.kind.map (statementDisposition checked.status))
+  checked.observation statementValidator false (checked.classification.map fun classification =>
+    statementDisposition checked.status (classification.statementKind == .definition && classification.roles == #[`statement]))
 
 def CheckedDeclaration.body (checked : CheckedDeclaration) : CheckObservation :=
   checked.observation bodyValidator (checked.roles.contains `proof)
@@ -109,11 +111,13 @@ def CheckedDeclaration.observationFor (checked : CheckedDeclaration) (spec : Rol
 def classifyDeclarationKind (originalKind : Option ConstantKind) (proofValued propositionValued : Bool) :
     Option DeclarationClassification := do
   let kind ← originalKind
+  if kind == .axiom then
+    return ⟨if proofValued || propositionValued then .theorem else .definition, #[`statement]⟩
   if proofValued then
-    return ⟨.theorem, if kind == .axiom then #[`statement] else #[`statement, `proof]⟩
+    return ⟨.theorem, #[`statement, `proof]⟩
   if propositionValued then
-    return ⟨if kind == .axiom then .theorem else .definition, #[`statement]⟩
-  return ⟨.definition, #[`implementation]⟩
+    return ⟨.definition, #[`statement]⟩
+  return ⟨.definition, #[`statement, `implementation]⟩
 
 def rolesForDeclarationKind (kind : Option ConstantKind) (proofValued propositionValued : Bool) :
     Array Name :=
@@ -139,7 +143,7 @@ def CheckedDeclaration.rolesAgree (value : CheckedDeclaration) : Bool :=
   match value.kind with
   | none => roles.isEmpty
   | some .theorem => roles == #[`statement] || roles == #[`statement, `proof]
-  | some .definition => roles == #[`statement] || roles == #[`implementation]
+  | some .definition => roles == #[`statement] || roles == #[`statement, `implementation]
   | some _ => false
 
 /-- Prepare shared closure coverage for trusted native candidates. Request

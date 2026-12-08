@@ -99,7 +99,7 @@ Proof body.
 
 -- Split blocks merge issue URLs by exact string equality, like PR URLs.
 run_cmd discard <| Environment.contribute `issue_merge {
-  kind := some .lemma, issueUrl := some "https://example.com/issues/109" }
+  introduces := true, kind := some .lemma, issueUrl := some "https://example.com/issues/109" }
 
 #guard_msgs in
 run_cmd discard <| Environment.contribute `issue_merge {

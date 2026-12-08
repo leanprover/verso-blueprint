@@ -12,5 +12,5 @@ run_cmd do
     let some node ← Environment.getNodeInventory? label
       | throwError "Scale import omitted an accepted label"
     unless node.leanDecls == #[declaration] &&
-        (← Environment.labelsForLeanDecl declaration) == #[label] do
+        (← Environment.attachmentsForLeanDecl declaration).map (·.node) == #[label] do
       throwError "Scale import changed accepted declaration membership/indexing"

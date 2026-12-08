@@ -49,7 +49,7 @@ run_cmd liftTermElabM do
     project := `adapterFixture
     canonical := `RealizationAdapterFixture.identityInvolutive
     moduleName := `VersoBlueprintTests.BlueprintRealizationAdapter.Provider }
-  ensure ((← Informal.Environment.labelsForLeanDecl request.canonical).isEmpty)
+  ensure ((← Informal.Environment.attachmentsForLeanDecl request.canonical).isEmpty)
     "Direct source control must use an unenrolled declaration"
   let source ← obtain (← NativeSource.prepare request)
   let changedQueryOptions ← withOptions (fun options =>
@@ -79,7 +79,7 @@ run_cmd liftTermElabM do
   let documented ← obtain (← NativeSource.prepareDocumented
     { request with canonical := `RealizationAdapterFixture.number })
   ensure (documented.format == `markdown && documented.content.toOption == some "An unsupported definition." &&
-      documented.toPrepared.roles == #[`implementation])
+      documented.toPrepared.roles == #[`statement, `implementation])
     "Compiled Markdown source must support definitions"
   let moduleIdx ← match (← getEnv).getModuleIdxFor? request.canonical with
     | some index => pure index
@@ -121,8 +121,8 @@ run_cmd liftTermElabM do
   let admitted ← obtain (← NativeLean.checkDeclaration `adapterFixture sibling.declaration)
   ensure (own.body.outcome == .passed && admitted.body.outcome == .failed)
     "Borrowing control requires real passing and admitted declarations"
-  let firstKey : RealizationBase := ⟨`first, `lean⟩
-  let siblingKey : RealizationBase := ⟨`sibling, `lean⟩
+  let firstKey : RealizationBase := ⟨`first, `blueprintFixtures, `lean⟩
+  let siblingKey : RealizationBase := ⟨`sibling, `blueprintFixtures, `lean⟩
   let firstProof := firstKey.keyFor `proof
   let siblingProof := siblingKey.keyFor `proof
   let q : RequirementKey := ⟨.declaration firstProof first.declaration, `proof⟩
@@ -136,13 +136,13 @@ run_cmd liftTermElabM do
       record `siblingObject { key := sibling.declaration, resolution := .resolved }]
     realizations := #[
       record `firstStatement {
-        key := firstKey.keyFor `statement, context := first.declaration.context, origin := { kind := .native }
+        key := firstKey.keyFor `statement, context := first.declaration.context
         declarations := #[{ object := first.declaration, projection := .statement }] },
       record `firstProof {
-        key := firstProof, context := first.declaration.context, origin := { kind := .native }
+        key := firstProof, context := first.declaration.context
         declarations := #[{ object := first.declaration, required := #[q] }] },
       record `siblingProof {
-        key := siblingProof, context := sibling.declaration.context, origin := { kind := .native }
+        key := siblingProof, context := sibling.declaration.context
         declarations := #[{ object := sibling.declaration, required := #[q] }] }]
     requirements := #[
       record `nativeRequirement {
@@ -415,7 +415,7 @@ run_cmd liftTermElabM do
 run_cmd liftTermElabM do
   let label := Name.mkSimple "adapter.reflexivity"
   let before ← Informal.Environment.getNodeInventory? label
-  let labels ← Informal.Environment.labelsForLeanDecl `RealizationAdapterFixture.reflexivity
+  let labels ← Informal.Environment.attachmentsForLeanDecl `RealizationAdapterFixture.reflexivity
   ensure before.isSome "Missing actual accepted metadata"
   let documented ← obtain (← RealizationAdapterFixture.prepareOwnDocstring
     `adapterFixture `RealizationAdapterFixture.reflexivity)
@@ -451,7 +451,7 @@ run_cmd liftTermElabM do
     `adapterFixture `RealizationAdapterFixture.reflexivity)
   let after ← Informal.Environment.getNodeInventory? label
   ensure (reprStr before == reprStr after &&
-    labels == (← Informal.Environment.labelsForLeanDecl `RealizationAdapterFixture.reflexivity))
+    labels == (← Informal.Environment.attachmentsForLeanDecl `RealizationAdapterFixture.reflexivity))
     "Read/check must preserve accepted node/declaration membership"
 
 run_cmd liftTermElabM do
@@ -535,7 +535,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let snapshot ← obtain (Capture.evaluate plan observations)
   let registry := snapshot.registry
   let key (label : String) (name role : Name) : RequirementKey :=
-    ⟨.declaration ((⟨Name.mkSimple label, `lean, role⟩ : RealizationKey))
+    ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, role⟩ : RealizationKey))
       ⟨⟨some `lean, `blueprintFixtures⟩, name.toString⟩, role⟩
   let checked (name : Name) : TermElabM NativeLean.CheckedDeclaration := do
     let some result := snapshot.nativeChecks.find? (·.declaration.native == name.toString)

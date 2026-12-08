@@ -17,7 +17,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let [first, second] := records | throwError "Expected both raw collision variants"
     unless first.id == second.id && first.nativeAssociations != second.nativeAssociations &&
         state.importedConflicts.any (·.label == label) && !state.inventory.contains label &&
-        !(state.leanNameLabels.getD `CanonicalNativePersistence.original #[]).contains label do
+        !(state.leanNameLabels.getD `CanonicalNativePersistence.original #[]).any (·.node == label) do
       throwError "Conflicting imported native destinations were collapsed or admitted"
     unless state.localFactRecords.isEmpty &&
         state.nodeRegistrations.all (fun _ pending => pending.localRegistrations.isEmpty) do
@@ -29,7 +29,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     CanonicalNativePersistence.rejected "native destinations" <| Environment.contributeRecord {
       id := ⟨← getMainModule, `test.validLater, label, 1, 0⟩, label
       nativeAssociations := #[{
-        realization := ⟨label, `lean⟩, context := ⟨some `lean, `blueprintFixtures⟩
+        realization := ⟨label, `blueprintFixtures, `lean⟩, context := ⟨some `lean, `blueprintFixtures⟩
         placement := `statement, reference }]
       priority := none, source := none } { tags := #["must not restore rejected concept"] }
   finally

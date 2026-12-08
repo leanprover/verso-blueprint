@@ -37,14 +37,14 @@ private def has (issues : Array Diagnostic) (code : String) : Bool := issues.any
 
 private def node := `canonicalExample
 private def context : Context := ⟨some `lean, `canonicalProject⟩
-private def key : RealizationBase := ⟨node, `implementation⟩
+private def key : RealizationBase := ⟨node, `implementation, `lean⟩
 private def statementKey : RealizationKey := key.keyFor `statement
 private def proofKey : RealizationKey := key.keyFor `proof
 private def document : DocumentKey := ⟨context, "Canonical.lean"⟩
 private def model : Realization := {
-  key := statementKey, origin := { kind := .authored }, context, documents := #[document] }
+  key := statementKey, context, documents := #[document] }
 private def proofModel : Realization := {
-  key := proofKey, origin := { kind := .authored }, context, documents := #[document] }
+  key := proofKey, context, documents := #[document] }
 
 #eval show IO Unit from do
   let metadata : Data.NodeMetadata := {
@@ -60,7 +60,6 @@ private def proofModel : Realization := {
 #eval show IO Unit from do
   let source : SourceSelection := {
     destination := ⟨key, some `statement⟩, document
-    format := `lean
     source := Data.SourceLocationResult.unavailable "Structural fixture has no source lookup"
     payload := .text "Structural source fixture" }
   let model := { model with documents := #[source.selectedDocumentKey] }
@@ -69,7 +68,7 @@ private def proofModel : Realization := {
     "source-context-mismatch") "A same-spelled declaration from another project is not this source"
   ensure (has (({ source with document := { document with context := ⟨some `lean, .anonymous⟩ } } : SourceSelection).issues node model)
     "source-document-context") "The single source context must identify an explicit project"
-  ensure (has (({ source with destination := ⟨⟨`otherNode, key.name⟩, some `statement⟩ } : SourceSelection).issues node model)
+  ensure (has (({ source with destination := ⟨⟨`otherNode, key.origin, `lean⟩, some `statement⟩ } : SourceSelection).issues node model)
     "source-destination-mismatch") "Source selections cannot leak across concept identity"
   ensure (has (({ source with destination := ⟨key, some `missing⟩ } : SourceSelection).issues node model)
     "source-role-mismatch") "A raw source slot without a direct realization role remains unavailable"
@@ -81,11 +80,9 @@ private def proofModel : Realization := {
   let rocqDocument : DocumentKey := ⟨rocq, "Flag.v"⟩
   let foreign : SourceSelection := { source with
     document := rocqDocument
-    format := `rocq
     payload := .text "Module::symbol.with-dot»name is original foreign text" }
   let foreignModel : Realization := {
-    origin := { kind := .authored }
-    key := key.keyFor `statement
+    key := foreign.destination.keyFor `statement
     context := rocq
     documents := #[foreign.selectedDocumentKey]
   }
@@ -113,7 +110,7 @@ private def proofModel : Realization := {
     "An unclassified declaration stays visible at its placement"
   ensure (declarationRoles #[{ association with placement := `body }] #[] #[] name == #[`body])
     "An arbitrary placement is retained for an unclassified declaration"
-  ensure (has (({ association with realization := ⟨`sibling, key.name⟩ } : NativeAssociation).rawIssues node)
+  ensure (has (({ association with realization := ⟨`sibling, key.origin, `lean⟩ } : NativeAssociation).rawIssues node)
     "source-destination-mismatch") "Native associations must retain their enclosing concept"
   let foreignContext : Context := ⟨some `rust, context.project⟩
   ensure (has (({ association with context := foreignContext } : NativeAssociation).rawIssues node)
@@ -129,7 +126,7 @@ private def proofModel : Realization := {
   let shared : UseDeclaration := {
     node, axis := `proof, reference := { label := `unfinishedTarget, origin := .manual, intent := .technical } }
   ensure ((shared.issues node #[]).isEmpty) "Shared constraints do not invent a realization selection"
-  let inferred := { shared with owner := .realization key.name none, reference := { shared.reference with origin := .automatic } }
+  let inferred := { shared with owner := .realization key.origin key.format none, reference := { shared.reference with origin := .automatic } }
   ensure ((inferred.issues node #[proofModel]).isEmpty && inferred.reference.intent == .technical)
     "Realization scope is explicit and independent of manual/automatic metadata"
   let manualScoped := { inferred with reference := { inferred.reference with origin := .manual } }
@@ -137,7 +134,7 @@ private def proofModel : Realization := {
   ensure (has (inferred.issues node #[]) "missing-use-realization") "Missing source realization remains diagnostic"
   ensure (has (inferred.issues node #[proofModel, { proofModel with context := ⟨some `lean, `otherProject⟩ }]) "ambiguous-use-realization")
     "Competing realization contexts cannot select a winner"
-  ensure (has (({ inferred with owner := .realization key.name (some `missing) } : UseDeclaration).issues node #[proofModel]) "missing-use-realization")
+  ensure (has (({ inferred with owner := .realization key.origin key.format (some `missing) } : UseDeclaration).issues node #[proofModel]) "missing-use-realization")
     "A scoped edge must name an existing realization for its role"
   ensure (has (({ shared with node := `sibling } : UseDeclaration).issues node #[proofModel]) "use-destination-mismatch")
     "Use scope cannot leak across concepts"
@@ -154,15 +151,14 @@ private def proofModel : Realization := {
   let doc (realization : Name) : DocumentKey :=
     ⟨proseContext, s!"{realization}.vdoc"⟩
   let prose (realization facet : Name) (text : String) : SourceSelection := {
-    destination := ⟨⟨node, realization⟩, some facet⟩
+    destination := ⟨⟨node, realization, `verso⟩, some facet⟩
     document := doc realization
-    format := `verso
     source := .unavailable "Raw preservation fixture; no source lookup"
     payload := .prose { sourceText := some text, blocks := #[.para #[.text text]] } }
   let first := prose custom `statement "Original authored statement"
   let second := prose alternative `commentary "Independent commentary source slot"
-  let customKey : RealizationBase := ⟨node, custom⟩
-  let alternativeStatement := { first with destination := ⟨⟨node, alternative⟩, some `statement⟩ }
+  let customKey : RealizationBase := ⟨node, custom, `verso⟩
+  let alternativeStatement := { first with destination := ⟨⟨node, alternative, `verso⟩, some `statement⟩ }
   ensure (alternativeStatement.document == first.document &&
       alternativeStatement.selectedDocumentKey != first.selectedDocumentKey)
     "Same-file prose selections retain distinct direct realization ownership"
@@ -170,18 +166,18 @@ private def proofModel : Realization := {
   ensure (customProof.document == first.document && customProof.selectedDocumentKey != first.selectedDocumentKey)
     "Statement and proof source selections stay distinct when they share one document"
   let customStatement : Realization := {
-    key := customKey.keyFor `statement, origin := { kind := .authored }, context := proseContext,
+    key := customKey.keyFor `statement, context := proseContext,
     documents := #[first.selectedDocumentKey] }
   ensure ((first.issues node customStatement).isEmpty)
     "A prose source belongs to its direct statement realization and selected document"
-  let wrongOwner := { customStatement with key := (⟨node, alternative, `statement⟩ : RealizationKey) }
+  let wrongOwner := { customStatement with key := (⟨node, alternative, `verso, `statement⟩ : RealizationKey) }
   ensure (has (first.issues node wrongOwner) "source-role-mismatch")
     "A same-file prose source cannot be reassigned to another direct realization"
   let sharedUse : UseDeclaration := {
     node, axis := `statement,
     reference := { label := `sharedTarget, origin := .manual, intent := .technical } }
   let scopedUse : UseDeclaration := {
-    node, owner := .realization custom none, axis := `statement,
+    node, owner := .realization custom `verso none, axis := `statement,
     reference := { label := `nativeTarget, origin := .automatic, intent := .auxiliary } }
   let registrations : Array Registration := #[{
     sources := #[first, second]
@@ -191,11 +187,11 @@ private def proofModel : Realization := {
     | .error issues => throw <| IO.userError s!"Valid arbitrary source keys were rejected: {repr issues}"
   ensure (stored.sources.map (·.destination) == #[first.destination, second.destination])
     "Distinct authored destinations remain independently stored in order"
-  ensure (((stored.proseView custom `statement).any (·.hasBody)) &&
-    ((stored.proseView alternative `commentary).any (·.hasBody)))
+  ensure (((stored.proseView custom `verso `statement).any (·.hasBody)) &&
+    ((stored.proseView alternative `verso `commentary).any (·.hasBody)))
     "Keyed prose is available only through its exact source realization and slot"
   ensure (stored.uses == #[sharedUse, scopedUse] &&
-    stored.uses[0]!.owner == .concept && stored.uses[1]!.owner == .realization custom none)
+    stored.uses[0]!.owner == .concept && stored.uses[1]!.owner == .realization custom `verso none)
     "Shared and scoped dependencies retain their explicit scope"
   match ({} : Data.NodeInventory).applyRegistrations node #[{ sources := #[first, prose custom `statement "Conflicting duplicate"] }] with
   | .error _ => pure ()
@@ -212,21 +208,21 @@ private def proofModel : Realization := {
     "Default prose ambiguity must have the same diagnostic in both orders"
   let ambiguous : Data.NodeInventory := { sources := #[first, alt] }
   ensure ((ambiguous.authoredProseView `statement).isNone &&
-    (ambiguous.proseView custom `statement).any (·.hasBody) &&
-    (ambiguous.proseView alternative `statement).any (·.hasBody))
+    (ambiguous.proseView custom `verso `statement).any (·.hasBody) &&
+    (ambiguous.proseView alternative `verso `statement).any (·.hasBody))
     "Ambiguity must leave the default empty and both exact bases addressable"
-  let canonical := prose `verso `statement "Canonical statement"
+  let canonical := prose `canonicalProject `statement "Canonical statement"
   for order in #[(canonical, alt), (alt, canonical)] do
     let .ok assembled := register order.1 order.2
       | throw <| IO.userError "A canonical body and an alternative must coexist"
     ensure ((assembled.node.authoredProseView `statement).bind (·.sourceText) == some "Canonical statement" &&
-      (assembled.node.proseView alternative `statement).bind (·.sourceText) == some "Alternative statement")
+      (assembled.node.proseView alternative `verso `statement).bind (·.sourceText) == some "Alternative statement")
       "Canonical Verso selection must be independent of registration order"
 
   let registerSequentially (sources : Array SourceSelection) :
       Except (Array String) Environment.State :=
     sources.foldlM (init := {}) fun state source =>
-      (state.addNode node `Concept { sources := #[source] } []).map (·.1)
+      (state.addNode node `Concept { introduces := true, sources := #[source] } []).map (·.1)
   let capture (state : Environment.State) :=
     Capture.evaluate (Capture.plan (Capture.Raw.ofState state)) {}
   for order in #[#[canonical, first, alt], #[first, canonical, alt],
@@ -237,8 +233,8 @@ private def proofModel : Realization := {
     let snapshot ← IO.ofExcept ((capture state).mapError reprStr)
     ensure (inventory.sources.size == 3 &&
       (inventory.authoredProseView `statement).bind (·.sourceText) == some "Canonical statement" &&
-      (inventory.proseView custom `statement).bind (·.sourceText) == some "Original authored statement" &&
-      (inventory.proseView alternative `statement).bind (·.sourceText) == some "Alternative statement" &&
+      (inventory.proseView custom `verso `statement).bind (·.sourceText) == some "Original authored statement" &&
+      (inventory.proseView alternative `verso `statement).bind (·.sourceText) == some "Alternative statement" &&
       order.all fun source => (snapshot.registry.realization? (source.destination.keyFor `statement)).isSome)
       "A sequential registration order lost a realization or selected the wrong default"
 
@@ -260,9 +256,8 @@ private def proofModel : Realization := {
   -- slot or realization remains an independent source destination; raw bytes
   -- are retained without trimming or using emptiness to select a winner.
   let textSource (language realization facet : Name) (path raw : String) : SourceSelection := {
-    destination := ⟨⟨node, realization⟩, some facet⟩
+    destination := ⟨⟨node, realization, language⟩, some facet⟩
     document := ⟨⟨if language == `verso then none else some language, `canonicalProject⟩, path⟩
-    format := language
     source := .unavailable "Raw text fixture; no source lookup"
     payload := .text raw }
   let sameFacetText := textSource `verso custom `statement "statement.txt" "Independent statement source"
@@ -276,7 +271,7 @@ private def proofModel : Realization := {
       | .ok stored => pure stored
       | .error issues => throw <| IO.userError s!"An empty prose placeholder conflicted with text: {repr issues}"
     ensure (mixed.sources.size == 2 &&
-        (mixed.proseView custom `statement).any (fun body => !body.hasBody) &&
+        (mixed.proseView custom `verso `statement).any (fun body => !body.hasBody) &&
         mixed.sources.any (fun source => source.destination == sameFacetText.destination &&
           (match source.payload with | .text raw _ => raw == "Independent statement source" | _ => false)))
       "Missing prose placeholders coexist with text without acquiring body or losing bytes"
@@ -316,9 +311,8 @@ private def proofModel : Realization := {
   let texContext : Context := ⟨none, `canonicalProject⟩
   let texDocument (path : String) : DocumentKey := ⟨texContext, path⟩
   let markupSource (path slot raw : String) : SourceSelection := {
-    destination := ⟨⟨node, `tex⟩, some `statement⟩
+    destination := ⟨⟨node, `blueprintFixtures, `tex⟩, some `statement⟩
     document := texDocument path
-    format := `tex
     source := .unavailable "Raw markup fixture; no source lookup"
     payload := .markup { language := .tex, slot, raw } }
   let texMain := markupSource "paper-a.tex" "statement" "\\forall x, P(x)"
@@ -342,7 +336,7 @@ private def proofModel : Realization := {
 
   -- Intent disagreement conflicts only for one exact scope/source-slot/target/origin.
   let scopedIntentUse : UseDeclaration := {
-    node, owner := .realization custom none, axis := `statement,
+    node, owner := .realization custom `verso none, axis := `statement,
     reference := { label := `sharedTarget, origin := .manual, intent := .technical } }
   let sharedIntentUse := { scopedIntentUse with
     owner := .concept
@@ -373,7 +367,6 @@ private def proofModel : Realization := {
   let inlineTheorem := `SyntheticNative.inlineTheorem
   let source : SourceSelection := {
     destination := ⟨key, none⟩, document
-    format := `lean
     source := Data.SourceLocationResult.unavailable "Synthetic inline metadata; no source lookup"
     payload := .leanInline {
       definedDefs := #[{ kind := .defn, name := inlineDef }]
@@ -446,7 +439,7 @@ private def proofModel : Realization := {
   let otherProject := { associations[0]! with context := ⟨some `lean, `anotherProject⟩ }
   ensure (has (nativeMembershipIssues node complete (associations.push otherProject) #[source] checkedRoles)
     "source-context-mismatch") "A same-spelled native identity in another project cannot be silently accepted"
-  let otherRealization := { source with destination := ⟨⟨node, `alternative⟩, some `proof⟩ }
+  let otherRealization := { source with destination := ⟨⟨node, `alternative, `lean⟩, some `proof⟩ }
   ensure (has (nativeMembershipIssues node complete associations #[otherRealization] checkedRoles)
       "source-destination-mismatch")
     "An inline source cannot move to another direct realization with the same role"
@@ -459,7 +452,7 @@ private def proofModel : Realization := {
     "The ObjectKey boundary rejects lossy names rather than comparing an incorrectly parsed declaration"
   let escaped := Name.str `SyntheticNative "with.dot"
   let escapedModel : Realization := {
-    key := statementKey, origin := { kind := .authored }, context
+    key := statementKey, context
     declarations := #[declaration escaped .statement] }
   let escapedRoles := checkedRoles.push (escaped, #[`statement])
   ensure ((nativeMembershipIssues node escapedModel #[association escaped `statement] #[] escapedRoles).isEmpty)
@@ -482,9 +475,9 @@ run_cmd Lean.Elab.Command.liftTermElabM do
   unless prepared.roles == #[`statement, `proof] do
     throwError "Prepared native theorem lost a checked declaration role"
   let models : Array Realization := #[
-    { key := key.keyFor `statement, origin := { kind := .authored }, context
+    { key := key.keyFor `statement, context
       declarations := #[{ object := prepared.declaration, projection := .statement }] },
-    { key := key.keyFor `proof, origin := { kind := .authored }, context
+    { key := key.keyFor `proof, context
       declarations := #[{ object := prepared.declaration, projection := .implementation }] }]
   let checkedRoles : Array (Name × Array Name) := #[(prepared.canonical, prepared.roles)]
   let association : NativeAssociation := {

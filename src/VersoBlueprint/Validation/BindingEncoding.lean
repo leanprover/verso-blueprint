@@ -35,7 +35,7 @@ def documentKey (value : DocumentKey) : Json :=
   tagged "document-key" #[context value.context, Json.str value.path]
 
 def realizationKey (value : RealizationKey) : Json :=
-  tagged "realization-key" #[name value.node, name value.name, name value.role]
+  tagged "realization-key" #[name value.node, name value.origin, name value.format, name value.role]
 
 def translationKey (value : TranslationKey) : Json :=
   tagged "translation-key" #[name value.project, name value.name]
@@ -68,29 +68,19 @@ private def useIntentTag : Data.UseIntent → String
 
 def useOwner : UseOwner → Json
   | .concept => tagged "concept" #[]
-  | .realization base role => tagged "realization" #[name base, (role.map name).getD .null]
-
-private def originKindTag : OriginKind → String
-  | .authored => "authored"
-  | .ownDocstring => "own-docstring"
-  | .attachedDocstring => "attached-docstring"
-  | .namedDocstring => "named-docstring"
-  | .native => "native"
-
-/-- Encode the source kind and its project identity. -/
-def realizationOrigin (value : RealizationOrigin) : Json :=
-  tagged "realization-origin" #[.str (originKindTag value.kind), (value.sourceProject.map name).getD .null]
+  | .realization origin format role =>
+    tagged "realization" #[name origin, name format, (role.map name).getD .null]
 
 /-- Bind exact use targets and resolved contracts. Unresolved selections retain
 their diagnostic code and producer identities independently of display text. -/
-def selectedUse (source : Name) (targetContext : Option Context) (owner : UseOwner)
+def selectedUse (source : Name) (sourceOrigin : Option Name) (sourceContext : Option Context) (owner : UseOwner)
     (axis : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
   let selection := match selected with
     | .ok keys => tagged "selected" #[.arr (keys.map requirementKey)]
     | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.provenance.map provenance)]
   tagged "selected-use" #[
-    name source, (targetContext.map context).getD .null, useOwner owner,
-    name axis, name reference.label, .str (useOriginTag reference.origin),
+    name source, (sourceOrigin.map name).getD .null, (sourceContext.map context).getD .null, useOwner owner,
+    name axis, name reference.label, ((reference.effectiveTargetOrigin sourceOrigin).map name).getD .null, .str (useOriginTag reference.origin),
     .str (useIntentTag reference.intent), selection]
 
 def document (value : Document) : Json :=

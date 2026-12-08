@@ -37,15 +37,15 @@ def expect (label : String) (condition : Bool) : IO Unit :=
   expect "Contribution emits the provenance wire key" ((toJson contribution).compress == contributionJson.compress)
 
 #eval show IO Unit from do
-  let key : RealizationKey := ⟨`node, `model, `proof⟩
+  let key : RealizationKey := ⟨`node, `model, `lean, `proof⟩
   let json := toJson key
-  expect "the v4 key exposes all three fields and a readable address"
-    (key.address == "node/model/proof" && toString key == key.address &&
-      json == Json.mkObj [("node", .str "node"), ("name", .str "model"), ("role", .str "proof")])
+  expect "the v5 key exposes all four fields and a readable address"
+    (key.address == "node/model/lean/proof" && toString key == key.address &&
+      json == Json.mkObj [("node", .str "node"), ("origin", .str "model"), ("format", .str "lean"), ("role", .str "proof")])
   let .error issues := admit {
     nodes := #[contribution `node { label := key.node, title := "Role control" }]
     realizations := #[contribution `model {
-      key := { key with role := .anonymous }, context := ⟨none, `project⟩, origin := { kind := .authored } }]
+      key := { key with role := .anonymous }, context := ⟨none, `project⟩ }]
   } | throw <| IO.userError "An empty realization role was admitted"
   expect "empty roles use the role diagnostic" (issues.map (·.code) == #[DiagnosticCode.invalidRole])
 
@@ -57,12 +57,12 @@ def registry (input : Input) : IO Registry :=
 def leanContext : Context := ⟨some `lean, `fixture⟩
 def rocqContext : Context := ⟨some `rocq, `fixture⟩
 def informalContext : Context := ⟨none, `fixture⟩
-def leanBase : RealizationBase := ⟨`toggle_involutive, `lean_port⟩
+def leanBase : RealizationBase := ⟨`toggle_involutive, `lean_port, `lean⟩
 def leanKey : RealizationKey := leanBase.keyFor `statement
 def leanProofKey : RealizationKey := leanBase.keyFor `proof
-def rocqBase : RealizationBase := ⟨`toggle_involutive, `rocq_reference⟩
+def rocqBase : RealizationBase := ⟨`toggle_involutive, `rocq_reference, `rocq⟩
 def rocqKey : RealizationKey := rocqBase.keyFor `statement
-def informalKey : RealizationKey := (⟨`toggle_involutive, `informal, `statement⟩ : RealizationKey)
+def informalKey : RealizationKey := (⟨`toggle_involutive, `informal, `verso, `statement⟩ : RealizationKey)
 def leanDoc : DocumentKey := ⟨leanContext, "MockFlag.lean"⟩
 def rocqDoc : DocumentKey := ⟨rocqContext, "MockFlag.v"⟩
 def proseDoc : DocumentKey := ⟨informalContext, "MockExposition.lean"⟩
@@ -89,16 +89,16 @@ def fixture : Input := {
     contribution `rocqObject { key := rocqObject, resolution := .resolved, document := some rocqDoc }]
   realizations := #[
     contribution `leanStatementRealization {
-      key := leanKey, origin := { kind := .authored }, context := leanContext
+      key := leanKey, context := leanContext
       declarations := #[{ object := leanObject, projection := .statement }] },
     contribution `leanProofRealization {
-      key := leanProofKey, origin := { kind := .authored }, context := leanContext
+      key := leanProofKey, context := leanContext
       declarations := #[{ object := leanObject, projection := .implementation, required := #[proofKey] }] },
     contribution `rocqStatementRealization {
-      key := rocqKey, origin := { kind := .authored }, context := rocqContext, documents := #[rocqDoc],
+      key := rocqKey, context := rocqContext, documents := #[rocqDoc],
       declarations := #[{ object := rocqObject, projection := .statement }] },
     contribution `proseRealization {
-      key := informalKey, origin := { kind := .authored }, context := informalContext, documents := #[proseDoc] }]
+      key := informalKey, context := informalContext, documents := #[proseDoc] }]
   translations := #[contribution `translation {
     key := translationKey
     source := #[{ realization := rocqKey }]
@@ -349,7 +349,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   let first := fixture.realizations[0]!
   let conflicting : Input := { fixture with
     realizations := fixture.realizations.push <|
-    contribution `otherProducer { first.value with origin := { kind := .namedDocstring } } }
+    contribution `otherProducer { first.value with declarations := #[] } }
   expect "P18: semantic key conflict across producers" (rejectsWith conflicting "semantic-conflict")
   match admit conflicting, admit (reverseInput conflicting) with
   | .error a, .error b =>
@@ -365,7 +365,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
     (rejectsWith duplicateProjection "duplicate-declaration")
   let unresolved : Input := { fixture with
     requirements := fixture.requirements.push <| contribution `badReference {
-    key := ⟨.realization ((⟨`missing, `lean, `proof⟩ : RealizationKey)), `required⟩, expected := .review `missing `MockReviewer } }
+    key := ⟨.realization ((⟨`missing, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)), `required⟩, expected := .review `missing `MockReviewer } }
   expect "P19: unresolved subject rejected" (rejectsWith unresolved "invalid-requirement")
 
 -- P21: missing/ambiguous/unsupported source and unavailable validators stay explicit.
@@ -392,13 +392,13 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
 -- either result to be a proof or a correspondence review. Still ALL MOCKS.
 #eval show IO Unit from do
   let rustContext : Context := ⟨some `rust, `fixture⟩
-  let rustKey : RealizationKey := ⟨leanKey.node, `rust_implementation, `implementation⟩
+  let rustKey : RealizationKey := ⟨leanKey.node, `rust_implementation, `rust, `implementation⟩
   let rustDoc : DocumentKey := ⟨rustContext, "MockFlag.rs"⟩
   let testsKey : RequirementKey := ⟨.realization rustKey, `tests⟩
   let input : Input := { fixture with
     documents := fixture.documents.push <| contribution `rustDoc { key := rustDoc, format := `rust, text := "MOCK Rust source" }
     realizations := fixture.realizations.push <| contribution `rustRealization {
-      key := rustKey, origin := { kind := .authored }, context := rustContext, documents := #[rustDoc], required := #[testsKey] }
+      key := rustKey, context := rustContext, documents := #[rustDoc], required := #[testsKey] }
     requirements := fixture.requirements.push <| contribution `rustTests {
       key := testsKey, expected := .check `rust.flag_tests } }
   let wrong ← withMockEvidence input `wrongValidator testsKey
@@ -415,7 +415,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
 -- witness outside its goal's project fail admission.
 #eval show IO Unit from do
   let unknownRealization : Input := { fixture with translations := fixture.translations.map fun c =>
-    { c with value := { c.value with source := #[{ realization := ⟨rocqKey.node, `absent, `statement⟩ }] } } }
+    { c with value := { c.value with source := #[{ realization := ⟨rocqKey.node, `absent, `lean, `statement⟩ }] } } }
   expect "endpoint realization must exist" (rejectsWith unknownRealization "unknown-realization")
   let foreignGoal : Goal := ⟨rocqContext, "Independent foreign statement", #[]⟩
   let wrongContext : Input := { fixture with requirements := fixture.requirements.map fun c =>

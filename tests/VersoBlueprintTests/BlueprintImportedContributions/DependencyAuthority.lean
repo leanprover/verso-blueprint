@@ -10,9 +10,9 @@ open Informal.NodeAssembly
 
 -- Validate all permutations and every contiguous registration batching.
 #eval show IO Unit from do
-  let a : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `lean none) `proof #[{ label := `dep, origin := .automatic }] }
-  let b : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `lean none) `proof #[{ label := `dep, origin := .automatic, intent := .technical }] }
-  let m : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `lean none) `proof #[{ label := `dep, intent := .auxiliary }] }
+  let a : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `blueprintFixtures `lean none) `proof #[{ label := `dep, origin := .automatic }] }
+  let b : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `blueprintFixtures `lean none) `proof #[{ label := `dep, origin := .automatic, intent := .technical }] }
+  let m : Informal.SourceData.Registration := { uses := Informal.SourceData.usesFor `target (.realization `blueprintFixtures `lean none) `proof #[{ label := `dep, intent := .auxiliary }] }
   for refs in #[#[a,b,m], #[a,m,b], #[b,a,m], #[b,m,a], #[m,a,b], #[m,b,a]] do
     for batches in #[#[refs], #[refs[:1].toArray, refs[1:].toArray],
         #[refs[:2].toArray, refs[2:].toArray], refs.map (#[·])] do

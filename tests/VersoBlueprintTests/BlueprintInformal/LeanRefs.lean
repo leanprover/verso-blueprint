@@ -102,13 +102,9 @@ private def hasLabel (labels : Array Informal.Data.Label) (label : String) : Boo
 #guard_msgs in
 #eval
   show CoreM Bool from do
-    let natAddLabels ← Environment.labelsForLeanDecl `Nat.add
-    let extInlineLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.conflictExternalThenInlineValue
-    let inlineExtLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.conflictInlineThenExternalValue
+    let natAddLabels := (← Environment.attachmentsForLeanDecl `Nat.add).map (·.node)
+    let extInlineLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.conflictExternalThenInlineValue).map (·.node)
+    let inlineExtLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.conflictInlineThenExternalValue).map (·.node)
     let state ← currentState
     let some extInlineNode := state.inventory.get? (Name.mkSimple "conflict.ext.inline")
       | pure false

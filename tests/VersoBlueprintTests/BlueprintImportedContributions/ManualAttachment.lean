@@ -6,5 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprintTests.BlueprintImportedContributions.Statement
 
-@[blueprint "key_theorem" (proofUses := ["proof_dep"])]
+@[blueprint "key_theorem"]
 theorem manualAttachment : True := trivial
+
+run_cmd discard <| Informal.Environment.contribute `key_theorem {
+  uses := Informal.SourceData.usesFor `key_theorem .concept `proof #[{ label := `proof_dep }] }

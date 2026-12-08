@@ -44,5 +44,6 @@ import VersoBlueprint.Node.MembershipLaws
 #print axioms Informal.Data.ExternalRef.mergeSnapshots_fold_membership
 #print axioms Informal.Data.ExternalRef.mergeSnapshots_fold_canonical_nodup
 
+#print axioms Informal.Data.NodeInventory.mem_leanAttachments
 #print axioms Informal.Data.NodeInventory.mem_leanDecls
 #print axioms Informal.Data.NodeInventory.associatedExternalRefs_fixed

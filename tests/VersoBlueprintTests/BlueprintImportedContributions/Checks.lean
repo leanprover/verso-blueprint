@@ -13,9 +13,9 @@ namespace ImportedContributions
 def completeNode (withAttachment : Bool) : CoreM Bool := do
   let state := Environment.informalExt.getState (← getEnv)
   let some node ← Environment.getNodeInventory? `key_theorem | return false
-  let some statement := node.proseView `verso `statement | return false
-  let some proof := node.proseView `verso `proof | return false
-  let labels ← Environment.labelsForLeanDecl `ImportedContributions.attachedTheorem
+  let some statement := node.proseView `blueprintFixtures `verso `statement | return false
+  let some proof := node.proseView `blueprintFixtures `verso `proof | return false
+  let labels := (← Environment.attachmentsForLeanDecl `ImportedContributions.attachedTheorem).map (·.node)
   return state.importedConflicts.isEmpty && state.nodeRegistrations.all (fun _ pending => pending.localRegistrations.isEmpty) &&
     state.inventory.size == 3 && node.kind == .theorem && node.count == 3 &&
     statement.hasBody && proof.hasBody &&

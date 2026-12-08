@@ -7,4 +7,5 @@ open Verso.Genre Informal
 #doc (Manual) "Second authored placeholder" =>
 
 :::theorem "coherent_origin_conflict"
+An independently authored statement.
 :::

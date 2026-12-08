@@ -11,9 +11,9 @@ import VersoBlueprintTests.BlueprintImportedContributions.Attachment
 #guard_msgs in
 #eval show Lean.CoreM Bool from do
   let some node ← Informal.Environment.getNodeInventory? `key_theorem | return false
-  let some statement := node.proseView `verso `statement | return false
-  let some proof := node.proseView `verso `proof | return false
-  let labels ← Informal.Environment.labelsForLeanDecl `ImportedContributions.attachedTheorem
+  let some statement := node.proseView `blueprintFixtures `verso `statement | return false
+  let some proof := node.proseView `blueprintFixtures `verso `proof | return false
+  let labels := (← Informal.Environment.attachmentsForLeanDecl `ImportedContributions.attachedTheorem).map (·.node)
   return (← Informal.Environment.importedConflicts).isEmpty &&
     node.hasAssociatedCode && statement.hasBody && !proof.hasBody &&
     node.usesOn `statement == #[{ label := `statement_dep }] &&

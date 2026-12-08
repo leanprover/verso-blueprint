@@ -12,7 +12,7 @@ open Lean Informal
   let state := Environment.informalExt.getState (← getEnv)
   let some registered := state.inventory.get? `coherent_origin | return false
   let node := registered
-  pure ((state.nodeRegistrations.getD `coherent_origin {}).authoredOwnerModule? ==
+  pure ((state.nodeRegistrations.getD `coherent_origin {}).conceptIntroducer? ==
       some `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
     registered.ownerModule == `VersoBlueprintTests.BlueprintImportedContributions.CoherenceOriginAuthor &&
       (node.nativeRefsOn `statement).map (·.canonical) == #[`CoherenceOriginFact.declaration])

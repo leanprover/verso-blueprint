@@ -73,7 +73,7 @@ private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snaps
 
 private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
   let registry := snapshot.registry
-  let defaultLean : RealizationBase := ⟨customNativeLabel, `lean⟩
+  let defaultLean : RealizationBase := ⟨customNativeLabel, `assessmentSnapshot, `lean⟩
   let some customStatement := registry.realization? customBaseStatement | return false
   let some customProof := registry.realization? customBaseProof | return false
   let some customProofRequirement := registry.requirement? customWitnessProofCheck | return false
@@ -198,7 +198,7 @@ private def checkHeaderUse (snapshot : Capture.Snapshot) (target : Name) (body :
   let uses := snapshot.uses.filter (·.source == docstringLabel `headerUse)
   let #[use] := uses | throwError "Expected a single theorem header use, got {repr uses}"
   let witness : ObjectKey := ⟨⟨some `lean, project⟩, (`BlueprintAssessmentSnapshot ++ target).toString⟩
-  let targetStatement := (⟨docstringLabel target, `lean, `statement⟩ : RealizationKey)
+  let targetStatement := (⟨docstringLabel target, `assessmentSnapshot, `lean, `statement⟩ : RealizationKey)
   let expected : RequirementKey := ⟨.declaration targetStatement witness, `statement⟩
   ensure (use.axis == `statement && use.reference.label == docstringLabel target &&
     use.selected.toOption == some #[expected])

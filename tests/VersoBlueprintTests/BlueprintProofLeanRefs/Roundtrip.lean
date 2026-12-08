@@ -22,7 +22,7 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
   let records := state.factRecords.filter (·.label == label)
   let proofOnly := state.factRecords.filter (·.label == Name.mkSimple "proof.imported.associations")
   let refs (record : Contributions.Record) (facet : Name) :=
-    record.referencesAt ⟨record.label, `lean⟩ ⟨some `lean, `blueprintFixtures⟩ facet
+    record.referencesAt ⟨record.label, `blueprintFixtures, `lean⟩ ⟨some `lean, `blueprintFixtures⟩ facet
   return records.length == 2 &&
     (records.filter fun r => !(refs r `statement).isEmpty && (refs r `proof).isEmpty).length == 1 &&
     (records.filter fun r => (refs r `statement).isEmpty && !(refs r `proof).isEmpty).length == 1 &&
@@ -30,7 +30,7 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
     (node.nativeRefsOn `statement).map (·.canonical) == #[``Provider.crossFacetProof] &&
     (node.nativeRefsOn `proof).map (·.canonical) == #[``Provider.crossFacetProof] &&
     node.leanDecls == #[``Provider.crossFacetProof] &&
-    state.leanNameLabels.getD ``Provider.crossFacetProof #[] == #[label] &&
+    state.leanNameLabels.getD ``Provider.crossFacetProof #[] == #[⟨label, `blueprintFixtures, `lean⟩] &&
     node.associatedExternalRefs.size == 1
 
 /-- info: true -/
@@ -39,8 +39,8 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
   let some node ← Environment.getNodeInventory? (Name.mkSimple "proof.imported.associations")
     | return false
   return node.leanDecls == #[``Provider.firstProof, ``Provider.secondProof] &&
-    (← Environment.labelsForLeanDecl ``Provider.firstProof) == #[Name.mkSimple "proof.imported.associations"] &&
-    (← Environment.labelsForLeanDecl ``Provider.secondProof) == #[Name.mkSimple "proof.imported.associations"] &&
+    (← Environment.attachmentsForLeanDecl ``Provider.firstProof).map (·.node) == #[Name.mkSimple "proof.imported.associations"] &&
+    (← Environment.attachmentsForLeanDecl ``Provider.secondProof).map (·.node) == #[Name.mkSimple "proof.imported.associations"] &&
     (node.nativeRefsOn `proof).map (·.canonical) == #[``Provider.firstProof, ``Provider.secondProof]
 
 /-- info: true -/
@@ -48,7 +48,7 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
 #eval show CoreM Bool from do
   let some node ← Environment.getNodeInventory? (Name.mkSimple "proof.imported.repeated")
     | return false
-  let labels ← Environment.labelsForLeanDecl ``Provider.admittedProof
+  let labels := (← Environment.attachmentsForLeanDecl ``Provider.admittedProof).map (·.node)
   return node.leanDecls == #[``Provider.admittedProof] &&
     (node.nativeRefsOn `proof).size == 1 &&
     node.associatedExternalRefs[0]!.provedStatus.any (·.isIncomplete) &&
@@ -59,4 +59,4 @@ open Verso.VersoBlueprintTests.BlueprintProofLeanRefs
 #eval show CoreM Bool from do
   let label := Name.mkSimple "proof.inline.overlap"
   return (← Environment.getNodeInventory? label).isNone &&
-    !(← Environment.labelsForLeanDecl ``Provider.admittedProof).contains label
+    !(← Environment.attachmentsForLeanDecl ``Provider.admittedProof).any (·.node == label)

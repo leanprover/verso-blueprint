@@ -23,7 +23,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 private def label (raw : String) : Name := Name.mkSimple raw
 
 private def nativeProofCheck (node declaration : Name) : RequirementKey :=
-  ⟨.declaration ((⟨node, `lean, `proof⟩ : RealizationKey))
+  ⟨.declaration ((⟨node, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `proof⟩
 
 @[blueprint "capture.statementOnly"]

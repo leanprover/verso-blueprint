@@ -160,7 +160,7 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
 private def context : Realizations.Context := ⟨some `lean, `dependencyFixtures⟩
 
 private def contract (label : String) (declaration : Name) (role : Name) : RequirementKey :=
-  ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `lean, role⟩ : RealizationKey))
+  ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `dependencyFixtures, `lean, role⟩ : RealizationKey))
     ⟨context, declaration.toString⟩, role⟩
 
 private def selection (snapshot : Capture.Snapshot) (source : String) (role : Name) (target : String) :
@@ -226,9 +226,9 @@ run_cmd liftTermElabM do
   let edges := snapshot.uses.filter (·.source == group)
   ensure (edges.size == 3) "Unexpected inferred dependency in the mixed inline block"
   for (target, owner) in #[("proposition", `statement), ("unfinishedTarget", `proof), ("definition", `implementation)] do
-    let key := (⟨group, `lean, owner⟩ : RealizationKey)
+    let key := (⟨group, `dependencyFixtures, `lean, owner⟩ : RealizationKey)
     ensure (edges.any fun edge => edge.reference.label == Name.mkSimple ("dependencies." ++ target) &&
-      edge.owner == .realization key.name (some key.role)) s!"Wrong source realization for {target}"
+      edge.owner == .realization key.origin key.format (some key.role)) s!"Wrong source realization for {target}"
 
   -- Authored proofUses may acquire an informal owner later. A genuinely
   -- ownerless edge stays visible without opening a native proof work item.
@@ -388,3 +388,379 @@ run_cmd liftTermElabM do
     "A changed dependency selection did not re-bind its selection check"
 
 end DependencySelectionFixture
+
+namespace N1bOrigins
+
+open Lean Elab Command Term Informal Realizations Validation
+
+run_cmd Environment.modify fun state => { state with authoringProject? := none }
+
+set_option verso.blueprint.project "iris_v1" in
+@[blueprint "n1b.iris.helper"]
+theorem irisHelperV1 : True := by sorry
+
+set_option verso.blueprint.project "iris_v2" in
+@[blueprint "n1b.iris.helper"]
+theorem irisHelperV2 : True := trivial
+
+set_option verso.blueprint.project "iris_v1" in
+/-- The first Lean edition. -/
+@[blueprint "n1b.iris" (proofUses := ["n1b.iris.helper"])]
+theorem irisV1 : True := trivial
+
+set_option verso.blueprint.project "iris_v2" in
+/-- The second Lean edition. -/
+@[blueprint "n1b.iris" (proofUses := ["n1b.iris.helper"])]
+theorem irisV2 : True := trivial
+
+set_option verso.blueprint.project "iris_v1" in
+@[blueprint "n1b.pending" (proofUses := ["n1b.absentHelper"])]
+def pending : Prop := True
+
+set_option verso.blueprint.project "iris_v2" in
+@[blueprint "n1b.pending"]
+theorem cleanSibling : True := trivial
+
+set_option verso.blueprint.project "iris_v1" in
+open Verso Verso.Genre.Manual in
+#docs (Genre.Manual) pendingProofFixture "An authored proof in the pending origin" :=
+:::::::
+:::definition "n1b.pending"
+The statement's authored presentation.
+:::
+:::proof "n1b.pending"
+This proof supplies the pending dependency's owner.
+:::
+:::::::
+
+set_option verso.blueprint.project "iris_v1" in
+@[blueprint "n1b.pendingImpl" (proofUses := ["n1b.absentHelper"])]
+def earlyProp : Prop := True
+
+set_option verso.blueprint.project "iris_v1" in
+@[blueprint "n1b.pendingImpl"]
+def lateImpl : Nat := 37
+
+set_option verso.blueprint.project "iris_v2" in
+open Verso Verso.Genre.Manual in
+/--
+warning: Label «n1b.forward»: external Lean name 'N1bOrigins.laterHere' could not be resolved in current namespace/open declarations; keeping parsed name
+-/
+#guard_msgs in
+#docs (Genre.Manual) forwardFixture "Placement before declaration" :=
+:::::::
+:::theorem "n1b.forward" (lean := "N1bOrigins.laterHere")
+The declaration is registered below in a different project.
+:::
+:::::::
+
+set_option verso.blueprint.project "iris_v1" in
+@[blueprint "n1b.forward"]
+theorem laterHere : True := trivial
+
+set_option verso.blueprint.project "" in
+open Verso Verso.Genre.Manual in
+#docs (Genre.Manual) planningStubFixture "A planning stub without a project" :=
+:::::::
+:::theorem "n1b.sourceFreeStub"
+:::
+:::::::
+
+set_option verso.blueprint.project "orig_pkg" in
+@[blueprint "n1b.chain"]
+theorem conLeche : True := trivial
+
+set_option verso.blueprint.project "holistic_pkg" in
+@[blueprint "n1b.chain" (autoDeps := true)]
+theorem holistic : True := conLeche
+
+set_option verso.blueprint.project "n1b_fin" in
+@[blueprint "n1b.bound"]
+def bound : Nat := 7
+
+def finWitness : Fin (bound + 1) := ⟨0, Nat.zero_lt_succ bound⟩
+
+set_option verso.blueprint.autoDeps.expandUntagged false in
+set_option verso.blueprint.project "n1b_fin" in
+@[blueprint "n1b.fin.type" (autoDeps := true)]
+def onlyType : Fin (bound + 1) := finWitness
+
+set_option verso.blueprint.project "n1b_fin" in
+@[blueprint "n1b.fin.body" (autoDeps := true)]
+def onlyBody : Nat := bound
+
+set_option verso.blueprint.project "n1b_fin" in
+@[blueprint "n1b.fin.both" (autoDeps := true)]
+def both : Fin (bound + 1) := ⟨0, Nat.zero_lt_succ bound⟩
+
+private def obtain [Repr ε] (result : Except ε α) : TermElabM α :=
+  match result with
+  | .ok value => pure value
+  | .error issues => throwError "N1b fixture rejected: {repr issues}"
+
+private def proofContract (node origin decl : Name) : RequirementKey :=
+  ⟨.declaration ⟨node, origin, `lean, `proof⟩ ⟨Context.forSystem `lean origin, decl.toString⟩, `proof⟩
+
+private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
+  unless condition do throwError message
+
+run_cmd liftTermElabM do
+  let state := Environment.informalExt.getState (← getEnv)
+  let raw := Capture.Raw.ofState state
+  let capture (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
+    let plan := Capture.plan raw
+    obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+  let iris := Name.mkSimple "n1b.iris"
+  let helper := Name.mkSimple "n1b.iris.helper"
+  let irisRaw := { raw with nodes := raw.nodes.filter (fun (label, _) => label == iris || label == helper), authored := #[] }
+  let some irisNode := state.inventory.get? iris | throwError "Missing the two-origin concept"
+  ensure (irisNode.sources.size == 2 && irisNode.nativeAssociations.size == 2)
+    "The two own docstrings and Lean origins must compose"
+  let source (origin format role : Name) (system : Option Name) (payload : SourceData.ProviderPayload) :
+      SourceData.SourceSelection := {
+    destination := ⟨⟨iris, origin, format⟩, some role⟩
+    document := ⟨⟨system, origin⟩, "iris-fixture"⟩
+    source := .unavailable "Synthetic fixture has no physical path"
+    payload }
+  let rocq := source `iris_rocq `rocq `statement (some `rocq) (.text "Theorem iris : True.")
+  let verso := source `iris_prose `verso `statement none
+    (.prose { sourceText := some "Iris statement.", blocks := #[.para #[.text "Iris statement."]] })
+  let irisProof (origin decl : Name) := proofContract iris origin decl
+  let v1 := irisProof `iris_v1 ``irisV1
+  let v2 := irisProof `iris_v2 ``irisV2
+  let checkOrigins (snapshot : Capture.Snapshot) : TermElabM Unit := do
+    let r := snapshot.registry
+    ensure ((r.localResult v1).complete && !(r.resultForRequirement v1).complete &&
+      (r.resultForRequirement v2).complete)
+      "A second origin or alternate format changed a Lean proof's closure"
+    for (origin, decl) in #[(`iris_v1, ``irisHelperV1), (`iris_v2, ``irisHelperV2)] do
+      let edges := snapshot.uses.filter fun edge => edge.source == iris && edge.sourceOrigin == some origin
+      let #[edge] := edges | throwError "Expected one Iris dependency in {origin}"
+      ensure ((edge.selected.toOption == some #[proofContract helper origin decl]))
+        "An Iris dependency selected a competing origin"
+  checkOrigins (← capture { irisRaw with nodes := irisRaw.nodes.map fun (label, node) =>
+    (label, if label == iris then { node with sources := #[] } else node) })
+  let ambiguous ← capture irisRaw
+  checkOrigins ambiguous
+  ensure (irisNode.defaultCuratedSource? `statement |>.isNone)
+    "Competing docstrings must have no default presentation"
+  ensure (ambiguous.sourceDiagnostics.nodes.any (fun (label, issue) =>
+    label == iris && issue.code == DiagnosticCode.ambiguousDefaultProse) &&
+    irisNode.sources.all (fun source =>
+      (ambiguous.registry.realization? (source.destination.keyFor `statement)).isSome &&
+      (ambiguous.verifiedDocstringBlocks? source.selectedDocumentKey).isSome))
+    "Both documented editions must remain addressable without a default Verso body"
+
+  let pendingLabel := Name.mkSimple "n1b.pending"
+  let pendingRaw := { raw with nodes := raw.nodes.filter (·.1 == pendingLabel), authored := #[] }
+  let pendingProof := proofContract pendingLabel `iris_v2 ``cleanSibling
+  let ownerless ← capture { pendingRaw with nodes := pendingRaw.nodes.map fun (label, node) =>
+    (label, { node with sources := #[] }) }
+  let late ← capture pendingRaw
+  for (snapshot, hasOwner) in #[(ownerless, false), (late, true)] do
+    let #[use] := snapshot.uses | throwError "Expected one pending dependency"
+    let .error diagnostic := use.selected | throwError "An absent helper was selected"
+    ensure (use.sourceOrigin == some `iris_v1 && use.context.isSome == hasOwner &&
+      diagnostic.code == (if hasOwner then DiagnosticCode.missingTarget else DiagnosticCode.missingUseOwner) &&
+      (snapshot.registry.resultForRequirement pendingProof).complete)
+      "A pending proof use must remain in the originating edition before and after attaching prose"
+  let implementationLabel := Name.mkSimple "n1b.pendingImpl"
+  let implementation ← capture { raw with nodes := raw.nodes.filter (·.1 == implementationLabel), authored := #[] }
+  let #[implementationUse] := implementation.uses | throwError "Expected one late implementation use"
+  let .error implementationIssue := implementationUse.selected | throwError "An absent helper was selected"
+  let implementationKey : RequirementKey := ⟨.declaration ⟨implementationLabel, `iris_v1, `lean, `implementation⟩
+    ⟨Context.forSystem `lean `iris_v1, (``lateImpl).toString⟩, `implementation⟩
+  let implementationAssessment := implementation.assessmentFor implementationLabel
+  ensure (implementationUse.owner == .realization `iris_v1 `lean (some `implementation) &&
+    implementationUse.sourceOrigin == some `iris_v1 && implementationIssue.code == DiagnosticCode.missingTarget &&
+    (implementation.registry.localResult implementationKey).complete &&
+    (implementation.registry.resultForRequirement implementationKey).status == .blocked &&
+    implementationAssessment.selectedLeanUseCount == 1 && !implementationAssessment.requiredComplete)
+    "The earlier proof use must gate a later implementation in its own edition"
+
+  let forwardLabel := Name.mkSimple "n1b.forward"
+  let forward ← capture { raw with nodes := raw.nodes.filter (·.1 == forwardLabel), authored := #[] }
+  let models := forward.nativeRealizationsFor forwardLabel
+  let proof := proofContract forwardLabel `iris_v1 ``laterHere
+  let unresolved : Subject := .declaration ⟨forwardLabel, `iris_v2, `lean, `statement⟩
+    ⟨Context.forSystem `lean `iris_v2, (``laterHere).toString⟩
+  ensure (models.any (fun m => m.key.origin == `iris_v1 && m.key.role == `proof &&
+    m.context == Context.forSystem `lean `iris_v1) &&
+    (forward.registry.resultForRequirement proof).complete &&
+    (forward.registry.resultFor unresolved).diagnostics.any (·.code == DiagnosticCode.missingDeclaration))
+    "An unresolved placement changed the later declaration's edition or lost its own diagnostic"
+
+  let stubLabel := Name.mkSimple "n1b.sourceFreeStub"
+  let stub ← capture { raw with nodes := raw.nodes.filter (·.1 == stubLabel), authored := #[] }
+  ensure (stub.registry.nodes.any (·.label == stubLabel) && stub.registry.realizations.isEmpty)
+    "A source-free planning stub must introduce a concept without a project"
+
+  let some originalUse := irisNode.uses.find? (fun use => use.owner.origin? == some `iris_v1)
+    | throwError "Missing the dependency spelling control"
+  let implicitUse := { originalUse with reference.targetOrigin := none }
+  let explicitUse := { originalUse with reference.targetOrigin := some `iris_v1 }
+  let conflicting := { explicitUse with reference.intent := .technical }
+  for uses in #[#[implicitUse, conflicting], #[conflicting, implicitUse]] do
+    let (_, issues) := (NodeAssembly.mergeUses iris #[] uses).run #[]
+    ensure (issues.any (·.contains "conflicting proof dependency intents"))
+      "Implicit and explicit same-origin targets must conflict at equal authority in either order"
+  let otherOrigin := { conflicting with reference.targetOrigin := some `iris_v2 }
+  ensure ((NodeAssembly.mergeUses iris #[] #[implicitUse, otherOrigin]).run #[ ]).2.isEmpty
+    "Dependency intents for distinct target origins must remain independent"
+  let gate : RequirementKey := { v1 with name := `proof.dependencySelection }
+  let mut bindings := #[]
+  for uses in #[#[implicitUse], #[explicitUse], #[implicitUse, explicitUse], #[explicitUse, implicitUse]] do
+    let snapshot ← capture { irisRaw with nodes := irisRaw.nodes.map fun (label, node) =>
+      (label, if label == iris then { node with uses } else node) }
+    ensure (snapshot.uses.countP (·.source == iris) == 1) "Target spelling duplicated the selection gate"
+    let some binding := snapshot.registry.bindingFor gate | throwError "Missing exact selection gate"
+    bindings := bindings.push binding
+  ensure ((canonical bindings).size == 1)
+    "Equivalent implicit and explicit target spellings changed the selection-gate binding"
+
+  let concept (use : SourceData.UseDeclaration) := { use with owner := .concept }
+  let captureConcept (uses : Array SourceData.UseDeclaration) : TermElabM Capture.Snapshot := do
+    let mut composed := state
+    for use in uses do
+      let (next, _) ← obtain (composed.addNode iris (← getMainModule) { uses := #[concept use] } [])
+      composed := next
+    let composedRaw := Capture.Raw.ofState composed
+    capture { irisRaw with nodes := composedRaw.nodes.filter (fun (label, _) => label == iris || label == helper) }
+  let conceptEdges (snapshot : Capture.Snapshot) (origin : Name) :=
+    snapshot.uses.filter (fun use => use.source == iris && use.owner == .concept && use.sourceOrigin == some origin)
+  let v2Gate : RequirementKey := { v2 with name := `proof.dependencySelection }
+  let conflictForward ← captureConcept #[implicitUse, conflicting]
+  let conflictReverse ← captureConcept #[conflicting, implicitUse]
+  for snapshot in #[conflictForward, conflictReverse] do
+    let #[edge] := conceptEdges snapshot `iris_v1 | throwError "Expected a single conflicted use"
+    let .error issue := edge.selected | throwError "Conflicting concept use selected a prerequisite"
+    ensure (issue.code == DiagnosticCode.conflictingDependencyIntents &&
+      !(snapshot.registry.localResult gate).complete)
+      "Equivalent concept uses with different intents passed the consuming origin's selection gate"
+    let sibling := conceptEdges snapshot `iris_v2
+    ensure (sibling.size == 2 && (snapshot.registry.localResult v2Gate).complete &&
+      sibling.any (fun use => use.effectiveTargetOrigin == some `iris_v1 && use.reference.intent == .technical &&
+        use.selected.toOption == some #[proofContract helper `iris_v1 ``irisHelperV1]) &&
+      sibling.any (fun use => use.effectiveTargetOrigin == some `iris_v2 && use.reference.intent == .regular &&
+        use.selected.toOption == some #[proofContract helper `iris_v2 ``irisHelperV2]))
+      "The second consumer must preserve its implicit local target and the explicit foreign target"
+  ensure ((conceptEdges conflictForward `iris_v1).map (·.bindingData) ==
+      (conceptEdges conflictReverse `iris_v1).map (·.bindingData) &&
+      conflictForward.registry.bindingFor gate == conflictReverse.registry.bindingFor gate)
+    "Reversing registrations changed a conflicted concept selection"
+  let agreeForward ← captureConcept #[implicitUse, explicitUse]
+  let agreeReverse ← captureConcept #[explicitUse, implicitUse]
+  for (origin, contract, count) in #[(`iris_v1, gate, 1), (`iris_v2, v2Gate, 2)] do
+    ensure ((conceptEdges agreeForward origin).size == count &&
+      (conceptEdges agreeReverse origin).size == count && (agreeForward.registry.localResult contract).complete &&
+      agreeForward.registry.bindingFor contract == agreeReverse.registry.bindingFor contract)
+      "Agreeing concept-use spellings must produce the same selection-gate binding in either order"
+
+  let irisFacts := state.factRecords.filter (·.label == iris)
+  for sources in #[irisNode.sources, irisNode.sources.reverse] do
+    let mut composed : Environment.State := {}
+    for doc in sources do
+      let origin := doc.destination.realization.origin
+      let facts := irisFacts.filter fun fact => fact.nativeAssociations.any (·.realization.origin == origin)
+      let uses := irisNode.uses.filter fun use =>
+        use.owner.selects ⟨iris, origin, `lean, `proof⟩
+      let (next, _) ← obtain (composed.addNode iris origin { introduces := true, sources := #[doc], uses } facts)
+      composed := next
+    let (withProse, node) ← obtain (composed.addNode iris `iris_prose { sources := #[rocq, verso] } [])
+    let snapshot ← capture { irisRaw with
+      nodes := irisRaw.nodes.map fun (label, old) => (label, if label == iris then node else old)
+      facts := (Capture.Raw.ofState withProse).facts ++ irisRaw.facts.filter (·.label != iris) }
+    ensure (sources.all (fun source => (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).isSome) &&
+      (snapshot.registry.realization? (rocq.destination.keyFor `statement)).isSome &&
+      (snapshot.registry.realization? (verso.destination.keyFor `statement)).isSome)
+      "Reversing registrations lost an own docstring or an alternative source"
+    checkOrigins snapshot
+
+  let chain := Name.mkSimple "n1b.chain"
+  let some chainNode := state.inventory.get? chain | throwError "Missing translation chain"
+  let original := proofContract chain `orig_pkg ``conLeche
+  let translated := proofContract chain `holistic_pkg ``holistic
+  let originalEndpoint : RealizationKey := ⟨chain, `orig_pkg, `lean, `statement⟩
+  let hol : RealizationKey := ⟨chain, `hol_pkg, `hol, `statement⟩
+  let holisticEndpoint : RealizationKey := ⟨chain, `holistic_pkg, `lean, `statement⟩
+  let holSource : SourceData.SourceSelection := {
+    destination := ⟨hol.base, some hol.role⟩
+    document := ⟨Context.forSystem `hol `hol_pkg, "HolTheory.sml"⟩
+    source := .unavailable "Synthetic fixture has no physical path"
+    payload := .text "val conLeche = prove (T, trivial);" }
+  let chainSnapshot ← capture { raw with
+    nodes := #[(chain, { chainNode with sources := #[holSource] })]
+    authored := #[{
+      provenance := { id := `proofChain, moduleName := ← getMainModule, source := "translation chain" }
+      project := `holistic_pkg
+      authored := { translations := #[
+        { key := ⟨`hol_pkg, `fromOriginal⟩, source := #[originalEndpoint], target := #[hol] },
+        { key := ⟨`holistic_pkg, `fromHol⟩, source := #[hol], target := #[holisticEndpoint] }] } }] }
+  let #[edge] := chainSnapshot.uses | throwError "Expected one intra-concept dependency"
+  ensure (edge.sourceOrigin == some `holistic_pkg && edge.reference.targetOrigin == some `orig_pkg &&
+    edge.selected.toOption == some #[original] && (chainSnapshot.registry.resultForRequirement translated).complete &&
+    chainSnapshot.registry.translations.size == 2 && (Graph.capturedUses chainSnapshot chain `proof).isEmpty)
+    "The translation chain lost its directed cross-origin dependency or introduced a concept self-loop"
+  let input := chainSnapshot.registry.contributions
+  let cycle := { input with requirements := input.requirements.map fun record =>
+    if record.value.key == original then
+      { record with value.prerequisites := record.value.prerequisites.push translated }
+    else record }
+  let registry ← obtain (Translations.admit cycle)
+  let blocked := registry.resultForRequirement original
+  ensure (blocked.status == .blocked && blocked.blockedBy.contains original &&
+    blocked.blockedBy.contains translated && (registry.resultForRequirement translated).status == .blocked)
+    "A real cross-origin cycle must block both exact requirement keys"
+
+  let boundLabel := Name.mkSimple "n1b.bound"
+  let finLabel (suffix : String) := Name.mkSimple ("n1b.fin." ++ suffix)
+  let finSnapshot ← capture { raw with
+    nodes := raw.nodes.filter fun (label, _) => label == boundLabel || label.toString.contains "n1b.fin."
+    authored := #[] }
+  let boundContract : RequirementKey := ⟨.declaration ⟨boundLabel, `n1b_fin, `lean, `implementation⟩
+    ⟨Context.forSystem `lean `n1b_fin, (``bound).toString⟩, `implementation⟩
+  for (suffix, declaration, axes) in #[
+      ("type", ``onlyType, #[`statement]), ("body", ``onlyBody, #[`proof]),
+      ("both", ``both, #[`statement, `proof])] do
+    let node := finLabel suffix
+    let uses := finSnapshot.uses.filter (·.source == node)
+    ensure (canonical (uses.map (·.axis)) == canonical axes &&
+      uses.all (fun edge => edge.selected.toOption == some #[boundContract] &&
+        edge.owner == .realization `n1b_fin `lean (some (if edge.axis == `statement then `statement else `implementation))))
+      s!"Wrong source axis or target contract for dependent data definition {suffix}"
+    let object : ObjectKey := ⟨Context.forSystem `lean `n1b_fin, declaration.toString⟩
+    let key (role : Name) : RequirementKey := ⟨.declaration ⟨node, `n1b_fin, `lean, role⟩ object, role⟩
+    ensure ((finSnapshot.registry.requirement? (key `implementation)).any
+        (·.prerequisites.contains (key `statement)))
+      "The data implementation must require its own statement"
+
+end N1bOrigins
+
+namespace N1bOrigins
+
+open Lean Elab Command Term Informal Realizations Validation
+
+open Verso Verso.Genre.Manual in
+#docs (Genre.Manual) packageOriginFixture "Declaration package origins" :=
+:::::::
+:::definition "n1b.packages" (lean := "Vir.nameKey, Verso.Output.Html.Markdown.attrText")
+Both declarations are attached by this directive.
+:::
+:::::::
+
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "n1b.packages"
+  let some node ← Environment.getNodeInventory? label | throwError "Missing the cross-package directive"
+  let env ← getEnv
+  let mut origins : Std.HashSet Name := {}
+  for association in node.nativeAssociations do
+    let name := association.reference.canonical
+    let some package := (env.getModuleIdxFor? name).bind env.getModulePackageByIdx?
+      | throwError "Expected imported Lake package metadata for {name}"
+    ensure (association.realization.origin == package.toName &&
+      association.realization.format == `lean && association.context == Context.forSystem `lean package.toName)
+      "A native attachment lost its declaration's Lake package origin or object context"
+    origins := origins.insert association.realization.origin
+  ensure (origins.size == 2) "One directive collapsed two distinct Lake package origins"
+
+end N1bOrigins

@@ -83,7 +83,7 @@ Second statement.
     let state ← currentState
     let some node := state.inventory.get? (Name.mkSimple "dup.statement")
       | return false
-    pure ((node.proseView `verso `statement).isSome && (node.proseView `verso `proof).isNone)
+    pure ((node.proseView `blueprintFixtures `verso `statement).isSome && (node.proseView `blueprintFixtures `verso `proof).isNone)
 
 #docs (Manual) propositionKindDoc "Proposition Kind" :=
 :::::::
@@ -99,7 +99,7 @@ Proposition body.
     let state ← currentState
     let some node := state.inventory.get? (Name.mkSimple "prop.kind")
       | return false
-    pure (node.kind == .proposition && (node.proseView `verso `statement).isSome)
+    pure (node.kind == .proposition && (node.proseView `blueprintFixtures `verso `statement).isSome)
 
 /--
 error: Cannot find proof for label «ghost.proof»

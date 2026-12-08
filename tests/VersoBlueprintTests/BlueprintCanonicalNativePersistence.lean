@@ -29,14 +29,14 @@ run_cmd Lean.Elab.Command.liftCoreM do
   unless associations.size == 4 && associations.all (·.context == context) do
     throwError "Producer context changed or native input disappeared on import replay"
   let refs (name placement : Name) := records.toArray.flatMap fun record =>
-    record.referencesAt ⟨label, name⟩ context placement
-  unless (refs `lean `statement).size == 2 && (refs `lean `proof).isEmpty &&
+    record.referencesAt ⟨label, name, `lean⟩ context placement
+  unless (refs `blueprintFixtures `statement).size == 2 && (refs `blueprintFixtures `proof).isEmpty &&
       (refs `alternative `statement).map (·.canonical) == #[``additional] &&
       (refs `alternative `proof).isEmpty &&
       (refs `pending `proof).size == 1 && !(refs `pending `proof)[0]!.present do
     throwError "Exact native realization/placement selection borrowed or dropped a source"
   unless records.all (fun record =>
-      (record.referencesAt ⟨label, `alternative⟩ ⟨some `lean, `wrongProject⟩ `proof).isEmpty) do
+      (record.referencesAt ⟨label, `alternative, `lean⟩ ⟨some `lean, `wrongProject⟩ `proof).isEmpty) do
     throwError "A same-spelled native reference from another project was selected"
   let some node := state.inventory.get? label | throwError "Ordinary imported concept was not accepted"
   unless node.leanDecls.size == 2 && node.leanDecls.contains ``original &&
@@ -65,10 +65,10 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let ref ← registerExternalRefAtCurrentDir (← getOptions)
       (Data.ExternalRef.ofName `Nat.add_assoc)
     unless ref.present do throwError "Arbitrary-facet control needs a real current native declaration"
-    let selected : Realizations.RealizationBase := ⟨label, `arbitraryFacet⟩
+    let selected : Realizations.RealizationBase := ⟨label, `arbitraryFacet, `lean⟩
     let arbitrary : SourceData.NativeAssociation := {
       realization := selected, context, placement := `body, reference := ref }
-    let oldLabels ← Environment.labelsForLeanDecl `Nat.add_assoc
+    let oldLabels := (← Environment.attachmentsForLeanDecl `Nat.add_assoc).map (·.node)
     unless !oldLabels.contains label do
       throwError "Arbitrary-facet index control was already installed"
     let some accepted ← Environment.contributeRecord {
@@ -79,7 +79,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let retained := accepted.nativeAssociations.any fun item =>
       item.realization == selected && item.context == context && item.placement == `body &&
         item.reference.canonical == `Nat.add_assoc && item.reference.present
-    let newLabels ← Environment.labelsForLeanDecl `Nat.add_assoc
+    let newLabels := (← Environment.attachmentsForLeanDecl `Nat.add_assoc).map (·.node)
     unless retained && accepted.leanDecls.contains `Nat.add_assoc && newLabels.contains label do
       throwError "Accepted arbitrary-facet association was lost from the node or native-name index"
   finally
@@ -87,14 +87,14 @@ run_cmd Lean.Elab.Command.liftCoreM do
 
   -- Whole destinations participate in same-producer collision identity.
   rejected "native destinations" <| Environment.contributeRecord { original with
-    nativeAssociations := #[{ association with realization := ⟨label, `changed⟩ }] } { tags := #["rejected"] }
+    nativeAssociations := #[{ association with realization := ⟨label, `changed, `lean⟩ }] } { tags := #["rejected"] }
   let fresh := { original with id := { original.id with moduleName := ← getMainModule, site := 100 } }
   rejected "source-context-mismatch" <| Environment.contributeRecord { fresh with
     nativeAssociations := #[{ association with context := ⟨some `lean, `otherProject⟩ }] } {}
   rejected "unknown-native-placement" <| Environment.contributeRecord { fresh with
     nativeAssociations := #[{ association with placement := .anonymous }] } {}
   rejected "source-destination-mismatch" <| Environment.contributeRecord { fresh with
-    nativeAssociations := #[{ association with realization := ⟨`wrongConcept, `alternative⟩ }] } {}
+    nativeAssociations := #[{ association with realization := ⟨`wrongConcept, `alternative, `lean⟩ }] } {}
   -- A successful inner native contribution must also roll back on an enclosing
   -- directive exception. This covers the raw/native/local-export fields too.
   let before := Environment.informalExt.getState (← getEnv)
@@ -102,7 +102,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let _ : Option (Unit × Nat) ← Environment.withDirective
       (pure { label }) .missing do
         let some _ ← Environment.contributeRecord { fresh with nativeAssociations := #[{
-          association with realization := ⟨label, `inner⟩ }] } { tags := #["inner"] }
+          association with realization := ⟨label, `inner, `lean⟩ }] } { tags := #["inner"] }
           | throwError "Inner native control did not pass ordinary registration"
         throwError "expected enclosing native transaction failure"
     pure false

@@ -127,9 +127,7 @@ private def expectedUsesMatrix : Array ExpectedUses :=
 #guard_msgs in
 #eval
   show CoreM Bool from do
-    let sharedLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintAutoDeps.Provider.sharedSource
+    let sharedLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintAutoDeps.Provider.sharedSource).map (·.node)
     let sharedUses ← statementUses "auto.shared.target"
     let expectedLabels := labels #[
       "auto.shared.source.primary",
@@ -147,9 +145,7 @@ private def expectedUsesMatrix : Array ExpectedUses :=
 #guard_msgs in
 #eval
   show CoreM Bool from do
-    let providerLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintAutoDeps.Provider.typeSource
+    let providerLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintAutoDeps.Provider.typeSource).map (·.node)
     let env ← getEnv
     let some reexportIdx := env.getModuleIdx? `VersoBlueprintTests.BlueprintAutoDeps.Reexport
       | return false

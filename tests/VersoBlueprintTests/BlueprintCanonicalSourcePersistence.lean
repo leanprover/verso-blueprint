@@ -33,12 +33,12 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let attachmentPath := SourceData.modulePath `VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Attachment
   unless sources.all (fun source => source.document.path == ownerPath || source.document.path == attachmentPath) do
     throwError "Consumer module replaced the owning source path"
-  unless sources.any (fun source => source.destination == ⟨⟨label, `verso⟩, some `statement⟩) &&
-      sources.any (fun source => source.destination == ⟨⟨label, `verso⟩, some `proof⟩) &&
-      sources.any (fun source => source.destination == ⟨⟨label, `lean⟩, none⟩) do
+  unless sources.any (fun source => source.destination == ⟨⟨label, `blueprintFixtures, `verso⟩, some `statement⟩) &&
+      sources.any (fun source => source.destination == ⟨⟨label, `blueprintFixtures, `verso⟩, some `proof⟩) &&
+      sources.any (fun source => source.destination == ⟨⟨label, `blueprintFixtures, `lean⟩, none⟩) do
     throwError "Realization and facet identities were flattened"
   unless sources.any (fun source =>
-      source.destination == ⟨⟨label, `rocqTranslation⟩, some `implementation⟩ &&
+      source.destination == ⟨⟨label, `rocqTranslation, `rocq⟩, some `implementation⟩ &&
       source.context.system == some `rocq && source.document.path == attachmentPath &&
       (match source.payload with
       | .text raw _ => raw == "Definition flag_identity (b : bool) := b."
@@ -47,14 +47,14 @@ run_cmd Lean.Elab.Command.liftCoreM do
   unless uses.any (fun use => use.reference.label == Name.mkSimple "storage.forward" &&
       use.axis == `statement && use.owner == .concept && use.reference.origin == .manual) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
-      use.axis == `proof && use.owner == .realization `lean (some `implementation) && use.reference.origin == .automatic) &&
+      use.axis == `proof && use.owner == .realization `blueprintFixtures `lean (some `implementation) && use.reference.origin == .automatic) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
       use.axis == `proof && use.owner == .concept && use.reference.intent == .technical) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.tagged" &&
       use.owner == .concept && use.reference.origin == .automatic && use.reference.intent == .auxiliary) do
     throwError "Shared forward references, scoped inference or proof intent were lost"
   let inline := nativeNames #[] sources
-  unless inline == #[`storedInline] && (← Environment.labelsForLeanDecl `storedInline) == #[label] do
+  unless inline == #[`storedInline] && (← Environment.attachmentsForLeanDecl `storedInline).map (·.node) == #[label] do
     throwError "Inline declaration membership/index was lost"
   let rust := sources.filterMap fun source =>
     if source.context.system != some `rust then none
@@ -82,23 +82,21 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let beforeForeignSource ← getEnv
     try
       let rustContext : Realizations.Context := ⟨some `rust, `blueprintFixtures⟩
-      let rustKey : Realizations.RealizationBase := ⟨label, `rustTranslation⟩
+      let rustKey : Realizations.RealizationBase := ⟨label, `rustTranslation, `rust⟩
       let rustSource : SourceData.SourceSelection := {
         destination := ⟨rustKey, some `implementation⟩
         document := ⟨rustContext, "src/lib.rs"⟩
-        format := `rust
         source := .unavailable "Foreign fixture bytes are present without a provider range"
         payload := .text "pub fn value() -> u8 { 1 }" }
       let rocqContext : Realizations.Context := ⟨some `rocq, `blueprintFixtures⟩
-      let rocqKey : Realizations.RealizationBase := ⟨label, `rocqTranslation⟩
+      let rocqKey : Realizations.RealizationBase := ⟨label, `rocqTranslation, `rocq⟩
       let rocqSource : SourceData.SourceSelection := {
         destination := ⟨rocqKey, some `proof⟩
         document := ⟨rocqContext, "theories/Flag.v"⟩
-        format := `rocq
         source := .unavailable "Foreign fixture bytes are present without a provider range"
         payload := .text "Theorem flag_involutive : forall x, flag (flag x) = x." }
       let scopedUse : SourceData.UseDeclaration := {
-        node := label, owner := .realization `rustTranslation (some `implementation), axis := `proof
+        node := label, owner := .realization `rustTranslation `rust (some `implementation), axis := `proof
         reference := { label := `storage.native, origin := .automatic, intent := .technical } }
       let some foreignNode ← Environment.contribute label {
         sources := #[rustSource, rocqSource]
@@ -111,14 +109,14 @@ run_cmd Lean.Elab.Command.liftCoreM do
       unless retainedSources.contains (rustSource.destination, rustSource.document, "pub fn value() -> u8 { 1 }") &&
           retainedSources.contains (rocqSource.destination, rocqSource.document, "Theorem flag_involutive : forall x, flag (flag x) = x.") &&
           foreignNode.uses.contains scopedUse && foreignNode.leanDecls.contains `storedInline &&
-          (← Environment.labelsForLeanDecl `storedInline) == #[label] do
+          (← Environment.attachmentsForLeanDecl `storedInline).map (·.node) == #[label] do
         throwError "A keyed foreign source or scoped use was lost, or the existing Lean declaration index changed"
     finally
       setEnv beforeForeignSource
 
     CanonicalNativePersistence.rejected "source-destination-mismatch" <|
       Environment.contribute label { sources := #[{ source with
-        destination := ⟨⟨`sibling, `verso⟩, some `statement⟩ }] }
+        destination := ⟨⟨`sibling, `blueprintFixtures, `verso⟩, some `statement⟩ }] }
     -- Empty source payload avoids a duplicate-body failure, reaching context validation.
     CanonicalNativePersistence.rejected "source-context-mismatch" <|
       Environment.contribute label { sources := #[{ source with
@@ -135,16 +133,14 @@ run_cmd Lean.Elab.Command.liftCoreM do
     let freshLabel := Name.mkSimple "storage.docstring.destination.control"
     CanonicalNativePersistence.rejected "invalid-docstring-adoption" <|
       Environment.contribute freshLabel { sources := #[{ source with
-        destination := ⟨⟨freshLabel, `verso⟩, some `proof⟩
+        destination := ⟨⟨freshLabel, `blueprintFixtures, `docstring⟩, some `proof⟩
         document := ⟨⟨none, `blueprintFixtures⟩, source.document.path⟩
-        format := `markdown
         payload := .attachedDocstring {
           consumerModule := ← getMainModule, canonical := `storedInline, moduleName := `Owner, package := none } }] }
     CanonicalNativePersistence.rejected "invalid-own-docstring" <|
       Environment.contribute freshLabel { sources := #[{ source with
-        destination := ⟨⟨freshLabel, `verso⟩, some `proof⟩
+        destination := ⟨⟨freshLabel, `blueprintFixtures, `docstring⟩, some `proof⟩
         document := ⟨⟨none, `blueprintFixtures⟩, source.document.path⟩
-        format := `markdown
         payload := .ownDocstring { moduleName := ← getMainModule, canonical := `storedInline } }] }
     -- A source/native context mismatch also rejects when each group is valid alone.
     let leanSource := (sources.find? (·.context.system == some `lean)).get!
@@ -152,7 +148,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
       Environment.contributeRecord {
         id := ⟨← getMainModule, `test, label, 1, 0⟩, label, priority := none, source := none
         nativeAssociations := #[{
-          realization := ⟨label, `lean⟩, context := ⟨some `lean, `otherProject⟩, placement := `statement
+          realization := ⟨label, `blueprintFixtures, `lean⟩, context := ⟨some `lean, `otherProject⟩, placement := `statement
           reference := Data.ExternalRef.ofName `storedInline }] } {}
     unless leanSource.destination.role == none do throwError "Control missed inline input"
   finally
@@ -163,13 +159,13 @@ run_cmd Lean.Elab.Command.liftCoreM do
 -- `State.collectImportedEntry` without a stored `authored` flag on `Entry.node`.
 run_cmd Lean.Elab.Command.liftCoreM do
   let label := Name.mkSimple "export.totality"
-  let authoredReg : SourceData.Registration := { kind := some .theorem }
+  let authoredReg : SourceData.Registration := { introduces := true, kind := some .theorem }
   let pending : Environment.NodeRegistrations := {
     registrations := #[authoredReg]
     localRegistrations := #[authoredReg]
     ownerModule := `ImportedMod
     contributors := #[`ImportedMod, `AuthorMod]
-    authoredOwnerModule? := some `AuthorMod }
+    conceptIntroducer? := some `AuthorMod }
   let handCrafted : Environment.State := {
     nodeRegistrations := ({} : NameMap _).insert label pending }
   let entries := handCrafted.exportEntries `AuthorMod
@@ -180,6 +176,6 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let some importedNode := imported.inventory.get? label
     | throwError "Reassembled export dropped node '{label}'"
   let importedPending := imported.nodeRegistrations.getD label {}
-  unless importedNode.ownerModule == `AuthorMod && importedPending.authoredOwnerModule? == some `AuthorMod &&
+  unless importedNode.ownerModule == `AuthorMod && importedPending.conceptIntroducer? == some `AuthorMod &&
       importedPending.localRegistrations.isEmpty do
     throwError "Export/import round-trip lost the resolved owner module or leaked localRegistrations"

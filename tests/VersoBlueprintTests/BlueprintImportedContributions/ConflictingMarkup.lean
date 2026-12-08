@@ -9,7 +9,7 @@ import VersoBlueprintTests.BlueprintImportedContributions.OtherMarkup
 
 /--
 error: Conflicting imported blueprint contributions for label 'key_theorem'
-Label key_theorem: duplicate-source: realization 'tex.proof' already has a statement source
+Label key_theorem: duplicate-source: realization 'key_theorem/blueprintFixtures.proof/tex' already has a statement source
 Contributing modules: VersoBlueprintTests.BlueprintImportedContributions.MarkupProof, VersoBlueprintTests.BlueprintImportedContributions.OtherMarkup, VersoBlueprintTests.BlueprintImportedContributions.Statement
 -/
 #guard_msgs in

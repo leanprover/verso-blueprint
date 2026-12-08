@@ -215,7 +215,7 @@ Markdown statement witness.
 :::::::
 
 /--
-error: Label «external.duplicate»: duplicate-source: realization 'tex.proof' already has a statement source
+error: Label «external.duplicate»: duplicate-source: realization '«external.duplicate»/blueprintFixtures.proof/tex' already has a statement source
 -/
 #guard_msgs in
 #docs (Manual) duplicateExternalMarkupSlotDoc "Duplicate External Markup Slot" :=
@@ -822,7 +822,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       | pure false
     pure <|
       node.kind == .theorem &&
-      (node.proseView `verso `statement).isSome &&
+      (node.proseView `blueprintFixtures `verso `statement).isSome &&
       hasSubstr texStatement "\\begin{theorem}" &&
       hasSubstr texStatement "\\label{thm:external-markup}" &&
       hasSubstr mdProof "Imported **Markdown** proof witness." &&
@@ -832,14 +832,14 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       loc.range.«end».line == 8 &&
       loc.range.«end».character == 0 &&
       unlabeledAnchor.kind == .theorem &&
-      (unlabeledAnchor.proseView `verso `statement).isSome &&
+      (unlabeledAnchor.proseView `blueprintFixtures `verso `statement).isSome &&
       !(unlabeledAnchor.sources.any fun source => match source.payload with | .markup _ _ => true | _ => false) &&
-      (witness.proseView `verso `statement).isNone &&
-      (witness.proseView `verso `proof).isNone &&
+      (witness.proseView `blueprintFixtures `verso `statement).isNone &&
+      (witness.proseView `blueprintFixtures `verso `proof).isNone &&
       hasSubstr witnessSource "\\begin{theorem}" &&
       hasSubstr witnessSource "\\label{thm:external-witness}" &&
-      (multi.proseView `verso `statement).isNone &&
-      (multi.proseView `verso `proof).isNone &&
+      (multi.proseView `blueprintFixtures `verso `statement).isNone &&
+      (multi.proseView `blueprintFixtures `verso `proof).isNone &&
       hasSubstr multiTex "TeX statement witness." &&
       hasSubstr multiMd "Markdown statement witness."
 

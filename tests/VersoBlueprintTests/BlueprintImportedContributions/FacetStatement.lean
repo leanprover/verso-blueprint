@@ -11,8 +11,8 @@ open Lean Elab Command in
 run_cmd liftTermElabM do
   let .ok snapshot ← Realizations.Capture.capture
     | throwError "Could not capture the imported empty placeholder"
-  let prose : Realizations.RealizationBase := ⟨`filled_facet, `verso⟩
-  let native : Realizations.RealizationBase := ⟨`filled_facet, `lean⟩
+  let prose : Realizations.RealizationBase := ⟨`filled_facet, `blueprintFixtures, `verso⟩
+  let native : Realizations.RealizationBase := ⟨`filled_facet, `blueprintFixtures, `lean⟩
   unless (snapshot.registry.realization? (prose.keyFor `statement)).isNone &&
       (snapshot.registry.realization? (native.keyFor `statement)).isSome do
     throwError "Empty statement placeholder must retain the native selection without a prose document"

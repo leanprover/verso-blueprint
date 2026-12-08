@@ -159,7 +159,7 @@ theorem afterAssociation : lateHelper := True.intro
       value := mkConst previous, hints := .abbrev, safety := .safe }
     previous := name
   let deps ← DependencyAnalysis.inferDecl? previous
-  unless deps.type.isEmpty && deps.body == #[label "auto.def.source"] do
+  unless deps.type.isEmpty && deps.body.map (·.node) == #[label "auto.def.source"] do
     throwError "Long helper chain lost its frontier"
   -- Missing names are terminal, not fabricated nodes.
   let missing ← DependencyAnalysis.inferDecl? `blueprintMissingHelper
@@ -167,7 +167,7 @@ theorem afterAssociation : lateHelper := True.intro
     throwError "Unknown declaration created a dependency"
   -- A tagged root is analyzed, not returned as its own frontier.
   let root ← DependencyAnalysis.inferDecl? ``HelperProvider.boundary
-  unless root.type.isEmpty && root.body == #[label "auto.def.source"] do
+  unless root.type.isEmpty && root.body.map (·.node) == #[label "auto.def.source"] do
     throwError "The root's association hid its dependencies"
   -- Exercise a programmatically supplied constructor association. The standard
   -- authoring syntax does not currently accept constructor attachments.
@@ -187,7 +187,7 @@ theorem afterAssociation : lateHelper := True.intro
   -- Inductive bodies walk constructor names, respecting their associations.
   let inductiveDeps ← DependencyAnalysis.inferDecl? ``HelperProvider.HiddenBox
   unless inductiveDeps.type.isEmpty &&
-      inductiveDeps.body == #[label "auto.frontier.constructor"] do
+      inductiveDeps.body.map (·.node) == #[label "auto.frontier.constructor"] do
     throwError "Inductive expansion bypassed an associated constructor"
 
 private def impls : Genre.Manual.ExtensionImpls := extension_impls%

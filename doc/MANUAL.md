@@ -575,10 +575,10 @@ payloads such as Lean name links. Unknown extensions produce a diagnostic and
 leave the native declaration available. Rebuild the owning module to update the
 selected comment, including when the declaration occurs inside a Lean fence.
 
-For authored realization endpoints, use the `docstring` base name with role
-`statement` for any Lean declaration docstring (whether written in plain
-Markdown or under `set_option doc.verso true`; the syntax format is recorded in
-`Document.format`, so toggling `doc.verso` preserves the endpoint identity).
+For realization endpoints, use format `docstring` with role `statement` for a
+Markdown comment and format `versodocstring` with role `statement` for a comment
+compiled with `set_option doc.verso true`. Changing the format changes the
+realization key. Update claims to use the new key and review the new binding.
 Use `verso` with role `statement` for an authored `:::theorem` / `:::definition`
 body and `verso` with role `proof` for a `:::proof` body. Pass
 `(docstring := false)` to `@[blueprint]` to omit a declaration's docstring from
@@ -852,10 +852,11 @@ the declaration's type and compiled body. A theorem's type contributes statement
 dependencies and its proof contributes proof dependencies. The value of a
 proposition definition such as `def Derived : Prop := S ∧ True` supplies its
 statement, so a reference to `S` contributes a statement dependency. A data
-definition owns both kinds of dependency through its implementation. Blueprint
-classifies each checked declaration's dependencies by role, including in blocks
-that contain several declarations. Inferred uses on a label gate every checked
-declaration in that label's corresponding role model. At an unassociated
+definition contributes type dependencies to its statement and body
+dependencies to its implementation. Blueprint classifies each checked
+declaration's dependencies by role, including in blocks that contain several
+declarations. Each inferred use gates the checked declarations in its source
+origin and role and selects the origin of the reached declaration. At an unassociated
 definition, theorem, or opaque declaration, when helper expansion is enabled,
 each walk follows both its type and body, keeping the axis of the walk that
 reached it. For example, a helper's type can introduce a proof dependency when
@@ -1017,14 +1018,17 @@ use it as the displayed informal statement when the directive body is empty), se
 ```
 
 The chapter owns this selection under its `verso.blueprint.project`. The declaration
-and its source ranges belong to the upstream package. A direct Markdown or Verso
-comment supplies the `docstring` statement realization (with its syntax format
-recorded in `Document.format`). If the directive also includes a Verso body,
+and its source ranges belong to the upstream package. The direct comment supplies
+a statement realization with format `docstring` for Markdown or `versodocstring`
+for Verso, also recorded in `Document.format`. Switching formats changes the
+realization key and stales existing approvals. If the directive also includes a Verso body,
 the Verso body supplies the `verso` statement realization and takes display
 precedence while both realizations remain independently addressable for
 correspondence claims and reviews. Add a normal `:::proof` to supply
 independently authored proof prose. A declaration list still selects exactly one
-docstring.
+docstring. Dependencies from the displayed adopted comment apply to its own
+Lean edition. If competing comments have no unique default, the node reports a
+presentation ambiguity and each exact realization remains available for claims.
 
 The statement's Lean panel does not repeat the adopted docstring: that
 declaration's row shows its signature and a note pointing to the statement.
@@ -1694,15 +1698,17 @@ so a statement dependency on an admitted (`sorry`) theorem does not block the
 statement, while a proof dependency on it blocks the proof. A statement whose
 Lean type really contains the admitted proof is still caught by its own
 dependency-closure check. A definition's body is part of its meaning, so it
-gates both axes. For a data definition, both `uses` and `proofUses` gate its
-single implementation, and each entry selects by its own axis. An authored
+gates both axes when the definition is the target of a dependency. For a
+data definition as a source, `uses` gate its statement and `proofUses` gate its
+implementation. The implementation also requires its own statement. An authored
 `proofUses` can belong to a Verso proof added later. If collection finds no
 proof or implementation to own it, the edge reports `missing-use-owner` in
 `validation.details.uses`. A proposition definition on its own has no native
 proof work item. A target with
 no ordinary Lean declaration, or an unresolved label, leaves the dependency
-selection unfinished, which blocks the dependent. Selecting an alternative
-realization of the target explicitly is not supported.
+selection unfinished, which blocks the dependent. A bare label selects the
+consuming origin. Inferred uses and declaration references retain the target's
+origin, including when both realizations share a concept.
 
 Lean completion independently inspects the full transitive dependency closure of
 associated checked declarations: their types, available values (including opaque

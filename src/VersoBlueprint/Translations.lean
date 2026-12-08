@@ -200,6 +200,7 @@ def Registry.ownTypeEndpoints (r : Registry) (relation : Translation) (witness :
   let some proof := r.realization? relation.source[0]!.realization | return false
   let some statement := r.realization? relation.target[0]!.realization | return false
   return proof.key.role == `proof && statement.key.role == `statement &&
+    proof.key.origin == statement.key.origin && proof.key.format == `lean && statement.key.format == `lean &&
     proof.context == witness.context && statement.context == witness.context &&
     proof.documents.isEmpty && statement.documents.isEmpty &&
     proof.declarations.size == 1 && statement.declarations.size == 1 &&
@@ -222,7 +223,6 @@ private def Registry.referenceIssues (r : Registry) : Array Diagnostic := Id.run
         diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument object.key "Missing/wrong-context source"
   for realization in r.realizations do
     if !realization.key.base.valid || !realization.context.valid ||
-        !realization.origin.sourceProject.all (! ·.isAnonymous) ||
         !r.nodeIndex.contains realization.key.node then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key "Missing node/context"
     if realization.key.role.isAnonymous then
@@ -424,8 +424,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
       let inputs := inputs subject declaration.projection native
       let selection : SelectedContent := {
         parts := #[(BindingEncoding.subject subject).compress,
-            (BindingEncoding.contentScope declaration.projection).compress,
-            (BindingEncoding.realizationOrigin model.origin).compress] ++
+            (BindingEncoding.contentScope declaration.projection).compress] ++
           inputs.map bindingInputPart ++ source.parts
         availability := {
           sourceIssues := declaration.sourceIssues ++ source.availability.sourceIssues
@@ -444,15 +443,15 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     content := content.insert subject {
       parts := if !boundModels.contains subject then #[] else
         #[(BindingEncoding.realizationKey model.key).compress,
-        (BindingEncoding.context model.context).compress, (BindingEncoding.realizationOrigin model.origin).compress] ++
+        (BindingEncoding.context model.context).compress] ++
         (inputs subject .statement false).map bindingInputPart ++ selectedDocuments.flatMap (·.parts) ++
-        declarations.map (fun declaration => SHA256.tagged "vbp.owned-declaration.v4" declaration.parts)
+        declarations.map (fun declaration => SHA256.tagged "vbp.owned-declaration.v5" declaration.parts)
       availability := {
         sourceIssues, semanticIssues := declarations.flatMap (·.availability.semanticIssues) } }
   let models := content
   let endpoint (value : Endpoint) := models[Subject.realization value.realization]?.getD {}
   let endpointParts (values : Array SelectedContent) :=
-    values.map (fun value => SHA256.tagged "vbp.endpoint.v4" value.parts)
+    values.map (fun value => SHA256.tagged "vbp.endpoint.v5" value.parts)
   let claimsByRelation := r.claims.foldl (fun out claim =>
     out.insert claim.key.translation ((out[claim.key.translation]?.getD #[]).push claim))
     ({} : Std.HashMap TranslationKey (Array Claim))
@@ -461,8 +460,8 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     let target := relation.target.map endpoint
     let availability := combineAvailability (source ++ target)
     let endpoints := #[(BindingEncoding.translationKey relation.key).compress, Vir.nameKey relation.kind,
-      SHA256.tagged "vbp.source-endpoints.v4" (endpointParts source),
-      SHA256.tagged "vbp.target-endpoints.v4" (endpointParts target)]
+      SHA256.tagged "vbp.source-endpoints.v5" (endpointParts source),
+      SHA256.tagged "vbp.target-endpoints.v5" (endpointParts target)]
     let claims := claimsByRelation[relation.key]?.getD #[]
     let insert (content : Std.HashMap Subject SelectedContent) (subject : Subject) (claims : Array Claim) :=
       content.insert subject {
@@ -524,7 +523,7 @@ and evidence do not become selections of this contract. -/
 private def Registry.deriveBindings (r : Registry) : Registry := Id.run do
   let documents := r.documents.foldl (fun out document =>
     out.insert document.key {
-      parts := #[fingerprint "vbp.document.v4" (BindingEncoding.document document)]
+      parts := #[fingerprint "vbp.document.v5" (BindingEncoding.document document)]
       availability.sourceIssues := if blank document.text then
         #[issue DiagnosticCode.contentUnavailable document.key "Selected canonical source is empty"] else #[] })
     ({} : Std.HashMap DocumentKey SelectedContent)
@@ -537,7 +536,7 @@ private def Registry.deriveBindings (r : Registry) : Registry := Id.run do
   for requirement in r.requirements do
     let key := requirement.key
     let selected := r.selectRequirementContent content documents (subjectInputs[key.subject]?.getD #[]) requirement
-    bindings := bindings.insert key ("vbp-binding-sha256-v4:" ++ SHA256.tagged "vbp.assessment.v4" selected.parts)
+    bindings := bindings.insert key ("vbp-binding-sha256-v5:" ++ SHA256.tagged "vbp.assessment.v5" selected.parts)
     requirementAvailability := requirementAvailability.insert key selected.availability.issues
   let contentAvailability := content.fold (fun out subject selected => out.insert subject selected.availability) {}
   return { r with bindings, contentAvailability, requirementAvailability }
@@ -773,11 +772,12 @@ def Registry.resultFor (r : Registry) (subject : Subject) : Result := Id.run do
     diagnostics }
 
 /-- Select by identity and validation name, never by which alternative is complete.
-The future default-Lean adapter supplies its explicit default realization name. -/
+Selectors can restrict the origin, format, role, or compilation namespace. -/
 structure Selection where
   node : Name
-  context : Context
-  realization : Option Name := none
+  context : Option Context := none
+  origin : Option Name := none
+  format : Option Name := none
   role : Option Name := none
   requirement : Name
   deriving Repr, Inhabited
@@ -787,8 +787,8 @@ def Registry.selectRequirement (r : Registry) (selection : Selection) : Except D
     match req.key.subject.realization? with
     | none => false
     | some key => key.node == selection.node &&
-        selection.realization.all (· == key.name) &&
-        (r.realization? key).any (·.context == selection.context) &&
+        selection.origin.all (· == key.origin) && selection.format.all (· == key.format) &&
+        selection.context.all (fun context => (r.realization? key).any (·.context == context)) &&
         req.key.name == selection.requirement &&
         selection.role.all (· == key.role)
   match candidates.toList with

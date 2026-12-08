@@ -44,8 +44,7 @@ def mergeUses (label : Label) (current incoming : Array SourceData.UseDeclaratio
   let mut uses := current
   for use in incoming do
     for previous in uses do
-      if previous.reference.label == use.reference.label && previous.reference.origin == use.reference.origin &&
-          previous.reference.intent != use.reference.intent && previous.scopesOverlap use then
+      if previous.scopesOverlap use && previous.reference.conflictsWith use.reference use.owner.origin? then
         conflict s!"Label {label} declares conflicting {use.axis} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
     uses := uses.push use
   return uses
@@ -64,7 +63,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
         if occupied then
           let role := source.destination.role.map toString |>.getD "compiled Lean"
           let article := if "aeiou".contains role.front then "an" else "a"
-          conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.name}' already has {article} {role} source"
+          conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
     sources := sources.push source
   let uses ← mergeUses label node.uses incoming.uses
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
@@ -235,24 +234,28 @@ private def project (node : NodeInventory) (view : View) : Assembly :=
     inferredNodeKind (nativeAssociations.map (·.reference)) node.inlineCodes
   { node := { node with nativeAssociations, priority := view.priority, kind }, view }
 
-/-- Validate default selection once the inventory includes all extensions of a label. -/
-def defaultProseIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
+/-- Validate authored defaults after composing all extensions of the label. -/
+def defaultAuthoredProseIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
   let roles := Realizations.canonical (node.sources.filterMap (·.destination.role))
-  let authored := roles.filterMap fun role =>
-    let bases := Realizations.canonical ((node.defaultProseCandidates role).map (·.1))
+  roles.filterMap fun role =>
+    let bases := Realizations.canonical ((node.defaultProseCandidates role).map (·.destination.realization))
     if bases.size > 1 then
       some { code := Realizations.DiagnosticCode.ambiguousDefaultProse, subject := label.toString
-             message := s!"Role '{role}' has multiple occupied bases ({String.intercalate ", " (bases.toList.map toString)})" }
+             message := s!"Role '{role}' has multiple occupied bases ({String.intercalate ", " (bases.toList.map (·.address))})" }
     else none
-  let docstrings := if node.hasAuthoredStatementBody then #[] else
+/-- Report ambiguity in the presentation default while retaining each exact comment. -/
+def defaultDocstringIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
+  if node.hasAuthoredStatementBody then #[] else
     #[("own", node.ownDocstringCandidates), ("attached", node.attachedDocstringCandidates)].filterMap
       fun (kind, candidates) =>
         if candidates.size <= 1 then none
         else
-          let bases := Realizations.canonical (candidates.map (·.destination.realization.name))
+          let bases := Realizations.canonical (candidates.map (·.destination.realization))
           some { code := Realizations.DiagnosticCode.ambiguousDefaultProse, subject := label.toString
-                 message := s!"Multiple default {kind} docstring statements ({String.intercalate ", " (bases.toList.map toString)})" }
-  authored ++ docstrings
+                 message := s!"Multiple default {kind} docstring statements ({String.intercalate ", " (bases.toList.map (·.address))})" }
+/-- Validate default selection once all extensions of a label have been composed. -/
+def defaultProseIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
+  defaultAuthoredProseIssues label node ++ defaultDocstringIssues label node
 
 /-- Raw keyed destination checks shared by local planning and complete import
 reassembly. They do not establish composed membership or native-name stability. -/
@@ -274,7 +277,7 @@ def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registr
     if destination.role.isNone then
       if let some previous := nativeContexts[destination.realization]? then
         if previous != source.context then
-          issues := issues.push s!"Label {label}: source-context-mismatch: Native realization '{destination.realization.name}' has conflicting source contexts"
+          issues := issues.push s!"Label {label}: source-context-mismatch: Native realization '{destination.realization.address}' has conflicting source contexts"
       nativeContexts := nativeContexts.insert destination.realization source.context
     else
       let key := (destination.realization, destination.role.getD .anonymous)
@@ -286,7 +289,7 @@ def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registr
     for association in record.nativeAssociations do
       if let some previous := nativeContexts[association.realization]? then
         if previous != association.context then
-          let message := s!"Label {label}: source-context-mismatch: Native realization '{association.realization.name}' has conflicting source contexts"
+          let message := s!"Label {label}: source-context-mismatch: Native realization '{association.realization.address}' has conflicting source contexts"
           unless issues.contains message do issues := issues.push message
       else
         nativeContexts := nativeContexts.insert association.realization association.context
