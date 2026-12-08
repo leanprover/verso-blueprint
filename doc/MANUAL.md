@@ -132,7 +132,8 @@ this project, linked to the pinned lines when the checkout has a GitHub remote,
 the package name for a dependency in `.lake/packages`, or `Lean core`. The path
 is in the tooltip. The panel header carries one status for the whole panel. A
 row repeats a status only in a panel with several declarations, and only when
-that declaration is not complete. Code written in the Blueprint has a single
+that declaration is not complete. It does so with the declaration's status mark,
+whose tooltip says what it means and where a `sorry` sits. Code written in the Blueprint has a single
 origin link for the whole block, and Lean's own `sorry` warning marks an
 unfinished declaration in it. An open panel's header gives the number of
 declarations instead of repeating their names.

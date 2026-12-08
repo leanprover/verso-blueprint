@@ -405,9 +405,15 @@ private def kindMarkerOfDeclType : Verso.Genre.Manual.Block.Docstring.DeclType â
   | .quotPrim _ => "primitive"
   | .other => "def"
 
+/-- A declaration row's status: its mark, as headings and the Lean code popup show it,
+and a tooltip saying what the mark means. -/
 structure ExternalDeclHeaderBadge where
+  /-- The declaration status class, such as `bp_external_decl_sorry`. -/
   className : String
-  text : String
+  /-- The mark's status class suffix, such as `warning`. -/
+  markSuffix : String
+  symbol : String
+  title : String
 
 private def externalDeclHeaderBadgeSlot := "<!--bp-external-declaration-status-->"
 
@@ -421,7 +427,10 @@ def ExternalDeclRenderedHtml.withHeaderBadge (rendered : ExternalDeclRenderedHtm
   | none => rendered
   | some slot =>
     let status : ExternalDeclHtml :=
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className}"}}>{{.text badge.text}}</span>}}
+      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"}}
+          title={{badge.title}}>
+          <span class="bp_code_status_symbol">{{.text badge.symbol}}</span>
+        </span>}}
     { rendered with html := html.extract html.startPos slot ++ status.render ++
         html.extract (slot.nextn externalDeclHeaderBadgeSlot.length) html.endPos }
 

@@ -239,7 +239,7 @@ class TestPreviewRuntimeRegressions:
         ).first
         expect(doc_def).to_have_count(1)
         expect(doc_def).to_have_attribute("data-kind", "def")
-        expect(doc_def.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
+        expect(doc_def.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
         # The signature mutes the declaration's namespace; its own name stays plain.
         name_token = doc_def.locator(".wide-only .bp_external_decl_signature .const.token").first
         expect(name_token.locator(".bp_decl_namespace")).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.")
@@ -310,7 +310,7 @@ class TestPreviewRuntimeRegressions:
 
         stage = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"]').first
         expect(stage).to_have_attribute("data-kind", "inductive")
-        expect(stage.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
+        expect(stage.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
         expect(stage.locator(".wide-only .keyword.token").first).to_have_text("inductive")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("Constructors")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("The initial stage")
@@ -326,7 +326,7 @@ class TestPreviewRuntimeRegressions:
 
         cls = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewFold"]').first
         expect(cls).to_have_attribute("data-kind", "class")
-        expect(cls.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
+        expect(cls.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
         expect(cls.locator(".wide-only .keyword.token").first).to_have_text("class")
 
         # An open panel lists its declarations, so its header gives their count instead.

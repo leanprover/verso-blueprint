@@ -182,7 +182,10 @@ Blueprint's own classes, or build popups with the page runtime.
   `Informal.statusKeyHtml` renders it as the `.bp_status_key` legend that the
   summary page shows. The Lean code popup's `.bp_code_summary_status` line now
   starts with a `.bp_code_summary_status_mark` and appears for every assessed
-  block, complete ones included.
+  block, complete ones included. A declaration row's
+  `.bp_external_decl_header_status` badge now holds that row's mark in a
+  `.bp_code_status_symbol`, with a `bp_code_link_status_*` class and its
+  meaning as the tooltip, instead of a word such as `contains sorry`.
 
 ## Realization binding v4
 

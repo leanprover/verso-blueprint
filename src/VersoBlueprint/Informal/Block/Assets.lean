@@ -1437,7 +1437,8 @@ a.bp_relation_target:hover {
   font-weight: 700;
 }
 
-/* A complete declaration needs no word: the ✓ in the panel header says so. */
+/* A row shows its mark, as the Lean code popup does, with its meaning as a tooltip.
+   A complete row needs none: the ✓ in the panel header says so. */
 .bp_external_decl_end .bp_external_status_badge.bp_external_decl_ok {
   display: none;
 }

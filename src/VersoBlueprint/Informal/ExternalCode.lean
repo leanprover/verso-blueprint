@@ -223,7 +223,12 @@ private def externalDeclRenderedWith [Monad m]
     (item : LinkedExternalDecl) : m Output.Html := do
   match item.decl.render with
   | .ok renderedHtml =>
-    let renderedHtml ← renderHtml (renderedHtml.withHeaderBadge ⟨status.className, status.headerText⟩)
+    let (markSuffix, symbol) := declarationStatusMark item.decl.provedStatus item.decl.present
+    -- The mark's meaning, then the status detail when it adds something (where a `sorry` is).
+    let meaning := statusMeaning symbol
+    let title := if markSuffix == "warning" then s!"{meaning} ({status.headerText})" else meaning
+    let renderedHtml ← renderHtml (renderedHtml.withHeaderBadge
+      { className := status.className, markSuffix, symbol, title })
     pure <| .element "div" #[("class", "bp_external_decl_rendered")] (.raw renderedHtml)
   | .error err =>
     pure <| .element "pre"

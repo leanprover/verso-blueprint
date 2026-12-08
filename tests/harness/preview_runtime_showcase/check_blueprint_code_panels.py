@@ -350,7 +350,7 @@ def main() -> int:
     if docstringed_defs_panel.count('data-kind="def"') < 2:
         fail("documented multi-definition panel missing def kind markers")
     if not re.search(
-        r'<div class="bp_external_decl_line">.*?<span class="bp_external_decl_end">\s*<span class="bp_external_status_badge bp_external_decl_header_status bp_external_decl_ok">complete</span>',
+        r'<div class="bp_external_decl_line">.*?<span class="bp_external_decl_end">\s*<span class="bp_external_status_badge bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved"\s+title="complete: [^"]*">\s*<span class="bp_code_status_symbol">✓</span>',
         docstringed_defs_panel,
         re.S,
     ):
