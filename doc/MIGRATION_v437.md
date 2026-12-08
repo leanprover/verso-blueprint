@@ -143,6 +143,39 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` and read `validation.requiredComplete`, `validation.details.assessment`, and each requirement's `validation.details.assessment.requirements[].result.blockedBy`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
 
 
+## 7. Custom Clients, Stylesheets, and Popup Scripts
+
+These changes matter only to projects that read generated data directly, restyle
+Blueprint's own classes, or build popups with the page runtime.
+
+- **Declaration kinds.** `externalDecls[].kind` in the manifest, and the
+  declaration kinds `vbp` reports, are now the declaration's own kind read from
+  the Lean environment (`"theorem"`, `"definition"`, `"structure"`, `"class"`,
+  `"instance"`, `"inductive"`, ...). They are no longer the role of the block the
+  declaration is attached to. An `axiom` exported with its body hidden reports
+  its original kind. The internal manifest schema is version 21; rebuild
+  generated sites rather than reading older ones.
+- **Lean declaration rows.** A row's first line is its signature, ending in a
+  `.bp_external_decl_end` span with the status badge slot and a
+  `.bp_code_origin` link. Code written in the Blueprint has the same link in
+  `.bp_inline_code_end`, beside a `.bp_inline_code_body` that holds the code.
+  These classes are gone: `bp_external_decl_kicker`,
+  `bp_external_decl_kicker_main`, `bp_external_decl_kicker_status`,
+  `bp_external_decl_kind`, `bp_external_decl_header_meta`,
+  `bp_external_decl_source`, and `bp_external_decl_source_path`.
+- **Popup headers.** Every popup has a one-line header of eyebrow and title.
+  The shell has no label link and no footer, so `bp_preview_panel_label`,
+  `bp_preview_panel_footer`, and the Lean code popup's `bp_code_summary_go`
+  link are gone. A trigger's `data-bp-preview-header-label` becomes the title's
+  tooltip, and its `data-bp-preview-header-href` becomes the title's link.
+  `data-bp-preview-footer-html` and `data-bp-relation-href` are no longer read.
+  In `preview-runtime-surface.mjs`, `createPreviewSurface` no longer takes
+  `footerSelector`, `footerHtmlAttr`, or `renderFooter`, and a surface has no
+  `footer` or `setFooterSource`. A label slot exists only when the popup names
+  one with `headerLabelSelector`. A template trigger with an empty
+  `data-bp-preview-title` now opens a popup without a title, instead of falling
+  back to its key.
+
 ## Realization binding v4
 
 The v4 realization model changes every review binding from
@@ -169,7 +202,7 @@ Realization report documents carry `format` alongside `key`.
 
 ## Realization binding v5 and origin-aware keys
 
-Rebuild generated artifacts for internal manifest schema 20 and reassess saved
+Rebuild generated artifacts for internal manifest schema 21 and reassess saved
 reviews with `vbp-binding-sha256-v5:` bindings. The graph schema stays at 8.
 
 Replace realization base names with an opaque `origin` and a `format`. Keys

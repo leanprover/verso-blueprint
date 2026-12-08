@@ -124,6 +124,28 @@ one another render as one card: the proof is then titled `Proof.` and the code
 panel `Lean`. A proof or code panel placed elsewhere keeps its own card and its
 full title, such as `Proof of Theorem 1.` or `Lean code for Theorem 1`.
 
+Inside a code panel, each declaration's first line is its code: the signature
+for a declaration from the Lean environment, or the source for code written in
+the Blueprint. The signature's own keyword gives the kind, so no label line
+repeats it. The end of that line says where the code comes from: `source ↗` for
+this project, linked to the pinned lines when the checkout has a GitHub remote,
+the package name for a dependency in `.lake/packages`, or `Lean core`. The path
+is in the tooltip. The panel header carries one status for the whole panel. A
+row repeats a status only in a panel with several declarations, and only when
+that declaration is not complete. Code written in the Blueprint has a single
+origin link for the whole block, and Lean's own `sorry` warning marks an
+unfinished declaration in it. An open panel's header gives the number of
+declarations instead of repeating their names.
+
+Every popup has a one-line header that names what it shows: `Lean code` for a
+heading's Lean status, `Used by · 6` or `Statement uses · 2` for relations,
+`Group · Public results · 4 blocks` for a group, `Source · Lecture Notes` for
+source provenance, and the target's title, such as `Theorem 1.1.4`, for a
+reference. A popup names the block it belongs to only when it opens away from
+that block. A popup header keeps labels such as `anatomy_hub` in its tooltip. Relation popups fit
+their rows and first preview, and keep that height while open. The Lean code
+popup explains a status in a sentence only when the block is not complete.
+
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
 in the status even when an associated literate block is complete. Each code
@@ -1314,8 +1336,9 @@ original source document, Verso Blueprint node, and associated Lean material.
 This phase stores the source-document catalog and source spans for each
 statement/proof facet.
 Generated Blueprint node shells show a compact source chip when a node has
-source provenance. The chip opens a lightweight source preview with the
-document's title and recorded span details. Fuller source review interfaces such as
+source provenance. The chip opens a lightweight source preview whose header
+names the document (`Source · Lecture Notes`, or `Sources · 2` for several),
+followed by the recorded span details. Fuller source review interfaces such as
 PDF page viewers, crop overlays, and side-by-side text review remain interface
 work for clients or later Blueprint UI.
 
@@ -1573,7 +1596,8 @@ choice with `PanelConfig.forBlock`. The popup closes
 with Escape, its close button, or a click outside it. Opened from the keyboard,
 it takes focus to its first row, and closing it with focus inside returns focus
 to the chip. The popup header names the relation and its count (`Statement uses
-· 3`, `Used by · 2`, `Group · 4 blocks`) and the block it belongs to. Its rows
+· 3`, `Used by · 2`, `Group · Public results · 4 blocks`); the block it belongs
+to is in the popup's accessible name and its label in the header's tooltip. Its rows
 show each related block's heading status mark, title and badges, beside a
 preview of the selected row whose heading links to that block. A group popup
 lists every member, the block itself marked "this block", even when it has only
