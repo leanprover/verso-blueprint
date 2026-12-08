@@ -676,17 +676,6 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   text-transform: uppercase;
 }
 
-/* A library declaration in a code panel is a row of the panel, not a card inside it. */
-.bp_code_panel .bp_external_decl_rendered .declaration {
-  --bp-box-border-width: 0;
-  --bp-box-border-left-width: 0;
-  --bp-box-background: transparent;
-  --bp-box-header-background: transparent;
-  --bp-box-header-border-bottom-width: 0;
-  --bp-box-radius: 0;
-  --bp-box-shadow: none;
-}
-
 .bp_code_panel_wrapper .bp_code_block > summary {
   align-items: baseline;
   cursor: pointer;
@@ -764,44 +753,19 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   font-size: 0.72rem;
 }
 
-.bp_code_panel .bp_external_decl_line {
-  padding: 0.3rem 0 0 1.1rem;
+/* A panel's rows sit indented under its header, like its written code. */
+.bp_code_panel .bp_external_decl_item_rendered {
+  padding-left: 1.1rem;
 }
 
-/* With one declaration, the summary row already shows its status. */
-.bp_code_panel .bp_external_decl_list:not(:has(> .bp_external_decl_item + .bp_external_decl_item))
+.bp_code_panel .bp_external_decl_line {
+  padding-top: 0.3rem;
+}
+
+/* With one declaration, the heading or summary row above already shows its status. */
+.bp_external_decl_list:not(:has(> .bp_external_decl_item + .bp_external_decl_item))
     .bp_external_decl_end .bp_external_status_badge {
   display: none;
-}
-
-.bp_code_panel .bp_external_decl_rendered .bp_external_decl_signature {
-  margin: 0;
-  padding: 0;
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
-
-.bp_code_panel .bp_external_decl_rendered .bp_external_decl_signature.hl.lean {
-  padding-left: 4ch;
-}
-
-/* In a panel, the body's rule lines up under the signature's first character. */
-.bp_code_panel .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  margin-left: 1.45rem;
-  padding: 0.15rem 0 0.1rem 0.8rem;
-}
-
-.bp_code_panel .bp_external_decl_head {
-  min-width: 0;
-}
-
-.bp_code_panel .bp_external_decl_head .bp_inline_preview_ref,
-.bp_code_panel .bp_external_decl_head a,
-.bp_code_panel .bp_external_decl_head code {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .bp_decl_target {
@@ -1345,7 +1309,17 @@ a.bp_relation_target:hover {
   align-items: baseline;
   gap: 0.3rem 0.7rem;
   flex-wrap: wrap;
+  min-width: 0;
   line-height: 1.5;
+}
+
+.bp_external_decl_head .bp_inline_preview_ref,
+.bp_external_decl_head a,
+.bp_external_decl_head code {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .bp_external_decl_head_meta {
@@ -1415,25 +1389,18 @@ a.bp_relation_target:hover {
   overflow-x: visible;
 }
 
+/* A library declaration is a row wherever it shows (code panels, previews, hovers,
+   the summary), never a card: one look, so the same declaration reads the same. */
 .bp_external_decl_rendered .declaration {
-  --bp-box-width: 100%;
-  --bp-box-border-left-width: 0.15rem;
-  --bp-box-border-left-color: var(--bp-color-border-strong);
-  --bp-box-radius: 6px;
-  --bp-box-background: color-mix(in srgb, var(--bp-color-surface-muted) 54%, transparent);
   box-sizing: border-box;
-  margin: var(--bp-box-margin, 0);
-  padding: var(--bp-box-padding, 0);
-  border: var(--bp-box-border-width, 1px) solid
-    var(--bp-box-border-color, var(--bp-color-border-soft));
-  border-left: var(--bp-box-border-left-width, var(--bp-box-border-width, 1px)) solid
-    var(--bp-box-border-left-color, var(--bp-box-border-color, var(--bp-color-border-soft)));
-  border-radius: var(--bp-box-radius, var(--bp-radius-md));
-  background: var(--bp-box-background, var(--bp-color-surface));
-  box-shadow: var(--bp-box-shadow, none);
-  width: var(--bp-box-width, auto);
-  min-width: var(--bp-box-min-width, 0);
-  overflow: var(--bp-box-overflow, hidden);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 /* A declaration's first line is its code. Where it comes from, and its status when the
@@ -1495,12 +1462,12 @@ a.bp_code_origin:hover {
 
 .bp_external_decl_rendered .bp_external_decl_signature {
   margin: 0;
-  padding: 0.4rem 0.35rem;
+  padding: 0;
   max-width: 100%;
   overflow-x: auto;
   background: transparent;
   border: 0;
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1513,7 +1480,8 @@ a.bp_code_origin:hover {
 
 /* A signature that wraps continues indented, so its type is not read as a new line. */
 .bp_external_decl_rendered .bp_external_decl_signature.hl.lean {
-  padding-left: calc(0.35rem + 4ch);
+  margin: 0;
+  padding-left: 4ch;
   text-indent: -4ch;
 }
 
@@ -1534,9 +1502,10 @@ a.bp_code_origin:hover {
 
 /* The body (docstring, then member sections) hangs from the signature behind a thin
    rule, so it reads as that declaration's, not as page prose. */
+/* The body's rule lines up under the signature's first character. */
 .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  margin: 0.1rem 0 0.35rem 0.4rem;
-  padding: 0.1rem 0.35rem 0.1rem 0.8rem;
+  margin: 0.1rem 0 0.1rem 0.35rem;
+  padding: 0.15rem 0 0.1rem 0.8rem;
   border-left: 2px solid var(--bp-color-border-soft);
 }
 
@@ -1736,10 +1705,6 @@ a.bp_code_origin:hover {
   .bp_external_decl_rendered_source {
     width: 100%;
     margin-left: 0;
-  }
-
-  .bp_external_decl_rendered .declaration {
-    border-left-width: 0.12rem;
   }
 
   .bp_external_decl_list > .bp_external_decl_item + .bp_external_decl_item {

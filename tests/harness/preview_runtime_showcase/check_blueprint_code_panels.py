@@ -161,7 +161,7 @@ def main() -> int:
         fail("stale expand hint markup still present")
     if "bp_external_decl_render_error" in code_panels or "Render failed:" in code_panels:
         fail("unexpected external declaration render failure remains in showcase")
-    if "padding-left: 1.1rem" in code_panels or "margin: 0.12rem 0 0" in code_panels:
+    if re.search(r"\.bp_code_hover_list\s*\{[^}]*(padding-left:\s*1\.1rem|margin:\s*0\.12rem 0 0)", code_panels):
         fail("shared code hover list spacing should not indent rendered declarations")
     if ".bp_external_decl_list > .bp_external_decl_item_rendered + .bp_external_decl_item_rendered" in code_panels:
         fail("rendered external declaration separator CSS should be gone")
@@ -180,46 +180,27 @@ def main() -> int:
         fail("generic box utility classes should not be part of rendered declaration markup")
     if has_class_set(code_panels, ("bp_external_decl_box",)):
         fail("rendered declaration markup should keep the original declaration class contract")
-    if (
-        ".bp_external_decl_rendered .declaration {" not in code_panels
-        or "border: var(--bp-box-border-width, 1px) solid" not in code_panels
-    ):
-        fail("missing scoped rendered declaration box primitive")
-    if "border-left: var(--bp-box-border-left-width, var(--bp-box-border-width, 1px)) solid" not in code_panels:
-        fail("missing reusable box left-border override primitive")
-    if (
-        "width: var(--bp-box-width, auto)" not in code_panels
-        or "min-width: var(--bp-box-min-width, 0)" not in code_panels
-    ):
-        fail("missing reusable box sizing primitive")
-    if "overflow: var(--bp-box-overflow, hidden)" not in code_panels:
-        fail("missing reusable box overflow primitive")
-    if "--bp-box-width: 100%" not in code_panels:
-        fail("rendered declaration boxes should opt into full-width layout")
-    if "--bp-box-border-left-width: 0.15rem" not in code_panels:
-        fail("rendered declaration box left rail no longer matches theorem-scale width")
-    if "--bp-box-border-left-color: var(--bp-color-border-strong)" not in code_panels:
-        fail("rendered declaration box left rail no longer uses theorem-scale color")
+    # A rendered declaration is a row wherever it shows, never a card, so panels and
+    # previews draw it alike; no panel-only rule may restyle it.
+    row_rule = re.search(r"\.bp_external_decl_rendered \.declaration \{([^}]*)\}", code_panels)
+    if not row_rule or "border: 0;" not in row_rule.group(1) or "background: transparent;" not in row_rule.group(1):
+        fail("rendered declarations should be plain rows, not cards")
+    if ".bp_code_panel .bp_external_decl_rendered .declaration" in code_panels:
+        fail("a panel-only declaration style would make previews draw declarations differently")
     line_rule = re.search(r"(?m)^\.bp_external_decl_line \{([^}]*)\}", code_panels)
     if line_rule is None or "grid-template-columns: minmax(0, 1fr) auto" not in line_rule.group(1):
         fail("a declaration's origin and status should sit at the end of its first line")
-    flat_rows = re.search(
-        r"\.bp_code_panel \.bp_external_decl_rendered \.declaration \{([^}]*)\}", code_panels
-    )
-    if (
-        flat_rows is None
-        or "--bp-box-border-width: 0" not in flat_rows.group(1)
-        or "--bp-box-shadow: none" not in flat_rows.group(1)
-    ):
-        fail("code panels should render external declarations as flat rows, not nested boxes")
     if ".bp_code_panel_wrapper .bp_code_block > summary::before" not in code_panels:
         fail("missing code-panel collapse indicator")
     if ".bp_code_panel_wrapper .bp_code_block[open] > summary::before" not in code_panels:
         fail("missing open-state code-panel collapse indicator")
     if ".bp_code_panel_wrapper .bp_code_block > summary::-webkit-details-marker" not in code_panels:
         fail("missing native marker suppression for code-panel collapse indicator")
-    if "padding: 0.4rem 0.35rem" not in code_panels:
-        fail("missing compact rendered declaration signature padding")
+    signature_rule = re.search(
+        r"\.bp_external_decl_rendered \.bp_external_decl_signature\.hl\.lean \{([^}]*)\}", code_panels
+    )
+    if signature_rule is None or "margin: 0;" not in signature_rule.group(1) or "text-indent: -4ch;" not in signature_rule.group(1):
+        fail("a declaration's signature should sit flush and wrap with a hanging indent")
     # This project's declarations link to their pinned source lines as "source", with the
     # path in the tooltip.
     source_link_re = re.compile(

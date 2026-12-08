@@ -295,8 +295,13 @@ private def muteSignatureNamespace (name : Name) (html : ExternalDeclHtml) : Ext
   let nsText := name.getPrefix.toString ++ "."
   if name.getPrefix.isAnonymous || !full.startsWith nsText then html else
   let binding := s!"const-{full}"
+  -- A break opportunity after each dot, so a narrow popup wraps between namespace parts
+  -- and before the name rather than inside a word.
+  let nsParts := (nsText.splitOn ".").filter (!·.isEmpty)
+  let nsHtml : ExternalDeclHtml := .seq <| nsParts.toArray.map fun part =>
+    .seq #[.text (part ++ "."), .element "wbr" #[] .empty]
   let muted : ExternalDeclHtml :=
-    .seq #[.element "span" #[("class", "bp_decl_namespace")] (.text nsText),
+    .seq #[.element "span" #[("class", "bp_decl_namespace")] nsHtml,
       .text (full.drop nsText.length).toString]
   Id.run <| html.rewritePostM fun
     | .element "span" attrs (.text t) =>
