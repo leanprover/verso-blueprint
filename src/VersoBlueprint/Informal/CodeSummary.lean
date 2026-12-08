@@ -92,7 +92,7 @@ private def declSummaryStatusText (item : DeclSummaryItem) : String :=
 private def declSummaryStatusClass (item : DeclSummaryItem) : String :=
   (declarationStatusPresentation item.status item.present).codeDeclClass
 
-/-- One row per declaration: its status mark, name, kind, and status. -/
+/-- One row per declaration: its status mark, name, kind, and, unless complete, its status. -/
 private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Output.Html :=
   open Verso.Output.Html in
   items.map fun item =>
@@ -113,15 +113,16 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       | none => txt
     {{
       <li class="bp_code_decl_item">
-        <span class={{s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"}} "aria-hidden"="true">
+        <span class={{s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"}} "aria-hidden"="true"
+            title={{statusMeaning markSymbol}}>
           <span class="bp_code_status_symbol">{{.text markSymbol}}</span>
         </span>
         <span class="bp_code_decl_name">{{nameNode}}</span>
         {{if kindText.isEmpty then .empty else
           {{<span class="bp_code_decl_kind">{{.text kindText}}</span>}}}}
-        <span class={{s!"bp_code_decl_status {view.codeDeclClass}"}}>
-          {{.text view.summaryText}}
-        </span>
+        -- The ✓ says complete; only other states need a word.
+        {{if markSuffix == "proved" then .empty else
+          {{<span class={{s!"bp_code_decl_status {view.codeDeclClass}"}}>{{.text view.summaryText}}</span>}}}}
       </li>
     }}
 
@@ -169,15 +170,7 @@ private def incompleteSummaryItems (items : Array DeclSummaryItem) : Array DeclS
   items.filter fun item => !item.present || item.status.any (·.isIncomplete)
 
 def externalDeclKindText? (decl : Data.ExternalRef) : Option String :=
-  if !decl.present then
-    none
-  else
-    match decl.kind with
-    | .definition => some "definition"
-    | .proposition => some "proposition"
-    | .lemma => some "lemma"
-    | .theorem => some "theorem"
-    | .corollary => some "corollary"
+  if decl.present then some decl.kind.text else none
 
 
 private def externalDeclSummaryItems (decls : Array Data.ExternalRef)
@@ -208,7 +201,7 @@ The Lean code popup body: one row per declaration, then, for a heading, the plai
 sentence saying what the block's status means, then any rendering diagnostics.
 -/
 private def renderSummaryPreview (cdata : ComputedData)
-    (hrefOf : Name → Option String) (lead? : Option String := none) : Output.Html :=
+    (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none) : Output.Html :=
   open Verso.Output.Html in
   let items := summaryPreviewItems cdata hrefOf
   let declarations : Output.Html :=
@@ -216,8 +209,16 @@ private def renderSummaryPreview (cdata : ComputedData)
       {{<p class="bp_code_hover_none">"No Lean declarations are associated with this block yet."</p>}}
     else
       {{<ul class="bp_code_decl_list">{{renderDeclSummaryItems items}}</ul>}}
+  -- The block's mark and what it means, so a reader learns the mark where it is used.
   let lead : Output.Html := match lead? with
-    | some sentence => {{<p class="bp_code_summary_status">{{.text sentence}}</p>}}
+    | some mark => {{
+        <p class="bp_code_summary_status">
+          <span class={{s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"}} "aria-hidden"="true">
+            <span class="bp_code_status_symbol">{{.text mark.symbol}}</span>
+          </span>
+          {{.text mark.lead}}
+        </p>
+      }}
     | none => .empty
   let failures := externalRenderFailures (cdata.source.getD {}).externalDecls
   let diagnostics : Output.Html :=
@@ -307,21 +308,16 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
     (closeLabel := "Close Lean code preview")
     (extraTriggerAttrs := triggerAttrs)
 
-/-- The heading's Lean code entry. Its popup names the block, links its label, and
-offers the block's Lean code in the footer. -/
-private def renderCodeEntryWrap (href : Option String) (title previewTitle label : String)
+/-- The heading's Lean code entry. It sits on its block's heading, so its popup's header
+is just "Lean code"; the entry itself links to the code, and so do the names listed. -/
+private def renderCodeEntryWrap (href : Option String) (title : String)
     (previewBody : Output.Html) (visual : StatusVisual)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
-  open Verso.Output.Html in
-  let footer := href.map fun href =>
-    ({{<a class="bp_code_summary_go" href={{href}}>"Go to Lean code"</a>}} : Output.Html).render
-  renderCodeSummaryPreview previewTitle
+  renderCodeSummaryPreview ""
     (renderCodeEntryNode href title visual renderHealth)
     previewBody
     (focusable := href.isNone)
     (ariaLabel? := if href.isNone then some title else none)
-    (triggerAttrs := #[("data-bp-preview-header-label", label)] ++
-      (footer.map (("data-bp-preview-footer-html", ·))).toArray)
 
 /-- Heading completion is read only from the admitted realization assessment.
 Declaration snapshots remain useful for the code panel, but are not a fallback
@@ -331,28 +327,28 @@ assessment cannot tell apart from an unfinished statement, and it never marks a
 heading complete. -/
 private def statusMarkFromAssessment (missingDeclaration : Bool)
     (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
+  -- The lead is the mark's meaning from `statusKey`, as a sentence, so the legend,
+  -- tooltips and popups say the same thing.
+  let lead (symbol : String) := s!"{(statusMeaning symbol).capitalize}."
+  let mark (classSuffix symbol details : String) : BlockStatusMark :=
+    { classSuffix, symbol, lead := lead symbol, title := lead symbol ++ " " ++ details }
+  -- Without an assessment there is nothing to say beyond why.
+  let unassessed (title : String) : BlockStatusMark :=
+    { classSuffix := "warning", symbol := "?", lead := lead "?", title }
   let some assessment := assessment?
-    | return {
-        classSuffix := "warning", symbol := "?"
-        lead := "Lean status is unavailable for this block."
-        title := "Validation unavailable: this occurrence has no captured realization assessment" }
+    | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
   let details := assessment.nativeStatusMessage
-  let mark (classSuffix symbol lead : String) : BlockStatusMark :=
-    { classSuffix, symbol, lead, title := lead ++ " " ++ details }
   if missingDeclaration then
-    return mark "missing" "!" "A Lean declaration named here was not found."
+    return mark "missing" "!" details
   if !assessment.hasNativeDeclarations then
-    return {
-      classSuffix := "warning", symbol := "?"
-      lead := "This block's Lean code has not been assessed."
-      title := assessment.leanRequirementMessage }
+    return unassessed assessment.leanRequirementMessage
   if assessment.hasAxiomLike then
-    return mark "axiom" "A" "This block relies on an axiom-like declaration, so it is assumed rather than proved."
+    return mark "axiom" "A" details
   if assessment.nativeLocallyComplete && assessment.requiredComplete then
-    return mark "proved" "✓" "This block's Lean code checks, and so does everything it relies on."
+    return mark "proved" "✓" details
   if assessment.nativeLocallyComplete then
-    return mark "requirements_open" "◐" "This block's Lean code checks, but something it relies on is unfinished."
-  return mark "warning" "⚠" "This block's Lean code is unfinished."
+    return mark "requirements_open" "◐" details
+  return mark "warning" "⚠" details
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>
@@ -410,9 +406,14 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
   let names := (names.toList.intersperse (.text ", ")).toArray
   let more : Output.Html :=
     if items.size > shown.length then .text s!" and {items.size - shown.length} more" else .empty
+  -- An open panel lists its declarations below, so its header gives only their count.
+  let count : Output.Html :=
+    if items.size > 1 then {{<span class="bp_code_panel_count">{{.text s!"{items.size} declarations"}}</span>}}
+    else .empty
   {{
     <span class="bp_code_panel_summary">
       <span class="bp_code_panel_decls">{{names}}{{more}}</span>
+      {{count}}
       <span class={{s!"bp_code_panel_status bp_code_link_status_{suffix}"}}>
         <span class="bp_code_status_symbol">{{.text symbol}}</span>
         {{.text statusText}}
@@ -420,13 +421,13 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
     </span>
   }}
 
-private def wrapPanelIndicator (label : Data.Label) (summaryTitle : String)
+private def wrapPanelIndicator (summaryTitle : String)
     (node previewBody : Output.Html) : Output.Html :=
   open Verso.Output.Html in
   {{
     <span class="bp_code_summary_indicator">
       {{renderCodeSummaryPreview
-        s!"{label}"
+        ""
         node
         previewBody
         (focusable := true)
@@ -447,7 +448,7 @@ private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedDat
     ({ displayName := decl.name, previewName := decl.name, status := decl.provedStatus } : DeclSummaryItem)
   let indicator : Output.Html :=
     if items.isEmpty then .empty else
-      wrapPanelIndicator label summaryTitle (panelStatusNode items) previewBody
+      wrapPanelIndicator summaryTitle (panelStatusNode items) previewBody
   {
     summaryTitle
     indicator
@@ -488,7 +489,7 @@ private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
       renderHealth
   {
     summaryTitle
-    indicator := wrapPanelIndicator label summaryTitle
+    indicator := wrapPanelIndicator summaryTitle
       (panelStatusNode (externalDeclSummaryItems decls hrefOf)) previewBody
   }
 
@@ -518,20 +519,18 @@ def blockStatusVisual (data : BlockData) : StatusVisual :=
   statusVisual (!source.isEmpty) (headingStatusMark data source)
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
-`title?` is the block's reader-facing title, such as "Theorem 1.1.4", for the popup
-header; without one the popup is titled by the label. -/
-def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String)
-    (title? : Option String := none) : RenderParts :=
+The popup ends with the block's mark and what it means. -/
+def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String) :
+    RenderParts :=
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
   let statusMark := headingStatusMark data source
   let title := if source.isEmpty then "No associated Lean declarations" else
     appendRenderHealthSummary (statusMark.title) renderHealth
-  let label := Data.Label.publicString data.label
-  let lead? := if source.isEmpty then none else some statusMark.lead
+  let lead? := if source.isEmpty then none else some statusMark
   { statusMark := if source.isEmpty then none else some statusMark
-    codeEntry := renderCodeEntryWrap cdata.codeHref title (title?.getD label) label
+    codeEntry := renderCodeEntryWrap cdata.codeHref title
       (renderSummaryPreview cdata hrefOf lead?) (statusVisual (!source.isEmpty) statusMark) renderHealth }
 
 end CodeSummary

@@ -35,7 +35,7 @@ private def sourceLocationOkWithPath
       hasSubstr out "bp_summary_preview_wrap_active" &&
       hasSubstr out "data-bp-preview-key=\"«def:preview.base»--statement\"" &&
       hasExtraCss st ".bp_preview_panel[hidden]" &&
-      hasExtraCss st ".bp_preview_panel_footer" &&
+      hasExtraCss st ".bp_preview_panel_heading" &&
       hasExtraCss st ".bp_preview_panel.bp_summary_preview_panel" &&
       !hasSubstr out "data-bp-tex-prelude=\"" &&
       !hasSubstr out "bp_preview_tex_prelude" &&
@@ -95,6 +95,9 @@ private def sourceLocationOkWithPath
       countSubstr out s!"data-bp-preview-key=\"{previewKey}\"" >= 1 &&
       !hasSubstr out s!"data-bp-preview-key=\"{previewKey}\" data-bp-preview-fallback-label=" &&
       hasSubstr out "class=\"bp_summary_decl_list\"" &&
+      -- The overview explains every status mark a page shows.
+      hasSubstr out "class=\"bp_status_key\"" &&
+      Informal.statusKey.all (fun entry => hasSubstr out entry.meaning) &&
       hasSubstr out "class=\"bp_inline_preview_ref\"" &&
       hasSubstr out "Nat.add</code>" &&
       !hasSubstr out "Lean code:" &&
@@ -150,5 +153,14 @@ private def sourceLocationOkWithPath
       hasSubstr out s!"data-bp-preview-key=\"{proofKey}\"" &&
       !hasSubstr out s!"data-bp-preview-key=\"{statementKey}\""
     )
+
+-- Each status mark has one meaning, so a symbol never says two things.
+/-- info: true -/
+#guard_msgs in
+#eval
+  let symbols := Informal.statusKey.map (·.symbol)
+  Informal.statusKey.all (fun entry => !entry.meaning.isEmpty) &&
+    symbols.all (fun symbol => (symbols.filter (· == symbol)).size == 1) &&
+    Informal.statusMeaning "◐" == "the Lean code checks, but something it relies on is unfinished"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewWiring.Summary

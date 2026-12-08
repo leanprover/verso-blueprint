@@ -97,7 +97,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         out.contains "sameModuleRenderAbbrev" &&
           out.contains "class=\"declaration decl def abbrev\"" &&
           out.contains "data-kind=\"abbrev\"" &&
-          out.contains "<span class=\"bp_external_decl_kind\">abbrev</span>" &&
+          !out.contains "bp_external_decl_kicker" &&
           out.contains "<span class=\"keyword token\">abbrev</span>" &&
           !out.contains "data-kind=\"def\""
       | none => false
@@ -108,8 +108,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         out.contains "sameModuleRenderUnsafeDef" &&
           out.contains "class=\"declaration decl def\"" &&
           out.contains "data-kind=\"def\"" &&
-          out.contains "<span class=\"bp_external_decl_kind\">def</span>" &&
-          out.contains "<span class=\"bp_external_decl_header_meta\">(unsafe)</span>" &&
+          !out.contains "bp_external_decl_kicker" &&
           out.contains "<span class=\"keyword token\">unsafe def</span>"
       | none => false
     let unsafeAbbrevUsesUniformAbbrevRendering :=
@@ -119,8 +118,6 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         out.contains "sameModuleRenderUnsafeAbbrev" &&
           out.contains "class=\"declaration decl def abbrev\"" &&
           out.contains "data-kind=\"abbrev\"" &&
-          out.contains "<span class=\"bp_external_decl_kind\">abbrev</span>" &&
-          out.contains "<span class=\"bp_external_decl_header_meta\">(unsafe)</span>" &&
           out.contains "<span class=\"keyword token\">unsafe abbrev</span>" &&
           !out.contains "data-kind=\"unsafe abbrev\""
       | none => false
@@ -130,8 +127,8 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
         let out := samePackage.render
         out.contains "class=\"declaration decl structure\"" &&
           out.contains "data-kind=\"structure\"" &&
-          out.contains "<span class=\"bp_external_decl_kind\">structure</span>" &&
-          out.contains "<span class=\"bp_external_decl_header_meta\">(4 fields)</span>" &&
+          !out.contains "bp_external_decl_header_meta" &&
+          out.contains "<span class=\"keyword token\">structure</span>" &&
           out.contains "sameModuleRenderPackage.x" &&
           out.contains "The first value in the package." &&
           !out.contains "sameModuleRenderPackage.mk" &&
@@ -159,7 +156,7 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
           preludeMath.contains "class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\"" &&
           preludeMath.contains "data-bp-tex-prelude=\"\\newcommand{\\R}{\\mathbb{R}}\"" &&
           bodyOut.contains "produce a package." &&
-          !out.contains "<span class=\"bp_external_decl_header_meta\">(docstring)</span>"
+          !out.contains "bp_external_decl_header_meta"
       | none => false
     pure
       (natAddHasPayload &&
@@ -287,7 +284,7 @@ private def htmlTestContext :
     let failedRef : Informal.Data.ExternalRef := {
       (Informal.Data.ExternalRef.ofName `Ext.external.strategy_render_fail) with
         present := true
-        kind := .theorem
+        kind := .thm
         provedStatus := some .proved
         sourceHref? := some "https://example.invalid/Lean.lean#L7"
         render := .error (.exception `Ext.external.strategy_render_fail "synthetic render failure")
@@ -339,20 +336,20 @@ private def htmlTestContext :
     let importedDef ← Informal.registerExternalRefAtCurrentDir opts
       (Informal.Data.ExternalRef.ofName `Nat.add)
     let importedThm ← Informal.registerExternalRefAtCurrentDir opts
-      ({ (Informal.Data.ExternalRef.ofName `Nat.add_assoc) with kind := .theorem })
+      (Informal.Data.ExternalRef.ofName `Nat.add_assoc)
     let missing ← Informal.registerExternalRefAtCurrentDir opts
       (Informal.Data.ExternalRef.ofName `No.Such.Declaration)
     pure <|
       sameDef.present &&
       sameDef.render.isOk &&
       sameAbbrev.present &&
-      sameAbbrev.kind == .definition &&
+      sameAbbrev.kind == .defn &&
       sameAbbrev.render.isOk &&
       sameUnsafeDef.present &&
-      sameUnsafeDef.kind == .definition &&
+      sameUnsafeDef.kind == .defn &&
       sameUnsafeDef.render.isOk &&
       sameUnsafeAbbrev.present &&
-      sameUnsafeAbbrev.kind == .definition &&
+      sameUnsafeAbbrev.kind == .defn &&
       sameUnsafeAbbrev.render.isOk &&
       importedDef.present &&
       importedDef.render.isOk &&

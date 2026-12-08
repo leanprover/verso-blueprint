@@ -134,12 +134,16 @@ def DeclarationKind.ofConstantKind : ConstantKind → DeclarationKind
   | .ctor => .ctor
   | .recursor => .recursor
 
-/-- The kind of `info` in `env`: an instance, class or structure first, else its kernel kind. -/
+/-- The kind of `info` in `env`: an instance, class or structure first, else its kernel kind.
+An exported module shows a body-hidden theorem or definition as an axiom; its original kind
+is used instead. -/
 def DeclarationKind.ofConstantInfo (env : Environment) (info : ConstantInfo) : DeclarationKind :=
   if Meta.isInstanceCore env info.name then .instance
   else if isClass env info.name then .class
   else if isStructure env info.name then .structure
-  else .ofConstantKind (ConstantKind.ofConstantInfo info)
+  else
+    let kernel := ConstantKind.ofConstantInfo info
+    .ofConstantKind (if info.isAxiom then (getOriginalConstKind? env info.name).getD kernel else kernel)
 
 def DeclarationKind.text : DeclarationKind → String
   | .defn => "definition"
@@ -435,9 +439,10 @@ structure ExternalRef where
   range? : Option Lean.DeclarationRange := none
   selectionRange? : Option Lean.DeclarationRange := none
   /--
-  Snapshot of declaration kind and optional source link.
+  What the declaration is, read from the environment at registration: the same kind
+  that inline declarations record.
   -/
-  kind : NodeKind := .definition
+  kind : DeclarationKind := .defn
   sourceHref? : Option String := none
   /--
   Snapshot of the direct external rendering outcome.
@@ -446,7 +451,7 @@ structure ExternalRef where
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
 def ExternalRef.ofName (name : Name) (origin : ExternalOrigin := .directiveLean) : ExternalRef :=
-  { written := name, canonical := name.eraseMacroScopes, origin, kind := .definition }
+  { written := name, canonical := name.eraseMacroScopes, origin }
 
 /-- Absence at registration is known even when no proof check was performed. -/
 def ExternalRef.observedStatus (ref : ExternalRef) : Option ProvedStatus :=

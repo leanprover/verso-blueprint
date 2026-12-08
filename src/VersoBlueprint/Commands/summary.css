@@ -37,6 +37,44 @@
   margin-bottom: 1rem;
 }
 
+/* The legend of Lean status marks: each mark as pages show it, and its meaning. */
+.bp_summary_status_key {
+  margin: 0 0 1rem;
+}
+
+.bp_summary_status_key_title {
+  margin: 0 0 0.3rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.bp_status_key {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  align-items: start;
+  gap: 0.25rem 1.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.bp_status_key > .bp_status_key_item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.bp_status_key_mark {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 1rem;
+}
+
 .bp_summary_card {
   border: 1px solid var(--bp-color-border-muted);
   border-radius: var(--bp-radius-md);

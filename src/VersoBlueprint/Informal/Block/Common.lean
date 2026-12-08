@@ -131,6 +131,47 @@ register_option verso.blueprint.foldCodeBlocks : Bool := {
   descr := "Render VersoBlueprint Lean, Rust, and external code panels as collapsed details blocks"
 }
 
+/-- One Lean status mark: its symbol, the status class suffix that colours it, and what it
+means in a few words. -/
+structure StatusKeyEntry where
+  symbol : String
+  classSuffix : String
+  meaning : String
+deriving Repr, Inhabited
+
+/-- Every Lean status mark a page shows, in the order a legend lists them. Headings, rows,
+popups, tooltips and the summary's legend all read their wording here. -/
+def statusKey : Array StatusKeyEntry := #[
+  { symbol := "✓", classSuffix := "proved",
+    meaning := "complete: the Lean code checks, and so does everything it relies on" },
+  { symbol := "◐", classSuffix := "requirements_open",
+    meaning := "the Lean code checks, but something it relies on is unfinished" },
+  { symbol := "⚠", classSuffix := "warning", meaning := "the Lean code is unfinished" },
+  { symbol := "A", classSuffix := "axiom",
+    meaning := "relies on an axiom-like declaration, so it is assumed rather than proved" },
+  { symbol := "!", classSuffix := "missing", meaning := "a Lean declaration named here was not found" },
+  { symbol := "?", classSuffix := "warning", meaning := "the Lean code has not been assessed" },
+  { symbol := "…", classSuffix := "awaiting", meaning := "the declaration awaits capture" },
+  { symbol := "○", classSuffix := "absent", meaning := "no Lean code yet" }
+]
+
+/-- What a status mark means, for its tooltip. -/
+def statusMeaning (symbol : String) : String :=
+  ((statusKey.find? (·.symbol == symbol)).map (·.meaning)).getD ""
+
+/-- The legend of status marks: each symbol, coloured as on the page, and its meaning. -/
+def statusKeyHtml : Output.Html :=
+  open Verso.Output.Html in
+  let items := statusKey.map fun entry => {{
+    <li class="bp_status_key_item">
+      <span class={{s!"bp_status_key_mark bp_code_link_status_{entry.classSuffix}"}} "aria-hidden"="true">
+        <span class="bp_code_status_symbol">{{.text entry.symbol}}</span>
+      </span>
+      <span class="bp_status_key_meaning">{{.text entry.meaning}}</span>
+    </li>
+  }}
+  {{<ul class="bp_status_key" "aria-label"="What the Lean status marks mean">{{items}}</ul>}}
+
 /-- A registration can know the declaration is present before its Lean proof
 status is available. Keep waiting distinct from an inspected coverage gap. -/
 def declarationStatusPresentation (status : Option Data.ProvedStatus) (present : Bool) :

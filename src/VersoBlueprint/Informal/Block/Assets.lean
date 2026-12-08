@@ -417,10 +417,11 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   list-style: none;
 }
 
+/* One line per declaration. A long name breaks inside itself rather than pushing
+   the row's mark onto a line of its own. */
 .bp_code_decl_item {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
   gap: 0.2rem 0.5rem;
 }
 
@@ -438,6 +439,12 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
 
 .bp_code_decl_name code {
   font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.bp_code_decl_kind,
+.bp_code_decl_item .bp_code_decl_status {
+  flex: none;
 }
 
 .bp_code_decl_kind {
@@ -464,22 +471,24 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   text-decoration: underline;
 }
 
+/* The popup's last line: the block's mark, then what it means. */
 .bp_code_summary_status {
-  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--bp-color-border-soft);
   color: var(--bp-color-text-subtle);
   font-size: 0.82rem;
   line-height: 1.45;
 }
 
-.bp_code_summary_go {
-  margin-left: auto;
-  color: var(--bp-color-link);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.bp_code_summary_go:hover {
-  text-decoration: underline;
+.bp_code_summary_status_mark {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 0.9rem;
 }
 
 .bp_code_decl_status {
@@ -495,12 +504,6 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1.2;
-}
-
-.bp_code_decl_status_ok {
-  border-color: rgba(22, 101, 52, 0.18);
-  background: rgba(22, 101, 52, 0.08);
-  color: var(--bp-color-status-success-text);
 }
 
 .bp_code_decl_status_warning,
@@ -589,6 +592,22 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.82rem;
 }
 
+/* Open, the panel shows each declaration below; its header gives their count instead. */
+.bp_code_panel_count {
+  display: none;
+  flex: 1 1 auto;
+  color: var(--bp-color-text-muted);
+  font-size: 0.82rem;
+}
+
+details.bp_code_panel[open] > summary .bp_code_panel_decls {
+  display: none;
+}
+
+details.bp_code_panel[open] > summary .bp_code_panel_count {
+  display: inline;
+}
+
 .bp_code_panel_status {
   flex: none;
   margin-left: auto;
@@ -657,17 +676,6 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   text-transform: uppercase;
 }
 
-/* A library declaration in a code panel is a row of the panel, not a card inside it. */
-.bp_code_panel .bp_external_decl_rendered .declaration {
-  --bp-box-border-width: 0;
-  --bp-box-border-left-width: 0;
-  --bp-box-background: transparent;
-  --bp-box-header-background: transparent;
-  --bp-box-header-border-bottom-width: 0;
-  --bp-box-radius: 0;
-  --bp-box-shadow: none;
-}
-
 .bp_code_panel_wrapper .bp_code_block > summary {
   align-items: baseline;
   cursor: pointer;
@@ -716,54 +724,48 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   max-width: 100%;
 }
 
-/* Code sits under the summary row, indented past its chevron. */
-.bp_code_panel_wrapper .bp_code_block > code.hl.lean.block {
-  display: block;
+/* Code written in the blueprint sits under the summary row, indented past its chevron,
+   with its origin at the end of the first line, as for environment declarations. */
+.bp_inline_code_rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 1rem;
   margin: 0.45rem 0 0 1.1rem;
-  padding: 0;
-  overflow-x: auto;
-  font-size: 0.85rem;
 }
 
-.bp_code_panel .bp_external_decl_kicker {
-  padding: 0.35rem 0 0 1.1rem;
-}
-
-/* With one declaration, the summary row already shows its status. */
-.bp_code_panel .bp_external_decl_list:not(:has(> .bp_external_decl_item + .bp_external_decl_item))
-    .bp_external_decl_kicker_status {
-  display: none;
-}
-
-.bp_code_panel .bp_external_decl_kicker .bp_external_status_badge {
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-
-.bp_code_panel .bp_external_decl_rendered .bp_external_decl_signature {
-  margin: 0;
-  padding: 0.3rem 0 0 1.1rem;
-  overflow-x: auto;
-  font-size: 0.85rem;
-}
-
-.bp_code_panel .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  padding: 0.3rem 0 0 1.1rem;
-}
-
-.bp_code_panel .bp_external_decl_head {
+.bp_inline_code_body {
   min-width: 0;
 }
 
-.bp_code_panel .bp_external_decl_head .bp_inline_preview_ref,
-.bp_code_panel .bp_external_decl_head a,
-.bp_code_panel .bp_external_decl_head code {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+.bp_inline_code_body > code.hl.lean.block {
+  display: block;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  font-size: 0.85rem;
+}
+
+.bp_inline_code_end {
+  padding-right: 0.35rem;
+  white-space: nowrap;
+  color: var(--bp-color-text-muted);
+  font-size: 0.72rem;
+}
+
+/* A panel's rows sit indented under its header, like its written code. */
+.bp_code_panel .bp_external_decl_item_rendered {
+  padding-left: 1.1rem;
+}
+
+.bp_code_panel .bp_external_decl_line {
+  padding-top: 0.3rem;
+}
+
+/* With one declaration, the heading or summary row above already shows its status. */
+.bp_external_decl_list:not(:has(> .bp_external_decl_item + .bp_external_decl_item))
+    .bp_external_decl_end .bp_external_status_badge {
+  display: none;
 }
 
 .bp_decl_target {
@@ -880,14 +882,6 @@ button.bp_relation_chip:focus-visible {
   z-index: 60;
   width: min(42rem, calc(100vw - 1.5rem));
   max-height: min(32rem, 80vh);
-}
-
-/* A popup listing rows keeps one height while open. Hovering a row swaps the
-   preview; if the panel resized with it, a panel opened above its chip would move
-   every row under the pointer, which then selects another row and resizes it back.
-   The placement engine still caps the height when the room is smaller. */
-.bp_preview_panel.bp_relation_panel:not(.bp_relation_panel_single) {
-  height: min(32rem, 80vh);
 }
 
 .bp_preview_panel.bp_relation_panel_single {
@@ -1149,24 +1143,22 @@ a.bp_relation_target:hover {
   max-height: min(24rem, 70vh);
 }
 
+/* The spans sit directly in the panel body, with no card around them; several
+   documents are separated by their names. */
 .bp_source_ref_panel_list {
   list-style: none;
   display: grid;
-  gap: 0.55rem;
+  gap: 0.7rem;
   margin: 0;
   padding: 0;
 }
 
 .bp_source_ref_panel_item {
   display: grid;
-  gap: 0.32rem;
-  padding: 0.56rem 0.62rem;
-  border: 1px solid var(--bp-color-border-panel);
-  border-radius: var(--bp-radius-md);
-  background: var(--bp-color-surface-muted);
+  gap: 0.25rem;
   color: var(--bp-color-text-muted);
-  font-size: 0.76rem;
-  line-height: 1.35;
+  font-size: 0.85rem;
+  line-height: 1.4;
 }
 
 .bp_source_ref_panel_document {
@@ -1304,8 +1296,12 @@ a.bp_relation_target:hover {
   padding: 0 0 0.1rem;
 }
 
+/* Declarations in one panel are separated by a faint rule, so where one ends and the
+   next begins does not rest on spacing alone. */
 .bp_external_decl_list > .bp_external_decl_item + .bp_external_decl_item {
-  margin-top: 0.8rem;
+  margin-top: 0.5rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--bp-color-border-soft);
 }
 
 .bp_external_decl_head {
@@ -1313,7 +1309,17 @@ a.bp_relation_target:hover {
   align-items: baseline;
   gap: 0.3rem 0.7rem;
   flex-wrap: wrap;
+  min-width: 0;
   line-height: 1.5;
+}
+
+.bp_external_decl_head .bp_inline_preview_ref,
+.bp_external_decl_head a,
+.bp_external_decl_head code {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .bp_external_decl_head_meta {
@@ -1383,122 +1389,86 @@ a.bp_relation_target:hover {
   overflow-x: visible;
 }
 
+/* A library declaration is a row wherever it shows (code panels, previews, hovers,
+   the summary), never a card: one look, so the same declaration reads the same. */
 .bp_external_decl_rendered .declaration {
-  --bp-box-width: 100%;
-  --bp-box-border-left-width: 0.15rem;
-  --bp-box-border-left-color: var(--bp-color-border-strong);
-  --bp-box-radius: 6px;
-  --bp-box-background: color-mix(in srgb, var(--bp-color-surface-muted) 54%, transparent);
   box-sizing: border-box;
-  margin: var(--bp-box-margin, 0);
-  padding: var(--bp-box-padding, 0);
-  border: var(--bp-box-border-width, 1px) solid
-    var(--bp-box-border-color, var(--bp-color-border-soft));
-  border-left: var(--bp-box-border-left-width, var(--bp-box-border-width, 1px)) solid
-    var(--bp-box-border-left-color, var(--bp-box-border-color, var(--bp-color-border-soft)));
-  border-radius: var(--bp-box-radius, var(--bp-radius-md));
-  background: var(--bp-box-background, var(--bp-color-surface));
-  box-shadow: var(--bp-box-shadow, none);
-  width: var(--bp-box-width, auto);
-  min-width: var(--bp-box-min-width, 0);
-  overflow: var(--bp-box-overflow, hidden);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.bp_external_decl_kicker {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.65rem;
-  margin: 0;
-  padding: 0.32rem 0.35rem;
-  border-bottom: var(--bp-box-header-border-bottom-width, 1px) solid
-    var(--bp-box-divider-color, var(--bp-color-border-soft));
-  background: var(--bp-box-header-background, var(--bp-color-surface-muted));
+/* A declaration's first line is its code. Where it comes from, and its status when the
+   panel calls for it, follow at the end of that line, wrapping under it when space runs out. */
+.bp_external_decl_line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 1rem;
+  min-width: 0;
+}
+
+.bp_external_decl_line > .bp_external_decl_signature_wrap {
+  min-width: 0;
+}
+
+.bp_external_decl_end {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding-right: 0.35rem;
+  white-space: nowrap;
   color: var(--bp-color-text-muted);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   line-height: 1.35;
 }
 
-.bp_external_decl_kicker_main {
-  display: flex;
-  align-items: baseline;
-  flex: 1 1 18rem;
-  flex-wrap: wrap;
-  gap: 0.12rem 0.32rem;
-  min-width: 0;
-}
-
-.bp_external_decl_kicker_status {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-.bp_external_decl_header_status {
-  padding: 0.05rem 0.42rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.bp_external_decl_kind {
-  display: inline-flex;
-  align-items: center;
+.bp_external_decl_end .bp_external_status_badge {
   padding: 0;
-  color: var(--bp-color-text-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.7rem;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: inherit;
   font-weight: 700;
-  line-height: 1.25;
 }
 
-.bp_external_decl_header_meta {
-  color: var(--bp-color-text-muted);
-  font-size: 0.7rem;
-  font-weight: 600;
-  line-height: 1.25;
+/* A row shows its mark, as the Lean code popup does, with its meaning as a tooltip.
+   A complete row needs none: the ✓ in the panel header says so. */
+.bp_external_decl_end .bp_external_status_badge.bp_external_decl_ok {
+  display: none;
 }
 
-.bp_external_decl_source {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.22rem;
-  min-width: 0;
-  color: var(--bp-color-text-muted);
-  font-size: 0.67rem;
-  line-height: 1.25;
-}
-
-.bp_external_decl_source::before {
-  content: "·";
-  color: var(--bp-color-text-faint);
-}
-
-.bp_external_decl_source_path {
-  min-width: 0;
-  max-width: min(34rem, 72vw);
-  overflow: hidden;
-  color: var(--bp-color-text-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.66rem;
-  overflow-wrap: anywhere;
+.bp_code_origin {
+  color: inherit;
   text-decoration: none;
 }
 
-a.bp_external_decl_source_path:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.12rem;
+a.bp_code_origin {
+  border-bottom: 1px dotted var(--bp-color-text-faint);
+}
+
+a.bp_code_origin::after {
+  content: " ↗";
+}
+
+a.bp_code_origin:hover {
+  color: var(--bp-color-text-strong);
+  border-bottom-style: solid;
 }
 
 .bp_external_decl_rendered .bp_external_decl_signature {
   margin: 0;
-  padding: 0.4rem 0.35rem;
+  padding: 0;
   max-width: 100%;
   overflow-x: auto;
   background: transparent;
   border: 0;
-  font-size: 0.86rem;
+  font-size: 0.85rem;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1507,6 +1477,18 @@ a.bp_external_decl_source_path:hover {
 .bp_external_decl_rendered .bp_external_decl_signature.hl.lean,
 .bp_external_decl_rendered .name-and-type.hl.lean {
   white-space: pre-wrap;
+}
+
+/* A signature that wraps continues indented, so its type is not read as a new line. */
+.bp_external_decl_rendered .bp_external_decl_signature.hl.lean {
+  margin: 0;
+  padding-left: 4ch;
+  text-indent: -4ch;
+}
+
+/* The declaration's namespace is muted, so its own name stands out. */
+.bp_external_decl_rendered .bp_decl_namespace {
+  color: var(--bp-color-text-muted);
 }
 
 .bp_external_decl_rendered .bp_external_decl_signature .token,
@@ -1519,11 +1501,13 @@ a.bp_external_decl_source_path:hover {
   display: none;
 }
 
+/* The body (docstring, then member sections) hangs from the signature behind a thin
+   rule, so it reads as that declaration's, not as page prose. */
+/* The body's rule lines up under the signature's first character. */
 .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  margin-top: 0;
-  padding: 0.4rem 0.35rem;
-  border-top: 1px solid var(--bp-color-border-soft);
-  background: var(--bp-color-surface);
+  margin: 0.1rem 0 0.1rem 0.35rem;
+  padding: 0.15rem 0 0.1rem 0.8rem;
+  border-left: 2px solid var(--bp-color-border-soft);
 }
 
 .bp_external_decl_rendered .bp_external_decl_body > :first-child {
@@ -1534,34 +1518,76 @@ a.bp_external_decl_source_path:hover {
   margin-bottom: 0;
 }
 
-.bp_external_decl_rendered .bp_external_decl_section + .bp_external_decl_section {
-  margin-top: 0.75rem;
+.bp_external_decl_rendered .bp_external_decl_section {
+  margin-top: 0.6rem;
+}
+
+.bp_external_decl_rendered .bp_external_decl_body > .bp_external_decl_section:first-child {
+  margin-top: 0;
 }
 
 .bp_external_decl_rendered .bp_external_decl_section_label {
-  margin: 0 0 0.4rem;
-  padding-bottom: 0.18rem;
-  border-bottom: 1px solid var(--bp-color-border-soft);
+  margin: 0 0 0.2rem;
   color: var(--bp-color-text-muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .bp_external_decl_rendered pre {
   overflow-x: auto;
 }
 
+/* A member is one line: its name and type, then its doc beside them when it fits. */
 .bp_external_decl_rendered .constructor + .constructor,
 .bp_external_decl_rendered .subdocs + .subdocs {
-  margin-top: 0.45rem;
+  margin-top: 0.15rem;
 }
 
+/* A doc that does not fit beside its member wraps under it, indented, so it stays
+   with its member rather than reading as the next one. */
 .bp_external_decl_rendered .constructor,
 .bp_external_decl_rendered .subdocs {
-  padding: 0.35rem 0 0.35rem 0.35rem;
-  border-left: 0.1rem solid var(--bp-color-border-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1rem;
+  padding: 0 0 0 1.25rem;
+  border: 0;
+}
+
+.bp_external_decl_rendered .constructor > .name-and-type,
+.bp_external_decl_rendered .subdocs > .name-and-type {
+  margin-left: -1.25rem;
+}
+
+/* The member's own name, its first token, stands out from its type. */
+.bp_external_decl_rendered .name-and-type > .const.token:first-child,
+.bp_external_decl_rendered .name-and-type > .inter-text:first-child + .const.token {
+  font-weight: 700;
+}
+
+.bp_external_decl_rendered .constructor > .docs,
+.bp_external_decl_rendered .subdocs > .docs {
+  margin: 0;
+}
+
+/* Lean breaks member signatures for their full names; the list shows them short, so
+   their spaces collapse and a long one wraps where it must. */
+.bp_external_decl_rendered .constructor > .name-and-type.hl.lean,
+.bp_external_decl_rendered .subdocs > .name-and-type.hl.lean {
+  white-space: normal;
+}
+
+.bp_external_decl_rendered .constructor .docstring,
+.bp_external_decl_rendered .subdocs .docstring {
+  font-size: 0.88rem;
+}
+
+.bp_external_decl_rendered .constructor .docstring > p,
+.bp_external_decl_rendered .subdocs .docstring > p {
+  margin: 0;
 }
 
 .bp_external_decl_rendered .name-and-type {
@@ -1603,10 +1629,10 @@ a.bp_external_decl_source_path:hover {
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--bp-color-text-subtle);
   font-family: var(--verso-text-font-family, inherit);
-  font-size: 0.98em;
-  line-height: 1.6;
+  font-size: 0.9em;
+  line-height: 1.55;
   overflow: visible;
   max-height: none;
   max-width: none;
@@ -1682,12 +1708,8 @@ a.bp_external_decl_source_path:hover {
     margin-left: 0;
   }
 
-  .bp_external_decl_rendered .declaration {
-    border-left-width: 0.12rem;
-  }
-
   .bp_external_decl_list > .bp_external_decl_item + .bp_external_decl_item {
-    margin-top: 0.7rem;
+    margin-top: 0.4rem;
   }
 }
 

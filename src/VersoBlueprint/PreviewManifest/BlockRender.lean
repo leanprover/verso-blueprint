@@ -98,7 +98,7 @@ private def renderRelatedPanel
     panelEntries
 
 private def entryOwner (entry : Entry) : Informal.RelatedPanel.PanelOwner :=
-  { title := entry.title, label := entry.label, href := entry.href }
+  { title := entry.title, label := entry.label }
 
 private def renderGroupExtra?
     (cfg : RelationPanelsConfig)
@@ -121,7 +121,7 @@ private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry)
 private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
     Informal.HeaderExtra :=
   let parts := Informal.CodeSummary.renderParts
-    blockData { source := entry.codeData } (fun _ => none) (title? := some entry.title)
+    blockData { source := entry.codeData } (fun _ => none)
   Informal.HeaderExtra.code parts.codeEntry
 
 private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry)

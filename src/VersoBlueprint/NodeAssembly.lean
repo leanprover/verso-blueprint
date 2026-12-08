@@ -30,7 +30,7 @@ private def mergeMetadata [BEq α] [ToString α] (label : Label) (field : String
     return current
 
 private def inferredNodeKind (external : Array ExternalRef) (literate : Array Code) : NodeKind :=
-  if external.any (·.kind.isTheoremLike) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
+  if external.any (·.kind == .thm) || literate.any (! ·.definedTheorems.isEmpty) then .theorem
   else if !external.isEmpty || literate.any (! ·.definedDefs.isEmpty) then .definition else .lemma
 
 private def occupiesProseOrText : SourceData.ProviderPayload → Bool

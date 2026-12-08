@@ -287,22 +287,45 @@ private def highlightedToHtml (h : SubVerso.Highlighting.Highlighted) :
     ExternalDeclHighlightRender ExternalDeclHtml :=
   runHighlightedHtml (h.toHtml (g := Verso.Genre.Manual))
 
-private def renderExternalDeclSignatureVariant
+/-- The declaration's own name token, with its namespace muted: in a panel of
+`A.B.foo` and `A.B.fooTwo`, the part that tells them apart stands out. The token
+keeps its hover and binding, so the full name is still there. -/
+private def muteSignatureNamespace (name : Name) (html : ExternalDeclHtml) : ExternalDeclHtml :=
+  let full := name.toString
+  let nsText := name.getPrefix.toString ++ "."
+  if name.getPrefix.isAnonymous || !full.startsWith nsText then html else
+  let binding := s!"const-{full}"
+  -- A break opportunity after each dot, so a narrow popup wraps between namespace parts
+  -- and before the name rather than inside a word.
+  let nsParts := (nsText.splitOn ".").filter (!·.isEmpty)
+  let nsHtml : ExternalDeclHtml := .seq <| nsParts.toArray.map fun part =>
+    .seq #[.text (part ++ "."), .element "wbr" #[] .empty]
+  let muted : ExternalDeclHtml :=
+    .seq #[.element "span" #[("class", "bp_decl_namespace")] nsHtml,
+      .text (full.drop nsText.length).toString]
+  Id.run <| html.rewritePostM fun
+    | .element "span" attrs (.text t) =>
+      pure <| if t == full && attrs.contains ("data-binding", binding) then
+        .element "span" attrs muted
+      else .element "span" attrs (.text t)
+    | other => pure other
+
+private def renderExternalDeclSignatureVariant (name : Name)
     (keywordText : String) (signature : SubVerso.Highlighting.Highlighted) :
     ExternalDeclHighlightRender ExternalDeclHtml :=
   open Verso.Output.Html in do
-  let signatureHtml ← highlightedToHtml signature
+  let signatureHtml := muteSignatureNamespace name (← highlightedToHtml signature)
   pure {{
     <pre class="bp_external_decl_signature signature hl lean block">
       <span class="keyword token">{{.text keywordText}}</span> " " {{signatureHtml}}
     </pre>
   }}
 
-private def signatureToHtml (keywordText : String) (sig : Verso.Genre.Manual.Signature) :
-    ExternalDeclHighlightRender ExternalDeclHtml :=
+private def signatureToHtml (name : Name) (keywordText : String)
+    (sig : Verso.Genre.Manual.Signature) : ExternalDeclHighlightRender ExternalDeclHtml :=
   open Verso.Output.Html in do
-  let wide ← renderExternalDeclSignatureVariant keywordText sig.wide
-  let narrow ← renderExternalDeclSignatureVariant keywordText sig.narrow
+  let wide ← renderExternalDeclSignatureVariant name keywordText sig.wide
+  let narrow ← renderExternalDeclSignatureVariant name keywordText sig.narrow
   pure {{
     <div class="bp_external_decl_signature_wrap">
       <div class="wide-only">{{wide}}</div>
@@ -382,9 +405,15 @@ private def kindMarkerOfDeclType : Verso.Genre.Manual.Block.Docstring.DeclType �
   | .quotPrim _ => "primitive"
   | .other => "def"
 
+/-- A declaration row's status: its mark, as headings and the Lean code popup show it,
+and a tooltip saying what the mark means. -/
 structure ExternalDeclHeaderBadge where
+  /-- The declaration status class, such as `bp_external_decl_sorry`. -/
   className : String
-  text : String
+  /-- The mark's status class suffix, such as `warning`. -/
+  markSuffix : String
+  symbol : String
+  title : String
 
 private def externalDeclHeaderBadgeSlot := "<!--bp-external-declaration-status-->"
 
@@ -398,19 +427,20 @@ def ExternalDeclRenderedHtml.withHeaderBadge (rendered : ExternalDeclRenderedHtm
   | none => rendered
   | some slot =>
     let status : ExternalDeclHtml :=
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className}"}}>{{.text badge.text}}</span>}}
+      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"}}
+          title={{badge.title}}>
+          <span class="bp_code_status_symbol">{{.text badge.symbol}}</span>
+        </span>}}
     { rendered with html := html.extract html.startPos slot ++ status.render ++
         html.extract (slot.nextn externalDeclHeaderBadgeSlot.length) html.endPos }
 
+/-- Where a declaration comes from: a short origin label, its source path and its link. -/
 structure ExternalDeclHeaderSource where
+  /-- "source" for this project's code, otherwise the package that defines it. -/
+  origin : String := "source"
+  /-- The source path, shown as the link's tooltip. -/
   text : String
   href? : Option String := none
-
-private def countMeta? (singular plural : String) (count : Nat) : Option String :=
-  if count == 0 then
-    none
-  else
-    some s!"{count} {if count == 1 then singular else plural}"
 
 private def keywordTextOfDefinitionSafety (safety : DefinitionSafety) (base : String) : String :=
   match safety with
@@ -451,46 +481,37 @@ private def externalDeclPresentation
         keywordText := kindMarker
       }
 
+/-- Where a piece of Lean code comes from, for the end of its first line: "source", a package
+name or "Lean core", linked to the pinned lines when there is a link, with the path in the
+tooltip. Shared by environment declarations and code written in the blueprint. -/
+def codeOriginHtml (origin path : String) (href? : Option String) : ExternalDeclHtml :=
+  open Verso.Output.Html in
+  match href? with
+  | some href => {{<a class="bp_code_origin" href={{href}} title={{path}}>{{.text origin}}</a>}}
+  | none => {{<span class="bp_code_origin" title={{path}}>{{.text origin}}</span>}}
+
+/-- One declaration: its signature line, ending in the declaration's origin and, when the
+panel calls for it, its status; then its documentation. The kind is the signature's own
+keyword, so it is not repeated; `data-kind` keeps it for tools. -/
 private def renderExternalDeclWrapper
     (decl : Name) (kindClass : String) (kindMarker : String)
     (signature : ExternalDeclHtml) (body : ExternalDeclHtml)
     (hasHeaderBadge : Bool := false)
-    (headerMeta : Array String := #[])
     (headerSource? : Option ExternalDeclHeaderSource := none) : ExternalDeclHtml :=
   open Verso.Output.Html in
-  let headerMetaHtml : ExternalDeclHtml :=
-    if headerMeta.isEmpty then
-      .empty
-    else
-      {{<span class="bp_external_decl_header_meta">{{.text s!"({String.intercalate ", " headerMeta.toList})"}}</span>}}
-  let headerSourceHtml : ExternalDeclHtml :=
+  let originHtml : ExternalDeclHtml :=
     match headerSource? with
     | none => .empty
-    | some source =>
-      let sourceNode : ExternalDeclHtml :=
-        match source.href? with
-        | some href =>
-          {{<a class="bp_external_decl_source_path" href={{href}}>{{.text source.text}}</a>}}
-        | none =>
-          {{<span class="bp_external_decl_source_path">{{.text source.text}}</span>}}
-      {{
-        <span class="bp_external_decl_source">
-          "defined in " {{sourceNode}}
-        </span>
-      }}
+    | some source => codeOriginHtml source.origin source.text source.href?
   {{
     <div class={{s!"declaration decl {kindClass}"}} data-decl={{decl.toString}} data-kind={{kindMarker}}>
-      <div class="bp_external_decl_kicker">
-        <div class="bp_external_decl_kicker_main">
-          <span class="bp_external_decl_kind">{{.text kindMarker}}</span>
-          {{headerMetaHtml}}
-          {{headerSourceHtml}}
-        </div>
-        <div class="bp_external_decl_kicker_status">
+      <div class="bp_external_decl_line">
+        {{signature}}
+        <span class="bp_external_decl_end">
           {{if hasHeaderBadge then .raw externalDeclHeaderBadgeSlot else .empty}}
-        </div>
+          {{originHtml}}
+        </span>
       </div>
-      {{signature}}
       <div class="bp_external_decl_body">{{body}}</div>
     </div>
   }}
@@ -502,12 +523,26 @@ private def visibilityHtml (v : Verso.Genre.Manual.Block.Docstring.Visibility) :
   | .private => {{<span class="keyword">"private"</span>" "}}
   | .protected => .empty
 
+/-- `name` written relative to `parent` wherever a token spells it out in full. The token
+keeps its hover, so the full name is one hover away. -/
+private partial def relativeConstName (parent name : Name) :
+    SubVerso.Highlighting.Highlighted → SubVerso.Highlighting.Highlighted
+  | .token tok =>
+    if tok.content == name.toString then
+      .token { tok with content := (name.replacePrefix parent .anonymous).toString }
+    else .token tok
+  | .seq hs => .seq (hs.map (relativeConstName parent name))
+  | .span info h => .span info (relativeConstName parent name h)
+  | .tactics info startPos endPos h => .tactics info startPos endPos (relativeConstName parent name h)
+  | h => h
+
+/-- A constructor of `parent`, named relative to it. -/
 private def renderDocNameCtor
-    (docName : Verso.Genre.Manual.Block.Docstring.DocName)
+    (parent : Name) (docName : Verso.Genre.Manual.Block.Docstring.DocName)
     (docstring : ExternalDeclHtml) :
     ExternalDeclHighlightRender ExternalDeclHtml :=
   open Verso.Output.Html in do
-  let signatureHtml ← highlightedToHtml docName.signature
+  let signatureHtml ← highlightedToHtml (relativeConstName parent docName.name docName.signature)
   pure {{
     <div class="constructor">
       <pre class="name-and-type hl lean">{{signatureHtml}}</pre>
@@ -582,39 +617,6 @@ private def renderParentsSection
       </div>
     }}
 
-private def safetyHeaderMeta (cinfo : ConstantInfo) : Array String :=
-  match cinfo with
-  | .defnInfo defn =>
-    match defn.safety with
-    | .unsafe => #["unsafe"]
-    | .partial => #["partial"]
-    | .safe => #[]
-  | _ => #[]
-
-private def renderExternalDeclHeaderMeta
-    (declType : Verso.Genre.Manual.Block.Docstring.DeclType) :
-    Array String := Id.run do
-  let mut items : Array String := #[]
-  match declType with
-  | .structure isClass _ _ fieldInfo _ parents =>
-    if !parents.isEmpty then
-      items := items.push s!"extends {parents.size}"
-    let visibleFields := fieldInfo.filter (fun f => f.subobject?.isNone)
-    if let some fieldCount := countMeta?
-        (if isClass then "method" else "field")
-        (if isClass then "methods" else "fields")
-        visibleFields.size then
-      items := items.push fieldCount
-  | .inductive ctors numArgs propOnly =>
-    if let some ctorCount := countMeta? "constructor" "constructors" ctors.size then
-      items := items.push ctorCount
-    if propOnly then
-      items := items.push "Prop"
-    if let some paramCount := countMeta? "parameter" "parameters" numArgs then
-      items := items.push paramCount
-  | _ => pure ()
-  return items
-
 private def renderDeclHtmlDocstringFromInfoE
     (decl : Name) (cinfo : ConstantInfo)
     (hasHeaderBadge : Bool := false)
@@ -637,7 +639,7 @@ private def renderDeclHtmlDocstringFromInfoE
         match ctor? with
         | some ctor =>
           let title := if isClass then "Instance Constructor" else "Constructor"
-          let ctorHtml ← renderDocNameCtor ctor <|
+          let ctorHtml ← renderDocNameCtor decl ctor <|
             nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
           pure <| renderTitledSection? decl title #[ctorHtml]
         | none => pure none
@@ -662,7 +664,7 @@ private def renderDeclHtmlDocstringFromInfoE
       match declType with
       | .inductive ctors _ _ =>
         let rows ← ctors.mapM fun ctor =>
-          renderDocNameCtor ctor <|
+          renderDocNameCtor decl ctor <|
             nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
         pure <| renderTitledSection? decl "Constructors" rows
       | _ => pure none
@@ -678,8 +680,7 @@ private def renderDeclHtmlDocstringFromInfoE
       sections := sections.push s
 
     let presentation := externalDeclPresentation env declType cinfo
-    let signatureHtml ← signatureToHtml presentation.keywordText signature
-    let headerMeta := safetyHeaderMeta cinfo ++ renderExternalDeclHeaderMeta declType
+    let signatureHtml ← signatureToHtml decl presentation.keywordText signature
 
     let body : ExternalDeclHtml :=
       if sections.isEmpty then
@@ -688,7 +689,7 @@ private def renderDeclHtmlDocstringFromInfoE
         {{ {{docstring}} {{sections}} }}
     pure <| renderExternalDeclWrapper
       decl presentation.kindClass presentation.kindMarker signatureHtml body
-      (hasHeaderBadge := hasHeaderBadge) (headerMeta := headerMeta) (headerSource? := headerSource?)
+      (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
   pure <| .ok rendered
 
 /--

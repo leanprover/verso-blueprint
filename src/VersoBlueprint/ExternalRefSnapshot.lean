@@ -78,14 +78,8 @@ private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System
 
 private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
     (range? : Option Lean.DeclarationRange) : IO (Option String) := do
-  let sourcePath := absoluteSourcePath workspaceRoot sourcePath
-  let some gitRoot ← gitRootForSource? sourcePath
-    | return none
-  let some repoInfo ← RuntimeCache.cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
-    | return none
-  let relPath := (workspaceRelativeSourcePath? repoInfo.root sourcePath).getD sourcePath.toString
   let fragment := sourceLineFragment? range? |>.getD ""
-  pure <| some s!"{repoInfo.githubUrl}/blob/{repoInfo.commit}/{relPath}{fragment}"
+  return (← RuntimeCache.pinnedUrl? (absoluteSourcePath workspaceRoot sourcePath)).map (· ++ fragment)
 
 private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath)
@@ -149,23 +143,6 @@ private def elegantSourcePath (workspaceRoot : System.FilePath)
       else
         modulePath
     | none => relPath
-
-private def externalDeclHeaderSource?
-    (workspaceRoot : System.FilePath) (moduleName? : Option Lean.Name)
-    (sourcePath? : Option System.FilePath) (sourceHref? : Option String) :
-    Option ExternalDeclHeaderSource := do
-  match sourcePath? with
-  | some sourcePath =>
-    some {
-      text := elegantSourcePath workspaceRoot moduleName? sourcePath
-      href? := sourceHref?
-    }
-  | none =>
-    let moduleName ← moduleName?
-    some {
-      text := moduleSourcePathText moduleName
-      href? := sourceHref?
-    }
 
 private def currentSourcePath? (workspaceRoot : System.FilePath) : Lean.CoreM (Option System.FilePath) := do
   let fileName ← Lean.getFileName
@@ -671,6 +648,44 @@ private def sourcePathForModule? (workspaceRoot : System.FilePath)
     RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
   return resolved
 
+/-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
+toolchain's own modules, and "source" for this project. -/
+private def externalDeclOrigin (workspaceRoot : System.FilePath) (moduleName? : Option Lean.Name)
+    (sourcePath? : Option System.FilePath) : String :=
+  let relPath? := sourcePath?.map fun path =>
+    (workspaceRelativeSourcePath? workspaceRoot path).getD path.toString
+  let package? := relPath?.bind fun relPath =>
+    match relPath.splitOn ".lake/packages/" with
+    | _ :: rest :: _ => (rest.splitOn "/").head?
+    | _ => none
+  match package? with
+  | some package => package
+  | none =>
+    let root := (moduleName?.map (·.getRoot)).getD .anonymous
+    if [`Init, `Std, `Lean, `Lake].contains root then "Lean core"
+    else if sourcePath?.any (isPathInWorkspace workspaceRoot) then "source"
+    else if root.isAnonymous then "source" else root.toString
+
+private def externalDeclHeaderSource?
+    (workspaceRoot : System.FilePath) (moduleName? : Option Lean.Name)
+    (sourcePath? : Option System.FilePath) (sourceHref? : Option String) :
+    Option ExternalDeclHeaderSource := do
+  let origin := externalDeclOrigin workspaceRoot moduleName? sourcePath?
+  match sourcePath? with
+  | some sourcePath =>
+    some {
+      origin
+      text := elegantSourcePath workspaceRoot moduleName? sourcePath
+      href? := sourceHref?
+    }
+  | none =>
+    let moduleName ← moduleName?
+    some {
+      origin
+      text := moduleSourcePathText moduleName
+      href? := sourceHref?
+    }
+
 private def mkProvenance (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) : Data.ExternalDeclProvenance :=
   match moduleName? with
@@ -701,17 +716,14 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       render := .error (.moduleUnavailable canonical)
     }
   | some cinfo =>
-    let nodeKind ←
-      match Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo ref.kind with
-      | some nodeKind => pure nodeKind
-      | none =>
-        throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
+    unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
+      throwError m!"Unsupported external Lean reference '{ref.written}' (canonical '{canonical}') with kind '{Informal.Data.ConstantInfo.blueprintKindText cinfo}'. Only definition-like declarations, theorems, and axiom-like placeholders are currently supported."
     let ref : Data.ExternalRef := {
       ref with
       canonical
       present := true
       provedStatus := none
-      kind := nodeKind
+      kind := Data.DeclarationKind.ofConstantInfo env cinfo
     }
     let ranges? ← findDeclarationRanges? canonical
     let selectionRange? := ranges?.map (fun r => r.selectionRange)

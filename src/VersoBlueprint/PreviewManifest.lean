@@ -605,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 20
+def manifestInternalSchemaVersion : Nat := 21
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1832,6 +1832,13 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
         ("prefixItems", Json.arr #[fstSchema, sndSchema]),
         ("minItems", Json.num 2),
         ("maxItems", Json.num 2)
+      ]
+  -- Declaration kinds serialize as the names readers use ("theorem"), not as their
+  -- constructors, so their enum comes from the same list `ToJson` reads.
+  | .const ``Informal.Data.DeclarationKind _ =>
+      pure <| Json.mkObj [
+        ("type", Json.str "string"),
+        ("enum", Json.arr (Informal.Data.DeclarationKind.all.map (Json.str ·.text)).toArray)
       ]
   | .const name _ =>
       let st ← get

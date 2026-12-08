@@ -383,7 +383,7 @@ private def rollbackInput (label : Name) : CoreM (Contributions.Record × Source
     subject := `VersoBlueprintTests.BlueprintRealizationAuthoring.rollbackDeclaration, site := 8001, slot := 0 }
   let reference : Data.ExternalRef := {
     canonical := `VersoBlueprintTests.BlueprintRealizationAuthoring.rollbackDeclaration
-    written := `rollbackDeclaration, present := true, origin := .blueprintAttr, kind := .theorem }
+    written := `rollbackDeclaration, present := true, origin := .blueprintAttr, kind := .thm }
   return ({ id, label, nativeAssociations := BlueprintNativeFixture.associations label `statement #[reference] Owner.projectName, priority := none, source := none },
     { count := state.nextCount + 100, tags := #["synthetic candidate"]
       sources := #[BlueprintNativeFixture.source label `blueprintFixtures (some `statement) `verso

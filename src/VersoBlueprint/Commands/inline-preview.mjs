@@ -68,7 +68,6 @@ export function bindInlinePreview(previewUtils) {
 
   const mainSurface = previewUtils.createPreviewSurface({
     panel: getPanel(previewUtils, "bp-inline-preview-panel", "bp_inline_preview_panel"),
-    footerHtmlAttr: "data-bp-preview-footer-html",
     defaults: { mode: "hover", placement: "anchored" },
     onClose: hidePanel
   });
@@ -78,7 +77,6 @@ export function bindInlinePreview(previewUtils) {
       "bp-inline-preview-child-panel",
       "bp_inline_preview_panel bp_inline_preview_panel_child"
     ),
-    footerHtmlAttr: "data-bp-preview-footer-html",
     defaults: { mode: "hover", placement: "anchored" },
     onClose: hideChildPanel
   });

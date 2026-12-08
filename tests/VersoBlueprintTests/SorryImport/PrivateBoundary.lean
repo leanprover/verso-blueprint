@@ -52,37 +52,29 @@ private def hasLeadingSignatureKeyword (html variantClass keyword : String) : Bo
 private def hasRenderedDeclKind (html kind : String) : Bool :=
   html.contains s!"class=\"declaration decl {kind}\"" &&
   html.contains s!"data-kind=\"{kind}\"" &&
-  html.contains s!"<span class=\"bp_external_decl_kind\">{kind}</span>" &&
   hasLeadingSignatureKeyword html "wide-only" kind &&
   hasLeadingSignatureKeyword html "narrow-only" kind &&
-  (kind == "axiom" ||
-    (!html.contains "data-kind=\"axiom\"" &&
-      !html.contains "<span class=\"bp_external_decl_kind\">axiom</span>"))
+  (kind == "axiom" || !html.contains "data-kind=\"axiom\"")
 
 /-- info: true -/
 #guard_msgs in
 #eval withPrivateProvider false do
   -- In exported module imports, body-hidden theorems, definitions, and opaques
   -- appear as `.axiomInfo`; both `registerExternalRef` and rendered HTML must
-  -- recover their original declaration kind while keeping genuine axioms and
-  -- unrecovered axiom views conservative.
+  -- recover their original declaration kind, while genuine axioms stay axioms.
   let env ← getEnv
   let isAxiom (name : Name) := match env.find? name with
     | some (.axiomInfo _) => true
     | _ => false
-  let register (name : Name) (authoredKind : NodeKind) :=
-    Informal.registerExternalRef {} (System.FilePath.mk ".") {
-      written := name, canonical := name, kind := authoredKind
-    }
+  let register (name : Name) :=
+    Informal.registerExternalRef {} (System.FilePath.mk ".") { written := name, canonical := name }
   let htmlOf (ref : ExternalRef) : String := match ref.render with
     | .ok rendered => rendered.html
     | .error _ => ""
-  let thmRef ← register `PrivateSorryBoundary.completeBridge .definition
-  let defRef ← register `PrivateSorryBoundary.hiddenDef .theorem
-  let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque .definition
-  let opaqueAsThmRef ← register `PrivateSorryBoundary.hiddenOpaque .theorem
-  let axRef ← register `PrivateSorryBoundary.genuineAxiom .theorem
-  let axAsDefRef ← register `PrivateSorryBoundary.genuineAxiom .definition
+  let thmRef ← register `PrivateSorryBoundary.completeBridge
+  let defRef ← register `PrivateSorryBoundary.hiddenDef
+  let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
+  let axRef ← register `PrivateSorryBoundary.genuineAxiom
   let thmHtml := htmlOf thmRef
   let defHtml := htmlOf defRef
   let opaqueHtml := htmlOf opaqueRef
@@ -119,15 +111,13 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     ConstantKind.exportedAxiomPresentation? .axiom ==
       some { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" } &&
     ConstantKind.exportedAxiomPresentation? .induct == none &&
-    thmRef.present && thmRef.kind == .theorem &&
+    thmRef.present && thmRef.kind == .thm &&
     hasRenderedDeclKind thmHtml "theorem" &&
-    defRef.present && defRef.kind == .definition &&
+    defRef.present && defRef.kind == .defn &&
     hasRenderedDeclKind defHtml "def" &&
-    opaqueRef.present && opaqueRef.kind == .definition &&
-    opaqueAsThmRef.present && opaqueAsThmRef.kind == .theorem &&
+    opaqueRef.present && opaqueRef.kind == .opaque &&
     hasRenderedDeclKind opaqueHtml "opaque" &&
-    axRef.present && axRef.kind == .theorem &&
-    axAsDefRef.present && axAsDefRef.kind == .definition &&
+    axRef.present && axRef.kind == .axiom &&
     hasRenderedDeclKind axHtml "axiom"
 
 /-- info: true -/
@@ -139,22 +129,17 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
   let env ← getEnv
   let some opaqueInfo := env.find? `PrivateSorryBoundary.hiddenOpaque | return false
   let isOpaque := match opaqueInfo with | .opaqueInfo _ => true | _ => false
-  let register (authoredKind : NodeKind) :=
-    Informal.registerExternalRef {} (System.FilePath.mk ".") {
-      written := `PrivateSorryBoundary.hiddenOpaque
-      canonical := `PrivateSorryBoundary.hiddenOpaque
-      kind := authoredKind
-    }
-  let opaqueRef ← register .definition
-  let opaqueAsThmRef ← register .theorem
+  let opaqueRef ← Informal.registerExternalRef {} (System.FilePath.mk ".") {
+    written := `PrivateSorryBoundary.hiddenOpaque
+    canonical := `PrivateSorryBoundary.hiddenOpaque
+  }
   let opaqueHtml := match opaqueRef.render with
     | .ok rendered => rendered.html
     | .error _ => ""
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&
-    opaqueRef.present && opaqueRef.kind == .definition &&
-    opaqueAsThmRef.present && opaqueAsThmRef.kind == .theorem &&
+    opaqueRef.present && opaqueRef.kind == .opaque &&
     hasRenderedDeclKind opaqueHtml "opaque"
 
 end Verso.VersoBlueprintTests.SorryImport.PrivateBoundary

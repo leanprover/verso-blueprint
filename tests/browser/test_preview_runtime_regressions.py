@@ -103,6 +103,8 @@ class TestPreviewRuntimeRegressions:
         # The mark itself shows, not only its wrapper.
         expect(status).to_be_visible()
         expect(status).to_have_text(re.compile(r"\S"))
+        # Hovering the mark says what it means.
+        expect(status).to_have_attribute("title", re.compile(r"\w"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")
@@ -237,11 +239,16 @@ class TestPreviewRuntimeRegressions:
         ).first
         expect(doc_def).to_have_count(1)
         expect(doc_def).to_have_attribute("data-kind", "def")
-        expect(doc_def.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        doc_def_header = doc_def.locator(".bp_external_decl_kicker").first
-        expect(doc_def_header.locator(".bp_external_decl_kind").first).to_contain_text("def")
-        expect(doc_def_header.locator("code")).to_have_count(0)
-        expect(doc_def_header.locator(".bp_external_decl_header_meta")).to_have_count(0)
+        expect(doc_def.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
+        # The signature mutes the declaration's namespace; its own name stays plain.
+        name_token = doc_def.locator(".wide-only .bp_external_decl_signature .const.token").first
+        expect(name_token.locator(".bp_decl_namespace")).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.")
+        expect(name_token).to_have_text("PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedDefinition")
+        # The first line is the signature; nothing above it restates the kind.
+        expect(doc_def.locator(".bp_external_decl_kicker")).to_have_count(0)
+        doc_def_line = doc_def.locator(".bp_external_decl_line").first
+        expect(doc_def_line.locator(".wide-only .keyword.token").first).to_have_text("def")
+        expect(doc_def_line.locator(".bp_external_decl_end .bp_code_origin")).to_have_text("source")
         expect(doc_def.locator(".bp_external_decl_body > div.docstring").first).to_contain_text(
             "The first documented preview definition"
         )
@@ -250,12 +257,7 @@ class TestPreviewRuntimeRegressions:
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewExternalUnsafeDefinition"]'
         ).first
         expect(unsafe_def).to_have_attribute("data-kind", "def")
-        unsafe_header = unsafe_def.locator(".bp_external_decl_kicker").first
-        expect(unsafe_header.locator(".bp_external_decl_kind").first).to_contain_text("def")
-        expect(unsafe_header.locator(".bp_external_decl_header_meta").first).to_contain_text(
-            "unsafe"
-        )
-        expect(unsafe_header.locator("code")).to_have_count(0)
+        expect(unsafe_def.locator(".wide-only .keyword.token").first).to_have_text("unsafe def")
 
         doc_fun = page.locator(
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedFunction"]'
@@ -308,23 +310,35 @@ class TestPreviewRuntimeRegressions:
 
         stage = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"]').first
         expect(stage).to_have_attribute("data-kind", "inductive")
-        expect(stage.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        expect(stage.locator(".bp_external_decl_kind").first).to_contain_text("inductive")
-        expect(stage.locator(".bp_external_decl_kicker").first).to_contain_text("2 constructors")
+        expect(stage.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
+        expect(stage.locator(".wide-only .keyword.token").first).to_have_text("inductive")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("Constructors")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("The initial stage")
-        expect(stage.locator(".bp_external_decl_source_path").first).to_have_attribute(
+        # Constructors are named relative to their type, on one line each.
+        expect(stage.locator(".constructor .name-and-type").first).to_contain_text("initial : PreviewStage")
+        expect(stage.locator(".constructor .name-and-type").first).not_to_contain_text("PreviewStage.initial")
+        expect(stage.locator(".bp_code_origin").first).to_have_attribute(
             "href",
             re.compile(
-                r"https://github\.com/leanprover/verso-blueprint/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+$"
+                r"https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+$"
             ),
         )
 
         cls = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewFold"]').first
         expect(cls).to_have_attribute("data-kind", "class")
-        expect(cls.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        expect(cls.locator(".bp_external_decl_kind").first).to_contain_text("class")
-        expect(cls.locator(".bp_external_decl_kicker").first).to_contain_text("2 methods")
+        expect(cls.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
+        expect(cls.locator(".wide-only .keyword.token").first).to_have_text("class")
+
+        # An open panel lists its declarations, so its header gives their count instead.
+        multi = page.locator("details.bp_code_panel", has=doc_def).first
+        multi.evaluate("d => { d.open = true; }")
+        rows = multi.locator(".bp_external_decl_item").count()
+        assert rows > 1
+        expect(multi.locator("summary .bp_code_panel_count")).to_have_text(f"{rows} declarations")
+        expect(multi.locator("summary .bp_code_panel_decls")).to_be_hidden()
+        multi.evaluate("d => { d.open = false; }")
+        expect(multi.locator("summary .bp_code_panel_decls")).to_be_visible()
+        expect(multi.locator("summary .bp_code_panel_count")).to_be_hidden()
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("Methods")
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("The neutral preview value")
 
@@ -457,10 +471,20 @@ class TestPreviewRuntimeRegressions:
 
         panel = page.locator(".bp_code_summary_preview_panel").first
         expect(panel).to_be_visible()
-        # The popup names the block as readers see it, with its label beside it.
+        # The popup sits on its block's heading, so its one-line header is just
+        # "Lean code": no title, no label, no footer.
         expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Lean code")
-        expect(panel.locator(".bp_preview_panel_title")).to_have_text("Definition 6.1")
-        expect(panel.locator(".bp_preview_panel_label")).to_have_text("used_target")
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("")
+        expect(panel.locator(".bp_preview_panel_label, .bp_preview_panel_footer")).to_have_count(0)
+        # The popup ends with the block's mark and what it means, complete included.
+        status = panel.locator(".bp_code_summary_status")
+        expect(status).to_have_count(1)
+        expect(status.locator(".bp_code_status_symbol")).to_have_text("✓")
+        expect(status).to_contain_text("Complete: the Lean code checks")
+        # Each declaration row's mark says what it means on hover.
+        expect(panel.locator(".bp_code_decl_mark").first).to_have_attribute(
+            "title", re.compile(r"^complete: ")
+        )
         expect(panel.locator(".bp_code_decl_item")).to_have_count(1)
         expect(panel.locator(".bp_code_decl_item").first).to_contain_text("Nat.add")
 
@@ -494,9 +518,6 @@ class TestPreviewRuntimeRegressions:
 
         summary_panel = page.locator(".bp_code_summary_preview_panel:not([hidden])").first
         expect(summary_panel).to_be_visible()
-        expect(summary_panel.locator(".bp_preview_panel_label")).to_have_text(
-            "panel_external_short_name_definition"
-        )
         expect(summary_panel.locator(".bp_code_decl_item").first).to_contain_text(
             "previewExternalDefinition"
         )
@@ -1270,10 +1291,8 @@ class TestPreviewRuntimeRegressions:
         external_code_trigger.hover()
         code_panel = page.locator(".bp_code_summary_preview_panel:not([hidden])").first
         expect(code_panel).to_be_visible()
-        expect(code_panel.locator(".bp_preview_panel_title")).to_have_text("Theorem 3.1")
-        expect(code_panel.locator(".bp_preview_panel_label")).to_have_text(
-            "custom_client_external_markdown_metadata"
-        )
+        expect(code_panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Lean code")
+        expect(code_panel.locator(".bp_preview_panel_title")).to_have_text("")
         expect(code_panel.locator(".bp_preview_panel_body")).to_contain_text(
             "No Lean declarations are associated with this block yet."
         )
@@ -2686,6 +2705,12 @@ class TestPreviewRuntimeRegressions:
         preview_surface = panel.locator(".bp_relation_preview")
 
         expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text(re.compile(r"^Used by · \d+$"))
+        # The header names only what the popup lists; the block it belongs to is the
+        # one whose chip opened it, so only its label stays, as the tooltip.
+        expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_title")).to_have_text("")
+        expect(
+            panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_heading")
+        ).to_have_attribute("title", "used_target")
         expect(
             relation_list.locator(":scope > .bp_relation_item.bp_relation_item_active")
         ).to_have_count(1)
@@ -2718,6 +2743,11 @@ class TestPreviewRuntimeRegressions:
         )
         expect(preview_surface.locator(".bp_relation_preview_title")).to_have_text("Lemma 6.3")
         expect(body).to_contain_text("Statement depends on")
+        # The popup fits its rows and first preview, well under the cap, and keeps that
+        # height while rows swap the preview.
+        page.wait_for_function("(el) => el.style.height !== ''", arg=panel.element_handle())
+        fitted_height = panel.evaluate("el => el.getBoundingClientRect().height")
+        assert fitted_height < 400, fitted_height
 
         proof_item = relation_list.locator(
             ':scope > .bp_relation_item[data-bp-relation-preview-key="used_proof--statement"]'
@@ -2736,6 +2766,37 @@ class TestPreviewRuntimeRegressions:
         )
         expect(preview_surface.locator(".bp_relation_preview_title")).to_have_text("Theorem 6.4")
         expect(body).to_contain_text("Statement facet marker for preview relationships.")
+        assert panel.evaluate("el => el.getBoundingClientRect().height") == fitted_height
+
+        assert_no_runtime_errors(errors)
+
+    def test_reference_popup_header_is_its_target(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Core-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        trigger = page.locator(
+            '.bp_inline_preview_ref[data-bp-preview-header-label="preview_base"]'
+        ).first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_be_visible()
+        # One line: the target's status mark and title, linked to the target, with its
+        # label in the tooltip. No eyebrow, no visible label.
+        header = panel.locator(":scope > .bp_preview_panel_header")
+        expect(header.locator(".bp_preview_panel_eyebrow")).to_be_hidden()
+        expect(header.locator(".bp_preview_panel_status")).to_be_visible()
+        expect(header.locator(".bp_preview_panel_status")).to_have_attribute("title", re.compile(r"\w"))
+        title = header.locator(".bp_preview_panel_title")
+        expect(title).to_have_text("Definition 1.1")
+        expect(title).to_have_attribute("title", "preview_base")
+        expect(title.locator("a")).to_have_attribute(
+            "href", re.compile(r"#--informal-preview-preview_base--statement$")
+        )
+        expect(header.locator(".bp_preview_panel_label")).to_have_count(0)
+        assert header.evaluate("el => el.getBoundingClientRect().height") < 48
 
         assert_no_runtime_errors(errors)
 
@@ -2763,15 +2824,16 @@ class TestPreviewRuntimeRegressions:
 
         panel = open_source_popup(page, chip)
         expect(panel).to_be_visible()
-        expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Source provenance")
-        expect(panel.locator(".bp_preview_panel_title")).to_have_text("Original source")
+        # One line names the document; its spans follow with no card around them.
+        expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Source")
+        expect(panel.locator(".bp_preview_panel_title")).to_have_text("Representation Theory")
         # The placement engine keeps the popup inside the viewport, beside its chip.
         panel_box = require_box(panel)
         viewport = page.viewport_size
         assert panel_box["x"] >= 0 and panel_box["x"] + panel_box["width"] <= viewport["width"]
 
         body = panel.locator(".bp_source_ref_panel_list").first
-        expect(body.locator(".bp_source_ref_panel_document")).to_have_text("Representation Theory")
+        expect(body.locator(".bp_source_ref_panel_document")).to_have_count(0)
         expect(body).to_contain_text("citation Theorem 4.2")
         expect(body).to_contain_text("anchor thm:custom-client")
         expect(body).to_contain_text("page 42")

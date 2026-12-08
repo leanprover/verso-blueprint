@@ -13,7 +13,7 @@ open Informal
 open Informal.Data
 open Verso.VersoBlueprintTests.Blueprint.Support
 
-private def provedExternalRef (name : Lean.Name) (kind : Data.NodeKind := .definition) : Data.ExternalRef :=
+private def provedExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .defn) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       provedStatus := some .proved
@@ -21,7 +21,7 @@ private def provedExternalRef (name : Lean.Name) (kind : Data.NodeKind := .defin
       kind
   }
 
-private def sorryExternalRef (name : Lean.Name) (kind : Data.NodeKind := .theorem) : Data.ExternalRef :=
+private def sorryExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := true
@@ -29,7 +29,7 @@ private def sorryExternalRef (name : Lean.Name) (kind : Data.NodeKind := .theore
       provedStatus := some (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })
   }
 
-private def axiomExternalRef (name : Lean.Name) (kind : Data.NodeKind := .theorem) : Data.ExternalRef :=
+private def axiomExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := true
@@ -37,14 +37,14 @@ private def axiomExternalRef (name : Lean.Name) (kind : Data.NodeKind := .theore
       provedStatus := some .axiomLike
   }
 
-private def missingExternalRef (name : Lean.Name) (kind : Data.NodeKind := .definition) : Data.ExternalRef :=
+private def missingExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .defn) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := false
       kind
   }
 
-private def renderFailedExternalRef (name : Lean.Name) (kind : Data.NodeKind := .theorem) : Data.ExternalRef :=
+private def renderFailedExternalRef (name : Lean.Name) (kind : Data.DeclarationKind := .thm) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := true
@@ -162,11 +162,11 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 /-- info: true -/
 #guard_msgs in
 #eval!
-  let externalOkHtml := panelIndicatorHtml `external.ok { externalDecls := #[provedExternalRef `Ext.ok .definition] }
-  let externalSorryHtml := panelIndicatorHtml `external.sorry { externalDecls := #[sorryExternalRef `Ext.sorry .theorem] }
-  let externalMissingHtml := panelIndicatorHtml `external.missing { externalDecls := #[missingExternalRef `Ext.missing .definition] }
-  let externalAxiomHtml := panelIndicatorHtml `external.axiom { externalDecls := #[axiomExternalRef `Ext.axiom .theorem] }
-  let externalRenderFailHtml := panelIndicatorHtml `external.render_fail { externalDecls := #[renderFailedExternalRef `Ext.renderFail .theorem] }
+  let externalOkHtml := panelIndicatorHtml `external.ok { externalDecls := #[provedExternalRef `Ext.ok .defn] }
+  let externalSorryHtml := panelIndicatorHtml `external.sorry { externalDecls := #[sorryExternalRef `Ext.sorry .thm] }
+  let externalMissingHtml := panelIndicatorHtml `external.missing { externalDecls := #[missingExternalRef `Ext.missing .defn] }
+  let externalAxiomHtml := panelIndicatorHtml `external.axiom { externalDecls := #[axiomExternalRef `Ext.axiom .thm] }
+  let externalRenderFailHtml := panelIndicatorHtml `external.render_fail { externalDecls := #[renderFailedExternalRef `Ext.renderFail .thm] }
   hasSubstr externalOkHtml "bp_code_panel_status bp_code_link_status_proved" &&
     hasSubstr externalSorryHtml "bp_code_panel_status bp_code_link_status_warning" &&
     hasSubstr externalMissingHtml "bp_code_panel_status bp_code_link_status_missing" &&
@@ -179,7 +179,7 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
 #eval show IO Unit from do
   let source : BlockCodeData := {
     literateDeclarations := (inlineCode .proved).literateDeclarations
-    externalDecls := #[sorryExternalRef `Ext.mixed .theorem] }
+    externalDecls := #[sorryExternalRef `Ext.mixed .thm] }
   let html := codeEntryHtml `mixed .theorem (some source)
   unless hasSubstr html "bp_code_link_status_warning" && hasSubstr html "Ext.mixed" &&
       source.literateDeclarations.declarations.all (fun decl => hasSubstr html decl.name.toString) do

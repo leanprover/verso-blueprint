@@ -473,11 +473,13 @@ private def sourceRefsChipText (sourceRefs : Array Source.Ref) : String :=
       | none => "source 1"
   | _ => s!"sources {sourceRefs.size}"
 
-private def sourceRefsPanelTitle (sourceRefs : Array Source.Ref) : String :=
-  if sourceRefs.size == 1 then
-    "Original source"
-  else
-    s!"Original sources ({sourceRefs.size})"
+/-- The popup's one-line header names what it lists: "Source · ‹document›" for one
+document, "Sources · 2" for several. -/
+private def sourceRefsPanelHeader (documents : Array Source.Document) (sourceRefs : Array Source.Ref) :
+    String × String :=
+  match sourceRefs.toList with
+  | [sourceRef] => ("Source", sourceDocumentName documents sourceRef.document)
+  | _ => (s!"Sources · {sourceRefs.size}", "")
 
 private def sourceRefsChipTitle (documents : Array Source.Document) (sourceRefs : Array Source.Ref) : String :=
   let summaries := sourceRefs.map (sourceRefSummary documents) |>.toList
@@ -502,10 +504,11 @@ private def renderSourceSpanPreview (textUrl? : Option String) (span : Source.Sp
     </li>
   }}
 
-/-- One document and its spans. The document is named once, by its registered title
-when it has one; its id stays in the tooltip. -/
-private def renderSourceRefPreviewItem (documents : Array Source.Document) (sourceRef : Source.Ref) :
-    Verso.Output.Html :=
+/-- One document and its spans. With several documents each is named, by its registered
+title when it has one; a single document is already named in the header. Its id stays
+in the tooltip. -/
+private def renderSourceRefPreviewItem (documents : Array Source.Document) (named : Bool)
+    (sourceRef : Source.Ref) : Verso.Output.Html :=
   open Verso.Output.Html in
   let name := sourceDocumentName documents sourceRef.document
   let title := sourceRefTitle sourceRef
@@ -523,9 +526,10 @@ private def renderSourceRefPreviewItem (documents : Array Source.Document) (sour
     <li class="bp_source_ref_panel_item"
         title={{title}}
         data-bp-source-document={{sourceRef.document}}>
-      <div class="bp_source_ref_panel_document">
-        {{if name == sourceRef.document then {{<code>{{.text name}}</code>}} else .text name}}
-      </div>
+      {{if !named then .empty else
+        {{<div class="bp_source_ref_panel_document">
+          {{if name == sourceRef.document then {{<code>{{.text name}}</code>}} else .text name}}
+        </div>}}}}
       <ul class="bp_source_ref_panel_spans">
         {{spanNodes}}
       </ul>
@@ -540,8 +544,8 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
   open Verso.Output.Html in
   let chipText := sourceRefsChipText sourceRefs
   let chipTitle := sourceRefsChipTitle documents sourceRefs
-  let panelTitle := sourceRefsPanelTitle sourceRefs
-  let previewItems := sourceRefs.map (renderSourceRefPreviewItem documents)
+  let (eyebrow, panelTitle) := sourceRefsPanelHeader documents sourceRefs
+  let previewItems := sourceRefs.map (renderSourceRefPreviewItem documents (sourceRefs.size > 1))
   Informal.HoverRender.templatePreviewRoot
     "bp_source_ref_wrap"
     "bp_source_ref_trigger"
@@ -562,7 +566,7 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
         {{previewItems}}
       </ul>
     }}
-    (eyebrow := "Source provenance")
+    (eyebrow := eyebrow)
     (closeLabel := "Close source provenance")
 
 /-- The source chip and its popup. `documents` supplies registered titles. -/

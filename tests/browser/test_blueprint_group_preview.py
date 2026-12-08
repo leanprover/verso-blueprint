@@ -1,3 +1,5 @@
+import re
+
 from playwright.sync_api import expect, Page
 
 from support import assert_no_runtime_errors, open_relation_popup, record_runtime_errors
@@ -62,8 +64,11 @@ class TestBlueprintGroupPreview:
         panel = open_relation_popup(page, chip)
         expect(panel).to_be_visible()
         expect(chip).to_have_attribute("aria-expanded", "true")
-        expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_eyebrow")).to_have_text("Group · 3 blocks")
-        expect(panel.locator(":scope > .bp_preview_panel_header .bp_preview_panel_title")).to_have_text("Preview group title.")
+        # One header line names the group and counts its blocks; its label is the tooltip.
+        header = panel.locator(":scope > .bp_preview_panel_header")
+        expect(header.locator(".bp_preview_panel_eyebrow")).to_have_text("Group · Preview group title. · 3 blocks")
+        expect(header.locator(".bp_preview_panel_title")).to_have_text("")
+        expect(header.locator(".bp_preview_panel_heading")).to_have_attribute("title", re.compile(r"\S"))
 
         # The block itself is listed, marked, and not previewed.
         items = panel.locator(".bp_relation_item")

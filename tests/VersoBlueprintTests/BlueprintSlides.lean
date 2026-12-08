@@ -410,9 +410,10 @@ private def writeSlidesPreviewDataFiles
     pure <|
       markOf "thm:slide.status.proved" == some ("✓", "proved") &&
       markOf "thm:slide.status.open" == some ("⚠", "warning") &&
-      hasSubstr rendered "[\"✓\",\"proved\"]" &&
-        hasSubstr rendered "[\"⚠\",\"warning\"]" &&
-        !hasSubstr rendered "[\"?\",\"warning\"]"
+      -- Each row's mark carries its meaning, for the mark's tooltip.
+      hasSubstr rendered s!"[\"✓\",\"proved\",\"{Informal.statusMeaning "✓"}\"]" &&
+        hasSubstr rendered s!"[\"⚠\",\"warning\",\"{Informal.statusMeaning "⚠"}\"]" &&
+        !hasSubstr rendered "[\"?\",\"warning\""
 
 -- A bodyless node has no preview entry; its relation row still gets the mark its
 -- heading shows: no Lean code yet.
@@ -463,7 +464,7 @@ private def writeSlidesPreviewDataFiles
         hasSubstr rendered "bp_slide_used-by_wrap" &&
         -- The popup lists the whole group, as on Manual pages: both peers and the
         -- block itself, which is the one current row.
-        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · 3 blocks\"" &&
+        hasSubstr rendered "data-bp-relation-eyebrow=\"Group · Preview group title. · 3 blocks\"" &&
         (rendered.splitOn ",true]").length == 2 &&
         hasSubstr rendered "data-bp-relation-title=\"Preview group title.\"" &&
         -- Rows carry their blocks' status marks, read from the manifest entries;

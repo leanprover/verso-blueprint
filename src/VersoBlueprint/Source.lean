@@ -5,7 +5,6 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
-import VersoBlueprint.Git
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
 import VersoBlueprint.RuntimeCache
@@ -80,17 +79,7 @@ private def sourceDocumentMetadataTerm
 /-- The pinned GitHub URL of `dir`, ending in `/`, or `none` when `dir` is not inside a
 GitHub checkout. -/
 def pinnedDirectoryUrl? (dir : System.FilePath) : IO (Option String) := do
-  let dir ← IO.FS.realPath dir
-  let some gitRoot ← RuntimeCache.cachedGitRoot? dir (Git.toplevelAt? dir) | return none
-  let some repo ← RuntimeCache.cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
-    | return none
-  let gitRoot := (← IO.FS.realPath gitRoot).toString
-  let dirText := dir.toString
-  let relative ←
-    if dirText == gitRoot then pure ""
-    else if dirText.startsWith (gitRoot ++ "/") then pure ((dirText.drop (gitRoot.length + 1)).toString ++ "/")
-    else return none
-  return some s!"{repo.githubUrl}/blob/{repo.commit}/{relative}"
+  return (← RuntimeCache.pinnedUrl? dir).map fun url => if url.endsWith "/" then url else url ++ "/"
 
 private def sourceDocumentExpanderImpl : DirectiveExpanderOf DocumentConfig
   | cfg, contents => do

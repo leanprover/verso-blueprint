@@ -102,16 +102,16 @@ def UsesConfig.validate [Monad m] [MonadLog m] [AddMessageContext m] [MonadOptio
     logErrorAt cfg.labelSyntax m!"uses reference to {cfg.label} has invalid '(intent := \"{raw}\")'; expected one of {UseConfig.allowedIntentValues}"
   return cfg.useRef?
 
-/-- A prose reference previews its target block, named and marked as its heading is. -/
+/-- A prose reference previews its target block, named and marked as its heading is: the
+popup's header is the target itself, linked, with its label in the tooltip. -/
 private def RenderingResolution.Reference.withPreview
     (reference : RenderingResolution.Reference) (state : TraverseState) (label : Data.Label)
     (key : PreviewKey) (node : Verso.Output.Html) : Verso.Output.Html :=
   let id := s!"bp-uses-{HoverRender.previewKey (toString key)}"
   let status? := (Informal.TraversalIndex.Nodes.capturedData? state label).map fun data =>
     let visual := CodeSummary.blockStatusVisual data
-    (visual.symbol, visual.classSuffix)
+    (visual.symbol, visual.classSuffix, statusMeaning visual.symbol)
   let target := { HoverRender.InlinePreviewTarget.withLookupKey id reference.title (toString key) with
-    eyebrow? := some "Reference"
     headerLabel? := some (Data.Label.publicString label)
     headerHref? := reference.href
     status? }

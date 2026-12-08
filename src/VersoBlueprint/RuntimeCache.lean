@@ -112,4 +112,20 @@ def cachedGitRepoInfo?
     { state with gitRepoInfoByRoot := state.gitRepoInfoByRoot.insert key resolved }
   pure resolved
 
+/-- The pinned GitHub URL of a file or directory: `{repository}/blob/{commit}/{path}`, or `none`
+when `path` is not inside a GitHub checkout. Callers add a line fragment or a trailing `/`. -/
+def pinnedUrl? (path : System.FilePath) : IO (Option String) := do
+  let path ← try IO.FS.realPath path catch _ => pure path
+  let dir := if ← path.isDir then path else path.parent.getD path
+  let some gitRoot ← cachedGitRoot? dir (Git.toplevelAt? dir) | return none
+  let some repo ← cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
+    | return none
+  let gitRoot := (← try IO.FS.realPath gitRoot catch _ => pure gitRoot).toString
+  let pathText := path.toString
+  let relative ←
+    if pathText == gitRoot then pure ""
+    else if pathText.startsWith (gitRoot ++ "/") then pure (pathText.drop (gitRoot.length + 1)).toString
+    else return none
+  return some s!"{repo.githubUrl}/blob/{repo.commit}/{relative}"
+
 end Informal.RuntimeCache

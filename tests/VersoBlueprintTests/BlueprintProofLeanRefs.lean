@@ -30,7 +30,7 @@ theorem dependentAttachedResult : True := True.intro
 -- discard the original provider inventory.
 #eval show IO Unit from do
   let good : Data.ExternalRef := { Data.ExternalRef.ofName `Example.repeated with
-    present := true, kind := .theorem, provedStatus := some .proved }
+    present := true, kind := .thm, provedStatus := some .proved }
   let known : Data.ProvedStatus := .incomplete { knownSorry := #[{
     location := .proof, origin := .dependency, refs? := some 2 }] }
   let unverified : Data.ProvedStatus := .incomplete { unverified := #[{
@@ -184,11 +184,13 @@ This imported statement association also has a proof-facet occurrence.
     | throwError "Missing mixed proof associations"
   let refs := mixed.nativeRefsOn `proof
   unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
-      (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .theorem &&
+      (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
         ref.range?.isSome && ref.selectionRange?.isSome && ref.render.isOk) do
     throwError "Registration lost source facts or inspected a proof body"
   let preview := (ExternalCode.renderPreviewHtml refs).render
-  unless countSubstr preview "awaiting capture" == 2 &&
+  -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
+  unless countSubstr preview "bp_external_decl_awaiting bp_code_link_status_awaiting" == 2 &&
+      countSubstr preview s!"title=\"{statusMeaning "…"}\"" == 2 &&
       hasSubstr preview "declaration not found" && !hasSubstr preview "unverified" do
     throwError "Uncaptured display confused waiting, missing and unverified declarations"
   let name := ``attachedResult
@@ -373,12 +375,14 @@ run_meta do
   unless mixedChecks.size == 3 && mixedChecks[0]!.provedStatus == some .proved &&
       mixedChecks[1]!.provedStatus.any (·.containsExplicitSorry) && !mixedChecks[2]!.present do
     throw <| IO.userError "The mixed proof panel did not retain distinct captured declaration statuses"
-  unless hasSubstr html "bp_external_decl_header_status bp_external_decl_ok\">complete" &&
-      hasSubstr html "bp_external_decl_header_status bp_external_decl_sorry\">contains sorry" &&
+  -- Each row shows its mark; the tooltip says what it means and, when unfinished, where.
+  unless hasSubstr html "bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved" &&
+      hasSubstr html "bp_external_decl_header_status bp_external_decl_sorry bp_code_link_status_warning" &&
+      hasSubstr html s!"title=\"{statusMeaning "⚠"} (contains sorry)\"" &&
       hasSubstr html "declaration not found" && !hasSubstr html "awaiting capture" do
     throw <| IO.userError "Page HTML did not show current per-declaration statuses and source errors"
-  for (decl, badge) in #[( ``attachedResult, "bp_external_decl_ok\">complete"),
-      (``admittedAttachedResult, "bp_external_decl_sorry\">contains sorry")] do
+  for (decl, badge) in #[( ``attachedResult, "bp_external_decl_ok bp_code_link_status_proved"),
+      (``admittedAttachedResult, "bp_external_decl_sorry bp_code_link_status_warning")] do
     let key := TraversalIndex.LeanCodePreviews.lookupKey decl
     unless (files.htmlCache.findHtml? key).any (·.contains s!"bp_external_decl_header_status {badge}") do
       throw <| IO.userError s!"Generated Lean code preview lost the checked status of {decl}"

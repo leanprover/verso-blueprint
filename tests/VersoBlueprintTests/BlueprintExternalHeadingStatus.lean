@@ -20,14 +20,14 @@ private def missingExternalRef (name : Lean.Name) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := false
-      kind := .definition
+      kind := .defn
   }
 
 private def proofGapExternalRef (name : Lean.Name) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := true
-      kind := .theorem
+      kind := .thm
       provedStatus := some (.incomplete { knownSorry := #[{ location := .proof, refs? := some 1 }] })
   }
 
@@ -35,7 +35,7 @@ private def renderFailedExternalRef (name : Lean.Name) : Data.ExternalRef :=
   {
     (Data.ExternalRef.ofName name) with
       present := true
-      kind := .theorem
+      kind := .thm
       provedStatus := some .proved
       render := .error (.exception name "synthetic render failure")
   }
@@ -98,7 +98,7 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
 #eval!
   let ref : Data.ExternalRef := {
     (proofGapExternalRef `Ext.def.proof_only) with
-      kind := .definition
+      kind := .defn
   }
   let data : BlockData := {
     kind := .definition
@@ -143,7 +143,8 @@ private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=
   hasSubstr html "class=\"bp_code_decl_item\"" &&
   hasSubstr html "inlineDef" &&
   hasSubstr html "inlineThm" &&
-  hasSubstr html ">complete</span>" &&
+  -- A complete row's ✓ says so; only the unfinished one gets a word.
+  !hasSubstr html ">complete</span>" &&
   hasSubstr html ">sorry in proof</span>"
 
 /-- info: true -/
