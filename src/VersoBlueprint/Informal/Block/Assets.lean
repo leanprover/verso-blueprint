@@ -768,8 +768,10 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   font-size: 0.85rem;
 }
 
+/* In a panel, the body's rule lines up under the signature's first character. */
 .bp_code_panel .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  padding: 0.3rem 0 0 1.1rem;
+  margin-left: 1.45rem;
+  padding: 0.15rem 0 0.1rem 0.8rem;
 }
 
 .bp_code_panel .bp_external_decl_head {
@@ -1498,9 +1500,12 @@ a.bp_code_origin:hover {
   display: none;
 }
 
+/* The body (docstring, then member sections) hangs from the signature behind a thin
+   rule, so it reads as that declaration's, not as page prose. */
 .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
-  margin-top: 0;
-  padding: 0.15rem 0.35rem 0.4rem;
+  margin: 0.1rem 0 0.35rem 0.4rem;
+  padding: 0.1rem 0.35rem 0.1rem 0.8rem;
+  border-left: 2px solid var(--bp-color-border-soft);
 }
 
 .bp_external_decl_rendered .bp_external_decl_body > :first-child {
@@ -1511,8 +1516,12 @@ a.bp_code_origin:hover {
   margin-bottom: 0;
 }
 
-.bp_external_decl_rendered .bp_external_decl_section + .bp_external_decl_section {
-  margin-top: 0.75rem;
+.bp_external_decl_rendered .bp_external_decl_section {
+  margin-top: 0.6rem;
+}
+
+.bp_external_decl_rendered .bp_external_decl_body > .bp_external_decl_section:first-child {
+  margin-top: 0;
 }
 
 .bp_external_decl_rendered .bp_external_decl_section_label {
@@ -1534,14 +1543,27 @@ a.bp_code_origin:hover {
   margin-top: 0.15rem;
 }
 
+/* A doc that does not fit beside its member wraps under it, indented, so it stays
+   with its member rather than reading as the next one. */
 .bp_external_decl_rendered .constructor,
 .bp_external_decl_rendered .subdocs {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   column-gap: 1rem;
-  padding: 0;
+  padding: 0 0 0 1.25rem;
   border: 0;
+}
+
+.bp_external_decl_rendered .constructor > .name-and-type,
+.bp_external_decl_rendered .subdocs > .name-and-type {
+  margin-left: -1.25rem;
+}
+
+/* The member's own name, its first token, stands out from its type. */
+.bp_external_decl_rendered .name-and-type > .const.token:first-child,
+.bp_external_decl_rendered .name-and-type > .inter-text:first-child + .const.token {
+  font-weight: 700;
 }
 
 .bp_external_decl_rendered .constructor > .docs,
@@ -1605,10 +1627,10 @@ a.bp_code_origin:hover {
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  color: var(--bp-color-text-subtle);
   font-family: var(--verso-text-font-family, inherit);
-  font-size: 0.98em;
-  line-height: 1.6;
+  font-size: 0.9em;
+  line-height: 1.55;
   overflow: visible;
   max-height: none;
   max-width: none;
