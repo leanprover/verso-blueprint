@@ -13,46 +13,37 @@ public import VersoBlueprintRuntime.PopupPlacement
 public section
 
 /-!
-Shared DOM helpers and temporary host-bridge bindings for `VersoBlueprintVir.PageUi`.
+Shared DOM helpers and RAII `DomScope` for `VersoBlueprintVir.PageUi`.
 
-Helpers marked `TEMPORARY` cover the 5 DOM gaps reported to `lean-vir` before
-`v4.37.0-rc2` (`capture`-phase listeners, `MouseEvent`/`FocusEvent.relatedTarget`/
-`detail`/`clientX`/`clientY`, `Element.isConnected`/`offsetParent`/scroll metrics,
-and `Js.strictEqual`). Once `v4.37.0-rc2` lands, they collapse into direct
-`Vir.Browser` calls.
+Built directly on `Vir.Browser` nominal DOM views (`Element`, `HTMLElement`,
+`HTMLDetailsElement`, `EventTarget`, `MouseEvent`, `FocusEvent`, `DOMRect`),
+`CoeOut` upcasts, inherited dot notation, and nominal `Js.String`.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 
 /-- Host callbacks supplied once by JS during VIR-2a (retired in VIR-2b when render/data move to Lean). -/
 structure HostBridge where
   /-- `resolvePreview(key, opts)` -> `Promise<BlueprintPreviewResult>` -/
-  resolvePreview : Js.Function2 (Js String) Js.Any (Js.Promise Js.Any)
+  resolvePreview : Js.Function2 Js.String Js.Any (Js.Promise Js.Any)
   /-- `renderHtmlInto(target, html, opts)` -/
-  renderHtmlInto : Js.Function3 (Js Element) (Js String) Js.Any Unit
+  renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
-  hydrate : Js.Function2 (Js Element) Js.Any Unit
+  hydrate : Js.Function2 Element Js.Any Unit
   /-- `parseJson(raw)` -> parsed JS value or `null` -/
-  parseJson : Js.Function1 (Js String) Js.Any
-  /-- TEMPORARY until `Vir.Browser` adds capture-phase `addEventListener`. -/
-  addCaptureListener : Js.Function3 Js.Any (Js String) (Js EventListener) Unit
-  /-- TEMPORARY until `Vir.Browser` adds capture-phase `removeEventListener`. -/
-  removeCaptureListener : Js.Function3 Js.Any (Js String) (Js EventListener) Unit
-  /-- TEMPORARY until `Vir.Browser` exposes `Element.getClientRects` / `Element.attributes` / `HTMLElement.tabIndex`. -/
-  copyRowLinkAttrs : Js.Function2 (Js Element) (Js Element) Unit
-  /-- TEMPORARY until `Vir.Browser` exposes `Element.getClientRects`. -/
-  hasClientRects : Js.Function1 (Js Element) (Js Bool)
-  /-- TEMPORARY until `Vir.Browser` exposes `HTMLElement.setTabIndex`. -/
-  setTabIndex : Js.Function2 (Js Element) (Js Float) Unit
+  parseJson : Js.Function1 Js.String Js.Any
+  /-- Copies arbitrary link attributes (`Element.attributes` NamedNodeMap is not yet bound). -/
+  copyRowLinkAttrs : Js.Function2 Element Element Unit
 
-def jsStr (s : String) : DomM (Js String) :=
+def jsStr (s : String) : DomM Js.String :=
   JsValue.ofString s
 
-def jsNullStr (s : String) : DomM (Js.Nullable (Js String)) := do
+def jsNullStr (s : String) : DomM (Js.Nullable Js.String) := do
   return Js.Nullable.ofJs (← jsStr s)
 
 @[inline] def toAny {α : Type} [JsHandleView α] (v : α) : Js.Any :=
@@ -68,7 +59,7 @@ def jsField (obj : @& Js.Object) (name : String) : DomM Js.Any := do
 
 def jsStringField (obj : Js.Any) (name : String) : DomM String := do
   let raw ← Js.Object.get obj (← jsStr name)
-  match ← Js.cast? (target := Js String) raw with
+  match ← Js.cast? (target := Js.String) raw with
   | some s => JsValue.toString s
   | none => return ""
 
@@ -101,128 +92,126 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
     parseJson := ← getFn "parseJson"
-    addCaptureListener := ← getFn "addCaptureListener"
-    removeCaptureListener := ← getFn "removeCaptureListener"
     copyRowLinkAttrs := ← getFn "copyRowLinkAttrs"
-    hasClientRects := ← getFn "hasClientRects"
-    setTabIndex := ← getFn "setTabIndex"
   }
 
-def setAttr (el : @& Js Element) (name value : String) : DomM Unit := do
-  Element.setAttribute el (← jsStr name) (← jsStr value)
+def setAttr (el : @& Element) (name value : String) : DomM Unit := do
+  el.setAttribute (← jsStr name) (← jsStr value)
 
-def removeAttr (el : @& Js Element) (name : String) : DomM Unit := do
-  Element.removeAttribute el (← jsStr name)
+def removeAttr (el : @& Element) (name : String) : DomM Unit := do
+  el.removeAttribute (← jsStr name)
 
-def getAttr (el : @& Js Element) (name : String) : DomM String := do
-  match Js.Nullable.toOption (← Element.getAttribute el (← jsStr name)) with
+def getAttr (el : @& Element) (name : String) : DomM String := do
+  match Js.Nullable.toOption (← el.getAttribute (← jsStr name)) with
   | some s => JsValue.toString s
   | none => return ""
 
-def getAttrTrimmed (el : @& Js Element) (name : String) : DomM String := do
-  return Informal.BrowserString.trim (← getAttr el name)
+def getAttrTrimmed (el : @& Element) (name : String) : DomM String := do
+  match Js.Nullable.toOption (← el.getAttribute (← jsStr name)) with
+  | some s => JsValue.toString (← s.trim)
+  | none => return ""
 
-def setText (el : @& Js Element) (value : String) : DomM Unit := do
-  Element.setTextContent el (← jsNullStr value)
+def setText (el : @& Element) (value : String) : DomM Unit := do
+  el.setTextContent (← jsNullStr value)
 
-def getTextTrimmed (el : @& Js Element) : DomM String := do
-  return Informal.BrowserString.trim (← JsValue.toString (← Element.getTextContent el))
+def getTextTrimmed (el : @& Element) : DomM String := do
+  let raw ← el.getTextContent
+  JsValue.toString (← raw.trim)
 
-def setHidden (el : @& Js Element) (hidden : Bool) : DomM Unit := do
-  if hidden then
+def setHidden (el : @& Element) (hidden : Bool) : DomM Unit := do
+  if let some htmlEl := Js.Nullable.toOption (← HTMLElement.fromElementNullable el) then
+    htmlEl.setHidden (← HiddenState.ofBool hidden)
+  else if hidden then
     setAttr el "hidden" ""
   else
     removeAttr el "hidden"
 
-def isHidden (el : @& Js Element) : DomM Bool := do
-  Element.hasAttribute el (← jsStr "hidden")
+def isHidden (el : @& Element) : DomM Bool := do
+  el.hasAttribute (← js#"hidden")
 
-def setStyleProp (style : @& Js CSSStyleDeclaration) (prop value : String) : DomM Unit := do
-  CSSStyleDeclaration.setProperty style (← jsStr prop) (← jsNullStr value)
+def setStyleProp (style : @& CSSStyleDeclaration) (prop value : String) : DomM Unit := do
+  style.setProperty (← jsStr prop) (← jsNullStr value)
 
-def removeStyleProp (style : @& Js CSSStyleDeclaration) (prop : String) : DomM Unit := do
-  let _ ← CSSStyleDeclaration.removeProperty style (← jsStr prop)
+def removeStyleProp (style : @& CSSStyleDeclaration) (prop : String) : DomM Unit := do
+  let _ ← style.removeProperty (← jsStr prop)
 
-def getStyleProp (style : @& Js CSSStyleDeclaration) (prop : String) : DomM String := do
-  JsValue.toString (← CSSStyleDeclaration.getPropertyValue style (← jsStr prop))
+def getStyleProp (style : @& CSSStyleDeclaration) (prop : String) : DomM String := do
+  JsValue.toString (← style.getPropertyValue (← jsStr prop))
 
-def querySel (el : @& Js Element) (selector : String) : DomM (Option (Js Element)) := do
-  return Js.Nullable.toOption (← Element.querySelector el (← jsStr selector))
+def querySel (el : @& Element) (selector : String) : DomM (Option Element) := do
+  return Js.Nullable.toOption (← el.querySelector (← jsStr selector))
 
-def docQuerySel (doc : @& Js Document) (selector : String) : DomM (Option (Js Element)) := do
-  return Js.Nullable.toOption (← Document.querySelector doc (← jsStr selector))
+def docQuerySel (doc : @& Document) (selector : String) : DomM (Option Element) := do
+  return Js.Nullable.toOption (← doc.querySelector (← jsStr selector))
 
-def querySelAllArray (el : @& Js Element) (selector : String) : DomM (Array (Js Element)) := do
-  Js.NodeList.toLeanArray (← Element.querySelectorAll el (← jsStr selector))
+def querySelAllArray (el : @& Element) (selector : String) : DomM (Array Element) := do
+  Js.NodeList.toLeanArray (← el.querySelectorAll (← jsStr selector))
 
-def docQuerySelAllArray (doc : @& Js Document) (selector : String) : DomM (Array (Js Element)) := do
-  Js.NodeList.toLeanArray (← Document.querySelectorAll doc (← jsStr selector))
+def docQuerySelAllArray (doc : @& Document) (selector : String) : DomM (Array Element) := do
+  Js.NodeList.toLeanArray (← doc.querySelectorAll (← jsStr selector))
 
-def matchesSel (el : @& Js Element) (selector : String) : DomM Bool := do
-  Element.matchesSelector el (← jsStr selector)
+def matchesSel (el : @& Element) (selector : String) : DomM Bool := do
+  el.matchesSelector (← jsStr selector)
 
-def closestEl (el : @& Js Element) (selector : String) : DomM (Option (Js Element)) := do
-  return Js.Nullable.toOption (← Element.closest el (← jsStr selector))
+def closestEl (el : @& Element) (selector : String) : DomM (Option Element) := do
+  return Js.Nullable.toOption (← el.closest (← jsStr selector))
 
-def elContains (parent child : @& Js Element) : DomM Bool :=
-  Element.contains parent (Js.Nullable.ofJs (Element.toNode child))
+def elContains (parent child : @& Element) : DomM Bool :=
+  parent.contains (Js.Nullable.ofJs (child : DOMNode))
 
-/-- Exact DOM element identity without requiring `Js.strictEqual` (`a.contains(b) && b.contains(a)`). -/
-def sameElement (a b : @& Js Element) : DomM Bool := do
-  if ← elContains a b then
-    elContains b a
-  else
-    return false
-
-def createEl (doc : @& Js Document) (tag : String) (cls : String := "")
-    (text? : Option String := none) : DomM (Js Element) := do
-  let el ← Document.createElement doc (← jsStr tag)
+def createEl (doc : @& Document) (tag : String) (cls : String := "")
+    (text? : Option String := none) : DomM Element := do
+  let el ← doc.createElement (← jsStr tag)
   if !cls.isEmpty then setAttr el "class" cls
   if let some t := text? then setText el t
   return el
 
-def clearChildren (el : @& Js Element) : DomM Unit := do
+def clearChildren (el : @& Element) : DomM Unit := do
   let emptyArr ← Js.Array.empty
-  Element.replaceChildren el emptyArr
+  el.replaceChildren emptyArr
 
-def addClass (el : @& Js Element) (cls : String) : DomM Unit := do
-  let list ← Element.getClassList el
-  DOMTokenList.add list (← jsStr cls)
+def addClass (el : @& Element) (cls : String) : DomM Unit := do
+  (← el.getClassList).add (← jsStr cls)
 
-def removeClass (el : @& Js Element) (cls : String) : DomM Unit := do
-  let list ← Element.getClassList el
-  DOMTokenList.remove list (← jsStr cls)
+def removeClass (el : @& Element) (cls : String) : DomM Unit := do
+  (← el.getClassList).remove (← jsStr cls)
 
-def toggleClass (el : @& Js Element) (cls : String) (force : Bool) : DomM Unit := do
+def toggleClass (el : @& Element) (cls : String) (force : Bool) : DomM Unit := do
   if force then addClass el cls else removeClass el cls
 
-def readElementRect (el : @& Js Element) : DomM Rect := do
-  let r ← Element.getBoundingClientRect el
+def readElementRect (el : @& Element) : DomM Rect := do
+  let r ← el.getBoundingClientRect
   return {
-    left := ← DOMRect.getLeft r
-    top := ← DOMRect.getTop r
-    right := ← DOMRect.getRight r
-    bottom := ← DOMRect.getBottom r
+    left := ← r.getLeft
+    top := ← r.getTop
+    right := ← r.getRight
+    bottom := ← r.getBottom
   }
 
-/-- TEMPORARY until `Vir.Browser` exposes `Element.isConnected`. -/
-def isElementConnected (el : @& Js Element) : DomM Bool :=
-  jsBoolField (toAny el) "isConnected"
+def eventRelatedTarget? (ev : @& Event) : DomM (Option Element) := do
+  let target? ←
+    if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+      pure (Js.Nullable.toOption (← me.getRelatedTarget))
+    else if let some fe := Js.Nullable.toOption (← FocusEvent.fromEventNullable ev) then
+      pure (Js.Nullable.toOption (← fe.getRelatedTarget))
+    else
+      pure none
+  match target? with
+  | some t => t.asElement
+  | none => return none
 
-/-- TEMPORARY until `Vir.Browser` exposes `MouseEvent`/`FocusEvent.relatedTarget`. -/
-def eventRelatedTarget? (ev : @& Js Event) : DomM (Option (Js Element)) := do
-  let raw ← Js.Object.get ev (← jsStr "relatedTarget")
-  Element.fromAny raw
+def eventDetail (ev : @& Event) : DomM Float := do
+  if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+    me.getDetail
+  else
+    return (0 : Float)
 
-/-- TEMPORARY until `Vir.Browser` exposes `MouseEvent.detail`. -/
-def eventDetail (ev : @& Js Event) : DomM Float :=
-  jsFloatField (toAny ev) "detail"
-
-/-- TEMPORARY until `Vir.Browser` exposes `MouseEvent.clientX`/`clientY`. -/
-def eventClientXY? (ev : @& Js Event) : DomM (Option (Float × Float)) := do
-  match ← jsFloatField? (toAny ev) "clientX", ← jsFloatField? (toAny ev) "clientY" with
-  | some x, some y => return some (x, y)
-  | _, _ => return none
+def eventClientXY? (ev : @& Event) : DomM (Option (Float × Float)) := do
+  if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+    let x ← me.getClientX
+    let y ← me.getClientY
+    if x.isFinite && y.isFinite then return some (x, y)
+  return none
 
 /-- Parse leading CSS pixel number (e.g. `"12px"`, `"1.5px"`, `"0px"`). -/
 def parseCssPx (raw : String) : Float := Id.run do
@@ -288,9 +277,9 @@ def escapeHtml (text : String) : String := Id.run do
     | other => out := out.push other
   return out
 
-def focusElement (el : @& Js Element) : DomM Unit := do
+def focusElement (el : @& Element) : DomM Unit := do
   if let some htmlEl := Js.Nullable.toOption (← HTMLElement.fromElementNullable el) then
-    HTMLElement.focus htmlEl
+    htmlEl.focus
 
 /-- Lightweight RAII disposer stack for DOM listeners and observers.
 Disposers run in LIFO order with `MonadFinally` isolation, and `dispose` is idempotent. -/
@@ -317,40 +306,14 @@ def DomScope.dispose (scope : DomScope) : DomM Unit := do
         runReverse k
   runReverse disposers.size
 
-def DomScope.onElement (scope : DomScope) (el : Js Element) (eventType : String)
-    (handler : Js Event → DomM Unit) : DomM Unit := do
+/-- Attach a DOM listener to any `EventTarget` (`Element`, `Document`, `Window` via `CoeOut`),
+recording its matching removal in `scope`. -/
+def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
+    (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
   let listener ← EventListener.ofLean handler
   let evName ← jsStr eventType
-  Element.addEventListener el evName listener
-  scope.addDisposer (Element.removeEventListener el evName listener)
-
-def DomScope.onDocument (scope : DomScope) (doc : Js Document) (eventType : String)
-    (handler : Js Event → DomM Unit) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  Document.addEventListener doc evName listener
-  scope.addDisposer (Document.removeEventListener doc evName listener)
-
-def DomScope.onWindow (scope : DomScope) (win : Js Window) (eventType : String)
-    (handler : Js Event → DomM Unit) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  Window.addEventListener win evName listener
-  scope.addDisposer (Window.removeEventListener win evName listener)
-
-def DomScope.onDocumentCapture (scope : DomScope) (bridge : HostBridge) (doc : Js Document)
-    (eventType : String) (handler : Js Event → DomM Unit) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  Js.Function.call3Void bridge.addCaptureListener (toAny doc) evName listener
-  scope.addDisposer (Js.Function.call3Void bridge.removeCaptureListener (toAny doc) evName listener)
-
-def DomScope.onWindowCapture (scope : DomScope) (bridge : HostBridge) (win : Js Window)
-    (eventType : String) (handler : Js Event → DomM Unit) : DomM Unit := do
-  let listener ← EventListener.ofLean handler
-  let evName ← jsStr eventType
-  Js.Function.call3Void bridge.addCaptureListener (toAny win) evName listener
-  scope.addDisposer (Js.Function.call3Void bridge.removeCaptureListener (toAny win) evName listener)
+  target.addEventListenerWithCapture evName listener capture
+  scope.addDisposer (target.removeEventListenerWithCapture evName listener capture)
 
 def openTargetDetails (targetId : String) : DomM Bool := do
   let id ←
@@ -358,21 +321,24 @@ def openTargetDetails (targetId : String) : DomM Bool := do
       pure targetId
     else do
       let win ← Window.current
-      let loc ← Window.getLocation win
-      let hash ← JsValue.toString (← Location.getHash loc)
+      let loc ← win.getLocation
+      let hash ← JsValue.toString (← loc.getHash)
       pure (Informal.BrowserString.decodeHashFragment hash)
   if id.isEmpty then
     return false
   let doc ← Document.current
-  let some target := Js.Nullable.toOption (← Document.getElementById doc (← jsStr id))
+  let some target := Js.Nullable.toOption (← doc.getElementById (← jsStr id))
     | return false
   let details? ←
     if ← matchesSel target "details" then pure (some target)
     else closestEl target "details"
   match details? with
   | none => return false
-  | some details =>
-    setAttr details "open" ""
+  | some detailsEl =>
+    if let some details := Js.Nullable.toOption (← HTMLDetailsElement.fromElementNullable detailsEl) then
+      details.setOpen true
+    else
+      setAttr detailsEl "open" ""
     return true
 
 end VersoBlueprint.Vir.PageUi

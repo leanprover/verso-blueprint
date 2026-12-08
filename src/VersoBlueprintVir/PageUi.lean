@@ -40,12 +40,12 @@ structure PageController where
 
 def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let bridge ← parseHostBridge bridgeObj
-  let tracker ← PlacementTracker.create bridge
-  let registry ← RuntimeRef.new (#[] : Array (Js Element × DomM Unit))
+  let tracker ← PlacementTracker.create
+  let registry ← RuntimeRef.new (#[] : Array (Element × DomM Unit))
   let scope ← DomScope.create
   let _ ← openTargetDetails ""
   let win ← Window.current
-  scope.onWindow win "hashchange" fun _ => do
+  scope.on win "hashchange" fun _ => do
     let _ ← openTargetDetails ""
   let inline? ← mountInlinePreview bridge tracker registry
   let relations ← mountRelationPanels bridge tracker registry
@@ -66,10 +66,10 @@ def PageController.dispose (ctrl : PageController) : DomM Unit := do
       finally
         ctrl.registry.set #[]
 
-def PageController.hideAllPopups (ctrl : PageController) (root? : Option (Js Element)) : DomM Unit :=
+def PageController.hideAllPopups (ctrl : PageController) (root? : Option Element) : DomM Unit :=
   hidePreviewSurfaces ctrl.tracker ctrl.registry root?
 
-def PageController.refreshTemplates (ctrl : PageController) (root? : Option (Js Element)) : DomM Nat :=
+def PageController.refreshTemplates (ctrl : PageController) (root? : Option Element) : DomM Nat :=
   bindTemplatePreviewDescriptors ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope root?
 
 end VersoBlueprint.Vir.PageUi

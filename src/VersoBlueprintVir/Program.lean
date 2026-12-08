@@ -14,6 +14,7 @@ public import Vir.Browser
 public import Vir.Js
 
 open VersoBlueprint.Runtime.ManifestPolicy
+open scoped Lean.Vir.Js
 
 /-- Production external-markup selection policy via typed VIR call (zero JSON). -/
 @[vir_export]
@@ -35,7 +36,7 @@ private def jsIsPresent (value : Lean.Vir.Js.Any) : Lean.Vir.RuntimeM Bool := do
 private def jsStringField? (obj : Lean.Vir.Js.Any) (field : String) :
     Lean.Vir.RuntimeM (Option String) := do
   let raw ← Lean.Vir.Js.Object.get obj (← Lean.Vir.JsValue.ofString field)
-  match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js String) raw with
+  match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js.String) raw with
   | some s => return some (← Lean.Vir.JsValue.toString s)
   | none => return none
 
@@ -73,7 +74,7 @@ private def readCandidateArray (indexObj : @& Lean.Vir.Js.Object) (key : String)
     Lean.Vir.RuntimeM (Array EntryMeta) := do
   let raw ← Lean.Vir.Js.Object.get indexObj (← Lean.Vir.JsValue.ofString key)
   if !(← jsIsPresent raw) then return #[]
-  let lenRaw ← Lean.Vir.Js.Object.get raw (← Lean.Vir.JsValue.ofString "length")
+  let lenRaw ← Lean.Vir.Js.Object.get raw (← js#"length")
   let len ← match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js Float) lenRaw with
     | some f => pure (← Lean.Vir.JsValue.toFloat f).toUInt32.toNat
     | none => return #[]
@@ -129,7 +130,7 @@ public def VersoBlueprint.PageUi.createPreviewPanel
     (id roleClass eyebrowText closeLabel mode placement : String)
     (parent : @& Lean.Vir.Js.Any)
     (append : Bool) :
-    Lean.Vir.Browser.DomM (Lean.Vir.Js Lean.Vir.Browser.Element) := do
+    Lean.Vir.Browser.DomM Lean.Vir.Browser.Element := do
   let parent? ← Lean.Vir.Browser.Element.fromAny parent
   VersoBlueprint.Vir.PageUi.createPreviewPanel id roleClass eyebrowText closeLabel mode placement parent? append
 
@@ -141,7 +142,7 @@ public def VersoBlueprint.PageUi.previewMessageHtml (kind title detail : String)
 /-- Compute and apply anchored panel placement directly in `DomM`. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.computeAndApplyPlacement
-    (panel anchor : @& Lean.Vir.Js Lean.Vir.Browser.Element)
+    (panel anchor : @& Lean.Vir.Browser.Element)
     (vertical : Bool) (margin offset : Float) (previousSide : String) :
     Lean.Vir.Browser.DomM String := do
   let res? ← VersoBlueprint.Vir.PageUi.computeAndApplyPlacementRect
@@ -152,7 +153,7 @@ public def VersoBlueprint.PageUi.computeAndApplyPlacement
 /-- Clear inline placement styles and caps directly in `DomM` (`MonadFinally`). -/
 @[vir_export]
 public def VersoBlueprint.PageUi.clearPlacement
-    (panel : @& Lean.Vir.Js Lean.Vir.Browser.Element) :
+    (panel : @& Lean.Vir.Browser.Element) :
     Lean.Vir.Browser.DomM Unit :=
   VersoBlueprint.Vir.PageUi.clearPlacement panel
 
@@ -163,7 +164,6 @@ public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController bridge
-  let obj ← Lean.Vir.Js.Object.empty
   let hideAllFn ← Lean.Vir.Js.Function.ofLeanVoid fun (rootVal : Lean.Vir.Js.Any) => Lean.Vir.Browser.DomM.toRuntime do
     let root? ← Lean.Vir.Browser.Element.fromAny rootVal
     ctrl.hideAllPopups root?
@@ -178,7 +178,7 @@ public def VersoBlueprint.PageUi.mountPage
         let sideStr ← VersoBlueprint.Vir.PageUi.jsStringField optsVal "side"
         let margin := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "margin").getD (12 : Float)
         let offset := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "offset").getD (8 : Float)
-        let boundaryRaw ← Lean.Vir.Js.Object.get optsVal (← VersoBlueprint.Vir.PageUi.jsStr "boundary")
+        let boundaryRaw ← Lean.Vir.Js.Object.get optsVal (← js#"boundary")
         let boundary? ← Lean.Vir.Browser.Element.fromAny boundaryRaw
         pure (sideStr != "beside", margin, offset, boundary?)
       else
@@ -187,17 +187,16 @@ public def VersoBlueprint.PageUi.mountPage
     | none =>
       return Lean.Vir.Js.erase (← Lean.Vir.Js.Nullable.null (α := Lean.Vir.Js.Any))
     | some placed =>
-      let resObj ← Lean.Vir.Js.Object.empty
-      Lean.Vir.Js.Object.set resObj (← VersoBlueprint.Vir.PageUi.jsStr "left")
-        (← Lean.Vir.JsValue.ofFloat placed.left)
-      Lean.Vir.Js.Object.set resObj (← VersoBlueprint.Vir.PageUi.jsStr "top")
-        (← Lean.Vir.JsValue.ofFloat placed.top)
-      Lean.Vir.Js.Object.set resObj (← VersoBlueprint.Vir.PageUi.jsStr "side")
-        (← VersoBlueprint.Vir.PageUi.jsStr placed.side)
+      let resObj ← js%{
+        "left" := ← Lean.Vir.JsValue.ofFloat placed.left,
+        "top" := ← Lean.Vir.JsValue.ofFloat placed.top,
+        "side" := ← Lean.Vir.JsValue.ofString placed.side
+      }
       return Lean.Vir.Js.erase resObj
   let disposeFn ← Lean.Vir.Js.Function.ofLean0Void (Lean.Vir.Browser.DomM.toRuntime ctrl.dispose)
-  Lean.Vir.Js.Object.set obj (← VersoBlueprint.Vir.PageUi.jsStr "hideAll") hideAllFn
-  Lean.Vir.Js.Object.set obj (← VersoBlueprint.Vir.PageUi.jsStr "refreshTemplates") refreshTemplatesFn
-  Lean.Vir.Js.Object.set obj (← VersoBlueprint.Vir.PageUi.jsStr "placeAnchoredPanel") placeFn
-  Lean.Vir.Js.Object.set obj (← VersoBlueprint.Vir.PageUi.jsStr "dispose") disposeFn
-  return obj
+  js%{
+    "hideAll" := hideAllFn,
+    "refreshTemplates" := refreshTemplatesFn,
+    "placeAnchoredPanel" := placeFn,
+    "dispose" := disposeFn
+  }

@@ -20,6 +20,7 @@ Replaces `src/VersoBlueprint/Informal/Block/relation-panel.mjs`.
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
@@ -45,11 +46,11 @@ private structure RelationRow where
   href : String
   initialActive : Bool
   current : Bool
-  element : Js Element
+  element : Element
 
 private def jsArrayLen (arr : Js.Any) : DomM Nat := do
   if !(← jsIsPresent arr) then return 0
-  let raw ← Js.Object.get arr (← jsStr "length")
+  let raw ← Js.Object.get arr (← js#"length")
   match ← Js.cast? (target := Js Float) raw with
   | some f => return (← JsValue.toFloat f).toUInt32.toNat
   | none => return 0
@@ -58,7 +59,7 @@ private def jsArrayGet (arr : Js.Any) (idx : Nat) : DomM Js.Any := do
   Js.Object.get arr (← jsStr (toString idx))
 
 private def jsAsString (v : Js.Any) : DomM String := do
-  match ← Js.cast? (target := Js String) v with
+  match ← Js.cast? (target := Js.String) v with
   | some s => JsValue.toString s
   | none => return ""
 
@@ -67,7 +68,7 @@ private def jsAsBool (v : Js.Any) : DomM Bool := do
   | some b => JsValue.toBool b
   | none => return false
 
-private def createStatusMark (doc : @& Js Document) (statusVal : Js.Any) : DomM (Js Element) := do
+private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
   setAttr mark "aria-hidden" "true"
   if (← jsArrayLen statusVal) >= 2 then
@@ -76,12 +77,12 @@ private def createStatusMark (doc : @& Js Document) (statusVal : Js.Any) : DomM 
     if !sym.isEmpty && !clsSuffix.isEmpty then
       addClass mark s!"bp_code_link_status_{clsSuffix}"
       let symEl ← createEl doc "span" "bp_code_status_symbol" (some sym)
-      let _ ← Element.appendChild mark symEl
+      let _ ← mark.appendChild symEl
   return mark
 
 /-- Build one relation list `<li>` matching `RelatedPanel.panelEntryDataHtml`:
 `[title, previewKey?, label, href?, badgeCodes, active, status?, current]`. -/
-private def createRelationRow (doc : @& Js Document) (idx : Nat) (entry : Js.Any) :
+private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
     DomM (Option RelationRow) := do
   if (← jsArrayLen entry) == 0 then return none
   let title ← jsAsString (← jsArrayGet entry 0)
@@ -103,27 +104,27 @@ private def createRelationRow (doc : @& Js Document) (idx : Nat) (entry : Js.Any
   let target ← createEl doc (if isLink then "a" else "span") "bp_relation_target"
   if isLink then setAttr target "href" href
   if !label.isEmpty then setAttr target "title" label
-  let _ ← Element.appendChild target (← createStatusMark doc statusVal)
+  let _ ← target.appendChild (← createStatusMark doc statusVal)
   let nameText := if title.isEmpty then label else title
-  let _ ← Element.appendChild target (← createEl doc "span" "bp_relation_target_name" (some nameText))
+  let _ ← target.appendChild (← createEl doc "span" "bp_relation_target_name" (some nameText))
   if current then
-    let _ ← Element.appendChild target (← createEl doc "span" "bp_relation_current_tag" (some "this block"))
+    let _ ← target.appendChild (← createEl doc "span" "bp_relation_current_tag" (some "this block"))
   let badgeCount ← jsArrayLen badgesVal
   for bi in [:badgeCount] do
     let code ← jsAsString (← jsArrayGet badgesVal bi)
     if let some (cls, bTitle, bText) := relationBadgeSpec? code then
       let badge ← createEl doc "span" s!"bp_relation_axis_badge {cls}" (some bText)
       setAttr badge "title" bTitle
-      let _ ← Element.appendChild target badge
-  let _ ← Element.appendChild item target
+      let _ ← target.appendChild badge
+  let _ ← item.appendChild target
   return some { index := idx, title, previewKey, label, href, initialActive, current, element := item }
 
-private def readRelationEntries (bridge : HostBridge) (wrap : @& Js Element) :
+private def readRelationEntries (bridge : HostBridge) (wrap : @& Element) :
     DomM (Array RelationRow) := do
   let some script ← querySel wrap ":scope > script.bp-relation-entries"
     | return #[]
   let raw ← getTextTrimmed script
-  Element.remove script
+  script.remove
   if raw.isEmpty then return #[]
   let parsed ← Js.Function.call bridge.parseJson (← jsStr raw)
   let len ← jsArrayLen parsed
@@ -135,25 +136,25 @@ private def readRelationEntries (bridge : HostBridge) (wrap : @& Js Element) :
   return rows
 
 private structure RelationView where
-  panel : Js Element
+  panel : Element
   surface : PreviewSurface
   rows : Array RelationRow
-  headingStatus? : Option (Js Element)
-  headingBadges? : Option (Js Element)
+  headingStatus? : Option Element
+  headingBadges? : Option Element
 
 private structure RelationCtx where
   bridge : HostBridge
   tracker : PlacementTracker
   registry : DismissRegistry
   panelCounterRef : RuntimeRef Nat
-  wrap : Js Element
-  chip : Js Element
+  wrap : Element
+  chip : Element
   configuredMode : String
   inSlide : Bool
   loadingHtml : String
   stateRef : RuntimeRef RelationPopupState
   viewRef : RuntimeRef (Option RelationView)
-  hideTimerRef : RuntimeRef (Option (Js Timeout))
+  hideTimerRef : RuntimeRef (Option Timeout)
   viewScope : DomScope
   openScope : DomScope
 
@@ -163,7 +164,7 @@ private def RelationCtx.cancelHide (ctx : RelationCtx) : DomM Unit := do
     Timer.clearTimeout tok
   ctx.stateRef.modify RelationPopupState.cancelHide
 
-private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option (Js Element)) : DomM Bool := do
+private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element) : DomM Bool := do
   let some node := node? | return false
   if ← elContains ctx.chip node then return true
   if let some v ← ctx.viewRef.get then
@@ -186,13 +187,13 @@ private def RelationCtx.closePopup (ctx : RelationCtx) : DomM Unit := do
   if !wasOpen then return ()
   let some v ← ctx.viewRef.get | return ()
   let doc ← Document.current
-  let hadFocus ← match Js.Nullable.toOption (← Document.getActiveElement doc) with
+  let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
     | some active => elContains v.panel active
     | none => pure false
   ctx.hidePanelDom v
   if hadFocus then focusElement ctx.chip
 
-private def RelationCtx.scheduleHide (ctx : RelationCtx) (ev : Js Event) : DomM Unit := do
+private def RelationCtx.scheduleHide (ctx : RelationCtx) (ev : Event) : DomM Unit := do
   let related? ← eventRelatedTarget? ev
   let within ← ctx.withinPopup related?
   let gen? ← ctx.stateRef.modifyGet fun s =>
@@ -216,12 +217,12 @@ private def showRowMarks (v : RelationView) (row : RelationRow) : DomM Unit := d
   let (some hs, some hb) := (v.headingStatus?, v.headingBadges?) | return ()
   clearChildren hs
   if let some st ← querySel row.element ".bp_relation_status" then
-    let cloned ← Element.cloneNode st true
-    let _ ← Element.appendChild hs cloned
+    let cloned ← st.cloneNode true
+    let _ ← hs.appendChild cloned
   clearChildren hb
   for badge in ← querySelAllArray row.element ".bp_relation_axis_badge" do
-    let cloned ← Element.cloneNode badge true
-    let _ ← Element.appendChild hb cloned
+    let cloned ← badge.cloneNode true
+    let _ ← hb.appendChild cloned
 
 private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) : DomM Unit := do
   if row.current then return ()
@@ -231,8 +232,8 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   for other in v.rows do
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
   let noHydrateOpts ← Js.Object.empty
-  Js.Object.set noHydrateOpts (← jsStr "hydrate") (toAny (← JsValue.ofBool false))
-  Js.Object.set noHydrateOpts (← jsStr "renderMath") (toAny (← JsValue.ofBool false))
+  Js.Object.set noHydrateOpts (← js#"hydrate") (toAny (← JsValue.ofBool false))
+  Js.Object.set noHydrateOpts (← js#"renderMath") (toAny (← JsValue.ofBool false))
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
     else relationDiagnosticHtml "This block has no rendered preview."
@@ -248,7 +249,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     if !(← ctx.stateRef.get).shouldRenderRow token then return ()
     let ok ← jsBoolField res "ok"
     let resultTitle ← do
-      let entry ← Js.Object.get res (← jsStr "manifestEntry")
+      let entry ← Js.Object.get res (← js#"manifestEntry")
       if ← jsIsPresent entry then
         pure (Informal.BrowserString.trim (← jsStringField entry "title"))
       else
@@ -309,27 +310,27 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let doc ← Document.current
   let some bodyEl ← querySel panel ".bp_preview_panel_body" | return none
   if !note.isEmpty then
-    let _ ← Element.appendChild bodyEl (← createEl doc "div" "bp_relation_note" (some note))
+    let _ ← bodyEl.appendChild (← createEl doc "div" "bp_relation_note" (some note))
   let list ← createEl doc "ul" "bp_relation_list"
   for row in rows do
-    let _ ← Element.appendChild list row.element
+    let _ ← list.appendChild row.element
   let preview ← createEl doc "section" "bp_relation_preview"
   let heading ← createEl doc "div" "bp_relation_preview_heading"
   let headingStatus ← createEl doc "span" "bp_relation_preview_status"
   let headingBadges ← createEl doc "span" "bp_relation_preview_badges"
-  if single then let _ ← Element.appendChild heading headingStatus
-  let _ ← Element.appendChild heading (← createEl doc "span" "bp_relation_preview_title")
-  if single then let _ ← Element.appendChild heading headingBadges
+  if single then let _ ← heading.appendChild headingStatus
+  let _ ← heading.appendChild (← createEl doc "span" "bp_relation_preview_title")
+  if single then let _ ← heading.appendChild headingBadges
   let previewLabel ← createEl doc "a" "bp_relation_preview_label"
   setHidden previewLabel true
-  let _ ← Element.appendChild heading previewLabel
-  let _ ← Element.appendChild preview heading
-  let _ ← Element.appendChild preview (← createEl doc "div" "bp_relation_preview_body")
-  let _ ← Element.appendChild bodyEl list
-  let _ ← Element.appendChild bodyEl preview
+  let _ ← heading.appendChild previewLabel
+  let _ ← preview.appendChild heading
+  let _ ← preview.appendChild (← createEl doc "div" "bp_relation_preview_body")
+  let _ ← bodyEl.appendChild list
+  let _ ← bodyEl.appendChild preview
 
   let hydrateOpts ← Js.Object.empty
-  Js.Object.set hydrateOpts (← jsStr "renderMath") (toAny (← JsValue.ofBool false))
+  Js.Object.set hydrateOpts (← js#"renderMath") (toAny (← JsValue.ofBool false))
   Js.Function.call2Void ctx.bridge.hydrate panel (toAny hydrateOpts)
 
   let some surface ← createPreviewSurface ctx.bridge ctx.tracker ctx.registry panel
@@ -346,15 +347,15 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   }
   for row in rows do
     if !row.current then
-      ctx.viewScope.onElement row.element "mouseenter" fun _ => ctx.activateRow view row
-      ctx.viewScope.onElement row.element "focusin" fun _ => ctx.activateRow view row
-  ctx.viewScope.onElement panel "mouseenter" fun _ => ctx.cancelHide
+      ctx.viewScope.on row.element "mouseenter" fun _ => ctx.activateRow view row
+      ctx.viewScope.on row.element "focusin" fun _ => ctx.activateRow view row
+  ctx.viewScope.on panel "mouseenter" fun _ => ctx.cancelHide
   if ctx.configuredMode == "hover" then
-    ctx.viewScope.onElement panel "mouseleave" ctx.scheduleHide
+    ctx.viewScope.on panel "mouseleave" ctx.scheduleHide
   ctx.viewRef.set (some view)
   return some view
 
-private def RelationCtx.focusPopup (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
+private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
   let selectors := #[
     ".bp_relation_item:not(.bp_relation_item_current) > a.bp_relation_target",
     "a.bp_relation_preview_label[href]",
@@ -362,10 +363,10 @@ private def RelationCtx.focusPopup (ctx : RelationCtx) (v : RelationView) : DomM
   ]
   for sel in selectors do
     if let some node ← querySel v.panel sel then
-      let visible ← JsValue.toBool (← Js.Function.call ctx.bridge.hasClientRects node)
-      if visible then
-        focusElement node
-        return ()
+      if let some htmlNode := Js.Nullable.toOption (← HTMLElement.fromElementNullable node) then
+        if (← (← htmlNode.getClientRects).getLength) > (0 : Float) then
+          htmlNode.focus
+          return ()
 
 private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
   (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
@@ -388,11 +389,11 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   addClass ctx.wrap "bp_relation_wrap_open"
   let doc ← Document.current
   ctx.openScope.dispose
-  ctx.openScope.onDocumentCapture ctx.bridge doc "pointerdown" fun ev => do
-    if !(← ctx.withinPopup (← Event.targetOption ev)) then ctx.closePopup
-  ctx.openScope.onDocument doc "keydown" fun ev => do
+  ctx.openScope.on doc "pointerdown" (capture := true) fun ev => do
+    if !(← ctx.withinPopup (← ev.targetOption)) then ctx.closePopup
+  ctx.openScope.on doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
-      if (← JsValue.toString (← KeyboardEvent.getKey kb)) == "Escape" then ctx.closePopup
+      if (← JsValue.toString (← kb.getKey)) == "Escape" then ctx.closePopup
   if let some row := selectedRow v.rows then
     ctx.activateRow v row
 
@@ -404,18 +405,18 @@ private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM 
     ctx.openPopup true
     if detail == (0 : Float) then
       if let some v ← ctx.viewRef.get then
-        ctx.focusPopup v
+        RelationCtx.focusPopup v
 
 private def createRelationInstance
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (panelCounterRef : RuntimeRef Nat) (wrap chip : Js Element) : DomM RelationCtx := do
+    (panelCounterRef : RuntimeRef Nat) (wrap chip : Element) : DomM RelationCtx := do
   let rawMode ← getAttr wrap "data-bp-preview-mode"
   let configuredMode := if rawMode == "hover" then "hover" else "pinned"
   let inSlide := (← closestEl wrap ".bp_slide_node").isSome
   let loadingHtml := previewMessageHtml "loading" "Loading preview" ""
   let stateRef ← RuntimeRef.new ({ configuredMode } : RelationPopupState)
   let viewRef ← RuntimeRef.new (none : Option RelationView)
-  let hideTimerRef ← RuntimeRef.new (none : Option (Js Timeout))
+  let hideTimerRef ← RuntimeRef.new (none : Option Timeout)
   let viewScope ← DomScope.create
   let openScope ← DomScope.create
   return {
@@ -434,17 +435,17 @@ def mountRelationPanels
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
   let instancesRef ← RuntimeRef.new (#[] : Array RelationCtx)
 
-  let getOrCreateInstance (wrap chip : Js Element) : DomM RelationCtx := do
+  let getOrCreateInstance (wrap chip : Element) : DomM RelationCtx := do
     for inst in ← instancesRef.get do
-      if ← sameElement inst.wrap wrap then
+      if ← Js.strictEqual inst.wrap wrap then
         return inst
     setAttr wrap "data-bp-bound" "1"
     let inst ← createRelationInstance bridge tracker registry panelCounterRef wrap chip
     instancesRef.modify (·.push inst)
     return inst
 
-  let resolveChipWrap (ev : @& Js Event) : DomM (Option (Js Element × Js Element)) := do
-    let some target ← Event.targetOption ev | return none
+  let resolveChipWrap (ev : @& Event) : DomM (Option (Element × Element)) := do
+    let some target ← ev.targetOption | return none
     let chip? ←
       if ← matchesSel target "button.bp_relation_chip" then pure (some target)
       else closestEl target "button.bp_relation_chip"
@@ -453,20 +454,20 @@ def mountRelationPanels
     return some (wrap, chip)
 
   let scope ← DomScope.create
-  scope.onDocument doc "click" fun ev => do
+  scope.on doc "click" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
-    Event.preventDefault ev
+    ev.preventDefault
     let inst ← getOrCreateInstance wrap chip
     inst.handleClick (← eventDetail ev)
-  scope.onDocument doc "mouseover" fun ev => do
+  scope.on doc "mouseover" fun ev => do
     let some (wrap, chip) ← resolveChipWrap ev | return ()
     let inst ← getOrCreateInstance wrap chip
     if inst.configuredMode == "hover" then
       inst.openPopup false
-  scope.onDocument doc "mouseout" fun ev => do
+  scope.on doc "mouseout" fun ev => do
     let some (wrap, _) ← resolveChipWrap ev | return ()
     for inst in ← instancesRef.get do
-      if ← sameElement inst.wrap wrap then
+      if ← Js.strictEqual inst.wrap wrap then
         if inst.configuredMode == "hover" then
           inst.scheduleHide ev
         return ()
@@ -482,7 +483,7 @@ def mountRelationPanels
             inst.viewScope.dispose
           finally
             if let some v ← inst.viewRef.modifyGet fun cur => (cur, none) then
-              Element.remove v.panel
+              v.panel.remove
     finally
       scope.dispose
 

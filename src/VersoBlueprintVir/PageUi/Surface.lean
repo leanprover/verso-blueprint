@@ -20,6 +20,7 @@ Replaces `src/VersoBlueprint/Commands/preview-runtime-surface.mjs`.
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
@@ -27,9 +28,9 @@ open VersoBlueprint.Runtime.PopupState
 /-- Build the shared Blueprint preview panel DOM shell (`<aside class="bp_preview_panel ...">`). -/
 def createPreviewPanel
     (id roleClass eyebrowText closeLabel mode placement : String)
-    (parent? : Option (Js Element)) (append : Bool) : DomM (Js Element) := do
+    (parent? : Option Element) (append : Bool) : DomM Element := do
   let doc ← Document.current
-  let panel ← Document.createElement doc (← jsStr "aside")
+  let panel ← doc.createElement (← js#"aside")
   if !id.isEmpty then setAttr panel "id" id
   let panelClass :=
     if roleClass.isEmpty then "bp_preview_panel" else s!"bp_preview_panel {roleClass}"
@@ -47,49 +48,49 @@ def createPreviewPanel
   let status ← createEl doc "span" "bp_preview_panel_status"
   setHidden status true
   setAttr status "aria-hidden" "true"
-  let _ ← Element.appendChild titleLine status
+  let _ ← titleLine.appendChild status
   let title ← createEl doc "div" "bp_preview_panel_title"
-  let _ ← Element.appendChild titleLine title
+  let _ ← titleLine.appendChild title
   let label ← createEl doc "a" "bp_preview_panel_label"
   setHidden label true
-  let _ ← Element.appendChild titleLine label
+  let _ ← titleLine.appendChild label
 
-  let _ ← Element.appendChild heading eyebrow
-  let _ ← Element.appendChild heading titleLine
+  let _ ← heading.appendChild eyebrow
+  let _ ← heading.appendChild titleLine
 
   let close ← createEl doc "button" "bp_preview_panel_close"
   setAttr close "type" "button"
   setAttr close "aria-label" (if closeLabel.isEmpty then "Close preview" else closeLabel)
 
   let svgNs ← jsNullStr "http://www.w3.org/2000/svg"
-  let svg ← Document.createElementNS doc svgNs (← jsStr "svg")
+  let svg ← doc.createElementNS svgNs (← js#"svg")
   setAttr svg "viewBox" "0 0 16 16"
   setAttr svg "width" "16"
   setAttr svg "height" "16"
   setAttr svg "aria-hidden" "true"
   setAttr svg "focusable" "false"
-  let path ← Document.createElementNS doc svgNs (← jsStr "path")
+  let path ← doc.createElementNS svgNs (← js#"path")
   setAttr path "d" "M4 4l8 8M12 4l-8 8"
-  let _ ← Element.appendChild svg path
-  let _ ← Element.appendChild close svg
+  let _ ← svg.appendChild path
+  let _ ← close.appendChild svg
 
-  let _ ← Element.appendChild header heading
-  let _ ← Element.appendChild header close
-  let _ ← Element.appendChild panel header
+  let _ ← header.appendChild heading
+  let _ ← header.appendChild close
+  let _ ← panel.appendChild header
 
   let body ← createEl doc "div" "bp_preview_panel_body"
-  let _ ← Element.appendChild panel body
+  let _ ← panel.appendChild body
 
   let footer ← createEl doc "div" "bp_preview_panel_footer"
   setHidden footer true
-  let _ ← Element.appendChild panel footer
+  let _ ← panel.appendChild footer
 
   if append then
-    let targetParent? ← match parent? with
-      | some p => pure (some p)
-      | none => pure ((Js.Nullable.toOption (← Document.getBody doc)).map HTMLElement.toElement)
-    if let some parent := targetParent? then
-      let _ ← Element.appendChild parent panel
+    match parent? with
+    | some parent => let _ ← parent.appendChild panel
+    | none =>
+      if let some bodyEl := Js.Nullable.toOption (← doc.getBody) then
+        let _ ← bodyEl.appendChild panel
   return panel
 
 /-- Render diagnostic/loading message HTML matching `previewMessageHtml`. -/
@@ -108,8 +109,8 @@ def previewMessageHtml (kind title detail : String)
     else s!"<div class=\"{escapeHtml detailClass}\">{escapeHtml detail}</div>"
   head ++ body ++ "</div>"
 
-def setPreviewEyebrow (eyebrow? : Option (Js Element))
-    (source? : Option (Js Element)) (fallback : String) : DomM Unit := do
+def setPreviewEyebrow (eyebrow? : Option Element)
+    (source? : Option Element) (fallback : String) : DomM Unit := do
   let some eyebrow := eyebrow? | return ()
   let fromSource ← match source? with
     | some src => getAttrTrimmed src "data-bp-preview-eyebrow"
@@ -118,8 +119,8 @@ def setPreviewEyebrow (eyebrow? : Option (Js Element))
   setText eyebrow text
   setHidden eyebrow text.isEmpty
 
-def setPreviewStatus (status? : Option (Js Element))
-    (source? : Option (Js Element)) : DomM Unit := do
+def setPreviewStatus (status? : Option Element)
+    (source? : Option Element) : DomM Unit := do
   let some status := status? | return ()
   let (symbol, suffix) ← match source? with
     | some src =>
@@ -136,11 +137,11 @@ def setPreviewStatus (status? : Option (Js Element))
   if !symbol.isEmpty then
     let doc ← Document.current
     let mark ← createEl doc "span" "bp_code_status_symbol" (some symbol)
-    let _ ← Element.appendChild status mark
+    let _ ← status.appendChild mark
   setHidden status symbol.isEmpty
 
-def setPreviewHeaderLink (label? : Option (Js Element))
-    (source? : Option (Js Element)) : DomM Unit := do
+def setPreviewHeaderLink (label? : Option Element)
+    (source? : Option Element) : DomM Unit := do
   let some label := label? | return ()
   let (text, href) ← match source? with
     | some src =>
@@ -159,36 +160,36 @@ def setPreviewHeaderLink (label? : Option (Js Element))
     removeAttr label "href"
     setHidden label true
 
-def configureCloseButton (bridge : HostBridge) (closeBtn? : Option (Js Element))
+def configureCloseButton (closeBtn? : Option Element)
     (onClose : DomM Unit) (behavior : PanelBehavior) : DomM Unit := do
   let some btn := closeBtn? | return ()
   let pinned := behavior.isPinned
   setHidden btn (!pinned)
-  if let some styleTarget ← ElementCSSInlineStyle.fromElement btn then
-    let style ← ElementCSSInlineStyle.getStyle styleTarget
+  if let some htmlBtn := Js.Nullable.toOption (← HTMLElement.fromElementNullable btn) then
+    let style ← htmlBtn.getStyle
     if pinned then removeStyleProp style "display"
     else setStyleProp style "display" "none"
+    htmlBtn.setTabIndex (if pinned then (0 : Float) else (-1 : Float))
   setAttr btn "aria-hidden" (if pinned then "false" else "true")
-  Js.Function.call2Void bridge.setTabIndex btn (← JsValue.ofFloat (if pinned then (0 : Float) else (-1 : Float)))
   if !pinned then return ()
   if (← getAttr btn "data-bp-bound") == "1" then return ()
   setAttr btn "data-bp-bound" "1"
   let listener ← EventListener.ofLean fun ev => do
-    Event.preventDefault ev
-    Event.stopPropagation ev
+    ev.preventDefault
+    ev.stopPropagation
     onClose
-  Element.addEventListener btn (← jsStr "click") listener
+  btn.addEventListener (← js#"click") listener
 
 /-- Registry of surface dismiss callbacks so `hidePreviewSurfaces` cancels even hidden pending popups. -/
-abbrev DismissRegistry := RuntimeRef (Array (Js Element × DomM Unit))
+abbrev DismissRegistry := RuntimeRef (Array (Element × DomM Unit))
 
-def registerSurfaceDismisser (registry : DismissRegistry) (panel : Js Element)
+def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
     (dismiss : DomM Unit) : DomM Unit := do
   let entries ← registry.get
-  let mut updated : Array (Js Element × DomM Unit) := Array.mkEmpty (entries.size + 1)
+  let mut updated : Array (Element × DomM Unit) := Array.mkEmpty (entries.size + 1)
   let mut replaced := false
   for (p, fn) in entries do
-    if ← sameElement p panel then
+    if ← Js.strictEqual p panel then
       updated := updated.push (panel, dismiss)
       replaced := true
     else
@@ -200,12 +201,12 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Js Element)
 /-- Close every `.bp_preview_panel` under `root`, running registered owner dismissers (even on hidden
 panels so pending async loads are cancelled). -/
 def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry)
-    (root? : Option (Js Element) := none) : DomM Unit := do
+    (root? : Option Element := none) : DomM Unit := do
   let dismissEntries ← registry.get
-  let hideOne (panel : Js Element) : DomM Unit := do
+  let hideOne (panel : Element) : DomM Unit := do
     let mut handled := false
     for (regPanel, dismiss) in dismissEntries do
-      if ← sameElement regPanel panel then
+      if ← Js.strictEqual regPanel panel then
         dismiss
         handled := true
         break
@@ -214,7 +215,7 @@ def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry
     tracker.untrack panel
   let panels ← match root? with
     | some root => do
-      let mut arr : Array (Js Element) := #[]
+      let mut arr : Array Element := #[]
       if ← matchesSel root ".bp_preview_panel" then
         arr := arr.push root
       pure (arr ++ (← querySelAllArray root ".bp_preview_panel"))
@@ -228,14 +229,14 @@ def hidePreviewSurfaces (tracker : PlacementTracker) (registry : DismissRegistry
 structure PreviewSurface where
   bridge : HostBridge
   tracker : PlacementTracker
-  panel : Js Element
-  eyebrow? : Option (Js Element)
-  status? : Option (Js Element)
-  title : Js Element
-  headerLabel? : Option (Js Element)
-  body : Js Element
-  footer? : Option (Js Element)
-  closeButton? : Option (Js Element)
+  panel : Element
+  eyebrow? : Option Element
+  status? : Option Element
+  title : Element
+  headerLabel? : Option Element
+  body : Element
+  footer? : Option Element
+  closeButton? : Option Element
   defaultEyebrow : String
   footerHtmlAttr : String
   defaultBehavior : PanelBehavior
@@ -252,10 +253,10 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
   s.behaviorRef.set normalized
   setAttr s.panel "data-bp-preview-mode" normalized.mode
   setAttr s.panel "data-bp-preview-placement" normalized.placement
-  configureCloseButton s.bridge s.closeButton? s.onClose normalized
+  configureCloseButton s.closeButton? s.onClose normalized
   return normalized
 
-def PreviewSurface.setFooterSource (s : PreviewSurface) (source? : Option (Js Element)) : DomM Unit := do
+def PreviewSurface.setFooterSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
   let some footer := s.footer? | return ()
   if s.footerHtmlAttr.isEmpty then return ()
   let footerHtml ← match source? with
@@ -269,7 +270,7 @@ def PreviewSurface.setFooterSource (s : PreviewSurface) (source? : Option (Js El
     clearChildren footer
     setHidden footer true
 
-def PreviewSurface.setSource (s : PreviewSurface) (source? : Option (Js Element)) : DomM Unit := do
+def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
   setPreviewEyebrow s.eyebrow? source? s.defaultEyebrow
   setPreviewStatus s.status? source?
   setPreviewHeaderLink s.headerLabel? source?
@@ -285,7 +286,7 @@ def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
   s.clearChrome
   s.tracker.untrack s.panel
 
-def PreviewSurface.position (s : PreviewSurface) (anchor? : Option (Js Element))
+def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element)
     (behavior? : Option PanelBehavior := none) : DomM Unit := do
   let behavior ← match behavior? with
     | some b => pure b
@@ -301,8 +302,8 @@ def PreviewSurface.position (s : PreviewSurface) (anchor? : Option (Js Element))
 
 def PreviewSurface.showContent (s : PreviewSurface)
     (heading html : String)
-    (anchor? : Option (Js Element))
-    (source? : Option (Js Element) := none)
+    (anchor? : Option Element)
+    (source? : Option Element := none)
     (behavior? : Option PanelBehavior := none)
     (renderOpts? : Option Js.Any := none) : DomM Bool := do
   let behavior ← match behavior? with
@@ -323,7 +324,7 @@ def PreviewSurface.showContent (s : PreviewSurface)
 
 def PreviewSurface.replaceBody (s : PreviewSurface)
     (heading html : String)
-    (source? : Option (Js Element) := none)
+    (source? : Option Element := none)
     (updateSource : Bool := false)
     (renderOpts? : Option Js.Any := none) : DomM Unit := do
   setText s.title heading
@@ -337,7 +338,7 @@ def PreviewSurface.replaceBody (s : PreviewSurface)
 
 def createPreviewSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (panel : Js Element)
+    (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
     (headerLabelSelector : String := ".bp_preview_panel_label")
     (bodySelector : String := ".bp_preview_panel_body")

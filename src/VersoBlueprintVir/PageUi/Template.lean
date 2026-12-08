@@ -18,22 +18,23 @@ Replaces `src/VersoBlueprint/Commands/preview-runtime-template.mjs`.
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
-private def readTemplateAttr (root : @& Js Element) (name fallback : String) : DomM String := do
+private def readTemplateAttr (root : @& Element) (name fallback : String) : DomM String := do
   let v ← getAttrTrimmed root ("data-bp-template-preview-" ++ name)
   return if v.isEmpty then fallback else v
 
-private def collectTemplates (root : @& Js Element) (templateSelector keyAttr : String) :
+private def collectTemplates (root : @& Element) (templateSelector keyAttr : String) :
     DomM (Array (String × String)) := do
   if templateSelector.isEmpty then return #[]
   let nodes ← querySelAllArray root templateSelector
   let mut out := Array.mkEmpty nodes.size
   for node in nodes do
     let key ← getAttr node keyAttr
-    let html := Informal.BrowserString.trim (← JsValue.toString (← Element.getInnerHTML node))
+    let html ← JsValue.toString (← (← node.getInnerHTML).trim)
     if !key.isEmpty && !html.isEmpty then
       out := out.push (key, html)
   return out
@@ -43,15 +44,15 @@ private def lookupTemplate (templates : Array (String × String)) (key : String)
 
 private structure TemplateCtx where
   bridge : HostBridge
-  panel : Js Element
+  panel : Element
   triggerSelector : String
   keyAttr : String
   titleAttr : String
   allowHtmlCache : Bool
   templates : Array (String × String)
-  activeTriggerRef : RuntimeRef (Option (Js Element))
+  activeTriggerRef : RuntimeRef (Option Element)
   reqTokenRef : RuntimeRef Nat
-  hideTimerRef : RuntimeRef (Option (Js Timeout))
+  hideTimerRef : RuntimeRef (Option Timeout)
   hideGenRef : RuntimeRef Nat
   surfaceRef : RuntimeRef (Option PreviewSurface)
 
@@ -81,7 +82,7 @@ private def TemplateCtx.scheduleHide (ctx : TemplateCtx) : DomM Unit := do
       ctx.hidePanel) (180 : Float)
   ctx.hideTimerRef.set (some tok)
 
-private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Js Element) : DomM Unit := do
+private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : DomM Unit := do
   let some surface ← ctx.surfaceRef.get | return ()
   ctx.cancelHide
   let key ← getAttrTrimmed trigger ctx.keyAttr
@@ -109,7 +110,7 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Js Element) :
       ctx.hidePanel
       return ()
     let resTitle ← do
-      let entry ← Js.Object.get res (← jsStr "manifestEntry")
+      let entry ← Js.Object.get res (← js#"manifestEntry")
       if ← jsIsPresent entry then
         pure (Informal.BrowserString.trim (← jsStringField entry "title"))
       else
@@ -121,13 +122,13 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Js Element) :
     if (← ctx.reqTokenRef.get) == token then ctx.hidePanel
   let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
 
-private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Js Event) :
-    DomM (Option (Js Element)) := do
-  let some target ← Event.targetOption ev | return none
+private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
+    DomM (Option Element) := do
+  let some target ← ev.targetOption | return none
   if ← matchesSel target ctx.triggerSelector then return some target
   closestEl target ctx.triggerSelector
 
-private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Js Event) : DomM Unit := do
+private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
   let some surface ← ctx.surfaceRef.get | return ()
   let some trigger ← ctx.resolveTrigger ev | return ()
   let cur ← surface.behaviorRef.get
@@ -136,7 +137,7 @@ private def TemplateCtx.handleTriggerLeave (ctx : TemplateCtx) (ev : Js Event) :
   if ← shouldKeepOpen related? (some trigger) (some ctx.panel) then return ()
   ctx.scheduleHide
 
-private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Js Event) : DomM Unit := do
+private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM Unit := do
   let some surface ← ctx.surfaceRef.get | return ()
   let cur ← surface.behaviorRef.get
   if !cur.isHover then return ()
@@ -147,7 +148,7 @@ private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Js Event) : D
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (root : Js Element) : DomM Bool := do
+    (scope : DomScope) (root : Element) : DomM Bool := do
   if (← getAttr root "data-bp-template-preview-vir-bound") == "1" then
     return false
   let templateSelector ← readTemplateAttr root "template-selector" ""
@@ -185,18 +186,18 @@ def bindTemplatePreviewRoot
     | return false
   ctx.surfaceRef.set (some surface)
 
-  scope.onElement root "mouseover" fun ev => do
+  scope.on root "mouseover" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
-  scope.onElement root "focusin" fun ev => do
+  scope.on root "focusin" fun ev => do
     let some trigger ← ctx.resolveTrigger ev | return ()
     ctx.showTrigger trigger
-  scope.onElement root "mouseout" ctx.handleTriggerLeave
-  scope.onElement root "focusout" ctx.handleTriggerLeave
-  scope.onElement panel "mouseenter" fun _ => ctx.cancelHide
-  scope.onElement panel "focusin" fun _ => ctx.cancelHide
-  scope.onElement panel "mouseleave" ctx.handlePanelLeave
-  scope.onElement panel "focusout" ctx.handlePanelLeave
+  scope.on root "mouseout" ctx.handleTriggerLeave
+  scope.on root "focusout" ctx.handleTriggerLeave
+  scope.on panel "mouseenter" fun _ => ctx.cancelHide
+  scope.on panel "focusin" fun _ => ctx.cancelHide
+  scope.on panel "mouseleave" ctx.handlePanelLeave
+  scope.on panel "focusout" ctx.handlePanelLeave
   scope.addDisposer ctx.hidePanel
 
   setAttr root "data-bp-template-preview-vir-bound" "1"
@@ -206,10 +207,10 @@ def bindTemplatePreviewRoot
 /-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
 def bindTemplatePreviewDescriptors
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (root? : Option (Js Element) := none) : DomM Nat := do
+    (scope : DomScope) (root? : Option Element := none) : DomM Nat := do
   let roots ← match root? with
     | some r => do
-      let mut arr : Array (Js Element) := #[]
+      let mut arr : Array Element := #[]
       if ← matchesSel r "[data-bp-template-preview-root]" then
         arr := arr.push r
       pure (arr ++ (← querySelAllArray r "[data-bp-template-preview-root]"))

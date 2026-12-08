@@ -41,16 +41,6 @@ function buildHostBridge(preview) {
         return null;
       }
     },
-    addCaptureListener(target, type, listener) {
-      if (target && typeof target.addEventListener === "function") {
-        target.addEventListener(type, listener, true);
-      }
-    },
-    removeCaptureListener(target, type, listener) {
-      if (target && typeof target.removeEventListener === "function") {
-        target.removeEventListener(type, listener, true);
-      }
-    },
     copyRowLinkAttrs(label, link) {
       if (!(label instanceof HTMLAnchorElement) || !(link instanceof HTMLAnchorElement)) return;
       Array.from(label.attributes).forEach(function (attr) {
@@ -61,12 +51,6 @@ function buildHostBridge(preview) {
       Array.from(link.attributes).forEach(function (attr) {
         if (!ownLinkAttributes.has(attr.name)) label.setAttribute(attr.name, attr.value);
       });
-    },
-    hasClientRects(node) {
-      return node instanceof HTMLElement && node.getClientRects().length > 0;
-    },
-    setTabIndex(node, value) {
-      if (node instanceof HTMLElement) node.tabIndex = value;
     }
   };
 }

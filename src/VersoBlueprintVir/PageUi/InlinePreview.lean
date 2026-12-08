@@ -20,6 +20,7 @@ Replaces `src/VersoBlueprint/Commands/inline-preview.mjs`.
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
@@ -33,15 +34,15 @@ private def hostPolicies : Array (String × String) := #[
   (".bp_group_hover_preview", "graph-group")
 ]
 
-private def getOrCreateInlinePanel (id roleClass : String) : DomM (Js Element) := do
+private def getOrCreateInlinePanel (id roleClass : String) : DomM Element := do
   let doc ← Document.current
-  match Js.Nullable.toOption (← Document.getElementById doc (← jsStr id)) with
+  match Js.Nullable.toOption (← doc.getElementById (← jsStr id)) with
   | some existing => return existing
   | none =>
     createPreviewPanel id roleClass "" "Close inline preview" "hover" "anchored" none true
 
-private def readInlinePreviewHost (trigger panel : @& Js Element) :
-    DomM (Option (Js Element × String)) := do
+private def readInlinePreviewHost (trigger panel : @& Element) :
+    DomM (Option (Element × String)) := do
   if ← elContains panel trigger then
     return none
   for (selector, kind) in hostPolicies do
@@ -49,17 +50,17 @@ private def readInlinePreviewHost (trigger panel : @& Js Element) :
       return some (host, kind)
   return none
 
-private def clearPanelSizeLock (panel : @& Js Element) : DomM Unit := do
+private def clearPanelSizeLock (panel : @& Element) : DomM Unit := do
   if let some st ← ElementCSSInlineStyle.fromElement panel then
-    let style ← ElementCSSInlineStyle.getStyle st
+    let style ← st.getStyle
     removeStyleProp style "width"
     removeStyleProp style "min-height"
 
-private def lockPanelSizeToCurrentRect (panel : @& Js Element) : DomM Unit := do
+private def lockPanelSizeToCurrentRect (panel : @& Element) : DomM Unit := do
   let rect ← readElementRect panel
   if !rect.isPositiveSize then return ()
   if let some st ← ElementCSSInlineStyle.fromElement panel then
-    let style ← ElementCSSInlineStyle.getStyle st
+    let style ← st.getStyle
     setStyleProp style "width" (formatPx rect.width)
     setStyleProp style "min-height" (formatPx rect.height)
 
@@ -70,31 +71,31 @@ private def readResolvedPreviewHtml (res : Js.Any) : DomM String := do
     if !html.isEmpty then return html
   jsStringField res "diagnosticHtml"
 
-private def cancelTimerRef (ref : RuntimeRef (Option (Js Timeout))) : DomM Unit := do
+private def cancelTimerRef (ref : RuntimeRef (Option Timeout)) : DomM Unit := do
   if let some tok ← ref.get then
     ref.set none
     Timer.clearTimeout tok
 
-private def resolveInlineTrigger (ev : @& Js Event) : DomM (Option (Js Element)) := do
-  match ← Event.targetOption ev with
+private def resolveInlineTrigger (ev : @& Event) : DomM (Option Element) := do
+  match ← ev.targetOption with
   | none => return none
   | some target =>
     if ← matchesSel target inlineTriggerSelector then return some target
     closestEl target inlineTriggerSelector
 
-private def isPanelHoverOrFocus (panel : @& Js Element) : DomM Bool := do
+private def isPanelHoverOrFocus (panel : @& Element) : DomM Bool := do
   if ← matchesSel panel ":hover" then return true
   matchesSel panel ":focus-within"
 
 private structure InlineCtx where
   bridge : HostBridge
   stateRef : RuntimeRef InlinePopupState
-  activeTriggerRef : RuntimeRef (Option (Js Element))
-  activeHostRef : RuntimeRef (Option (Js Element))
-  childActiveTriggerRef : RuntimeRef (Option (Js Element))
-  mainHideTimerRef : RuntimeRef (Option (Js Timeout))
-  childHideTimerRef : RuntimeRef (Option (Js Timeout))
-  updateTimerRef : RuntimeRef (Option (Js Timeout))
+  activeTriggerRef : RuntimeRef (Option Element)
+  activeHostRef : RuntimeRef (Option Element)
+  childActiveTriggerRef : RuntimeRef (Option Element)
+  mainHideTimerRef : RuntimeRef (Option Timeout)
+  childHideTimerRef : RuntimeRef (Option Timeout)
+  updateTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
 
@@ -105,8 +106,8 @@ private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   if let some childSurf ← ctx.childSurfaceRef.get then
     childSurf.hideContent
 
-private def InlineCtx.applyHostKind (ctx : InlineCtx) (panel : Js Element)
-    (host? : Option (Js Element × String)) : DomM Unit := do
+private def InlineCtx.applyHostKind (ctx : InlineCtx) (panel : Element)
+    (host? : Option (Element × String)) : DomM Unit := do
   match host? with
   | some (el, kind) =>
     ctx.activeHostRef.set (some el)
@@ -163,14 +164,14 @@ private def InlineCtx.scheduleChildHide (ctx : InlineCtx) : DomM Unit := do
     if shouldFire then ctx.hideChild) (180 : Float)
   ctx.childHideTimerRef.set (some tok)
 
-private def InlineCtx.triggerInsidePanels (ctx : InlineCtx) (trigger : @& Js Element) : DomM Bool := do
+private def InlineCtx.triggerInsidePanels (ctx : InlineCtx) (trigger : @& Element) : DomM Bool := do
   if let some mainSurf ← ctx.mainSurfaceRef.get then
     if ← elContains mainSurf.panel trigger then return true
   if let some childSurf ← ctx.childSurfaceRef.get then
     if ← elContains childSurf.panel trigger then return true
   return false
 
-private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Js Element) : DomM Unit := do
+private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   let some childSurface ← ctx.childSurfaceRef.get | return ()
   let key ← getAttrTrimmed trigger "data-bp-preview-id"
   if key.isEmpty then
@@ -205,7 +206,7 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Js Eleme
       ctx.hideChild
   let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
 
-private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Js Element) : DomM Unit := do
+private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   if ← ctx.triggerInsidePanels trigger then
     ctx.showChildFromTrigger trigger
     return ()
@@ -265,7 +266,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Js Elemen
       ctx.hideMain
   let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
 
-private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Js Event) : DomM Unit := do
+private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
   if ← ctx.triggerInsidePanels trigger then
     ctx.cancelChildHide
@@ -274,7 +275,7 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Js Event) : Dom
     ctx.cancelMainHide
     ctx.showMainFromTrigger trigger
 
-private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Js Event) : DomM Unit := do
+private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)
     | return ()
   let some trigger ← resolveInlineTrigger ev | return ()
@@ -286,7 +287,7 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Js Event) : Dom
   else
     let state ← ctx.stateRef.get
     if !state.behavior.isHover then return ()
-    let connected ← isElementConnected trigger
+    let connected ← trigger.isConnected
     let triggerKey ← getAttrTrimmed trigger "data-bp-preview-id"
     let childContainsRel ← match related? with
       | some rel => elContains childSurface.panel rel
@@ -298,7 +299,7 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Js Event) : Dom
     if ← shouldKeepOpen related? (some trigger) (some mainSurface.panel) then return ()
     ctx.scheduleMainHide
 
-private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Js Event) : DomM Unit := do
+private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)
     | return ()
   let state ← ctx.stateRef.get
@@ -317,7 +318,7 @@ private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Js Event) : D
   if ← shouldKeepOpen related? (← ctx.activeTriggerRef.get) (some mainSurface.panel) then return ()
   ctx.scheduleMainHide
 
-private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Js Event) : DomM Unit := do
+private def InlineCtx.handleChildPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some childSurface ← ctx.childSurfaceRef.get | return ()
   if ← pointerWithinPanel childSurface.panel ev then return ()
   let related? ← eventRelatedTarget? ev
@@ -329,16 +330,15 @@ structure InlinePreviewController where
   childSurface : PreviewSurface
   hideMain : DomM Unit
   hideChild : DomM Unit
-  showFromTrigger : Js Element → DomM Unit
+  showFromTrigger : Element → DomM Unit
   dispose : DomM Unit
 
 def mountInlinePreview
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry) :
     DomM (Option InlinePreviewController) := do
   let doc ← Document.current
-  let some bodyHtml := Js.Nullable.toOption (← Document.getBody doc)
+  let some body := Js.Nullable.toOption (← doc.getBody)
     | return none
-  let body := HTMLElement.toElement bodyHtml
   setAttr body "data-bp-inline-preview-bound" "1"
 
   let ctx : InlineCtx := {
@@ -373,27 +373,27 @@ def mountInlinePreview
   ctx.childSurfaceRef.set (some childSurface)
 
   let scope ← DomScope.create
-  scope.onDocument doc "mouseover" ctx.handleTriggerEnter
-  scope.onDocument doc "focusin" ctx.handleTriggerEnter
-  scope.onDocument doc "mouseout" ctx.handleTriggerLeave
-  scope.onDocument doc "focusout" ctx.handleTriggerLeave
-  scope.onDocument doc "keydown" fun ev => do
+  scope.on doc "mouseover" ctx.handleTriggerEnter
+  scope.on doc "focusin" ctx.handleTriggerEnter
+  scope.on doc "mouseout" ctx.handleTriggerLeave
+  scope.on doc "focusout" ctx.handleTriggerLeave
+  scope.on doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
-      let key ← JsValue.toString (← KeyboardEvent.getKey kb)
+      let key ← JsValue.toString (← kb.getKey)
       if key == "Escape" then ctx.hideMain
 
-  scope.onElement mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
-  scope.onElement mainSurface.panel "focusin" fun _ => ctx.cancelMainHide
-  scope.onElement mainSurface.panel "mouseleave" ctx.handleMainPanelLeave
-  scope.onElement mainSurface.panel "focusout" ctx.handleMainPanelLeave
-  scope.onElement childSurface.panel "mouseenter" fun _ => do
+  scope.on mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
+  scope.on mainSurface.panel "focusin" fun _ => ctx.cancelMainHide
+  scope.on mainSurface.panel "mouseleave" ctx.handleMainPanelLeave
+  scope.on mainSurface.panel "focusout" ctx.handleMainPanelLeave
+  scope.on childSurface.panel "mouseenter" fun _ => do
     ctx.cancelMainHide
     ctx.cancelChildHide
-  scope.onElement childSurface.panel "focusin" fun _ => do
+  scope.on childSurface.panel "focusin" fun _ => do
     ctx.cancelMainHide
     ctx.cancelChildHide
-  scope.onElement childSurface.panel "mouseleave" ctx.handleChildPanelLeave
-  scope.onElement childSurface.panel "focusout" ctx.handleChildPanelLeave
+  scope.on childSurface.panel "mouseleave" ctx.handleChildPanelLeave
+  scope.on childSurface.panel "focusout" ctx.handleChildPanelLeave
 
   let dispose : DomM Unit := do
     try

@@ -10,8 +10,8 @@ public import VersoBlueprintVir.PageUi.Dom
 public section
 
 /-!
-Anchored-panel placement tracking (`ResizeObserver` + window `resize`/`scroll`),
-popover binding, and keep-open/pointer-within checks in `DomM`.
+Anchored-panel placement tracking (single shared `ResizeObserver` + window
+`resize`/`scroll`), popover binding, and keep-open/pointer-within checks in `DomM`.
 
 Replaces `src/VersoBlueprint/Commands/preview-runtime-lifecycle.mjs`.
 -/
@@ -19,19 +19,20 @@ Replaces `src/VersoBlueprint/Commands/preview-runtime-lifecycle.mjs`.
 namespace VersoBlueprint.Vir.PageUi
 
 open Lean.Vir
+open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 
-private def clearPanelSizeCaps (style : @& Js CSSStyleDeclaration) : DomM Unit := do
+private def clearPanelSizeCaps (style : @& CSSStyleDeclaration) : DomM Unit := do
   removeStyleProp style "min-width"
   removeStyleProp style "min-height"
   removeStyleProp style "max-width"
   removeStyleProp style "max-height"
   removeStyleProp style "overflow-y"
 
-private def boxFrame (win : @& Js Window) (panel : @& Js Element) (vertical : Bool) :
+private def boxFrame (win : @& Window) (panel : @& Element) (vertical : Bool) :
     DomM Float := do
-  let computed ← Window.getComputedStyle win panel
+  let computed ← win.getComputedStyle panel
   let boxSizing ← getStyleProp computed "box-sizing"
   if boxSizing == "border-box" then
     return (0 : Float)
@@ -41,8 +42,8 @@ private def boxFrame (win : @& Js Window) (panel : @& Js Element) (vertical : Bo
   let b2 ← parseCssPx <$> getStyleProp computed (if vertical then "border-bottom-width" else "border-right-width")
   return p1 + p2 + b1 + b2
 
-private def capPanelSize (win : @& Js Window) (panel : @& Js Element)
-    (style : @& Js CSSStyleDeclaration) (vertical : Bool) (limit : Float) : DomM Rect := do
+private def capPanelSize (win : @& Window) (panel : @& Element)
+    (style : @& CSSStyleDeclaration) (vertical : Bool) (limit : Float) : DomM Rect := do
   let frame ← boxFrame win panel vertical
   let inner := capInnerLimit limit frame
   if vertical then
@@ -54,22 +55,22 @@ private def capPanelSize (win : @& Js Window) (panel : @& Js Element)
     setStyleProp style "max-width" (formatPx inner)
   readElementRect panel
 
-private def placementOrigin (win : @& Js Window) (panel : @& Js Element) :
+private def placementOrigin (win : @& Window) (panel : @& Element) :
     DomM (Float × Float) := do
   let zero : Float := (0 : Float)
-  let computed ← Window.getComputedStyle win panel
+  let computed ← win.getComputedStyle panel
   if (← getStyleProp computed "position") == "fixed" then
     return (zero, zero)
-  let rawParent ← Js.Object.get panel (← jsStr "offsetParent")
-  match ← Element.fromAny rawParent with
+  let some htmlPanel := Js.Nullable.toOption (← HTMLElement.fromElementNullable panel)
+    | return (zero, zero)
+  match Js.Nullable.toOption (← htmlPanel.getOffsetParent) with
   | none => return (zero, zero)
   | some parent =>
     let rect ← readElementRect parent
-    let pAny := toAny parent
-    let clientLeft ← jsFloatField pAny "clientLeft"
-    let clientTop ← jsFloatField pAny "clientTop"
-    let scrollLeft ← jsFloatField pAny "scrollLeft"
-    let scrollTop ← jsFloatField pAny "scrollTop"
+    let clientLeft ← parent.getClientLeft
+    let clientTop ← parent.getClientTop
+    let scrollLeft ← parent.getScrollLeft
+    let scrollTop ← parent.getScrollTop
     return (rect.left + clientLeft - scrollLeft, rect.top + clientTop - scrollTop)
 
 /-- Read an anchor rectangle from either a DOM `Element` or a plain `{ left, top, right, bottom }` object. -/
@@ -88,17 +89,17 @@ def readAnchorRect (anchor : Js.Any) : DomM (Option Rect) := do
 /-- Compute and apply anchored panel placement directly in Lean `DomM`.
 Returns `some PlacementResult` on success, or `none` if the anchor or panel size is empty. -/
 def computeAndApplyPlacementRect
-    (panel : @& Js Element) (anchor : Js.Any)
-    (opts : PlacementOptions) (boundary? : Option (Js Element))
+    (panel : @& Element) (anchor : Js.Any)
+    (opts : PlacementOptions) (boundary? : Option Element)
     (previousSide : String) : DomM (Option PlacementResult) := do
   let some anchorRect ← readAnchorRect anchor
     | return none
   let some inlineStyleTarget ← ElementCSSInlineStyle.fromElement panel
     | return none
-  let style ← ElementCSSInlineStyle.getStyle inlineStyleTarget
+  let style ← inlineStyleTarget.getStyle
   let win ← Window.current
-  let vw ← Window.getInnerWidth win
-  let vh ← Window.getInnerHeight win
+  let vw ← win.getInnerWidth
+  let vh ← win.getInnerHeight
   let boundaryRect? ← match boundary? with
     | some b => some <$> readElementRect b
     | none => pure none
@@ -126,10 +127,10 @@ def computeAndApplyPlacementRect
   return some placed
 
 /-- Clear inline placement styles and size caps from a panel (RAII-safe via `MonadFinally`). -/
-def clearPlacement (panel : @& Js Element) : DomM Unit := do
+def clearPlacement (panel : @& Element) : DomM Unit := do
   let some inlineStyleTarget ← ElementCSSInlineStyle.fromElement panel
     | return ()
-  let style ← ElementCSSInlineStyle.getStyle inlineStyleTarget
+  let style ← inlineStyleTarget.getStyle
   try
     removeStyleProp style "left"
     removeStyleProp style "top"
@@ -139,35 +140,35 @@ def clearPlacement (panel : @& Js Element) : DomM Unit := do
 
 /-- One tracked anchored panel entry managed by `PlacementTracker`. -/
 structure TrackedPanel where
-  panel : Js Element
+  panel : Element
   anchor : Js.Any
   opts : PlacementOptions
-  boundary? : Option (Js Element)
+  boundary? : Option Element
   side : String
-  observer : Js ResizeObserver
 
-/-- Mutable tracker for all currently placed anchored panels on a page. -/
+/-- Mutable tracker for all currently placed anchored panels on a page, sharing one
+`ResizeObserver` via `observe`/`unobserve` and `ResizeObserverEntry.getTarget`. -/
 structure PlacementTracker where
-  bridge : HostBridge
   entriesRef : RuntimeRef (Array TrackedPanel)
+  observerRef : RuntimeRef (Option ResizeObserver)
   windowBoundRef : RuntimeRef Bool
   windowScope : DomScope
 
-def PlacementTracker.create (bridge : HostBridge) : DomM PlacementTracker := do
+def PlacementTracker.create : DomM PlacementTracker := do
   return {
-    bridge
     entriesRef := ← RuntimeRef.new #[]
+    observerRef := ← RuntimeRef.new none
     windowBoundRef := ← RuntimeRef.new false
     windowScope := ← DomScope.create
   }
 
-private def PlacementTracker.repositionOne (tracker : PlacementTracker) (panel : Js Element) :
+private def PlacementTracker.repositionOne (tracker : PlacementTracker) (panel : Element) :
     DomM Unit := do
   let entries ← tracker.entriesRef.get
   for h : i in [:entries.size] do
     let entry := entries[i]
-    if ← sameElement entry.panel panel then
-      if !(← isElementConnected entry.panel) || (← isHidden entry.panel) then
+    if ← Js.strictEqual entry.panel panel then
+      if !(← entry.panel.isConnected) || (← isHidden entry.panel) then
         return ()
       if let some placed ← computeAndApplyPlacementRect entry.panel entry.anchor entry.opts entry.boundary? entry.side then
         tracker.entriesRef.modify fun cur => Id.run do
@@ -182,71 +183,85 @@ private def PlacementTracker.repositionAll (tracker : PlacementTracker) : DomM U
   for entry in entries do
     tracker.repositionOne entry.panel
 
+private def PlacementTracker.ensureObserver (tracker : PlacementTracker) : DomM ResizeObserver := do
+  if let some obs ← tracker.observerRef.get then
+    return obs
+  let cb ← Js.Function.ofLean2Void fun (entries : Js.Array ResizeObserverEntry) _ => DomM.toRuntime do
+    for entry in ← Js.Array.toLeanArray entries do
+      tracker.repositionOne (← entry.getTarget)
+  let obs ← ResizeObserver.create cb
+  tracker.observerRef.set (some obs)
+  return obs
+
 private def PlacementTracker.ensureWindowListeners (tracker : PlacementTracker) : DomM Unit := do
   if ← tracker.windowBoundRef.get then
     return ()
   tracker.windowBoundRef.set true
   let win ← Window.current
-  tracker.windowScope.onWindow win "resize" fun _ => tracker.repositionAll
-  tracker.windowScope.onWindowCapture tracker.bridge win "scroll" fun _ => tracker.repositionAll
+  tracker.windowScope.on win "resize" fun _ => tracker.repositionAll
+  tracker.windowScope.on win "scroll" (fun _ => tracker.repositionAll) (capture := true)
 
-/-- Untrack a panel, disconnect its `ResizeObserver`, and clear its inline placement styles. -/
-def PlacementTracker.untrack (tracker : PlacementTracker) (panel : @& Js Element) : DomM Unit := do
+/-- Untrack a panel, unobserve it from the shared `ResizeObserver`, and clear its inline placement styles. -/
+def PlacementTracker.untrack (tracker : PlacementTracker) (panel : @& Element) : DomM Unit := do
   let entries ← tracker.entriesRef.get
   let mut kept : Array TrackedPanel := Array.mkEmpty entries.size
+  let mut removed := false
   for entry in entries do
-    if ← sameElement entry.panel panel then
-      ResizeObserver.disconnect entry.observer
+    if ← Js.strictEqual entry.panel panel then
+      removed := true
     else
       kept := kept.push entry
   tracker.entriesRef.set kept
+  if removed then
+    if let some obs ← tracker.observerRef.get then
+      obs.unobserve panel
   clearPlacement panel
 
 /-- Place `panel` next to `anchor` and track it across resizes, scrolls, and own-size changes.
 Passing a null/invalid `anchor` untracks `panel` and clears its position and caps. -/
 def PlacementTracker.placeAnchoredPanel
-    (tracker : PlacementTracker) (panel : Js Element) (anchor : Js.Any)
-    (opts : PlacementOptions := {}) (boundary? : Option (Js Element) := none) :
+    (tracker : PlacementTracker) (panel : Element) (anchor : Js.Any)
+    (opts : PlacementOptions := {}) (boundary? : Option Element := none) :
     DomM (Option PlacementResult) := do
   if (← readAnchorRect anchor).isNone then
     tracker.untrack panel
     return none
-  -- Replace any existing observer for this panel before creating a fresh one.
   let entries ← tracker.entriesRef.get
   let mut kept : Array TrackedPanel := Array.mkEmpty (entries.size + 1)
+  let mut alreadyObserved := false
   for entry in entries do
-    if ← sameElement entry.panel panel then
-      ResizeObserver.disconnect entry.observer
+    if ← Js.strictEqual entry.panel panel then
+      alreadyObserved := true
     else
       kept := kept.push entry
-  let cb ← Js.Function.ofLean2Void fun _ _ => DomM.toRuntime (tracker.repositionOne panel)
-  let observer ← ResizeObserver.create cb
-  ResizeObserver.observe observer panel
+  let obs ← tracker.ensureObserver
+  if !alreadyObserved then
+    obs.observe panel
   tracker.ensureWindowListeners
   let placed? ← computeAndApplyPlacementRect panel anchor opts boundary? ""
   let side := (placed?.map (·.side)).getD ""
-  kept := kept.push { panel, anchor, opts, boundary?, side, observer }
+  kept := kept.push { panel, anchor, opts, boundary?, side }
   tracker.entriesRef.set kept
   return placed?
 
-/-- Dispose all panel `ResizeObserver`s and window resize/scroll listeners. -/
+/-- Dispose the shared `ResizeObserver` and window resize/scroll listeners. -/
 def PlacementTracker.dispose (tracker : PlacementTracker) : DomM Unit := do
   try
-    let entries ← tracker.entriesRef.modifyGet fun arr => (arr, #[])
-    for entry in entries do
-      ResizeObserver.disconnect entry.observer
+    tracker.entriesRef.set #[]
+    if let some obs ← tracker.observerRef.modifyGet fun cur => (cur, none) then
+      obs.disconnect
   finally
     tracker.windowBoundRef.set false
     tracker.windowScope.dispose
 
-def pointerWithinPanel (panel : @& Js Element) (ev : @& Js Event) : DomM Bool := do
+def pointerWithinPanel (panel : @& Element) (ev : @& Event) : DomM Bool := do
   let some (x, y) ← eventClientXY? ev
     | return false
   let rect ← readElementRect panel
   return rect.containsPoint x y
 
-def shouldKeepOpen (nextTarget? : Option (Js Element))
-    (trigger? panel? : Option (Js Element)) : DomM Bool := do
+def shouldKeepOpen (nextTarget? : Option Element)
+    (trigger? panel? : Option Element) : DomM Bool := do
   let some target := nextTarget?
     | return false
   if let some trigger := trigger? then
@@ -254,15 +269,14 @@ def shouldKeepOpen (nextTarget? : Option (Js Element))
   if let some panel := panel? then
     if ← elContains panel target then return true
   let doc ← Document.current
-  if let some inlinePanel := Js.Nullable.toOption (← Document.getElementById doc (← jsStr "bp-inline-preview-panel")) then
+  if let some inlinePanel := Js.Nullable.toOption (← doc.getElementById (← js#"bp-inline-preview-panel")) then
     if ← elContains inlinePanel target then return true
   return false
 
 /-- Bind an anchored popover (used by `graph.mjs` for graph legend/controls popovers). -/
 def bindAnchoredPopover
-    (bridge : HostBridge)
-    (root trigger panel : Js Element)
-    (closeButton? : Option (Js Element))
+    (root trigger panel : Element)
+    (closeButton? : Option Element)
     (boundAttr : String := "data-bp-popover-bound")
     (offset : Float := (8 : Float)) : DomM (DomM Unit) := do
   let position : DomM Unit := do
@@ -270,7 +284,7 @@ def bindAnchoredPopover
     let triggerRect ← readElementRect trigger
     let (top, right) := anchoredPopoverOffsets rootRect triggerRect offset
     if let some styleTarget ← ElementCSSInlineStyle.fromElement panel then
-      let style ← ElementCSSInlineStyle.getStyle styleTarget
+      let style ← styleTarget.getStyle
       setStyleProp style "top" (formatPx top)
       setStyleProp style "right" (formatPx right)
   let setOpen (openFlag : Bool) : DomM Unit := do
@@ -283,28 +297,27 @@ def bindAnchoredPopover
   setAttr trigger boundAttr "1"
 
   let onTriggerClick ← EventListener.ofLean fun ev => do
-    Event.preventDefault ev
-    Event.stopPropagation ev
+    ev.preventDefault
+    ev.stopPropagation
     setOpen (← isHidden panel)
-  Element.addEventListener trigger (← jsStr "click") onTriggerClick
+  trigger.addEventListener (← js#"click") onTriggerClick
 
   if let some closeBtn := closeButton? then
     let onCloseClick ← EventListener.ofLean fun ev => do
-      Event.preventDefault ev
-      Event.stopPropagation ev
+      ev.preventDefault
+      ev.stopPropagation
       setOpen false
-    Element.addEventListener closeBtn (← jsStr "click") onCloseClick
+    closeBtn.addEventListener (← js#"click") onCloseClick
 
   let doc ← Document.current
   let onOutside ← EventListener.ofLean fun ev => do
     if ← isHidden panel then return ()
-    match ← Event.targetOption ev with
+    match ← ev.targetOption with
     | none => setOpen false
     | some target =>
       if !(← elContains root target) then
         setOpen false
-  Document.addEventListener doc (← jsStr "pointerdown") onOutside
-  let _ := bridge
+  doc.addEventListener (← js#"pointerdown") onOutside
   return setOpen false
 
 end VersoBlueprint.Vir.PageUi
