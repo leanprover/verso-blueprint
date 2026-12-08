@@ -947,7 +947,7 @@ Generated `blueprint-manifest.json` includes a `graphs` array. Each entry
 contains `schemaVersion`, `nodes`, `edges`, `groups`, and `variants`, with
 status enums, dependency axes, preview keys, hrefs when traversal resolved
 them, and visual metadata for renderers that want Blueprint's default styling.
-Graph schema version 8 exports the full legend and, when applicable, the group
+Graph schema version 9 exports the full legend and, when applicable, the group
 legend in `legends`. A client-created graph uses the same legend as the site.
 The visual fields `gradientangle` and `tooltip` may be omitted. The schema retains the private-constructor topology contract and adds
 `assessment` plus `actionableStage` to every node. An unresolved endpoint has
@@ -958,16 +958,18 @@ for every selected declaration and passing local proof checks. A formalized grap
 proof status also requires all selected native bodies to pass, including computational
 implementations. The graph requires `hasNativeBodyRequirement` on each captured
 assessment to distinguish a pending native body check from a statement-only
-declaration. A captured node exposes local native statement and body checks, the
-combined result of generated native checks and selected prerequisites, and the
-exact assessment details. A node with no ordinary native declarations is
+declaration. A captured node exposes local native statement and body checks and the
+combined result of generated native checks and selected prerequisites; finalized graph
+nodes carry the ten-field `AssessmentSummary` (omitting `details` entirely) because the
+full `NodeAssessment` report lives once per label on `manifest.nodes[].assessment` (and
+every assessed graph node has a corresponding catalog row in `manifest.nodes`). A node with no ordinary native declarations is
 unassessed on the native tracks. An associated theorem with an unfinished proof
 is `incomplete` even when `actionableStage` is `"proof"`.
 Regenerate generated Blueprint output when adopting this revision; there is no
 older-schema compatibility path.
 
 Generated `edges` and group `children` are guaranteed projections of the
-authoritative node fields. The browser API recognizes version-8 records with valid node assessments/actionable stages and matching status projections,
+authoritative node fields. The browser API recognizes version-9 records with valid node assessment summaries (ten exact scalar fields, omitting `details`), actionable stages, and matching status projections,
 all top-level collections and a valid render-variant contract: `full` is first,
 variant keys are unique, and select/hover mappings target variants in the same
 record. It deliberately does not repeat Lean's graph finalization work. Lean's

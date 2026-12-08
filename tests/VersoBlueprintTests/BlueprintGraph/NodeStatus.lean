@@ -65,11 +65,13 @@ run_cmd liftTermElabM do
 
   let wrongExpected := label "capture.wrongExpected"
   let statementOnly := label "capture.statementOnly"
+  let fullWrongAssessment := snapshot.assessmentFor wrongExpected
   let graph := Graph.buildModel snapshot #[wrongExpected, statementOnly] |>.finish "native-contracts" {}
   let some wrongNode := graph.nodes.find? (·.label == wrongExpected)
     | throwError "Missing theorem with a separate expected proposition"
   let some assessment := wrongNode.assessment | throwError "Missing captured theorem assessment"
-  ensure (assessment.requiredComplete && wrongNode.proofStatus == .formalizedWithAncestors &&
+  ensure (assessment == fullWrongAssessment.toAssessmentSummary &&
+    assessment.requiredComplete && wrongNode.proofStatus == .formalizedWithAncestors &&
     wrongNode.actionableStage?.isNone &&
     (wrongNode.visual.tooltip?.getD "").contains "Native Lean requirements: complete")
     "An independent expected proposition must not change native proof status or actionability"
@@ -78,12 +80,12 @@ run_cmd liftTermElabM do
   let some requirement := registry.requirement? expectedKey
     | throwError "Missing independently authored expected proposition requirement"
   let report ← obtain do
-    let contracts ← assessment.details.getObjVal? "assessment"
+    let contracts ← fullWrongAssessment.details.getObjVal? "assessment"
     contracts.getObjValAs? (Array Json) "requirements"
   ensure (report.any fun row =>
     (row.getObjVal? "value").toOption == some (toJson requirement) &&
       ((row.getObjVal? "result").toOption.any fun result => result.compress.contains "wrong-proposition"))
-    "The same graph node must expose the wrong-proposition result on its own expected proof contract"
+    "The captured full assessment must expose the wrong-proposition result on its own expected proof contract"
   let some statementNode := graph.nodes.find? (·.label == statementOnly)
     | throwError "Missing statement-only native proposition"
   ensure (statementNode.assessment.any (fun view => view.requiredComplete && !view.hasNativeBodyRequirement &&

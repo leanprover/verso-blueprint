@@ -39,6 +39,7 @@
     "BlueprintManifestEntry",
     "BlueprintHtmlCacheEntry",
     "BlueprintGraphWarningFlags",
+    "BlueprintAssessmentSummary",
     "BlueprintNodeAssessment",
     "BlueprintNodeOccurrenceMetadata",
     "BlueprintManifestNode",

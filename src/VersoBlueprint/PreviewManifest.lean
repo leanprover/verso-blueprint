@@ -605,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 20
+def manifestInternalSchemaVersion : Nat := 21
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1740,9 +1740,13 @@ private def File.validateNodes (file : File) : Except String Unit := do
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
   for graph in file.graphs do
     for node in graph.nodes do
-      if let some row := index.nodesByLabel.get? node.label then
-        unless node.assessment == row.assessment do
+      match index.nodesByLabel.get? node.label with
+      | some row =>
+        unless node.assessment == row.assessment.map (·.toAssessmentSummary) do
           throw s!"graph occurrence disagrees with the node assessment for {node.label}"
+      | none =>
+        unless node.assessment.isNone do
+          throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
 
 private def readManifest (path : System.FilePath) (includeGraphs : Bool) : IO File := do
   let json ← readJsonFile path "Blueprint manifest"
@@ -1803,7 +1807,7 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
   | .const ``Bool _ =>
       pure <| Json.mkObj [("type", Json.str "boolean")]
   | .const ``Nat _ =>
-      pure <| Json.mkObj [("type", Json.str "integer")]
+      pure <| Json.mkObj [("type", Json.str "integer"), ("minimum", Json.num 0)]
   | .const ``Int _ =>
       pure <| Json.mkObj [("type", Json.str "integer")]
   | .const ``Float _ =>
@@ -2556,6 +2560,108 @@ private def validateSourceRefs
             if let some range := span.text then
               validateTextSpan logError projectRoot key document range
 
+/-- Merge assessed custom-graph nodes that have no site occurrence into the
+manifest node and group catalogs, and report any assessment summary conflicts
+across site rows and custom graphs regardless of graph order. -/
+private def mergeCustomGraphCatalog
+    (state : TraverseState)
+    (logError : String → IO Unit)
+    (siteNodes : Array NodeRow)
+    (siteGroups : Array GroupRelation)
+    (graphs : Array Informal.Graph.GraphData) : IO (Array NodeRow × Array GroupRelation) := do
+  let customGroups : Lean.NameMap (String × Bool) :=
+    graphs.foldl (init := {}) fun acc graph =>
+      graph.groups.foldl (init := acc) fun acc group =>
+        let title := group.title.trimAscii.toString
+        let title := if title.isEmpty then group.label.toString else title
+        match acc.get? group.label with
+        | none => acc.insert group.label (title, group.declared)
+        | some (_, existingDeclared) =>
+          if !existingDeclared && group.declared then
+            acc.insert group.label (title, true)
+          else
+            acc
+  let mut nodes := siteNodes
+  let mut groups := siteGroups
+  let mut groupIndexes : Lean.NameMap Nat := {}
+  for idx in [:groups.size] do
+    groupIndexes := groupIndexes.insert groups[idx]!.label idx
+  let mut recorded : Lean.NameMap (String × Option Realizations.AssessmentSummary) :=
+    nodes.foldl (init := {}) fun acc row =>
+      acc.insert row.label ("site node catalog", row.assessment.map (·.toAssessmentSummary))
+  for graph in graphs do
+    for node in graph.nodes do
+      match recorded.get? node.label with
+      | some (firstOwner, existingSummary?) =>
+        if existingSummary? != node.assessment then
+          logError <|
+            s!"Blueprint manifest: conflicting assessment for {node.label} " ++
+            s!"between {firstOwner} and graph '{graph.key}'"
+      | none =>
+        recorded := recorded.insert node.label (s!"graph '{graph.key}'", node.assessment)
+        if let some summary := node.assessment then
+          let captured? := TraversalIndex.Nodes.capturedData? state node.label
+          let fullAssessment : Realizations.NodeAssessment :=
+            match captured?.bind (·.assessment) with
+            | some captured =>
+              if captured.toAssessmentSummary == summary then captured
+              else { toAssessmentSummary := summary, details := .null }
+            | none => { toAssessmentSummary := summary, details := .null }
+          let baseMeta : NodeOccurrenceMetadata :=
+            match captured? with
+            | some data =>
+              let reference := RenderingResolution.referenceOfData state data
+              { toBlockMetadata := data.toBlockMetadata
+                kind := some data.kind
+                title := reference.title
+                href := reference.href <|> node.href
+                uses := buildUsesRelations state data
+                usedBy := buildUsedByRelations state data }
+            | none =>
+              { label := node.label
+                parent := node.parent
+                authoredLabel := labelString node.label
+                kind := node.kind
+                title := node.title
+                href := node.href }
+          let (parentTitle, nextGroups, nextGroupIndexes) :=
+            match baseMeta.parent with
+            | none => (none, groups, groupIndexes)
+            | some parent =>
+              let member : RelatedEntry := {
+                label := node.label
+                title := baseMeta.title
+                href := baseMeta.href
+                previewKey := none
+              }
+              match groupIndexes.get? parent with
+              | some idx =>
+                let title := groups[idx]!.title
+                let groups := groups.modify idx fun group =>
+                  { group with entries := group.entries.push member }
+                (some title, groups, groupIndexes)
+              | none =>
+                let (title, declared) :=
+                  match Informal.TraversalIndex.Groups.data? state parent with
+                  | some groupData =>
+                    let header := groupData.header.trimAscii.toString
+                    (if header.isEmpty then parent.toString else header, true)
+                  | none =>
+                    customGroups.getD parent (parent.toString, false)
+                let idx := groups.size
+                let groups := groups.push { label := parent, title, declared, entries := #[member] }
+                let groupIndexes := groupIndexes.insert parent idx
+                (some title, groups, groupIndexes)
+          groups := nextGroups
+          groupIndexes := nextGroupIndexes
+          nodes := nodes.push {
+            label := node.label
+            assessment := some fullAssessment
+            primaryKey := none
+            bodyless := some { baseMeta with parentTitle }
+          }
+  return (nodes, groups)
+
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
 completed Manual traversal state.
@@ -2609,7 +2715,8 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let manifest := { manifest with graphs }
+  let (nodes, groups) ← mergeCustomGraphCatalog state logError manifest.nodes manifest.groups graphs
+  let manifest := { manifest with nodes, groups, graphs }
   let defaultAvailable := index.defaultMembership
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph

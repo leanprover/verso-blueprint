@@ -1,4 +1,10 @@
-import type { BlueprintGraphData, BlueprintGraphNode } from "verso-blueprint/types";
+import type {
+  BlueprintAssessmentSummary,
+  BlueprintGraphData,
+  BlueprintGraphNode,
+  BlueprintManifestNode,
+  BlueprintNodeAssessment,
+} from "verso-blueprint/types";
 import type {
   graphDataSchemaVersion, proofStatuses, statementStatuses,
 } from "../../dist/types/src/VersoBlueprint/blueprint-graph-core.mjs";
@@ -11,3 +17,5 @@ type Assert<T extends true> = T;
 type SchemaVersion = Assert<Equal<BlueprintGraphData["schemaVersion"], typeof graphDataSchemaVersion>>;
 type StatementStatus = Assert<Equal<BlueprintGraphNode["statementStatus"], (typeof statementStatuses)[number]>>;
 type ProofStatus = Assert<Equal<BlueprintGraphNode["proofStatus"], (typeof proofStatuses)[number]>>;
+type GraphAssessment = Assert<Equal<BlueprintGraphNode["assessment"], BlueprintAssessmentSummary | null>>;
+type ManifestAssessment = Assert<Equal<BlueprintManifestNode["assessment"], BlueprintNodeAssessment | null>>;

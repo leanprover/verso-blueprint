@@ -1,9 +1,11 @@
 import { createPreview } from "verso-blueprint";
 import { loadGraphs } from "verso-blueprint/graph";
 import type {
+  BlueprintAssessmentSummary,
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,
   BlueprintManifestNode,
+  BlueprintNodeAssessment,
 } from "verso-blueprint/types";
 
 // Consume the generated public declarations through the package export.
@@ -60,9 +62,22 @@ const manifestFile: BlueprintManifestFile = {
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],
 };
 for (const graph of await loadGraphs()) {
-  const schemaVersion: 8 = graph.schemaVersion;
+  const schemaVersion: 9 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
-  void [schemaVersion, legends, tooltip];
+  const summary: BlueprintAssessmentSummary | null | undefined = graph.nodes[0]?.assessment;
+  if (summary) {
+    // @ts-expect-error Detailed assessment reports belong to manifest.nodes, not graph nodes.
+    const graphDetails: Record<string, unknown> | null = summary.details;
+    void graphDetails;
+  }
+  void [schemaVersion, legends, tooltip, summary];
 }
-void [visual, row, manifestFile];
+const fullRowAssessment: BlueprintNodeAssessment | null = row.assessment;
+if (fullRowAssessment) {
+  const details: Record<string, unknown> | null = fullRowAssessment.details;
+  // @ts-expect-error Full manifest assessments carry `details` and are rejected by the graph decoder.
+  const invalidGraphSummary: BlueprintAssessmentSummary = fullRowAssessment;
+  void [details, invalidGraphSummary];
+}
+void [visual, row, manifestFile, fullRowAssessment];
