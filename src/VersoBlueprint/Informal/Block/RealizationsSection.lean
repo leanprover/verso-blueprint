@@ -59,7 +59,7 @@ def realizationStatus (realization : Realization) : StatusText :=
       { text := "⚠ unfinished", classSuffix := "unfinished" }
   | _ =>
     if realization.checkedThrough.isEmpty then { text := "not assessed", classSuffix := "unassessed" }
-    else { text := "✓ via its link", classSuffix := "linked" }
+    else { text := "⇄ via its link", classSuffix := "linked" }
 
 /-- The review state of a link or claim, from its status and required reviewers. -/
 private def reviewStatus (status : String) (outOfDate : Bool) (reviewers : List String) : StatusText :=
@@ -649,7 +649,9 @@ def statusMark (status role : String) : ViewMark :=
     | "complete" => ("✓", "complete", "complete")
     | "waiting" => ("◐", "waiting on prerequisites", "open")
     | "unfinished" => ("⚠", "unfinished", "unfinished")
-    | "linked" => ("✓", "checked through its links", "linked")
+    -- Its own mark: a link ties it to checked content, but nothing checks it, so it
+    -- must not read as ✓.
+    | "linked" => ("⇄", "checked through its links", "linked")
     | _ => ("?", "not assessed", "unassessed")
   { symbol, classSuffix, text := if role.isEmpty then text else s!"{role} {text}" }
 
