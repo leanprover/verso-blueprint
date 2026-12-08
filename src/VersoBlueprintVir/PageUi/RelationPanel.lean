@@ -224,6 +224,23 @@ private def showRowMarks (v : RelationView) (row : RelationRow) : DomM Unit := d
     let cloned ← badge.cloneNode true
     let _ ← hb.appendChild cloned
 
+private def isOwnLinkAttr (name : String) : Bool :=
+  name == "class" || name == "title" || name == "hidden"
+
+private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
+  if !(← matchesSel label "a") || !(← matchesSel link "a") then return ()
+  let labelAttrs ← Js.Array.toLeanArray (← label.getAttributeNames)
+  for attrNameJs in labelAttrs do
+    let attrName ← JsValue.toString attrNameJs
+    if !isOwnLinkAttr attrName && !(← link.hasAttribute attrNameJs) then
+      label.removeAttribute attrNameJs
+  let linkAttrs ← Js.Array.toLeanArray (← link.getAttributeNames)
+  for attrNameJs in linkAttrs do
+    let attrName ← JsValue.toString attrNameJs
+    if !isOwnLinkAttr attrName then
+      if let some val := Js.Nullable.toOption (← link.getAttribute attrNameJs) then
+        label.setAttribute attrNameJs val
+
 private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) : DomM Unit := do
   if row.current then return ()
   let token ← ctx.stateRef.modifyGet fun s =>
@@ -240,7 +257,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   v.surface.replaceBody row.title initialHtml (some row.element) (updateSource := true) (some (toAny noHydrateOpts))
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
-      Js.Function.call2Void ctx.bridge.copyRowLinkAttrs previewLabel rowLink
+      copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
   if row.previewKey.isEmpty then return ()
   let emptyOpts ← Js.Object.empty
@@ -363,7 +380,7 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
   ]
   for sel in selectors do
     if let some node ← querySel v.panel sel then
-      if let some htmlNode := Js.Nullable.toOption (← HTMLElement.fromElementNullable node) then
+      if let some htmlNode ← HTMLElement.fromElement node then
         if (← (← htmlNode.getClientRects).getLength) > (0 : Float) then
           htmlNode.focus
           return ()

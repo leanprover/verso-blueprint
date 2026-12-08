@@ -165,7 +165,7 @@ def configureCloseButton (closeBtn? : Option Element)
   let some btn := closeBtn? | return ()
   let pinned := behavior.isPinned
   setHidden btn (!pinned)
-  if let some htmlBtn := Js.Nullable.toOption (← HTMLElement.fromElementNullable btn) then
+  if let some htmlBtn ← HTMLElement.fromElement btn then
     let style ← htmlBtn.getStyle
     if pinned then removeStyleProp style "display"
     else setStyleProp style "display" "none"
@@ -178,7 +178,7 @@ def configureCloseButton (closeBtn? : Option Element)
     ev.preventDefault
     ev.stopPropagation
     onClose
-  btn.addEventListener (← js#"click") listener
+  EventTarget.addEventListener btn (← js#"click") listener
 
 /-- Registry of surface dismiss callbacks so `hidePreviewSurfaces` cancels even hidden pending popups. -/
 abbrev DismissRegistry := RuntimeRef (Array (Element × DomM Unit))

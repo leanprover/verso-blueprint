@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": null,
    "scope": "",
-   "rev": "4932a18ebb558cbacfc209835bbe90d2897c28df",
+   "rev": "e10a4318fe09cb124c8892daab3c2bdcc5cd1a4b",
    "name": "lean_vir",
    "manifestFile": "lake-manifest.json",
    "inputRev": "feat/js-interface-views-react-infoview",

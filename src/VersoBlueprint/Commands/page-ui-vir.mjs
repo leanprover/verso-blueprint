@@ -13,8 +13,6 @@ let mountedProgram = null;
 let bootstrapBound = false;
 let cleanupBootstrap = null;
 
-const ownLinkAttributes = new Set(["class", "title", "hidden"]);
-
 function buildHostBridge(preview) {
   const resolveOpts = preview && preview.dataApi ? { dataApi: preview.dataApi } : {};
   return {
@@ -40,17 +38,6 @@ function buildHostBridge(preview) {
       } catch (_err) {
         return null;
       }
-    },
-    copyRowLinkAttrs(label, link) {
-      if (!(label instanceof HTMLAnchorElement) || !(link instanceof HTMLAnchorElement)) return;
-      Array.from(label.attributes).forEach(function (attr) {
-        if (!ownLinkAttributes.has(attr.name) && !link.hasAttribute(attr.name)) {
-          label.removeAttribute(attr.name);
-        }
-      });
-      Array.from(link.attributes).forEach(function (attr) {
-        if (!ownLinkAttributes.has(attr.name)) label.setAttribute(attr.name, attr.value);
-      });
     }
   };
 }

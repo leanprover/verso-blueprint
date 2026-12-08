@@ -37,8 +37,6 @@ structure HostBridge where
   hydrate : Js.Function2 Element Js.Any Unit
   /-- `parseJson(raw)` -> parsed JS value or `null` -/
   parseJson : Js.Function1 Js.String Js.Any
-  /-- Copies arbitrary link attributes (`Element.attributes` NamedNodeMap is not yet bound). -/
-  copyRowLinkAttrs : Js.Function2 Element Element Unit
 
 def jsStr (s : String) : DomM Js.String :=
   JsValue.ofString s
@@ -92,7 +90,6 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
     parseJson := ← getFn "parseJson"
-    copyRowLinkAttrs := ← getFn "copyRowLinkAttrs"
   }
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
@@ -119,7 +116,7 @@ def getTextTrimmed (el : @& Element) : DomM String := do
   JsValue.toString (← raw.trim)
 
 def setHidden (el : @& Element) (hidden : Bool) : DomM Unit := do
-  if let some htmlEl := Js.Nullable.toOption (← HTMLElement.fromElementNullable el) then
+  if let some htmlEl ← HTMLElement.fromElement el then
     htmlEl.setHidden (← HiddenState.ofBool hidden)
   else if hidden then
     setAttr el "hidden" ""
@@ -157,7 +154,7 @@ def closestEl (el : @& Element) (selector : String) : DomM (Option Element) := d
   return Js.Nullable.toOption (← el.closest (← jsStr selector))
 
 def elContains (parent child : @& Element) : DomM Bool :=
-  parent.contains (Js.Nullable.ofJs (child : DOMNode))
+  DOMNode.contains parent child
 
 def createEl (doc : @& Document) (tag : String) (cls : String := "")
     (text? : Option String := none) : DomM Element := do
@@ -190,9 +187,9 @@ def readElementRect (el : @& Element) : DomM Rect := do
 
 def eventRelatedTarget? (ev : @& Event) : DomM (Option Element) := do
   let target? ←
-    if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+    if let some me ← MouseEvent.fromEvent ev then
       pure (Js.Nullable.toOption (← me.getRelatedTarget))
-    else if let some fe := Js.Nullable.toOption (← FocusEvent.fromEventNullable ev) then
+    else if let some fe ← FocusEvent.fromEvent ev then
       pure (Js.Nullable.toOption (← fe.getRelatedTarget))
     else
       pure none
@@ -201,13 +198,13 @@ def eventRelatedTarget? (ev : @& Event) : DomM (Option Element) := do
   | none => return none
 
 def eventDetail (ev : @& Event) : DomM Float := do
-  if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+  if let some me ← MouseEvent.fromEvent ev then
     me.getDetail
   else
     return (0 : Float)
 
 def eventClientXY? (ev : @& Event) : DomM (Option (Float × Float)) := do
-  if let some me := Js.Nullable.toOption (← MouseEvent.fromEventNullable ev) then
+  if let some me ← MouseEvent.fromEvent ev then
     let x ← me.getClientX
     let y ← me.getClientY
     if x.isFinite && y.isFinite then return some (x, y)
@@ -278,7 +275,7 @@ def escapeHtml (text : String) : String := Id.run do
   return out
 
 def focusElement (el : @& Element) : DomM Unit := do
-  if let some htmlEl := Js.Nullable.toOption (← HTMLElement.fromElementNullable el) then
+  if let some htmlEl ← HTMLElement.fromElement el then
     htmlEl.focus
 
 /-- Lightweight RAII disposer stack for DOM listeners and observers.
@@ -312,8 +309,8 @@ def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
     (handler : Event → DomM Unit) (capture : Bool := false) : DomM Unit := do
   let listener ← EventListener.ofLean handler
   let evName ← jsStr eventType
-  target.addEventListenerWithCapture evName listener capture
-  scope.addDisposer (target.removeEventListenerWithCapture evName listener capture)
+  EventTarget.addEventListener target evName listener capture
+  scope.addDisposer (EventTarget.removeEventListener target evName listener capture)
 
 def openTargetDetails (targetId : String) : DomM Bool := do
   let id ←
@@ -335,7 +332,7 @@ def openTargetDetails (targetId : String) : DomM Bool := do
   match details? with
   | none => return false
   | some detailsEl =>
-    if let some details := Js.Nullable.toOption (← HTMLDetailsElement.fromElementNullable detailsEl) then
+    if let some details ← HTMLDetailsElement.fromElement detailsEl then
       details.setOpen true
     else
       setAttr detailsEl "open" ""

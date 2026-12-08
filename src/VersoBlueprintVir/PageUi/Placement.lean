@@ -61,7 +61,7 @@ private def placementOrigin (win : @& Window) (panel : @& Element) :
   let computed ← win.getComputedStyle panel
   if (← getStyleProp computed "position") == "fixed" then
     return (zero, zero)
-  let some htmlPanel := Js.Nullable.toOption (← HTMLElement.fromElementNullable panel)
+  let some htmlPanel ← HTMLElement.fromElement panel
     | return (zero, zero)
   match Js.Nullable.toOption (← htmlPanel.getOffsetParent) with
   | none => return (zero, zero)
@@ -300,14 +300,14 @@ def bindAnchoredPopover
     ev.preventDefault
     ev.stopPropagation
     setOpen (← isHidden panel)
-  trigger.addEventListener (← js#"click") onTriggerClick
+  EventTarget.addEventListener trigger (← js#"click") onTriggerClick
 
   if let some closeBtn := closeButton? then
     let onCloseClick ← EventListener.ofLean fun ev => do
       ev.preventDefault
       ev.stopPropagation
       setOpen false
-    closeBtn.addEventListener (← js#"click") onCloseClick
+    EventTarget.addEventListener closeBtn (← js#"click") onCloseClick
 
   let doc ← Document.current
   let onOutside ← EventListener.ofLean fun ev => do
@@ -317,7 +317,7 @@ def bindAnchoredPopover
     | some target =>
       if !(← elContains root target) then
         setOpen false
-  doc.addEventListener (← js#"pointerdown") onOutside
+  EventTarget.addEventListener doc (← js#"pointerdown") onOutside
   return setOpen false
 
 end VersoBlueprint.Vir.PageUi
