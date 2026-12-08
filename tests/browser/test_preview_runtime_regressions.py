@@ -238,10 +238,11 @@ class TestPreviewRuntimeRegressions:
         expect(doc_def).to_have_count(1)
         expect(doc_def).to_have_attribute("data-kind", "def")
         expect(doc_def.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        doc_def_header = doc_def.locator(".bp_external_decl_kicker").first
-        expect(doc_def_header.locator(".bp_external_decl_kind").first).to_contain_text("def")
-        expect(doc_def_header.locator("code")).to_have_count(0)
-        expect(doc_def_header.locator(".bp_external_decl_header_meta")).to_have_count(0)
+        # The first line is the signature; nothing above it restates the kind.
+        expect(doc_def.locator(".bp_external_decl_kicker")).to_have_count(0)
+        doc_def_line = doc_def.locator(".bp_external_decl_line").first
+        expect(doc_def_line.locator(".wide-only .keyword.token").first).to_have_text("def")
+        expect(doc_def_line.locator(".bp_external_decl_end .bp_external_decl_origin")).to_have_text("source")
         expect(doc_def.locator(".bp_external_decl_body > div.docstring").first).to_contain_text(
             "The first documented preview definition"
         )
@@ -250,12 +251,7 @@ class TestPreviewRuntimeRegressions:
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewExternalUnsafeDefinition"]'
         ).first
         expect(unsafe_def).to_have_attribute("data-kind", "def")
-        unsafe_header = unsafe_def.locator(".bp_external_decl_kicker").first
-        expect(unsafe_header.locator(".bp_external_decl_kind").first).to_contain_text("def")
-        expect(unsafe_header.locator(".bp_external_decl_header_meta").first).to_contain_text(
-            "unsafe"
-        )
-        expect(unsafe_header.locator("code")).to_have_count(0)
+        expect(unsafe_def.locator(".wide-only .keyword.token").first).to_have_text("unsafe def")
 
         doc_fun = page.locator(
             '[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewDocstringedFunction"]'
@@ -309,22 +305,34 @@ class TestPreviewRuntimeRegressions:
         stage = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"]').first
         expect(stage).to_have_attribute("data-kind", "inductive")
         expect(stage.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        expect(stage.locator(".bp_external_decl_kind").first).to_contain_text("inductive")
-        expect(stage.locator(".bp_external_decl_kicker").first).to_contain_text("2 constructors")
+        expect(stage.locator(".wide-only .keyword.token").first).to_have_text("inductive")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("Constructors")
         expect(stage.locator(".bp_external_decl_body").first).to_contain_text("The initial stage")
-        expect(stage.locator(".bp_external_decl_source_path").first).to_have_attribute(
+        # Constructors are named relative to their type, on one line each.
+        expect(stage.locator(".constructor .name-and-type").first).to_contain_text("initial : PreviewStage")
+        expect(stage.locator(".constructor .name-and-type").first).not_to_contain_text("PreviewStage.initial")
+        expect(stage.locator(".bp_external_decl_origin").first).to_have_attribute(
             "href",
             re.compile(
-                r"https://github\.com/leanprover/verso-blueprint/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+$"
+                r"https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+$"
             ),
         )
 
         cls = page.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.PreviewFold"]').first
         expect(cls).to_have_attribute("data-kind", "class")
         expect(cls.locator(".bp_external_decl_header_status").first).to_contain_text("complete")
-        expect(cls.locator(".bp_external_decl_kind").first).to_contain_text("class")
-        expect(cls.locator(".bp_external_decl_kicker").first).to_contain_text("2 methods")
+        expect(cls.locator(".wide-only .keyword.token").first).to_have_text("class")
+
+        # An open panel lists its declarations, so its header gives their count instead.
+        multi = page.locator("details.bp_code_panel", has=doc_def).first
+        multi.evaluate("d => { d.open = true; }")
+        rows = multi.locator(".bp_external_decl_item").count()
+        assert rows > 1
+        expect(multi.locator("summary .bp_code_panel_count")).to_have_text(f"{rows} declarations")
+        expect(multi.locator("summary .bp_code_panel_decls")).to_be_hidden()
+        multi.evaluate("d => { d.open = false; }")
+        expect(multi.locator("summary .bp_code_panel_decls")).to_be_visible()
+        expect(multi.locator("summary .bp_code_panel_count")).to_be_hidden()
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("Methods")
         expect(cls.locator(".bp_external_decl_body").first).to_contain_text("The neutral preview value")
 

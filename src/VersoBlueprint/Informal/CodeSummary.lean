@@ -402,9 +402,14 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
   let names := (names.toList.intersperse (.text ", ")).toArray
   let more : Output.Html :=
     if items.size > shown.length then .text s!" and {items.size - shown.length} more" else .empty
+  -- An open panel lists its declarations below, so its header gives only their count.
+  let count : Output.Html :=
+    if items.size > 1 then {{<span class="bp_code_panel_count">{{.text s!"{items.size} declarations"}}</span>}}
+    else .empty
   {{
     <span class="bp_code_panel_summary">
       <span class="bp_code_panel_decls">{{names}}{{more}}</span>
+      {{count}}
       <span class={{s!"bp_code_panel_status bp_code_link_status_{suffix}"}}>
         <span class="bp_code_status_symbol">{{.text symbol}}</span>
         {{.text statusText}}

@@ -52,12 +52,9 @@ private def hasLeadingSignatureKeyword (html variantClass keyword : String) : Bo
 private def hasRenderedDeclKind (html kind : String) : Bool :=
   html.contains s!"class=\"declaration decl {kind}\"" &&
   html.contains s!"data-kind=\"{kind}\"" &&
-  html.contains s!"<span class=\"bp_external_decl_kind\">{kind}</span>" &&
   hasLeadingSignatureKeyword html "wide-only" kind &&
   hasLeadingSignatureKeyword html "narrow-only" kind &&
-  (kind == "axiom" ||
-    (!html.contains "data-kind=\"axiom\"" &&
-      !html.contains "<span class=\"bp_external_decl_kind\">axiom</span>"))
+  (kind == "axiom" || !html.contains "data-kind=\"axiom\"")
 
 /-- info: true -/
 #guard_msgs in

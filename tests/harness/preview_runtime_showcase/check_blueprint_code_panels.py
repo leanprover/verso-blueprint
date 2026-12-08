@@ -167,18 +167,15 @@ def main() -> int:
         fail("rendered external declaration separator CSS should be gone")
     if "border-top-color: var(--bp-color-border-strong)" in code_panels:
         fail("rendered external declaration separator bar should be gone")
-    if "bp_external_decl_kicker" not in code_panels:
-        fail("missing compact rendered declaration boundary row")
-    if "bp_external_decl_kind" not in code_panels:
-        fail("missing compact rendered declaration kind marker")
-    if "bp_external_decl_header_meta" not in code_panels:
-        fail("missing compact rendered declaration metadata chips")
-    if 'bp_external_decl_header_meta">docstring</span>' in code_panels or 'bp_external_decl_header_meta">(docstring)</span>' in code_panels:
-        fail("rendered declaration header still displays uninformative docstring metadata")
+    # A declaration's first line is its code; nothing above it restates the kind.
+    for gone in ("bp_external_decl_kicker", "bp_external_decl_kind", "bp_external_decl_header_meta"):
+        if gone in code_panels:
+            fail(f"rendered declarations still carry the removed label line ({gone})")
     if "bp_external_decl_header_status" not in code_panels:
         fail("missing compact rendered declaration status marker")
     require_class_set(code_panels, ("declaration", "decl"), "rendered external declarations")
-    require_class_set(code_panels, ("bp_external_decl_kicker",), "rendered external declaration header")
+    require_class_set(code_panels, ("bp_external_decl_line",), "rendered external declaration first line")
+    require_class_set(code_panels, ("bp_external_decl_end",), "rendered external declaration line end")
     if has_class_set(code_panels, ("bp_box",)) or has_class_set(code_panels, ("bp_box_header",)):
         fail("generic box utility classes should not be part of rendered declaration markup")
     if has_class_set(code_panels, ("bp_external_decl_box",)):
@@ -203,10 +200,9 @@ def main() -> int:
         fail("rendered declaration box left rail no longer matches theorem-scale width")
     if "--bp-box-border-left-color: var(--bp-color-border-strong)" not in code_panels:
         fail("rendered declaration box left rail no longer uses theorem-scale color")
-    if ".bp_external_decl_kicker {" not in code_panels or (
-        "background: var(--bp-box-header-background, var(--bp-color-surface-muted))" not in code_panels
-    ):
-        fail("missing reusable rendered declaration header band styling")
+    line_rule = re.search(r"(?m)^\.bp_external_decl_line \{([^}]*)\}", code_panels)
+    if line_rule is None or "grid-template-columns: minmax(0, 1fr) auto" not in line_rule.group(1):
+        fail("a declaration's origin and status should sit at the end of its first line")
     flat_rows = re.search(
         r"\.bp_code_panel \.bp_external_decl_rendered \.declaration \{([^}]*)\}", code_panels
     )
@@ -222,31 +218,24 @@ def main() -> int:
         fail("missing open-state code-panel collapse indicator")
     if ".bp_code_panel_wrapper .bp_code_block > summary::-webkit-details-marker" not in code_panels:
         fail("missing native marker suppression for code-panel collapse indicator")
-    if "padding: 0.32rem 0.35rem" not in code_panels:
-        fail("missing compact rendered declaration header padding")
     if "padding: 0.4rem 0.35rem" not in code_panels:
         fail("missing compact rendered declaration signature padding")
-    if "bp_external_decl_kicker_status" not in code_panels:
-        fail("missing right-aligned rendered declaration header status container")
-    if "bp_external_decl_source_path" not in code_panels:
-        fail("missing rendered declaration source path metadata")
+    # This project's declarations link to their pinned source lines as "source", with the
+    # path in the tooltip.
     source_link_re = re.compile(
-        r'<a class="bp_external_decl_source_path" href="https://github\.com/leanprover/verso-blueprint/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+(?:-L\d+)?">PreviewRuntimeShowcase/Chapters/CodePanels\.lean</a>'
+        r'<a class="bp_external_decl_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+(?:-L\d+)?" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
     )
     if source_link_re.search(code_panels) is None:
         fail("missing GitHub source links for in-module rendered declarations")
     source_range_link_re = re.compile(
-        r'<a class="bp_external_decl_source_path" href="https://github\.com/leanprover/verso-blueprint/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+">PreviewRuntimeShowcase/Chapters/CodePanels\.lean</a>'
+        r'<a class="bp_external_decl_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
     )
     if source_range_link_re.search(code_panels) is None:
         fail("missing GitHub source links with line ranges for multi-line declarations")
-    if re.search(
-        r'defined in <span class="bp_external_decl_source_path">PreviewRuntimeShowcase/Chapters/CodePanels\.lean</span>',
-        code_panels,
-    ):
-        fail("in-module rendered declaration source path is not linked")
-    if re.search(r'<div class="bp_external_decl_kicker"[^>]*>(?:(?!</div>).)*<code>', code_panels, re.S):
-        fail("rendered declaration boundary row still duplicates declaration names")
+    if '<span class="bp_external_decl_origin" title="PreviewRuntimeShowcase/Chapters/CodePanels.lean">' in code_panels:
+        fail("in-module rendered declaration source is not linked")
+    if '>Lean core</span>' not in code_panels and '>Lean core</a>' not in code_panels:
+        fail("core declarations should name their origin as Lean core")
     if re.search(
         r'<pre class="bp_external_decl_signature signature hl lean block"><span class="keyword token">[^<]+</span> <div class="wide-only">',
         code_panels,
@@ -341,14 +330,10 @@ def main() -> int:
         fail("missing external unsafe definition code panel")
     if 'data-kind="def"' not in unsafe_panel:
         fail("external unsafe definition panel missing def kind marker")
-    if '<span class="bp_external_decl_kind">def</span>' not in unsafe_panel:
-        fail("external unsafe definition panel missing visible def kind marker")
-    if '<span class="bp_external_decl_header_meta">(unsafe)</span>' not in unsafe_panel:
-        fail("external unsafe definition panel missing unsafe metadata chip")
     if '<span class="keyword token">unsafe def</span>' not in unsafe_panel:
         fail("external unsafe definition panel missing unsafe signature keyword")
-    if "defined in" not in unsafe_panel or "PreviewRuntimeShowcase/Chapters/CodePanels.lean" not in unsafe_panel:
-        fail("external unsafe definition panel missing elegant source path metadata")
+    if 'class="bp_external_decl_origin"' not in unsafe_panel or 'title="PreviewRuntimeShowcase/Chapters/CodePanels.lean"' not in unsafe_panel:
+        fail("external unsafe definition panel missing its source origin")
 
     docstringed_defs_panel = next(
         (
@@ -361,18 +346,18 @@ def main() -> int:
     )
     if docstringed_defs_panel is None:
         fail("missing documented multi-definition external code panel")
-    if docstringed_defs_panel.count("bp_external_decl_kicker") < 2:
-        fail("documented multi-definition panel missing per-declaration boundary rows")
+    if docstringed_defs_panel.count('class="bp_external_decl_line"') < 2:
+        fail("documented multi-definition panel missing per-declaration first lines")
     if docstringed_defs_panel.count("bp_external_decl_header_status bp_external_decl_ok") < 2:
         fail("documented multi-definition panel missing per-declaration completion badges")
-    if docstringed_defs_panel.count('bp_external_decl_kind">def</span>') < 2:
-        fail("documented multi-definition panel missing visible def kind markers")
+    if docstringed_defs_panel.count('data-kind="def"') < 2:
+        fail("documented multi-definition panel missing def kind markers")
     if not re.search(
-        r'<span class="bp_external_decl_kind">def</span>.*?<div class="bp_external_decl_kicker_status">\s*<span class="bp_external_status_badge bp_external_decl_header_status bp_external_decl_ok">complete</span>',
+        r'<div class="bp_external_decl_line">.*?<span class="bp_external_decl_end">\s*<span class="bp_external_status_badge bp_external_decl_header_status bp_external_decl_ok">complete</span>',
         docstringed_defs_panel,
         re.S,
     ):
-        fail("documented multi-definition panel does not place kind metadata before right-aligned completion badge")
+        fail("documented multi-definition panel does not end each declaration line with its status")
     if "The first documented preview definition" not in docstringed_defs_panel:
         fail("documented multi-definition panel missing first definition docstring")
     if "The second paragraph keeps paragraph spacing visible" not in docstringed_defs_panel:
@@ -448,13 +433,13 @@ def main() -> int:
     require_class_set(inductive_panel, ("declaration", "decl", "inductive"), "external inductive panel")
     if 'data-kind="inductive"' not in inductive_panel:
         fail("external inductive panel missing inductive kind marker")
-    if '<span class="bp_external_decl_kind">inductive</span>' not in inductive_panel:
-        fail("external inductive panel missing visible inductive kind marker")
+    if '<span class="keyword token">inductive</span>' not in inductive_panel:
+        fail("external inductive panel missing its inductive signature keyword")
     if "Constructors" not in inductive_panel:
         fail("external inductive panel missing constructor section")
     check_external_decl_section_label(inductive_panel, "Constructors", "external inductive panel")
-    if "2 constructors" not in inductive_panel:
-        fail("external inductive panel missing constructor-count metadata chip")
+    if "2 constructors" in inductive_panel:
+        fail("external inductive panel still counts its constructors above the list")
     if "PreviewStage.initial" not in inductive_panel or "PreviewStage.step" not in inductive_panel:
         fail("external inductive panel missing constructor signatures")
     if "The initial stage of the preview workflow." not in inductive_panel:
@@ -473,13 +458,13 @@ def main() -> int:
     require_class_set(class_panel, ("declaration", "decl", "class"), "external class panel")
     if 'data-kind="class"' not in class_panel:
         fail("external class panel missing class kind marker")
-    if '<span class="bp_external_decl_kind">class</span>' not in class_panel:
-        fail("external class panel missing visible class kind marker")
+    if '<span class="keyword token">class</span>' not in class_panel:
+        fail("external class panel missing its class signature keyword")
     if "Methods" not in class_panel:
         fail("external class panel missing methods section")
     check_external_decl_section_label(class_panel, "Methods", "external class panel")
-    if "2 methods" not in class_panel:
-        fail("external class panel missing method-count metadata chip")
+    if "2 methods" in class_panel:
+        fail("external class panel still counts its methods above the list")
     if "PreviewFold.neutral" not in class_panel or "PreviewFold.combine" not in class_panel:
         fail("external class panel missing method signatures")
     if "The neutral preview value." not in class_panel:
@@ -498,13 +483,13 @@ def main() -> int:
     require_class_set(structure_panel, ("declaration", "decl", "structure"), "external structure panel")
     if 'data-kind="structure"' not in structure_panel:
         fail("external structure panel missing structure kind marker")
-    if '<span class="bp_external_decl_kind">structure</span>' not in structure_panel:
-        fail("external structure panel missing visible structure kind marker")
+    if '<span class="keyword token">structure</span>' not in structure_panel:
+        fail("external structure panel missing its structure signature keyword")
     if "Fields" not in structure_panel:
         fail("external structure panel missing fields section")
     check_external_decl_section_label(structure_panel, "Fields", "external structure panel")
-    if "6 fields" not in structure_panel:
-        fail("external structure panel missing field-count metadata chip")
+    if "6 fields" in structure_panel:
+        fail("external structure panel still counts its fields above the list")
     if "PreviewFreyPackage.hFLT" not in structure_panel:
         fail("external structure panel missing dependent field signature")
     if "PreviewFreyPackage.mk" in structure_panel or "Constructor" in structure_panel:

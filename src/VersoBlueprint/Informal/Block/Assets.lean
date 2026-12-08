@@ -589,6 +589,22 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.82rem;
 }
 
+/* Open, the panel shows each declaration below; its header gives their count instead. */
+.bp_code_panel_count {
+  display: none;
+  flex: 1 1 auto;
+  color: var(--bp-color-text-muted);
+  font-size: 0.82rem;
+}
+
+details.bp_code_panel[open] > summary .bp_code_panel_decls {
+  display: none;
+}
+
+details.bp_code_panel[open] > summary .bp_code_panel_count {
+  display: inline;
+}
+
 .bp_code_panel_status {
   flex: none;
   margin-left: auto;
@@ -725,26 +741,19 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   font-size: 0.85rem;
 }
 
-.bp_code_panel .bp_external_decl_kicker {
-  padding: 0.35rem 0 0 1.1rem;
+.bp_code_panel .bp_external_decl_line {
+  padding: 0.3rem 0 0 1.1rem;
 }
 
 /* With one declaration, the summary row already shows its status. */
 .bp_code_panel .bp_external_decl_list:not(:has(> .bp_external_decl_item + .bp_external_decl_item))
-    .bp_external_decl_kicker_status {
+    .bp_external_decl_end .bp_external_status_badge {
   display: none;
-}
-
-.bp_code_panel .bp_external_decl_kicker .bp_external_status_badge {
-  padding: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
 }
 
 .bp_code_panel .bp_external_decl_rendered .bp_external_decl_signature {
   margin: 0;
-  padding: 0.3rem 0 0 1.1rem;
+  padding: 0;
   overflow-x: auto;
   font-size: 0.85rem;
 }
@@ -1404,91 +1413,61 @@ a.bp_relation_target:hover {
   overflow: var(--bp-box-overflow, hidden);
 }
 
-.bp_external_decl_kicker {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.65rem;
-  margin: 0;
-  padding: 0.32rem 0.35rem;
-  border-bottom: var(--bp-box-header-border-bottom-width, 1px) solid
-    var(--bp-box-divider-color, var(--bp-color-border-soft));
-  background: var(--bp-box-header-background, var(--bp-color-surface-muted));
+/* A declaration's first line is its code. Where it comes from, and its status when the
+   panel calls for it, follow at the end of that line, wrapping under it when space runs out. */
+.bp_external_decl_line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 1rem;
+  min-width: 0;
+}
+
+.bp_external_decl_line > .bp_external_decl_signature_wrap {
+  min-width: 0;
+}
+
+.bp_external_decl_end {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding-right: 0.35rem;
+  white-space: nowrap;
   color: var(--bp-color-text-muted);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   line-height: 1.35;
 }
 
-.bp_external_decl_kicker_main {
-  display: flex;
-  align-items: baseline;
-  flex: 1 1 18rem;
-  flex-wrap: wrap;
-  gap: 0.12rem 0.32rem;
-  min-width: 0;
-}
-
-.bp_external_decl_kicker_status {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-.bp_external_decl_header_status {
-  padding: 0.05rem 0.42rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.bp_external_decl_kind {
-  display: inline-flex;
-  align-items: center;
+.bp_external_decl_end .bp_external_status_badge {
   padding: 0;
-  color: var(--bp-color-text-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.7rem;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font-size: inherit;
   font-weight: 700;
-  line-height: 1.25;
 }
 
-.bp_external_decl_header_meta {
-  color: var(--bp-color-text-muted);
-  font-size: 0.7rem;
-  font-weight: 600;
-  line-height: 1.25;
+/* A complete declaration needs no word: the ✓ in the panel header says so. */
+.bp_external_decl_end .bp_external_status_badge.bp_external_decl_ok {
+  display: none;
 }
 
-.bp_external_decl_source {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.22rem;
-  min-width: 0;
-  color: var(--bp-color-text-muted);
-  font-size: 0.67rem;
-  line-height: 1.25;
-}
-
-.bp_external_decl_source::before {
-  content: "·";
-  color: var(--bp-color-text-faint);
-}
-
-.bp_external_decl_source_path {
-  min-width: 0;
-  max-width: min(34rem, 72vw);
-  overflow: hidden;
-  color: var(--bp-color-text-strong);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 0.66rem;
-  overflow-wrap: anywhere;
+.bp_external_decl_origin {
+  color: inherit;
   text-decoration: none;
 }
 
-a.bp_external_decl_source_path:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.12rem;
+a.bp_external_decl_origin {
+  border-bottom: 1px dotted var(--bp-color-text-faint);
+}
+
+a.bp_external_decl_origin::after {
+  content: " ↗";
+}
+
+a.bp_external_decl_origin:hover {
+  color: var(--bp-color-text-strong);
+  border-bottom-style: solid;
 }
 
 .bp_external_decl_rendered .bp_external_decl_signature {
@@ -1521,9 +1500,7 @@ a.bp_external_decl_source_path:hover {
 
 .bp_external_decl_rendered .bp_external_decl_body:not(:empty) {
   margin-top: 0;
-  padding: 0.4rem 0.35rem;
-  border-top: 1px solid var(--bp-color-border-soft);
-  background: var(--bp-color-surface);
+  padding: 0.15rem 0.35rem 0.4rem;
 }
 
 .bp_external_decl_rendered .bp_external_decl_body > :first-child {
@@ -1539,29 +1516,54 @@ a.bp_external_decl_source_path:hover {
 }
 
 .bp_external_decl_rendered .bp_external_decl_section_label {
-  margin: 0 0 0.4rem;
-  padding-bottom: 0.18rem;
-  border-bottom: 1px solid var(--bp-color-border-soft);
+  margin: 0 0 0.2rem;
   color: var(--bp-color-text-muted);
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .bp_external_decl_rendered pre {
   overflow-x: auto;
 }
 
+/* A member is one line: its name and type, then its doc beside them when it fits. */
 .bp_external_decl_rendered .constructor + .constructor,
 .bp_external_decl_rendered .subdocs + .subdocs {
-  margin-top: 0.45rem;
+  margin-top: 0.15rem;
 }
 
 .bp_external_decl_rendered .constructor,
 .bp_external_decl_rendered .subdocs {
-  padding: 0.35rem 0 0.35rem 0.35rem;
-  border-left: 0.1rem solid var(--bp-color-border-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.bp_external_decl_rendered .constructor > .docs,
+.bp_external_decl_rendered .subdocs > .docs {
+  margin: 0;
+}
+
+/* Lean breaks member signatures for their full names; the list shows them short, so
+   their spaces collapse and a long one wraps where it must. */
+.bp_external_decl_rendered .constructor > .name-and-type.hl.lean,
+.bp_external_decl_rendered .subdocs > .name-and-type.hl.lean {
+  white-space: normal;
+}
+
+.bp_external_decl_rendered .constructor .docstring,
+.bp_external_decl_rendered .subdocs .docstring {
+  font-size: 0.88rem;
+}
+
+.bp_external_decl_rendered .constructor .docstring > p,
+.bp_external_decl_rendered .subdocs .docstring > p {
+  margin: 0;
 }
 
 .bp_external_decl_rendered .name-and-type {
