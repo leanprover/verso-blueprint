@@ -245,10 +245,16 @@ class TestGraphLayoutRuntime:
                 const manifestSample = manifestGraph
                     ? manifestGraph.nodes.find((node) => node.label === "used_target") || null
                     : null;
+                const rawManifest = await (await fetch(api.manifestUrl())).json();
+                const manifestNodesByLabel = new Map(
+                    (rawManifest.nodes || []).map((row) => [row.label, row])
+                );
                 const nativeAssessment = (label) => {
                     const node = pageGraph.nodes.find((candidate) => candidate.label === label) || null;
                     const assessment = node ? node.assessment : null;
-                    const diagnostics = assessment?.details?.sourceDiagnostics || [];
+                    const manifestRow = manifestNodesByLabel.get(label) || null;
+                    const manifestDetails = manifestRow?.assessment?.details ?? null;
+                    const diagnostics = manifestDetails?.sourceDiagnostics || [];
                     return assessment ? {
                         hasNativeDeclarations: assessment.hasNativeDeclarations,
                         nativeStatementComplete: assessment.nativeStatementComplete,
@@ -256,6 +262,8 @@ class TestGraphLayoutRuntime:
                         proofRoleComplete: assessment.proofRoleComplete,
                         nativeBodyComplete: assessment.nativeBodyComplete,
                         requiredComplete: assessment.requiredComplete,
+                        graphOmitsDetails: !Object.prototype.hasOwnProperty.call(assessment, "details"),
+                        manifestDetailsPresent: manifestDetails !== null && typeof manifestDetails === "object",
                         proofStatus: node.proofStatus,
                         actionableStage: node.actionableStage,
                         sourceParseFailed: diagnostics.some((diagnostic) => diagnostic.code === "source-parse-failed")
@@ -334,8 +342,8 @@ class TestGraphLayoutRuntime:
         assert graph_data["manifestNodes"] == graph_data["pageNodes"]
         assert graph_data["manifestEdges"] == graph_data["pageEdges"]
         assert graph_data["manifestGroups"] == graph_data["pageGroups"]
-        assert graph_data["pageSchemaVersion"] == 8
-        assert graph_data["manifestSchemaVersion"] == 8
+        assert graph_data["pageSchemaVersion"] == 9
+        assert graph_data["manifestSchemaVersion"] == 9
         assert graph_data["sampleHasAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert graph_data["topologyMatches"]
@@ -353,6 +361,8 @@ class TestGraphLayoutRuntime:
             assert assessment["hasNativeBodyRequirement"] is True
             assert assessment["nativeBodyComplete"] is True
             assert assessment["requiredComplete"] is True
+            assert assessment["graphOmitsDetails"] is True
+            assert assessment["manifestDetailsPresent"] is True
             assert assessment["sourceParseFailed"] is False
 
         admitted = graph_data["fixtureAssessments"]["panel_external_warning"]
@@ -363,6 +373,8 @@ class TestGraphLayoutRuntime:
         assert admitted["nativeBodyComplete"] is False
         assert admitted["proofRoleComplete"] is False
         assert admitted["requiredComplete"] is False
+        assert admitted["graphOmitsDetails"] is True
+        assert admitted["manifestDetailsPresent"] is True
         assert admitted["proofStatus"] == "incomplete"
         assert admitted["actionableStage"] == "proof"
         assert admitted["sourceParseFailed"] is False
@@ -386,7 +398,7 @@ class TestGraphLayoutRuntime:
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 8;
+                const schemaVersion = 9;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -406,8 +418,7 @@ class TestGraphLayoutRuntime:
                     requiredComplete: false,
                     selectedLeanUseCount: 0,
                     statementDependenciesComplete: true,
-                    proofDependenciesComplete: true,
-                    details: { assessment: {}, uses: [], sourceDiagnostics: [] }
+                    proofDependenciesComplete: true
                 };
                 const node = {
                     label: "node",
@@ -433,7 +444,27 @@ class TestGraphLayoutRuntime:
                         fetchJson: () => ({
                             graphs: [
                                 completeRecord("graph:current", [fullVariant]),
-                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 7 },
+                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 8 },
+                                {
+                                    ...completeRecord("graph:null-assessment-details", [fullVariant]),
+                                    nodes: [{
+                                        ...node,
+                                        assessment: {
+                                            ...assessment,
+                                            details: null
+                                        }
+                                    }]
+                                },
+                                {
+                                    ...completeRecord("graph:non-null-assessment-details", [fullVariant]),
+                                    nodes: [{
+                                        ...node,
+                                        assessment: {
+                                            ...assessment,
+                                            details: { assessment: {}, uses: [], sourceDiagnostics: [] }
+                                        }
+                                    }]
+                                },
                                 {
                                     ...completeRecord("graph:new-assessment", [fullVariant]),
                                     nodes: [node]

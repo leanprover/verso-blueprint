@@ -532,7 +532,7 @@ unavailable until captured. Declaration-panel snapshots are display inventory.
 
 The generated manifest (version 15) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
-The graph payload uses schema version 8. Consumers should use the
+The graph payload uses schema version 9. Consumers should use the
 exported `assessment` and `actionableStage`, rather than reconstructing readiness
 from graph colors. The status query's `complete` and `declarations` are
 replaced by `validation` and `sourceDeclarationSnapshots`; the latter

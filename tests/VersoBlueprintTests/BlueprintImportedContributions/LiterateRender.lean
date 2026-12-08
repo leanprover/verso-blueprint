@@ -150,15 +150,17 @@ theorem omittedMixedSorry : True := by sorry
       let heading := CodeSummary.renderParts data { source := data.codeData } (fun _ => none)
       let some graphNode := model.graph.nodes.find? (·.label == label)
         | throw <| IO.userError "Missing captured graph node"
-      let some assessment := graphNode.assessment
+      let some graphAssessment := graphNode.assessment
         | throw <| IO.userError "Captured graph node has no realization assessment"
+      let some assessment := data.assessment
+        | throw <| IO.userError "Captured node data has no realization assessment"
       let headingSnapshot := data.codeData.getD {}
       let snapshotCount := headingSnapshot.literateDeclarations.declarations.size +
         headingSnapshot.externalDecls.size
       let some headingMark := heading.statusMark
         | throw <| IO.userError "Associated declarations have no heading status"
-      unless snapshotCount == expectedCount && data.assessment == some assessment do
-        throw <| IO.userError s!"Display and graph did not share the captured assessment for {label}"
+      unless snapshotCount == expectedCount && assessment.toAssessmentSummary == graphAssessment do
+        throw <| IO.userError s!"Display and graph did not share the captured assessment summary for {label}"
       let details := assessment.details.compress
       if declaration == `omittedLiterateSorry then
         unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&

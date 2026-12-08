@@ -14,6 +14,9 @@ private def stringSchemaHasMinLengthOne (schema : Json) : Bool :=
 private def integerSchema (schema : Json) : Bool :=
   (schema.getObjValAs? String "type" |>.toOption) == some "integer"
 
+private def nonNegativeIntegerSchema (schema : Json) : Bool :=
+  integerSchema schema && (schema.getObjValAs? Nat "minimum" |>.toOption) == some 0
+
 private def refSchema (expected : String) (schema : Json) : Bool :=
   (schema.getObjValAs? String "$ref" |>.toOption) == some expected
 
@@ -247,9 +250,22 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
 ]
 
 #guard_msgs in
+#eval checkObjectSchema "Informal.Realizations.AssessmentSummary" #[
+  ("proofRoleComplete", schemaHasValueNull fun schema =>
+    (schema.getObjValAs? String "type").toOption == some "boolean"),
+  ("selectedLeanUseCount", nonNegativeIntegerSchema)
+]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.Graph.NodeData" #[
+  ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.AssessmentSummary")
+]
+
+#guard_msgs in
 #eval checkObjectSchema "Informal.Realizations.NodeAssessment" #[
   ("proofRoleComplete", schemaHasValueNull fun schema =>
     (schema.getObjValAs? String "type").toOption == some "boolean"),
+  ("selectedLeanUseCount", nonNegativeIntegerSchema),
   ("details", schemaHasValueNull fun schema =>
     (schema.getObjValAs? String "type").toOption == some "object")
 ]
@@ -257,13 +273,28 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
 /-- info: true -/
 #guard_msgs in
 #eval show Bool from Id.run do
+  let summary : Informal.Realizations.AssessmentSummary := {}
+  let decodeSummary := fromJson? (α := Informal.Realizations.AssessmentSummary)
+  let .ok summaryFields := (toJson summary).getObj? | return false
+  let checkSummaryRoundTrip (value : Informal.Realizations.AssessmentSummary) :=
+    (decodeSummary (toJson value)).toOption == some value
+  let summaryOk :=
+    summaryFields.size == 10 &&
+    !summaryFields.contains "details" &&
+    (#[summary, { summary with proofRoleComplete := some true },
+      { summary with proofRoleComplete := some false }]).all checkSummaryRoundTrip &&
+    summaryFields.toList.all (fun (key, _) => !(decodeSummary (.obj (summaryFields.erase key))).isOk) &&
+    !(decodeSummary (.obj (summaryFields.insert "details" .null))).isOk &&
+    !(decodeSummary (.obj (summaryFields.insert "details" (Json.mkObj [])))).isOk &&
+    !(decodeSummary (.obj (summaryFields.insert "unknown" .null))).isOk
   let assessment : Informal.Realizations.NodeAssessment := {}
   let decode := fromJson? (α := Informal.Realizations.NodeAssessment)
   let .ok fields := (toJson assessment).getObj? | return false
   let details := Json.mkObj [("assessment", Json.mkObj []), ("uses", Json.arr #[])]
   let checkRoundTrip (value : Informal.Realizations.NodeAssessment) :=
     (decode (toJson value)).toOption == some value
-  return (#[assessment, { assessment with proofRoleComplete := some true, details },
+  return summaryOk &&
+    (#[assessment, { assessment with proofRoleComplete := some true, details },
       { assessment with proofRoleComplete := some false, details }]).all checkRoundTrip &&
     fields.toList.all (fun (key, _) => !(decode (.obj (fields.erase key))).isOk) &&
     !(decode (.obj (fields.insert "unknown" .null))).isOk &&
@@ -348,5 +379,181 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
   ("image", schemaHasStringNull),
   ("box", schemaHasRefNull "#/$defs/Informal.Source.PdfBox")
 ]
+
+-- An assessed node in a custom graph without a rendered Blueprint occurrence keeps
+-- its assessment entry in `manifest.nodes` while `manifest.graphs` carries
+-- `AssessmentSummary` without `details`. Persisted validation rejects assessed
+-- graph nodes missing from `manifest.nodes` while allowing unassessed unresolved
+-- endpoints.
+#eval show IO Unit from do
+  let customSummary : Informal.Realizations.AssessmentSummary := {
+    hasNativeDeclarations := true
+    nativeStatementComplete := true
+    hasNativeBodyRequirement := true
+    nativeBodyComplete := false
+    proofRoleComplete := some false
+    requiredComplete := false
+    statementDependenciesComplete := true
+    proofDependenciesComplete := true
+  }
+  let expectedCustomRowAssessment : Informal.Realizations.NodeAssessment := {
+    toAssessmentSummary := customSummary
+    details := .null
+  }
+  let customModel : Informal.Graph.GraphModel := {
+    nodes := #[
+      {
+        label := `custom_assessed
+        title := "Custom Assessed Node"
+        displayLabel := "Custom 1"
+        parent := some `custom_demo_group
+        href := some "https://example.invalid/custom"
+        visual := { fillcolor := "#fff", color := "#000" }
+        assessment := some customSummary
+      },
+      {
+        label := `custom_unresolved
+        title := "Custom Unresolved Endpoint"
+        displayLabel := "Missing 1"
+        visual := { fillcolor := "#fff", color := "#000" }
+        assessment := none
+        warnings := { unknownRef := true }
+      }
+    ]
+    groupMetadata := #[{
+      label := `custom_demo_group
+      title := "Custom Demo Group"
+      declared := true
+    }]
+  }
+  let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
+  let (graphId, state) := (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run initial
+  let state := Informal.GraphApi.saveData state graphId (some customModel) {}
+  let files ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+    (PreparedPreviewState.prepare state)
+  let some graph := files.manifest.graphs[0]?
+    | throw <| IO.userError "Expected finalized custom graph in manifest"
+  let some graphAssessed := graph.nodes.find? (·.label == `custom_assessed)
+    | throw <| IO.userError "Expected assessed node in finalized custom graph"
+  unless graphAssessed.assessment == some customSummary &&
+      !(toJson graphAssessed).compress.contains "\"details\"" do
+    throw <| IO.userError "Expected finalized custom graph node to carry AssessmentSummary without details"
+  let some catalogRow := files.manifest.index.nodesByLabel.get? `custom_assessed
+    | throw <| IO.userError "Expected custom-graph assessed node to be preserved in manifest.nodes"
+  unless catalogRow.assessment == some expectedCustomRowAssessment && catalogRow.bodyless.isSome do
+    throw <| IO.userError "Expected manifest.nodes row for custom-graph assessed node"
+  let some bodyless := catalogRow.bodyless
+    | throw <| IO.userError "Expected bodyless metadata for custom-graph assessed node"
+  let some group := files.manifest.groups.find? (·.label == `custom_demo_group)
+    | throw <| IO.userError "Expected manifest.groups to include parent group of custom-graph assessed node"
+  unless bodyless.parent == some `custom_demo_group &&
+      bodyless.parentTitle == some "Custom Demo Group" &&
+      group.title == "Custom Demo Group" &&
+      group.entries.any (·.label == `custom_assessed) do
+    throw <| IO.userError "Custom-graph grouped node metadata and manifest.groups disagreed"
+  if files.manifest.index.nodesByLabel.contains `custom_unresolved then
+    throw <| IO.userError "Unexpected manifest.nodes row for unassessed unresolved endpoint"
+  IO.FS.withTempDir fun dir => do
+    let validPath := dir / "valid-manifest.json"
+    IO.FS.writeFile validPath (toJson files.manifest).compress
+    let loaded ← readFile validPath
+    unless (loaded.index.nodesByLabel.get? `custom_assessed).bind (·.assessment) ==
+        some expectedCustomRowAssessment do
+      throw <| IO.userError "Round-tripped manifest lost custom-graph assessment row"
+    let missingRowPath := dir / "missing-row-manifest.json"
+    IO.FS.writeFile missingRowPath (toJson { files.manifest with nodes := #[] }).compress
+    let rejected ←
+      try
+        discard <| readFile missingRowPath
+        pure false
+      catch err =>
+        pure (err.toString.contains "assessed graph node custom_assessed is missing from the manifest node catalog")
+    unless rejected do
+      throw <| IO.userError "readFile did not reject assessed graph node missing from manifest.nodes"
+  -- Identical assessment summaries across two custom graphs share one catalog row
+  -- without diagnostics, while differing summaries on a shared label report a
+  -- conflict naming the label and both occurrences.
+  let (secondGraphId, stateSame) :=
+    (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run state
+  let stateSame := Informal.GraphApi.saveData stateSame secondGraphId (some customModel) {}
+  let sameErrorsRef ← IO.mkRef (#[] : Array String)
+  let sameFiles ← buildPreviewDataFiles {} (fun msg => sameErrorsRef.modify (·.push msg))
+    (PreparedPreviewState.prepare stateSame)
+  unless (← sameErrorsRef.get).isEmpty && sameFiles.manifest.nodes.size == 1 do
+    throw <| IO.userError "Identical custom-graph assessments should share one catalog row without error"
+  let conflictingSummary := { customSummary with nativeBodyComplete := true, proofRoleComplete := some true }
+  let conflictingModel : Informal.Graph.GraphModel := {
+    customModel with
+    nodes := customModel.nodes.map fun n =>
+      if n.label == `custom_assessed then { n with assessment := some conflictingSummary } else n
+  }
+  let stateConflict := Informal.GraphApi.saveData state secondGraphId (some conflictingModel) {}
+  let conflictErrorsRef ← IO.mkRef (#[] : Array String)
+  discard <| buildPreviewDataFiles {} (fun msg => conflictErrorsRef.modify (·.push msg))
+    (PreparedPreviewState.prepare stateConflict)
+  let conflictErrors ← conflictErrorsRef.get
+  unless conflictErrors.any fun err =>
+      err.contains "conflicting assessment for custom_assessed" &&
+      err.contains (Informal.GraphApi.cacheKey graphId) &&
+      err.contains (Informal.GraphApi.cacheKey secondGraphId) do
+    throw <| IO.userError s!"Expected conflict diagnostic for shared custom-graph label, got: {conflictErrors}"
+  -- An unassessed occurrence before an assessed occurrence for the same label
+  -- still reports an assessment conflict, regardless of graph order.
+  let unassessedModel : Informal.Graph.GraphModel := {
+    nodes := #[{
+      label := `custom_assessed
+      title := "Unassessed First"
+      displayLabel := "Unassessed"
+      visual := { fillcolor := "#fff", color := "#000" }
+      assessment := none
+      warnings := { unknownRef := true }
+    }]
+  }
+  let stateUnassessedFirst :=
+    Informal.GraphApi.saveData
+      (Informal.GraphApi.saveData initial graphId (some unassessedModel) {})
+      secondGraphId (some customModel) {}
+  let unassessedConflictRef ← IO.mkRef (#[] : Array String)
+  discard <| buildPreviewDataFiles {} (fun msg => unassessedConflictRef.modify (·.push msg))
+    (PreparedPreviewState.prepare stateUnassessedFirst)
+  let unassessedConflicts ← unassessedConflictRef.get
+  unless unassessedConflicts.any fun err =>
+      err.contains "conflicting assessment for custom_assessed" &&
+      err.contains (Informal.GraphApi.cacheKey graphId) &&
+      err.contains (Informal.GraphApi.cacheKey secondGraphId) do
+    throw <| IO.userError s!"Unassessed-first conflict was missed: {unassessedConflicts}"
+  -- Declared custom group metadata supersedes an earlier undeclared fallback
+  -- across custom graphs.
+  let fallbackGroupModel : Informal.Graph.GraphModel := {
+    nodes := #[{
+      label := `fallback_member
+      title := "Fallback Member"
+      displayLabel := "Fallback"
+      parent := some `custom_demo_group
+      href := some "https://example.invalid/fallback"
+      visual := { fillcolor := "#fff", color := "#000" }
+      assessment := some customSummary
+    }]
+    groupMetadata := #[{
+      label := `custom_demo_group
+      title := "custom_demo_group"
+      declared := false
+    }]
+  }
+  let stateFallbackFirst :=
+    Informal.GraphApi.saveData
+      (Informal.GraphApi.saveData initial graphId (some fallbackGroupModel) {})
+      secondGraphId (some customModel) {}
+  let mergedGroupFiles ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
+    (PreparedPreviewState.prepare stateFallbackFirst)
+  let some mergedGroup := mergedGroupFiles.manifest.groups.find? (·.label == `custom_demo_group)
+    | throw <| IO.userError "Missing merged custom_demo_group"
+  let some fallbackRow := mergedGroupFiles.manifest.index.nodesByLabel.get? `fallback_member
+    | throw <| IO.userError "Missing fallback_member row"
+  unless mergedGroup.declared && mergedGroup.title == "Custom Demo Group" &&
+      fallbackRow.bodyless.bind (·.parentTitle) == some "Custom Demo Group" &&
+      mergedGroup.entries.any (·.label == `fallback_member) &&
+      mergedGroup.entries.any (·.label == `custom_assessed) do
+    throw <| IO.userError "Declared custom group metadata did not supersede undeclared fallback"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSchema

@@ -241,12 +241,13 @@ structure NodeData where
   href : Option String := none
   /-- Selected manifest/cache-backed preview key for this node, if available. -/
   previewKey : Option PreviewKey := none
-  /-- Deduplicated statement-axis topology; exact captured scopes and selectors are in `assessment.details`. -/
+  /-- Deduplicated statement-axis topology; exact captured scopes and selectors live in `manifest.nodes[].assessment.details`. -/
   statementUses : Array Data.UseRef := #[]
-  /-- Deduplicated proof-axis topology; exact captured scopes and selectors are in `assessment.details`. -/
+  /-- Deduplicated proof-axis topology; exact captured scopes and selectors live in `manifest.nodes[].assessment.details`. -/
   proofUses : Array Data.UseRef := #[]
-  /-- The assessment produced from the same admitted capture as graph topology. -/
-  assessment : Option Realizations.NodeAssessment := none
+  /-- Summary realization assessment produced from the same admitted capture as graph topology.
+  Full inspection details live once per node on `manifest.nodes[].assessment.details`. -/
+  assessment : Option Realizations.AssessmentSummary := none
   /-- Canonical next step, omitted when a selected prerequisite blocks the relevant work. -/
   actionableStage : Option String := none
   statementStatus : StatementStatus := .unassessed
@@ -282,7 +283,7 @@ structure GraphModel where
   groupMetadata : Array GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
-private def graphDataSchemaVersion : Nat := 8
+private def graphDataSchemaVersion : Nat := 9
 
 structure LegendSwatch where
   background : String := "#ffffff"
@@ -574,7 +575,7 @@ def ProofStatus.toText : ProofStatus → String
 
 private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
     (statement : StatementStatus) (proof : ProofStatus) (warnings : WarningFlags)
-    (assessment? : Option Realizations.NodeAssessment) : NodeVisual :=
+    (assessment? : Option Realizations.AssessmentSummary) : NodeVisual :=
   if warnings.unknownRef then
     {
       shape := "box"
@@ -817,7 +818,7 @@ private def capturedNodeData
     (label : Name) : NodeData :=
   match snapshot.registry.nodes.find? (·.label == label) with
   | some node =>
-    let assessment := assessmentFor label
+    let assessment := (assessmentFor label).toAssessmentSummary
     let (statement, proof) := statusesForAssessment assessment
     let title := nodeTitle resolveTitle? label node.title
     {
@@ -1359,8 +1360,8 @@ private def mkGraphVariants (graph : Graph String) (parents : Array Name) (optio
 
 /-- Finish a semantic model by materializing every public projection and render
 variant once. Assessment-derived statuses and actionability are normalized from
-`node.assessment`, so models with wire-valid assessments round-trip through
-`FromJson GraphData`. -/
+`node.assessment` (`Realizations.AssessmentSummary`, without duplicated `details`),
+so models with wire-valid assessments round-trip through `FromJson GraphData`. -/
 def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOptions) : GraphData :=
   let model := model.canonicalize.normalizeAssessments
   let graph := model.toGraph

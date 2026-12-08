@@ -8,13 +8,13 @@ import Verso.Instances.Deriving
 
 namespace Informal.Realizations
 
-/-- Serializable projection of an admitted current capture. This is presentation
-output, never an input assertion or persisted source authority. The exact assessed
-subjects, contracts, observations and selection diagnostics are in `details`.
-No native declarations means unassessed, not a failed or implicitly required proof.
-An absent assessment at a consumer means uncaptured; legacy source snapshots must
+/-- Scalar summary of an admitted current capture, without detailed requirement
+and diagnostic payloads. Used directly on graph nodes (`Graph.NodeData`) and
+extended by `NodeAssessment` for the manifest node catalog. No native
+declarations means unassessed, not a failed or implicitly required proof. An
+absent assessment at a consumer means uncaptured; legacy source snapshots must
 not supply substitute completion. -/
-structure NodeAssessment where
+structure AssessmentSummary where
   hasNativeDeclarations : Bool := false
   /-- Fresh provider inventory, not a completion or axiom-acceptance policy. -/
   hasAxiomLike : Bool := false
@@ -37,9 +37,44 @@ structure NodeAssessment where
   selectedLeanUseCount : Nat := 0
   statementDependenciesComplete : Bool := false
   proofDependenciesComplete : Bool := false
+  deriving Inhabited, BEq, DecidableEq, Lean.ToJson, Lean.Quote
+
+private def AssessmentSummary.fromJsonFields? (json : Lean.Json) : Except String AssessmentSummary := do
+  return {
+    hasNativeDeclarations := ← json.getObjValAs? Bool "hasNativeDeclarations"
+    hasAxiomLike := ← json.getObjValAs? Bool "hasAxiomLike"
+    nativeStatementComplete := ← json.getObjValAs? Bool "nativeStatementComplete"
+    hasNativeBodyRequirement := ← json.getObjValAs? Bool "hasNativeBodyRequirement"
+    nativeBodyComplete := ← json.getObjValAs? Bool "nativeBodyComplete"
+    proofRoleComplete := ← json.getObjVal? "proofRoleComplete" >>= Lean.fromJson?
+    requiredComplete := ← json.getObjValAs? Bool "requiredComplete"
+    selectedLeanUseCount := ← json.getObjValAs? Nat "selectedLeanUseCount"
+    statementDependenciesComplete := ← json.getObjValAs? Bool "statementDependenciesComplete"
+    proofDependenciesComplete := ← json.getObjValAs? Bool "proofDependenciesComplete"
+  }
+
+/-- A persisted graph assessment summary supplies exactly its ten scalar fields
+and omits `details`. -/
+instance : Lean.FromJson AssessmentSummary where
+  fromJson? json := do
+    let fields ← json.getObj?
+    unless fields.size == 10 do
+      throw "assessment summary must contain exactly its ten public fields"
+    AssessmentSummary.fromJsonFields? json
+
+instance : Repr AssessmentSummary where
+  reprPrec value _ := Std.Format.text (Lean.toJson value).compress
+
+/-- Serializable projection of an admitted current capture. This is presentation
+output, never an input assertion or persisted source authority. Extends
+`AssessmentSummary` with `details` carrying the exact assessed subjects,
+contracts, observations, and selection diagnostics. -/
+structure NodeAssessment extends AssessmentSummary where
   /-- Safe output only: no source bodies, raw contributions or content bindings. -/
   details : Lean.Json := .null
   deriving Inhabited, BEq, Lean.ToJson
+
+instance : Coe NodeAssessment AssessmentSummary := ⟨NodeAssessment.toAssessmentSummary⟩
 
 /-- The persisted assessment supplies exactly the public fields, including
 nullable proof-role coverage and the inspection details. -/
@@ -51,42 +86,32 @@ instance : Lean.FromJson NodeAssessment where
     let details ← json.getObjVal? "details"
     unless details == .null || details.getObj?.isOk do
       throw "assessment details must be a JSON object or null"
-    return {
-      hasNativeDeclarations := ← json.getObjValAs? Bool "hasNativeDeclarations"
-      hasAxiomLike := ← json.getObjValAs? Bool "hasAxiomLike"
-      nativeStatementComplete := ← json.getObjValAs? Bool "nativeStatementComplete"
-      hasNativeBodyRequirement := ← json.getObjValAs? Bool "hasNativeBodyRequirement"
-      nativeBodyComplete := ← json.getObjValAs? Bool "nativeBodyComplete"
-      proofRoleComplete := ← json.getObjVal? "proofRoleComplete" >>= Lean.fromJson?
-      requiredComplete := ← json.getObjValAs? Bool "requiredComplete"
-      selectedLeanUseCount := ← json.getObjValAs? Nat "selectedLeanUseCount"
-      statementDependenciesComplete := ← json.getObjValAs? Bool "statementDependenciesComplete"
-      proofDependenciesComplete := ← json.getObjValAs? Bool "proofDependenciesComplete"
-      details }
+    let summary ← AssessmentSummary.fromJsonFields? json
+    return { toAssessmentSummary := summary, details }
 
 instance : Repr NodeAssessment where
   reprPrec value _ := Std.Format.text (Lean.toJson value).compress
 
 /-- All applicable local checks have passed, before Blueprint prerequisites. -/
-def NodeAssessment.nativeLocallyComplete (assessment : NodeAssessment) : Bool :=
+def AssessmentSummary.nativeLocallyComplete (assessment : AssessmentSummary) : Bool :=
   assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
     (!assessment.hasNativeBodyRequirement || assessment.nativeBodyComplete)
 
 /-- User-facing status of the ordinary native checks and their selected prerequisites. -/
-def NodeAssessment.leanRequirementMessage (assessment : NodeAssessment) : String :=
+def AssessmentSummary.leanRequirementMessage (assessment : AssessmentSummary) : String :=
   let status := if !assessment.hasNativeDeclarations then "unassessed"
     else if assessment.requiredComplete then "complete" else "unfinished"
   s!"Native Lean requirements: {status}"
 
 /-- Shared wording for consumers of the typed selection/completion projection. -/
-def NodeAssessment.leanDependencyMessage (assessment : NodeAssessment) : String :=
+def AssessmentSummary.leanDependencyMessage (assessment : AssessmentSummary) : String :=
   if assessment.selectedLeanUseCount == 0 then "No Lean prerequisites selected"
   else if assessment.statementDependenciesComplete && assessment.proofDependenciesComplete then
     "Selected Lean prerequisites complete"
   else "Selected Lean prerequisites unfinished"
 
 /-- Status wording shared by the widget and informal block headings. -/
-def NodeAssessment.nativeStatusMessage (assessment : NodeAssessment) : String :=
+def AssessmentSummary.nativeStatusMessage (assessment : AssessmentSummary) : String :=
   if !assessment.hasNativeDeclarations then assessment.leanRequirementMessage else
   let statement := if assessment.nativeStatementComplete then "passed" else "unfinished"
   let body := if assessment.hasNativeBodyRequirement then
@@ -95,6 +120,18 @@ def NodeAssessment.nativeStatusMessage (assessment : NodeAssessment) : String :=
   let classification := if assessment.hasAxiomLike then "Axiom-like declarations present. " else ""
   s!"{classification}Native statement: {statement}. Native body: {body}. " ++
     s!"{assessment.leanRequirementMessage}. {assessment.leanDependencyMessage}."
+
+def NodeAssessment.nativeLocallyComplete (assessment : NodeAssessment) : Bool :=
+  assessment.toAssessmentSummary.nativeLocallyComplete
+
+def NodeAssessment.leanRequirementMessage (assessment : NodeAssessment) : String :=
+  assessment.toAssessmentSummary.leanRequirementMessage
+
+def NodeAssessment.leanDependencyMessage (assessment : NodeAssessment) : String :=
+  assessment.toAssessmentSummary.leanDependencyMessage
+
+def NodeAssessment.nativeStatusMessage (assessment : NodeAssessment) : String :=
+  assessment.toAssessmentSummary.nativeStatusMessage
 
 def NodeAssessment.fromJsonString! (serialized : String) : NodeAssessment :=
   match Lean.Json.parse serialized >>= Lean.fromJson? with
@@ -130,7 +167,7 @@ deriving Inhabited, Repr, DecidableEq, ToJson, FromJson, Quote
 
 /-- Project native checks and their selected prerequisites onto the compact graph
 statuses. Actionability is exported independently of proof status. -/
-def statusesForAssessment (assessment : Realizations.NodeAssessment) :
+def statusesForAssessment (assessment : Realizations.AssessmentSummary) :
     StatementStatus × ProofStatus := Id.run do
   if !assessment.hasNativeDeclarations then
     return (.unassessed, .unassessed)
@@ -153,7 +190,7 @@ def statusesForAssessment (assessment : Realizations.NodeAssessment) :
 /-- A next step is available only after its captured prerequisites are complete.
 Prose/cross-language realizations without an authored native check remain
 unassessed and do not create an automatic task. -/
-def actionableStageForAssessment? (assessment : Realizations.NodeAssessment) : Option String :=
+def actionableStageForAssessment? (assessment : Realizations.AssessmentSummary) : Option String :=
   if !assessment.hasNativeDeclarations then none
   else if !assessment.nativeStatementComplete then
     if assessment.statementDependenciesComplete then some "statement" else none

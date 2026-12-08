@@ -35,7 +35,7 @@ private def topologyNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  let assessment : Realizations.NodeAssessment := {
+  let assessment : Realizations.AssessmentSummary := {
     hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
     proofRoleComplete := some false, proofDependenciesComplete := true }
   let (statementStatus, proofStatus) := statusesForAssessment assessment
@@ -354,7 +354,7 @@ private def nestedGroupModel : GraphModel := {
   let finalized := nestedGroupModel.finish "strict-schema" {}
   let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 4)
   let noVariants := (toJson finalized).setObjVal! "variants" (toJson (#[] : Array GraphRenderVariant))
-  finalized.schemaVersion == 8 &&
+  finalized.schemaVersion == 9 &&
   (match fromJson? (α := GraphData) obsoleteSchema with
     | .error _ => true
     | .ok _ => false) &&
@@ -418,5 +418,61 @@ private def groupsMatchAuthoritativeParents (data : GraphData) : Bool :=
           | some parent =>
             decoded.groups.any fun group =>
               group.label == parent && group.children.contains node.label
+
+/- Finalized `GraphData` carries `AssessmentSummary` without `details`, preserves
+every summary assessment field, normalized status, and JSON round-trip, and
+rejects graph node payloads that attach a `details` field (null or non-null). -/
+/-- info: true -/
+#guard_msgs in
+#eval
+  let richAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := true
+    nativeStatementComplete := true
+    hasNativeBodyRequirement := true
+    nativeBodyComplete := false
+    proofRoleComplete := some false
+    requiredComplete := false
+    selectedLeanUseCount := 2
+    statementDependenciesComplete := true
+    proofDependenciesComplete := true
+    details := Lean.Json.mkObj [
+      ("assessment", Lean.Json.mkObj [("requirements", Lean.Json.arr #[])]),
+      ("uses", Lean.Json.arr #[])
+    ]
+  }
+  let summary := richAssessment.toAssessmentSummary
+  let model : GraphModel := {
+    nodes := #[{
+      label := `graph_details_omitted
+      title := "Graph Details Omitted"
+      displayLabel := "Thm 1"
+      visual := { fillcolor := "#fff" }
+      assessment := some summary
+    }]
+  }
+  let finalized := model.finish "details-omitted" {}
+  let withAssessmentJson (assessmentJson : Lean.Json) :=
+    match (Lean.toJson finalized).getObjValAs? (Array Lean.Json) "nodes" with
+    | .ok #[nodeJson] =>
+      (Lean.toJson finalized).setObjVal! "nodes"
+        (Lean.Json.arr #[nodeJson.setObjVal! "assessment" assessmentJson])
+    | _ => Lean.Json.null
+  let nonNullRejected :=
+    !(Lean.fromJson? (α := GraphData) (withAssessmentJson (Lean.toJson richAssessment))).isOk
+  let nullDetailsRejected :=
+    !(Lean.fromJson? (α := GraphData)
+      (withAssessmentJson (Lean.toJson { richAssessment with details := .null }))).isOk
+  match finalized.nodes[0]?, Lean.fromJson? (α := GraphData) (Lean.toJson finalized) with
+  | some node, .ok decoded =>
+    node.assessment == some summary &&
+      node.statementStatus == StatementStatus.formalized &&
+      node.proofStatus == ProofStatus.incomplete &&
+      node.actionableStage == some "proof" &&
+      Lean.toJson decoded == Lean.toJson finalized &&
+      !(Lean.toJson finalized).compress.contains "\"details\"" &&
+      !(Lean.toJson finalized).compress.contains "\"requirements\"" &&
+      nonNullRejected &&
+      nullDetailsRejected
+  | _, _ => false
 
 end Verso.VersoBlueprintTests.BlueprintGraph.Topology
