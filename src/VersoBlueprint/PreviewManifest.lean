@@ -1833,6 +1833,13 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
         ("minItems", Json.num 2),
         ("maxItems", Json.num 2)
       ]
+  -- Declaration kinds serialize as the names readers use ("theorem"), not as their
+  -- constructors, so their enum comes from the same list `ToJson` reads.
+  | .const ``Informal.Data.DeclarationKind _ =>
+      pure <| Json.mkObj [
+        ("type", Json.str "string"),
+        ("enum", Json.arr (Informal.Data.DeclarationKind.all.map (Json.str ·.text)).toArray)
+      ]
   | .const name _ =>
       let st ← get
       if st.seen.contains name then
