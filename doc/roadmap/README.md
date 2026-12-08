@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-08
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -100,7 +100,7 @@ one exists.
 | Docstring metadata | [`UPC-0022 Expose Inherited Docstring Target Query`](./cards/UPC-0022-expose-inherited-docstring-target/README.md) | Lean | medium |
 | Docstring spans | [`UPC-0023 Record Own Doc-Comment Source Ranges`](./cards/UPC-0023-record-declaration-docstring-ranges/README.md) | Lean | medium |
 | Verso fences | [`UPC-0024 Expose Verso Lean Fence Source Mapping`](./cards/UPC-0024-expose-verso-lean-fence-source-mapping/README.md) | Verso | medium |
-| Module provenance | [`UPC-0025 Loaded-Module Verified Source Query`](./cards/UPC-0025-loaded-module-verified-source-query/README.md) | Lake | medium |
+| Module provenance | [`UPC-0025 Loaded-Module Verified Source Query`](./cards/UPC-0025-loaded-module-verified-source-query/README.md) | Lake | high |
 | Compiled docstrings | [`UPC-0026 Persist Raw Text or a Canonical Docstring Hash`](./cards/UPC-0026-persist-verso-docstring-content/README.md) | Lean | medium |
 | Module system | [`UPC-0032 Module-Aware Coverage-Checked Axiom and Sorry Query`](./cards/UPC-0032-module-aware-axiom-and-sorry-query/README.md) | Lean | high |
 
