@@ -72,4 +72,10 @@ def PageController.hideAllPopups (ctrl : PageController) (root? : Option Element
 def PageController.refreshTemplates (ctrl : PageController) (root? : Option Element) : DomM Nat :=
   bindTemplatePreviewDescriptors ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope root?
 
+def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=
+  createExternalSurface ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope opts
+
+def PageController.bindAnchoredPopover (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=
+  VersoBlueprint.Vir.PageUi.bindAnchoredPopover ctrl.scope opts
+
 end VersoBlueprint.Vir.PageUi

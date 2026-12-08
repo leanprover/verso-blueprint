@@ -136,8 +136,13 @@ public def VersoBlueprint.PageUi.createPreviewPanel
 
 /-- Pure diagnostic/loading preview message HTML (zero DOM needed). -/
 @[vir_export]
-public def VersoBlueprint.PageUi.previewMessageHtml (kind title detail : String) : String :=
+public def VersoBlueprint.PageUi.previewMessageHtml
+    (kind title detail rootClass titleClass detailClass kindAttr : String) : String :=
   VersoBlueprint.Vir.PageUi.previewMessageHtml kind title detail
+    (if rootClass.isEmpty then "bp_preview_message" else rootClass)
+    (if titleClass.isEmpty then "bp_preview_message_title" else titleClass)
+    (if detailClass.isEmpty then "bp_preview_message_detail" else detailClass)
+    (if kindAttr.isEmpty then "data-bp-preview-message" else kindAttr)
 
 /-- Compute and apply anchored panel placement directly in `DomM`. -/
 @[vir_export]
@@ -187,16 +192,21 @@ public def VersoBlueprint.PageUi.mountPage
     | none =>
       return Lean.Vir.Js.erase (← Lean.Vir.Js.Nullable.null (α := Lean.Vir.Js.Any))
     | some placed =>
-      let resObj ← js%{
-        "left" := ← Lean.Vir.JsValue.ofFloat placed.left,
-        "top" := ← Lean.Vir.JsValue.ofFloat placed.top,
-        "side" := ← Lean.Vir.JsValue.ofString placed.side
-      }
+      let resObj ← Lean.Vir.Js.Object.empty
+      VersoBlueprint.Vir.PageUi.jsSet resObj "left" (← Lean.Vir.JsValue.ofFloat placed.left)
+      VersoBlueprint.Vir.PageUi.jsSet resObj "top" (← Lean.Vir.JsValue.ofFloat placed.top)
+      VersoBlueprint.Vir.PageUi.jsSet resObj "side" (← Lean.Vir.JsValue.ofString placed.side)
       return Lean.Vir.Js.erase resObj
+  let createSurfaceFn ← Lean.Vir.Js.Function.ofLean fun (optsVal : Lean.Vir.Js.Any) =>
+    Lean.Vir.Browser.DomM.toRuntime (ctrl.createSurface optsVal)
+  let bindPopoverFn ← Lean.Vir.Js.Function.ofLean fun (optsVal : Lean.Vir.Js.Any) =>
+    Lean.Vir.Browser.DomM.toRuntime (ctrl.bindAnchoredPopover optsVal)
   let disposeFn ← Lean.Vir.Js.Function.ofLean0Void (Lean.Vir.Browser.DomM.toRuntime ctrl.dispose)
-  js%{
-    "hideAll" := hideAllFn,
-    "refreshTemplates" := refreshTemplatesFn,
-    "placeAnchoredPanel" := placeFn,
-    "dispose" := disposeFn
-  }
+  let obj ← Lean.Vir.Js.Object.empty
+  VersoBlueprint.Vir.PageUi.jsSet obj "hideAll" hideAllFn
+  VersoBlueprint.Vir.PageUi.jsSet obj "refreshTemplates" refreshTemplatesFn
+  VersoBlueprint.Vir.PageUi.jsSet obj "placeAnchoredPanel" placeFn
+  VersoBlueprint.Vir.PageUi.jsSet obj "createSurface" createSurfaceFn
+  VersoBlueprint.Vir.PageUi.jsSet obj "bindAnchoredPopover" bindPopoverFn
+  VersoBlueprint.Vir.PageUi.jsSet obj "dispose" disposeFn
+  return obj

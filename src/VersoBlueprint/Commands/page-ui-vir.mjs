@@ -1,4 +1,5 @@
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
+import { escapeHtml } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 
@@ -233,10 +234,95 @@ if (typeof window !== "undefined") {
   });
 }
 
+export function previewMessageHtmlViaVir(options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const kind = typeof opts.kind === "string" && opts.kind ? opts.kind : "info";
+  const title = typeof opts.title === "string" && opts.title ? opts.title : "Preview unavailable";
+  const detail = typeof opts.detail === "string" ? opts.detail : "";
+  const rootClass = typeof opts.rootClass === "string" ? opts.rootClass : "";
+  const titleClass = typeof opts.titleClass === "string" ? opts.titleClass : "";
+  const detailClass = typeof opts.detailClass === "string" ? opts.detailClass : "";
+  const kindAttr = typeof opts.kindAttr === "string" ? opts.kindAttr : "";
+  if (mountedProgram) {
+    return mountedProgram.call(
+      "VersoBlueprint.PageUi.previewMessageHtml",
+      kind, title, detail, rootClass, titleClass, detailClass, kindAttr
+    );
+  }
+  const rc = rootClass || "bp_preview_message";
+  const tc = titleClass || "bp_preview_message_title";
+  const dc = detailClass || "bp_preview_message_detail";
+  const ka = kindAttr || "data-bp-preview-message";
+  return (
+    `<div class="${escapeHtml(rc)}" ${escapeHtml(ka)}="${escapeHtml(kind)}">` +
+    `<div class="${escapeHtml(tc)}">${escapeHtml(title)}</div>` +
+    (detail ? `<div class="${escapeHtml(dc)}">${escapeHtml(detail)}</div>` : "") +
+    "</div>"
+  );
+}
+
+function requireMountedPageUi(name) {
+  if (!mountedController || !mountedProgram) {
+    throw new Error(`${name} requires VersoBlueprint PageUi to be mounted (await ensurePageUiMounted())`);
+  }
+  return { controller: mountedController, program: mountedProgram };
+}
+
+export function createPreviewPanelViaVir(options) {
+  const opts = options && typeof options === "object" ? options : {};
+  const { program } = requireMountedPageUi("createPreviewPanel");
+  return program.call(
+    "VersoBlueprint.PageUi.createPreviewPanel",
+    typeof opts.id === "string" ? opts.id : "",
+    typeof opts.roleClass === "string" ? opts.roleClass : "",
+    typeof opts.eyebrow === "string" ? opts.eyebrow : "",
+    typeof opts.closeLabel === "string" && opts.closeLabel ? opts.closeLabel : "Close preview",
+    typeof opts.mode === "string" && opts.mode ? opts.mode : "hover",
+    typeof opts.placement === "string" && opts.placement ? opts.placement : "anchored",
+    opts.parent instanceof Element ? opts.parent : null,
+    opts.append !== false
+  );
+}
+
+export function createPreviewSurfaceViaVir(options) {
+  const { controller } = requireMountedPageUi("createPreviewSurface");
+  return controller.createSurface(options && typeof options === "object" ? options : {});
+}
+
+export function bindAnchoredPopoverViaVir(options) {
+  const { controller } = requireMountedPageUi("bindAnchoredPopover");
+  return controller.bindAnchoredPopover(options && typeof options === "object" ? options : {});
+}
+
+export function placeAnchoredPanelViaVir(panel, anchor, options) {
+  const { controller } = requireMountedPageUi("placeAnchoredPanel");
+  return controller.placeAnchoredPanel(panel, anchor ?? null, options ?? null);
+}
+
+export function hidePreviewSurfacesViaVir(root) {
+  if (mountedController) {
+    mountedController.hideAll(root instanceof Element ? root : null);
+    return;
+  }
+  const scope = root instanceof Element || root instanceof Document ? root : document;
+  if (scope instanceof Element && scope.matches(".bp_preview_panel")) {
+    scope.setAttribute("hidden", "");
+  }
+  if (scope && typeof scope.querySelectorAll === "function") {
+    scope.querySelectorAll(".bp_preview_panel").forEach(el => el.setAttribute("hidden", ""));
+  }
+}
+
 export default {
   startPageUi,
   ensurePageUiMounted,
   currentPageUi,
   disposePageUi,
-  bindTemplatePreviewDescriptorsViaVir
+  bindTemplatePreviewDescriptorsViaVir,
+  previewMessageHtmlViaVir,
+  createPreviewPanelViaVir,
+  createPreviewSurfaceViaVir,
+  bindAnchoredPopoverViaVir,
+  placeAnchoredPanelViaVir,
+  hidePreviewSurfacesViaVir
 };

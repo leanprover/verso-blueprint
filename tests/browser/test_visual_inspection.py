@@ -285,6 +285,7 @@ def test_closing_every_popup_cancels_hidden_pending_popups(named_site, page: Pag
     page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
     wait_for_blueprint_render_api(page)
     closes = page.evaluate(blueprint_render_api_script("""
+        await runtime.ensurePageUiMounted(api);
         const panel = api.createPreviewPanel({ roleClass: "bp_probe_panel", parent: document.body });
         let closes = 0;
         api.createPreviewSurface({ panel, onClose: () => { closes += 1; } });
@@ -302,6 +303,7 @@ def test_placed_panels_never_cover_a_visible_anchor(named_site, page: Page):
     page.goto(f"{named_site('visual_inspection')}/Large-Graph/Rings/")
     wait_for_blueprint_render_api(page)
     overlap = page.evaluate(blueprint_render_api_script("""
+        await runtime.ensurePageUiMounted(api);
         const anchor = document.createElement("span");
         anchor.style.cssText = "position: fixed; left: 175px; top: 300px; width: 40px; height: 20px;";
         document.body.appendChild(anchor);

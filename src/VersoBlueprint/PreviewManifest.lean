@@ -667,10 +667,6 @@ private def previewRuntimeSourceMetadataModuleFilename : String := "preview-runt
 
 private def previewRuntimeHydrationModuleFilename : String := "preview-runtime-hydration.mjs"
 
-private def previewRuntimeLifecycleModuleFilename : String := "preview-runtime-lifecycle.mjs"
-
-private def previewRuntimeSurfaceModuleFilename : String := "preview-runtime-surface.mjs"
-
 private def previewRuntimeApiModuleFilename : String := "preview-runtime-api.mjs"
 
 private def previewRuntimeBaseModuleMjs : String := include_str "Commands/preview-runtime-base.mjs"
@@ -682,10 +678,6 @@ private def previewRuntimeRenderModuleMjs : String := include_str "Commands/prev
 private def previewRuntimeSourceMetadataModuleMjs : String := include_str "Commands/preview-runtime-source-metadata.mjs"
 
 private def previewRuntimeHydrationModuleMjs : String := include_str "Commands/preview-runtime-hydration.mjs"
-
-private def previewRuntimeLifecycleModuleMjs : String := include_str "Commands/preview-runtime-lifecycle.mjs"
-
-private def previewRuntimeSurfaceModuleMjs : String := include_str "Commands/preview-runtime-surface.mjs"
 
 private def previewRuntimeApiModuleMjs : String := include_str "Commands/preview-runtime-api.mjs"
 
@@ -701,8 +693,6 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeRenderModuleFilename, previewRuntimeRenderModuleMjs),
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
-  (previewRuntimeLifecycleModuleFilename, previewRuntimeLifecycleModuleMjs),
-  (previewRuntimeSurfaceModuleFilename, previewRuntimeSurfaceModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),

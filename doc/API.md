@@ -113,7 +113,7 @@ or is part of Blueprint's generated slide runtime.
 | Custom browser page, dashboard, audit view, or slide adapter | `-verso-data/api/preview.mjs` | Manifest/cache loading, preview lookup, rendered-fragment insertion, canonical node loading, math rendering, and hydration. | `createPreview()`, then `resolvePreview`, `renderPreviewInto`, `renderCanonicalPreviewInto`, `renderNode`, or `hydrate`. |
 | Data-only browser or Node-like client | `-verso-data/api/data.mjs` | Manifest/cache URL helpers, loading, status readers, source-document lookup, source-metadata resolution, and graph-data loading without DOM rendering. | `createPreviewData()`, `loadManifest`, `loadSourceDocuments`, `resolveSourceMetadata`, `loadHtmlCache`, `loadGraphs`, or single-entry readers. |
 | Graph data or graph rendering | `-verso-data/api/graph.mjs` | Graph JSON discovery, manifest graph loading, graph-block construction, lazy graph runtime loading, and graph initialization. | `loadGraphs`, `getGraphData`, `getGraphVariants`, `renderGraphData(host, graph, { previewUtils })`, or `renderGraphs(root, { previewUtils })`. |
-| Blueprint-owned panels in generated pages | Renderer bundled helpers | Panel slots, content updates, trigger lifetime, dismissal, repositioning, diagnostics, and shared preview lookup. | Feature scripts use `createPreviewSurface`, `renderPreviewIntoSurface`, or `resolvePreviewHtml`; custom clients should not import these helpers directly. |
+| Blueprint-owned panels in generated pages | Renderer bundled helpers (backed by Lean `VersoBlueprintVir.PageUi.{Placement,Surface}`) | Panel slots, content updates, trigger lifetime, dismissal, repositioning, diagnostics, and shared preview lookup. | Feature scripts use `createPreviewSurface` or `resolvePreviewHtml`; custom clients should not import these helpers directly. |
 | Summary and code-summary previews | Lean-emitted template descriptors plus `VersoBlueprintVir.PageUi.Template` (lazy-mounted via `Commands/page-ui-vir.mjs`) | Selector configuration and binding for preview templates. | Emit descriptor attributes from Lean; no feature-specific startup script is needed. |
 
 The current public data boundary is the generated manifest/cache pair. The
@@ -1839,9 +1839,7 @@ The current private source chunks are:
 | `preview-runtime-render.mjs` | Manifest/cache joins, rendered-fragment insertion, diagnostics, and canonical generated-node fetching. |
 | `preview-runtime-source-metadata.mjs` | Source-provenance lookup and source-document joins for structured metadata. |
 | `preview-runtime-hydration.mjs` | Math rendering, fragment hydration, and feature hydrator dispatch. |
-| `preview-runtime-lifecycle.mjs` | Trigger, dismissal, popover, resize/scroll, and keep-open lifetimes (shared by graph panels and legacy surface helpers). |
-| `preview-runtime-surface.mjs` | Preview panel slots, behavior state, content updates, panel creation, and diagnostic message markup (dispatches to Lean VIR `PageUi` once mounted). |
-| `page-ui-vir.mjs` | Thin Option A lazy bootstrap that mounts Lean `VersoBlueprintVir.PageUi` (`DomM` inline previews, relation popups, template previews, and hash-target `<details>` opening) on first interaction with zero `/vir/` requests on static page load. |
+| `page-ui-vir.mjs` | Thin Option A lazy bootstrap that mounts Lean `VersoBlueprintVir.PageUi` (inline previews, relation popups, template previews, hash-target `<details>` opening, plus `Placement` and `Surface` panel/popover/lifecycle controllers used by graphs and bundled previews) on first interaction with zero `/vir/` requests on static page load. |
 | `preview-runtime-api.mjs` | Public render API assembly and `createPreviewRuntimeApi`. |
 
 Two adjacent implementation files are shared by bundled pages and generated ESM
@@ -1876,7 +1874,7 @@ callbacks, or generated preview code still need them directly.
 | Helper family | Helpers | Bundled consumers |
 | --- | --- | --- |
 | Template lifecycle | `collectPreviewTemplates` | Template-only code-summary previews; summary preview descriptors switch to manifest/cache lookup when `allow-html-cache` is enabled |
-| Surface, shell, and content | `createPreviewSurface`, `createPreviewPanel`, `renderPreviewIntoSurface`, `resolvePreviewHtml`, `previewMessageHtml`, `escapeHtml` | Graph preview panels, inline preview panels, relation panels, and runtime diagnostics |
+| Surface, shell, and content | `createPreviewSurface`, `createPreviewPanel`, `resolvePreviewHtml`, `previewMessageHtml`, `escapeHtml` | Graph preview panels, inline preview panels, relation panels, and runtime diagnostics |
 | Behavior, positioning, and dismissal | `bindAnchoredPopover`, `placeAnchoredPanel`, `hidePreviewSurfaces` | Graph popovers, slide-change cleanup, and placing anchored panels inside the viewport or a boundary element |
 | Hydration and debug hooks | `registerPreviewHydrator`, `previewDebug`, `previewDebugLabel` | Bundled previews that need feature-specific post-render binding or local runtime diagnostics |
 
@@ -1891,22 +1889,18 @@ and after preview-fragment hydration, so summary and code-summary previews do
 not need feature-specific startup scripts.
 
 `createPreviewSurface` is the higher-level bundled helper for Blueprint-owned
-preview panels. It groups a panel's slots, current behavior, content/header
-updates, close-button wiring, trigger binding, dismissal binding, reposition
-binding, pointer checks, and keep-open checks into one controller object.
-`renderPreviewIntoSurface` layers shared preview lookup, diagnostics, loading
-content, stale-request checks, and rendered-fragment insertion on top of that
-surface controller. It keeps caller-provided headings for loading and local
-diagnostics, then prefers the resolved manifest entry title once lookup reaches
-a manifest entry; header-label provenance remains source-node driven.
-`resolvePreviewHtml` provides the narrower shared lookup
-path for bundled feature scripts that already own their panel rendering but
-still want key-based manifest/cache resolution and generated diagnostics on
-lookup failure. Bundled feature scripts should prefer
+preview panels, implemented in `VersoBlueprintVir.PageUi.Surface` and
+`VersoBlueprintVir.PageUi.Placement` via `page-ui-vir.mjs`. It groups a panel's
+slots, current behavior, content/header updates, close-button wiring, trigger
+binding, dismissal binding, reposition binding, pointer checks, and keep-open
+checks into one controller object.
+`resolvePreviewHtml` (in `preview-runtime-render.mjs`) provides the narrower
+shared lookup path for bundled feature scripts that already own their panel
+rendering but still want key-based manifest/cache resolution and generated
+diagnostics on lookup failure. Bundled feature scripts should prefer
 `surface.bindTriggers`, `surface.bindDismissal`, `surface.bindRepositioner`,
 `surface.position`, `surface.pointerWithin`, `surface.shouldKeepOpen`, and
-`renderPreviewIntoSurface` or `resolvePreviewHtml` over direct lifecycle and
-cache-resolution helpers.
+`resolvePreviewHtml` over direct lifecycle and cache-resolution helpers.
 External clients should stay on the public custom-client API above.
 
 Inline-preview nesting is configured by private host policies in

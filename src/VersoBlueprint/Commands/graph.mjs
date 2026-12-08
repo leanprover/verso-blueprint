@@ -1,5 +1,6 @@
 import * as graphRuntimeCoreModule from "./graph-runtime-core.mjs";
 import { encodeGraphKey } from "./graph-runtime-id.mjs";
+import { ensurePageUiMounted } from "./page-ui-vir.mjs";
 import {
   getGraphData,
   decodeGraphData
@@ -506,23 +507,7 @@ function bindGraphPopover(previewUtils, graphBlock, buttonSelector, panelSelecto
     close: popoverClose,
     boundAttr: boundAttr,
     offset: 8,
-    position: function (_controller, rootNode, triggerNode, panelNode) {
-      if (!(rootNode instanceof Element)) return;
-      if (!(triggerNode instanceof Element)) return;
-      if (!(panelNode instanceof HTMLElement)) return;
-      const rootRect = rootNode.getBoundingClientRect();
-      const triggerRect = triggerNode.getBoundingClientRect();
-      const top = Math.max(0, Math.round(triggerRect.bottom - rootRect.top + 8));
-      panelNode.style.top = top + "px";
-      if (rootRect.width <= 720) {
-        panelNode.style.left = "0px";
-        panelNode.style.right = "0px";
-        return;
-      }
-      const right = Math.max(0, Math.round(rootRect.right - triggerRect.right));
-      panelNode.style.left = "";
-      panelNode.style.right = right + "px";
-    }
+    responsive: true
   });
 }
 
@@ -1295,7 +1280,7 @@ function normalizeGraphRenderArgs(root, options) {
 export async function renderGraphBlock(graphBlock, options) {
   const opts = options && typeof options === "object" ? options : {};
   const previewUtils = await getGraphRenderApi(opts);
-  await ensureGraphRuntimeLibraries(opts);
+  await Promise.all([ensureGraphRuntimeLibraries(opts), ensurePageUiMounted(previewUtils)]);
   const controller = initGraphBlock(previewUtils, graphBlock, opts);
   if (opts.refresh && controller && typeof controller.render === "function") {
     controller.render();
@@ -1308,7 +1293,7 @@ export async function renderGraphs(root, options) {
   const blocks = graphBlocksIn(args.root);
   if (blocks.length === 0) return [];
   const previewUtils = await getGraphRenderApi(args.options);
-  await ensureGraphRuntimeLibraries(args.options);
+  await Promise.all([ensureGraphRuntimeLibraries(args.options), ensurePageUiMounted(previewUtils)]);
   return blocks
     .map(function (block) {
       const controller = initGraphBlock(previewUtils, block, args.options);
@@ -1384,7 +1369,7 @@ export function bindGraphs(previewUtils, options) {
     const root = isGraphSearchRoot(opts.root) ? opts.root : document;
     const graphBlocks = graphBlocksIn(root);
     if (graphBlocks.length === 0) return Promise.resolve([]);
-    return ensureGraphRuntimeLibraries(opts)
+    return Promise.all([ensureGraphRuntimeLibraries(opts), ensurePageUiMounted(previewUtils)])
       .then(function () {
         return graphBlocks
           .map(function (graphBlock) {

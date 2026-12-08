@@ -81,6 +81,47 @@ def jsFloatField? (obj : Js.Any) (name : String) : DomM (Option Float) := do
     if v.isFinite then return some v else return none
   | none => return none
 
+def jsFieldOpt (obj : Js.Any) (name : String) : DomM (Option Js.Any) := do
+  if !(← jsIsPresent obj) then return none
+  let raw ← Js.Object.get obj (← jsStr name)
+  if ← jsIsPresent raw then return some raw else return none
+
+def jsStringFieldD (obj : Js.Any) (name default : String) : DomM String := do
+  if !(← jsIsPresent obj) then return default
+  let v ← jsStringField obj name
+  return if v.isEmpty then default else v
+
+def jsBoolFieldD (obj : Js.Any) (name : String) (default : Bool) : DomM Bool := do
+  if !(← jsIsPresent obj) then return default
+  let raw ← Js.Object.get obj (← jsStr name)
+  match ← Js.cast? (target := Js Bool) raw with
+  | some b => JsValue.toBool b
+  | none => return default
+
+def jsElementField? (obj : Js.Any) (name : String) : DomM (Option Element) := do
+  match ← jsFieldOpt obj name with
+  | some raw => Element.fromAny raw
+  | none => return none
+
+def jsTruthy (v : Js.Any) : DomM Bool := do
+  if !(← jsIsPresent v) then return false
+  if let some b ← Js.cast? (target := Js Bool) v then
+    return ← JsValue.toBool b
+  if let some s ← Js.cast? (target := Js.String) v then
+    return (← s.length) > (0 : Float)
+  if let some f ← Js.cast? (target := Js Float) v then
+    let n ← JsValue.toFloat f
+    return n != (0 : Float) && !n.isNaN
+  return true
+
+def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : DomM Unit := do
+  Js.Object.set obj (← jsStr name) (toAny val)
+
+def jsSetOpt {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val? : Option α) : DomM Unit := do
+  match val? with
+  | some v => jsSet obj name v
+  | none => Js.Object.set obj (← jsStr name) (toAny (← Js.Nullable.null (α := Js.Any)))
+
 def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
     let raw ← Js.Object.get obj (← jsStr name)
