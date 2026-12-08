@@ -22,11 +22,10 @@ assessments instead remain diagnostics on the admitted objects they affect.
 
 A node is the mathematical home with a stable global label. Its realizations are
 current independently addressable accounts, with no cross-revision identity promise.
-The v4 model gives each realization a typed key with a node, base name, and
-mathematical role. Its context pairs a project with an optional formal system.
-Its origin records the source kind and optional source project. Its content
-records ordered document selections with explicit formats and declaration
-projections. These fields enter v4 review bindings.
+The v5 model keys each realization by `(node, origin, format, role)`. An
+origin is an opaque producer identity. The context pairs a project with an
+optional formal system for compilation and object identity. The key, context,
+and selected documents and declaration projections enter v5 review bindings.
 
 A single Lean theorem supplies separate statement and proof realizations. Both
 refer to the same canonical declaration; the statement selects its meaning, and
@@ -35,8 +34,7 @@ the proof selects its implementation. Proposition definitions and proof-valued
 body. Adopted Lean docstrings bind the compiled Markdown text or a structural
 encoding of the compiled Verso content. Alternatives have independent realizations.
 
-`RealizationBase.keyFor` constructs three-component keys for ordinary producer
-output. Consumers read the role from `key.role`. Each declaration has one
+`RealizationBase.keyFor` adds the role to a base containing node, origin and format. Consumers read the role from `key.role`. Each declaration has one
 projection per realization. Explicit document selections enter the binding even
 when a native declaration shares their source file.
 
@@ -49,7 +47,7 @@ correspondences or automatic composition. Tags classify and do not supply policy
 
 Semantic facets and `Requirement.scope` are removed. Raw `SourceSelection`s use
 `SourceDestination` roles. Authored uses carry an `axis` and a `UseOwner`
-selecting the concept or a realization base with an optional role. Native
+selecting the concept or an origin and format with an optional role. Native
 associations carry presentation placements, which cannot override a checked
 declaration's semantic role. Capture projects sources to directly owned realizations. Preview
 facets, such as `PreviewCache.Facet`, remain presentation concepts; they are not
@@ -123,7 +121,7 @@ new binding on rebuild. Unassessed prose does not block unrelated native proof.
 
 ## Bindings and prerequisites
 
-The `vbp-binding-sha256-v4` encoding binds each requirement's exact owner, selected
+The `vbp-binding-sha256-v5` encoding binds each requirement's exact owner, selected
 content, interpretation and own contract. Declaration projections select the native
 statement or implementation descriptor. Explicit prose/document selections bind
 bytes and their document identity. Composition order is significant; set-like
@@ -132,11 +130,12 @@ mapping and assumptions; a whole-relation judgment binds all that relation's cla
 Changing a sibling requirement's reviewer does not change an unchanged local judgment.
 
 A declared use selects native contracts of its target's ordinary Lean
-realizations in its source's project context. Two rules decide the exact set
+realizations at its explicit target origin or the consuming origin. Two rules
+decide the exact set
 ([user summary](../MANUAL.md#dependency-graph)):
 
-- The target label's ordinary Lean declarations form one development; the use
-  requires all of them, whether theorems, data definitions or both.
+- The use requires all ordinary Lean declarations at the target label and
+  selected origin, including both theorems and definitions where present.
 - The use's authored axis decides each declaration's contract. A proof-axis use
   requires the target to be done: each theorem's proof, each data definition's
   implementation and each proposition definition's statement. A statement-axis

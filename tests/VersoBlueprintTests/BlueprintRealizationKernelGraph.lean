@@ -23,10 +23,10 @@ private def contribution (id : Name) (value : α) : Contribution α :=
   { provenance := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
 
 private def context : Context := ⟨some `mockGraph, `mockGraph⟩
-private def key : RealizationKey := ⟨`graph, `implementation, `account⟩
+private def key : RealizationKey := ⟨`graph, `implementation, `lean, `account⟩
 private def document : DocumentKey := ⟨context, "MOCK.lean"⟩
 private def realizationKey (n : Nat) : RealizationKey :=
-  { key with name := .num `realization n, role := .num `mockRole n }
+  { key with origin := .num `realization n, role := .num `mockRole n }
 private def requirement (n : Nat) : RequirementKey :=
   ⟨.realization (realizationKey n), `check⟩
 
@@ -36,7 +36,7 @@ private def input (edges : Array (Array Nat)) : Input := {
   -- Independently owned mock content keeps these graph controls focused on
   -- prerequisite evaluation without bypassing source availability.
   realizations := edges.mapIdx fun n _ => contribution (.num `realization n) {
-    key := realizationKey n, context, origin := { kind := .authored }, documents := #[document],
+    key := realizationKey n, context, documents := #[document],
     required := #[requirement n] }
   requirements := edges.mapIdx fun n prerequisites => contribution (.num `requirement n) {
     key := requirement n, expected := .check `MOCK_CHECK
@@ -203,10 +203,10 @@ private instance : ToJson CollidingJson where
       contribution `objectB { key := b, resolution := .resolved, document := some document }]
     realizations := #[
       contribution `statementOwner {
-        key := statementOwner, context, origin := { kind := .authored },
+        key := statementOwner, context,
         declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
       contribution `proofOwner {
-        key := proofOwner, context, origin := { kind := .authored },
+        key := proofOwner, context,
         declarations := #[{ object := b, projection := .implementation, required := #[qb] }] }]
     requirements := #[contribution `requirementA {
       key := qa, expected := .check `MOCK_CHECK, coverage := .dependencyClosure },
@@ -216,10 +216,10 @@ private instance : ToJson CollidingJson where
   -- rather than being hidden by a flattened document inventory.
   let borrowed : Input := { raw with realizations := #[
     contribution `statementOwner {
-      key := statementOwner, context, origin := { kind := .authored },
+      key := statementOwner, context,
       declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
     contribution `proofOwner {
-      key := proofOwner, context, origin := { kind := .authored },
+      key := proofOwner, context,
       declarations := #[{ object := b, projection := .implementation, required := #[qa, qb] }] }] }
   match admit borrowed with
   | .ok _ => throw <| IO.userError "A's requirement was borrowed by B's realization"

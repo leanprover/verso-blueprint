@@ -13,10 +13,10 @@ open Lean Elab Command Informal Realizations Validation Translations
 namespace FIRSemanticFixture
 
 def node : Name := Name.mkSimple "fir.semanticWitness"
-def leanKey : RealizationBase := ⟨node, `lean⟩
+def leanKey : RealizationBase := ⟨node, `firSemanticFixture, `lean⟩
 def leanStatementKey : RealizationKey := leanKey.keyFor `statement
 def leanProofKey : RealizationKey := leanKey.keyFor `proof
-def proseKey : RealizationKey := (⟨node, `docstring, `statement⟩ : RealizationKey)
+def proseKey : RealizationKey := (⟨node, `firSemanticFixture, `docstring, `statement⟩ : RealizationKey)
 def nativeObject : ObjectKey := ⟨⟨some `lean, `firSemanticFixture⟩, "FIRSemanticFixture.semanticWitness"⟩
 def proofKey : RequirementKey := ⟨.declaration leanProofKey nativeObject, `proof⟩
 def correspondence : TranslationKey := ⟨`firSemanticFixture, `runtimeCorrespondence⟩

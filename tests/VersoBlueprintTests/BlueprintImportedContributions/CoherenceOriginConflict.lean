@@ -36,8 +36,7 @@ run_cmd do
     throwError "Local registration revived rejected imported evidence"
   unless after.inventory.get? `coherent_origin_conflict |>.isNone do
     throwError "Rejected imported node became visible"
-  unless !(after.leanNameLabels.getD `CoherenceOriginFact.declaration #[]).contains
-      `coherent_origin_conflict do
+  unless !(after.leanNameLabels.getD `CoherenceOriginFact.declaration #[]).any (·.node == `coherent_origin_conflict) do
     throwError "Rejected imported declaration was indexed"
 
 open Verso.Genre Lean.Elab.Command in

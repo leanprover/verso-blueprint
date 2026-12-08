@@ -245,12 +245,8 @@ def invalidInlineAutoDepsDecl : Nat := 0
 #guard_msgs in
 #eval
   show CoreM Bool from do
-    let externalLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintAutoDeps.Controls.externalSourceDecl
-    let inlineLabels ←
-      Environment.labelsForLeanDecl
-        `Verso.VersoBlueprintTests.BlueprintAutoDeps.Controls.inlineSourceDecl
+    let externalLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintAutoDeps.Controls.externalSourceDecl).map (·.node)
+    let inlineLabels := (← Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintAutoDeps.Controls.inlineSourceDecl).map (·.node)
     pure <|
       externalLabels == labels #["auto.controls.external.source"] &&
       inlineLabels == labels #["auto.controls.inline.source"]

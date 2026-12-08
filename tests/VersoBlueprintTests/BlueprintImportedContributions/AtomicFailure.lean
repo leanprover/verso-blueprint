@@ -32,7 +32,7 @@ run_cmd discard <| Environment.contributeRecord (testRecord `key_theorem 1 (prio
   discard <| Environment.contributeRecord
     (testRecord `rejected_new_node 2 #[{ canonical := `rejectedNewDecl, written := `rejectedNewDecl, present := true }]) {
     count := before.nextCount + 100
-    uses := SourceData.usesFor `rejected_new_node (.realization `lean none) `proof #[{ label := `dep }, { label := `dep, intent := .technical }]
+    uses := SourceData.usesFor `rejected_new_node (.realization `blueprintFixtures `lean none) `proof #[{ label := `dep }, { label := `dep, intent := .technical }]
   }
   let after := Environment.informalExt.getState (← getEnv)
   unless reprStr before == reprStr after do
@@ -57,7 +57,7 @@ error: AtomicFailure.«test.synthetic»:key_theorem@3/0 label=key_theorem refs=[
     count := before.nextCount + 100
     tags := #["rejected"]
     issueUrl := some "https://example.com/issues/1"
-    sources := #[BlueprintNativeFixture.source `key_theorem `verso (some `proof) `verso
+    sources := #[BlueprintNativeFixture.source `key_theorem `blueprintFixtures (some `proof) `verso
       (.prose { sourceText := some "Rejected proof", blocks := #[.para #[.text "Rejected proof"]] })]
   }
   let after := Environment.informalExt.getState (← getEnv)
@@ -94,11 +94,11 @@ theorem atomicWitness : True := atomicDependency
 /--
 error: Label atomic_directive declares conflicting priorities including 'high'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3918/0 label=atomic_directive refs=[] priority=(some high)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@3949/0 label=atomic_directive refs=[] priority=(some high)
 ---
 error: Label atomic_directive declares conflicting priorities including 'low'
 ---
-error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4621/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
+error: VersoBlueprintTests.BlueprintImportedContributions.AtomicFailure.blueprint.directive:atomic_directive@4652/0 label=atomic_directive refs=[atomicWitness] priority=(some low)
 -/
 #guard_msgs in
 #check_blueprint_atomic
@@ -138,7 +138,7 @@ Inner statement.
 :::::::
 
 -- This reports an error without throwing out of the body elaborator.
-/-- error: Label atomic_duplicate_rust: duplicate-source: realization 'rust' already has an implementation source -/
+/-- error: Label atomic_duplicate_rust: duplicate-source: realization 'atomic_duplicate_rust/blueprintFixtures/rust' already has an implementation source -/
 #guard_msgs in
 #check_blueprint_atomic
 #docs (Manual) loggedAtomicFailure "Logged body failure" :=
@@ -183,12 +183,14 @@ run_cmd do
 -- Standalone producers must agree with the accepted registry, even during recovery.
 run_cmd do
   discard <| Environment.contribute `atomic_standalone {
-    uses := SourceData.usesFor `atomic_standalone (.realization `lean none) `proof #[{ label := `atomic_dependency, origin := .automatic, intent := .technical }] }
+    uses := SourceData.usesFor `atomic_standalone (.realization `blueprintFixtures `lean none) `proof #[{ label := `atomic_dependency, targetOrigin := some `blueprintFixtures, origin := .automatic, intent := .technical }] }
   discard <| Environment.contribute `atomic_standalone_markup {
-    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `markdown.default (some `statement) none `markdown
+    introduces := true
+    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `blueprintFixtures.default (some `statement) none `markdown
       (.markup { language := .markdown, slot := Data.defaultExternalMarkupSlot, raw := "Accepted markup" }) (← getRef)] }
   discard <| Environment.contribute `atomic_standalone_rust {
-    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_rust `rust (some `implementation) (some `rust) `rust
+    introduces := true
+    sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_rust `blueprintFixtures (some `implementation) (some `rust) `rust
       (.text "pub fn accepted() {}") (← getRef)] }
 
 -- Attribute registration must not publish a module-catalog entry when its
@@ -209,7 +211,7 @@ theorem rejectedStandaloneWitness : True := atomicDependency
 ```
 :::::::
 
-/-- error: Label atomic_standalone_markup: duplicate-source: realization 'markdown.default' already has a statement source -/
+/-- error: Label atomic_standalone_markup: duplicate-source: realization 'atomic_standalone_markup/blueprintFixtures.default/markdown' already has a statement source -/
 #guard_msgs in
 #check_blueprint_atomic
 #docs (Manual) rejectedStandaloneMarkup "Rejected standalone markup" :=
@@ -219,7 +221,7 @@ Rejected markup.
 ```
 :::::::
 
-/-- error: Label atomic_standalone_rust: duplicate-source: realization 'rust' already has an implementation source -/
+/-- error: Label atomic_standalone_rust: duplicate-source: realization 'atomic_standalone_rust/blueprintFixtures/rust' already has an implementation source -/
 #guard_msgs in
 #check_blueprint_atomic
 #docs (Manual) rejectedStandaloneRust "Rejected standalone Rust" :=
@@ -274,10 +276,7 @@ def attrManualForward : Nat := 0
 @[blueprint "attr_manual_reverse"]
 def attrManualReverse : Nat := 0
 
--- Attribute list entries are manual/regular, not metadata-free duplicates.
-/-- error: Label attr_config_conflict declares conflicting statement dependency intents for 'dep' (manual): existing 'technical', new 'regular' -/
-#guard_msgs in
-#check_blueprint_atomic
+-- Attribute-list and docstring intents belong to distinct realizations.
 /-- {uses "dep" (intent := "technical")}[]. -/
 @[blueprint "attr_config_conflict" (uses := ["dep"])]
 def attrConfigConflict : Nat := 0
@@ -335,9 +334,9 @@ run_cmd do
     let some node ← Environment.getNodeInventory? label | throwError "Missing node"
     let statementUses := (node.uses.filter (·.axis == `statement)).map (·.reference)
     let expectedUses := if label == `attr_authorities then #[
-        { label := `atomic_type, origin := .automatic },
+        { label := `atomic_type, targetOrigin := some `blueprintFixtures, origin := .automatic },
         { label := `atomic_type }, { label := `atomic_type }, { label := `atomic_type }]
-      else #[{ label := `atomic_type, origin := .automatic }, { label := `atomic_type }]
+      else #[{ label := `atomic_type, targetOrigin := some `blueprintFixtures, origin := .automatic }, { label := `atomic_type }]
     unless statementUses == expectedUses &&
         node.usesOn `statement == #[{ label := `atomic_type }] do
       throwError "Normalization erased authority evidence or retained equal duplicates"
@@ -346,13 +345,13 @@ run_cmd do
 #guard_msgs in
 #check_blueprint_atomic
 run_cmd discard <| Environment.contribute `attr_authorities {
-  uses := SourceData.usesFor `attr_authorities (.realization `lean none) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
+  uses := SourceData.usesFor `attr_authorities (.realization `blueprintFixtures `lean none) `statement #[{ label := `atomic_type, targetOrigin := some `blueprintFixtures, origin := .automatic, intent := .technical }] }
 
 /-- error: Label manual_authorities declares conflicting statement dependency intents for 'atomic_type' (automatic): existing 'regular', new 'technical' -/
 #guard_msgs in
 #check_blueprint_atomic
 run_cmd discard <| Environment.contribute `manual_authorities {
-  uses := SourceData.usesFor `manual_authorities (.realization `lean none) `statement #[{ label := `atomic_type, origin := .automatic, intent := .technical }] }
+  uses := SourceData.usesFor `manual_authorities (.realization `blueprintFixtures `lean none) `statement #[{ label := `atomic_type, targetOrigin := some `blueprintFixtures, origin := .automatic, intent := .technical }] }
 
 -- A failed standalone fence leaves all Blueprint stores as they were, even
 -- when an earlier recovered Lean command ran the Blueprint attribute.

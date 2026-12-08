@@ -129,31 +129,40 @@ structure NodeRegistrations where
   /-- First module establishing the concept. An authored introduction takes precedence. -/
   ownerModule : Name := .anonymous
   contributors : Array Name := #[]
-  authoredOwnerModule? : Option Name := none
+  conceptIntroducer? : Option Name := none
+  authoredOwners : Array (SourceData.SourceDestination × Name) := #[]
   authoredOwnerConflict : Bool := false
 deriving Inhabited, Repr
 
 /-- Select the owner module for a label's accumulated registrations. -/
 def NodeRegistrations.resolvedOwnerModule (pending : NodeRegistrations) : Name :=
-  pending.authoredOwnerModule?.getD pending.ownerModule
+  let prose := pending.authoredOwners.filter fun (destination, _) =>
+    destination.realization.format == `verso || destination.realization.format == `markdown
+  let owners := if prose.isEmpty then pending.authoredOwners else prose
+  let modules : Array Name := owners.map Prod.snd
+  (Realizations.canonical modules)[0]?.getD (pending.conceptIntroducer?.getD pending.ownerModule)
 
 /-- Pure registration-bucket update, public for admission law proofs. -/
 def NodeRegistrations.append (pending : NodeRegistrations) (incomingOwnerModule contributor : Name)
     (incoming : Array SourceData.Registration) (facts : List Record) (isLocal : Bool) : NodeRegistrations :=
-  let authored := incoming.any (·.claimsAuthoredNode)
+  let authored := (incoming.flatMap (·.authoredDestinations)).map (·, contributor)
   let establishesConcept := SourceData.hasConceptEvidence incoming <|
     facts.any (fun fact => !fact.nativeAssociations.isEmpty || fact.priority.isSome)
   let ownerModule := if pending.ownerModule.isAnonymous && establishesConcept then incomingOwnerModule
     else pending.ownerModule
   let authoredOwnerConflict := pending.authoredOwnerConflict ||
-    (authored && pending.authoredOwnerModule?.any (· != incomingOwnerModule))
+    authored.any fun (destination, owner) =>
+      pending.authoredOwners.any fun (previous, previousOwner) =>
+        destination == previous && owner != previousOwner
   { pending with
     registrations := pending.registrations ++ incoming
     localRegistrations := if isLocal then pending.localRegistrations ++ incoming else pending.localRegistrations
     ownerModule
     contributors := pushUnique pending.contributors contributor
-    authoredOwnerModule? :=
-      if authored then pending.authoredOwnerModule? <|> some incomingOwnerModule else pending.authoredOwnerModule?
+    conceptIntroducer? := if incoming.any (·.introduces) then
+      (Realizations.canonical (pending.conceptIntroducer?.toArray.push contributor))[0]?
+      else pending.conceptIntroducer?
+    authoredOwners := authored.foldl pushUnique pending.authoredOwners
     authoredOwnerConflict }
 
 /--
@@ -185,7 +194,7 @@ structure State where
   localGroups : NameMap String := {}
   authors : NameMap AuthorInfo := {}
   localAuthors : NameMap AuthorInfo := {}
-  leanNameLabels : NameMap (Array Label) := {}
+  leanNameLabels : NameMap (Array Realizations.RealizationBase) := {}
   importedConflicts : Array ImportedConflict := #[]
   importedConflictsReported : Bool := false
   /-- At most one directive can be open; nested declarations are rejected. -/
@@ -248,18 +257,18 @@ def addBlueprintAttributeLabel
   modules.insert moduleName <|
     (modules.getD moduleName {}).insert label
 
-/-- Pure Lean-declaration-to-label index transition, public for admission law proofs. -/
-def addLeanDeclLabel
-    (leanNameLabels : NameMap (Array Label)) (decl label : Name) : NameMap (Array Label) :=
-  let decl := decl.eraseMacroScopes
-  let labels := leanNameLabels.getD decl #[]
-  leanNameLabels.insert decl (pushUnique labels label)
+abbrev LeanAttachmentIndex := NameMap (Array Realizations.RealizationBase)
 
-/-- Pure node-level Lean-declaration index transition, public for admission law proofs. -/
-def addNodeLeanDeclLabels
-    (leanNameLabels : NameMap (Array Label)) (label : Name) (node : NodeInventory) :
-    NameMap (Array Label) :=
-  node.leanDecls.foldl (init := leanNameLabels) fun acc decl => addLeanDeclLabel acc decl label
+/-- Index each accepted Lean declaration under its complete pre-classification destination. -/
+def addLeanDeclAttachment (index : LeanAttachmentIndex) (decl : Name)
+    (base : Realizations.RealizationBase) : LeanAttachmentIndex :=
+  let decl := decl.eraseMacroScopes
+  index.insert decl (pushUnique (index.getD decl #[]) base)
+
+/-- Pure accepted-attachment index transition, public for admission law proofs. -/
+def addNodeLeanDeclAttachments (index : LeanAttachmentIndex) (node : NodeInventory) :
+    LeanAttachmentIndex :=
+  node.leanAttachments.foldl (fun acc (decl, base, _) => addLeanDeclAttachment acc decl base) index
 
 /-- Pure node assembly transition, public for admission law proofs. -/
 def assembleNode (label : Label) (pending : NodeRegistrations)
@@ -277,7 +286,7 @@ def State.installNode (state : State) (label : Label) (node : NodeInventory) : S
   { state with
     inventory := state.inventory.insert label node
     nextCount := max state.nextCount (node.count + 1)
-    leanNameLabels := addNodeLeanDeclLabels state.leanNameLabels label node }
+    leanNameLabels := addNodeLeanDeclAttachments state.leanNameLabels node }
 
 /-- Pure selected-fact insertion transition, public for admission law proofs. -/
 def insertFacts (facts records : List Record) : List Record :=
@@ -287,8 +296,7 @@ def insertFacts (facts records : List Record) : List Record :=
 def State.addNode (state : State) (label : Label) (moduleName : Name)
     (incoming : SourceData.Registration) (facts : List Record) : Except (Array String) (State × NodeInventory) := do
   let previous := state.nodeRegistrations.getD label {}
-  let ownerModule := previous.authoredOwnerModule?.getD moduleName
-  let pending := previous.append ownerModule moduleName #[incoming] facts true
+  let pending := previous.append moduleName moduleName #[incoming] facts true
   let records := insertFacts facts state.factRecords
   let node ← assembleNode label pending records.reverse
   return ({ state.installNode label node with
@@ -402,20 +410,43 @@ def sourceProject : CoreM Name := do
     throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
   return project
 
+/-- Use the producer's logical namespace for local declarations and the owning
+Lake package for a new attachment to a foreign declaration. -/
+private def nativeProject (env : Lean.Environment) (project declaration : Name) : Name :=
+  match (env.getModuleIdxFor? declaration).bind env.getModulePackageByIdx? with
+  | some package => if env.getModulePackage? == some package then project else package.toName
+  | none => project
+
+/-- An additional placement of a registered declaration uses the same native
+contract and object namespace as its producer. -/
+def nativeOwner (label declaration : Name) : CoreM (Realizations.RealizationBase × Realizations.Context) := do
+  let env ← getEnv
+  let node := (informalExt.getState env).inventory.get? label
+  let attachments := node.toArray.flatMap (·.leanAttachments)
+  let owners : Array (Realizations.RealizationBase × Realizations.Context) :=
+    attachments.filterMap fun (name, base, context) =>
+      if name == declaration then some (base, context) else none
+  match owners.toList.eraseDups with
+  | [(base, context)] => return (base, context)
+  | [] =>
+    let project := nativeProject env (← sourceProject) declaration
+    return (⟨label, project, `lean⟩, Realizations.Context.forSystem `lean project)
+  | _ => throwError "Label {label} has several native owners for '{declaration}'"
+
 /-- Capture the owning source identity at production time. Missing ranges stay
 explicit; no reader/provider runs before the owning module has finished building.
 Pass `role := none` only for compiled Lean payloads, whose roles are checked. -/
-def sourceAt (node realization : Name) (role : Option Name) (system : Option Name) (format : Name)
+def sourceAt (node origin : Name) (role : Option Name) (system : Option Name) (format : Name)
     (payload : SourceData.ProviderPayload) (ref : Syntax) : CoreM SourceData.SourceSelection := do
   let context : Realizations.Context := ⟨system, ← sourceProject⟩
   let location ← SourceLocation.ofSyntax? ref
   return {
-    destination := ⟨⟨node, realization⟩, role⟩
+    destination := ⟨⟨node, origin, format⟩, role⟩
     document := ⟨context, SourceData.modulePath (← getMainModule)⟩
     source := match location with
       | some location => .found location
       | none => .unavailable "Original source range unavailable at registration"
-    format, payload }
+    payload }
 
 /-- Pure authoring-record staging transition, public for admission law proofs. -/
 def State.planAuthoring (state : State) (record : AuthoringRecord) :
@@ -513,19 +544,25 @@ def contributeAttribute (fact : Record) (payload : SourceData.Registration) : Co
   commitContribution fact.label payload [fact]
     (some (do return !(← hasErrorsSince messageCount)))
 
-def checkLabelAndNesting (label : Label) (kind : Data.InProgressKind)
+def checkLabelAndNesting [MonadLiftT CoreM m] (label : Label) (kind : Data.InProgressKind)
     (incomingHasAuthoredBody : Bool := true) : m Bool := do
   let { inventory, activeDirective, .. } := informalExt.getState (← getEnv)
   match (kind, inventory.get? label, activeDirective.isNone) with
   | (.statement _, none, true) => return true
   | (.statement _, some node, true) =>
-    if !incomingHasAuthoredBody || !node.hasProseBodyAt `verso `statement then
+    if !incomingHasAuthoredBody then
+      return true
+    let project ← liftM (m := CoreM) sourceProject
+    if !node.hasProseBodyAt project `verso `statement then
       return true
     else do
       logError m!"Label {label} already defined"
       return false
   | (.proof, some node, true) =>
-    if node.hasProseBodyAt `verso `proof then
+    let occupied ← if incomingHasAuthoredBody then
+      pure (node.hasProseBodyAt (← liftM (m := CoreM) sourceProject) `verso `proof)
+      else pure false
+    if occupied then
       logError m!"Label {label} already has a proof"
       return false
     else if !node.kindIsExplicit && !node.hasStatementBody && (node.defaultProseView `statement).isNone then
@@ -545,13 +582,16 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
   if !blocks.isEmpty then
-    sources := sources.push <| ← sourceAt current.label `verso (some current.role) none `verso
+    sources := sources.push <| ← sourceAt current.label (← sourceProject) (some current.role) none `verso
       (.prose { sourceText, blocks }) ref
   if let some (selection, format) := current.adoption then
-    sources := sources.push <| ← sourceAt current.label `docstring (some current.role) none format
+    let origin := (selection.package.map String.toName).getD (← sourceProject)
+    sources := sources.push <| ← sourceAt current.label origin (some current.role) none
+      (Realizations.docstringFormat format)
       (.attachedDocstring selection) ref
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
+    introduces := current.kind.isSome
     sources
     uses := current.uses }
 
@@ -562,13 +602,9 @@ private def DirectiveDraft.selectedFact? (current : DirectiveDraft) (ref : Synta
   let some position := ref.getPos?
     | throwError "Blueprint selected contributions require a stable source position"
   let source ← Data.SourceLocation.ofSyntax? ref
-  let mut associations : Array SourceData.NativeAssociation := #[]
-  unless externalRefs.isEmpty do
-    let context : Realizations.Context := ⟨some `lean, ← sourceProject⟩
-    associations := externalRefs.map fun reference => {
-      realization := ⟨current.label, `lean⟩, context
-      placement := current.role
-      reference }
+  let associations ← externalRefs.mapM fun reference => do
+    let (realization, context) ← nativeOwner current.label reference.canonical
+    return { realization, context, placement := current.role, reference : SourceData.NativeAssociation }
   return some {
     id := {
       moduleName := ← getMainModule
@@ -647,7 +683,7 @@ def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
 def getNodeInventory? (label : Label) : m (Option NodeInventory) := do
   return (informalExt.getState (← getEnv)).inventory.get? label
 
-def labelsForLeanDecl (decl : Name) : m (Array Label) := do
+def attachmentsForLeanDecl (decl : Name) : m (Array Realizations.RealizationBase) := do
   return (informalExt.getState (← getEnv)).leanNameLabels.getD decl.eraseMacroScopes #[]
 
 def registerGroup (label : Label) (header : String) : m Unit := do

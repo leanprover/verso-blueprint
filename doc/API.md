@@ -369,7 +369,7 @@ label: the checked assembly of every registration, with its module provenance
 external-reference arrays. The persisted input is the label's
 `Environment.NodeRegistrations`; the inventory is rebuilt from it on import and is
 read with `Environment.getNodeInventory?`.
-Use `NodeInventory.proseView realization role`, `usesOn role`,
+Use `NodeInventory.proseView origin format role`, `usesOn role`,
 `nativeRefsOn placement`, and the other `NodeInventory` helpers for display. These
 are derived views and must not be written back as semantic input: they
 intentionally omit some destination and scope information retained by the keyed
@@ -378,20 +378,24 @@ arrays.
 Custom source producers submit an `Informal.SourceData.Registration` through
 `Informal.Environment.contribute`. The registration extends the shared node
 metadata and carries `SourceData.SourceSelection` values with a
-`SourceDestination` (realization base and role), a document key with `system` and
-`project` context, an explicit source `format`, source location, and typed payload. Prose, text and markup sources
+`SourceDestination` (node, origin, format, and optional role), a document key
+with `system` and `project` context, source location, and typed payload.
+Set `introduces := true` on producers that introduce a concept, including
+bodyless statements. Proof and metadata extensions can leave it false. Prose, text and markup sources
 state their role, such as `statement`, `proof` or `implementation`; Rust code
 blocks are `implementation`. Compiled Lean payloads state no role
 (`role := none`): capture derives each declaration's roles from its checked
 classification. Each use carries a dependency `axis`, such as `statement` or
 `proof`, and a `UseOwner`. The owner selects the concept as a whole or a
-realization base with an optional specific role.
+realization by origin and format, with an optional specific role. An inferred
+use also records `targetOrigin`. A concept-level dependency can omit it and use
+the consuming realization's origin.
 
 A `SourceData.NativeAssociation` attaches a compiled declaration to a node. Its
 `placement`, such as `statement` or `proof`, only says where the declaration is
 presented. The declaration's roles come from its checked classification: a
-theorem contributes both a statement and a proof, a definition an
-implementation, and a proposition definition a statement, wherever it is placed.
+theorem contributes a statement and proof, a data definition a type-only
+statement and implementation, and a proposition definition a statement.
 Only a declaration that cannot be classified falls back to its placement, so it
 stays visible where its author put it.
 
@@ -456,7 +460,8 @@ readable proposition text, and comparing fingerprints does not perform Lean
 conversion checking. The native provider still checks the independently authored
 expectation and witness using definitional equality and the kernel.
 
-Realizations have explicit roles and owned source selections. A Lean theorem can
+Realizations use the key `(node, origin, format, role)`. Markdown and Verso
+docstrings use `docstring` and `versodocstring` respectively. A Lean theorem can
 supply separate statement and proof realizations from one declaration: the
 statement selects its proposition, while the proof selects its implementation.
 Translation endpoints name realizations directly; they do not select semantic
@@ -471,7 +476,7 @@ Each review obligation names its criterion and required reviewer. A
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
 older approval. Requirement bindings include the selected subject/content and
 its local contract, while evidence and review-selection state affect eligibility
-and completion rather than the binding. The `vbp-binding-sha256-v4` encoding
+and completion rather than the binding. The `vbp-binding-sha256-v5` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.

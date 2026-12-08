@@ -263,8 +263,13 @@ def Config.resolveForDirective {m}
   let issueUrl ← resolveHttpUrlOption? cfg isProof "issue_url" cfg.issueUrl
   let inferredUses ←
     if hasExternalRaw && DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-      let names := (resolvedExternalCode.filter (·.present)).map (·.canonical)
-      liftM <| DependencyAnalysis.inferDeclUses cfg.label names
+      liftM (m := CoreM) do
+        let mut uses := #[]
+        for reference in resolvedExternalCode do
+          if reference.present then
+            let (base, _) ← Environment.nativeOwner cfg.label reference.canonical
+            uses := uses ++ (← DependencyAnalysis.inferDeclUses base #[reference.canonical])
+        pure uses
     else pure #[]
   let authoredAxis := if isProof then `proof else `statement
   let uses := inferredUses ++ SourceData.usesFor cfg.label .concept authoredAxis cfg.metadataUses

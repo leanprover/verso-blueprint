@@ -135,54 +135,53 @@ private def elabBlueprintConfig (decl : Name) : Syntax → CoreM BlueprintAttrCo
     elabBlueprintOptions { label := defaultLabelForDecl decl } opts
   | _ => throwError "invalid syntax for '[blueprint]' attribute"
 
-private def labelsForManualTarget
-    (currentDecl currentLabel : Name) (target : AutoDepTarget) : CoreM (Array Data.Label) := do
-  match target with
-  | .label label => return #[label]
-  | .decl decl =>
-    let decl := decl.eraseMacroScopes
-    if decl == currentDecl.eraseMacroScopes then
-      return #[currentLabel]
-    let labels ← Environment.labelsForLeanDecl decl
-    if labels.isEmpty then
-      throwError
-        "Blueprint dependency declaration '{decl}' does not have a registered Blueprint label; use a string label or tag that declaration with '[blueprint]' first"
-    return labels
-
-private def resolveManualTargets
-    (currentDecl currentLabel : Name) (targets : Array AutoDepTarget) : CoreM (Array Data.Label) := do
+private def resolveManualTargets (base : Realizations.RealizationBase)
+    (currentDecl : Name) (targets : Array AutoDepTarget) : CoreM (Array Data.UseRef) := do
   targets.foldlM (init := #[]) fun acc target => do
-    let labels ← labelsForManualTarget currentDecl currentLabel target
-    return labels.foldl pushUnique acc
+    match target with
+    | .label label => return pushUnique acc (manualUseRef label)
+    | .decl decl =>
+      let decl := decl.eraseMacroScopes
+      let bases ← if decl == currentDecl then pure #[base] else Environment.attachmentsForLeanDecl decl
+      if bases.isEmpty then
+        throwError "Blueprint dependency declaration '{decl}' has no registered Blueprint attachment; use a string label or tag it with '[blueprint]' first"
+      return bases.foldl (fun acc target => pushUnique acc {
+        label := target.node, targetOrigin := some target.origin }) acc
 
-private def collectAxisDeps
-    (currentDecl currentLabel role : Name) (inferred : Array SourceData.UseDeclaration) (manual : AutoDepEntries)
-    (docstringDeps : Array Data.UseRef := #[]) :
-    CoreM (Array SourceData.UseDeclaration) := do
-  let explicit ← resolveManualTargets currentDecl currentLabel manual.add
-  let excluded ← resolveManualTargets currentDecl currentLabel manual.exclude
-  let excluded := pushUnique excluded currentLabel
-  let mut out := inferred.filter fun use => use.axis == role && !excluded.contains use.reference.label
-  for dependency in docstringDeps do
-    if !excluded.contains dependency.label then
-      out := out.push { node := currentLabel, axis := role, reference := dependency }
-  for label in explicit do
-    if !excluded.contains label then
-      out := out.push { node := currentLabel, axis := role, reference := manualUseRef label }
-  return out
+private def allowsDependency (origin : Name) (excluded : Array Data.UseRef) (ref : Data.UseRef) : Bool :=
+  !excluded.any fun exclusion =>
+    exclusion.label == ref.label && exclusion.targetOrigin.all (· == ref.targetOrigin.getD origin)
 
-private def resolveAutoDeps
-    (decl : Name) (label : Data.Label) (cfg : BlueprintAttrConfig)
-    (docstringDeps : Array Data.UseRef) :
+private def collectAxisDeps (base : Realizations.RealizationBase) (currentDecl axis role : Name)
+    (inferred : Array SourceData.UseDeclaration) (manual : AutoDepEntries) :
+    CoreM (Array SourceData.UseDeclaration × Array Data.UseRef) := do
+  let explicit ← resolveManualTargets base currentDecl manual.add
+  let excluded ← resolveManualTargets base currentDecl manual.exclude
+  let excluded := excluded.push { label := base.node, targetOrigin := some base.origin }
+  let allows := allowsDependency base.origin excluded
+  let inferred := inferred.filter fun use => use.axis == axis && allows use.reference
+  let deferredOwner := !Validation.NativeLean.roleOwnsAxis role axis
+  let owner := Realizations.UseOwner.realization base.origin base.format
+    (some (if deferredOwner then axis else role))
+  let manualUses := (SourceData.usesFor base.node owner axis (explicit.filter allows)).map
+    fun use => { use with deferredOwner }
+  return (inferred ++ manualUses, excluded)
+
+private def resolveAutoDeps (decl : Name) (base : Realizations.RealizationBase)
+    (roles : Array Name) (cfg : BlueprintAttrConfig) (docstring : Option (Name × Array Data.UseRef)) :
     CoreM (Array SourceData.UseDeclaration) := do
   let inferred ←
     if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-      DependencyAnalysis.inferDeclUses label #[decl]
+      DependencyAnalysis.inferDeclUses base #[decl]
     else
       pure #[]
-  let statement ← collectAxisDeps decl label `statement inferred cfg.uses docstringDeps
-  let proof ← collectAxisDeps decl label `proof inferred cfg.proofUses
-  return statement ++ proof
+  let (statement, excluded) ← collectAxisDeps base decl `statement `statement inferred cfg.uses
+  let role := Validation.NativeLean.roleForAxis roles `proof
+  let (proof, _) ← collectAxisDeps base decl `proof role inferred cfg.proofUses
+  let docs := docstring.toArray.flatMap fun (format, references) =>
+    SourceData.usesFor base.node (.realization base.origin (Realizations.docstringFormat format)
+      (some `statement)) `statement (references.filter (allowsDependency base.origin excluded))
+  return statement ++ proof ++ docs
 
 private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
   let decl := decl.eraseMacroScopes
@@ -197,8 +196,9 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
     | .error .ambiguous => some (`verso, #[])
     | .error .missing => none
     else none
-  let directUses := (docstring.map (·.2)).getD #[]
-  let deps ← resolveAutoDeps decl label cfg directUses
+  let (base, context) ← Environment.nativeOwner label decl
+  let roles ← Validation.NativeLean.declarationRoles info
+  let deps ← resolveAutoDeps decl base roles cfg docstring
   let opts ← getOptions
   let extRef ←
     registerExternalRefAtCurrentDir opts (Data.ExternalRef.ofName decl .blueprintAttr)
@@ -206,7 +206,6 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   let some position := ref.getPos?
     | throwError "'[blueprint]' attributes require a stable source position"
   let source ← Data.SourceLocation.ofSyntax? ref
-  let project ← Environment.sourceProject
   let moduleName ← getMainModule
   let fact : Contributions.Record := {
     id := {
@@ -217,14 +216,15 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
       slot := 0 }
     label
     nativeAssociations := #[{
-      realization := ⟨label, `lean⟩, context := ⟨some `lean, project⟩
+      realization := base, context
       placement := `statement, reference := extRef }]
     priority := none
     source }
   let sources ← docstring.toArray.mapM fun (format, directUses) =>
-    Environment.sourceAt label `docstring (some `statement) none format
+    Environment.sourceAt label base.origin (some `statement) none (Realizations.docstringFormat format)
       (.ownDocstring { moduleName, canonical := decl, directUses }) ref
   discard <| Environment.contributeAttribute fact {
+    introduces := true
     sources
     uses := deps }
 

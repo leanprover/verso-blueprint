@@ -33,7 +33,7 @@ private def selectedProof (snapshot : Capture.Snapshot) (consumer target : Strin
   return key
 
 private def unassessedProofKey : RealizationKey :=
-  (⟨Name.mkSimple "authoring.unassessed", `lean, `proof⟩ : RealizationKey)
+  (⟨Name.mkSimple "authoring.unassessed", Owner.projectName, `lean, `proof⟩ : RealizationKey)
 
 private def unassessedWitness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
   "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
@@ -89,7 +89,7 @@ run_cmd liftTermElabM do
       "Native prerequisites select exact complete-body checks without expected-goal duplication"
   -- A real complete native alternative is an explicitly constructed control;
   -- it must not donate completion to the ordinary admitted default.
-  let alternative : RealizationKey := ⟨Name.mkSimple "authoring.nativeAdmitted", `alternative, `account⟩
+  let alternative : RealizationKey := ⟨Name.mkSimple "authoring.nativeAdmitted", `alternative, `lean, `account⟩
   let witness : ObjectKey := ⟨⟨some `lean, Owner.projectName⟩,
     "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.withoutContract"⟩
   let fresh ← obtain (← NativeLean.checkDeclaration Owner.projectName witness)
@@ -99,7 +99,7 @@ run_cmd liftTermElabM do
     realizations := r.contributions.realizations.push {
       provenance := { id := `nativeAlternative, moduleName }
       value := {
-        key := alternative, context := witness.context, origin := { kind := .native }
+        key := alternative, context := witness.context
         declarations := #[{ object := witness, required := #[alternativeKey] }] } }
     requirements := r.contributions.requirements.push {
       provenance := { id := `nativeAlternativeRequirement, moduleName }
@@ -152,7 +152,7 @@ private def unchanged (before after : Environment.State) : TermElabM Unit := do
   for (label, a) in before.nodeRegistrations.toArray do
     let some b := after.nodeRegistrations.get? label | throwError "Pending node disappeared"
     ensure (a.registrations.size == b.registrations.size && a.localRegistrations.size == b.localRegistrations.size &&
-      a.ownerModule == b.ownerModule && a.contributors == b.contributors && a.authoredOwnerModule? == b.authoredOwnerModule? &&
+      a.ownerModule == b.ownerModule && a.contributors == b.contributors && a.conceptIntroducer? == b.conceptIntroducer? &&
       a.authoredOwnerConflict == b.authoredOwnerConflict) "Pending payload/export/provenance changed"
   for (a, b) in #[(before.blueprintAttributeLabelsByModule, after.blueprintAttributeLabelsByModule),
       (before.localBlueprintAttributeLabelsByModule, after.localBlueprintAttributeLabelsByModule)] do
@@ -321,7 +321,7 @@ run_cmd liftTermElabM do
     Realizations.Authoring.stage `sameProducer {}
     let before := Environment.informalExt.getState (← getEnv)
     discard <| rejected "producer-collision" (← Environment.stageAuthored `sameProducer {
-      realizations := #[{ key := ⟨Owner.node, `newFacet, `account⟩, origin := { kind := .authored }, context := ⟨some `lean, Owner.projectName⟩ }] })
+      realizations := #[{ key := ⟨Owner.node, `newFacet, `lean, `account⟩, context := ⟨some `lean, Owner.projectName⟩ }] })
     unchanged before (Environment.informalExt.getState (← getEnv))
   isolated do
     Realizations.Authoring.expectNative `competing Owner.node
@@ -359,9 +359,9 @@ run_cmd liftTermElabM do
       issue.subject == Owner.node.toString)) "Wrong native expectation subject"
   let conflict (reverse : Bool) := isolated do
     let a : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict, `account⟩, origin := { kind := .authored }, context := ⟨some `lean, Owner.projectName⟩ }] }
+      realizations := #[{ key := ⟨Owner.node, `conflict, `lean, `account⟩, context := ⟨some `lean, Owner.projectName⟩ }] }
     let b : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict, `account⟩, origin := { kind := .authored }, context := ⟨some `rocq, Owner.projectName⟩ }] }
+      realizations := #[{ key := ⟨Owner.node, `conflict, `lean, `account⟩, context := ⟨some `rocq, Owner.projectName⟩ }] }
     if reverse then
       Realizations.Authoring.stage `variantB b
       Realizations.Authoring.stage `variantA a
@@ -386,7 +386,7 @@ private def rollbackInput (label : Name) : CoreM (Contributions.Record × Source
     written := `rollbackDeclaration, present := true, origin := .blueprintAttr, kind := .theorem }
   return ({ id, label, nativeAssociations := BlueprintNativeFixture.associations label `statement #[reference] Owner.projectName, priority := none, source := none },
     { count := state.nextCount + 100, tags := #["synthetic candidate"]
-      sources := #[BlueprintNativeFixture.source label `verso (some `statement) `verso
+      sources := #[BlueprintNativeFixture.source label `blueprintFixtures (some `statement) `verso
         (.prose { sourceText := some "Synthetic transaction body", blocks := #[.para #[.text "Synthetic transaction body"]] }) Owner.projectName] })
 
 -- Ordinary capture has no default-enrollment phase or theorem/docstring gate.
@@ -544,10 +544,10 @@ run_cmd liftTermElabM do
         (`proofReview, Expectation.review `independentReview `MockReviewer),
         (`proof, Expectation.check NativeLean.bodyValidator)] do
       setEnv initialEnv
-      let alternative : RealizationKey := (⟨Owner.node, `reviewAlternative, `proof⟩ : RealizationKey)
+      let alternative : RealizationKey := (⟨Owner.node, `reviewAlternative, `lean, `proof⟩ : RealizationKey)
       let key : RequirementKey := ⟨.declaration alternative Owner.native, contractName⟩
       let model : Realization := {
-        key := alternative, context := Owner.native.context, origin := { kind := .authored }
+        key := alternative, context := Owner.native.context
         declarations := #[{ object := Owner.native, projection := .implementation, required := #[key] }] }
       let requirement : Requirement := {
         key, expected := expectation, coverage := .dependencyClosure }

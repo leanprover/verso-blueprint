@@ -40,6 +40,6 @@ This compiled statement will gain a proof association in its consumer.
   let some node ← Environment.getNodeInventory? (Name.mkSimple "proof.imported.associations")
     | return false
   return node.leanDecls == #[``firstProof] &&
-    (← Environment.labelsForLeanDecl ``firstProof) == #[Name.mkSimple "proof.imported.associations"]
+    (← Environment.attachmentsForLeanDecl ``firstProof).map (·.node) == #[Name.mkSimple "proof.imported.associations"]
 
 end Verso.VersoBlueprintTests.BlueprintProofLeanRefs.Provider

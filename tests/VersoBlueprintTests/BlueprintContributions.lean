@@ -229,11 +229,11 @@ private def highA : Record := { a with priority := some "high" }
 -- statement-axis references. A producer shorthand covers both exact owners.
 #eval show IO Unit from do
   let roleUse (role : Name) (intent : UseIntent) : Informal.SourceData.UseDeclaration :=
-    { node := `shared, owner := .realization `lean (some role),
+    { node := `shared, owner := .realization `blueprintFixtures `lean (some role),
       axis := `statement, reference := { label := `dep, origin := .automatic, intent } }
   let statement := roleUse `statement .regular
   let implementation := roleUse `implementation .auxiliary
-  let shorthand := { statement with owner := .realization `lean none, reference := { statement.reference with intent := .technical } }
+  let shorthand := { statement with owner := .realization `blueprintFixtures `lean none, reference := { statement.reference with intent := .technical } }
   let accepts := fun uses => (({} : NodeInventory).applyRegistrations `shared #[{ uses }]).isOk
   unless accepts #[statement, implementation] do
     throw <| IO.userError "Separate source owners lost their independent dependency intents"
@@ -243,11 +243,11 @@ private def highA : Record := { a with priority := some "high" }
 
 -- Payload reduction retains authored bodies, dependencies, and literate code.
 #guard match ({} : NodeInventory).applyRegistrations `shared #[{
-    sources := #[BlueprintNativeFixture.source `shared `verso (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] }),
-      BlueprintNativeFixture.source `shared `lean none `lean (.leanInline default)]
-    uses := Informal.SourceData.usesFor `shared (.realization `lean none) `statement #[{ label := `dependency }]
+    sources := #[BlueprintNativeFixture.source `shared `blueprintFixtures (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] }),
+      BlueprintNativeFixture.source `shared `blueprintFixtures none `lean (.leanInline default)]
+    uses := Informal.SourceData.usesFor `shared (.realization `blueprintFixtures `lean none) `statement #[{ label := `dependency }]
   }] with
-  | .ok node => (node.proseView `verso `statement).any (·.hasBody) &&
+  | .ok node => (node.proseView `blueprintFixtures `verso `statement).any (·.hasBody) &&
       node.usesOn `statement == #[{ label := `dependency }] && node.inlineCodes.size == 1
   | .error _ => false
 
@@ -255,14 +255,14 @@ private def highA : Record := { a with priority := some "high" }
 #guard match Informal.NodeAssembly.assemble `shared #[] [highA, proofA] with
   | .error _ => false
   | .ok assembled => match assembled.node.applyRegistrations `shared #[{
-      sources := #[BlueprintNativeFixture.source `shared `verso (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] })]
-      uses := Informal.SourceData.usesFor `shared (.realization `lean none) `statement #[{ label := `dependency }]
+      sources := #[BlueprintNativeFixture.source `shared `blueprintFixtures (some `statement) `verso (.prose { sourceText := some "Fixture body", blocks := #[.para #[.text "Fixture body"]] })]
+      uses := Informal.SourceData.usesFor `shared (.realization `blueprintFixtures `lean none) `statement #[{ label := `dependency }]
     }] with
     | .error _ => false
     | .ok updated => updated.hasAttributeAssociations &&
         updated.priority == some "high" && updated.nativeRefsOn `statement == a.allReferences &&
         updated.nativeRefsOn `proof == proofA.allReferences &&
-        (updated.proseView `verso `statement).any (·.hasBody) &&
+        (updated.proseView `blueprintFixtures `verso `statement).any (·.hasBody) &&
         updated.usesOn `statement == #[{ label := `dependency }]
 
 end VersoBlueprintTests.BlueprintContributions

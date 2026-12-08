@@ -57,15 +57,12 @@ private def realizationClassification? (item : Json) : Option RealizationClassif
     | .null => some none
     | .str value => some (some value)
     | _ => none
-  let kind ← jsonField? value "origin" >>= (jsonStringField? · "kind")
+  let key ← jsonField? value "key" >>= realizationKeyId?
   let documents := (jsonArrayField? item "documents").getD #[]
-  let formats := Informal.Realizations.canonical (documents.filterMap (jsonStringField? · "format"))
-  let isProse := system.isNone && match kind with
-    | "ownDocstring" | "attachedDocstring" | "namedDocstring" => true
-    | "authored" => documents.all fun doc =>
-      let format := jsonStringField? doc "format"
-      format == some "verso" || format == some "markdown"
-    | _ => false
+  let formats := Informal.Realizations.canonical (#[key.format.toString] ++
+    documents.filterMap (jsonStringField? · "format"))
+  let isProse := system.isNone && (key.format == `verso || key.format == `markdown ||
+    Informal.Realizations.isDocstringFormat key.format)
   return { system, isProse, formats }
 
 /-- Index rendered realizations so cross-node translations use the same classification. -/
@@ -150,12 +147,14 @@ private def proseCorrespondenceJson (manifestClassifications : RealizationClassi
     let result? := jsonField? item "result"
     let status := (result?.bind (jsonStringField? · "status")).getD "unassessed"
     let row := Json.mkObj [
-      ("name", optionStringJson (keyJson?.bind (jsonStringField? · "name"))),
+      ("key", toJson key),
+      ("origin", toJson key.origin),
+      ("format", toJson key.format),
+      ("role", toJson key.role),
       ("system", toJson classification.system),
       ("formats", toJson classification.formats),
       ("address", toJson key.address),
       ("project", optionStringJson (context?.bind (jsonStringField? · "project"))),
-      ("role", optionStringJson (keyJson?.bind (jsonStringField? · "role"))),
       ("status", Json.str status),
       ("localComplete", Json.bool ((result?.bind (jsonBoolField? · "localComplete")).getD false))
     ]
@@ -299,8 +298,7 @@ private def ordinaryNativeRealizationsFromReport (report : Json) : Array NativeR
     if jsonStringField? context "system" != some "lean" then continue
     let some key := jsonField? value "key" >>= realizationKeyId? | continue
     unless Informal.Validation.NativeLean.isNativeRole key.role do continue
-    if (jsonField? value "origin" >>= (jsonStringField? · "kind")) != some "native" ||
-        jsonBoolField? item "ordinaryNative" != some true then continue
+    if key.format != `lean || jsonBoolField? item "ordinaryNative" != some true then continue
     models := models.push { key, context }
   return models
 
@@ -308,10 +306,11 @@ private def useSelectsNativeRealization (use : Json) (models : Array NativeReali
   unless jsonBoolField? use "selectedByOrdinaryNative" == some true do return false
   let .ok axis := use.getObjValAs? Name "axis" | return false
   let .ok owner := use.getObjValAs? Informal.Realizations.UseOwner "owner" | return false
-  let some context := jsonField? use "targetContext" | return false
+  let some context := jsonField? use "sourceContext" | return false
+  let .ok sourceOrigin := use.getObjValAs? Name "sourceOrigin" | return false
   return jsonStringField? context "system" == some "lean" &&
     models.any fun model =>
-      context == model.context &&
+      context == model.context && sourceOrigin == model.key.origin &&
       Informal.Validation.NativeLean.roleOwnsAxis model.key.role axis && owner.selects model.key
 
 private structure OffSiteUseInfo where
@@ -451,6 +450,12 @@ private def nativeEvidenceStatusJson? (ev : Json) : Option Json := do
       else
         failure
 
+private def nativeContractAttachment? (requirement : Json) : Option String := do
+  let decl ← jsonField? requirement "subject" >>= (jsonField? · "declaration")
+  let key ← jsonField? decl "key" >>= realizationKeyId?
+  let object ← jsonField? decl "object"
+  return (toJson (key.base, object)).compress
+
 private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
     (assessment? : Option Informal.Realizations.NodeAssessment) : Json × Json := Id.run do
   let labelStr := Informal.PreviewManifest.labelString row.label
@@ -495,15 +500,14 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
       let some statusJson := nativeEvidenceStatusJson? ev | continue
       let encoded := reqKey.compress
       evidenceByReq := evidenceByReq.insert encoded ((evidenceByReq.getD encoded #[]).push statusJson)
-    let mut objectsWithProofReq : Std.HashSet String := {}
+    let mut objectsWithBodyReq : Std.HashSet String := {}
     for req in reqs do
       let value? := jsonField? req "value"
       let keyJson := (value?.bind (jsonField? · "key")).getD Json.null
       if ordinaryNativeReqKeys.contains keyJson.compress then
-        if jsonStringField? keyJson "name" == some "proof" then
-          if let some objJson := jsonField? keyJson "subject" >>=
-              (jsonField? · "declaration") >>= (jsonField? · "object") then
-            objectsWithProofReq := objectsWithProofReq.insert objJson.compress
+        if [some "proof", some "implementation"].contains (jsonStringField? keyJson "name") then
+          if let some identity := nativeContractAttachment? keyJson then
+            objectsWithBodyReq := objectsWithBodyReq.insert identity
     for req in reqs do
       let value? := jsonField? req "value"
       let keyJson := (value?.bind (jsonField? · "key")).getD Json.null
@@ -511,23 +515,22 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
       let finalRes? := jsonField? req "result"
       let localStatus := (localRes?.bind (jsonStringField? · "status")).getD "unknown"
       let finalStatus := (finalRes?.bind (jsonStringField? · "status")).getD "unknown"
+      let blockers := (finalRes?.bind (jsonArrayField? · "blockedBy")).getD #[]
       let isNative := ordinaryNativeReqKeys.contains keyJson.compress
       if localStatus != "complete" then
-        let hasProofRole :=
-          match jsonField? keyJson "subject" >>= (jsonField? · "declaration") >>= (jsonField? · "object") with
-          | some objJson => objectsWithProofReq.contains objJson.compress
-          | none => false
+        let hasBodyRole := (nativeContractAttachment? keyJson).any objectsWithBodyReq.contains
         let obsStatuses := evidenceByReq.getD keyJson.compress #[]
         failingRequirements := failingRequirements.push <| Json.mkObj [
           ("key", keyJson),
           ("isNativeLean", Json.bool isNative),
-          ("hasProofRole", Json.bool hasProofRole),
+          ("hasBodyRole", Json.bool hasBodyRole),
           ("observationStatuses", Json.arr obsStatuses),
           ("localStatus", Json.str localStatus),
           ("finalStatus", Json.str finalStatus),
+          ("blockedBy", Json.arr blockers),
           ("diagnostics", Json.arr ((localRes?.bind (jsonArrayField? · "diagnostics")).getD #[]))
         ]
-      for blocker in (finalRes?.bind (jsonArrayField? · "blockedBy")).getD #[] do
+      for blocker in blockers do
         let encoded := blocker.compress
         if !seenBlockedBy.contains encoded then
           seenBlockedBy := seenBlockedBy.insert encoded
@@ -545,17 +548,21 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
       let axis := (jsonStringField? use "axis").getD ""
       let origin := (ref?.bind (jsonStringField? · "origin")).getD ""
       let intent := (ref?.bind (jsonStringField? · "intent")).getD ""
+      let edgeFields := [
+        ("targetLabel", Json.str targetLabel),
+        ("axis", Json.str axis),
+        ("origin", Json.str origin),
+        ("intent", Json.str intent),
+        ("sourceContext", (jsonField? use "sourceContext").getD .null),
+        ("sourceOrigin", (jsonField? use "sourceOrigin").getD .null),
+        ("effectiveTargetOrigin", (jsonField? use "effectiveTargetOrigin").getD .null)]
       if let some selection := jsonField? use "selection" then
         if let some err := jsonField? selection "error" then
-          failedUses := failedUses.push <| Json.mkObj [
-            ("targetLabel", Json.str targetLabel),
-            ("axis", Json.str axis),
-            ("origin", Json.str origin),
-            ("intent", Json.str intent),
+          failedUses := failedUses.push <| Json.mkObj (edgeFields ++ [
             ("code", optionStringJson (jsonStringField? err "code")),
             ("subject", optionStringJson (jsonStringField? err "subject")),
             ("message", optionStringJson (jsonStringField? err "message"))
-          ]
+          ])
         else if let some selectedKeys := jsonArrayField? selection "ok" then
           let (keyStatus, unfinishedKeys) :=
             match jsonBoolField? use "selectionComplete" with
@@ -566,15 +573,11 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
             let targetState := match targetRow? with
               | none => if keyStatus == "unfinished" then "off-site-incomplete" else "off-site-unverified"
               | some targetRow => nodeAssessmentState targetRow.assessment
-            unfinishedSelectedUses := unfinishedSelectedUses.push <| Json.mkObj [
-              ("targetLabel", Json.str targetLabel),
-              ("axis", Json.str axis),
-              ("origin", Json.str origin),
-              ("intent", Json.str intent),
+            unfinishedSelectedUses := unfinishedSelectedUses.push <| Json.mkObj (edgeFields ++ [
               ("targetState", Json.str targetState),
               ("selectedRequirementCount", Json.num selectedKeys.size),
               ("unfinishedRequirementKeys", Json.arr unfinishedKeys)
-            ]
+            ])
   let sourceDiagnostics := (jsonArrayField? assessment.details "sourceDiagnostics").getD #[]
   let localGaps := Json.mkObj [
     ("nativeStatementIncomplete", Json.bool (assessment.hasNativeDeclarations && !assessment.nativeStatementComplete)),
@@ -967,7 +970,7 @@ private def classifyFailingNativeContract (assessment : Informal.Realizations.No
     (extChecks : Array Json) (nextStep : String) (req : Json) : String := Id.run do
   let reqName := (jsonField? req "key" >>= (jsonStringField? · "name")).getD ""
   let localStatus := (jsonStringField? req "localStatus").getD "unknown"
-  let hasProofRole := jsonBoolField? req "hasProofRole" == some true
+  let hasBodyRole := jsonBoolField? req "hasBodyRole" == some true
   let declNative? :=
     jsonField? req "key" >>= (jsonField? · "subject") >>= (jsonField? · "declaration") >>=
       (jsonField? · "object") >>= (jsonStringField? · "native")
@@ -989,10 +992,9 @@ private def classifyFailingNativeContract (assessment : Informal.Realizations.No
     else if reqName == "proof" then
       loc == "proof"
     else if reqName == "statement" then
-      -- Theorems have a separate `proof` contract, so their `statement` contract
-      -- checks type/statement locations only; proposition definitions have no
-      -- `proof` contract and check their body (`location = proof`) as part of statement.
-      if hasProofRole then loc == "statement" else true
+      -- The statement covers only type locations when a separate body contract
+      -- exists. Proposition definitions include the body in their statement.
+      if hasBodyRole then loc == "statement" else true
     else
       true
   let mut hasDirectSorry := false
@@ -1075,14 +1077,11 @@ private def nativeActionReason (actionKind : String) (isTarget : Bool) : String 
       else
         "captured native implementation requirement is locally incomplete with satisfied prerequisites"
 
-/-- Classify the truthful next action for a locally incomplete native node,
-distinguishing unavailable/unverified coverage, dependency-only `sorry` evidence,
-and computational implementations from direct mathematical proof holes. Keeps
-`nextStep` as the graph scheduling stage while classifying each failing active
-native contract individually before choosing the node action (prioritizing direct
-local holes over dependency-only holes and verification gaps). -/
-private def nativeActionFor (assessment : Informal.Realizations.NodeAssessment)
-    (localGaps : Json) (nextStep : String) (isTarget : Bool) : String × String := Id.run do
+/-- Rank locally failing native contracts whose prerequisites are complete.
+Use the graph scheduling stage to distinguish type work from proof work. -/
+private def nativeActionFor? (assessment : Informal.Realizations.NodeAssessment)
+    (localGaps : Json) (isTarget : Bool) : Option (String × String × String) := do
+  let nextStep ← Informal.Graph.actionableStageForAssessment? assessment
   let failingReqs := (jsonArrayField? localGaps "failingRequirements").getD #[]
   let nativeFailingReqs := failingReqs.filter fun r =>
     jsonBoolField? r "isNativeLean" == some true
@@ -1094,9 +1093,11 @@ private def nativeActionFor (assessment : Informal.Realizations.NodeAssessment)
       reqName != "statement"
   let activeNativeFailingReqs :=
     if stageFailingReqs.isEmpty then nativeFailingReqs else stageFailingReqs
+  let readyReqs := activeNativeFailingReqs.filter fun req =>
+    ((jsonArrayField? req "blockedBy").getD #[]).isEmpty
   let extChecks := (jsonArrayField? localGaps "incompleteExternalChecks").getD #[]
-  if !activeNativeFailingReqs.isEmpty then
-    let contractActions := activeNativeFailingReqs.map (classifyFailingNativeContract assessment extChecks nextStep)
+  if !readyReqs.isEmpty then
+    let contractActions := readyReqs.map (classifyFailingNativeContract assessment extChecks nextStep)
     let chosen :=
       if contractActions.contains "formalize-native-statement" then
         "formalize-native-statement"
@@ -1108,8 +1109,9 @@ private def nativeActionFor (assessment : Informal.Realizations.NodeAssessment)
         "resolve-dependency-sorry"
       else
         "resolve-verification-gap"
-    return (chosen, nativeActionReason chosen isTarget)
-  -- Fallback for minimal synthetic fixtures without requirement rows.
+    return (nextStep, chosen, nativeActionReason chosen isTarget)
+  unless activeNativeFailingReqs.isEmpty do failure
+  -- Placements without a captured contract rely on their display observations.
   let statuses := extChecks.filterMap (jsonField? · "status")
   let mut hasDirectSorry := false
   let mut hasDependencySorry := false
@@ -1156,7 +1158,7 @@ private def nativeActionFor (assessment : Informal.Realizations.NodeAssessment)
       "resolve-verification-gap"
     else
       localFallback
-  return (chosen, nativeActionReason chosen isTarget)
+  return (nextStep, chosen, nativeActionReason chosen isTarget)
 
 /-- Find a shortest closed cycle starting and ending at `entry` within `compSet`. -/
 private def shortestSccCycle? (index : ManifestIndex) (compSet : NameSet) (entry : Name) :
@@ -1330,44 +1332,42 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
               ("reason", Json.str "authored prose prerequisite has no Lean realization and its own prerequisites are complete"),
               ("path", Json.arr pathSteps)
             ]
-        else if state == "native-actionable" then
-          let nextStep := (Informal.Graph.actionableStageForAssessment? assessment).getD "proof"
-          let (localGaps, _) := extractAssessmentBlockers manifest row (some assessment)
-          let (actionKind, actionReason) := nativeActionFor assessment localGaps nextStep false
-          let failingRequirementCount := ((jsonArrayField? localGaps "failingRequirements").map (·.size)).getD 0
-          let incompleteExternalCheckCount := ((jsonArrayField? localGaps "incompleteExternalChecks").map (·.size)).getD 0
-          let declNames := (compactDeclarationsJson manifest labelStr).filterMap (jsonField? · "name")
-          actionableNative := actionableNative.push <| Json.mkObj (summaryFields ++ [
-            ("nextStep", Json.str nextStep),
-            ("actionKind", Json.str actionKind),
-            ("declarationNames", Json.arr declNames),
-            ("failingRequirementCount", Json.num failingRequirementCount),
-            ("incompleteExternalCheckCount", Json.num incompleteExternalCheckCount)
-          ])
-          nextActions := nextActions.push <| Json.mkObj [
-            ("kind", Json.str actionKind),
-            ("label", nameJson row.label),
-            ("nextStep", Json.str nextStep),
-            ("reason", Json.str actionReason),
-            ("path", Json.arr pathSteps)
-          ]
         else if state == "complete" then
           completeNative := completeNative.push <| Json.mkObj (summaryFields ++ [
             ("proseCorrespondence", compactProseCorrespondenceJson manifestClassifications assessment)
           ])
         else
           let (localGaps, inheritedBlockers) := extractAssessmentBlockers manifest row (some assessment)
-          let failedUseCount := ((jsonArrayField? inheritedBlockers "failedUses").map (·.size)).getD 0
-          let unfinishedUseCount := ((jsonArrayField? inheritedBlockers "unfinishedSelectedUses").map (·.size)).getD 0
           let failingRequirementCount := ((jsonArrayField? localGaps "failingRequirements").map (·.size)).getD 0
-          let blockedByCount := ((jsonArrayField? inheritedBlockers "blockedByRequirements").map (·.size)).getD 0
-          blockedNative := blockedNative.push <| Json.mkObj (summaryFields ++ [
-            ("locallyComplete", Json.bool assessment.nativeLocallyComplete),
-            ("failedUseCount", Json.num failedUseCount),
-            ("unfinishedUseCount", Json.num unfinishedUseCount),
-            ("failingRequirementCount", Json.num failingRequirementCount),
-            ("blockedByCount", Json.num blockedByCount)
-          ])
+          let action? := if state == "native-actionable" then nativeActionFor? assessment localGaps false else none
+          if let some (nextStep, actionKind, actionReason) := action? then
+            let incompleteExternalCheckCount := ((jsonArrayField? localGaps "incompleteExternalChecks").map (·.size)).getD 0
+            let declNames := (compactDeclarationsJson manifest labelStr).filterMap (jsonField? · "name")
+            actionableNative := actionableNative.push <| Json.mkObj (summaryFields ++ [
+              ("nextStep", Json.str nextStep),
+              ("actionKind", Json.str actionKind),
+              ("declarationNames", Json.arr declNames),
+              ("failingRequirementCount", Json.num failingRequirementCount),
+              ("incompleteExternalCheckCount", Json.num incompleteExternalCheckCount)
+            ])
+            nextActions := nextActions.push <| Json.mkObj [
+              ("kind", Json.str actionKind),
+              ("label", nameJson row.label),
+              ("nextStep", Json.str nextStep),
+              ("reason", Json.str actionReason),
+              ("path", Json.arr pathSteps)
+            ]
+          else
+            let failedUseCount := ((jsonArrayField? inheritedBlockers "failedUses").map (·.size)).getD 0
+            let unfinishedUseCount := ((jsonArrayField? inheritedBlockers "unfinishedSelectedUses").map (·.size)).getD 0
+            let blockedByCount := ((jsonArrayField? inheritedBlockers "blockedByRequirements").map (·.size)).getD 0
+            blockedNative := blockedNative.push <| Json.mkObj (summaryFields ++ [
+              ("locallyComplete", Json.bool assessment.nativeLocallyComplete),
+              ("failedUseCount", Json.num failedUseCount),
+              ("unfinishedUseCount", Json.num unfinishedUseCount),
+              ("failingRequirementCount", Json.num failingRequirementCount),
+              ("blockedByCount", Json.num blockedByCount)
+            ])
   for item in unresolved do
     if jsonStringField? item "reason" == some "missing-target" then
       nextActions := nextActions.push <| Json.mkObj [
@@ -1379,17 +1379,17 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
   let rootLabelStr := Informal.PreviewManifest.labelString rootLabel
   let (rootLocalGaps, rootInheritedBlockers) := extractAssessmentBlockers manifest rootRow rootRow.assessment
   let rootState := nodeAssessmentState rootRow.assessment
-  if rootState == "native-actionable" then
-    if let some rootAssessment := rootRow.assessment then
-      let nextStep := (Informal.Graph.actionableStageForAssessment? rootAssessment).getD "proof"
-      let (actionKind, actionReason) := nativeActionFor rootAssessment rootLocalGaps nextStep true
-      nextActions := nextActions.push <| Json.mkObj [
-        ("kind", Json.str actionKind),
-        ("label", nameJson rootLabel),
-        ("nextStep", Json.str nextStep),
-        ("reason", Json.str actionReason),
-        ("path", Json.arr #[])
-      ]
+  let rootAction? :=
+    if rootState == "native-actionable" then rootRow.assessment.bind (nativeActionFor? · rootLocalGaps true)
+    else none
+  if let some (nextStep, actionKind, actionReason) := rootAction? then
+    nextActions := nextActions.push <| Json.mkObj [
+      ("kind", Json.str actionKind),
+      ("label", nameJson rootLabel),
+      ("nextStep", Json.str nextStep),
+      ("reason", Json.str actionReason),
+      ("path", Json.arr #[])
+    ]
   else if rootState == "prose-only" && openProse.isEmpty && actionableNative.isEmpty &&
       blockedNative.isEmpty &&
       unresolved.all (fun item => jsonStringField? item "reason" == some "off-site-complete") &&

@@ -45,10 +45,8 @@ run_cmd liftTermElabM do
   show CoreM Bool from do
     let label := Name.mkSimple "dup.imported.node"
     let some node ← Informal.Environment.getNodeInventory? label | return false
-    let labelsA ← Informal.Environment.labelsForLeanDecl
-      `Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderA.importedNodeA
-    let labelsB ← Informal.Environment.labelsForLeanDecl
-      `Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderB.importedNodeB
+    let labelsA := (← Informal.Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderA.importedNodeA).map (·.node)
+    let labelsB := (← Informal.Environment.attachmentsForLeanDecl `Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderB.importedNodeB).map (·.node)
     pure <| node.leanDecls.contains
         `Verso.VersoBlueprintTests.BlueprintImportedDuplicates.ProviderA.importedNodeA &&
       node.leanDecls.contains

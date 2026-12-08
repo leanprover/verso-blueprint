@@ -15,8 +15,8 @@ open Lean Informal Verso.Genre
 #guard_msgs in
 #eval show CoreM Bool from do
   let some node ← Environment.getNodeInventory? `coherent_equal | return false
-  let labelsA ← Environment.labelsForLeanDecl `CoherenceEqualA.declaration
-  let labelsB ← Environment.labelsForLeanDecl `CoherenceEqualB.declaration
+  let labelsA := (← Environment.attachmentsForLeanDecl `CoherenceEqualA.declaration).map (·.node)
+  let labelsB := (← Environment.attachmentsForLeanDecl `CoherenceEqualB.declaration).map (·.node)
   return (← Environment.importedConflicts).isEmpty &&
     node.priority == some "high" && (node.nativeRefsOn `statement).size == 2 &&
     labelsA == #[`coherent_equal] && labelsB == #[`coherent_equal]

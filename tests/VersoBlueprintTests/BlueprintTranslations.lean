@@ -185,11 +185,11 @@ def mockOwnType : Observation := .check {
   let otherObject := { leanObject with native := "Fixture.second_required_declaration" }
   let otherProof : RequirementKey := ⟨.declaration leanProofKey otherObject, `complete_proof⟩
   let otherGoal := { goal with fingerprint := "Second independently expected proposition" }
-  let alternativeBase : RealizationBase := ⟨leanKey.node, `alternative⟩
+  let alternativeBase : RealizationBase := ⟨leanKey.node, `alternative, `lean⟩
   let alternativeKey := alternativeBase.keyFor `proof
   let alternativeProof : RequirementKey := ⟨.declaration alternativeKey leanObject, `complete_proof⟩
   let alternative : Realization := {
-    key := alternativeKey, origin := { kind := .authored }, context := leanContext
+    key := alternativeKey, context := leanContext
     declarations := #[{ object := leanObject, projection := .implementation, required := #[alternativeProof] }] }
   let input : Input := { fixture with
     objects := fixture.objects.push <| contribution `secondObject {
@@ -212,7 +212,7 @@ def mockOwnType : Observation := .check {
   | .error d => expect "P16: ambiguous alternative" (d.code == "ambiguous-prerequisite")
   | .ok _ => throw <| IO.userError "Ambiguous selection chose a complete alternative"
   match r.selectRequirement {
-      node := leanKey.node, context := leanContext, realization := some `absent
+      node := leanKey.node, context := leanContext, origin := some `absent
       requirement := `complete_proof } with
   | .error d => expect "P16: missing selection" (d.code == "missing-prerequisite")
   | .ok _ => throw <| IO.userError "Missing selection succeeded"
@@ -374,7 +374,7 @@ def mockOwnType : Observation := .check {
   expect "P14: complete informal statement" ((r.resultFor (.realization informalKey)).complete)
   expect "P14: selected Lean proof still blocks" ((r.resultForRequirement reviewKey).status == Status.blocked)
   match r.selectRequirement {
-      node := leanKey.node, context := leanContext, realization := some leanProofKey.name
+      node := leanKey.node, context := leanContext, origin := some leanProofKey.origin
       role := some `proof, requirement := `complete_proof } with
   | .ok selected => expect "P14: explicit default Lean proof selection" (selected == proofKey)
   | .error d => throw <| IO.userError s!"Unexpected selection failure: {repr d}"
@@ -406,11 +406,11 @@ def mockOwnType : Observation := .check {
     contribution `conflictRequirement { fixture.requirements[0]!.value with coverage := .dependencyClosure } }
   for input in #[badTranslation, badClaim, badRequirement] do
     expect "P18: conflicting contract" (rejectsWith input "semantic-conflict")
-  let splitKey : RealizationKey := ⟨`split_target, `lean, `statement⟩
+  let splitKey : RealizationKey := ⟨`split_target, `blueprintFixtures, `lean, `statement⟩
   let split : Input := { fixture with
     nodes := fixture.nodes.push <| contribution `splitNode { label := splitKey.node, title := "Split target" }
     realizations := fixture.realizations.push <| contribution `splitRealization {
-      key := splitKey, origin := { kind := .authored }, context := leanContext, documents := #[leanDoc] }
+      key := splitKey, context := leanContext, documents := #[leanDoc] }
     translations := fixture.translations.map fun c => { c with value := { c.value with target := #[leanKey, splitKey] } } }
   let r ← registry split
   expect "P20: one-to-many across nodes" (r.translations.size == 1 && r.claims.size == 1)
@@ -487,7 +487,7 @@ def mockOwnType : Observation := .check {
 -- Cross-node mathematical obligations remain legal and reuse one checked
 -- theorem requirement/evidence for its declaration and proof realization.
 #eval show IO Unit from do
-  let obligationRealization := (⟨`external_obligation, `lean, `proof⟩ : RealizationKey)
+  let obligationRealization := (⟨`external_obligation, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)
   let obligationContext : Context := ⟨some `lean, `obligations_project⟩
   let obligationDocument : DocumentKey := ⟨obligationContext, "MockExternalObligation.lean"⟩
   let obligationObject : ObjectKey := ⟨obligationContext, "Fixture.external_preservation"⟩
@@ -509,7 +509,7 @@ def mockOwnType : Observation := .check {
     objects := fixture.objects.push <| contribution `obligationObject {
       key := obligationObject, resolution := .resolved, document := some obligationDocument }
     realizations := fixture.realizations.push <| contribution `obligationRealization {
-      key := obligationRole, origin := { kind := .authored }, context := obligationContext
+      key := obligationRole, context := obligationContext
       declarations := #[obligationDeclaration] }
     requirements := (fixture.requirements.map fun c =>
       if c.value.key == reviewKey then { c with value := { c.value with prerequisites := #[obligationProof] } } else c).push
@@ -1090,10 +1090,10 @@ def withMissingProofHelper : IO Input := do
   let siblingRegistry ← registry withSibling
   expect "selection: adding a sibling obligation does not stale the local review"
     (siblingRegistry.bindingFor reviewKey == before.bindingFor reviewKey)
-  let noteKey := (⟨leanKey.node, `unselected_notes, `account⟩ : RealizationKey)
+  let noteKey := (⟨leanKey.node, `unselected_notes, `verso, `account⟩ : RealizationKey)
   let noteModel : Informal.Realizations.Realization := {
     key := noteKey
-    origin := { kind := .authored }
+
     context := leanContext
     documents := #[leanDoc]
   }

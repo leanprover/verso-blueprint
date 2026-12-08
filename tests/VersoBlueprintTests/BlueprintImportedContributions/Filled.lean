@@ -10,8 +10,8 @@ import VersoBlueprintTests.BlueprintImportedContributions.FillPlaceholder
 #guard_msgs in
 #eval show Lean.CoreM Bool from do
   let some node ← Informal.Environment.getNodeInventory? `placeholder | return false
-  let some statement := node.proseView `verso `statement | return false
-  let some proof := node.proseView `verso `proof | return false
+  let some statement := node.proseView `blueprintFixtures `verso `statement | return false
+  let some proof := node.proseView `blueprintFixtures `verso `proof | return false
   return (← Informal.Environment.importedConflicts).isEmpty &&
     node.kind == .theorem && node.count == 5 && node.hasAssociatedCode &&
     statement.hasBody && proof.hasBody &&

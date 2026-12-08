@@ -19,7 +19,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
         nativeSources.any (·.context.project == `blueprintFixtures) &&
         nativeSources.any (·.context.project == `otherProject) &&
         state.importedConflicts.any (fun issue => issue.label == label && issue.reasons.any (·.contains "source-context-mismatch")) &&
-        !state.inventory.contains label && !(state.leanNameLabels.getD `storedInline #[]).contains label &&
+        !state.inventory.contains label && !(state.leanNameLabels.getD `storedInline #[]).any (·.node == label) &&
         state.nodeRegistrations.all (fun _ pending => pending.localRegistrations.isEmpty) do
       throwError "Import dropped a conflicting source context or installed a partial node/index"
     Environment.modify fun state => { state with importedConflictsReported := true }

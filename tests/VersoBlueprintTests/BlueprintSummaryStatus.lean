@@ -112,12 +112,12 @@ run_cmd liftTermElabM do
     "The summary must count unfinished mathematical proofs among definition nodes"
   let complete := snapshot.assessmentFor (Name.mkSimple "capture.complete")
   let dependent := snapshot.assessmentFor (Name.mkSimple "capture.dependent")
-  let proseStatement := (⟨Name.mkSimple "capture.complete", `docstring, `statement⟩ : RealizationKey)
+  let proseStatement := (⟨Name.mkSimple "capture.complete", `blueprintFixtures, `docstring, `statement⟩ : RealizationKey)
   ensure ((snapshot.registry.realization? proseStatement).isSome &&
     (snapshot.registry.resultFor (.realization proseStatement)).status == .unassessed)
     "The real docstring must remain present and unassessed without an authored review"
   let missingProse := snapshot.registry.realization?
-    ((⟨Name.mkSimple "capture.complete", `verso, `proof⟩ : RealizationKey))
+    ((⟨Name.mkSimple "capture.complete", `blueprintFixtures, `verso, `proof⟩ : RealizationKey))
   ensure missingProse.isNone
     "Missing optional prose argument must not manufacture a realization or a validation obligation"
   ensure (complete.nativeBodyComplete && complete.requiredComplete)
@@ -129,7 +129,7 @@ run_cmd liftTermElabM do
     wrongExpected.requiredComplete && wrongExpected.proofDependenciesComplete)
     "The native summary must remain independent of a separately authored expected proposition"
   let expectedKey : RequirementKey := ⟨.declaration
-    ((⟨Name.mkSimple "capture.wrongExpected", `lean, `proof⟩ : RealizationKey))
+    ((⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
   ensure ((snapshot.registry.requirement? expectedKey).isSome &&
     !(snapshot.registry.resultForRequirement expectedKey).complete)
@@ -220,7 +220,7 @@ run_cmd liftTermElabM do
   -- required key. An agreeing sibling on the same real Lean axiom must not
   -- lend its accepted check's axiom status to the disagreeing label.
   let siblingAssociation := { association with
-    realization := ⟨forward, `lean⟩
+    realization := ⟨forward, `blueprintFixtures, `lean⟩
     reference := { association.reference with selectionRange? := none } }
   let siblingPlan := Capture.plan { raw with nodes := raw.nodes.map fun (label, accepted) =>
     (label, if label == forward then { accepted with nativeAssociations := #[siblingAssociation] } else accepted) }
@@ -280,10 +280,10 @@ run_cmd liftTermElabM do
     for (name, format, payload, expected) in cases do
       let label := `summaryCurated ++ name
       let source : SourceData.SourceSelection := {
-        destination := ⟨⟨label, `verso⟩, some `statement⟩
-        document := ⟨Context.prose `blueprintFixtures, "fixture"⟩, format, payload
+        destination := ⟨⟨label, `blueprintFixtures, format⟩, some `statement⟩
+        document := ⟨Context.prose `blueprintFixtures, "fixture"⟩, payload
         source := .unavailable "Synthetic fixture has no physical path" }
-      let some _ ← Environment.contribute label { kind := some .lemma, sources := #[source] }
+      let some _ ← Environment.contribute label { introduces := true, kind := some .lemma, sources := #[source] }
         | throwError "Could not register the curated coverage fixture {label}"
       let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
       let snapshot ← obtain (Capture.evaluate (Capture.plan {
@@ -342,16 +342,16 @@ run_cmd liftTermElabM do
     let some directiveSource := (Environment.informalExt.getState env).inventory.get? withAlt
       |>.bind (·.adoptedStatement?.map (·.source))
       | throwError "Expected directive source location for alternative adoption"
+    let origin := Name.str ((altDoc.package.map String.toName).getD `blueprintFixtures) "alternate"
+    let altKey : RealizationKey := ⟨withAlt, origin, `docstring, `statement⟩
     let altSource : SourceData.SourceSelection := {
-      destination := ⟨⟨withAlt, `alternate⟩, some `statement⟩
+      destination := ⟨altKey.base, some altKey.role⟩
       document := ⟨Context.prose `blueprintFixtures, SourceData.modulePath altModule⟩
-      format := `markdown
-      payload := .attachedDocstring altDoc
+      payload := .namedDocstring altDoc
       source := directiveSource }
     let some _ ← Environment.contribute withAlt { sources := #[altSource] }
       | throwError "Could not register the alternative statement realization"
     let snapshot ← obtain (← Capture.capture)
-    let altKey : RealizationKey := ⟨withAlt, `alternate, `statement⟩
     ensure ((snapshot.registry.realization? altKey).any fun r =>
         r.documents.any fun docKey =>
           (snapshot.registry.document? docKey).any fun doc => !doc.text.trimAscii.isEmpty)

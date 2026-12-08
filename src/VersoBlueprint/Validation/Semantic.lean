@@ -169,8 +169,25 @@ private def Session.collectContext (session : Session) (project : Name) (roots :
   let initial ← session.state.get
   let mut expressions := initial.expressions
   let mut declarations := initial.declarations
-  let mut todo := roots
   let env := session.environment
+  let mut todo : Array Name := #[]
+  let mut typeRoots : Std.HashMap Name ConstantInfo := {}
+  for name in roots do
+    let some info := env.checked.get.find? name
+      | return .error <| unavailable name "Selected declaration is not in the checked environment"
+    let typeOnly ← if scope == .statement &&
+        (Data.ConstantInfo.originalKind env info).any (fun kind => kind == .defn || kind == .opaque) then
+      Meta.MetaM.run' do
+        let type ← Meta.whnf info.type
+        return !(← Meta.isProp info.type) && !(type matches .sort .zero)
+      else pure false
+    if typeOnly then
+      if info.type.hasFVar || info.type.hasMVar || info.type.hasLevelMVar then
+        return .error <| unavailable name "Selected declaration type contains unresolved variables"
+      typeRoots := typeRoots.insert name info
+      todo := todo ++ info.type.getUsedConstants
+    else
+      todo := todo.push name
   let mut ownBodies : Array (Name × Expr) := #[]
   if scope == .implementation then
     for name in roots do
@@ -238,8 +255,18 @@ private def Session.collectContext (session : Session) (project : Name) (roots :
     declarations := computed.fold (init := declarations) (fun out name digest => out.insert name digest)
   let mut rootParts : Array (String × String) := #[]
   for name in roots do
-    let statement := declarations[name]!
-    let digest ← if scope == .statement then pure statement else do
+    let digest ← if let some info := typeRoots[name]? then do
+      -- A root type projection must never populate or reuse the full dependency
+      -- digest for this name. When reached from another type, its value matters.
+      let (type, updated) := (expressionDigest info.type).run expressions
+      expressions := updated
+      let dependencies := info.type.getUsedConstants.map fun dependency =>
+        SHA256.tagged "lean.dependency.v2" #[Vir.nameKey dependency, declarations[dependency]!]
+      pure <| SHA256.tagged "lean.statement.type.v1"
+        (#[Vir.nameKey name, namesDigest "lean.names.levelParams.v1" info.levelParams,
+          type, boolTag info.isUnsafe] ++ dependencies)
+    else if scope == .statement then pure declarations[name]! else do
+      let statement := declarations[name]!
       let body := ownBodies.find? (·.1 == name) |>.map (·.2)
       let (bodyDigest, updated) := (do
         match body with

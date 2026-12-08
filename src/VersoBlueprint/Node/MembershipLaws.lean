@@ -39,61 +39,34 @@ private theorem mem_fold_pushName (names declarations : Array Name) (query : Nam
       simp [or_and_right, exists_or, or_assoc]
   simpa using h declarations.toList names
 
-private theorem mem_external_fold (refs : Array ExternalRef) (names : Array Name) (query : Name) :
-    query ∈ refs.foldl
-        (fun acc ref => if ref.present then pushUniqueNativeName acc ref.canonical else acc) names ↔
-      query ∈ names ∨ ∃ ref ∈ refs,
-        ref.present = true ∧ ref.canonical.eraseMacroScopes = query := by
-  rw [← Array.foldl_toList]
-  have h (xs : List ExternalRef) (names : Array Name) :
-      query ∈ xs.foldl
-          (fun acc ref => if ref.present then pushUniqueNativeName acc ref.canonical else acc) names ↔
-        query ∈ names ∨ ∃ ref ∈ xs,
-          ref.present = true ∧ ref.canonical.eraseMacroScopes = query := by
-    induction xs generalizing names with
-    | nil => simp
-    | cons ref xs ih =>
-      rw [List.foldl_cons, ih]
-      cases hp : ref.present <;> simp [hp, mem_pushName, or_and_right, exists_or, or_assoc]
-  simpa using h refs.toList names
+/-- Lean attachment lookup retains the base and context of each present
+association and each declaration in a compiled inline source. -/
+theorem mem_leanAttachments (node : NodeInventory) (name : Name) (base : Realizations.RealizationBase)
+    (context : Realizations.Context) :
+    (name, base, context) ∈ node.leanAttachments ↔
+      (∃ association ∈ node.nativeAssociations,
+        association.reference.present = true ∧ association.reference.canonical = name ∧
+        association.realization = base ∧ association.context = context) ∨
+      (∃ source ∈ node.sources, ∃ code, source.payload = .leanInline code ∧
+        name ∈ code.definedDeclNames ∧ source.destination.realization = base ∧ source.context = context) := by
+  simp only [NodeInventory.leanAttachments, Array.mem_append, Array.mem_filterMap, Array.mem_flatMap]
+  apply or_congr
+  · constructor
+    · rintro ⟨association, ha, hp⟩
+      cases h : association.reference.present <;> simp [h] at hp
+      exact ⟨association, ha, h, hp.1, hp.2⟩
+    · rintro ⟨association, ha, hp, hn, hb, hc⟩
+      exact ⟨association, ha, by simp [hp, hn, hb, hc]⟩
+  · constructor
+    · rintro ⟨source, hs, hp⟩
+      cases h : source.payload <;> simp [h, Array.mem_map] at hp
+      rename_i code
+      rcases hp with ⟨name', hm, hn, hb, hc⟩
+      exact ⟨source, hs, code, h, hn ▸ hm, hb, hc⟩
+    · rintro ⟨source, hs, code, hp, hm, hb, hc⟩
+      exact ⟨source, hs, by simp [hp, Array.mem_map, hm, hb, hc]⟩
 
-private theorem mem_inline_fold (codes : Array Code) (names : Array Name) (query : Name) :
-    query ∈ codes.foldl
-        (fun acc code => code.definedDeclNames.foldl pushUniqueNativeName acc) names ↔
-      query ∈ names ∨ ∃ code ∈ codes, ∃ declaration ∈ code.definedDeclNames,
-        declaration.eraseMacroScopes = query := by
-  rw [← Array.foldl_toList]
-  have h (xs : List Code) (names : Array Name) :
-      query ∈ xs.foldl
-          (fun acc code => code.definedDeclNames.foldl pushUniqueNativeName acc) names ↔
-        query ∈ names ∨ ∃ code ∈ xs, ∃ declaration ∈ code.definedDeclNames,
-          declaration.eraseMacroScopes = query := by
-    induction xs generalizing names with
-    | nil => simp
-    | cons code xs ih =>
-      rw [List.foldl_cons, ih, mem_fold_pushName]
-      simp [or_and_right, exists_or, or_assoc]
-  simpa using h codes.toList names
-
-private theorem mem_inlineCode_source (node : NodeInventory) {code : Code} :
-    code ∈ node.inlineCodes ↔ ∃ source ∈ node.sources, source.payload = .leanInline code := by
-  simp only [NodeInventory.inlineCodes, Array.mem_filterMap]
-  constructor
-  · rintro ⟨source, hsource, hmatch⟩
-    cases hp : source.payload with
-    | prose _ | ownDocstring _ | attachedDocstring _ | namedDocstring _ => simp [hp] at hmatch
-    | leanInline inline =>
-      simp only [hp] at hmatch
-      cases hmatch
-      exact ⟨source, hsource, hp⟩
-    | text raw fence => simp [hp] at hmatch
-    | markup markup fence => simp [hp] at hmatch
-  · rintro ⟨source, hsource, hpayload⟩
-    exact ⟨source, hsource, by simp only [hpayload]⟩
-
-/-- Raw association and inline-code membership follows the keyed source inventories.
-Present external references and all inline declaration names participate; missing
-references remain in storage but do not create a native declaration index entry. -/
+/-- Missing references stay in storage and contribute no reverse index entry. -/
 theorem mem_leanDecls (node : NodeInventory) (name : Name) :
     name ∈ node.leanDecls ↔
       (∃ association ∈ node.nativeAssociations,
@@ -101,23 +74,19 @@ theorem mem_leanDecls (node : NodeInventory) (name : Name) :
           association.reference.canonical.eraseMacroScopes = name) ∨
       (∃ source ∈ node.sources, ∃ code, source.payload = .leanInline code ∧
         ∃ declaration ∈ code.definedDeclNames, declaration.eraseMacroScopes = name) := by
-  change name ∈ node.inlineCodes.foldl
-      (fun acc code => code.definedDeclNames.foldl pushUniqueNativeName acc)
-      (node.externalAssociationSnapshots.foldl
-        (fun acc ref => if ref.present then pushUniqueNativeName acc ref.canonical else acc) #[]) ↔ _
-  rw [mem_inline_fold, mem_external_fold]
-  simp only [NodeInventory.externalAssociationSnapshots, Array.mem_map, mem_inlineCode_source]
-  simp only [Array.mem_empty_iff, false_or]
+  simp only [NodeInventory.leanDecls, mem_fold_pushName, Array.mem_empty_iff,
+    false_or, Array.mem_map]
   constructor
-  · rintro (⟨ref, ⟨association, ha, href⟩, hpresent, hname⟩ |
-      ⟨code, ⟨source, hsource, hpayload⟩, declaration, hdeclaration, hname⟩)
-    · rw [← href] at hpresent hname
-      exact Or.inl ⟨association, ha, hpresent, hname⟩
-    · exact Or.inr ⟨source, hsource, code, hpayload, declaration, hdeclaration, hname⟩
-  · rintro (⟨association, ha, hpresent, hname⟩ |
-      ⟨source, hsource, code, hpayload, declaration, hdeclaration, hname⟩)
-    · exact Or.inl ⟨association.reference, ⟨association, ha, rfl⟩, hpresent, hname⟩
-    · exact Or.inr ⟨code, ⟨source, hsource, hpayload⟩, declaration, hdeclaration, hname⟩
+  · rintro ⟨_, ⟨⟨decl, base, context⟩, h, rfl⟩, hd⟩
+    rcases (mem_leanAttachments node decl base context).mp h with
+      ⟨association, ha, hp, hn, _⟩ | ⟨source, hs, code, hc, hm, _⟩
+    · exact Or.inl ⟨association, ha, hp, hn ▸ hd⟩
+    · exact Or.inr ⟨source, hs, code, hc, decl, hm, hd⟩
+  · rintro (⟨association, ha, hp, hd⟩ | ⟨source, hs, code, hc, decl, hm, hd⟩)
+    · exact ⟨association.reference.canonical, ⟨_, (mem_leanAttachments _ _ _ _).mpr
+          (Or.inl ⟨association, ha, hp, rfl, rfl, rfl⟩), rfl⟩, hd⟩
+    · exact ⟨decl, ⟨_, (mem_leanAttachments _ _ _ _).mpr
+          (Or.inr ⟨source, hs, code, hc, hm, rfl, rfl⟩), rfl⟩, hd⟩
 
 /-- One-pass-stable keyed associations produce fixed canonical fields in the
 derived node-wide display union. The raw associations themselves remain intact. -/

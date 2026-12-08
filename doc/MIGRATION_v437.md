@@ -166,3 +166,22 @@ reviews of its attached docstrings.
 
 `Realization` JSON carries `origin` with `kind` and optional `sourceProject`.
 Realization report documents carry `format` alongside `key`.
+
+## Realization binding v5 and origin-aware keys
+
+Rebuild generated artifacts for internal manifest schema 20 and reassess saved
+reviews with `vbp-binding-sha256-v5:` bindings. The graph schema stays at 8.
+
+Replace realization base names with an opaque `origin` and a `format`. Keys
+now serialize as `node`, `origin`, `format`, and `role`. The display address can
+look like `toggle_involutive/my_project/lean/proof`. Read the origin and format
+from the key. Own, attached, and named docstrings are source payload modes.
+The key formats `docstring` and `versodocstring` distinguish the two compiled
+representations. Rebuild consumers of `UseOwner` and selected-use reports to
+read the origin and format of a scoped owner, the captured `sourceOrigin`, and
+any explicit `targetOrigin` in its reference.
+
+Custom registration producers can use `introduces := true` for a new concept.
+Data definitions now have a type-only statement and an implementation that
+depends on it. Uses targeting a data definition require its implementation on
+both axes because a dependent type can refer to its value.

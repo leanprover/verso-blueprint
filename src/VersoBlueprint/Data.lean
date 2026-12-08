@@ -37,76 +37,90 @@ def NodeInventory.defaultVisibleUses (node : NodeInventory) : Array SourceData.U
   node.uses.filter fun use =>
     match use.owner with
     | .concept => true
-    | .realization name role =>
+    | .realization origin format role =>
+      let matchesBase (base : Realizations.RealizationBase) :=
+        base.origin == origin && base.format == format
       let matchesSource (source : SourceData.SourceSelection) :=
-        source.destination.realization.name == name &&
+        matchesBase source.destination.realization &&
           match source.destination.role with
           | some sourceRole => role.all (· == sourceRole) &&
               Validation.NativeLean.roleOwnsAxis sourceRole use.axis
           | none => source.payload matches .leanInline _
       let matching := node.sources.filter matchesSource
-      matching.isEmpty || matching.any (·.originKind != .namedDocstring) ||
-        node.nativeAssociations.any (·.realization.name == name)
+      matching.isEmpty || matching.any (! ·.isNamedDocstring) ||
+        node.nativeAssociations.any (fun association => matchesBase association.realization)
 
-private def NodeInventory.proseBodies (node : NodeInventory) (role : Name) :
-    Array (Name × InformalBody) :=
-  node.sources.filterMap fun source => do
-    guard (source.destination.role == some role)
-    let .prose body := source.payload | none
-    return (source.destination.realization.name, body)
+/-- Prefer the producing project's source on a default facet. Otherwise a sole
+candidate can provide the default, with competing choices left ambiguous. -/
+private def defaultSourceCandidates (sources : Array SourceData.SourceSelection) :
+    Array SourceData.SourceSelection :=
+  let localSources := sources.filter fun source =>
+    source.destination.realization.origin == source.context.project
+  if localSources.isEmpty then sources else localSources
 
-/-- Occupied default candidates, giving the canonical Verso base precedence. -/
+private def NodeInventory.proseSources (node : NodeInventory) (role : Name) :
+    Array SourceData.SourceSelection :=
+  node.sources.filter fun source =>
+    source.destination.role == some role && (source.payload matches .prose _)
+
+private def proseBody? (source : SourceData.SourceSelection) :
+    Option InformalBody :=
+  match source.payload with
+  | .prose body => some body
+  | _ => none
+
+/-- Occupied authored defaults, preferring Verso and then the producing project. -/
 def NodeInventory.defaultProseCandidates (node : NodeInventory) (role : Name) :
-    Array (Name × InformalBody) :=
-  let occupied := (node.proseBodies role).filter (·.2.hasBody)
-  let canonical := occupied.filter (·.1 == `verso)
-  if canonical.isEmpty then occupied else canonical
+    Array SourceData.SourceSelection :=
+  let occupied := (node.proseSources role).filter fun source => (proseBody? source).any (·.hasBody)
+  let verso := occupied.filter (·.format == `verso)
+  defaultSourceCandidates (if verso.isEmpty then occupied else verso)
+
+private def uniqueSource (sources : Array SourceData.SourceSelection) :
+    Option SourceData.SourceSelection :=
+  match sources with
+  | #[source] => some source
+  | _ => none
 
 /-- A named authored prose view, with an empty placeholder for dependency-only roles. -/
-def NodeInventory.proseView (node : NodeInventory) (realization role : Name) : Option InformalBody :=
-  let bodies := ((node.proseBodies role).filter (·.1 == realization)).map (·.2)
+def NodeInventory.proseView (node : NodeInventory) (origin format role : Name) : Option InformalBody :=
+  let bodies := (node.proseSources role).filterMap fun source => do
+    guard (source.destination.realization.origin == origin && source.format == format)
+    proseBody? source
   bodies.find? (·.hasBody) <|> bodies[0]? <|>
     (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
 
-/-- The unique occupied authored body at the default base or sole alternative. -/
 def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  match node.defaultProseCandidates role with
-  | #[(_, body)] => some body
-  | _ => none
+  (uniqueSource (node.defaultProseCandidates role)).bind proseBody?
 
 /-- The default authored prose or dependency placeholder for a role. -/
 def NodeInventory.defaultProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
   node.authoredProseView role <|> (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
 
 private def NodeInventory.docstringCandidates (node : NodeInventory)
-    (kind : Realizations.OriginKind) : Array SourceData.SourceSelection :=
-  let matching := node.sources.filter fun source =>
-    source.originKind == kind && source.destination.role == some `statement
-  let canonical := matching.filter (·.destination.realization.name == `docstring)
-  if canonical.isEmpty then matching else canonical
+    (accept : SourceData.ProviderPayload → Bool) : Array SourceData.SourceSelection :=
+  defaultSourceCandidates <| node.sources.filter fun source =>
+    source.destination.role == some `statement && Realizations.isDocstringFormat source.format &&
+      accept source.payload
 
-/-- Own statement candidates, giving the canonical docstring base precedence. -/
 def NodeInventory.ownDocstringCandidates (node : NodeInventory) : Array SourceData.SourceSelection :=
-  node.docstringCandidates .ownDocstring
+  node.docstringCandidates (· matches .ownDocstring _)
 
-/-- Attached statement candidates, giving the canonical docstring base precedence. -/
 def NodeInventory.attachedDocstringCandidates (node : NodeInventory) : Array SourceData.SourceSelection :=
-  node.docstringCandidates .attachedDocstring
+  node.docstringCandidates (· matches .attachedDocstring _)
 
 def NodeInventory.ownDocstringStatement? (node : NodeInventory) : Option SourceData.SourceSelection :=
-  match node.ownDocstringCandidates with
-  | #[source] => some source
-  | _ => none
+  uniqueSource node.ownDocstringCandidates
 
 /-- The unique attached docstring candidate, independently of authored prose. -/
 def NodeInventory.adoptedStatement? (node : NodeInventory) : Option SourceData.SourceSelection :=
-  match node.attachedDocstringCandidates with
-  | #[source] => some source
-  | _ => none
+  uniqueSource node.attachedDocstringCandidates
 
-/-- Whether an occupied authored prose body is already registered at one base and role. -/
-def NodeInventory.hasProseBodyAt (node : NodeInventory) (realization role : Name) : Bool :=
-  (node.proseBodies role).any fun (base, body) => base == realization && body.hasBody
+/-- Whether an occupied authored prose body is already registered at one destination. -/
+def NodeInventory.hasProseBodyAt (node : NodeInventory) (origin format role : Name) : Bool :=
+  (node.proseSources role).any fun source =>
+    source.destination.realization.origin == origin && source.format == format &&
+      (proseBody? source).any (·.hasBody)
 
 /-- Whether the node has a selected authored statement body. -/
 def NodeInventory.hasAuthoredStatementBody (node : NodeInventory) : Bool :=
@@ -119,35 +133,19 @@ def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
   if node.hasAuthoredStatementBody then none
   else node.adoptedStatement?
 
-/-- Occupied authored prose source selections for a role, giving the canonical
-verso base precedence when the selection is unique. -/
-private def NodeInventory.defaultAuthoredSource? (node : NodeInventory) (role : Name) :
-    Option SourceData.SourceSelection :=
-  let occupied := node.sources.filter fun source =>
-    source.destination.role == some role && match source.payload with
-      | .prose body => body.hasBody
-      | _ => false
-  let canonical := occupied.filter (·.destination.realization.name == `verso)
-  match (if canonical.isEmpty then occupied else canonical) with
-  | #[source] => some source
-  | _ => none
-
 /-- Effective default curated prose source for a role, matching the statement
 and proof renderers. -/
 def NodeInventory.defaultCuratedSource? (node : NodeInventory) (role : Name) :
     Option SourceData.SourceSelection :=
-  node.defaultAuthoredSource? role <|>
+  uniqueSource (node.defaultProseCandidates role) <|>
     if role == `statement then node.defaultAdoptedStatement? <|> node.ownDocstringStatement?
     else none
-
-/-- Adopted dependencies belong to the composed default statement. -/
-def NodeInventory.defaultAdoptedUses (node : NodeInventory) : Array UseRef :=
-  ((node.defaultAdoptedStatement?.bind (·.adoption)).map (·.directUses)).getD #[]
 
 /-- Effective edge metadata for presentation, merged by target label. -/
 def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
   let explicitUses := (node.defaultVisibleUses.filter (·.axis == role)).map (·.reference)
-  let adoptedUses := if role == `statement then node.defaultAdoptedUses else #[]
+  let adopted := if role == `statement then node.defaultAdoptedStatement?.bind (·.adoption) else none
+  let adoptedUses := (adopted.map (·.directUses)).getD #[]
   UseRef.mergeByLabel #[] (explicitUses ++ adoptedUses)
 
 /-- Native source snapshots at one presentation placement, across all realizations.
@@ -172,11 +170,20 @@ snapshot; node-level projections retain every observed status conservatively. -/
 def NodeInventory.associatedExternalRefs (node : NodeInventory) : Array ExternalRef :=
   ExternalRef.mergeSnapshots #[] node.externalAssociationSnapshots
 
+/-- Positively identified Lean declarations with their producer identities. -/
+def NodeInventory.leanAttachments (node : NodeInventory) :
+    Array (Name × Realizations.RealizationBase × Realizations.Context) :=
+  let external := node.nativeAssociations.filterMap fun association =>
+    if association.reference.present then
+      some (association.reference.canonical, association.realization, association.context)
+    else none
+  external ++ node.sources.flatMap fun source =>
+    match source.payload with
+    | .leanInline code => code.definedDeclNames.map (·, source.destination.realization, source.context)
+    | _ => #[]
+
 def NodeInventory.leanDecls (node : NodeInventory) : Array Name :=
-  let external := node.externalAssociationSnapshots.foldl (init := #[]) fun acc ref =>
-    if ref.present then pushUniqueNativeName acc ref.canonical else acc
-  node.inlineCodes.foldl (init := external) fun acc code =>
-    code.definedDeclNames.foldl pushUniqueNativeName acc
+  (node.leanAttachments.map (·.1)).foldl pushUniqueNativeName #[]
 
 def NodeInventory.hasAssociatedCode (node : NodeInventory) : Bool :=
   !node.nativeAssociations.isEmpty || !node.inlineCodes.isEmpty

@@ -26,8 +26,8 @@ run_cmd liftCoreM do
   let node := `golden
   let leanContext : Realizations.Context := ⟨some `lean, `goldenProject⟩
   let proseContext : Realizations.Context := ⟨none, `goldenProject⟩
-  let native : RealizationKey := ⟨node, `nativeStatement, `statement⟩
-  let prose : RealizationKey := ⟨node, `proseStatement, `statement⟩
+  let native : RealizationKey := ⟨node, `nativeStatement, `lean, `statement⟩
+  let prose : RealizationKey := ⟨node, `proseStatement, `verso, `statement⟩
   let object : ObjectKey := ⟨leanContext, "Golden.witness"⟩
   let document : DocumentKey := ⟨proseContext, "golden.md"⟩
   let check : RequirementKey := ⟨.declaration native object, `statement⟩
@@ -38,10 +38,10 @@ run_cmd liftCoreM do
     objects := #[producer `object { key := object, resolution := .resolved }]
     realizations := #[
       producer `native {
-        key := native, context := leanContext, origin := { kind := .native }
+        key := native, context := leanContext
         declarations := #[{ object, projection := .statement, required := #[check] }] },
       producer `prose {
-        key := prose, context := proseContext, origin := { kind := .authored }
+        key := prose, context := proseContext
         documents := #[document], required := #[review] }]
     requirements := #[
       producer `check { key := check, expected := .check statementValidator, coverage := .dependencyClosure },
@@ -49,47 +49,46 @@ run_cmd liftCoreM do
     bindingInputs := #[producer `context {
       subject := check.subject, name := statementContext, content := "fixed compiled statement descriptor" }] }
   let .ok registry := Translations.admit input | throwError "Binding golden model was rejected"
-  let reference : Data.UseRef := { label := node, origin := .automatic, intent := .technical }
-  let encode := BindingEncoding.selectedUse `dependent (some leanContext) (.realization `customBase none) `statement reference
+  let reference : Data.UseRef := { label := node, targetOrigin := some `nativeStatement, origin := .automatic, intent := .technical }
+  let encode := BindingEncoding.selectedUse `dependent (some `customBase) (some leanContext) (.realization `customBase `lean none) `statement reference
   let selected := (encode (.ok #[check])).compress
   let unresolved := (encode (.error {
     code := "unavailable-native-contract", subject := "display subject", message := "display message"
     provenance := #[{ id := `site, moduleName := `Producer.Module, source := "module:producer", generated := true }] })).compress
   ensure (registry.bindingFor review == some
-    "vbp-binding-sha256-v4:0a116e712101c214445fb329497eb75b8b4904c1ceda6a3f9ddf038c44b861f9")
+    "vbp-binding-sha256-v5:0868d0b7c3f56928c2f8e7ab6ce6b2b76e2d572d154cbe95e23ef8f2f86e9937")
     "Admitted review binding golden vector changed unexpectedly"
   ensure (registry.bindingFor check == some
-    "vbp-binding-sha256-v4:749714633f789063a8de74212b8e77d37ec6ab873f4dc737f9e3296bc7aff505")
+    "vbp-binding-sha256-v5:9c4d1117ff7431c14ccd65b8f1280633530e1a7eeeec45f59a2aa002c7f1705e")
     "Admitted native check binding golden vector changed unexpectedly"
-  ensure (SHA256.text selected == "43c4e81b6b5f427c092b6b474ddcde7f6ca27382deaee7b0c4c570317c5e69b4")
+  ensure (SHA256.text selected == "22b112b405e3c6aca07b7fc3f7aa7f9f380221f38eb468fb82f280e2afce7273")
     "Resolved selected-use encoding golden vector changed unexpectedly"
-  ensure (SHA256.text unresolved == "331bc1cc074426a08fef80227c2f06aa345cc76d86e9da5eaaf100eb47275dc9")
+  ensure (SHA256.text unresolved == "dd39f0f0ecdc78390d6b873d2d63efc989f486a09f111e142acd0364860bc7c0")
     "Unresolved selected-use encoding golden vector changed unexpectedly"
 
 open Informal Realizations Validation in
 run_cmd liftCoreM do
   let site : Provenance := { id := `originContract, moduleName := ← getMainModule }
   let context : Realizations.Context := ⟨none, `originProject⟩
-  let key : RealizationKey := ⟨`node, `explanation, `statement⟩
-  let requirement : RequirementKey := ⟨.realization key, `review⟩
   let doc : DocumentKey := ⟨context, "origin-prose"⟩
-  let binding (origin : RealizationOrigin) (format : Name) : CoreM String := do
+  let binding (origin format documentFormat : Name) : CoreM String := do
+    let key : RealizationKey := ⟨`node, origin, format, `statement⟩
+    let requirement : RequirementKey := ⟨.realization key, `review⟩
     let .ok registry := Translations.admit {
       nodes := #[⟨{ site with id := `node }, { label := key.node, title := "Origin contract" }⟩]
-      documents := #[⟨{ site with id := `doc }, { key := doc, format, text := "Same prose." }⟩]
-      realizations := #[⟨{ site with id := `model }, { key, context, origin, documents := #[doc] }⟩]
+      documents := #[⟨{ site with id := `doc }, { key := doc, format := documentFormat, text := "Same prose." }⟩]
+      realizations := #[⟨{ site with id := `model }, { key, context, documents := #[doc] }⟩]
       requirements := #[⟨{ site with id := `review }, { key := requirement, expected := .review `accuracy `reviewer }⟩]
     } | throwError "Origin binding fixture was rejected"
     let some digest := registry.bindingFor requirement | throwError "Origin contract has no binding"
     return digest
-  let authored : RealizationOrigin := { kind := .authored }
-  let original ← binding authored `verso
-  ensure (original != (← binding { authored with kind := .attachedDocstring } `verso))
-    "Changing the origin kind failed to invalidate a review binding"
-  ensure (original != (← binding { authored with sourceProject := some `upstream } `verso))
-    "Changing the origin source project failed to invalidate a review binding"
-  ensure (original != (← binding authored `markdown))
-    "Changing the document format failed to invalidate a review binding"
+  let original ← binding `originProject `docstring `docstring
+  ensure (original != (← binding `originProject `versodocstring `docstring))
+    "Changing the realization from a Markdown to a Verso docstring must invalidate its review"
+  ensure (original != (← binding `upstream `docstring `docstring))
+    "Changing the realization origin failed to invalidate a review binding"
+  ensure (original != (← binding `originProject `docstring `versodocstring))
+    "Changing the selected document format failed to invalidate a review binding"
 
 private def sharedTree (depth : Nat) (leaf : Expr) : Expr :=
   match depth with
@@ -167,8 +166,8 @@ run_cmd liftCoreM do
     "Semantic fingerprints must preserve structured names"
   let context : Informal.Realizations.Context := ⟨none, `nameCollision⟩
   let document : Informal.Realizations.DocumentKey := ⟨context, "MOCK.md"⟩
-  let keyA : Informal.Realizations.RealizationKey := ⟨`node, nameA, `statement⟩
-  let keyB : Informal.Realizations.RealizationKey := ⟨`node, nameB, `statement⟩
+  let keyA : Informal.Realizations.RealizationKey := ⟨`node, nameA, `lean, `statement⟩
+  let keyB : Informal.Realizations.RealizationKey := ⟨`node, nameB, `lean, `statement⟩
   let requirementA : Informal.Realizations.RequirementKey := ⟨.realization keyA, `review⟩
   let requirementB : Informal.Realizations.RequirementKey := ⟨.realization keyB, `review⟩
   let makeInput (key : Informal.Realizations.RealizationKey)
@@ -176,7 +175,7 @@ run_cmd liftCoreM do
     nodes := #[⟨{ id := `node, moduleName := `MOCK_NAME_TEST }, { label := `node, title := "Mock name test" }⟩]
     documents := #[⟨{ id := `doc, moduleName := `MOCK_NAME_TEST }, { key := document, format := `verso, text := "MOCK prose" }⟩]
     realizations := #[⟨{ id := `realization, moduleName := `MOCK_NAME_TEST }, {
-      key, origin := { kind := .authored }, context, documents := #[document], required := #[requirement] }⟩]
+      key, context, documents := #[document], required := #[requirement] }⟩]
     requirements := #[⟨{ id := `requirement, moduleName := `MOCK_NAME_TEST }, {
       key := requirement, expected := .review `MOCK_REVIEW `MOCK_REVIEWER }⟩] }
   let .ok firstRegistry := Informal.Translations.admit (makeInput keyA requirementA)
@@ -384,5 +383,40 @@ run_cmd liftTermElabM do
     ensure (typeStatements[0]! != typeStatements[1]!)
       "Structural type edits must not be confused with changes to a theorem's body"
   finally setEnv base
+
+-- Build two checked environments containing the same names and different values.
+run_cmd liftTermElabM do
+  let original ← getEnv
+  let bound := `n1bReviewBound
+  let dependent := `n1bReviewIndex
+  let capture (value : Nat) : TermElabM (String × String × String) := do
+    setEnv original
+    addDecl <| .defnDecl {
+      name := bound, levelParams := [], type := mkConst ``Nat, value := mkNatLit value
+      hints := .abbrev, safety := .safe }
+    let type ← Term.elabType (← `(Fin ($(mkIdent bound) + 1)))
+    let body ← Term.elabTermEnsuringType (← `(⟨0, Nat.zero_lt_succ $(mkIdent bound)⟩)) (some type)
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let type ← instantiateMVars type
+    let body ← instantiateMVars body
+    addDecl <| .defnDecl {
+      name := dependent, levelParams := [], type, value := body, hints := .abbrev, safety := .safe }
+    let session ← Semantic.newSession
+    let digest (scope : Informal.Realizations.ContentScope) (name : Name) := do
+      let .ok value ← session.context `n1bReview #[name] scope
+        | throwError "Missing semantic digest for {name}"
+      pure value
+    let statement ← digest .statement bound
+    let dependentStatement ← digest .statement dependent
+    ensure ((← digest .statement bound) == statement)
+      "A full dependency digest was reused for a root's type-only projection"
+    return (statement, ← digest .implementation bound, dependentStatement)
+  try
+    let (typeBefore, bodyBefore, dependentBefore) ← capture 1
+    let (typeAfter, bodyAfter, dependentAfter) ← capture 2
+    ensure (typeBefore == typeAfter && bodyBefore != bodyAfter && dependentBefore != dependentAfter)
+      "A data definition's value must bind its implementation and types that depend on its value"
+  finally
+    setEnv original
 
 end VersoBlueprintTests.BlueprintSemanticFingerprint

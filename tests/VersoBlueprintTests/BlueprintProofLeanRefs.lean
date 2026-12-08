@@ -73,7 +73,7 @@ theorem dependentAttachedResult : True := True.intro
     let node : Data.NodeInventory := {
       kind := .theorem
       nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[ref]
-      sources := #[BlueprintNativeFixture.source `providerSnapshot `lean none `lean (.leanInline code)] }
+      sources := #[BlueprintNativeFixture.source `providerSnapshot `blueprintFixtures none `lean (.leanInline code)] }
     let source : BlockCodeData := {
       externalDecls := node.associatedExternalRefs
       literateDeclarations := .ofCodes node.inlineCodes }
@@ -92,7 +92,7 @@ theorem dependentAttachedResult : True := True.intro
   let node : Data.NodeInventory := {
     kind := .theorem
     nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[good]
-    sources := #[BlueprintNativeFixture.source `providerSnapshot `lean none `lean (.leanInline code)] }
+    sources := #[BlueprintNativeFixture.source `providerSnapshot `blueprintFixtures none `lean (.leanInline code)] }
   let external := { good with provedStatus := some unverified }
   let observed := { node with
     nativeAssociations := BlueprintNativeFixture.associations `providerSnapshot `proof #[external] }
@@ -166,7 +166,7 @@ This imported statement association also has a proof-facet occurrence.
   unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner"] &&
       (node.usesOn `statement).isEmpty do
     throwError "Proof attachments changed authored dependency axes"
-  unless state.leanNameLabels.getD `Nat.add_comm #[] ==
+  unless (state.leanNameLabels.getD `Nat.add_comm #[]).map (·.node) ==
       #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.references"] do
     throwError "Proof declarations were excluded from the accepted index"
   let some proofOnly := state.inventory.get? (Name.mkSimple "proof.attachments.only")
@@ -271,7 +271,7 @@ run_meta do
       kind := .thm
       name := ``Provider.admittedProof, provedStatus := .proved }] }
     let some _ ← contributeProofReferences (Name.mkSimple "proof.inline.overlap") #[ref] {
-      kind := some .theorem, sources := #[BlueprintNativeFixture.source (Name.mkSimple "proof.inline.overlap") `lean none `lean (.leanInline code)] }
+      kind := some .theorem, sources := #[BlueprintNativeFixture.source (Name.mkSimple "proof.inline.overlap") `blueprintFixtures none `lean (.leanInline code)] }
       | throwError "Could not register inline/external overlap"
     let some node ← Environment.getNodeInventory? (Name.mkSimple "proof.inline.overlap")
       | throwError "Missing inline/external overlap"

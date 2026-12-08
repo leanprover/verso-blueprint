@@ -167,11 +167,18 @@ Structured metadata for one declared dependency edge between informal nodes.
 structure UseRef where
   /-- Target informal node label. -/
   label : Label
+  /-- Exact target origin when this dependency reaches a known producer. -/
+  targetOrigin : Option Name := none
   /-- Whether the edge was user-authored or introduced by automation. -/
   origin : UseOrigin := .manual
   /-- Semantic classification for this dependency edge. -/
   intent : UseIntent := .regular
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+deriving Repr, Inhabited, DecidableEq, FromJson, Quote
+
+instance : ToJson UseRef where
+  toJson ref := Json.mkObj <| [("label", toJson ref.label), ("origin", toJson ref.origin),
+    ("intent", toJson ref.intent)] ++
+    ref.targetOrigin.toList.map fun origin => ("targetOrigin", toJson origin)
 
 def UseRef.labels (uses : Array UseRef) : Array Label :=
   uses.map (·.label)
@@ -187,18 +194,31 @@ def UseRef.mergeSameLabel (current incoming : UseRef) : UseRef :=
   | .automatic, .manual => incoming
   | _, _ => current
 
-def UseRef.pushMergeByLabel (uses : Array UseRef) (useRef : UseRef) : Array UseRef :=
-  if uses.any (·.label == useRef.label) then
-    uses.map fun current =>
-      if current.label == useRef.label then
-        current.mergeSameLabel useRef
-      else
-        current
-  else
-    uses.push useRef
+def UseRef.effectiveTargetOrigin (ref : UseRef) (sourceOrigin : Option Name) : Option Name :=
+  ref.targetOrigin <|> sourceOrigin
 
+def UseRef.sameTarget (left right : UseRef) (sourceOrigin : Option Name := none) : Bool :=
+  left.label == right.label && left.effectiveTargetOrigin sourceOrigin == right.effectiveTargetOrigin sourceOrigin
+
+/-- An equal-authority disagreement about the intent of one effective edge. -/
+def UseRef.conflictsWith (left right : UseRef) (sourceOrigin : Option Name := none) : Bool :=
+  left.sameTarget right sourceOrigin && left.origin == right.origin && left.intent != right.intent
+
+private def UseRef.merge (same : UseRef → UseRef → Bool)
+    (current incoming : Array UseRef) : Array UseRef :=
+  incoming.foldl (fun uses ref =>
+    if uses.any (same ref) then
+      uses.map fun previous => if same ref previous then previous.mergeSameLabel ref else previous
+    else uses.push ref) current
+
+/-- Merge dependencies only within the exact target scope. -/
+def UseRef.mergeByTarget (current incoming : Array UseRef) (fallback : Option Name := none) : Array UseRef :=
+  UseRef.merge (fun left right => left.sameTarget right fallback) current incoming
+
+/-- Project to the concept graph, combining edges to the same concept. -/
 def UseRef.mergeByLabel (current incoming : Array UseRef) : Array UseRef :=
-  incoming.foldl UseRef.pushMergeByLabel current
+  (UseRef.merge (fun left right => left.label == right.label) current incoming).map fun ref =>
+    { ref with targetOrigin := none }
 
 structure AuthorInfo where
   displayName : String

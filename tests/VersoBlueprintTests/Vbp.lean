@@ -1,3 +1,4 @@
+import VersoBlueprint.Attribute
 import VersoBlueprint.Informal.Code
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Vbp
@@ -1911,7 +1912,7 @@ private def reportedDocumentJson (format : Name) : Json :=
     Informal.Realizations.DocumentRequest)
 
 private def ordinaryFixtureKey (node : String) (role : Name) : Informal.Realizations.RealizationKey :=
-  ⟨label node, `lean, role⟩
+  ⟨label node, `blueprintFixtures, `lean, role⟩
 
 private def ordinaryFixtureContext : Informal.Realizations.Context := .forSystem `lean `P
 
@@ -1920,7 +1921,7 @@ private def fixtureRealizationJson (key : Informal.Realizations.RealizationKey)
     (documents : Array Json := #[]) : Json :=
   let ordinary := context.system == some `lean
   let value : Informal.Realizations.Realization := {
-    key, context, origin := { kind := if ordinary then .native else .authored } }
+    key, context }
   Json.mkObj [
     ("value", toJson value), ("ordinaryNative", toJson ordinary), ("declarations", Json.arr #[]),
     ("documents", Json.arr documents),
@@ -1946,9 +1947,8 @@ private def frontierRegressionManifest : ManifestFile :=
       ("realizations", Json.arr #[
         Json.mkObj [
           ("value", Json.mkObj [
-            ("key", Json.mkObj [("node", Json.str "nat_add_preservation_of_lowering"), ("name", Json.str "verso"), ("role", Json.str "statement")]),
-            ("context", Json.mkObj [("system", Json.null), ("project", Json.str "FIR")]),
-            ("origin", Json.mkObj [("kind", Json.str "authored")])]),
+            ("key", Json.mkObj [("node", Json.str "nat_add_preservation_of_lowering"), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "verso"), ("role", Json.str "statement")]),
+            ("context", Json.mkObj [("system", Json.null), ("project", Json.str "FIR")])]),
           ("documents", Json.arr #[reportedDocumentJson `verso]),
           ("ordinaryNative", Json.bool false),
           ("result", Json.mkObj [("status", Json.str "unassessed"), ("localComplete", Json.bool false)])]
@@ -2004,7 +2004,8 @@ private def frontierRegressionManifest : ManifestFile :=
     ("uses", Json.arr #[
       Json.mkObj [
         ("source", toJson (label "validated_return")),
-        ("targetContext", toJson ordinaryFixtureContext),
+        ("sourceOrigin", toJson `blueprintFixtures),
+        ("sourceContext", toJson ordinaryFixtureContext),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", Json.str "nat_add_supported_lowering"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2016,7 +2017,8 @@ private def frontierRegressionManifest : ManifestFile :=
           ("message", Json.str "Target has no native contract")])])],
       Json.mkObj [
         ("source", toJson (label "validated_return")),
-        ("targetContext", toJson ordinaryFixtureContext),
+        ("sourceOrigin", toJson `blueprintFixtures),
+        ("sourceContext", toJson ordinaryFixtureContext),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", Json.str "missing_target_node"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2455,11 +2457,11 @@ private def frontierRegressionManifest : ManifestFile :=
 -- (5) `node-compact` merges reverse authored uses when `usedBy` is empty.
 private def astraEdgeCaseManifest : ManifestFile :=
   let leanKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("name", Json.str "lean"), ("role", Json.str "proof")]
+    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "lean"), ("role", Json.str "proof")]
   let versoKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("name", Json.str "verso"), ("role", Json.str "statement")]
+    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "verso"), ("role", Json.str "statement")]
   let rocqKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("name", Json.str "rocq"), ("role", Json.str "proof")]
+    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "rocq"), ("role", Json.str "proof")]
   let leanOnlyProvesDetails : Json := Json.mkObj [
     ("assessment", Json.mkObj [
       ("realizations", Json.arr #[ordinaryFixtureModel "lean_only_proves" `proof "complete" true]),
@@ -2478,10 +2480,10 @@ private def astraEdgeCaseManifest : ManifestFile :=
   let verifiedProseWithForeignDetails : Json := Json.mkObj [
     ("assessment", Json.mkObj [
       ("realizations", Json.arr #[
-        fixtureRealizationJson ⟨label "verified_prose_node", `verso, `statement⟩ (.prose `P)
+        fixtureRealizationJson ⟨label "verified_prose_node", `blueprintFixtures, `verso, `statement⟩ (.prose `P)
           "unassessed" false #[reportedDocumentJson `verso],
         ordinaryFixtureModel "verified_prose_node" `proof "complete" true,
-        fixtureRealizationJson ⟨label "verified_prose_node", `rocq, `proof⟩ (.forSystem `rocq `P) "blocked" false
+        fixtureRealizationJson ⟨label "verified_prose_node", `blueprintFixtures, `rocq, `proof⟩ (.forSystem `rocq `P) "blocked" false
       ]),
       ("translations", Json.arr #[
         Json.mkObj [
@@ -2581,7 +2583,8 @@ private def astraEdgeCaseManifest : ManifestFile :=
     ("uses", Json.arr #[
       Json.mkObj [
         ("source", toJson (label "stmt_consumer")),
-        ("targetContext", toJson ordinaryFixtureContext),
+        ("sourceOrigin", toJson `blueprintFixtures),
+        ("sourceContext", toJson ordinaryFixtureContext),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", Json.str "statement"),
         -- Serialized Lean Name with punctuation (`Name.mkSimple "lemma.one"` -> `"«lemma.one»"`).
@@ -2601,7 +2604,8 @@ private def astraEdgeCaseManifest : ManifestFile :=
     ("uses", Json.arr #[
       Json.mkObj [
         ("source", toJson (label "proof_consumer")),
-        ("targetContext", toJson ordinaryFixtureContext),
+        ("sourceOrigin", toJson `blueprintFixtures),
+        ("sourceContext", toJson ordinaryFixtureContext),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", toJson (label "lemma.one")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2771,8 +2775,8 @@ private def astraRound2Manifest : ManifestFile :=
   let mkReal (node name : Name) (ctx : Informal.Realizations.Context) (role : Name)
       (status : String) (localComplete : Bool) : Json :=
     let model : Informal.Realizations.Realization := {
-      key := ⟨node, name, role⟩, context := ctx
-      origin := { kind := if ctx.system == some `lean then .native else .authored }
+      key := ⟨node, if name == `lean || name == `verso || name == `rocq then `blueprintFixtures else name,
+        ctx.system.getD `verso, role⟩, context := ctx
     }
     Json.mkObj [
       ("value", toJson model),
@@ -2829,7 +2833,7 @@ private def astraRound2Manifest : ManifestFile :=
       mkReal (label "verso_rocq_only") `rocq (rocqCtx `P) `proof "complete" true
     ]
     #[
-      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_rocq_only", `verso, `statement⟩ ⟨label "verso_rocq_only", `rocq, `proof⟩ "complete" true
+      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_rocq_only", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_rocq_only", `blueprintFixtures, `rocq, `proof⟩ "complete" true
     ]
     #[] #[]
   let versoLeanPlusRocqPendingDetails := mkDetails
@@ -2839,13 +2843,13 @@ private def astraRound2Manifest : ManifestFile :=
       mkReal (label "verso_lean_rocq_mixed") `rocq (rocqCtx `P) `proof "pending" false
     ]
     #[
-      mkTrans `P `verso_to_lean `correspondence ⟨label "verso_lean_rocq_mixed", `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `lean, `proof⟩ "complete" true,
-      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_lean_rocq_mixed", `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `rocq, `proof⟩ "pending" false
+      mkTrans `P `verso_to_lean `correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `lean, `proof⟩ "complete" true,
+      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `rocq, `proof⟩ "pending" false
     ]
     #[] #[]
-  let hiddenBodyRealKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `proof_real, `proof⟩
+  let hiddenBodyRealKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `proof_real, `lean, `proof⟩
   let hiddenBodyObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Pkg.hiddenBody"⟩
-  let hiddenBodyRocqKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `rocq_real, `proof⟩
+  let hiddenBodyRocqKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `rocq_real, `rocq, `proof⟩
   let hiddenBodyRocqObj : Informal.Realizations.ObjectKey := ⟨rocqCtx `P, "Rocq.hiddenBody"⟩
   let hiddenBodyProofReqKey : Informal.Realizations.RequirementKey :=
     ⟨.declaration hiddenBodyRealKey hiddenBodyObj, `proof⟩
@@ -2874,8 +2878,9 @@ private def astraRound2Manifest : ManifestFile :=
     #[toJson hiddenBodyProofReqKey]
   let foreignOnlyUseErr : Json := Json.mkObj [
     ("source", toJson (label "foreign_use_zero_selected")),
-    ("targetContext", toJson (some (leanCtx `ForeignProj))),
-    ("owner", toJson (Informal.Realizations.UseOwner.realization `rocq_real none)),
+    ("sourceOrigin", toJson `lean_stmt),
+    ("sourceContext", toJson (some (leanCtx `ForeignProj))),
+    ("owner", toJson (Informal.Realizations.UseOwner.realization `rocq_real `rocq none)),
     ("axis", toJson `proof),
     ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
     ("defaultVisible", Json.bool true),
@@ -2890,7 +2895,7 @@ private def astraRound2Manifest : ManifestFile :=
     #[mkReal (label "foreign_use_zero_selected") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
     #[] #[] #[foreignOnlyUseErr]
   let helperStmtReq : Informal.Validation.Requirement := {
-    key := ⟨.declaration ⟨label "helper_dep", `lean_stmt, `statement⟩ ⟨leanCtx `MainProj, "Pkg.helperDep"⟩, `statement⟩
+    key := ⟨.declaration ⟨label "helper_dep", `lean_stmt, `lean, `statement⟩ ⟨leanCtx `MainProj, "Pkg.helperDep"⟩, `statement⟩
     expected := .check Informal.Validation.NativeLean.statementValidator
     coverage := .dependencyClosure
   }
@@ -2903,7 +2908,8 @@ private def astraRound2Manifest : ManifestFile :=
 
   let invalidUse := [
     ("source", toJson (label "mixed_native_and_foreign_uses")),
-    ("targetContext", toJson (leanCtx `MainProj)),
+    ("sourceOrigin", toJson `lean_stmt),
+    ("sourceContext", toJson (leanCtx `MainProj)),
     ("owner", toJson Informal.Realizations.UseOwner.concept),
     ("axis", toJson `statement),
     ("defaultVisible", Json.bool true),
@@ -2914,7 +2920,7 @@ private def astraRound2Manifest : ManifestFile :=
   let invalidUses : Array Json := #[
     Json.mkObj (invalidUse.filter (·.1 != "owner")),
     (Json.mkObj invalidUse).setObjVal! "owner" (Json.str "malformed-owner"),
-    Json.mkObj (invalidUse.filter (·.1 != "targetContext"))]
+    Json.mkObj (invalidUse.filter (·.1 != "sourceContext"))]
   let mixedUsesDetails := mkDetails
     #[mkReal (label "mixed_native_and_foreign_uses") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
     #[] #[]
@@ -2922,7 +2928,8 @@ private def astraRound2Manifest : ManifestFile :=
       -- Selected native Lean use (complete)
       Json.mkObj [
         ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("targetContext", toJson (some (leanCtx `MainProj))),
+        ("sourceOrigin", toJson `lean_stmt),
+        ("sourceContext", toJson (some (leanCtx `MainProj))),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2935,7 +2942,8 @@ private def astraRound2Manifest : ManifestFile :=
       -- Foreign-project failed use (must be excluded)
       Json.mkObj [
         ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("targetContext", toJson (some (leanCtx `ForeignProj))),
+        ("sourceOrigin", toJson `lean_stmt),
+        ("sourceContext", toJson (some (leanCtx `ForeignProj))),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2950,7 +2958,8 @@ private def astraRound2Manifest : ManifestFile :=
       -- Non-matching role failed use (node only owns `statement`, not `proof`)
       Json.mkObj [
         ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("targetContext", toJson (some (leanCtx `MainProj))),
+        ("sourceOrigin", toJson `lean_stmt),
+        ("sourceContext", toJson (some (leanCtx `MainProj))),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `proof),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2962,10 +2971,11 @@ private def astraRound2Manifest : ManifestFile :=
           ("message", Json.str "no proof owner")
         ])])
       ],
-      -- Null targetContext failed use (must be excluded)
+      -- Null sourceContext failed use (must be excluded)
       Json.mkObj [
         ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("targetContext", Json.null),
+        ("sourceOrigin", toJson `lean_stmt),
+        ("sourceContext", Json.null),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `proof),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2979,7 +2989,7 @@ private def astraRound2Manifest : ManifestFile :=
       ]
     ] ++ invalidUses)
   let crossNodeTrans := mkTrans `P `cross_prose_to_lean `correspondence
-    ⟨label "cross_node_prose", `prose, `statement⟩ ⟨label "cross_node_lean", `lean, `proof⟩ "complete" true
+    ⟨label "cross_node_prose", `prose, `verso, `statement⟩ ⟨label "cross_node_lean", `blueprintFixtures, `lean, `proof⟩ "complete" true
   let crossNodeProseDetails := mkDetails
     #[mkReal (label "cross_node_prose") `prose (versoCtx `P) `statement "unassessed" false]
     #[crossNodeTrans] #[] #[]
@@ -3152,8 +3162,7 @@ private def astraRound3Manifest : ManifestFile :=
   let mkReal (node name : Name) (ctx : Informal.Realizations.Context) (role : Name)
       (status : String) (localComplete : Bool) : Json :=
     let model : Informal.Realizations.Realization := {
-      key := ⟨node, name, role⟩, context := ctx
-      origin := { kind := if ctx.system == some `lean then .native else .authored }
+      key := ⟨node, name, ctx.system.getD `verso, role⟩, context := ctx
     }
     Json.mkObj [
       ("value", toJson model),
@@ -3193,7 +3202,7 @@ private def astraRound3Manifest : ManifestFile :=
       ("uses", Json.arr uses),
       ("sourceDiagnostics", Json.arr #[])
     ]
-  let auditNatReal : Informal.Realizations.RealizationKey := ⟨label "audit_nat", `impl_real, `implementation⟩
+  let auditNatReal : Informal.Realizations.RealizationKey := ⟨label "audit_nat", `impl_real, `lean, `implementation⟩
   let auditNatObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditNat"⟩
   let auditNatDetails := mkDetails
     #[mkReal (label "audit_nat") `impl_real (leanCtx `P) `implementation "pending" false]
@@ -3203,13 +3212,13 @@ private def astraRound3Manifest : ManifestFile :=
         coverage := .dependencyClosure
       } "pending" "pending"]
     #[]
-  let auditViaStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `stmt_real, `statement⟩
-  let auditViaProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `proof_real, `proof⟩
+  let auditViaStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `stmt_real, `lean, `statement⟩
+  let auditViaProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `stmt_real, `lean, `proof⟩
   let auditViaObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditVia"⟩
   let auditViaDetails := mkDetails
     #[
       mkReal (label "audit_via") `stmt_real (leanCtx `P) `statement "complete" true,
-      mkReal (label "audit_via") `proof_real (leanCtx `P) `proof "pending" false
+      mkReal (label "audit_via") `stmt_real (leanCtx `P) `proof "pending" false
     ]
     #[
       mkReq {
@@ -3224,13 +3233,13 @@ private def astraRound3Manifest : ManifestFile :=
       } "pending" "pending"
     ]
     #[]
-  let auditGapStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `stmt_real, `statement⟩
-  let auditGapProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `proof_real, `proof⟩
+  let auditGapStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `stmt_real, `lean, `statement⟩
+  let auditGapProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `stmt_real, `lean, `proof⟩
   let auditGapObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditGap"⟩
   let auditGapDetails := mkDetails
     #[
       mkReal (label "audit_gap") `stmt_real (leanCtx `P) `statement "complete" true,
-      mkReal (label "audit_gap") `proof_real (leanCtx `P) `proof "pending" false
+      mkReal (label "audit_gap") `stmt_real (leanCtx `P) `proof "pending" false
     ]
     #[
       mkReq {
@@ -3246,17 +3255,18 @@ private def astraRound3Manifest : ManifestFile :=
     ]
     #[]
   let offsiteOkReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_complete_thm", `stmt_real, `statement⟩ ⟨leanCtx `P, "Other.completeThm"⟩, `statement⟩
+    ⟨.declaration ⟨label "offsite_complete_thm", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Other.completeThm"⟩, `statement⟩
   let offsiteCompleteDetails := mkDetails
     #[mkReal (label "uses_offsite_complete") `stmt_real (leanCtx `P) `statement "complete" true]
     #[mkReq {
-        key := ⟨.declaration ⟨label "uses_offsite_complete", `stmt_real, `statement⟩ ⟨leanCtx `P, "Audit.usesOffsiteOk"⟩, `statement⟩
+        key := ⟨.declaration ⟨label "uses_offsite_complete", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.usesOffsiteOk"⟩, `statement⟩
         expected := .check Informal.Validation.NativeLean.statementValidator
         coverage := .dependencyClosure
       } "complete" "complete"]
     #[Json.mkObj [
       ("source", toJson (label "uses_offsite_complete")),
-      ("targetContext", toJson (some (leanCtx `P))),
+      ("sourceOrigin", toJson `stmt_real),
+      ("sourceContext", toJson (some (leanCtx `P))),
       ("owner", toJson Informal.Realizations.UseOwner.concept),
       ("axis", toJson `statement),
       ("reference", Json.mkObj [("label", toJson (label "offsite_complete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -3267,17 +3277,18 @@ private def astraRound3Manifest : ManifestFile :=
       ("selection", Json.mkObj [("ok", Json.arr #[toJson offsiteOkReqKey])])
     ]]
   let offsiteBadReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_incomplete_thm", `proof_real, `proof⟩ ⟨leanCtx `P, "Other.incompleteThm"⟩, `proof⟩
+    ⟨.declaration ⟨label "offsite_incomplete_thm", `proof_real, `lean, `proof⟩ ⟨leanCtx `P, "Other.incompleteThm"⟩, `proof⟩
   let offsiteIncompleteDetails := mkDetails
     #[mkReal (label "uses_offsite_incomplete") `proof_real (leanCtx `P) `proof "blocked" true]
     #[mkReq {
-        key := ⟨.declaration ⟨label "uses_offsite_incomplete", `proof_real, `proof⟩ ⟨leanCtx `P, "Audit.usesOffsiteBad"⟩, `proof⟩
+        key := ⟨.declaration ⟨label "uses_offsite_incomplete", `proof_real, `lean, `proof⟩ ⟨leanCtx `P, "Audit.usesOffsiteBad"⟩, `proof⟩
         expected := .check Informal.Validation.NativeLean.bodyValidator
         coverage := .dependencyClosure
       } "complete" "blocked" #[toJson offsiteBadReqKey]]
     #[Json.mkObj [
       ("source", toJson (label "uses_offsite_incomplete")),
-      ("targetContext", toJson (some (leanCtx `P))),
+      ("sourceOrigin", toJson `proof_real),
+      ("sourceContext", toJson (some (leanCtx `P))),
       ("owner", toJson Informal.Realizations.UseOwner.concept),
       ("axis", toJson `proof),
       ("reference", Json.mkObj [("label", toJson (label "offsite_incomplete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -3290,13 +3301,14 @@ private def astraRound3Manifest : ManifestFile :=
   let missingTargetDetails := mkDetails
     #[mkReal (label "uses_missing_target") `statement_real (leanCtx `P) `statement "blocked" true]
     #[mkReq {
-        key := ⟨.declaration ⟨label "uses_missing_target", `statement_real, `statement⟩ ⟨leanCtx `P, "Audit.usesMissing"⟩, `statement⟩
+        key := ⟨.declaration ⟨label "uses_missing_target", `statement_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.usesMissing"⟩, `statement⟩
         expected := .check Informal.Validation.NativeLean.statementValidator
         coverage := .dependencyClosure
       } "complete" "blocked"]
     #[Json.mkObj [
       ("source", toJson (label "uses_missing_target")),
-      ("targetContext", toJson (some (leanCtx `P))),
+      ("sourceOrigin", toJson `statement_real),
+      ("sourceContext", toJson (some (leanCtx `P))),
       ("owner", toJson Informal.Realizations.UseOwner.concept),
       ("axis", toJson `statement),
       ("reference", Json.mkObj [("label", toJson (label "genuinely_missing")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -3309,18 +3321,19 @@ private def astraRound3Manifest : ManifestFile :=
       ])])
     ]]
   let dualProjReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_dual_proj", `stmt_real, `statement⟩ ⟨leanCtx `P, "Other.dualProj"⟩, `statement⟩
+    ⟨.declaration ⟨label "offsite_dual_proj", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Other.dualProj"⟩, `statement⟩
   let dualProjDetails := mkDetails
     #[mkReal (label "dual_project_offsite") `stmt_real (leanCtx `P) `statement "complete" true]
     #[mkReq {
-        key := ⟨.declaration ⟨label "dual_project_offsite", `stmt_real, `statement⟩ ⟨leanCtx `P, "Audit.dualProj"⟩, `statement⟩
+        key := ⟨.declaration ⟨label "dual_project_offsite", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.dualProj"⟩, `statement⟩
         expected := .check Informal.Validation.NativeLean.statementValidator
         coverage := .dependencyClosure
       } "complete" "complete"]
     #[
       Json.mkObj [
         ("source", toJson (label "dual_project_offsite")),
-        ("targetContext", toJson (some (leanCtx `P))),
+        ("sourceOrigin", toJson `stmt_real),
+        ("sourceContext", toJson (some (leanCtx `P))),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -3332,7 +3345,8 @@ private def astraRound3Manifest : ManifestFile :=
       ],
       Json.mkObj [
         ("source", toJson (label "dual_project_offsite")),
-        ("targetContext", toJson (some (leanCtx `OtherProj))),
+        ("sourceOrigin", toJson `blueprintFixtures),
+        ("sourceContext", toJson (some (leanCtx `OtherProj))),
         ("owner", toJson Informal.Realizations.UseOwner.concept),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -3575,6 +3589,14 @@ private def astraRound3Manifest : ManifestFile :=
 -- (3) rendered theorem using a complete theorem registered in a separate, unrendered `#docs` chapter
 --     vs a genuinely unregistered label (`selection.error.code = "missing-target"`).
 def liveAuditNat : Nat := by sorry
+@[blueprint "live-audit-blocked-impl" (proofUses := ["live-audit-gap"])]
+def liveAuditBlockedImpl : Nat := by sorry
+def liveAuditUncheckedBound : Nat := by sorry
+@[blueprint "live-audit-mixed-blocked" (autoDeps := false) (proofUses := ["live-audit-gap"])]
+def liveAuditMixedBlocked : Fin (liveAuditUncheckedBound + 1) := by sorry
+theorem liveAuditMixedParent : True := trivial
+@[blueprint "live-audit-type-hole"]
+def liveAuditTypeHole : Fin ((sorry : Nat) + 1) := ⟨0, Nat.zero_lt_succ _⟩
 def liveAuditLocalNat : Nat := by sorry
 def liveAuditBadSpec : Prop := liveAuditNat = 0
 def liveAuditDelegatedProp : Prop := by sorry
@@ -3591,6 +3613,24 @@ def liveAuditAuthoredAltAfterProp : Prop := True
 def liveAuditAuthoredAltBlockerProp : Prop := True
 theorem liveAuditMissingConsumer : True := trivial
 
+set_option verso.blueprint.project "QueryEditionA" in
+/-- Markdown edition for the compact realization key. -/
+@[blueprint "live-audit-editions"]
+theorem liveAuditEditionA : True := trivial
+
+set_option verso.blueprint.project "QueryEditionB" in
+set_option doc.verso true in
+/-- Verso edition for the compact realization key. -/
+@[blueprint "live-audit-editions"]
+theorem liveAuditEditionB : True := trivial
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let node := Name.mkSimple "live-audit-editions"
+  let some _ ← Informal.Environment.contribute node { uses := #[{
+    node, owner := .realization `QueryEditionA `lean (some `proof), axis := `proof
+    reference := { label := Name.mkSimple "live-audit-cross-project-missing", targetOrigin := some `QueryEditionB }
+  }] } | throwError "Could not register the cross-project dependency"
+
 open Verso Genre Manual Informal in
 #docs (Manual) liveAuditUnrenderedDoc "Unrendered chapter" :=
 :::::::
@@ -3606,8 +3646,28 @@ Unrendered theorem whose statement is complete while its proof uses sorry.
 open Verso Genre Manual Informal in
 #docs (Manual) liveAuditRenderedDoc "Rendered audit chapter" :=
 :::::::
+:::theorem "live-audit-editions"
+The authored statement provides the default presentation for both editions.
+:::
+
 :::definition "live-audit-nat" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditNat")
 Computational definition with a sorry body.
+:::
+
+:::definition "live-audit-blocked-impl"
+This implementation needs the unfinished theorem below.
+:::
+
+:::definition "live-audit-mixed-blocked"
+Statement with an admitted Lean dependency and an implementation with an unfinished proof use.
+:::
+
+:::theorem "live-audit-mixed-parent" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditMixedParent") (uses := "live-audit-mixed-blocked")
+A node depending on the mixed definition.
+:::
+
+:::definition "live-audit-type-hole"
+Computational definition with a direct hole in its type.
 :::
 
 :::theorem "live-audit-gap" (lean := "Verso.VersoBlueprintTests.Vbp.liveAuditGap")
@@ -3721,30 +3781,30 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let blockerObj : Informal.Realizations.ObjectKey :=
     ⟨.forSystem `lean `blueprintFixtures, "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBlockerProp"⟩
   let blockerRealKey : Informal.Realizations.RealizationKey :=
-    ⟨Name.mkSimple "live-audit-authored-alt-blocker", `authoredProofAlt, `proof⟩
+    ⟨Name.mkSimple "live-audit-authored-alt-blocker", `authoredProofAlt, `lean, `proof⟩
   let unresolvedObj : Informal.Realizations.ObjectKey :=
     ⟨.forSystem `lean `blueprintFixtures, "MissingLiveStmtAttachment"⟩
   let unresolvedRealKey : Informal.Realizations.RealizationKey :=
-    ⟨Name.mkSimple "live-audit-unresolved-plus-authored-proof", `authoredProofAlt, `proof⟩
+    ⟨Name.mkSimple "live-audit-unresolved-plus-authored-proof", `authoredProofAlt, `lean, `proof⟩
   let unresolvedReqKey : Informal.Realizations.RequirementKey :=
     ⟨.declaration unresolvedRealKey unresolvedObj, `proof⟩
   Informal.Realizations.Authoring.stage `liveAuditAuthoredProofAlt {
     realizations := #[
       {
-        key := ⟨Name.mkSimple "live-audit-authored-alt-after", `authoredProofAlt, `proof⟩
+        key := ⟨Name.mkSimple "live-audit-authored-alt-after", `authoredProofAlt, `lean, `proof⟩
         context := .forSystem `lean `blueprintFixtures
-        origin := { kind := .native }
+
       },
       {
         key := blockerRealKey
         context := .forSystem `lean `blueprintFixtures
-        origin := { kind := .native }
+
         declarations := #[{ object := blockerObj, projection := .implementation }]
       },
       {
         key := unresolvedRealKey
         context := .forSystem `lean `blueprintFixtures
-        origin := { kind := .native }
+
         declarations := #[{ object := unresolvedObj, projection := .implementation, required := #[unresolvedReqKey] }]
       }
     ]
@@ -3772,6 +3832,70 @@ open Verso Genre Manual in
     | .ok json => pure json
     | .error error => throw (IO.userError error)
   let fNat ← query ["frontier", "live-audit-nat"]
+  let fBlocked ← query ["frontier", "live-audit-blocked-impl"]
+  let target? := jsonField? fBlocked "target"
+  unless (target?.bind (jsonField? · "assessment")).any (fun status =>
+      jsonStringField? status "state" == some "native-blocked" &&
+      jsonField? status "actionableStage" == some .null) &&
+      (jsonArrayField? fBlocked "nextActions").any (·.all (fun action =>
+        jsonStringField? action "label" != some "live-audit-blocked-impl")) do
+    throw <| IO.userError s!"Frontier scheduled a blocked implementation: {fBlocked.compress}"
+  let frontier (label : String) : IO Json := do
+    let (output, code) ← IO.FS.withIsolatedStreams <|
+      VersoBlueprint.Vbp.Main.main ["query", "--site", site.toString, "frontier", label]
+    unless code == 0 do throw <| IO.userError s!"Frontier query failed for {label}: {output}"
+    IO.ofExcept (Json.parse output)
+  let actionsFor (frontier : Json) (label : String) : Array Json :=
+    ((jsonArrayField? frontier "nextActions").getD #[]).filter (fun a =>
+      jsonStringField? a "label" == some label)
+  let mixedBlocked ← frontier "live-audit-mixed-blocked"
+  let mixedParent ← frontier "live-audit-mixed-parent"
+  for result in #[mixedBlocked, mixedParent] do
+    let mixedActions := actionsFor result "live-audit-mixed-blocked"
+    unless mixedActions.size == 1 && mixedActions.any (fun action =>
+        jsonStringField? action "kind" == some "resolve-dependency-sorry" &&
+        jsonStringField? action "nextStep" == some "statement") &&
+        (actionsFor result "live-audit-gap").any (fun action =>
+          jsonStringField? action "kind" == some "complete-native-proof") do
+      throw <| IO.userError s!"Frontier chose work on the blocked body over its statement: {result.compress}"
+  let failing := jsonField? mixedBlocked "target" >>= (jsonField? · "localGaps") >>=
+    (jsonArrayField? · "failingRequirements")
+  let blockers (role : String) := failing.bind (·.find? (fun row =>
+    (jsonField? row "key" >>= (jsonStringField? · "name")) == some role)) >>=
+    (jsonArrayField? · "blockedBy")
+  unless blockers "statement" == some #[] && (blockers "implementation").any (fun keys =>
+      keys.size == 2 && jsonArrayHasStringField keys "name" "statement" &&
+      jsonArrayHasStringField keys "name" "proof") do
+    throw <| IO.userError s!"Frontier lost the per-contract blockers: {mixedBlocked.compress}"
+  let typeHole ← frontier "live-audit-type-hole"
+  let typeActions := actionsFor typeHole "live-audit-type-hole"
+  unless typeActions.size == 1 && typeActions.any (fun action =>
+      jsonStringField? action "kind" == some "formalize-native-statement" &&
+      jsonStringField? action "nextStep" == some "statement") do
+    throw <| IO.userError s!"Frontier lost the direct type hole: {typeHole.compress}"
+  let editions ← query ["node-compact", "live-audit-editions"]
+  let prose := jsonField? editions "status" >>= (jsonField? · "proseCorrespondence") >>=
+    (jsonArrayField? · "proseRealizations")
+  for (origin, format) in #[("QueryEditionA", "docstring"), ("QueryEditionB", "versodocstring")] do
+    let label := "live-audit-editions"
+    let key : Informal.Realizations.RealizationKey :=
+      ⟨Name.mkSimple label, origin.toName, format.toName, `statement⟩
+    unless prose.any (·.any (fun row =>
+        jsonField? row "key" == some (toJson key) && jsonStringField? row "origin" == some origin &&
+        jsonStringField? row "format" == some format && jsonStringField? row "role" == some "statement" &&
+        jsonStringField? row "address" == some key.address &&
+        (jsonField? row "name").isNone)) do
+      throw <| IO.userError s!"Compact query lost a structured realization key: {editions.compress}"
+  let editionFrontier ← query ["frontier", "live-audit-editions"]
+  let failed := jsonField? editionFrontier "target" >>= (jsonField? · "inheritedBlockers") >>=
+    (jsonArrayField? · "failedUses")
+  unless failed.any (fun uses => uses.size == 1 && uses.any (fun use =>
+      jsonStringField? use "code" == some "missing-target" &&
+      jsonStringField? use "targetLabel" == some "live-audit-cross-project-missing" &&
+      jsonStringField? use "sourceOrigin" == some "QueryEditionA" &&
+      jsonStringField? use "effectiveTargetOrigin" == some "QueryEditionB" &&
+      (jsonField? use "sourceContext" >>= (jsonStringField? · "project")) == some "QueryEditionA")) do
+    throw <| IO.userError s!"Frontier lost the origins of a failed cross-project use: {editionFrontier.compress}"
   let fGap ← query ["frontier", "live-audit-gap"]
   let fVia ← query ["frontier", "live-audit-via"]
   let fInlineVia ← query ["frontier", "live-audit-inline-via"]
@@ -3853,7 +3977,7 @@ open Verso Genre Manual in
     throw <| IO.userError s!"Live audit failed for live-audit-missing-consumer: {fMiss.compress}"
   unless jsonNatField? pbLive "totalCount" == some 2 &&
       jsonNatField? pbLive "readyCount" == some 1 &&
-      jsonNatField? pbLive "unresolvedReferenceCount" == some 7 &&
+      jsonNatField? pbLive "unresolvedReferenceCount" == some 8 &&
       (jsonArrayField? pbLive "entries").any (fun entries =>
         entries.size == 2 &&
         (entries.find? (fun e => jsonStringField? e "label" == some "live-audit-prose-offsite-sorry")).any (fun e =>
@@ -3864,8 +3988,12 @@ open Verso Genre Manual in
               jsonStringField? p "label" == some "live-audit-offsite-sorry" &&
               jsonStringField? p "state" == some "off-site-incomplete")))) &&
       (jsonArrayField? pbLive "unresolvedReferences").any (fun refs =>
-        refs.size == 7 &&
+        refs.size == 8 &&
         !jsonArrayHasStringField refs "label" "live-audit-offsite-complete" &&
+        refs.any (fun r =>
+          jsonStringField? r "label" == some "live-audit-cross-project-missing" &&
+          jsonStringField? r "referringLabel" == some "live-audit-editions" &&
+          jsonStringField? r "reason" == some "missing-target") &&
         (refs.find? (fun r => jsonStringField? r "label" == some "live-audit-genuinely-missing")).any (fun r =>
           jsonStringField? r "referringLabel" == some "live-audit-missing-consumer" &&
           jsonStringField? r "reason" == some "missing-target" &&
@@ -4011,10 +4139,10 @@ private def partialCoverageOriginManifest : ManifestFile :=
   let leanCtx : Informal.Realizations.Context := { system := some `lean, project := `P }
   let mkNodeDetails (nodeLabel : String) (declName : String) (status : Informal.Data.ProvedStatus) : Json :=
     let stmtReal : Informal.Realizations.Realization := {
-      key := ⟨label nodeLabel, `stmt_real, `statement⟩, context := leanCtx, origin := { kind := .native }
+      key := ⟨label nodeLabel, `stmt_real, `lean, `statement⟩, context := leanCtx
     }
     let proofReal : Informal.Realizations.Realization := {
-      key := ⟨label nodeLabel, `proof_real, `proof⟩, context := leanCtx, origin := { kind := .native }
+      key := ⟨label nodeLabel, `proof_real, `lean, `proof⟩, context := leanCtx
     }
     let obj : Informal.Realizations.ObjectKey := ⟨leanCtx, declName⟩
     let stmtReq : Informal.Validation.Requirement := {
@@ -4177,11 +4305,11 @@ private def partialCoverageOriginManifest : ManifestFile :=
 -- the external translation's completed verdict fixed across document formats.
 #eval show IO Unit from do
   let node := label "public_wire"
-  let key : Informal.Realizations.RealizationKey := ⟨node, `prose, `statement⟩
-  let leanKey : Informal.Realizations.RealizationKey := ⟨node, `lean, `proof⟩
+  let key : Informal.Realizations.RealizationKey := ⟨node, `prose, `verso, `statement⟩
+  let leanKey : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
   let source (base format : Name) : Informal.SourceData.SourceSelection := {
-    destination := ⟨⟨node, base⟩, some `statement⟩
-    document := ⟨⟨none, `P⟩, "fixture.txt"⟩, format
+    destination := ⟨⟨node, base, format⟩, some `statement⟩
+    document := ⟨⟨none, `P⟩, "fixture.txt"⟩
     source := .unavailable "Synthetic fixture has no source location"
     payload := .text "Same source bytes" }
   let raw (sources : Array Informal.SourceData.SourceSelection) : Informal.Realizations.Capture.Raw := {
@@ -4191,10 +4319,10 @@ private def partialCoverageOriginManifest : ManifestFile :=
     Informal.Realizations.Capture.evaluate (Informal.Realizations.Capture.plan (raw sources)) {}
   unless key.hasLosslessPublicWire &&
       (fromJson? (α := Informal.Realizations.RealizationKey) (toJson key)).toOption == some key &&
-      ({ key with name := Name.mkSimple "nested/base" }).hasLosslessPublicWire do
+      ({ key with origin := Name.mkSimple "nested/base" }).hasLosslessPublicWire do
     throw <| IO.userError "Structured public realization keys must round-trip exactly"
   let slash := label "G/H"
-  let slashSource := source key.name `verso
+  let slashSource := source key.origin `verso
   let slashSource := { slashSource with destination.realization.node := slash }
   let slashRaw := { (raw #[]) with
     nodes := #[(slash, { sources := #[slashSource] })]
@@ -4209,12 +4337,13 @@ private def partialCoverageOriginManifest : ManifestFile :=
     facet := .statement, title := "Public wire fixture", kind := some .theorem }] }
   let mut reports := #[]
   for format in #[`verso, `markdown, `tex, `rust] do
-    let snapshot ← IO.ofExcept (capture #[source key.name format] |>.mapError reprStr)
+    let snapshot ← IO.ofExcept (capture #[source key.origin format] |>.mapError reprStr)
     let report := Informal.Realizations.Report.ofNode snapshot.registry node
     reports := reports.push report
     let leanModel : Informal.Realizations.Report.RealizationReport := {
-      value := { key := leanKey, context := ⟨some `lean, `P⟩, origin := { kind := .native } }
+      value := { key := leanKey, context := ⟨some `lean, `P⟩ }
       result := { status := .complete }, declarations := #[], documents := #[], ordinaryNative := true }
+    let key : Informal.Realizations.RealizationKey := { key with format }
     let translation : Informal.Translations.Translation := {
       key := ⟨`P, `correspondence⟩, kind := `correspondence, source := #[key], target := #[leanKey] }
     let report := { report with
@@ -4233,15 +4362,15 @@ private def partialCoverageOriginManifest : ManifestFile :=
       throw <| IO.userError s!"Incorrect CLI correspondence for {format}: {result}"
   let some verso := reports[0]? | throw <| IO.userError "Missing Verso report"
   let some markdown := reports[1]? | throw <| IO.userError "Missing Markdown report"
-  unless verso.realizations.map (·.value) == markdown.realizations.map (·.value) &&
-      verso.documents.map (·.key) == markdown.documents.map (·.key) &&
+  unless verso.realizations.map (·.value.key) != markdown.realizations.map (·.value.key) &&
+      verso.documents.map (·.key) != markdown.documents.map (·.key) &&
       (verso.realizations[0]?.map (·.documents.map (·.format))) == some #[`verso] &&
       (markdown.realizations[0]?.map (·.documents.map (·.format))) == some #[`markdown] do
     throw <| IO.userError "The report must distinguish identical document keys by their format"
 
-  for kind in #[Informal.Realizations.OriginKind.authored, .ownDocstring, .attachedDocstring, .namedDocstring] do
+  for format in #[`verso, `markdown, `docstring, `versodocstring] do
     let row : Informal.Realizations.Report.RealizationReport := {
-      value := { key, context := .prose `P, origin := { kind } }
+      value := { key := { key with format }, context := .prose `P }
       result := { status := .unassessed }, declarations := #[], documents := #[], ordinaryNative := false }
     let empty : Informal.Realizations.Report.SnapshotReport := default
     let report := { empty with realizations := #[row] }
@@ -4250,14 +4379,14 @@ private def partialCoverageOriginManifest : ManifestFile :=
       ["node-compact", "public_wire"]
     let correspondence? := jsonField? result "status" >>= (jsonField? · "proseCorrespondence")
     unless (correspondence? >>= (jsonArrayField? · "proseRealizations")).any (fun rows =>
-        rows.size == 1 && rows.any (fun row => jsonArrayField? row "formats" == some #[])) &&
+        rows.size == 1 && rows.any (fun row => jsonArrayField? row "formats" == some #[toJson format])) &&
         (correspondence? >>= (jsonArrayField? · "otherRealizations")) == some #[] do
-      throw <| IO.userError s!"An empty {repr kind} realization must remain prose: {result}"
+      throw <| IO.userError s!"An empty {format} realization must remain prose: {result}"
 
   let first := Name.mkSimple "foo.bar»"
   let second := Name.str (.mkSimple "foo") "bar»"
-  let firstKey := { key with name := first }
-  let secondKey := { key with name := second }
+  let firstKey := { key with origin := first }
+  let secondKey := { key with origin := second }
   unless firstKey != secondKey && firstKey.address == secondKey.address && toJson firstKey == toJson secondKey &&
       (!firstKey.hasLosslessPublicWire || !secondKey.hasLosslessPublicWire) do
     throw <| IO.userError "Invalid collision control"
@@ -4270,14 +4399,14 @@ private def partialCoverageOriginManifest : ManifestFile :=
 -- A structurally native Lean alternative is still outside ordinary native blockers.
 #eval show IO Unit from do
   let node := label "authored_native_alternative"
-  let key : Informal.Realizations.RealizationKey := ⟨node, `alternative, `proof⟩
+  let key : Informal.Realizations.RealizationKey := ⟨node, `alternative, `lean, `proof⟩
   let context : Informal.Realizations.Context := ⟨some `lean, `P⟩
   let object : Informal.Realizations.ObjectKey := ⟨context, "Pkg.alternative"⟩
   let req : Informal.Validation.Requirement := {
     key := ⟨.declaration key object, `proof⟩
     expected := .check Informal.Validation.NativeLean.bodyValidator }
   let model : Informal.Realizations.Realization := {
-    key, context, origin := { kind := .native }
+    key, context
     declarations := #[{ object, required := #[req.key] }] }
   let raw : Informal.Realizations.Capture.Raw := {
     nodes := #[(node, {})], registered := ({} : NameSet).insert node, facts := [], initialIssues := #[]
@@ -4311,21 +4440,21 @@ run_cmd liftTermElabM do
     let target := label "live-audit-offsite-complete"
     let moduleName ← getMainModule
     let visible : SourceData.SourceSelection := {
-      destination := ⟨⟨root, `verso⟩, some `statement⟩
-      document := ⟨Context.prose `blueprintFixtures, "fixture"⟩, format := `verso
+      destination := ⟨⟨root, `blueprintFixtures, `verso⟩, some `statement⟩
+      document := ⟨Context.prose `blueprintFixtures, "fixture"⟩
       source := .unavailable "Synthetic fixture has no physical source"
       payload := .prose { blocks := #[.para #[.text "A statement."]], sourceText := some "A statement." } }
     let hidden := { visible with
-      destination.realization.name := `notes
+      destination.realization.origin := `notes
+      destination.realization.format := `docstring
       document.context := Context.prose `OtherProject
-      format := `markdown
       payload := .namedDocstring {
         consumerModule := moduleName, moduleName, canonical := ``frontierNamedNotes, package := none } }
-    let use (base : Name) : SourceData.UseDeclaration := {
-      node := root, owner := .realization base (some `statement), axis := `statement,
+    let use (origin format : Name) : SourceData.UseDeclaration := {
+      node := root, owner := .realization origin format (some `statement), axis := `statement,
       reference := { label := target } }
     let some _ ← Environment.contribute root {
-      kind := some .lemma, sources := #[visible, hidden], uses := #[use `verso, use `notes] }
+      introduces := true, kind := some .lemma, sources := #[visible, hidden], uses := #[use `blueprintFixtures `verso, use `notes `docstring] }
       | throwError "Could not register the off-site dependency visibility fixture"
     let .ok snapshot ← Capture.capture | throwError "Could not capture the off-site visibility fixture"
     let assessment := snapshot.assessmentFor root
