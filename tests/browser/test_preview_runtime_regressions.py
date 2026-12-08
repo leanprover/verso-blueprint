@@ -242,7 +242,7 @@ class TestPreviewRuntimeRegressions:
         expect(doc_def.locator(".bp_external_decl_kicker")).to_have_count(0)
         doc_def_line = doc_def.locator(".bp_external_decl_line").first
         expect(doc_def_line.locator(".wide-only .keyword.token").first).to_have_text("def")
-        expect(doc_def_line.locator(".bp_external_decl_end .bp_external_decl_origin")).to_have_text("source")
+        expect(doc_def_line.locator(".bp_external_decl_end .bp_code_origin")).to_have_text("source")
         expect(doc_def.locator(".bp_external_decl_body > div.docstring").first).to_contain_text(
             "The first documented preview definition"
         )
@@ -311,7 +311,7 @@ class TestPreviewRuntimeRegressions:
         # Constructors are named relative to their type, on one line each.
         expect(stage.locator(".constructor .name-and-type").first).to_contain_text("initial : PreviewStage")
         expect(stage.locator(".constructor .name-and-type").first).not_to_contain_text("PreviewStage.initial")
-        expect(stage.locator(".bp_external_decl_origin").first).to_have_attribute(
+        expect(stage.locator(".bp_code_origin").first).to_have_attribute(
             "href",
             re.compile(
                 r"https://github\.com/[^/]+/[^/]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+$"

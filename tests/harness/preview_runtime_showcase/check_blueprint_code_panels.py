@@ -223,16 +223,32 @@ def main() -> int:
     # This project's declarations link to their pinned source lines as "source", with the
     # path in the tooltip.
     source_link_re = re.compile(
-        r'<a class="bp_external_decl_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+(?:-L\d+)?" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
+        r'<a class="bp_code_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+(?:-L\d+)?" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
     )
     if source_link_re.search(code_panels) is None:
         fail("missing GitHub source links for in-module rendered declarations")
     source_range_link_re = re.compile(
-        r'<a class="bp_external_decl_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
+        r'<a class="bp_code_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L\d+-L\d+" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a>'
     )
     if source_range_link_re.search(code_panels) is None:
         fail("missing GitHub source links with line ranges for multi-line declarations")
-    if '<span class="bp_external_decl_origin" title="PreviewRuntimeShowcase/Chapters/CodePanels.lean">' in code_panels:
+    # Code written in the blueprint ends its first line with the same origin link, to the
+    # block's pinned lines in the chapter file.
+    inline_origin_re = re.compile(
+        r'<span class="bp_inline_code_end"><a class="bp_code_origin" href="https://github\.com/[^/"]+/[^/"]+/blob/[0-9a-f]{40}/tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels\.lean#L(\d+)-L(\d+)" title="PreviewRuntimeShowcase/Chapters/CodePanels\.lean">source</a></span>'
+    )
+    source_lines = (
+        Path(__file__).resolve().parents[3]
+        / "tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/CodePanels.lean"
+    ).read_text(encoding="utf-8").splitlines()
+    inline_ranges = [(int(a), int(b)) for a, b in inline_origin_re.findall(code_panels)]
+    if not any(
+        source_lines[a - 1].startswith("def panelInlineOk ")
+        and source_lines[b - 1].strip() == "sorry"
+        for a, b in inline_ranges
+    ):
+        fail("code written in the blueprint should link its origin to the block's pinned lines")
+    if '<span class="bp_code_origin" title="PreviewRuntimeShowcase/Chapters/CodePanels.lean">' in code_panels:
         fail("in-module rendered declaration source is not linked")
     if '>Lean core</span>' not in code_panels and '>Lean core</a>' not in code_panels:
         fail("core declarations should name their origin as Lean core")
@@ -332,7 +348,7 @@ def main() -> int:
         fail("external unsafe definition panel missing def kind marker")
     if '<span class="keyword token">unsafe def</span>' not in unsafe_panel:
         fail("external unsafe definition panel missing unsafe signature keyword")
-    if 'class="bp_external_decl_origin"' not in unsafe_panel or 'title="PreviewRuntimeShowcase/Chapters/CodePanels.lean"' not in unsafe_panel:
+    if 'class="bp_code_origin"' not in unsafe_panel or 'title="PreviewRuntimeShowcase/Chapters/CodePanels.lean"' not in unsafe_panel:
         fail("external unsafe definition panel missing its source origin")
 
     docstringed_defs_panel = next(

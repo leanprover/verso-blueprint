@@ -449,6 +449,15 @@ private def externalDeclPresentation
         keywordText := kindMarker
       }
 
+/-- Where a piece of Lean code comes from, for the end of its first line: "source", a package
+name or "Lean core", linked to the pinned lines when there is a link, with the path in the
+tooltip. Shared by environment declarations and code written in the blueprint. -/
+def codeOriginHtml (origin path : String) (href? : Option String) : ExternalDeclHtml :=
+  open Verso.Output.Html in
+  match href? with
+  | some href => {{<a class="bp_code_origin" href={{href}} title={{path}}>{{.text origin}}</a>}}
+  | none => {{<span class="bp_code_origin" title={{path}}>{{.text origin}}</span>}}
+
 /-- One declaration: its signature line, ending in the declaration's origin and, when the
 panel calls for it, its status; then its documentation. The kind is the signature's own
 keyword, so it is not repeated; `data-kind` keeps it for tools. -/
@@ -461,12 +470,7 @@ private def renderExternalDeclWrapper
   let originHtml : ExternalDeclHtml :=
     match headerSource? with
     | none => .empty
-    | some source =>
-      match source.href? with
-      | some href =>
-        {{<a class="bp_external_decl_origin" href={{href}} title={{source.text}}>{{.text source.origin}}</a>}}
-      | none =>
-        {{<span class="bp_external_decl_origin" title={{source.text}}>{{.text source.origin}}</span>}}
+    | some source => codeOriginHtml source.origin source.text source.href?
   {{
     <div class={{s!"declaration decl {kindClass}"}} data-decl={{decl.toString}} data-kind={{kindMarker}}>
       <div class="bp_external_decl_line">

@@ -732,13 +732,33 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   max-width: 100%;
 }
 
-/* Code sits under the summary row, indented past its chevron. */
-.bp_code_panel_wrapper .bp_code_block > code.hl.lean.block {
-  display: block;
+/* Code written in the blueprint sits under the summary row, indented past its chevron,
+   with its origin at the end of the first line, as for environment declarations. */
+.bp_inline_code_rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 1rem;
   margin: 0.45rem 0 0 1.1rem;
+}
+
+.bp_inline_code_body {
+  min-width: 0;
+}
+
+.bp_inline_code_body > code.hl.lean.block {
+  display: block;
+  margin: 0;
   padding: 0;
   overflow-x: auto;
   font-size: 0.85rem;
+}
+
+.bp_inline_code_end {
+  padding-right: 0.35rem;
+  white-space: nowrap;
+  color: var(--bp-color-text-muted);
+  font-size: 0.72rem;
 }
 
 .bp_code_panel .bp_external_decl_line {
@@ -1452,20 +1472,20 @@ a.bp_relation_target:hover {
   display: none;
 }
 
-.bp_external_decl_origin {
+.bp_code_origin {
   color: inherit;
   text-decoration: none;
 }
 
-a.bp_external_decl_origin {
+a.bp_code_origin {
   border-bottom: 1px dotted var(--bp-color-text-faint);
 }
 
-a.bp_external_decl_origin::after {
+a.bp_code_origin::after {
   content: " ↗";
 }
 
-a.bp_external_decl_origin:hover {
+a.bp_code_origin:hover {
   color: var(--bp-color-text-strong);
   border-bottom-style: solid;
 }

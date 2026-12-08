@@ -19,6 +19,7 @@ import VersoBlueprint.Lean
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
 import VersoBlueprint.Resolve
+import VersoBlueprint.RuntimeCache
 import VersoBlueprint.TeX
 import VersoBlueprint.TraversalIndex
 
@@ -52,6 +53,19 @@ private partial def previewCodeBlocks
           previewCodeBlocks id contents
       | _ =>
         #[block]
+
+/-- The origin of code written in the blueprint: "source", linked to the block's pinned lines in
+the blueprint's own file. -/
+private def inlineCodeOrigin (cdata : InlineCodeData) : IO Output.Html := do
+  let locations := cdata.declarations.filterMap (·.sourceLocation.location)
+  let some first := locations[0]? | return .empty
+  let startLine := locations.foldl (fun line loc => min line loc.range.start.line) first.range.start.line
+  let endLine := locations.foldl (fun line loc => max line loc.range.end.line) first.range.end.line
+  let fragment := if endLine > startLine then s!"#L{startLine + 1}-L{endLine + 1}" else s!"#L{startLine + 1}"
+  let root := (← IO.currentDir).toString ++ "/"
+  let path := if first.path.startsWith root then (first.path.drop root.length).toString else first.path
+  let href? := (← RuntimeCache.pinnedUrl? first.path).map (· ++ fragment)
+  return codeOriginHtml "source" path href?
 
 block_extension Block.informalCode (data : InlineCodeData) where
   data := toJson data
@@ -118,7 +132,14 @@ block_extension Block.informalCode (data : InlineCodeData) where
           (CodeSummary.ComputedData.ofInlineBlocks #[cdata])
           getDeclHref
       let panelAttrs := attrs.push ("data-bp-proof-fold", if foldProofs then "on" else "off")
-      let panelBody := .seq (← blocks.mapM goB)
+      let origin ← inlineCodeOrigin cdata
+      let code : Output.Html := .seq (← blocks.mapM goB)
+      let panelBody := {{
+        <div class="bp_inline_code_rows">
+          <div class="bp_inline_code_body">{{code}}</div>
+          <span class="bp_inline_code_end">{{origin}}</span>
+        </div>
+      }}
       pure <| mkCodePanel panelHeader panelSummary.summaryTitle panelSummary.indicator panelBody panelAttrs
         (folded := foldCodeBlock)
 

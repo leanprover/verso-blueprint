@@ -78,14 +78,8 @@ private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System
 
 private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
     (range? : Option Lean.DeclarationRange) : IO (Option String) := do
-  let sourcePath := absoluteSourcePath workspaceRoot sourcePath
-  let some gitRoot ← gitRootForSource? sourcePath
-    | return none
-  let some repoInfo ← RuntimeCache.cachedGitRepoInfo? gitRoot (Git.repositoryInfoAtRoot? gitRoot)
-    | return none
-  let relPath := (workspaceRelativeSourcePath? repoInfo.root sourcePath).getD sourcePath.toString
   let fragment := sourceLineFragment? range? |>.getD ""
-  pure <| some s!"{repoInfo.githubUrl}/blob/{repoInfo.commit}/{relPath}{fragment}"
+  return (← RuntimeCache.pinnedUrl? (absoluteSourcePath workspaceRoot sourcePath)).map (· ++ fragment)
 
 private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath)
