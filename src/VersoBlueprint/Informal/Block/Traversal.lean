@@ -84,10 +84,18 @@ private def registerExternalCodePreview
     (id : Verso.Multi.InternalId)
     (decl : Data.ExternalRef) :
     m Unit := do
+  let state ← get
   let codePreviewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.canonical
-  let codePreviewData := toJson (LeanCodePreview.Entry.ofExternalDecl decl.canonical decl)
-  let existingCodePreview? := Informal.TraversalIndex.LeanCodePreviews.object? (← get) codePreviewKey
-  if shouldWritePreviewData existingCodePreview? id then
+  let canonicalDecl := LeanCodePreview.canonicalExternalDeclRef state decl
+  let codePreviewData := toJson (LeanCodePreview.Entry.ofExternalDecl decl.canonical canonicalDecl)
+  let existingCodePreview? := Informal.TraversalIndex.LeanCodePreviews.object? state codePreviewKey
+  let existingDecl? :=
+    match Informal.TraversalIndex.LeanCodePreviews.entry? state codePreviewKey with
+    | some { source := .externalDecl existingDecl, .. } => some existingDecl
+    | _ => none
+  let upgradeExisting :=
+    existingDecl?.isSome && LeanCodePreview.shouldUpgradeExternalDecl existingDecl? canonicalDecl
+  if shouldWritePreviewData existingCodePreview? id || upgradeExisting then
     modify λ s => Informal.TraversalIndex.LeanCodePreviews.saveData s codePreviewKey codePreviewData
   if existingCodePreview?.isNone then
     let path := (← read).path

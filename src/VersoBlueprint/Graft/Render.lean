@@ -15,12 +15,20 @@ namespace Informal.Graft
 open Verso.Output
 open Verso.Output.Html
 
-/-- The facet owns the captured checks for declarations in its rendered panel. -/
+/-- The facet owns the authored spellings, captured checks, and render status
+for external declarations in its rendered panel, while preserving any missing-HTML
+diagnostic synthesized on `facts`. -/
 def withFacetExternalChecks (facts : Informal.BlockCodeData)
     (facet : Option Informal.BlockCodeData) : Informal.BlockCodeData :=
-  let checks := (facet.getD {}).externalChecks.filter fun (name, _) =>
-    facts.externalDecls.any (·.canonical == name)
-  { facts with externalChecks := checks }
+  let facetData := facet.getD {}
+  let externalDecls := facts.externalDecls.map fun decl =>
+    match facetData.externalDecls.find? (·.canonical == decl.canonical) with
+    | some facetDecl =>
+      { facetDecl with renderError? := facetDecl.renderError? <|> decl.renderError? }
+    | none => decl
+  let checks := facetData.externalChecks.filter fun (name, _) =>
+    externalDecls.any (·.canonical == name)
+  { facts with externalDecls, externalChecks := checks }
 
 public structure RenderContext where
   manifestIndex? : Option Informal.PreviewManifest.Index := none
@@ -58,10 +66,24 @@ public def renderedContent?
       let codeData := codeEntries.foldl (init := ({} : Informal.BlockCodeData)) fun facts (key, _) =>
         let data := ctx.manifestIndex?.bind (·.findEntry? key) |>.bind (·.codeData)
         facts.append (data.getD {})
+      let facetDisplayDecls : Array Informal.Data.ExternalRef :=
+        (entry.codeData.map (·.displayExternalDecls)).getD #[]
+      let codeBodies := codeEntries.map fun (key, html) =>
+        let override? : Option Html := do
+          let codeEntry ← ctx.manifestIndex?.bind (·.findEntry? key)
+          guard (codeEntry.targetKind == Informal.PreviewManifest.EntryKind.leanDecl)
+          let facetDecl ← facetDisplayDecls.find? (·.canonical == codeEntry.label)
+          if !facetDecl.present || facetDecl.renderError?.isSome then
+            some (Informal.ExternalCode.renderPreviewHtml #[facetDecl] (fun _ => none))
+          else
+            some (Informal.PreviewManifest.BlockRender.htmlFragment
+              (Informal.replaceExternalDeclHeaderBadge html
+                (Informal.ExternalCode.headerBadgeForDecl facetDecl)))
+        override?.getD (Informal.PreviewManifest.BlockRender.htmlFragment html)
       pure <| some {
         assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
         body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
-        codeBodies := codeEntries.map fun (_, html) => Informal.PreviewManifest.BlockRender.htmlFragment html
+        codeBodies
         codeData := withFacetExternalChecks codeData entry.codeData
       }
 

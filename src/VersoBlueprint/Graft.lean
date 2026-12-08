@@ -78,20 +78,27 @@ private def renderLeanCodePreviewBody?
     (goB : Doc.Block Verso.Genre.Manual → Doc.Html.HtmlT Verso.Genre.Manual m Html)
     (state : TraverseState)
     (id : Verso.Multi.InternalId)
-    (label : Name)
-    (key : String)
-    (adoptedDocstring? : Option Name := none) :
+    (resolved : RenderingResolution.Facet)
+    (key : String) :
     Doc.Html.HtmlT Verso.Genre.Manual m (Option (Html × Informal.BlockCodeData)) := do
   let some panel ← ExtensionDecode.report? (RenderingResolution.codePanelByKey state key)
     | pure none
-  let body ← match panel.preview.source with
-    | .inlineBlocks _label blocks _sourceLocation => renderManualBlocks goB blocks
+  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+  let (body, facts) ← match panel.preview.source with
+    | .inlineBlocks _label blocks _sourceLocation =>
+      pure (← renderManualBlocks goB blocks, panel.facts)
     | .externalDecl decl =>
-      pure (Informal.ExternalCode.renderPreviewHtml #[decl]
-        (Informal.Resolve.resolveInformalDeclHref? state label)
-        (fun decl => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id decl.canonical)
-        adoptedDocstring?)
-  pure <| some (body, panel.facts)
+      let facetDecl :=
+        (resolved.data.codeData.bind fun code =>
+          code.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+      let facetDecl := Informal.ExternalCode.withResolvedRenderError lookupHtml facetDecl
+      let body := Informal.ExternalCode.renderPreviewHtml #[facetDecl]
+        lookupHtml
+        (Informal.Resolve.resolveInformalDeclHref? state resolved.preview.label)
+        (fun d => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id d.canonical)
+        resolved.data.shownAdoptedDocstring?
+      pure (body, { externalDecls := #[facetDecl] })
+  pure <| some (body, facts)
 
 private def renderLeanCodeBodies
     [Monad m]
@@ -104,8 +111,7 @@ private def renderLeanCodeBodies
   let mut bodies := #[]
   let mut facts := {}
   for key in RenderingResolution.codePreviewKeys state resolved do
-    match ← renderLeanCodePreviewBody? goB state id resolved.preview.label key
-        resolved.data.shownAdoptedDocstring? with
+    match ← renderLeanCodePreviewBody? goB state id resolved key with
     | none => pure ()
     | some (body, codeData) =>
         if PreviewResources.htmlIsBlank body then

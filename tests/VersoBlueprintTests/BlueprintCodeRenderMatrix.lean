@@ -50,7 +50,7 @@ private def renderFailedExternalRef (name : Lean.Name) (kind : Data.DeclarationK
       present := true
       kind
       provedStatus := some .proved
-      render := .error (.exception name "synthetic render failure")
+      renderError? := some (.exception name "synthetic render failure")
   }
 
 private def statementData (label : Name) (kind : Data.NodeKind) (source : Option BlockCodeData) : BlockData :=

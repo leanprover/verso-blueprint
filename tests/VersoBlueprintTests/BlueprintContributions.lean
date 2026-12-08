@@ -102,7 +102,7 @@ private def snapshotA := { a with nativeAssociations := BlueprintNativeFixture.a
   (ExternalRef.ofName `declA .blueprintAttr) with
   provedStatus := some (.incomplete { knownSorry := #[{ location := .proof }] })
   provenance := .inWorkspace `A "formalization.lean"
-  render := .ok { html := "proof with sorry", hoverPayloads := #[⟨7, "type info"⟩] }
+  renderError? := none
 }] }
 #guard rejects `shared [a, snapshotA] [(a.id, [a, snapshotA])] []
 -- Different contribution IDs retain BOTH snapshots as support. Status arbitration
@@ -145,14 +145,14 @@ private def unverifiedProof : Record := { proofA with nativeAssociations := Blue
     | _ => false
 
 -- Collision diagnostics name only the changed snapshot fields, including a
--- render-content difference without embedding the rendered HTML itself.
+-- render-error difference.
 private def diagnosticSnapshotA : Record := { a with
   nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .directiveLean) with
     present := false
     provedStatus := some (.incomplete { knownSorry := #[{ location := .proof }] })
     provenance := .outWorkspace `Snapshot "snapshot.lean"
     sourceHref? := some "https://example.invalid/snapshot"
-    render := .ok { html := "diagnostic HTML must stay out of the message", hoverPayloads := #[] } }]
+    renderError? := none }]
   source := some { path := "Snapshot.lean", range := default } }
 
 private def collisionMessagesFor (records : List Record) : Array String :=
@@ -169,8 +169,7 @@ private def collisionMessagesFor (records : List Record) : Array String :=
       messages.any (·.contains "registration source") &&
       messages.any (·.contains "source metadata") &&
       messages.any (·.contains "status (") &&
-      messages.any (·.contains "render differs (") &&
-      !messages.any (·.contains "diagnostic HTML must stay out of the message")
+      messages.any (·.contains "render differs (")
 
 -- Formatting says only how many sorry locations were observed, so the typed
 -- snapshot comparison must run before that lossy diagnostic projection.
@@ -182,19 +181,17 @@ private def differentSorryLocationSnapshotA : Record := { snapshotA with
 #guard collisionMessagesFor [a, diagnosticSnapshotA] ==
   collisionMessagesFor [diagnosticSnapshotA, a]
 
--- Ordering uses complete evidence even when only equal-length rendered bodies differ.
+-- Ordering uses complete evidence even when only equal-length render error messages differ.
 private def renderOnlySnapshotA : Record := { a with
   nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .blueprintAttr) with
-    render := .ok { html := "same-length-A", hoverPayloads := #[] } }] }
+    renderError? := some (.exception `declA "same-length-A") }] }
 private def renderOnlySnapshotB : Record := { renderOnlySnapshotA with
   nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declA .blueprintAttr) with
-    render := .ok { html := "same-length-B", hoverPayloads := #[] } }] }
+    renderError? := some (.exception `declA "same-length-B") }] }
 #guard collisionMessagesFor [renderOnlySnapshotA, renderOnlySnapshotB] ==
   collisionMessagesFor [renderOnlySnapshotB, renderOnlySnapshotA]
 #guard let messages := collisionMessagesFor [renderOnlySnapshotA, renderOnlySnapshotB]
-  messages.any (·.contains "render differs (ok → ok)") &&
-    !messages.any (·.contains "same-length-A") &&
-    !messages.any (·.contains "same-length-B")
+  messages.any (·.contains "render differs (")
 
 private def missingB := { b with nativeAssociations := BlueprintNativeFixture.associations `shared `statement #[{ (ExternalRef.ofName `declB) with present := false }] }
 #guard accepts `shared [a, missingB] [`declA] none [a, missingB]

@@ -236,9 +236,10 @@ private def htmlTestContext :
     let opts ← Lean.getOptions
     let add ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
     let mul ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.mul)
-    let adopted := Informal.ExternalCode.renderPreviewHtml #[add, mul]
+    let lookupHtml := Informal.externalDeclHtmlLookup? (← Lean.getEnv)
+    let adopted := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupHtml
       (adoptedDocstring? := some `Nat.add) |>.render
-    let plain := Informal.ExternalCode.renderPreviewHtml #[add, mul] |>.render
+    let plain := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupHtml |>.render
     let rows (html : String) := (html.splitOn "<li ").drop 1
     let adoptedRows := rows adopted
     pure <|
@@ -255,18 +256,19 @@ private def htmlTestContext :
   show Lean.CoreM Bool from do
     let opts ← Lean.getOptions
     let ref ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
+    let lookupHtml := Informal.externalDeclHtmlLookup? (← Lean.getEnv)
     let some payloadCount :=
-      (match ref.render with
-      | .ok rendered =>
+      (match ref.renderError?, lookupHtml ref.canonical with
+      | none, some rendered =>
         if rendered.hoverPayloads.any (fun payload => payload.html.contains "class=\"docstring\"") then
           some rendered.hoverPayloads.size
         else
           none
-      | .error _ => none)
+      | _, _ => none)
       | return false
-    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] |>.render
+    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupHtml |>.render
     let (cacheHtml, cacheHoverState) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {}
+      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {} lookupHtml
     let cacheHtml := cacheHtml.render
     let renderPage (decls : Array Informal.Data.ExternalRef) :
         Verso.Doc.Html.HtmlT Verso.Genre.Manual Id Verso.Output.Html :=
@@ -275,6 +277,7 @@ private def htmlTestContext :
         "Lean declarations"
         .empty
         decls
+        lookupHtml
         (fun _ => none)
     let result :
         Verso.Output.Html × Verso.Code.Hover.State Verso.Output.Html :=
@@ -287,14 +290,14 @@ private def htmlTestContext :
         kind := .thm
         provedStatus := some .proved
         sourceHref? := some "https://example.invalid/Lean.lean#L7"
-        render := .error (.exception `Ext.external.strategy_render_fail "synthetic render failure")
+        renderError? := some (.exception `Ext.external.strategy_render_fail "synthetic render failure")
     }
     let expectedError :=
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
     let previewErrorHtml :=
-      Informal.ExternalCode.renderPreviewHtml #[failedRef] |>.render
+      Informal.ExternalCode.renderPreviewHtml #[failedRef] lookupHtml |>.render
     let (cacheErrorHtml, _) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {}
+      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {} lookupHtml
     let cacheErrorHtml := cacheErrorHtml.render
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
@@ -339,26 +342,27 @@ private def htmlTestContext :
       (Informal.Data.ExternalRef.ofName `Nat.add_assoc)
     let missing ← Informal.registerExternalRefAtCurrentDir opts
       (Informal.Data.ExternalRef.ofName `No.Such.Declaration)
+    let envAfter ← Lean.getEnv
+    let hasStored (ref : Informal.Data.ExternalRef) : Bool :=
+      ref.renderError?.isNone && (Informal.externalDeclHtmlLookup? envAfter ref.canonical).isSome
     pure <|
       sameDef.present &&
-      sameDef.render.isOk &&
+      hasStored sameDef &&
       sameAbbrev.present &&
       sameAbbrev.kind == .defn &&
-      sameAbbrev.render.isOk &&
+      hasStored sameAbbrev &&
       sameUnsafeDef.present &&
       sameUnsafeDef.kind == .defn &&
-      sameUnsafeDef.render.isOk &&
+      hasStored sameUnsafeDef &&
       sameUnsafeAbbrev.present &&
       sameUnsafeAbbrev.kind == .defn &&
-      sameUnsafeAbbrev.render.isOk &&
+      hasStored sameUnsafeAbbrev &&
       importedDef.present &&
-      importedDef.render.isOk &&
+      hasStored importedDef &&
       importedThm.present &&
-      importedThm.render.isOk &&
+      hasStored importedThm &&
       !missing.present &&
-      (match missing.render with
-      | .error _ => true
-      | .ok _ => false)
+      missing.renderError?.isSome
 
 /-- Presentation links resolve through the workspace without Lake trace inputs. -/
 private def importedSourceLinkControl : CoreM Bool := do
@@ -837,5 +841,156 @@ private def registrationOrderIndependenceTest : CoreM Bool := do
 /-- info: true -/
 #guard_msgs in
 #eval registrationOrderIndependenceTest
+
+/-- Canonical external declaration rendering must be invariant to chapter-local
+`pp.*` options (such as `pp.universes`), open declarations, and current namespace,
+must emit `externalDeclHeaderOriginSlot` instead of baking `sourceLinkTemplate`,
+and must never bake chapter-local `data-bp-tex-prelude`. -/
+private def canonicalOptionAndScopeInvarianceTest : CoreM Bool := do
+  let env ← getEnv
+  let some cinfo := env.find? `List.map | return false
+  let renderUnder (opts : Options) (ns : Name) (opens : List OpenDecl) :
+      CoreM (Option Informal.ExternalDeclRenderedHtml) := do
+    let res ← withOptions (fun _ => opts) <|
+      withTheReader Core.Context (fun ctx => { ctx with currNamespace := ns, openDecls := opens }) <|
+        (Informal.renderDeclHtmlDirectFromInfoE `List.map cinfo
+          (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run'
+    return res.toOption
+  let optsDefault := ({} : Options).setBool `pp.universes false
+  let optsUniverses := ({} : Options).setBool `pp.universes true |>.setBool `pp.explicit true
+  let some a ← renderUnder optsDefault .anonymous [] | return false
+  let some b ← renderUnder optsUniverses `CustomNs [.simple `List []] | return false
+  return a == b &&
+    a.html.contains Informal.externalDeclHeaderOriginSlot &&
+    !a.html.contains "data-bp-tex-prelude="
+
+/-- info: true -/
+#guard_msgs in
+#eval canonicalOptionAndScopeInvarianceTest
+
+/- Merging canonical `ExternalDeclHtml` entries across modules deduplicates equal
+payloads and reports unequal payloads with order-independent conflict diagnostics,
+including with three contributors (`A` and `C` identical, `B` differing). -/
+/-- info: true -/
+#guard_msgs in
+#eval
+  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>A</div>", hoverPayloads := #[] }
+  let htmlB : Informal.ExternalDeclRenderedHtml := { html := "<div>B</div>", hoverPayloads := #[] }
+  let entryA : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModA, rendered := htmlA }
+  let entryB1 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlA }
+  let entryB2 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlB }
+  let entryC : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModC, rendered := htmlA }
+  let insertAll (entries : List Informal.ExternalDeclHtmlEntry) : Informal.ExternalDeclHtmlState :=
+    entries.foldl Informal.ExternalDeclHtmlState.insert {}
+  let dedupAB := insertAll [entryA, entryB1]
+  let dedupBA := insertAll [entryB1, entryA]
+  let conflictABC := insertAll [entryA, entryB2, entryC]
+  let conflictBCA := insertAll [entryB2, entryC, entryA]
+  let conflictCBA := insertAll [entryC, entryB2, entryA]
+  let expectedConflict : Informal.ExternalDeclHtmlConflict := {
+    decl := `List.map, firstModule := `ModA, secondModule := `ModB
+  }
+  dedupAB.conflicts.isEmpty &&
+    dedupBA.conflicts.isEmpty &&
+    (dedupAB.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == htmlA) &&
+    (dedupBA.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == htmlA) &&
+    conflictABC.conflicts == #[expectedConflict] &&
+    conflictBCA.conflicts == #[expectedConflict] &&
+    conflictCBA.conflicts == #[expectedConflict]
+
+/- `ExternalDeclHtml.install` replaces its traversal domain cleanly, including
+when installing an empty model after a populated one. -/
+/-- info: true -/
+#guard_msgs in
+#eval
+  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>Nat.add</div>", hoverPayloads := #[] }
+  let storeA := Informal.RenderExternalDeclHtml.ofEntries #[(`Nat.add, htmlA)]
+  let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
+  let withA := Informal.TraversalIndex.ExternalDeclHtml.install initial storeA
+  let withEmpty := Informal.TraversalIndex.ExternalDeclHtml.install withA {}
+  Informal.TraversalIndex.ExternalDeclHtml.lookup? withA `Nat.add == some htmlA &&
+    (Informal.TraversalIndex.ExternalDeclHtml.lookup? withEmpty `Nat.add).isNone
+
+/-- Project-owned `refreshExternalRefSourceHref` + `externalDeclHeaderSourceOfRef?`
+splices the resolved origin link into the header slot, while `present = false` and
+explicit `renderError?` always take precedence over stored canonical HTML. -/
+private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
+  let workspace ← Informal.workspaceRoot
+  let optsChapter := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://chapter.example.invalid/{module}#L{line}"
+  let optsProject := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://project.example.invalid/{module}#L{line}"
+  let ref ← Informal.registerExternalRef optsChapter workspace
+    (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+  let refreshed ← liftM <| Informal.refreshExternalRefSourceHref optsProject workspace ref
+  let lookupHtml := Informal.externalDeclHtmlLookup? (← getEnv)
+  let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupHtml).render
+  let missingOccurrence := { refreshed with present := false }
+  let missingHtml := (Informal.ExternalCode.renderPreviewHtml #[missingOccurrence] lookupHtml).render
+  let erroredOccurrence := { refreshed with
+    renderError? := some (.exception refreshed.canonical "occurrence error") }
+  let erroredHtml := (Informal.ExternalCode.renderPreviewHtml #[erroredOccurrence] lookupHtml).render
+  return (ref.sourceHref?.any (·.contains "chapter.example.invalid")) &&
+    (refreshed.sourceHref?.any (·.contains "project.example.invalid")) &&
+    rendered.contains "https://project.example.invalid/" &&
+    !rendered.contains "https://chapter.example.invalid/" &&
+    !rendered.contains Informal.externalDeclHeaderOriginSlot &&
+    missingHtml.contains "declaration not found" &&
+    erroredHtml.contains "occurrence error"
+
+/-- info: true -/
+#guard_msgs in
+#eval projectSourceLinkAndOccurrencePrecedenceTest
+
+namespace CanonicalDeclNsFixture
+
+/-- Sample namespaced definition. -/
+def sampleDef : Nat := 1
+
+/-- Sample namespaced inductive. -/
+inductive SampleStage where
+  /-- Initial stage. -/
+  | initial
+  /-- Next stage. -/
+  | step (n : Nat)
+
+end CanonicalDeclNsFixture
+
+/-- Rendering a namespaced declaration pins `currNamespace` to its defining namespace:
+top-level signatures still preserve the muted full namespace (`bp_decl_namespace`),
+inductive constructors keep concise single-line return types (`initial : SampleStage`),
+and output is byte-identical regardless of chapter-local `open` or `pp.*` options. -/
+private def canonicalDefiningNamespaceTest : MetaM Unit := do
+  let env ← getEnv
+  let some defInfo := env.find? ``CanonicalDeclNsFixture.sampleDef
+    | throwError "missing sampleDef"
+  let some indInfo := env.find? ``CanonicalDeclNsFixture.SampleStage
+    | throwError "missing SampleStage"
+  let .ok defHtml ← Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.sampleDef defInfo
+    | throwError "render sampleDef failed"
+  let .ok indOutside ← Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.SampleStage indInfo
+    | throwError "render SampleStage failed"
+  let .ok indOpened ←
+    withTheReader Core.Context
+      (fun ctx => { ctx with openDecls := [.simple `Verso.VersoBlueprintTests.ExternalDeclRender.CanonicalDeclNsFixture []] }) <|
+    withOptions (fun opts => opts.setBool `pp.universes true) <|
+      Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.SampleStage indInfo
+    | throwError "render SampleStage opened failed"
+  let indBody := indOutside.html
+  let ctorSection :=
+    match indBody.splitOn "<div class=\"constructor\">" with
+    | _ :: rest :: _ => rest
+    | _ => ""
+  unless defHtml.html.contains "bp_decl_namespace" && defHtml.html.contains "CanonicalDeclNsFixture." do
+    throwError "defHtml lost bp_decl_namespace: {defHtml.html}"
+  unless indOutside == indOpened do
+    throwError "indOutside != indOpened"
+  unless ctorSection.contains ">initial<span" &&
+      ctorSection.contains ">SampleStage<span" &&
+      !ctorSection.contains "CanonicalDeclNsFixture.SampleStage<" &&
+      !ctorSection.contains ">SampleStage.initial<" do
+    throwError "ctorSection mismatch: {ctorSection}"
+
+#eval canonicalDefiningNamespaceTest
 
 end Verso.VersoBlueprintTests.ExternalDeclRender

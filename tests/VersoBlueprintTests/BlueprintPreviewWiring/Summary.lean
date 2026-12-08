@@ -125,19 +125,20 @@ private def sourceLocationOkWithPath
 #eval
   show IO Bool from do
     let (out, st) ← renderManualDocHtmlStringAndState manualImpls externalDocstringDedupDoc
-    let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey
-      `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.externalDocstringDedupDecl
+    let declName := `Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared.externalDocstringDedupDecl
+    let previewKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey declName
     let previewEntries := Informal.TraversalIndex.LeanCodePreviews.entries st
     let previewData? := previewEntries[0]?.bind fun
       | .ok stored => some (Lean.toJson stored.data).compress
       | .error _ => none
+    let storedHtml? := (Informal.TraversalIndex.ExternalDeclHtml.lookup? st declName).map (·.html)
     pure (
       countSubstr out s!"data-bp-preview-key=\"{previewKey}\"" >= 2 &&
       previewEntries.size == 1 &&
-      match previewData? with
-      | some previewData =>
-        hasSubstr previewData "External declaration docstring dedup marker"
-      | none => false
+      (previewData?.any fun previewData =>
+        !hasSubstr previewData "External declaration docstring dedup marker") &&
+      (storedHtml?.any fun html =>
+        hasSubstr html "External declaration docstring dedup marker")
     )
 
 /-- info: true -/

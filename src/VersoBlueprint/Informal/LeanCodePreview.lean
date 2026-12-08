@@ -65,6 +65,26 @@ def Entry.ofInlineBlocks
 def Entry.ofExternalDecl (target : Name) (decl : Informal.Data.ExternalRef) : Entry :=
   { target := target.eraseMacroScopes, source := .externalDecl decl }
 
+/-- Normalize an external declaration reference for the shared canonical preview:
+always use the canonical name, and do not let one occurrence's explicit render error
+poison the shared hover when canonical rendered HTML is available in `state`. -/
+def canonicalExternalDeclRef (state : Verso.Genre.Manual.TraverseState)
+    (decl : Informal.Data.ExternalRef) : Informal.Data.ExternalRef :=
+  let hasStoredHtml := (Informal.TraversalIndex.ExternalDeclHtml.lookup? state decl.canonical).isSome
+  { decl with
+    written := decl.canonical
+    renderError? := if decl.present && hasStoredHtml then none else decl.renderError? }
+
+/-- True when `incoming` strictly improves an existing stored canonical preview
+(absent -> present, or errored -> error-free). -/
+def shouldUpgradeExternalDecl (existing? : Option Informal.Data.ExternalRef)
+    (incoming : Informal.Data.ExternalRef) : Bool :=
+  match existing? with
+  | none => true
+  | some existing =>
+    (!existing.present && incoming.present) ||
+    (existing.present && incoming.present && existing.renderError?.isSome && incoming.renderError?.isNone)
+
 def title (decl : Name) : String :=
   s!"Lean declaration {decl}"
 
@@ -81,6 +101,7 @@ def renderWithState
       (logError := logError) (hoverState := hoverState)
   | .externalDecl decl =>
     let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
+      (Informal.TraversalIndex.ExternalDeclHtml.lookup? state)
     pure { html, hoverState }
 
 end Informal.LeanCodePreview

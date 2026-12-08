@@ -58,6 +58,205 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     );
   }
 
+  function externalDeclRenderErrorMessage(renderError, canonical) {
+    if (typeof renderError === "string") return renderError;
+    if (renderError && typeof renderError === "object") {
+      if (typeof renderError.moduleUnavailable === "string") {
+        return "module unavailable for " + renderError.moduleUnavailable;
+      }
+      if (renderError.moduleUnavailable && typeof renderError.moduleUnavailable === "object" &&
+          typeof renderError.moduleUnavailable.decl === "string") {
+        return "module unavailable for " + renderError.moduleUnavailable.decl;
+      }
+      if (renderError.exception && typeof renderError.exception === "object") {
+        const decl = typeof renderError.exception.decl === "string"
+          ? renderError.exception.decl
+          : (canonical || "");
+        const message = typeof renderError.exception.message === "string"
+          ? renderError.exception.message
+          : "";
+        return decl ? decl + ": " + message : message;
+      }
+    }
+    return canonical ? "module unavailable for " + canonical : "render failed";
+  }
+
+  function mergeProvedStatusConservative(left, right) {
+    if (left == null) return right;
+    if (right == null) return left;
+    if (left === "missing" || right === "missing") return "missing";
+    if (left === "axiomLike" || right === "axiomLike") return "axiomLike";
+    if (left === "proved") return right;
+    if (right === "proved") return left;
+    const leftInfo = left && typeof left === "object" && left.incomplete ? left.incomplete : {};
+    const rightInfo = right && typeof right === "object" && right.incomplete ? right.incomplete : {};
+    const leftSorry = Array.isArray(leftInfo.knownSorry) ? leftInfo.knownSorry : [];
+    const rightSorry = Array.isArray(rightInfo.knownSorry) ? rightInfo.knownSorry : [];
+    const leftUnverified = Array.isArray(leftInfo.unverified) ? leftInfo.unverified : [];
+    const rightUnverified = Array.isArray(rightInfo.unverified) ? rightInfo.unverified : [];
+    return {
+      incomplete: {
+        knownSorry: leftSorry.concat(rightSorry),
+        unverified: leftUnverified.concat(rightUnverified)
+      }
+    };
+  }
+
+  function effectiveExternalDeclStatus(manifestEntry, facetDecl) {
+    if (!facetDecl || facetDecl.present === false) return "missing";
+    const checks =
+      manifestEntry &&
+      manifestEntry.codeData &&
+      Array.isArray(manifestEntry.codeData.externalChecks)
+        ? manifestEntry.codeData.externalChecks
+        : [];
+    let hasCheck = false;
+    /** @type {any} */
+    let mergedCheck = null;
+    for (let i = 0; i < checks.length; i += 1) {
+      const entry = checks[i];
+      if (!Array.isArray(entry) || entry.length < 2) continue;
+      if (entry[0] !== facetDecl.canonical) continue;
+      hasCheck = true;
+      mergedCheck = mergeProvedStatusConservative(mergedCheck, entry[1]);
+    }
+    if (hasCheck) {
+      return mergedCheck == null ? { incomplete: { knownSorry: [], unverified: [] } } : mergedCheck;
+    }
+    return facetDecl.provedStatus === undefined ? null : facetDecl.provedStatus;
+  }
+
+  function headerBadgeForExternalDecl(present, status) {
+    if (present === false || status === "missing") {
+      return {
+        className: "bp_external_decl_missing",
+        markSuffix: "missing",
+        symbol: "!",
+        title: "a Lean declaration named here was not found"
+      };
+    }
+    if (status == null) {
+      return {
+        className: "bp_external_decl_awaiting",
+        markSuffix: "awaiting",
+        symbol: "…",
+        title: "the declaration awaits capture"
+      };
+    }
+    if (status === "proved") {
+      return {
+        className: "bp_external_decl_ok",
+        markSuffix: "proved",
+        symbol: "✓",
+        title: "complete: the Lean code checks, and so does everything it relies on"
+      };
+    }
+    if (status === "axiomLike") {
+      return {
+        className: "bp_external_decl_sorry",
+        markSuffix: "axiom",
+        symbol: "A",
+        title: "relies on an axiom-like declaration, so it is assumed rather than proved"
+      };
+    }
+    const info = status && typeof status === "object" && status.incomplete ? status.incomplete : {};
+    const knownSorry = Array.isArray(info.knownSorry) ? info.knownSorry : [];
+    const direct = knownSorry.some(function (item) {
+      return item && typeof item === "object" && item.origin === "direct";
+    });
+    const dependency = knownSorry.some(function (item) {
+      return item && typeof item === "object" && item.origin === "dependency";
+    });
+    const headerText = direct
+      ? "contains sorry"
+      : (dependency ? "depends on sorry" : (knownSorry.length > 0 ? "sorry detected" : "unverified"));
+    return {
+      className: "bp_external_decl_sorry",
+      markSuffix: "warning",
+      symbol: "⚠",
+      title: "the Lean code is unfinished (" + headerText + ")"
+    };
+  }
+
+  function replaceExternalDeclHeaderBadge(html, badge) {
+    const startNeedle = "<span class=\"bp_external_status_badge bp_external_decl_header_status ";
+    const innerSpan = "<span class=\"bp_code_status_symbol\">";
+    const closeSpan = "</span>";
+    const startIdx = html.indexOf(startNeedle);
+    if (startIdx < 0) return html;
+    const innerIdx = html.indexOf(innerSpan, startIdx + startNeedle.length);
+    if (innerIdx < 0) return html;
+    const close1Idx = html.indexOf(closeSpan, innerIdx + innerSpan.length);
+    if (close1Idx < 0) return html;
+    const close2Idx = html.indexOf(closeSpan, close1Idx + closeSpan.length);
+    if (close2Idx < 0) return html;
+    const replacement =
+      "<span class=\"bp_external_status_badge bp_external_decl_header_status " +
+      escapeHtml(badge.className) + " bp_code_link_status_" + escapeHtml(badge.markSuffix) +
+      "\" title=\"" + escapeHtml(badge.title) +
+      "\"><span class=\"bp_code_status_symbol\">" + escapeHtml(badge.symbol) + "</span></span>";
+    return html.slice(0, startIdx) + replacement + html.slice(close2Idx + closeSpan.length);
+  }
+
+  function applyOccurrenceExternalDeclOverride(manifestEntry, codeEntry, cachedHtml) {
+    if (!codeEntry || codeEntry.targetKind !== "leanDecl") return cachedHtml;
+    const decls =
+      manifestEntry &&
+      manifestEntry.codeData &&
+      Array.isArray(manifestEntry.codeData.externalDecls)
+        ? manifestEntry.codeData.externalDecls
+        : [];
+    const facetDecl = decls.find(function (decl) {
+      return decl && typeof decl === "object" && decl.canonical === codeEntry.label;
+    });
+    if (!facetDecl) return cachedHtml;
+    const written =
+      typeof facetDecl.written === "string" && facetDecl.written
+        ? facetDecl.written
+        : (typeof facetDecl.canonical === "string" ? facetDecl.canonical : String(codeEntry.label || ""));
+    if (facetDecl.present === false) {
+      return (
+        "<ul class=\"bp_code_hover_list bp_external_decl_list\">" +
+        "<li class=\"bp_external_decl_item\">" +
+        "<div class=\"bp_external_decl_head\"><code>" + escapeHtml(written) + "</code>" +
+        "<span class=\"bp_external_decl_missing\">not found</span></div>" +
+        "<pre class=\"bp_external_decl_stmt bp_code_hover_none\">" +
+        "declaration not found (not present in Lean environment at registration)</pre>" +
+        "</li></ul>"
+      );
+    }
+    const renderError =
+      Object.prototype.hasOwnProperty.call(facetDecl, "renderError?")
+        ? facetDecl["renderError?"]
+        : facetDecl.renderError;
+    if (renderError !== undefined && renderError !== null) {
+      const message = externalDeclRenderErrorMessage(renderError, facetDecl.canonical);
+      const rawHref =
+        Object.prototype.hasOwnProperty.call(facetDecl, "sourceHref?")
+          ? facetDecl["sourceHref?"]
+          : facetDecl.sourceHref;
+      const sourceHtml =
+        typeof rawHref === "string" && rawHref
+          ? "<span class=\"bp_external_decl_rendered_source\"><a class=\"bp_code_link\" href=\"" +
+            escapeHtml(rawHref) + "\">open source</a></span>"
+          : "";
+      return (
+        "<ul class=\"bp_code_hover_list bp_external_decl_list\">" +
+        "<li class=\"bp_external_decl_item\">" +
+        "<div class=\"bp_external_decl_head\"><code>" + escapeHtml(written) + "</code>" +
+        "<span class=\"bp_external_decl_error\">render failed</span></div>" +
+        "<pre class=\"bp_external_decl_stmt bp_external_decl_render_error\">Render failed: " +
+        escapeHtml(message) + "</pre>" +
+        "<div class=\"bp_external_decl_meta bp_external_decl_rendered_meta\">" +
+        "<span class=\"bp_external_status_badge bp_external_decl_footer_status bp_external_decl_error\">render failed</span>" +
+        sourceHtml + "</div></li></ul>"
+      );
+    }
+    const status = effectiveExternalDeclStatus(manifestEntry, facetDecl);
+    const badge = headerBadgeForExternalDecl(facetDecl.present !== false, status);
+    return replaceExternalDeclHeaderBadge(cachedHtml, badge);
+  }
+
   export async function resolveBlueprintPreview(previewKey, options) {
     const key = typeof previewKey === "string" ? previewKey.trim() : "";
     if (!key) {
@@ -102,7 +301,11 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
             (codeEntry.targetKind !== "leanDecl" && codeEntry.targetKind !== "inlineLeanCode")) {
           return "";
         }
-        return readHtml(await loadHtmlCacheEntry(codeKey, options));
+        const cachedHtml = readHtml(await loadHtmlCacheEntry(codeKey, options));
+        if (!cachedHtml) {
+          return "";
+        }
+        return applyOccurrenceExternalDeclOverride(manifestEntry, codeEntry, cachedHtml);
       }));
       html = fragments.length > 0 && fragments.every(body => body.length > 0)
         ? fragments.join("\n") : "";

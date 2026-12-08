@@ -129,21 +129,6 @@ private def dropLakePackagesPrefix? (pathText : String) : Option String :=
   | _ :: rest :: _ => dropFirstPathComponent? rest
   | _ => none
 
-private def elegantSourcePath (workspaceRoot : System.FilePath)
-    (moduleName? : Option Lean.Name) (sourcePath : System.FilePath) : String :=
-  let relPath := (workspaceRelativeSourcePath? workspaceRoot sourcePath).getD sourcePath.toString
-  match dropLakePackagesPrefix? relPath with
-  | some path => path
-  | none =>
-    match moduleName? with
-    | some moduleName =>
-      let modulePath := moduleSourcePathText moduleName
-      if relPath.endsWith modulePath then
-        modulePath
-      else
-        modulePath
-    | none => relPath
-
 private def currentSourcePath? (workspaceRoot : System.FilePath) : Lean.CoreM (Option System.FilePath) := do
   let fileName ← Lean.getFileName
   if fileName.isEmpty || fileName.startsWith "<" then
@@ -650,12 +635,10 @@ private def sourcePathForModule? (workspaceRoot : System.FilePath)
 
 /-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
 toolchain's own modules, and "source" for this project. -/
-private def externalDeclOrigin (workspaceRoot : System.FilePath) (moduleName? : Option Lean.Name)
-    (sourcePath? : Option System.FilePath) : String :=
-  let relPath? := sourcePath?.map fun path =>
-    (workspaceRelativeSourcePath? workspaceRoot path).getD path.toString
-  let package? := relPath?.bind fun relPath =>
-    match relPath.splitOn ".lake/packages/" with
+private def externalDeclOriginFromParts (inWorkspace : Bool) (moduleName? : Option Lean.Name)
+    (sourcePath? : Option String) : String :=
+  let package? := sourcePath?.bind fun path =>
+    match path.splitOn ".lake/packages/" with
     | _ :: rest :: _ => (rest.splitOn "/").head?
     | _ => none
   match package? with
@@ -663,28 +646,154 @@ private def externalDeclOrigin (workspaceRoot : System.FilePath) (moduleName? : 
   | none =>
     let root := (moduleName?.map (·.getRoot)).getD .anonymous
     if [`Init, `Std, `Lean, `Lake].contains root then "Lean core"
-    else if sourcePath?.any (isPathInWorkspace workspaceRoot) then "source"
+    else if inWorkspace then "source"
     else if root.isAnonymous then "source" else root.toString
 
-private def externalDeclHeaderSource?
-    (workspaceRoot : System.FilePath) (moduleName? : Option Lean.Name)
-    (sourcePath? : Option System.FilePath) (sourceHref? : Option String) :
-    Option ExternalDeclHeaderSource := do
-  let origin := externalDeclOrigin workspaceRoot moduleName? sourcePath?
-  match sourcePath? with
-  | some sourcePath =>
-    some {
-      origin
-      text := elegantSourcePath workspaceRoot moduleName? sourcePath
-      href? := sourceHref?
-    }
-  | none =>
-    let moduleName ← moduleName?
-    some {
-      origin
-      text := moduleSourcePathText moduleName
-      href? := sourceHref?
-    }
+/-- Derive header origin display metadata purely from an `ExternalRef`'s captured
+provenance and project-resolved `sourceHref?`. -/
+def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) : Option ExternalDeclHeaderSource :=
+  if !ref.present then
+    none
+  else
+    match ref.provenance with
+    | .unknown => none
+    | .inWorkspace moduleName sourcePath =>
+      let text :=
+        match dropLakePackagesPrefix? sourcePath with
+        | some path => path
+        | none => moduleSourcePathText moduleName
+      some {
+        origin := externalDeclOriginFromParts true (some moduleName) (some sourcePath)
+        text
+        href? := ref.sourceHref?
+      }
+    | .outWorkspace moduleName sourcePath? =>
+      let text :=
+        match sourcePath?.bind dropLakePackagesPrefix? with
+        | some path => path
+        | none => moduleSourcePathText moduleName
+      some {
+        origin := externalDeclOriginFromParts false (some moduleName) sourcePath?
+        text
+        href? := ref.sourceHref?
+      }
+
+/-- Recompute `sourceHref?` for an existing `ExternalRef` using the given
+project-level options (`verso.blueprint.externalCode.sourceLinkTemplate`) and
+workspace root, preserving automatic GitHub links when the template is empty. -/
+def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : IO (Option String) := do
+  if !ref.present then
+    return none
+  match ref.provenance with
+  | .unknown => return none
+  | .inWorkspace moduleName sourcePath =>
+    sourceLinkHref? opts workspaceRoot (some moduleName) (some (System.FilePath.mk sourcePath)) ref.range?
+  | .outWorkspace moduleName sourcePath? =>
+    sourceLinkHref? opts workspaceRoot (some moduleName) (sourcePath?.map System.FilePath.mk) ref.range?
+
+/-- Re-resolve `sourceHref?` on an `ExternalRef` using the project's options as
+the single authority for source links. -/
+def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : IO Data.ExternalRef := do
+  if !ref.present then
+    return { ref with sourceHref? := none }
+  let sourceHref? ← resolveExternalRefSourceHref? opts workspaceRoot ref
+  return { ref with sourceHref? }
+
+structure ExternalDeclHtmlEntry where
+  decl : Name
+  moduleName : Name
+  rendered : ExternalDeclRenderedHtml
+deriving Repr, Inhabited, DecidableEq
+
+structure ExternalDeclHtmlConflict where
+  decl : Name
+  firstModule : Name
+  secondModule : Name
+deriving Repr, Inhabited, DecidableEq
+
+structure ExternalDeclHtmlState where
+  /-- Distinct rendered payloads for each declaration paired with every
+  contributing module name, so conflict diagnostics are independent of import order
+  even with three or more contributors. -/
+  groups : NameMap (Array (ExternalDeclRenderedHtml × Array Name)) := {}
+deriving Inhabited
+
+def ExternalDeclHtmlState.insert (state : ExternalDeclHtmlState)
+    (entry : ExternalDeclHtmlEntry) : ExternalDeclHtmlState := Id.run do
+  let decl := entry.decl.eraseMacroScopes
+  let buckets := state.groups.getD decl #[]
+  for idx in [:buckets.size] do
+    let (rendered, mods) := buckets[idx]!
+    if rendered == entry.rendered then
+      let mods := if mods.contains entry.moduleName then mods else mods.push entry.moduleName
+      return { state with groups := state.groups.insert decl (buckets.set! idx (rendered, mods)) }
+  return { state with
+    groups := state.groups.insert decl (buckets.push (entry.rendered, #[entry.moduleName])) }
+
+initialize externalDeclHtmlExt :
+    SimplePersistentEnvExtension ExternalDeclHtmlEntry ExternalDeclHtmlState ←
+  registerSimplePersistentEnvExtension {
+    name := `Informal.externalDeclHtmlExt
+    addEntryFn := ExternalDeclHtmlState.insert
+    addImportedFn := fun imported =>
+      imported.foldl (init := {}) fun acc modEntries =>
+        modEntries.foldl ExternalDeclHtmlState.insert acc
+  }
+
+def recordExternalDeclHtml (decl : Name) (rendered : ExternalDeclRenderedHtml) : CoreM Unit := do
+  let env ← getEnv
+  let entry : ExternalDeclHtmlEntry := {
+    decl := decl.eraseMacroScopes
+    moduleName := env.mainModule
+    rendered
+  }
+  modifyEnv fun env => externalDeclHtmlExt.addEntry env entry
+
+def externalDeclHtmlLookup? (env : Environment) (decl : Name) : Option ExternalDeclRenderedHtml :=
+  match (externalDeclHtmlExt.getState env).groups.get? decl.eraseMacroScopes with
+  | some buckets =>
+    if buckets.size == 1 then some buckets[0]!.1 else none
+  | none => none
+
+def externalDeclHtmlStore (env : Environment) : RenderExternalDeclHtml :=
+  let raw := (externalDeclHtmlExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
+    if buckets.size == 1 then some (decl, buckets[0]!.1) else none
+  RenderExternalDeclHtml.ofEntries raw
+
+def ExternalDeclHtmlState.conflicts (state : ExternalDeclHtmlState) :
+    Array ExternalDeclHtmlConflict := Id.run do
+  let mut conflicts : Array ExternalDeclHtmlConflict := #[]
+  for (decl, buckets) in state.groups.toArray do
+    if buckets.size > 1 then
+      let reps := buckets.filterMap (fun (_, mods) =>
+        (mods.qsort (fun a b => a.toString < b.toString))[0]?)
+        |>.qsort (fun a b => a.toString < b.toString)
+      if h : reps.size > 1 then
+        let anchor := reps[0]
+        for idx in [1:reps.size] do
+          conflicts := conflicts.push { decl, firstModule := anchor, secondModule := reps[idx]! }
+  return conflicts.qsort fun a b =>
+    if a.decl.toString != b.decl.toString then a.decl.toString < b.decl.toString
+    else if a.firstModule.toString != b.firstModule.toString then a.firstModule.toString < b.firstModule.toString
+    else a.secondModule.toString < b.secondModule.toString
+
+def externalDeclHtmlConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
+  (externalDeclHtmlExt.getState env).conflicts
+
+def reportExternalDeclHtmlConflicts : CoreM Unit := do
+  let conflicts := externalDeclHtmlConflicts (← getEnv)
+  unless conflicts.isEmpty do
+    let lines := conflicts.map fun conflict =>
+      s!"  - {conflict.decl}: differing rendered HTML between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
+    throwError m!"Conflicting canonical external declaration HTML across imported modules:\n{String.intercalate "\n" lines.toList}"
+
+/-- Checked extraction of the canonical external-declaration HTML store shared by
+`RenderModel` and widget previews. Rejects any conflicting imported fragments. -/
+def checkedExternalDeclHtmlStore : CoreM RenderExternalDeclHtml := do
+  reportExternalDeclHtmlConflicts
+  return externalDeclHtmlStore (← getEnv)
 
 private def mkProvenance (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) : Data.ExternalDeclProvenance :=
@@ -701,7 +810,8 @@ private def mkProvenance (workspaceRoot : System.FilePath)
       .outWorkspace moduleName none
 
 /-- Register source and presentation information for a native attachment.
-Current proof inspection belongs to capture. -/
+Canonical rendered HTML is stored once per declaration in `externalDeclHtmlExt`;
+current proof inspection belongs to capture. -/
 def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   let env ← getEnv
@@ -713,7 +823,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       canonical
       present := false
       provedStatus := some .missing
-      render := .error (.moduleUnavailable canonical)
+      renderError? := some (.moduleUnavailable canonical)
     }
   | some cinfo =>
     unless (Informal.Data.ConstantInfo.externalBlueprintNodeKind? env cinfo .definition).isSome do
@@ -737,22 +847,24 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     let provenance := mkProvenance workspaceRoot moduleName? sourcePath?
     let sourceHref? ←
       liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? (ranges?.map (fun r => r.range))
-    let headerSource? := externalDeclHeaderSource? workspaceRoot moduleName? sourcePath? sourceHref?
-    let renderResult ←
-      (renderDeclHtmlDirectFromInfoE canonical cinfo
-        (hasHeaderBadge := true)
-        (headerSource? := headerSource?)).run'
-    let render : Data.ExternalDeclRender :=
-      match renderResult with
-      | .ok html => .ok html
-      | .error err => .error err
+    let renderError? ←
+      if (externalDeclHtmlLookup? env canonical).isSome then
+        pure none
+      else do
+        match ← (renderDeclHtmlDirectFromInfoE canonical cinfo
+            (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run' with
+        | .ok rendered =>
+          recordExternalDeclHtml canonical rendered
+          pure none
+        | .error err =>
+          pure (some err)
     pure {
       ref with
       provenance
       range? := ranges?.map (fun r => r.range)
       selectionRange?
       sourceHref?
-      render
+      renderError?
     }
 
 def workspaceRoot : Lean.CoreM System.FilePath := do

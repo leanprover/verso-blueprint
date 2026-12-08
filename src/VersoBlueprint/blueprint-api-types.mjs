@@ -118,6 +118,7 @@
  * @property {RequestInit} [fetchOptions] Options forwarded to `fetch` when no custom loader is supplied.
  * @property {boolean} [hydrate] Set to `false` to skip preview-template and hydrator hooks.
  * @property {boolean} [renderMath] Set to `false` to skip KaTeX rendering.
+ * @property {string} [texPrelude] Optional project TeX macro prelude for detached math hydration (defaults to the loaded HTML cache's prelude when available).
  * @property {BlueprintHydrators} [hydrators] Per-render or per-preview hydrators.
  * @property {boolean} [inheritPageHydrators] Set to `false` to ignore registered page hydrators.
  * @property {BlueprintTemplateBinder} [templateBinder] Custom preview-template binder.

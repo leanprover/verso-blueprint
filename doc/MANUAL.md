@@ -530,7 +530,7 @@ their subjects, requirements, and observations. Prose without an explicit
 assessment requirement remains unassessed. Source-only previews say validation is
 unavailable until captured. Declaration-panel snapshots are display inventory.
 
-The generated manifest (version 15) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
+The generated manifest (`manifest.nodes`) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
 The graph payload uses schema version 9. Consumers should use the
 exported `assessment` and `actionableStage`, rather than reconstructing readiness

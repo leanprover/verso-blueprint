@@ -187,7 +187,8 @@ private def usesSharedMathNode (json : String) : Bool :=
   let scripts := state.toHtmlAssets.extraJs.toArray.map (·.js)
   unless !hasSubstr panelAst "Informal.Math.Inline.bpMath" &&
       hasSubstr html "class=\"bp_math inline\"" &&
-      hasSubstr html "data-bp-tex-prelude=\"" &&
+      hasSubstr html "data-bp-tex-prelude-id=\"default\"" &&
+      !hasSubstr html "data-bp-tex-prelude=\"" &&
       hasSubstr html "\\chapterconflict" &&
       (scripts.filter (· == Macros.blueprintMathJs)).size == 1 &&
       (scripts.filter (· == Macros.texPreludeTableJs model.projectTexPrelude)).size == 1 do
@@ -289,14 +290,16 @@ runWidgetPreview(fixture.imageHtml, { '.bp_math.inline': [formula(), surviving] 
 assert.equal(surviving.rendered, true);
 
 // The chapter's statement and raw external panel come from the same rendered page.
+// Neither bakes chapter-local `data-bp-tex-prelude`; both select the project table
+// via `data-bp-tex-prelude-id="default"`.
 const math = [...fixture.chapterHtml.matchAll(/<code\b([^>]*)>\\chapterconflict<\/code>/g)]
   .map(match => Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)]
     .map(([, name, value]) => [name, value])))
   .filter(attrs => attrs.class?.split(/\s+/).includes('bp_math'));
 assert.equal(math.length, 2);
 assert.ok(math.every(attrs => attrs['data-bp-tex-prelude-id'] === 'default'));
-const panel = math.find(attrs => attrs['data-bp-tex-prelude']?.includes('First'));
-assert.ok(panel && !panel['data-bp-tex-prelude'].includes('Second'));
+assert.ok(math.every(attrs => attrs['data-bp-tex-prelude'] === undefined));
+const panel = math[1];
 
 class Element {
   constructor(attrs, textContent) {
@@ -330,9 +333,39 @@ const checkWidgetPanel = (projectMacros, expected) => {
 };
 checkWidgetPanel('\\def\\chapterconflict{Widget}', 'Widget');
 checkWidgetPanel('', 'Second');
+// Detached consumers (slide grafts, standalone cache clients) supply the source
+// project's prelude via `htmlCache.texPrelude`, even when `window.bpTexPreludeTable`
+// is absent or holds another site's table.
 delete window.bpTexPreludeTable;
-checkWidgetPanel('', 'First');
-for (const render of [pageMath, renderBlueprintMath]) checkPage(render, [panel], 'First');
+checkPage(root => renderBlueprintMath(root, { texPrelude: fixture.htmlCacheTexPrelude }), [panel], 'Second');
+window.bpTexPreludeTable = { default: '\\def\\chapterconflict{OtherSite}' };
+checkPage(root => renderBlueprintMath(root, {
+  dataApi: { readHtmlCacheTexPrelude: () => fixture.htmlCacheTexPrelude }
+}), [panel], 'Second');
+// An authoritative empty project prelude (explicit `""` or loaded cache returning `""`)
+// must NOT inherit the host site's `window.bpTexPreludeTable`, whereas `null` (unloaded) does.
+const checkRawMathInput = (render, expectedInput) => {
+  const seen = [];
+  const captureRenderer = { render(input, node) { seen.push(input); node.html = input; } };
+  const prevKatex = globalThis.katex;
+  globalThis.katex = captureRenderer;
+  try {
+    const formula = new Element(panel, '\\chapterconflict');
+    const root = new Element({}, '');
+    root.querySelectorAll = selector => selector === '.bp_math.inline' ? [formula] : [];
+    render(root);
+    assert.deepEqual(seen, [expectedInput]);
+  } finally {
+    globalThis.katex = prevKatex;
+  }
+};
+checkRawMathInput(root => renderBlueprintMath(root, { texPrelude: '' }), '\\chapterconflict');
+checkRawMathInput(root => renderBlueprintMath(root, {
+  dataApi: { readHtmlCacheTexPrelude: () => '' }
+}), '\\chapterconflict');
+checkRawMathInput(root => renderBlueprintMath(root, {
+  dataApi: { readHtmlCacheTexPrelude: () => null }
+}), '\\def\\chapterconflict{OtherSite}\n\\chapterconflict');
 "#
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
@@ -344,6 +377,10 @@ for (const render of [pageMath, renderBlueprintMath]) checkPage(render, [panel],
   let markdownHtml := (← markdown.renderPreviewHtml).render
   let model := widgetPreviewDocBlueprint.model
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
+  let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
+    (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
+  unless previewFiles.htmlCache.texPrelude == model.projectTexPrelude do
+    throwError "HTML cache must carry the assembled project TeX prelude for detached consumers"
   let tableJs := Macros.texPreludeTableJs model.projectTexPrelude
   unless state.extraJs.toArray.any (·.js == tableJs) &&
       countSubstr chapterHtml "data-bp-tex-prelude-id=\"default\"" == 2 do
@@ -354,7 +391,9 @@ for (const render of [pageMath, renderBlueprintMath]) checkPage(render, [panel],
       ("imageHtml", toJson imageHtml), ("rowHtml", toJson rowHtml),
       ("markdownHtml", toJson markdownHtml), ("chapterHtml", toJson chapterHtml),
       ("rawHtml", toJson (Lean.Html.raw "<em>raw widget markup</em>").render),
-      ("projectMacros", toJson model.projectTexPrelude), ("tableJs", toJson tableJs),
+      ("projectMacros", toJson model.projectTexPrelude),
+      ("htmlCacheTexPrelude", toJson previewFiles.htmlCache.texPrelude),
+      ("tableJs", toJson tableJs),
       ("widgetJs", toJson blueprintWidget.javascript), ("mathJs", toJson Macros.blueprintMathJs),
       ("katexSource", toJson Output.Html.katex.js)]).compress)
   unless response.exitCode == 0 do

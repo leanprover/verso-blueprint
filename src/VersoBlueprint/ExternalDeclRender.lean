@@ -10,7 +10,6 @@ import VersoManual
 import VersoBlueprint.Docstring
 import Verso.Output.Html.Markdown
 import VersoBlueprint.Lib.HtmlId
-import VersoBlueprint.Macros
 
 open Lean Meta
 
@@ -88,6 +87,54 @@ structure ExternalDeclRenderedHtml where
   html : String
   hoverPayloads : Array ExternalDeclHoverPayload
 deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson, Lean.Quote
+
+/-- Canonical project-scoped store of rendered external declaration HTML keyed by
+scope-erased declaration `Name`. -/
+structure RenderExternalDeclHtml where
+  entries : Array (Name × ExternalDeclRenderedHtml) := #[]
+deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson
+
+def RenderExternalDeclHtml.ofEntries
+    (entries : Array (Name × ExternalDeclRenderedHtml)) : RenderExternalDeclHtml := Id.run do
+  let mut seen : NameMap ExternalDeclRenderedHtml := {}
+  for (decl, html) in entries do
+    seen := seen.insert decl.eraseMacroScopes html
+  let sorted := seen.toArray.qsort fun a b => a.1.toString < b.1.toString
+  return { entries := sorted }
+
+def RenderExternalDeclHtml.lookup?
+    (store : RenderExternalDeclHtml) (decl : Name) : Option ExternalDeclRenderedHtml :=
+  let key := decl.eraseMacroScopes
+  (store.entries.find? (·.1 == key)).map (·.2)
+
+/-- Run a declaration render with deterministic snippet-local binder names (`_uniq.<N>`)
+and restore the caller's `Core.State.ngen` afterwards (RAII). -/
+private def withDeterministicDeclNameGen (decl : Name) (k : MetaM α) : MetaM α := do
+  let saved ← getNGen
+  setNGen { namePrefix := Name.str `_bp_render decl.eraseMacroScopes.toString, idx := 1 }
+  try
+    k
+  finally
+    setNGen saved
+
+/-- Pin options, namespace, open declarations, and fresh-name generation so rendering
+a declaration depends only on `(decl, ConstantInfo)` in the environment and never on
+chapter-local `pp.*` options, `open` directives, or earlier elaboration state.
+Setting `currNamespace` to the declaration's own defining namespace keeps sibling
+and self-references (such as inductive constructor return types) concise while
+remaining purely a function of `decl`. -/
+private def withCanonicalDeclRenderContext (decl : Name) (k : MetaM α) : MetaM α := do
+  let currentOpts ← getOptions
+  let mut canonicalOpts : Options := {}
+  if let some maxHb := currentOpts.find? `maxHeartbeats then
+    canonicalOpts := canonicalOpts.insert `maxHeartbeats maxHb
+  if let some maxRd := currentOpts.find? `maxRecDepth then
+    canonicalOpts := canonicalOpts.insert `maxRecDepth maxRd
+  let declNs := decl.eraseMacroScopes.getPrefix
+  withOptions (fun _ => canonicalOpts) <|
+    withTheReader Core.Context
+      (fun ctx => { ctx with currNamespace := declNs, openDecls := [] }) <|
+      withDeterministicDeclNameGen decl k
 
 def externalDeclHoverLocalAttrName : String := "data-bp-external-hover-local"
 
@@ -417,22 +464,45 @@ structure ExternalDeclHeaderBadge where
 
 private def externalDeclHeaderBadgeSlot := "<!--bp-external-declaration-status-->"
 
+def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : ExternalDeclHtml :=
+  open Verso.Output.Html in
+  {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"}} title={{badge.title}}><span class="bp_code_status_symbol">{{.text badge.symbol}}</span></span>}}
+
 /-- Fill the declaration header owned by the snippet wrapper. The wrapper's
 slot precedes the signature and any rendered documentation. -/
 def ExternalDeclRenderedHtml.withHeaderBadge (rendered : ExternalDeclRenderedHtml)
     (badge : ExternalDeclHeaderBadge) : ExternalDeclRenderedHtml :=
-  open Verso.Output.Html in
   let html := rendered.html
   match html.startPos.find? externalDeclHeaderBadgeSlot with
   | none => rendered
   | some slot =>
-    let status : ExternalDeclHtml :=
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"}}
-          title={{badge.title}}>
-          <span class="bp_code_status_symbol">{{.text badge.symbol}}</span>
-        </span>}}
-    { rendered with html := html.extract html.startPos slot ++ status.render ++
+    { rendered with html := html.extract html.startPos slot ++ badge.renderHtml.render ++
         html.extract (slot.nextn externalDeclHeaderBadgeSlot.length) html.endPos }
+
+/-- Replace an already-filled header status badge inside cached external
+declaration HTML with a facet-specific badge while keeping the shared body. -/
+def replaceExternalDeclHeaderBadge (html : String) (badge : ExternalDeclHeaderBadge) : String :=
+  let startNeedle := "<span class=\"bp_external_status_badge bp_external_decl_header_status "
+  let innerSpan := "<span class=\"bp_code_status_symbol\">"
+  let closeSpan := "</span>"
+  match html.startPos.find? startNeedle with
+  | none => html
+  | some startPos =>
+    let searchInner := startPos.nextn startNeedle.length
+    match searchInner.find? innerSpan with
+    | none => html
+    | some innerPos =>
+      let searchClose1 := innerPos.nextn innerSpan.length
+      match searchClose1.find? closeSpan with
+      | none => html
+      | some close1Pos =>
+        let searchClose2 := close1Pos.nextn closeSpan.length
+        match searchClose2.find? closeSpan with
+        | none => html
+        | some close2Pos =>
+          let afterEnd := close2Pos.nextn closeSpan.length
+          html.extract html.startPos startPos ++ badge.renderHtml.render ++
+            html.extract afterEnd html.endPos
 
 /-- Where a declaration comes from: a short origin label, its source path and its link. -/
 structure ExternalDeclHeaderSource where
@@ -441,6 +511,10 @@ structure ExternalDeclHeaderSource where
   /-- The source path, shown as the link's tooltip. -/
   text : String
   href? : Option String := none
+deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson
+
+def externalDeclHeaderOriginSlot : String :=
+  "<!--bp-external-decl-header-origin-->"
 
 private def keywordTextOfDefinitionSafety (safety : DefinitionSafety) (base : String) : String :=
   match safety with
@@ -490,6 +564,21 @@ def codeOriginHtml (origin path : String) (href? : Option String) : ExternalDecl
   | some href => {{<a class="bp_code_origin" href={{href}} title={{path}}>{{.text origin}}</a>}}
   | none => {{<span class="bp_code_origin" title={{path}}>{{.text origin}}</span>}}
 
+/-- Splice a declaration's resolved origin link into the deferred header slot,
+or strip the slot when no origin is available. -/
+def ExternalDeclRenderedHtml.withHeaderOrigin (rendered : ExternalDeclRenderedHtml)
+    (origin? : Option ExternalDeclHeaderSource) : ExternalDeclRenderedHtml :=
+  let html := rendered.html
+  match html.startPos.find? externalDeclHeaderOriginSlot with
+  | none => rendered
+  | some slot =>
+    let replacement :=
+      match origin? with
+      | some source => (codeOriginHtml source.origin source.text source.href?).render
+      | none => ""
+    { rendered with html := html.extract html.startPos slot ++ replacement ++
+        html.extract (slot.nextn externalDeclHeaderOriginSlot.length) html.endPos }
+
 /-- One declaration: its signature line, ending in the declaration's origin and, when the
 panel calls for it, its status; then its documentation. The kind is the signature's own
 keyword, so it is not repeated; `data-kind` keeps it for tools. -/
@@ -497,12 +586,13 @@ private def renderExternalDeclWrapper
     (decl : Name) (kindClass : String) (kindMarker : String)
     (signature : ExternalDeclHtml) (body : ExternalDeclHtml)
     (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none) : ExternalDeclHtml :=
+    (headerSource? : Option ExternalDeclHeaderSource := none)
+    (hasHeaderOriginSlot : Bool := false) : ExternalDeclHtml :=
   open Verso.Output.Html in
   let originHtml : ExternalDeclHtml :=
     match headerSource? with
-    | none => .empty
     | some source => codeOriginHtml source.origin source.text source.href?
+    | none => if hasHeaderOriginSlot then .raw externalDeclHeaderOriginSlot else .empty
   {{
     <div class={{s!"declaration decl {kindClass}"}} data-decl={{decl.toString}} data-kind={{kindMarker}}>
       <div class="bp_external_decl_line">
@@ -620,15 +710,17 @@ private def renderParentsSection
 private def renderDeclHtmlDocstringFromInfoE
     (decl : Name) (cinfo : ConstantInfo)
     (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none) : MetaM ExternalDeclRenderResult :=
+    (headerSource? : Option ExternalDeclHeaderSource := none)
+    (hasHeaderOriginSlot : Bool := false) : MetaM ExternalDeclRenderResult :=
   open Verso.Output.Html in do
   let env ← getEnv
   let declType ←
     withOptions (verso.docstring.allowMissing.set · true) <|
       Verso.Genre.Manual.Block.Docstring.DeclType.ofName decl (hideStructureConstructor := true)
   let signature ← Verso.Genre.Manual.Signature.forName decl
-  -- Panel math uses the current page's project table, with this local prelude for detached HTML.
-  let texPrelude ← Informal.Macros.getTexPrelude
+  -- External declaration math selects the project-wide macro table via
+  -- `data-bp-tex-prelude-id="default"`; do not bake chapter-local preludes.
+  let texPrelude := ""
   let docstring ← docstringHtmlForDecl env decl none texPrelude
   let nestedDocstrings ← nestedDocstrings env declType texPrelude
 
@@ -690,19 +782,24 @@ private def renderDeclHtmlDocstringFromInfoE
     pure <| renderExternalDeclWrapper
       decl presentation.kindClass presentation.kindMarker signatureHtml body
       (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
+      (hasHeaderOriginSlot := hasHeaderOriginSlot)
   pure <| .ok rendered
 
 /--
-Render one declaration directly from known declaration facts.
+Render one declaration directly from known declaration facts in a canonical
+pretty-printing and name-generation context.
 Errors represent rendering failures only; declaration lookup is handled by callers.
 -/
 def renderDeclHtmlDirectFromInfoE
     (decl : Name) (cinfo : ConstantInfo)
     (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none) : MetaM ExternalDeclRenderResult := do
+    (headerSource? : Option ExternalDeclHeaderSource := none)
+    (hasHeaderOriginSlot : Bool := false) : MetaM ExternalDeclRenderResult := do
   try
-    renderDeclHtmlDocstringFromInfoE decl cinfo
-      (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
+    withCanonicalDeclRenderContext decl <|
+      renderDeclHtmlDocstringFromInfoE decl cinfo
+        (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
+        (hasHeaderOriginSlot := hasHeaderOriginSlot)
   catch ex =>
     return .error (.exception decl (← ex.toMessageData.toString))
 

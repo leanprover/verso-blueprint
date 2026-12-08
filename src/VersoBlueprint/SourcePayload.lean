@@ -399,21 +399,12 @@ instance [Quote ε] [Quote α] : Quote (Except ε α) where
     | .ok value => Syntax.mkApp (mkCIdent ``Except.ok) #[quote value]
     | .error error => Syntax.mkApp (mkCIdent ``Except.error) #[quote error]
 
-abbrev ExternalDeclRender := Except Informal.ExternalDeclRenderError Informal.ExternalDeclRenderedHtml
-
-instance : DecidableEq ExternalDeclRender
-  | .ok a, .ok b =>
-    if h : a = b then .isTrue (h ▸ rfl) else .isFalse (fun eq => h (Except.ok.inj eq))
-  | .error a, .error b =>
-    if h : a = b then .isTrue (h ▸ rfl) else .isFalse (fun eq => h (Except.error.inj eq))
-  | .ok _, .error _ => .isFalse (by intro h; cases h)
-  | .error _, .ok _ => .isFalse (by intro h; cases h)
-
 /--
 Reference to an external declaration mentioned by a blueprint node.
 {lit}`written` preserves the user spelling, while {lit}`canonical` is scope-erased for
 environment lookup and duplicate detection. Declaration names are Lean-owned;
-Blueprint label policies must not rewrite them.
+Blueprint label policies must not rewrite them. Rendered HTML fragments live in the
+canonical `RenderExternalDeclHtml` store keyed by `canonical`, not on this record.
 -/
 structure ExternalRef where
   written : Name
@@ -445,13 +436,16 @@ structure ExternalRef where
   kind : DeclarationKind := .defn
   sourceHref? : Option String := none
   /--
-  Snapshot of the direct external rendering outcome.
+  Snapshot of any external declaration rendering error observed at registration.
+  `none` means rendering succeeded (or has not failed); the rendered fragment
+  itself lives in the canonical `RenderExternalDeclHtml` store keyed by `canonical`.
   -/
-  render : ExternalDeclRender := .error (.moduleUnavailable canonical)
+  renderError? : Option Informal.ExternalDeclRenderError := none
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
 def ExternalRef.ofName (name : Name) (origin : ExternalOrigin := .directiveLean) : ExternalRef :=
-  { written := name, canonical := name.eraseMacroScopes, origin }
+  { written := name, canonical := name.eraseMacroScopes, origin
+    renderError? := some (.moduleUnavailable name.eraseMacroScopes) }
 
 /-- Absence at registration is known even when no proof check was performed. -/
 def ExternalRef.observedStatus (ref : ExternalRef) : Option ProvedStatus :=

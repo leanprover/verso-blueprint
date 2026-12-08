@@ -37,7 +37,7 @@ private def renderFailedExternalRef (name : Lean.Name) : Data.ExternalRef :=
       present := true
       kind := .thm
       provedStatus := some .proved
-      render := .error (.exception name "synthetic render failure")
+      renderError? := some (.exception name "synthetic render failure")
   }
 
 private def unavailableHeading (rendered : CodeSummary.RenderParts) : Bool :=

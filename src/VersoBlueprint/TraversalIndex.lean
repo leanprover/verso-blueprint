@@ -403,13 +403,34 @@ def resolve? (state : TraverseState) (ref : Informal.StatementBlocksRef) :
 
 end DocstringBlocks
 
+namespace ExternalDeclHtml
+
+def stateKey : Name := `Informal.externalDeclHtml
+
+/-- Replace the `ExternalDeclHtml` state entry with `store`, clearing any
+entries left by a prior model (including when `store` is empty). -/
+def install (state : TraverseState) (store : Informal.RenderExternalDeclHtml) :
+    TraverseState :=
+  let obj := store.entries.foldl (init := Lean.Json.mkObj []) fun acc (decl, rendered) =>
+    acc.setObjVal! decl.eraseMacroScopes.toString (toJson rendered)
+  state.set stateKey obj (by decide)
+
+def lookup? (state : TraverseState) (decl : Name) : Option Informal.ExternalDeclRenderedHtml := do
+  let obj ← (state.get? (α := Lean.Json) stateKey).bind Except.toOption
+  let val ← (obj.getObjVal? decl.eraseMacroScopes.toString).toOption
+  (fromJson? val).toOption
+
+end ExternalDeclHtml
+
 /-- Install the shared rendering inputs for Manual documents and widget previews. -/
 def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderNode)
     (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
-    (projectPreludeChunks : Array String) : TraverseState :=
+    (projectPreludeChunks : Array String)
+    (externalDeclHtml : Informal.RenderExternalDeclHtml := {}) : TraverseState :=
   let state := Informal.Math.installProjectPrelude state projectPreludeChunks
   let state := Nodes.install state nodes
-  DocstringBlocks.install state docstringBlocks
+  let state := DocstringBlocks.install state docstringBlocks
+  ExternalDeclHtml.install state externalDeclHtml
 
 /- Project overviews captured alongside the shared rendering nodes. -/
 namespace RenderOverviews

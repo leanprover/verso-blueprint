@@ -183,11 +183,14 @@ This imported statement association also has a proof-facet occurrence.
   let some mixed := state.inventory.get? (Name.mkSimple "proof.attachments.mixed")
     | throwError "Missing mixed proof associations"
   let refs := mixed.nativeRefsOn `proof
+  let env ← getEnv
+  let lookupHtml := Informal.externalDeclHtmlLookup? env
   unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
       (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
-        ref.range?.isSome && ref.selectionRange?.isSome && ref.render.isOk) do
+        ref.range?.isSome && ref.selectionRange?.isSome &&
+        ref.renderError?.isNone && (lookupHtml ref.canonical).isSome) do
     throwError "Registration lost source facts or inspected a proof body"
-  let preview := (ExternalCode.renderPreviewHtml refs).render
+  let preview := (ExternalCode.renderPreviewHtml refs lookupHtml).render
   -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
   unless countSubstr preview "bp_external_decl_awaiting bp_code_link_status_awaiting" == 2 &&
       countSubstr preview s!"title=\"{statusMeaning "…"}\"" == 2 &&
@@ -308,19 +311,10 @@ run_meta do
   -- Rendered HTML bodies of external declarations belong in `htmlCache`, not `manifest.previews`.
   unless proof.codeData.any (fun code =>
         !code.externalDecls.isEmpty &&
-        code.externalDecls.all fun decl =>
-          match decl.render with
-          | .ok rendered => rendered.html.isEmpty && rendered.hoverPayloads.isEmpty
-          | .error _ => false) do
-    throw <| IO.userError "Manifest proof externalDecls did not preserve .ok with stripped rendered HTML"
-  let manifestHasRenderedExternalHtml :=
-    files.manifest.previews.any fun entry =>
-      entry.codeData.any fun code =>
-        code.externalDecls.any fun decl =>
-          match decl.render with
-          | .ok rendered => !rendered.html.isEmpty || !rendered.hoverPayloads.isEmpty
-          | .error _ => false
-  if manifestHasRenderedExternalHtml then
+        code.externalDecls.all (·.renderError?.isNone)) do
+    throw <| IO.userError "Manifest proof externalDecls reported an unexpected render error"
+  let manifestJson := (Lean.toJson files.manifest).compress
+  if hasSubstr manifestJson "hoverPayloads" || hasSubstr manifestJson "bp_external_decl_line" then
     throw <| IO.userError "Manifest retained rendered external declaration HTML outside htmlCache"
   for key in proof.leanCodePreviewKeys do
     unless (files.htmlCache.findHtml? key).any (fun html => !html.isEmpty) do
