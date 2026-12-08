@@ -144,7 +144,24 @@ source provenance, and the target's title, such as `Theorem 1.1.4`, for a
 reference. A popup names the block it belongs to only when it opens away from
 that block. A popup header keeps labels such as `anatomy_hub` in its tooltip. Relation popups fit
 their rows and first preview, and keep that height while open. The Lean code
-popup explains a status in a sentence only when the block is not complete.
+popup ends with the block's mark and what it means.
+
+One set of Lean status marks appears on headings, relation rows, popup headers,
+and declaration rows:
+
+| Mark | Meaning |
+| --- | --- |
+| ✓ | complete: the Lean code checks, and so does everything it relies on |
+| ◐ | the Lean code checks, but something it relies on is unfinished |
+| ⚠ | the Lean code is unfinished |
+| A | relies on an axiom-like declaration, so it is assumed rather than proved |
+| ! | a Lean declaration named here was not found |
+| ? | the Lean code has not been assessed |
+| … | the declaration awaits capture |
+| ○ | no Lean code yet |
+
+Hovering any mark shows its meaning, and the summary page's overview lists them
+all. `Informal.statusKey` is the one source of this wording.
 
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible

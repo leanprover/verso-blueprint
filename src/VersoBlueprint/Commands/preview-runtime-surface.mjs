@@ -658,6 +658,7 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
     };
     const symbol = read("data-bp-preview-status-symbol");
     const suffix = read("data-bp-preview-status-class");
+    const meaning = read("data-bp-preview-status-title");
     statusNode.className = previewPanelSlotClasses.status +
       (symbol && suffix ? " bp_code_link_status_" + suffix : "");
     statusNode.replaceChildren();
@@ -667,6 +668,8 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
       mark.textContent = symbol;
       statusNode.appendChild(mark);
     }
+    if (meaning) statusNode.title = meaning;
+    else statusNode.removeAttribute("title");
     statusNode.hidden = symbol.length === 0;
   }
 

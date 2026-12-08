@@ -113,7 +113,8 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       | none => txt
     {{
       <li class="bp_code_decl_item">
-        <span class={{s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"}} "aria-hidden"="true">
+        <span class={{s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"}} "aria-hidden"="true"
+            title={{statusMeaning markSymbol}}>
           <span class="bp_code_status_symbol">{{.text markSymbol}}</span>
         </span>
         <span class="bp_code_decl_name">{{nameNode}}</span>
@@ -200,7 +201,7 @@ The Lean code popup body: one row per declaration, then, for a heading, the plai
 sentence saying what the block's status means, then any rendering diagnostics.
 -/
 private def renderSummaryPreview (cdata : ComputedData)
-    (hrefOf : Name → Option String) (lead? : Option String := none) : Output.Html :=
+    (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none) : Output.Html :=
   open Verso.Output.Html in
   let items := summaryPreviewItems cdata hrefOf
   let declarations : Output.Html :=
@@ -208,8 +209,16 @@ private def renderSummaryPreview (cdata : ComputedData)
       {{<p class="bp_code_hover_none">"No Lean declarations are associated with this block yet."</p>}}
     else
       {{<ul class="bp_code_decl_list">{{renderDeclSummaryItems items}}</ul>}}
+  -- The block's mark and what it means, so a reader learns the mark where it is used.
   let lead : Output.Html := match lead? with
-    | some sentence => {{<p class="bp_code_summary_status">{{.text sentence}}</p>}}
+    | some mark => {{
+        <p class="bp_code_summary_status">
+          <span class={{s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"}} "aria-hidden"="true">
+            <span class="bp_code_status_symbol">{{.text mark.symbol}}</span>
+          </span>
+          {{.text mark.lead}}
+        </p>
+      }}
     | none => .empty
   let failures := externalRenderFailures (cdata.source.getD {}).externalDecls
   let diagnostics : Output.Html :=
@@ -318,28 +327,28 @@ assessment cannot tell apart from an unfinished statement, and it never marks a
 heading complete. -/
 private def statusMarkFromAssessment (missingDeclaration : Bool)
     (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
+  -- The lead is the mark's meaning from `statusKey`, as a sentence, so the legend,
+  -- tooltips and popups say the same thing.
+  let lead (symbol : String) := s!"{(statusMeaning symbol).capitalize}."
+  let mark (classSuffix symbol details : String) : BlockStatusMark :=
+    { classSuffix, symbol, lead := lead symbol, title := lead symbol ++ " " ++ details }
+  -- Without an assessment there is nothing to say beyond why.
+  let unassessed (title : String) : BlockStatusMark :=
+    { classSuffix := "warning", symbol := "?", lead := lead "?", title }
   let some assessment := assessment?
-    | return {
-        classSuffix := "warning", symbol := "?"
-        lead := "Lean status is unavailable for this block."
-        title := "Validation unavailable: this occurrence has no captured realization assessment" }
+    | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
   let details := assessment.nativeStatusMessage
-  let mark (classSuffix symbol lead : String) : BlockStatusMark :=
-    { classSuffix, symbol, lead, title := lead ++ " " ++ details }
   if missingDeclaration then
-    return mark "missing" "!" "A Lean declaration named here was not found."
+    return mark "missing" "!" details
   if !assessment.hasNativeDeclarations then
-    return {
-      classSuffix := "warning", symbol := "?"
-      lead := "This block's Lean code has not been assessed."
-      title := assessment.leanRequirementMessage }
+    return unassessed assessment.leanRequirementMessage
   if assessment.hasAxiomLike then
-    return mark "axiom" "A" "This block relies on an axiom-like declaration, so it is assumed rather than proved."
+    return mark "axiom" "A" details
   if assessment.nativeLocallyComplete && assessment.requiredComplete then
-    return mark "proved" "✓" "This block's Lean code checks, and so does everything it relies on."
+    return mark "proved" "✓" details
   if assessment.nativeLocallyComplete then
-    return mark "requirements_open" "◐" "This block's Lean code checks, but something it relies on is unfinished."
-  return mark "warning" "⚠" "This block's Lean code is unfinished."
+    return mark "requirements_open" "◐" details
+  return mark "warning" "⚠" details
 
 private def sortDeclsByCommand (decls : Array CodeDeclData) : Array CodeDeclData :=
   decls.qsort (fun a b =>
@@ -510,7 +519,7 @@ def blockStatusVisual (data : BlockData) : StatusVisual :=
   statusVisual (!source.isEmpty) (headingStatusMark data source)
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
-The popup's sentence explains a status that needs it; a ✓ alone says complete. -/
+The popup ends with the block's mark and what it means. -/
 def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String) :
     RenderParts :=
   if data.isProof then {} else
@@ -519,7 +528,7 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   let statusMark := headingStatusMark data source
   let title := if source.isEmpty then "No associated Lean declarations" else
     appendRenderHealthSummary (statusMark.title) renderHealth
-  let lead? := if source.isEmpty || statusMark.classSuffix == "proved" then none else some statusMark.lead
+  let lead? := if source.isEmpty then none else some statusMark
   { statusMark := if source.isEmpty then none else some statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
       (renderSummaryPreview cdata hrefOf lead?) (statusVisual (!source.isEmpty) statusMark) renderHealth }

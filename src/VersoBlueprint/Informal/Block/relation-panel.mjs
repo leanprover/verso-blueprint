@@ -52,6 +52,8 @@ function statusMark(status) {
   if (Array.isArray(status) && typeof status[0] === "string" && typeof status[1] === "string") {
     mark.classList.add("bp_code_link_status_" + status[1]);
     mark.appendChild(element("span", "bp_code_status_symbol", status[0]));
+    // What the mark means, from Lean's one table of marks.
+    if (typeof status[2] === "string" && status[2]) mark.title = status[2];
   }
   return mark;
 }

@@ -103,6 +103,8 @@ class TestPreviewRuntimeRegressions:
         # The mark itself shows, not only its wrapper.
         expect(status).to_be_visible()
         expect(status).to_have_text(re.compile(r"\S"))
+        # Hovering the mark says what it means.
+        expect(status).to_have_attribute("title", re.compile(r"\w"))
         expect(single.locator(".bp_relation_preview_body")).to_contain_text("has no rendered preview")
         assert cache_requests == []
         page.keyboard.press("Escape")
@@ -470,8 +472,15 @@ class TestPreviewRuntimeRegressions:
         expect(panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Lean code")
         expect(panel.locator(".bp_preview_panel_title")).to_have_text("")
         expect(panel.locator(".bp_preview_panel_label, .bp_preview_panel_footer")).to_have_count(0)
-        # A complete block needs no sentence: the ✓ says so.
-        expect(panel.locator(".bp_code_summary_status")).to_have_count(0)
+        # The popup ends with the block's mark and what it means, complete included.
+        status = panel.locator(".bp_code_summary_status")
+        expect(status).to_have_count(1)
+        expect(status.locator(".bp_code_status_symbol")).to_have_text("✓")
+        expect(status).to_contain_text("Complete: the Lean code checks")
+        # Each declaration row's mark says what it means on hover.
+        expect(panel.locator(".bp_code_decl_mark").first).to_have_attribute(
+            "title", re.compile(r"^complete: ")
+        )
         expect(panel.locator(".bp_code_decl_item")).to_have_count(1)
         expect(panel.locator(".bp_code_decl_item").first).to_contain_text("Nat.add")
 
@@ -2775,6 +2784,7 @@ class TestPreviewRuntimeRegressions:
         header = panel.locator(":scope > .bp_preview_panel_header")
         expect(header.locator(".bp_preview_panel_eyebrow")).to_be_hidden()
         expect(header.locator(".bp_preview_panel_status")).to_be_visible()
+        expect(header.locator(".bp_preview_panel_status")).to_have_attribute("title", re.compile(r"\w"))
         title = header.locator(".bp_preview_panel_title")
         expect(title).to_have_text("Definition 1.1")
         expect(title).to_have_attribute("title", "preview_base")

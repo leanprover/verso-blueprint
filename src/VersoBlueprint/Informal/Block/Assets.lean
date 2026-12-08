@@ -471,11 +471,24 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   text-decoration: underline;
 }
 
+/* The popup's last line: the block's mark, then what it means. */
 .bp_code_summary_status {
-  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--bp-color-border-soft);
   color: var(--bp-color-text-subtle);
   font-size: 0.82rem;
   line-height: 1.45;
+}
+
+.bp_code_summary_status_mark {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 0.9rem;
 }
 
 .bp_code_decl_status {

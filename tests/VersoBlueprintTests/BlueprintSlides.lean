@@ -410,9 +410,10 @@ private def writeSlidesPreviewDataFiles
     pure <|
       markOf "thm:slide.status.proved" == some ("✓", "proved") &&
       markOf "thm:slide.status.open" == some ("⚠", "warning") &&
-      hasSubstr rendered "[\"✓\",\"proved\"]" &&
-        hasSubstr rendered "[\"⚠\",\"warning\"]" &&
-        !hasSubstr rendered "[\"?\",\"warning\"]"
+      -- Each row's mark carries its meaning, for the mark's tooltip.
+      hasSubstr rendered s!"[\"✓\",\"proved\",\"{Informal.statusMeaning "✓"}\"]" &&
+        hasSubstr rendered s!"[\"⚠\",\"warning\",\"{Informal.statusMeaning "⚠"}\"]" &&
+        !hasSubstr rendered "[\"?\",\"warning\""
 
 -- A bodyless node has no preview entry; its relation row still gets the mark its
 -- heading shows: no Lean code yet.

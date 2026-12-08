@@ -8,6 +8,7 @@ import Lean
 import Verso
 import VersoManual
 import VersoBlueprint.Commands.Summary.Html
+import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Lib.PreviewSource
@@ -71,6 +72,10 @@ private def summaryOverviewSection (data : Summary) (rows : SummaryRows) : Outpu
       {{if data.totalEntries == 0 then
           {{<p class="bp_summary_empty">"No blueprint entries were registered in the current document."</p>}}
         else .empty}}
+      <div class="bp_summary_status_key">
+        <p class="bp_summary_status_key_title">"What the Lean status marks mean"</p>
+        {{statusKeyHtml}}
+      </div>
       {{summaryOptionalCappedDetailsList
           (!rows.actionablePriorityRows.isEmpty)
           s!"Actionable priorities ({data.actionablePriorities.length})"

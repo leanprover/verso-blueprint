@@ -447,11 +447,11 @@ private def isAxisBadgeCode (code : String) : Bool :=
   code == statementAxisBadgeCode || code == proofAxisBadgeCode
 
 private def statusJson : Option CodeSummary.StatusVisual → Json
-  | some status => toJson #[status.symbol, status.classSuffix]
+  | some status => toJson #[status.symbol, status.classSuffix, statusMeaning status.symbol]
   | none => Json.null
 
 /-- Runtime row: [title, previewKey?, label, href?, badgeCodes, active, status?, current],
-where `status?` is `[symbol, classSuffix]`. Must match `createRelationItem`. -/
+where `status?` is `[symbol, classSuffix, meaning]`. Must match `createRelationItem`. -/
 private def panelEntryDataHtml (cfg : PanelConfig) (renderPreview : PreviewResources.Render)
     (selectedEntry? : Option PanelEntry) (entry : PanelEntry) : Output.Html :=
   let badgeCodes := if cfg.showAxisBadges then entry.badgeCodes else

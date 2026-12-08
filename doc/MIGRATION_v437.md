@@ -175,6 +175,14 @@ Blueprint's own classes, or build popups with the page runtime.
   one with `headerLabelSelector`. A template trigger with an empty
   `data-bp-preview-title` now opens a popup without a title, instead of falling
   back to its key.
+- **Status marks.** A relation row's status is now `[symbol, classSuffix,
+  meaning]`, and a trigger's `data-bp-preview-status-title` carries the
+  meaning of its `data-bp-preview-status-symbol`. Both become the mark's
+  tooltip. `Informal.statusKey` holds every mark's meaning, and
+  `Informal.statusKeyHtml` renders it as the `.bp_status_key` legend that the
+  summary page shows. The Lean code popup's `.bp_code_summary_status` line now
+  starts with a `.bp_code_summary_status_mark` and appears for every assessed
+  block, complete ones included.
 
 ## Realization binding v4
 

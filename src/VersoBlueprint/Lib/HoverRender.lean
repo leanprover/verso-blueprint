@@ -183,8 +183,9 @@ All attributes needed to bind one inline preview trigger to its runtime panel.
 `triggerId` is the page-local UI id used for hover state. `lookupKey?` is the
 shared preview-data key used to load the preview body; the two are often but
 not always the same value. The rest fill the shared panel header: `eyebrow?`
-names the kind of popup, `status?` is the target's status mark (its symbol and
-status class suffix), and `headerLabel?`/`headerHref?` are a label link.
+names the kind of popup, `status?` is the target's status mark (its symbol, status
+class suffix and meaning), and `headerLabel?`/`headerHref?` are the title's tooltip
+and link.
 -/
 structure InlinePreviewTarget where
   triggerId : String
@@ -193,7 +194,7 @@ structure InlinePreviewTarget where
   headerLabel? : Option String := none
   headerHref? : Option String := none
   eyebrow? : Option String := none
-  status? : Option (String × String) := none
+  status? : Option (String × String × String) := none
 
 /-- Build a target whose trigger id and manifest lookup key are the same. -/
 def InlinePreviewTarget.manifestBacked (lookupKey title : String) : InlinePreviewTarget :=
@@ -213,7 +214,8 @@ private def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (St
     optional "data-bp-preview-header-href" target.headerHref? ++
     optional "data-bp-preview-eyebrow" target.eyebrow? ++
     optional "data-bp-preview-status-symbol" (target.status?.map (·.1)) ++
-    optional "data-bp-preview-status-class" (target.status?.map (·.2))
+    optional "data-bp-preview-status-class" (target.status?.map (·.2.1)) ++
+    optional "data-bp-preview-status-title" (target.status?.map (·.2.2))
 
 /-- Render one inline preview trigger. Blueprint emits no page-local preview
 templates: the runtime loads the body by `lookupKey?`. -/

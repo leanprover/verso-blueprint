@@ -110,7 +110,7 @@ private def RenderingResolution.Reference.withPreview
   let id := s!"bp-uses-{HoverRender.previewKey (toString key)}"
   let status? := (Informal.TraversalIndex.Nodes.capturedData? state label).map fun data =>
     let visual := CodeSummary.blockStatusVisual data
-    (visual.symbol, visual.classSuffix)
+    (visual.symbol, visual.classSuffix, statusMeaning visual.symbol)
   let target := { HoverRender.InlinePreviewTarget.withLookupKey id reference.title (toString key) with
     headerLabel? := some (Data.Label.publicString label)
     headerHref? := reference.href
