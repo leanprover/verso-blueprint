@@ -381,4 +381,464 @@ private def importedSourceLinkControl : CoreM Bool := do
 #guard_msgs in
 #eval importedSourceLinkControl
 
+/-- Regression test for `Main.lean` source-path shadowing when `LEAN_SRC_PATH`
+lists a transitive dependency (e.g. `.lake/packages/MD4Lean/Main.lean`) ahead of
+the owning package's `src/Main.lean`. Covers materialized `.olean` anchoring,
+omitted owning `srcDir`, cache-in-place `selectionRange` disambiguation (with
+Unicode prefix), stale `.olean` rescue, root-vs-`.lake/packages` exclusion, and
+refusal to fabricate a path on true ambiguity. -/
+private def shadowedMainSourceResolutionTest : CoreM Bool := do
+  -- Pure `packageRootFromOLean?` checks
+  let lakeOlean : System.FilePath :=
+    "/tmp/ws/riemann-hypothesis/.lake/build/lib/lean/Main.olean"
+  let hyphenOlean : System.FilePath :=
+    "/tmp/pkg/.lake/build/lib/lean/foo-bar.olean"
+  let stdOlean : System.FilePath :=
+    "/tmp/toolchain/lib/lean/Init/Prelude.olean"
+  let cacheOlean : System.FilePath :=
+    "/tmp/ws/.worktrees/_lake-artifact-cache/v4.37.0-rc1/deadbeef.olean"
+  unless Informal.packageRootFromOLean? lakeOlean `Main == some "/tmp/ws/riemann-hypothesis" &&
+      Informal.packageRootFromOLean? hyphenOlean (Lean.Name.mkSimple "foo-bar") == some "/tmp/pkg" &&
+      Informal.packageRootFromOLean? stdOlean `Init.Prelude == some "/tmp/toolchain" &&
+      (Informal.packageRootFromOLean? cacheOlean `Main).isNone do
+    return false
+  let pid ← IO.Process.getPID
+  let root : System.FilePath := s!"/tmp/vbp-shadow-main-test-{pid}"
+  let md4Dir := root / ".lake" / "packages" / "MD4Lean"
+  let md4OleanDir := md4Dir / ".lake" / "build" / "lib" / "lean"
+  let otherDir := root / ".lake" / "packages" / "OtherPkg"
+  let grhRoot := root / "riemann-hypothesis"
+  let grhSrcDir := grhRoot / "src"
+  let grhOleanDir := grhRoot / ".lake" / "build" / "lib" / "lean"
+  let rootOleanDir := root / ".lake" / "build" / "lib" / "lean"
+  let subRoot := root / "multi-demo"
+  let demoA := subRoot / "demo"
+  let demoB := subRoot / "demo-toml"
+  try
+    IO.FS.createDirAll md4OleanDir
+    IO.FS.createDirAll otherDir
+    IO.FS.createDirAll grhSrcDir
+    IO.FS.createDirAll grhOleanDir
+    IO.FS.createDirAll rootOleanDir
+    IO.FS.createDirAll demoA
+    IO.FS.createDirAll demoB
+    let md4Main := md4Dir / "Main.lean"
+    let otherMain := otherDir / "Main.lean"
+    let grhMain := grhSrcDir / "Main.lean"
+    let rootMain := root / "Main.lean"
+    let demoAMain := demoA / "Main.lean"
+    let demoBMain := demoB / "Main.lean"
+    IO.FS.writeFile md4Main "import MD4Lean\ndef main : IO Unit := pure ()\n"
+    IO.FS.writeFile otherMain "def otherEntry : Nat := 2\n"
+    IO.FS.writeFile grhMain <|
+      "-- comment\n/- αβγ -/ theorem riemannHypothesis : True := trivial\n" ++
+      "instance : Inhabited Unit := ⟨()⟩\n" ++
+      "def Nat.add : Nat := 0\n" ++
+      "def _root_.rootOnly : Nat := 0\n" ++
+      "def «_root_».quotedRoot : Nat := 0\n"
+    let oldPkgDir := root / "old-wt"
+    let oldSrcDir := oldPkgDir / "src"
+    let oldOleanDir := oldPkgDir / ".lake" / "build" / "lib" / "lean"
+    let newSrcDir := root / "new-wt" / "src"
+    IO.FS.createDirAll oldSrcDir
+    IO.FS.createDirAll oldOleanDir
+    IO.FS.createDirAll newSrcDir
+    let oldWtMain := oldSrcDir / "Main.lean"
+    let oldWtOlean := oldOleanDir / "Main.olean"
+    let newWtMain := newSrcDir / "Main.lean"
+    IO.FS.writeFile oldWtMain "def sharedDecl : Nat := 0\n"
+    IO.FS.writeFile oldWtOlean ""
+    IO.FS.writeFile newWtMain "def sharedDecl : Nat := 0\ndef onlyInNew : Nat := 1\n"
+    IO.FS.writeFile rootMain "def rootEntry : Nat := 1\n"
+    IO.FS.writeFile demoAMain "def demoA : Nat := 1\n"
+    IO.FS.writeFile demoBMain "def demoB : Nat := 2\n"
+    let grhOlean := grhOleanDir / "Main.olean"
+    let md4Olean := md4OleanDir / "Main.olean"
+    let rootOlean := rootOleanDir / "Main.olean"
+    IO.FS.writeFile grhOlean ""
+    IO.FS.writeFile md4Olean ""
+    IO.FS.writeFile rootOlean ""
+    let realRoot ← IO.FS.realPath root
+    let realSubRoot ← IO.FS.realPath subRoot
+    let realGrhMain ← IO.FS.realPath grhMain
+    let realRootMain ← IO.FS.realPath rootMain
+    let realDemoBMain ← IO.FS.realPath demoBMain
+    let realOldWtMain ← IO.FS.realPath oldWtMain
+    let realNewWtMain ← IO.FS.realPath newWtMain
+    let sp : Lean.SearchPath := [md4Dir, grhSrcDir]
+    -- 1. Materialized `.olean` anchors to `riemann-hypothesis/src/Main.lean` even without `selectionRange`.
+    let (res1, cache1) ←
+      Informal.resolveModuleSourcePath? realRoot sp (some grhOlean) `Main
+    -- 2. Even if `grhSrcDir` is omitted from `LEAN_SRC_PATH`, `.olean` anchoring finds `src/Main.lean`.
+    let (res2, cache2) ←
+      Informal.resolveModuleSourcePath? realRoot [md4Dir] (some grhOlean) `Main
+    -- 3. Cache-in-place (`oleanPath? = none`): `selectionRange` on Unicode-prefixed line disambiguates cleanly.
+    let selRange : Lean.DeclarationRange := {
+      pos := { line := 2, column := 18 }
+      charUtf16 := 18
+      endPos := { line := 2, column := 35 }
+      endCharUtf16 := 35
+    }
+    let (res3, cache3) ←
+      Informal.resolveModuleSourcePath? realRoot sp none `Main (some `riemannHypothesis) (some selRange)
+    -- 4. Stale wrong `.olean` (pointing at MD4Lean) is rescued by `selectionRange` when true file is present.
+    let (res4, cache4) ←
+      Informal.resolveModuleSourcePath? realRoot sp (some md4Olean) `Main (some `riemannHypothesis) (some selRange)
+    -- 5. True ambiguity (`oleanPath? = none`, no `selectionRange`) returns `(none, false)` without fabricating `MD4Lean/Main.lean`.
+    let (res5, cache5) ←
+      Informal.resolveModuleSourcePath? realRoot sp none `Main
+    -- 6. Root package `.olean` excludes `<root>/.lake/packages/MD4Lean/Main.lean` and selects `<root>/Main.lean`.
+    let (res6, cache6) ←
+      Informal.resolveModuleSourcePath? realRoot [md4Dir, root] (some rootOlean) `Main
+    -- 7. Sole unanchored search-path hit MUST still pass `selectionRange` verification (never cache MD4Lean for `riemannHypothesis`).
+    let (res7, cache7) ←
+      Informal.resolveModuleSourcePath? realRoot [md4Dir] none `Main (some `riemannHypothesis) (some selRange)
+    -- 8. Stale `.olean` hint MUST NOT override a failed `selectionRange` check when no candidate matches.
+    let (res8, cache8) ←
+      Informal.resolveModuleSourcePath? realRoot [md4Dir, otherDir] (some md4Olean) `Main (some `riemannHypothesis) (some selRange)
+    -- 9. Workspace fallback with multiple subdirectories (`demo/Main.lean` + `demo-toml/Main.lean`):
+    --    ambiguous without range -> `(none, false)`; disambiguated with range -> `demo-toml/Main.lean`.
+    let (res9a, cache9a) ←
+      Informal.resolveModuleSourcePath? realSubRoot [] none `Main
+    let demoBSel : Lean.DeclarationRange := {
+      pos := { line := 1, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 1, column := 9 }
+      endCharUtf16 := 9
+    }
+    let (res9b, cache9b) ←
+      Informal.resolveModuleSourcePath? realSubRoot [] none `Main (some `demoB) (some demoBSel)
+    -- 10. Partial identifier prefix (`riemann` covering first 7 chars of `riemannHypothesis`)
+    --     MUST NOT verify or cache `src/Main.lean`.
+    let prefixSel : Lean.DeclarationRange := {
+      pos := { line := 2, column := 18 }
+      charUtf16 := 18
+      endPos := { line := 2, column := 25 }
+      endCharUtf16 := 25
+    }
+    let (res10, cache10) ←
+      Informal.resolveModuleSourcePath? realRoot sp none `Main (some `riemann) (some prefixSel)
+    -- 11. Uncorroborated `instance` keyword without `.olean` anchor or corroborating
+    --     `exactName` evidence MUST return `(none, false)`.
+    let instSel : Lean.DeclarationRange := {
+      pos := { line := 3, column := 0 }
+      charUtf16 := 0
+      endPos := { line := 3, column := 8 }
+      endCharUtf16 := 8
+    }
+    let badExtra : Lean.DeclarationRange := {
+      pos := { line := 1, column := 0 }
+      charUtf16 := 0
+      endPos := { line := 1, column := 5 }
+      endCharUtf16 := 5
+    }
+    let (res11, cache11) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `unrelatedInst) (some instSel) #[(`nonexistentDecl, badExtra)]
+    -- 12. Columns past the end of line 1 (`-- comment` = 10 chars) wrapping onto line 2
+    --     MUST NOT verify `riemannHypothesis` on line 2.
+    let overflowSel : Lean.DeclarationRange := {
+      pos := { line := 1, column := 29 }
+      charUtf16 := 29
+      endPos := { line := 1, column := 46 }
+      endCharUtf16 := 46
+    }
+    let (res12, cache12) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `riemannHypothesis) (some overflowSel)
+    -- 13. Conflicting qualified name (`Int.add` against written `Nat.add` on line 4)
+    --     MUST NOT match as an exact name; matching `Nat.add` MUST succeed.
+    let natAddSel : Lean.DeclarationRange := {
+      pos := { line := 4, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 4, column := 11 }
+      endCharUtf16 := 11
+    }
+    let (res13a, cache13a) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `Int.add) (some natAddSel)
+    let (res13b, cache13b) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `Nat.add) (some natAddSel)
+    -- 14. Unquoted leading `_root_.` is an absolute qualifier matching only the
+    --     full canonical name, while quoted `«_root_»` is a literal namespace.
+    let rootOnlySel : Lean.DeclarationRange := {
+      pos := { line := 5, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 5, column := 19 }
+      endCharUtf16 := 19
+    }
+    let quotedRootSel : Lean.DeclarationRange := {
+      pos := { line := 6, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 6, column := 23 }
+      endCharUtf16 := 23
+    }
+    let (res14a, cache14a) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `rootOnly) (some rootOnlySel)
+    let (res14b, cache14b) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `NS.rootOnly) (some rootOnlySel)
+    let (res14c, cache14c) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `quotedRoot) (some quotedRootSel)
+    let (res14d, cache14d) ←
+      Informal.resolveModuleSourcePath? realRoot [grhSrcDir] none `Main
+        (some `«_root_».quotedRoot) (some quotedRootSel)
+    -- 15. A search-path tie-break (`sharedDecl` in both `old-wt` and `new-wt`)
+    --     must stay provisional (not cached), and even a pre-cached `old-wt`
+    --     path must be rechecked and rejected when `onlyInNew` is looked up next.
+    let sharedSel : Lean.DeclarationRange := {
+      pos := { line := 1, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 1, column := 14 }
+      endCharUtf16 := 14
+    }
+    let onlyNewSel : Lean.DeclarationRange := {
+      pos := { line := 2, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 2, column := 13 }
+      endCharUtf16 := 13
+    }
+    let (res15Tie, cache15Tie) ←
+      Informal.resolveModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        (some `sharedDecl) (some sharedSel)
+    Informal.RuntimeCache.clear
+    let res15a ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        `sharedDecl (some sharedSel)
+    let res15b ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        `onlyInNew (some onlyNewSel)
+    -- Also verify explicit stale-cache invalidation when `oldWtMain` was cached.
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    let res15c ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        `onlyInNew (some onlyNewSel)
+    -- 16. When extra declaration evidence (`onlyInNew`) distinguishes `new-wt` from
+    --     `old-wt`, even the FIRST lookup of `sharedDecl` must select `new-wt`
+    --     over `old-wt`'s stale `.olean` tie-break (both cold and with stale cache).
+    let (res16a, cache16a) ←
+      Informal.resolveModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        (some `sharedDecl) (some sharedSel) #[(`onlyInNew, onlyNewSel)]
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    let res16b ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
+        `sharedDecl (some sharedSel) #[(`onlyInNew, onlyNewSel)]
+    -- 17. A warm cache populated by a genuine exact declaration (`Nat.add`) MUST NOT
+    --     bypass the uncorroborated `instance` keyword safeguard on a later query.
+    Informal.RuntimeCache.clear
+    let res17Warm ←
+      Informal.resolveCachedModuleSourcePath? realRoot [grhSrcDir] none `Main
+        `Nat.add (some natAddSel)
+    let res17Inst ←
+      Informal.resolveCachedModuleSourcePath? realRoot [grhSrcDir] none `Main
+        `unrelatedInst (some instSel) #[(`nonexistentDecl, badExtra)]
+    -- 18. A cached path with weak (`ownerName`) extra evidence MUST NOT bypass
+    --     cold ranking when another candidate has an exact match for that extra
+    --     declaration (e.g. `Group` in `old-wt` vs `value` in `new-wt` for
+    --     `Group.value` on line 2/3 — use line 2 aligned to col 10..15).
+    let oldWeakDir := root / "old-weak" / "src"
+    let oldWeakOleanDir := root / "old-weak" / ".lake" / "build" / "lib" / "lean"
+    let newExactDir := root / "new-exact" / "src"
+    IO.FS.createDirAll oldWeakDir
+    IO.FS.createDirAll oldWeakOleanDir
+    IO.FS.createDirAll newExactDir
+    let oldWeakMain := oldWeakDir / "Main.lean"
+    let oldWeakOlean := oldWeakOleanDir / "Main.olean"
+    let newExactMain := newExactDir / "Main.lean"
+    IO.FS.writeFile oldWeakMain "def shared : Nat := 0\ninductive Group | mk\n"
+    IO.FS.writeFile oldWeakOlean ""
+    IO.FS.writeFile newExactMain "def shared : Nat := 0\ndef       value : Nat := 1\n"
+    let realNewExactMain ← IO.FS.realPath newExactMain
+    let shared18Sel : Lean.DeclarationRange := {
+      pos := { line := 1, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 1, column := 10 }
+      endCharUtf16 := 10
+    }
+    let groupValSel : Lean.DeclarationRange := {
+      pos := { line := 2, column := 10 }
+      charUtf16 := 10
+      endPos := { line := 2, column := 15 }
+      endCharUtf16 := 15
+    }
+    -- Cold lookup selects `new-exact/Main.lean` (2 exact vs 1 exact + 1 owner).
+    let (res18Cold, cache18Cold) ←
+      Informal.resolveModuleSourcePath? realRoot [oldWeakDir, newExactDir] (some oldWeakOlean) `Main
+        (some `shared) (some shared18Sel) #[(`Group.value, groupValSel)]
+    -- Range-less lookup caches `old-weak/Main.lean` via `.olean`, then the exact
+    -- same query must still route through cold ranking and select `new-exact/Main.lean`.
+    Informal.RuntimeCache.clear
+    let _ ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldWeakDir, newExactDir] (some oldWeakOlean) `Main
+        `shared none
+    let res18Warm ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldWeakDir, newExactDir] (some oldWeakOlean) `Main
+        `shared (some shared18Sel) #[(`Group.value, groupValSel)]
+    -- Equal max-score tie (`shared` + `witness` at identical ranges in both
+    -- `old-tie` and `new-tie`): even with a stale `old-tie` cache entry, the
+    -- anchored lookup must select `new-tie` and the unanchored lookup must
+    -- return `none`, matching cold behavior.
+    let oldTieDir := root / "old-tie" / "src"
+    let newTieDir := root / "new-tie" / "src"
+    let newTieOleanDir := root / "new-tie" / ".lake" / "build" / "lib" / "lean"
+    IO.FS.createDirAll oldTieDir
+    IO.FS.createDirAll newTieDir
+    IO.FS.createDirAll newTieOleanDir
+    let oldTieMain := oldTieDir / "Main.lean"
+    let newTieMain := newTieDir / "Main.lean"
+    let newTieOlean := newTieOleanDir / "Main.olean"
+    IO.FS.writeFile oldTieMain "def shared : Nat := 0\ndef witness : Nat := 1\n"
+    IO.FS.writeFile newTieMain "def shared : Nat := 10\ndef witness : Nat := 20\n"
+    IO.FS.writeFile newTieOlean ""
+    let realOldTieMain ← IO.FS.realPath oldTieMain
+    let realNewTieMain ← IO.FS.realPath newTieMain
+    let witnessSel : Lean.DeclarationRange := {
+      pos := { line := 2, column := 4 }
+      charUtf16 := 4
+      endPos := { line := 2, column := 11 }
+      endCharUtf16 := 11
+    }
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    let res18TieAnchored ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] (some newTieOlean) `Main
+        `shared (some shared18Sel) #[(`witness, witnessSel)]
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    let res18TieUnanchored ←
+      Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] none `Main
+        `shared (some shared18Sel) #[(`witness, witnessSel)]
+    -- 19. A nested Lake dependency (`pkg/examples/demo/.lake/packages/Other/Main.lean`)
+    --     MUST NOT count as a direct source of `pkg` (even when it is the only
+    --     search-path entry or tied with `pkg/src/Main.lean`), while a dependency's
+    --     own `.olean` still anchors its own sources.
+    let nestedPkg := root / "nested-pkg"
+    let nestedPkgSrc := nestedPkg / "src"
+    let nestedPkgOleanDir := nestedPkg / ".lake" / "build" / "lib" / "lean"
+    let nestedDep := nestedPkg / "examples" / "demo" / ".lake" / "packages" / "Other"
+    let nestedDepOleanDir := nestedDep / ".lake" / "build" / "lib" / "lean"
+    IO.FS.createDirAll nestedPkgSrc
+    IO.FS.createDirAll nestedPkgOleanDir
+    IO.FS.createDirAll nestedDep
+    IO.FS.createDirAll nestedDepOleanDir
+    let nestedPkgMain := nestedPkgSrc / "Main.lean"
+    let nestedPkgOlean := nestedPkgOleanDir / "Main.olean"
+    let nestedDepMain := nestedDep / "Main.lean"
+    let nestedDepOlean := nestedDepOleanDir / "Main.olean"
+    IO.FS.writeFile nestedPkgMain "def shared : Nat := 0\n"
+    IO.FS.writeFile nestedPkgOlean ""
+    IO.FS.writeFile nestedDepMain "def shared : Nat := 1\n"
+    IO.FS.writeFile nestedDepOlean ""
+    let realNestedPkgMain ← IO.FS.realPath nestedPkgMain
+    let realNestedDepMain ← IO.FS.realPath nestedDepMain
+    let (res19a, cache19a) ←
+      Informal.resolveModuleSourcePath? realRoot [nestedDep] (some nestedPkgOlean) `Main
+        (some `shared) (some shared18Sel)
+    let (res19b, cache19b) ←
+      Informal.resolveModuleSourcePath? realRoot [nestedDep, nestedPkgSrc] (some nestedPkgOlean) `Main
+        (some `shared) (some shared18Sel)
+    let (res19c, _) ←
+      Informal.resolveModuleSourcePath? realRoot [nestedDep, nestedPkgSrc] (some nestedDepOlean) `Main
+        (some `shared) (some shared18Sel)
+    -- 20. A miss with an empty search path MUST NOT poison the cache when
+    --     `src/Main.lean` is later created in the workspace.
+    let lateWs := root / "late-ws"
+    IO.FS.createDirAll (lateWs / "src")
+    let realLateWs ← IO.FS.realPath lateWs
+    Informal.RuntimeCache.clear
+    let res20Miss ←
+      Informal.resolveCachedModuleSourcePath? realLateWs [] none `Main
+        `shared (some shared18Sel)
+    let lateMain := lateWs / "src" / "Main.lean"
+    IO.FS.writeFile lateMain "def shared : Nat := 0\n"
+    let realLateMain ← IO.FS.realPath lateMain
+    let res20Found ←
+      Informal.resolveCachedModuleSourcePath? realLateWs [] none `Main
+        `shared (some shared18Sel)
+    return res1 == some realGrhMain && !cache1 &&
+      res2 == some realGrhMain && !cache2 &&
+      res3 == some realGrhMain && cache3 &&
+      res4 == some realGrhMain && cache4 &&
+      res5.isNone && !cache5 &&
+      res6 == some realRootMain && !cache6 &&
+      res7.isNone && !cache7 &&
+      res8.isNone && !cache8 &&
+      res9a.isNone && !cache9a &&
+      res9b == some realDemoBMain && cache9b &&
+      res10.isNone && !cache10 &&
+      res11.isNone && !cache11 &&
+      res12.isNone && !cache12 &&
+      res13a.isNone && !cache13a &&
+      res13b == some realGrhMain && cache13b &&
+      res14a == some realGrhMain && cache14a &&
+      res14b.isNone && !cache14b &&
+      res14c.isNone && !cache14c &&
+      res14d == some realGrhMain && cache14d &&
+      res15Tie == some realOldWtMain && !cache15Tie &&
+      res15a == some realOldWtMain &&
+      res15b == some realNewWtMain &&
+      res15c == some realNewWtMain &&
+      res16a == some realNewWtMain && cache16a &&
+      res16b == some realNewWtMain &&
+      res17Warm == some realGrhMain &&
+      res17Inst.isNone &&
+      res18Cold == some realNewExactMain && cache18Cold &&
+      res18Warm == some realNewExactMain &&
+      res18TieAnchored == some realNewTieMain &&
+      res18TieUnanchored.isNone &&
+      res19a == some realNestedPkgMain && !cache19a &&
+      res19b == some realNestedPkgMain && !cache19b &&
+      res19c == some realNestedDepMain &&
+      res20Miss.isNone &&
+      res20Found == some realLateMain
+  finally
+    if ← root.pathExists then
+      IO.FS.removeDirAll root
+
+/-- info: true -/
+#guard_msgs in
+#eval shadowedMainSourceResolutionTest
+
+/-- Cold lookups of `Nat.recOn` (owner-name range `Nat`), `instInhabitedNat`
+(syntax range `instance`), `cond_true` (`_root_.cond_true`), and `String.toName`
+(`_root_.String.toName`) must produce the exact same source links regardless of
+registration order. -/
+private def registrationOrderIndependenceTest : CoreM Bool := do
+  let template := "https://source.example.invalid/{module}#L{line}"
+  let opts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate template
+  let registerCold (name : Name) : CoreM (Option String × Option String) := do
+    Informal.RuntimeCache.clear
+    let ref ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName name)
+    return (ref.provenance.sourcePath?, ref.sourceHref?)
+  let (recColdPath, recColdHref) ← registerCold `Nat.recOn
+  let (instColdPath, instColdHref) ← registerCold `instInhabitedNat
+  let (condColdPath, condColdHref) ← registerCold `cond_true
+  let (toNameColdPath, toNameColdHref) ← registerCold `String.toName
+  -- Warm order: register `Nat.add` / `Bool.cond_true` first.
+  Informal.RuntimeCache.clear
+  let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
+  let recWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.recOn)
+  let instWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `instInhabitedNat)
+  let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Bool.cond_true)
+  let condWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `cond_true)
+  return recColdPath.isSome &&
+    recColdPath == recWarm.provenance.sourcePath? &&
+    recColdHref.isSome &&
+    recColdHref == recWarm.sourceHref? &&
+    instColdPath.isSome &&
+    instColdPath == instWarm.provenance.sourcePath? &&
+    instColdHref.isSome &&
+    instColdHref == instWarm.sourceHref? &&
+    condColdPath.isSome &&
+    condColdPath == condWarm.provenance.sourcePath? &&
+    condColdHref.isSome &&
+    condColdHref == condWarm.sourceHref? &&
+    toNameColdPath.isSome &&
+    toNameColdHref.isSome
+
+/-- info: true -/
+#guard_msgs in
+#eval registrationOrderIndependenceTest
+
 end Verso.VersoBlueprintTests.ExternalDeclRender

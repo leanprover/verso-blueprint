@@ -43,6 +43,27 @@ private def moduleSourcePathKey (workspaceRoot : System.FilePath) (moduleName : 
   workspaceRoot.toString ++ "\n" ++ toString moduleName
 
 /--
+Look up a cached module source path for a workspace root without populating
+the cache on a miss.
+-/
+def lookupModuleSourcePath?
+    (workspaceRoot : System.FilePath) (moduleName : Name) :
+    CoreM (Option (Option System.FilePath)) := do
+  let key := moduleSourcePathKey workspaceRoot moduleName
+  let state ← liftM (m := CoreM) (stateRef.get : IO State)
+  pure state.moduleSourcePaths[key]?
+
+/--
+Store a resolved module source path in the process-local runtime cache.
+-/
+def storeModuleSourcePath
+    (workspaceRoot : System.FilePath) (moduleName : Name)
+    (resolved : Option System.FilePath) : CoreM Unit := do
+  let key := moduleSourcePathKey workspaceRoot moduleName
+  liftM (m := CoreM) <| (stateRef.modify (fun state =>
+    { state with moduleSourcePaths := state.moduleSourcePaths.insert key resolved }) : IO Unit)
+
+/--
 Cache a source-path lookup for a module in one workspace root.
 
 Negative results are cached too, so fallback probing does not repeat for every
@@ -51,13 +72,10 @@ external declaration that mentions the same missing module source.
 def cachedModuleSourcePath?
     (workspaceRoot : System.FilePath) (moduleName : Name)
     (resolve : CoreM (Option System.FilePath)) : CoreM (Option System.FilePath) := do
-  let key := moduleSourcePathKey workspaceRoot moduleName
-  let state ← liftM (m := CoreM) (stateRef.get : IO State)
-  if let some cached := state.moduleSourcePaths[key]? then
+  if let some cached ← lookupModuleSourcePath? workspaceRoot moduleName then
     return cached
   let resolved ← resolve
-  liftM (m := CoreM) <| (stateRef.modify (fun state =>
-    { state with moduleSourcePaths := state.moduleSourcePaths.insert key resolved }) : IO Unit)
+  storeModuleSourcePath workspaceRoot moduleName resolved
   pure resolved
 
 /--
