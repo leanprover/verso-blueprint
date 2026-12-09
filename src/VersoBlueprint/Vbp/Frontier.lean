@@ -266,20 +266,105 @@ private def compactAssessmentJson (manifestClassifications : RealizationClassifi
         ("proseCorrespondence", proseCorrespondenceJson manifestClassifications assessment)
       ]
 
-private def resolveSerializedLabel (manifest : ManifestFile) (rawLabel? : Option Json) :
+private def resolveSerializedLabel (index : ManifestIndex) (rawLabel? : Option Json) :
     String × Option NodeRow :=
-  let index := manifest.index
   match rawLabel? with
   | none => ("", none)
   | some raw =>
       match fromJson? (α := Name) raw with
       | .ok name =>
           let labelStr := Informal.PreviewManifest.labelString name
-          let row? := index.nodesByLabel.get? name <|> manifest.findNodeRow? labelStr
+          let row? := index.nodesByLabel.get? name <|> index.findNodeRow? labelStr
           (labelStr, row?)
       | .error _ =>
           let rawStr := raw.getStr?.toOption.getD ""
-          (rawStr, manifest.findNodeRow? rawStr)
+          (rawStr, index.findNodeRow? rawStr)
+
+private structure ParsedUseEdge where
+  targetLabel : String
+  targetRow? : Option NodeRow
+  axis : String
+  origin : String
+  intent : String
+  defaultVisible : Bool
+  sourceContext : Json
+  sourceOrigin : Json
+  effectiveTargetOrigin : Json
+
+private def parseUseEdge (index : ManifestIndex) (use : Json) : ParsedUseEdge :=
+  let ref? := jsonField? use "reference"
+  let (targetLabel, targetRow?) := resolveSerializedLabel index (ref?.bind (jsonField? · "label"))
+  {
+    targetLabel
+    targetRow?
+    axis := (jsonStringField? use "axis").getD ""
+    origin := (ref?.bind (jsonStringField? · "origin")).getD ""
+    intent := (ref?.bind (jsonStringField? · "intent")).getD ""
+    defaultVisible := jsonBoolField? use "defaultVisible" == some true
+    sourceContext := (jsonField? use "sourceContext").getD .null
+    sourceOrigin := (jsonField? use "sourceOrigin").getD .null
+    effectiveTargetOrigin := (jsonField? use "effectiveTargetOrigin").getD .null
+  }
+
+private def ParsedUseEdge.toJsonFields (edge : ParsedUseEdge) : List (String × Json) := [
+  ("targetLabel", Json.str edge.targetLabel),
+  ("axis", Json.str edge.axis),
+  ("origin", Json.str edge.origin),
+  ("intent", Json.str edge.intent),
+  ("sourceContext", edge.sourceContext),
+  ("sourceOrigin", edge.sourceOrigin),
+  ("effectiveTargetOrigin", edge.effectiveTargetOrigin)
+]
+
+private structure ParsedFailedUse where
+  edge : ParsedUseEdge
+  code? : Option String
+  subject? : Option String
+  message? : Option String
+
+private def ParsedFailedUse.code (item : ParsedFailedUse) : String :=
+  item.code?.getD "unknown"
+
+private def parseFailedUseFromError (index : ManifestIndex) (use err : Json) : ParsedFailedUse := {
+  edge := parseUseEdge index use
+  code? := jsonStringField? err "code"
+  subject? := jsonStringField? err "subject"
+  message? := jsonStringField? err "message"
+}
+
+private def parseFailedUse? (index : ManifestIndex) (use : Json) : Option ParsedFailedUse := do
+  let err ← jsonField? use "selection" >>= (jsonField? · "error")
+  return parseFailedUseFromError index use err
+
+private def ParsedFailedUse.toBlockerJson (item : ParsedFailedUse) : Json :=
+  Json.mkObj (item.edge.toJsonFields ++ [
+    ("code", optionStringJson item.code?),
+    ("subject", optionStringJson item.subject?),
+    ("message", optionStringJson item.message?)
+  ])
+
+private def ParsedFailedUse.hasVisibleAuthoredEdge (item : ParsedFailedUse)
+    (node : NodeOccurrenceMetadata) : Bool :=
+  if !item.edge.defaultVisible then
+    false
+  else
+    let refs :=
+      if item.edge.axis == "statement" then node.statementUses
+      else if item.edge.axis == "proof" then node.proofUses
+      else #[]
+    refs.any fun ref => Informal.PreviewManifest.labelString ref.label == item.edge.targetLabel
+
+private def ParsedFailedUse.explanation? (item : ParsedFailedUse)
+    (node : NodeOccurrenceMetadata) (selectedByOrdinaryNative : Bool) : Option String :=
+  if !item.hasVisibleAuthoredEdge node then
+    none
+  else if item.edge.targetRow?.isNone && item.code == "missing-target" then
+    some "off-site-missing-target"
+  else if selectedByOrdinaryNative && item.code == "missing-native-contract" &&
+      item.edge.targetRow?.any (fun tr => nodeAssessmentState tr.assessment == "prose-only") then
+    some "prose-only-target"
+  else
+    none
 
 private structure NativeRealizationInfo where
   key : Informal.Realizations.RealizationKey
@@ -451,8 +536,13 @@ private def nativeContractAttachment? (requirement : Json) : Option String := do
   let object ← jsonField? decl "object"
   return (toJson (key.base, object)).compress
 
-private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
-    (assessment? : Option Informal.Realizations.NodeAssessment) : Json × Json := Id.run do
+private structure AssessmentBlockers where
+  localGaps : Json
+  inheritedBlockers : Json
+  failedUses : Array ParsedFailedUse
+
+private def extractAssessmentBlockers (manifest : ManifestFile) (index : ManifestIndex) (row : NodeRow)
+    (assessment? : Option Informal.Realizations.NodeAssessment) : AssessmentBlockers := Id.run do
   let labelStr := Informal.PreviewManifest.labelString row.label
   let some assessment := assessment?
     | let emptyLocal := Json.mkObj [
@@ -468,7 +558,7 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
         ("failedUses", Json.arr #[]),
         ("unfinishedSelectedUses", Json.arr #[])
       ]
-      return (emptyLocal, emptyInherited)
+      return { localGaps := emptyLocal, inheritedBlockers := emptyInherited, failedUses := #[] }
   let mut incompleteExternalChecks : Array Json := #[]
   for facet in manifest.findQueryableEntriesByLabel labelStr do
     let code := facet.codeData.getD {}
@@ -530,7 +620,7 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
         if !seenBlockedBy.contains encoded then
           seenBlockedBy := seenBlockedBy.insert encoded
           blockedByRequirements := blockedByRequirements.push blocker
-  let mut failedUses : Array Json := #[]
+  let mut failedUses : Array ParsedFailedUse := #[]
   let mut unfinishedSelectedUses : Array Json := #[]
   if assessment.selectedLeanUseCount > 0 then
     let models := (jsonField? assessment.details "assessment").map
@@ -538,41 +628,24 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
     for use in (jsonArrayField? assessment.details "uses").getD #[] do
       unless useSelectsNativeRealization use models do
         continue
-      let ref? := jsonField? use "reference"
-      let (targetLabel, targetRow?) := resolveSerializedLabel manifest (ref?.bind (jsonField? · "label"))
-      let axis := (jsonStringField? use "axis").getD ""
-      let origin := (ref?.bind (jsonStringField? · "origin")).getD ""
-      let intent := (ref?.bind (jsonStringField? · "intent")).getD ""
-      let edgeFields := [
-        ("targetLabel", Json.str targetLabel),
-        ("axis", Json.str axis),
-        ("origin", Json.str origin),
-        ("intent", Json.str intent),
-        ("sourceContext", (jsonField? use "sourceContext").getD .null),
-        ("sourceOrigin", (jsonField? use "sourceOrigin").getD .null),
-        ("effectiveTargetOrigin", (jsonField? use "effectiveTargetOrigin").getD .null)]
-      if let some selection := jsonField? use "selection" then
-        if let some err := jsonField? selection "error" then
-          failedUses := failedUses.push <| Json.mkObj (edgeFields ++ [
-            ("code", optionStringJson (jsonStringField? err "code")),
-            ("subject", optionStringJson (jsonStringField? err "subject")),
-            ("message", optionStringJson (jsonStringField? err "message"))
+      if let some parsed := parseFailedUse? index use then
+        failedUses := failedUses.push parsed
+      else if let some selectedKeys := jsonField? use "selection" >>= (jsonArrayField? · "ok") then
+        let (keyStatus, unfinishedKeys) :=
+          match jsonBoolField? use "selectionComplete" with
+          | some true => ("complete", #[])
+          | some false => ("unfinished", (jsonArrayField? use "unfinishedRequirements").getD #[])
+          | none => ("unverified", #[])
+        if keyStatus != "complete" then
+          let edge := parseUseEdge index use
+          let targetState := match edge.targetRow? with
+            | none => if keyStatus == "unfinished" then "off-site-incomplete" else "off-site-unverified"
+            | some targetRow => nodeAssessmentState targetRow.assessment
+          unfinishedSelectedUses := unfinishedSelectedUses.push <| Json.mkObj (edge.toJsonFields ++ [
+            ("targetState", Json.str targetState),
+            ("selectedRequirementCount", Json.num selectedKeys.size),
+            ("unfinishedRequirementKeys", Json.arr unfinishedKeys)
           ])
-        else if let some selectedKeys := jsonArrayField? selection "ok" then
-          let (keyStatus, unfinishedKeys) :=
-            match jsonBoolField? use "selectionComplete" with
-            | some true => ("complete", #[])
-            | some false => ("unfinished", (jsonArrayField? use "unfinishedRequirements").getD #[])
-            | none => ("unverified", #[])
-          if keyStatus != "complete" then
-            let targetState := match targetRow? with
-              | none => if keyStatus == "unfinished" then "off-site-incomplete" else "off-site-unverified"
-              | some targetRow => nodeAssessmentState targetRow.assessment
-            unfinishedSelectedUses := unfinishedSelectedUses.push <| Json.mkObj (edgeFields ++ [
-              ("targetState", Json.str targetState),
-              ("selectedRequirementCount", Json.num selectedKeys.size),
-              ("unfinishedRequirementKeys", Json.arr unfinishedKeys)
-            ])
   let sourceDiagnostics := (jsonArrayField? assessment.details "sourceDiagnostics").getD #[]
   let localGaps := Json.mkObj [
     ("nativeStatementIncomplete", Json.bool (assessment.hasNativeDeclarations && !assessment.nativeStatementComplete)),
@@ -584,10 +657,10 @@ private def extractAssessmentBlockers (manifest : ManifestFile) (row : NodeRow)
   ]
   let inheritedBlockers := Json.mkObj [
     ("blockedByRequirements", Json.arr blockedByRequirements),
-    ("failedUses", Json.arr failedUses),
+    ("failedUses", Json.arr (failedUses.map ParsedFailedUse.toBlockerJson)),
     ("unfinishedSelectedUses", Json.arr unfinishedSelectedUses)
   ]
-  return (localGaps, inheritedBlockers)
+  return { localGaps, inheritedBlockers, failedUses }
 
 private structure AuthoredEdge where
   target : Name
@@ -814,6 +887,176 @@ private def collectUnresolvedReferences (manifest : ManifestFile) (index : Manif
                 ]
   return unresolvedReferences
 
+private structure FailedSelectionEntry where
+  label : Name
+  authoredLabel : String
+  sourceState : String
+  sourceLocation : Json
+  parsed : ParsedFailedUse
+  targetState? : Option String
+  selectedByOrdinaryNative : Bool
+  explainedBy? : Option String
+
+private structure SourceDiagnosticEntry where
+  label : Name
+  authoredLabel : String
+  sourceState : String
+  sourceLocation : Json
+  code : String
+  subject? : Option String
+  message? : Option String
+
+private structure SiteDiagnostics where
+  capturedNodeCount : Nat
+  uncapturedNodeCount : Nat
+  failedSelectionCount : Nat
+  failedSelections : Array FailedSelectionEntry
+  failedNativeSelectionCount : Nat
+  unexplainedFailedSelectionCount : Nat
+  failedSelectionsByCode : Std.HashMap String Nat
+  sourceDiagnosticCount : Nat
+  sourceDiagnostics : Array SourceDiagnosticEntry
+  sourceDiagnosticsByCode : Std.HashMap String Nat
+
+private def collectSiteDiagnostics (manifest : ManifestFile)
+    (index : ManifestIndex := manifest.index) (includeEntries : Bool := true) :
+    SiteDiagnostics := Id.run do
+  let mut capturedNodeCount : Nat := 0
+  let mut uncapturedNodeCount : Nat := 0
+  let mut failedSelectionCount : Nat := 0
+  let mut failedSelections : Array FailedSelectionEntry := #[]
+  let mut failedNativeSelectionCount : Nat := 0
+  let mut unexplainedFailedSelectionCount : Nat := 0
+  let mut failedSelectionsByCode : Std.HashMap String Nat := {}
+  let mut sourceDiagnosticCount : Nat := 0
+  let mut sourceDiagnostics : Array SourceDiagnosticEntry := #[]
+  let mut sourceDiagnosticsByCode : Std.HashMap String Nat := {}
+  for row in manifest.nodes do
+    let some node := index.nodeMetadata? row | continue
+    match row.assessment with
+    | none =>
+        uncapturedNodeCount := uncapturedNodeCount + 1
+    | some assessment =>
+        capturedNodeCount := capturedNodeCount + 1
+        let mut models? : Option (Array NativeRealizationInfo) := none
+        let mut sourceInfo? : Option (String × Json) := none
+        let getSourceInfo : Unit → (String × Json) := fun () =>
+          let sourceLocation := match index.primaryEntry? row with
+            | some resource => toJson resource.sourceLocation
+            | none => Json.null
+          (nodeAssessmentState row.assessment, sourceLocation)
+        for use in (jsonArrayField? assessment.details "uses").getD #[] do
+          let some err := jsonField? use "selection" >>= (jsonField? · "error") | continue
+          let code := (jsonStringField? err "code").getD "unknown"
+          let selectedByOrdinaryNative ←
+            if assessment.selectedLeanUseCount > 0 then
+              match models? with
+              | some models => pure (useSelectsNativeRealization use models)
+              | none =>
+                  let models := (jsonField? assessment.details "assessment").map
+                    ordinaryNativeRealizationsFromReport |>.getD #[]
+                  models? := some models
+                  pure (useSelectsNativeRealization use models)
+            else
+              pure false
+          failedSelectionCount := failedSelectionCount + 1
+          failedSelectionsByCode := incrementCount failedSelectionsByCode code
+          if selectedByOrdinaryNative then
+            failedNativeSelectionCount := failedNativeSelectionCount + 1
+          if includeEntries then
+            let (sourceState, sourceLocation) ←
+              match sourceInfo? with
+              | some info => pure info
+              | none =>
+                  let info := getSourceInfo ()
+                  sourceInfo? := some info
+                  pure info
+            let parsed := parseFailedUseFromError index use err
+            let explainedBy? := parsed.explanation? node selectedByOrdinaryNative
+            if explainedBy?.isNone then
+              unexplainedFailedSelectionCount := unexplainedFailedSelectionCount + 1
+            failedSelections := failedSelections.push {
+              label := row.label
+              authoredLabel := node.authoredLabel
+              sourceState
+              sourceLocation
+              parsed
+              targetState? := parsed.edge.targetRow?.map fun tr => nodeAssessmentState tr.assessment
+              selectedByOrdinaryNative
+              explainedBy?
+            }
+        let diags := (jsonArrayField? assessment.details "sourceDiagnostics").getD #[]
+        sourceDiagnosticCount := sourceDiagnosticCount + diags.size
+        if includeEntries && !diags.isEmpty then
+          let (sourceState, sourceLocation) ←
+            match sourceInfo? with
+            | some info => pure info
+            | none =>
+                let info := getSourceInfo ()
+                sourceInfo? := some info
+                pure info
+          for diag in diags do
+            let code := (jsonStringField? diag "code").getD "unknown"
+            sourceDiagnosticsByCode := incrementCount sourceDiagnosticsByCode code
+            sourceDiagnostics := sourceDiagnostics.push {
+              label := row.label
+              authoredLabel := node.authoredLabel
+              sourceState
+              sourceLocation
+              code
+              subject? := jsonStringField? diag "subject"
+              message? := jsonStringField? diag "message"
+            }
+  return {
+    capturedNodeCount
+    uncapturedNodeCount
+    failedSelectionCount
+    failedSelections
+    failedNativeSelectionCount
+    unexplainedFailedSelectionCount
+    failedSelectionsByCode
+    sourceDiagnosticCount
+    sourceDiagnostics
+    sourceDiagnosticsByCode
+  }
+
+def diagnosticsJson (manifest : ManifestFile) : Json :=
+  let collected := collectSiteDiagnostics manifest
+  responseJson [
+    ("capturedNodeCount", Json.num collected.capturedNodeCount),
+    ("uncapturedNodeCount", Json.num collected.uncapturedNodeCount),
+    ("failedSelectionCount", Json.num collected.failedSelectionCount),
+    ("failedNativeSelectionCount", Json.num collected.failedNativeSelectionCount),
+    ("unexplainedFailedSelectionCount", Json.num collected.unexplainedFailedSelectionCount),
+    ("failedSelectionsByCode", countsJson collected.failedSelectionsByCode),
+    ("sourceDiagnosticCount", Json.num collected.sourceDiagnosticCount),
+    ("sourceDiagnosticsByCode", countsJson collected.sourceDiagnosticsByCode),
+    ("failedSelections", Json.arr <| collected.failedSelections.map fun item =>
+      Json.mkObj ([
+        ("label", nameJson item.label),
+        ("authoredLabel", Json.str item.authoredLabel),
+        ("sourceState", Json.str item.sourceState),
+        ("sourceLocation", item.sourceLocation)
+      ] ++ item.parsed.edge.toJsonFields ++ [
+        ("targetState", optionStringJson item.targetState?),
+        ("code", Json.str item.parsed.code),
+        ("subject", optionStringJson item.parsed.subject?),
+        ("message", optionStringJson item.parsed.message?),
+        ("selectedByOrdinaryNative", Json.bool item.selectedByOrdinaryNative),
+        ("explainedBy", optionStringJson item.explainedBy?)
+      ])),
+    ("sourceDiagnostics", Json.arr <| collected.sourceDiagnostics.map fun item =>
+      Json.mkObj [
+        ("label", nameJson item.label),
+        ("authoredLabel", Json.str item.authoredLabel),
+        ("sourceState", Json.str item.sourceState),
+        ("sourceLocation", item.sourceLocation),
+        ("code", Json.str item.code),
+        ("subject", optionStringJson item.subject?),
+        ("message", optionStringJson item.message?)
+      ])
+  ]
+
 structure SiteCensus where
   capturedNodeCount : Nat
   uncapturedNodeCount : Nat
@@ -825,51 +1068,36 @@ structure SiteCensus where
   failedSelectionCount : Nat
   failedNativeSelectionCount : Nat
   failedSelectionsByCode : Std.HashMap String Nat
+  sourceDiagnosticCount : Nat
 
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
-  let mut capturedNodeCount : Nat := 0
-  let mut uncapturedNodeCount : Nat := 0
+  let collected := collectSiteDiagnostics manifest index (includeEntries := false)
   let mut byState : Std.HashMap String Nat := {}
   let mut proseOnlyCount : Nat := 0
   let mut readyProseCount : Nat := 0
-  let mut failedSelectionCount : Nat := 0
-  let mut failedNativeSelectionCount : Nat := 0
-  let mut failedSelectionsByCode : Std.HashMap String Nat := {}
   for row in manifest.nodes do
     let some node := index.nodeMetadata? row | continue
     byState := incrementCount byState (nodeAssessmentState row.assessment)
-    match row.assessment with
-    | none =>
-        uncapturedNodeCount := uncapturedNodeCount + 1
-    | some assessment =>
-        capturedNodeCount := capturedNodeCount + 1
-        if !assessment.hasNativeDeclarations then
-          proseOnlyCount := proseOnlyCount + 1
-          if (directOpenPrerequisites index row node).isEmpty then
-            readyProseCount := readyProseCount + 1
-        let models := (jsonField? assessment.details "assessment").map
-          ordinaryNativeRealizationsFromReport |>.getD #[]
-        for use in (jsonArrayField? assessment.details "uses").getD #[] do
-          if let some err := jsonField? use "selection" >>= (jsonField? · "error") then
-            failedSelectionCount := failedSelectionCount + 1
-            let code := (jsonStringField? err "code").getD "unknown"
-            failedSelectionsByCode := incrementCount failedSelectionsByCode code
-            if assessment.selectedLeanUseCount > 0 && useSelectsNativeRealization use models then
-              failedNativeSelectionCount := failedNativeSelectionCount + 1
+    if let some assessment := row.assessment then
+      if !assessment.hasNativeDeclarations then
+        proseOnlyCount := proseOnlyCount + 1
+        if (directOpenPrerequisites index row node).isEmpty then
+          readyProseCount := readyProseCount + 1
   let actionableCount :=
     (manifest.workQueueItems.filter fun item => (index.nodeMetadata? item.node).isSome).size
   let unresolvedReferenceCount := (collectUnresolvedReferences manifest index).size
   return {
-    capturedNodeCount
-    uncapturedNodeCount
+    capturedNodeCount := collected.capturedNodeCount
+    uncapturedNodeCount := collected.uncapturedNodeCount
     byState
     actionableCount
     proseOnlyCount
     readyProseCount
     unresolvedReferenceCount
-    failedSelectionCount
-    failedNativeSelectionCount
-    failedSelectionsByCode
+    failedSelectionCount := collected.failedSelectionCount
+    failedNativeSelectionCount := collected.failedNativeSelectionCount
+    failedSelectionsByCode := collected.failedSelectionsByCode
+    sourceDiagnosticCount := collected.sourceDiagnosticCount
   }
 
 def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
@@ -1212,37 +1440,29 @@ private def failedSelectionActionReason (targetLabel axis : String) (code? : Opt
 `resolve-failed-selection` steps. Skips off-site `missing-target` (already emitted
 as `resolve-missing-target`) and on-site prose-only `missing-native-contract`
 (already tracked via `openProsePrerequisites` / `formalize-prose`). -/
-private def failedSelectionActions (manifest : ManifestFile) (sourceLabel : Name)
-    (inheritedBlockers : Json) (pathSteps : Array Json) (isTarget : Bool)
+private def failedSelectionActions (sourceNode : NodeOccurrenceMetadata)
+    (sourceLabel : Name) (failedUses : Array ParsedFailedUse) (pathSteps : Array Json) (isTarget : Bool)
     (seen : Std.HashSet String) : Array Json × Std.HashSet String := Id.run do
   let mut actions : Array Json := #[]
   let mut seen := seen
-  for failedUse in (jsonArrayField? inheritedBlockers "failedUses").getD #[] do
-    let targetLabel := (jsonStringField? failedUse "targetLabel").getD ""
-    let axis := (jsonStringField? failedUse "axis").getD ""
-    let code? := jsonStringField? failedUse "code"
-    let targetRow? := manifest.findNodeRow? targetLabel
-    if targetRow?.isNone && code? == some "missing-target" then
+  let sourceStr := Informal.PreviewManifest.labelString sourceLabel
+  for failedUse in failedUses do
+    if (failedUse.explanation? sourceNode true).isSome then
       continue
-    if code? == some "missing-native-contract" &&
-        targetRow?.any (fun tr => nodeAssessmentState tr.assessment == "prose-only") then
-      continue
-    let sourceStr := Informal.PreviewManifest.labelString sourceLabel
-    let srcOrigin := (jsonField? failedUse "sourceOrigin").getD .null
-    let effTargetOrigin := (jsonField? failedUse "effectiveTargetOrigin").getD .null
-    let dedupKey := s!"{sourceStr}\u0000{targetLabel}\u0000{axis}\u0000{code?.getD ""}\u0000{srcOrigin.compress}\u0000{effTargetOrigin.compress}"
+    let edge := failedUse.edge
+    let dedupKey := s!"{sourceStr}\u0000{edge.targetLabel}\u0000{edge.axis}\u0000{failedUse.code?.getD ""}\u0000{edge.sourceOrigin.compress}\u0000{edge.effectiveTargetOrigin.compress}"
     if seen.contains dedupKey then
       continue
     seen := seen.insert dedupKey
     actions := actions.push <| Json.mkObj [
       ("kind", Json.str "resolve-failed-selection"),
       ("label", nameJson sourceLabel),
-      ("targetLabel", Json.str targetLabel),
-      ("axis", Json.str axis),
-      ("diagnosticCode", optionStringJson code?),
-      ("sourceOrigin", srcOrigin),
-      ("effectiveTargetOrigin", effTargetOrigin),
-      ("reason", Json.str (failedSelectionActionReason targetLabel axis code? isTarget)),
+      ("targetLabel", Json.str edge.targetLabel),
+      ("axis", Json.str edge.axis),
+      ("diagnosticCode", optionStringJson failedUse.code?),
+      ("sourceOrigin", edge.sourceOrigin),
+      ("effectiveTargetOrigin", edge.effectiveTargetOrigin),
+      ("reason", Json.str (failedSelectionActionReason edge.targetLabel edge.axis failedUse.code? isTarget)),
       ("path", Json.arr pathSteps)
     ]
   return (actions, seen)
@@ -1396,7 +1616,9 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
             ("proseCorrespondence", compactProseCorrespondenceJson manifestClassifications assessment)
           ])
         else
-          let (localGaps, inheritedBlockers) := extractAssessmentBlockers manifest row (some assessment)
+          let blockers := extractAssessmentBlockers manifest index row (some assessment)
+          let localGaps := blockers.localGaps
+          let inheritedBlockers := blockers.inheritedBlockers
           let failingRequirementCount := ((jsonArrayField? localGaps "failingRequirements").map (·.size)).getD 0
           let action? := if state == "native-actionable" then nativeActionFor? assessment localGaps false else none
           if let some (nextStep, actionKind, actionReason) := action? then
@@ -1417,7 +1639,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
               ("path", Json.arr pathSteps)
             ]
           else
-            let failedUseCount := ((jsonArrayField? inheritedBlockers "failedUses").map (·.size)).getD 0
+            let failedUseCount := blockers.failedUses.size
             let unfinishedUseCount := ((jsonArrayField? inheritedBlockers "unfinishedSelectedUses").map (·.size)).getD 0
             let blockedByCount := ((jsonArrayField? inheritedBlockers "blockedByRequirements").map (·.size)).getD 0
             blockedNative := blockedNative.push <| Json.mkObj (summaryFields ++ [
@@ -1427,8 +1649,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
               ("failingRequirementCount", Json.num failingRequirementCount),
               ("blockedByCount", Json.num blockedByCount)
             ])
-          let (selActions, nextSeen) := failedSelectionActions manifest row.label
-            inheritedBlockers pathSteps false seenFailedSelectionActions
+          let (selActions, nextSeen) := failedSelectionActions node row.label
+            blockers.failedUses pathSteps false seenFailedSelectionActions
           seenFailedSelectionActions := nextSeen
           nextActions := nextActions ++ selActions
   for item in unresolved do
@@ -1440,7 +1662,9 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         ("path", (jsonField? item "path").getD (Json.arr #[]))
       ]
   let rootLabelStr := Informal.PreviewManifest.labelString rootLabel
-  let (rootLocalGaps, rootInheritedBlockers) := extractAssessmentBlockers manifest rootRow rootRow.assessment
+  let rootBlockers := extractAssessmentBlockers manifest index rootRow rootRow.assessment
+  let rootLocalGaps := rootBlockers.localGaps
+  let rootInheritedBlockers := rootBlockers.inheritedBlockers
   let rootState := nodeAssessmentState rootRow.assessment
   let rootAction? :=
     if rootState == "native-actionable" then rootRow.assessment.bind (nativeActionFor? · rootLocalGaps true)
@@ -1463,8 +1687,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       ("reason", Json.str "target is prose-only with all authored prerequisites natively complete"),
       ("path", Json.arr #[])
     ]
-  let (rootSelActions, _) := failedSelectionActions manifest rootLabel
-    rootInheritedBlockers #[] true seenFailedSelectionActions
+  let (rootSelActions, _) := failedSelectionActions rootNode rootLabel
+    rootBlockers.failedUses #[] true seenFailedSelectionActions
   nextActions := nextActions ++ rootSelActions
   let rootSourceLocation := match rootEntry with
     | some resource => toJson resource.sourceLocation

@@ -31,6 +31,7 @@ owners
 tags
 work-queue
 prose-backlog
+diagnostics
 metadata
 search <text>
 code <decl>
@@ -107,10 +108,22 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   `off-site-incomplete`, and `off-site-unverified` along with per-axis
   `axisOutcomes` metadata) separately outside `capturedNodeCount`, `totalCount`,
   and `entries`.
+- `diagnostics`: single-call site-wide inventory of captured dependency selection
+  failures (`failedSelections`) and node-level source/provider diagnostics
+  (`sourceDiagnostics`), along with `capturedNodeCount`, `uncapturedNodeCount`,
+  `failedSelectionCount`, `failedNativeSelectionCount`,
+  `unexplainedFailedSelectionCount`, `failedSelectionsByCode`,
+  `sourceDiagnosticCount`, and `sourceDiagnosticsByCode`. Each failed selection
+  records source/target labels and states, axis, origin/intent, `sourceOrigin`,
+  `effectiveTargetOrigin`, diagnostic `code`/`subject`/`message`,
+  `selectedByOrdinaryNative`, and `explainedBy` (`"off-site-missing-target"`,
+  `"prose-only-target"`, or `null` when unexplained). Use `diagnostics` directly
+  whenever `stats` reports nonzero `failedSelectionCount` or
+  `sourceDiagnosticCount` instead of sweeping individual nodes.
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
-- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-native-contract` or `missing-target`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount` and `failedNativeSelectionCount` alongside `actionableCount` and `unresolvedReferenceCount` because on-site cross-package or prose selection failures do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
+- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`, covering visible unresolved off-site references, which can overlap with visible prose selection failures to missing off-site targets), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-native-contract` or `missing-target`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or `unresolvedReferenceCount`.
 
 If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
 

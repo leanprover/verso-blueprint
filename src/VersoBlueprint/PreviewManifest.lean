@@ -1311,6 +1311,7 @@ deriving Inhabited, Repr
 structure Index where
   entriesByKey : Std.HashMap String Entry := {}
   nodesByLabel : Std.HashMap Name NodeRow := {}
+  nodesBySpelling : Std.HashMap String NodeRow := {}
   groupsByLabel : Std.HashMap Name GroupRelation := {}
   sourceDocuments : Array Informal.Source.Document := #[]
 deriving Inhabited
@@ -1319,6 +1320,9 @@ def Index.ofFile (file : File) : Index := {
   sourceDocuments := file.sourceDocuments
   entriesByKey := file.previews.foldl (fun entries entry => entries.insert entry.key entry) {}
   nodesByLabel := file.nodes.foldl (fun nodes row => nodes.insert row.label row) {}
+  nodesBySpelling := file.nodes.foldl (fun nodes row =>
+    let spelling := labelString row.label
+    if nodes.contains spelling then nodes else nodes.insert spelling row) {}
   groupsByLabel := file.groups.foldl (fun groups group => groups.insert group.label group) {}
 }
 
@@ -1327,6 +1331,9 @@ def File.index (file : File) : Index :=
 
 def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
+
+def Index.findNodeRow? (index : Index) (label : String) : Option NodeRow :=
+  index.nodesBySpelling.get? label
 
 def File.findEntry? (file : File) (key : String) : Option Entry :=
   file.index.findEntry? key
