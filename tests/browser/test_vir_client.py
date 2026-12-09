@@ -1,30 +1,60 @@
+from pathlib import Path
 import subprocess
 import json
 
 import pytest
 from playwright.sync_api import expect
 
-from conftest import build_test_blueprint_site, serve_site
+from conftest import (
+    MULTI_SITE_REQUIRED_FILES,
+    _shared_session_root,
+    build_test_blueprint_site,
+    prebuilt_site_is_current,
+    serve_site,
+)
 from support import PACKAGE_ROOT
-from scripts.blueprint_harness_paths import detect_harness_layout
+
+
+pytestmark = pytest.mark.xdist_group("vir")
 
 
 @pytest.fixture(scope="session")
-def vir_client_site():
-    output = detect_harness_layout(PACKAGE_ROOT).artifact_root / "vir-client-example"
+def vir_client_output_dir(tmp_path_factory):
+    output = tmp_path_factory.mktemp("vir-client-example")
     subprocess.run(
         [str(PACKAGE_ROOT / "scripts/lean-low-priority"), "lake", "exe",
          "vir-client-example", str(output)],
         cwd=PACKAGE_ROOT,
         check=True,
     )
-    with serve_site(output) as url:
+    return output
+
+
+@pytest.fixture(scope="session")
+def vir_client_site(vir_client_output_dir):
+    with serve_site(vir_client_output_dir) as url:
         yield url
 
 
 @pytest.fixture(scope="session")
-def external_markup_manifest():
-    site = build_test_blueprint_site("preview_runtime_showcase")
+def external_markup_manifest(request, tmp_path_factory):
+    site_dir = request.config.getoption("--site-dir")
+    if site_dir is not None:
+        resolved = Path(site_dir)
+        if not resolved.is_absolute():
+            resolved = (Path(__file__).parent / resolved).resolve()
+        if resolved.name == "html-multi":
+            candidate = (
+                resolved
+                if resolved.parent.name == "preview_runtime_showcase"
+                else resolved.parent.parent / "preview_runtime_showcase" / "html-multi"
+            )
+            if prebuilt_site_is_current(candidate, MULTI_SITE_REQUIRED_FILES):
+                return candidate / "-verso-data" / "blueprint-manifest.json"
+    site = build_test_blueprint_site(
+        "preview_runtime_showcase",
+        session_root=_shared_session_root(tmp_path_factory),
+    )
     return site / "-verso-data" / "blueprint-manifest.json"
 
 

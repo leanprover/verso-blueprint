@@ -5,7 +5,9 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
 from scripts.blueprint_harness_utils import (
     lean_low_priority_command,
@@ -187,7 +189,89 @@ def project_lake_update_command(package_root: Path, project_dir: Path) -> list[s
     return lean_low_priority_command(package_root, "lake", "update")
 
 
+def seed_lake_packages_from_root(package_root: Path, project_dir: Path) -> list[str]:
+    """Seed missing nested `.lake/packages` entries from committed Git objects in the root checkout.
+
+    Uses `git clone --local` into a staging directory and publishes atomically via `os.replace`,
+    guaranteeing that dirty working-tree edits or untracked files in root `.lake/packages` are
+    never copied and concurrent workers never observe a partial seed.
+    """
+    source_root = package_root.resolve() / ".lake" / "packages"
+    target_root = project_dir.resolve() / ".lake" / "packages"
+    if not source_root.is_dir() or source_root == target_root:
+        return []
+    seeded: list[str] = []
+    target_root.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(source_root.iterdir()):
+        if not entry.is_dir() or entry.name.startswith(".") or not (entry / ".git").exists():
+            continue
+        destination = target_root / entry.name
+        if destination.exists():
+            continue
+        def _git_config_get(repo: Path, key: str) -> str:
+            probe = subprocess.run(
+                ["git", "-C", str(repo), "config", "--get", key],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return probe.stdout.strip() if probe.returncode == 0 else ""
+
+        origin_url = _git_config_get(entry, "remote.origin.url")
+        origin_promisor = _git_config_get(entry, "remote.origin.promisor")
+        origin_partial_filter = _git_config_get(entry, "remote.origin.partialclonefilter")
+        staging_parent = Path(tempfile.mkdtemp(prefix=f".seed-{entry.name}-", dir=target_root))
+        staging_dir = staging_parent / entry.name
+        try:
+            clone_result = subprocess.run(
+                ["git", "clone", "--local", "--no-hardlinks", "--quiet", str(entry), str(staging_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if clone_result.returncode != 0:
+                continue
+            if origin_url:
+                subprocess.run(
+                    ["git", "-C", str(staging_dir), "remote", "set-url", "origin", origin_url],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            if origin_promisor:
+                subprocess.run(
+                    ["git", "-C", str(staging_dir), "config", "extensions.partialclone", "origin"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                subprocess.run(
+                    ["git", "-C", str(staging_dir), "config", "remote.origin.promisor", origin_promisor],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            if origin_partial_filter:
+                subprocess.run(
+                    ["git", "-C", str(staging_dir), "config", "remote.origin.partialclonefilter", origin_partial_filter],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+            try:
+                os.replace(staging_dir, destination)
+                seeded.append(entry.name)
+            except OSError:
+                # Another worker published this package concurrently.
+                if not destination.exists():
+                    raise
+        finally:
+            shutil.rmtree(staging_parent, ignore_errors=True)
+    return seeded
+
+
 def run_project_lake_update(package_root: Path, project_dir: Path) -> list[str]:
+    seed_lake_packages_from_root(package_root, project_dir)
     command = project_lake_update_command(package_root, project_dir)
     run(command, cwd=project_dir)
     return command

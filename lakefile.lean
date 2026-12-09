@@ -102,7 +102,7 @@ lean_exe «vbp» where
   srcDir := "src"
   supportInterpreter := true
 
-@[default_target, test_driver]
+@[test_driver]
 lean_lib VersoBlueprintTests where
   srcDir := "tests"
   leanOptions := #[⟨`weak.verso.blueprint.project, "blueprintFixtures"⟩]

@@ -46,8 +46,10 @@ class HarnessValidationCommandTests(unittest.TestCase):
     def test_browser_test_command_uses_python_pytest_without_uv(self) -> None:
         site_dir = Path("/tmp/out/test-blueprints/runtime-showcase/html-multi")
         original_which = validation_mod.shutil.which
+        original_workers = validation_mod.default_browser_workers
         try:
             validation_mod.shutil.which = lambda _name: None
+            validation_mod.default_browser_workers = lambda: "4"
 
             self.assertEqual(
                 browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-k", "preview"]),
@@ -61,18 +63,106 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     "chromium",
                     "--site-dir",
                     str(site_dir),
+                    "-n",
+                    "4",
+                    "--dist",
+                    "loadgroup",
                     "-k",
                     "preview",
                 ],
             )
+            self.assertEqual(
+                browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-n", "0", "-k", "preview"]),
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(PACKAGE_ROOT / "tests/browser"),
+                    "-q",
+                    "--browser",
+                    "chromium",
+                    "--site-dir",
+                    str(site_dir),
+                    "-n",
+                    "0",
+                    "-k",
+                    "preview",
+                ],
+            )
+            self.assertEqual(
+                browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-n", "2"]),
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(PACKAGE_ROOT / "tests/browser"),
+                    "-q",
+                    "--browser",
+                    "chromium",
+                    "--site-dir",
+                    str(site_dir),
+                    "--dist",
+                    "loadgroup",
+                    "-n",
+                    "2",
+                ],
+            )
+            self.assertEqual(
+                browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["--port", "32000"]),
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(PACKAGE_ROOT / "tests/browser"),
+                    "-q",
+                    "--browser",
+                    "chromium",
+                    "--site-dir",
+                    str(site_dir),
+                    "--port",
+                    "32000",
+                ],
+            )
+            with self.assertRaises(ValueError):
+                browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-n", "2", "--port", "32000"])
+            self.assertEqual(
+                browser_test_command(
+                    PACKAGE_ROOT,
+                    "tests/browser",
+                    site_dir,
+                    ["-n", "2", "--port", "32000", "--server-url", "http://127.0.0.1:32000"],
+                ),
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(PACKAGE_ROOT / "tests/browser"),
+                    "-q",
+                    "--browser",
+                    "chromium",
+                    "--site-dir",
+                    str(site_dir),
+                    "--dist",
+                    "loadgroup",
+                    "-n",
+                    "2",
+                    "--port",
+                    "32000",
+                    "--server-url",
+                    "http://127.0.0.1:32000",
+                ],
+            )
         finally:
             validation_mod.shutil.which = original_which
+            validation_mod.default_browser_workers = original_workers
 
     def test_browser_test_command_uses_uv_project_when_available(self) -> None:
         site_dir = Path("/tmp/out/test-blueprints/runtime-showcase/html-multi")
         original_which = validation_mod.shutil.which
+        original_workers = validation_mod.default_browser_workers
         try:
             validation_mod.shutil.which = lambda _name: "/usr/bin/uv"
+            validation_mod.default_browser_workers = lambda: "4"
 
             self.assertEqual(
                 browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, []),
@@ -95,10 +185,15 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     "chromium",
                     "--site-dir",
                     str(site_dir),
+                    "-n",
+                    "4",
+                    "--dist",
+                    "loadgroup",
                 ],
             )
         finally:
             validation_mod.shutil.which = original_which
+            validation_mod.default_browser_workers = original_workers
 
     def test_run_site_validation_checks_runs_panel_and_browser_checks(self) -> None:
         check = SiteValidationCheck(

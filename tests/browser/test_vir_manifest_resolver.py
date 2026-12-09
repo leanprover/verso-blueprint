@@ -8,7 +8,10 @@ import pytest
 
 from support import PACKAGE_ROOT
 from scripts.blueprint_harness_paths import detect_harness_layout
-from test_vir_client import vir_client_site
+from test_vir_client import vir_client_output_dir, vir_client_site
+
+
+pytestmark = pytest.mark.xdist_group("vir")
 
 
 @pytest.fixture(scope="session")
@@ -722,19 +725,19 @@ def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, v
 
 
 def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site):
-    fail_once = {"remaining": 1, "requests": 0}
+    fail_once = {"remaining": 1, "requests": 0, "held_route": None}
 
     def intercept_program_manifest(route):
         fail_once["requests"] += 1
         if fail_once["remaining"] > 0:
             fail_once["remaining"] -= 1
-            route.fulfill(status=503, content_type="text/plain", body="transient 503")
+            fail_once["held_route"] = route
         else:
             route.continue_()
 
     page.route("**/vir/*/bundle.json", intercept_program_manifest)
     page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async () => {
+    page.evaluate("""async () => {
         const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
         const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const entry = {
@@ -747,19 +750,32 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
             href: '#alpha',
             sourceLocation: {ok: false},
         };
-        const data = createBlueprintDataApi({
-            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]}),
-        });
+        window.__prewarmTest = {
+            shared,
+            entry,
+            data: createBlueprintDataApi({
+                fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]}),
+            }),
+        };
+        shared.prewarmBlueprintProgram();
+    }""")
+    # Hold the first bundle.json request until we attach directly to the in-flight prewarm promise.
+    deadline = time.monotonic() + 10.0
+    while fail_once["held_route"] is None and time.monotonic() < deadline:
+        page.wait_for_timeout(20)
+    assert fail_once["held_route"] is not None, "prewarm callback never requested bundle.json"
+    page.evaluate("""() => {
+        window.__prewarmTest.settled = window.__prewarmTest.shared.getBlueprintProgram().then(() => false, () => true);
+    }""")
+    fail_once["held_route"].fulfill(status=503, content_type="text/plain", body="transient 503")
+    fail_once["held_route"] = None
+    result = page.evaluate("""async () => {
+        const {shared, entry, data, settled} = window.__prewarmTest;
         try {
-            shared.prewarmBlueprintProgram();
-            // Wait for the real idle callback to fire and fail on the 503.
-            await new Promise(resolve => {
-                if (typeof requestIdleCallback === 'function') {
-                    requestIdleCallback(() => setTimeout(resolve, 100), {timeout: 2000});
-                } else {
-                    setTimeout(resolve, 1700);
-                }
-            });
+            const prewarmRejected = await settled;
+            if (!prewarmRejected) {
+                throw new Error('Expected prewarm to reject on injected 503');
+            }
             const resolved = await data.resolveLabel('alpha');
             shared.disposeBlueprintProgram();
             let disposedRejected = false;
@@ -879,7 +895,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
 
 
 @pytest.mark.skipif(not os.environ.get("VBP_RESOLVER_BENCH_INPUT"), reason="opt-in full manifest measurement")
-def test_data_api_full_manifest_costs(page, browser, vir_client_site):
+def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client_output_dir):
     input_path = os.environ["VBP_RESOLVER_BENCH_INPUT"]
     with open(input_path, "rb") as source:
         raw = source.read()
@@ -978,7 +994,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site):
         "repeats": "3 warmup pairs; 6 blocks of 10 pairs; no candidate speedup comparison",
         "profile": "separate Chromium main-thread capture at requested 1000 us interval; unresolved Wasm symbols",
     }
-    config = detect_harness_layout(PACKAGE_ROOT).artifact_root / "vir-client-example" / "-verso-data" / "Commands" / "blueprint-vir.mjs"
+    config = vir_client_output_dir / "-verso-data" / "Commands" / "blueprint-vir.mjs"
     metadata["programConfig"] = config.read_text()
     metadata["programConfigSha256"] = hashlib.sha256(config.read_bytes()).hexdigest()
     (bundle / "result.json").write_text(json.dumps(metadata, indent=2))

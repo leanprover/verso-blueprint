@@ -18,9 +18,13 @@ from support import (
 from scripts.blueprint_harness_project_commands import (
     maybe_rewrite_in_repo_blueprint_dependency,
     restore_tracked_project_manifest,
+    seed_lake_packages_from_root,
     snapshot_tracked_project_manifest,
 )
 from scripts.blueprint_harness_utils import lean_low_priority_command
+
+
+pytestmark = pytest.mark.xdist_group("slides")
 
 COLLATZ_STEP_HREF = "Collatz/Source-Entries/#--informal-preview-collatz_step--statement"
 COLLATZ_STEP_REWRITTEN = (
@@ -42,6 +46,7 @@ def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path
         PACKAGE_ROOT,
     )
     try:
+        seed_lake_packages_from_root(PACKAGE_ROOT, project_dir)
         subprocess.run(
             lean_low_priority_command(PACKAGE_ROOT, "lake", "update"),
             cwd=project_dir,
