@@ -5,7 +5,6 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
-import VersoSlides
 import Verso.Doc.Elab
 import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Splice
@@ -234,7 +233,7 @@ public meta def inManualGenre : DocElabM Bool := do
   currentGenreIs (← `(Verso.Genre.Manual))
 
 private meta def inSlidesGenre : DocElabM Bool := do
-  currentGenreIs (← `(VersoSlides.Slides))
+  currentGenreIs (← Informal.Slides.slidesGenreTerm)
 
 private meta def manualBlueprintNodeBlock
     (cfg : Informal.Graft.BlueprintNodeConfig) : DocElabM Term := do
@@ -259,9 +258,7 @@ public meta def blueprintSideBySide : DirectiveExpanderOf Informal.Slides.SideBy
         throwError "`blueprint_side_by_side` is only available in Slides decks; \
           in Manual documents, place `\{blueprint_node}` commands one after another"
       let contents ← stxs.mapM elabBlock
-      ``(Verso.Doc.Block.other
-          (VersoSlides.BlockExt.wrap $(quote cfg.attrs))
-          #[$contents,*])
+      Informal.Slides.sideBySideBlock cfg contents
 
 end Informal.Graft
 

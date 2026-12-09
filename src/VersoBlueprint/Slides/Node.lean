@@ -4,10 +4,10 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoSlides
 import Verso.Doc.ArgParse
 import Verso.Doc.Elab
 import VersoBlueprint.Graft.Node
+import VersoBlueprint.Slides.VersoBridge
 
 namespace Informal.Slides
 
@@ -48,7 +48,12 @@ public meta def blueprintNodeBlock (cfg : Informal.Graft.BlueprintNodeConfig) : 
   let node := cfg.toNode
   let attrs := blueprintNodeAttrs node
   let fallback := node.fallbackText
-  ``(Verso.Doc.Block.other (VersoSlides.BlockExt.wrap $(quote attrs))
-      #[Verso.Doc.Block.para #[Verso.Doc.Inline.text $(quote fallback)]])
+  Informal.Slides.VersoBridge.wrapFallbackBlock attrs fallback
+
+public meta def slidesGenreTerm : DocElabM Term :=
+  Informal.Slides.VersoBridge.slidesGenreTerm
+
+public meta def sideBySideBlock (cfg : SideBySideConfig) (contents : Array Term) : DocElabM Term :=
+  Informal.Slides.VersoBridge.wrapBlocks cfg.attrs contents
 
 end Informal.Slides

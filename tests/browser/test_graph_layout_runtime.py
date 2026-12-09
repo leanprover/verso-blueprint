@@ -1,45 +1,95 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from scripts.blueprint_harness_paths import canonical_test_blueprint_output_dir
+from conftest import _shared_session_root, prebuilt_site_is_current, resolve_prebuilt_showcase_dir
 from scripts.blueprint_harness_utils import lean_low_priority_command
-from support import PACKAGE_ROOT, blueprint_render_api_script, find_free_port, wait_for_server
+from support import (
+    PACKAGE_ROOT,
+    blueprint_render_api_script,
+    find_free_port,
+    lake_build_lock,
+    wait_for_server,
+)
+
+
+SHOWCASE_SINGLE_REQUIRED_FILES = (
+    "index.html",
+    "-verso-data/blueprint-manifest.json",
+    "-verso-data/blueprint-html-cache.json",
+    "-verso-data/blueprint-page-runtime.mjs",
+)
+
+
+def _resolve_prebuilt_showcase_output(site_dir_opt: str | None) -> Path | None:
+    candidate = resolve_prebuilt_showcase_dir(site_dir_opt)
+    if candidate is None:
+        return None
+    single = candidate / "html-single"
+    if prebuilt_site_is_current(single, SHOWCASE_SINGLE_REQUIRED_FILES):
+        return candidate
+    return None
+
+
+def resolve_or_build_showcase_single_output(site_dir_opt: str | None, session_root: Path) -> Path:
+    prebuilt = _resolve_prebuilt_showcase_output(site_dir_opt)
+    if prebuilt is not None:
+        return prebuilt
+    destination = session_root / "session-single-preview_runtime_showcase"
+    with lake_build_lock():
+        if destination.is_dir() and all(
+            (destination / "html-single" / rel).is_file() for rel in SHOWCASE_SINGLE_REQUIRED_FILES
+        ):
+            return destination
+        project_dir = PACKAGE_ROOT / "tests" / "test_blueprints" / "preview_runtime_showcase"
+        subprocess.run(
+            lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "PreviewRuntimeShowcase"),
+            cwd=project_dir,
+            check=True,
+        )
+        staging_root = Path(tempfile.mkdtemp(prefix=".staging-single-", dir=session_root))
+        try:
+            subprocess.run(
+                lean_low_priority_command(
+                    PACKAGE_ROOT,
+                    "lake",
+                    "lean",
+                    "PreviewRuntimeShowcaseMain.lean",
+                    "--",
+                    "--run",
+                    "PreviewRuntimeShowcaseMain.lean",
+                    "--output",
+                    str(staging_root),
+                    "--with-html-single",
+                    "--without-html-multi",
+                ),
+                cwd=project_dir,
+                check=True,
+            )
+            staged_single = staging_root / "html-single"
+            if not all((staged_single / rel).is_file() for rel in SHOWCASE_SINGLE_REQUIRED_FILES):
+                raise RuntimeError(f"Incomplete staged single-page showcase at {staged_single}")
+            os.replace(staging_root, destination)
+        finally:
+            if staging_root.exists():
+                shutil.rmtree(staging_root, ignore_errors=True)
+    return destination
 
 
 @pytest.fixture(scope="session")
-def preview_runtime_showcase_output_dir() -> Path:
-    output_dir = canonical_test_blueprint_output_dir("preview_runtime_showcase", Path(__file__))
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    project_dir = PACKAGE_ROOT / "tests" / "test_blueprints" / "preview_runtime_showcase"
-    subprocess.run(
-        lean_low_priority_command(PACKAGE_ROOT, "lake", "build", "PreviewRuntimeShowcase"),
-        cwd=project_dir,
-        check=True,
+def preview_runtime_showcase_output_dir(request, tmp_path_factory) -> Path:
+    return resolve_or_build_showcase_single_output(
+        request.config.getoption("--site-dir"),
+        _shared_session_root(tmp_path_factory),
     )
-    subprocess.run(
-        lean_low_priority_command(
-            PACKAGE_ROOT,
-            "lake",
-            "lean",
-            "PreviewRuntimeShowcaseMain.lean",
-            "--",
-            "--run",
-            "PreviewRuntimeShowcaseMain.lean",
-            "--output",
-            str(output_dir),
-            "--with-html-single",
-            "--without-html-multi",
-        ),
-        cwd=project_dir,
-        check=True,
-    )
-    return output_dir
 
 
 @pytest.fixture(scope="session")

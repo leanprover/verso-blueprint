@@ -5,11 +5,17 @@ import random
 import shutil
 import subprocess
 import sys
+import tempfile
 import warnings
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-from support import PACKAGE_ROOT, find_free_port, wait_for_server
+from support import (
+    PACKAGE_ROOT,
+    find_free_port,
+    lake_build_lock,
+    wait_for_server,
+)
 
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
@@ -43,21 +49,68 @@ def browser_executable(browser_type: str) -> str | None:
     return None
 
 
-def build_test_blueprint_site(name: str) -> Path:
-    output_dir = canonical_test_blueprint_output_dir(name, Path(__file__))
-    output_dir.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "scripts.blueprint_test_blueprints",
-            "generate-all",
-            name,
-        ],
-        cwd=PACKAGE_ROOT,
-        check=True,
-    )
-    return output_dir / "html-multi"
+MULTI_SITE_REQUIRED_FILES = (
+    "index.html",
+    "-verso-data/blueprint-manifest.json",
+    "-verso-data/blueprint-html-cache.json",
+    "-verso-data/blueprint-page-runtime.mjs",
+)
+
+
+def _shared_session_root(tmp_path_factory) -> Path:
+    """Return a directory shared across all xdist workers of this pytest invocation."""
+    base = tmp_path_factory.getbasetemp()
+    return base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+
+
+def resolve_prebuilt_showcase_dir(site_dir_opt: str | None) -> Path | None:
+    """Return `<test-blueprints-root>/preview_runtime_showcase` when `--site-dir` points into a test-blueprints root."""
+    if site_dir_opt is None:
+        return None
+    resolved = Path(site_dir_opt)
+    if not resolved.is_absolute():
+        resolved = (Path(__file__).parent / resolved).resolve()
+    if resolved.name != "html-multi":
+        return None
+    candidate = resolved.parent
+    if candidate.name != DEFAULT_TEST_BLUEPRINT:
+        candidate = candidate.parent / DEFAULT_TEST_BLUEPRINT
+    return candidate
+
+
+def build_test_blueprint_site(name: str, session_root: Path) -> Path:
+    """Generate a test blueprint site into an immutable per-session directory.
+
+    All workers in the same pytest invocation share one generated immutable directory
+    under `session_root` (never mutating a canonical directory that another live HTTP
+    server may be serving).
+    """
+    destination = session_root / f"session-multi-{name}"
+    with lake_build_lock():
+        if destination.is_dir() and all((destination / rel).is_file() for rel in MULTI_SITE_REQUIRED_FILES):
+            return destination
+        staging_root = Path(tempfile.mkdtemp(prefix=f".staging-{name}-", dir=session_root))
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "scripts.blueprint_test_blueprints",
+                    "generate-all",
+                    "--output-root",
+                    str(staging_root),
+                    name,
+                ],
+                cwd=PACKAGE_ROOT,
+                check=True,
+            )
+            staged_multi = staging_root / name / "html-multi"
+            if not all((staged_multi / rel).is_file() for rel in MULTI_SITE_REQUIRED_FILES):
+                raise RuntimeError(f"Incomplete staged multi-page site at {staged_multi}")
+            os.replace(staged_multi, destination)
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
+    return destination
 
 
 def pytest_addoption(parser):
@@ -98,10 +151,23 @@ def pytest_configure(config):
     seed = config.getoption("--seed")
     if seed is not None:
         random.seed(seed)
+    if config.getoption("--port") is not None and config.getoption("--server-url") is None:
+        numprocesses = getattr(config.option, "numprocesses", None)
+        worker_count_env = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
+        multi_worker = False
+        if worker_count_env is not None:
+            multi_worker = worker_count_env.isdigit() and int(worker_count_env) > 1
+        elif numprocesses not in (None, 0, 1, "0", "1"):
+            multi_worker = True
+        if multi_worker:
+            raise pytest.UsageError(
+                "Cannot combine a fixed --port with multiple pytest-xdist workers; "
+                "omit --port, pass --server-url, or pass -n 0/-n 1"
+            )
 
 
 @pytest.fixture(scope="session")
-def server(request):
+def server(request, tmp_path_factory):
     external_url = request.config.getoption("--server-url")
 
     if external_url:
@@ -110,7 +176,10 @@ def server(request):
 
     site_dir = request.config.getoption("--site-dir")
     if site_dir is None:
-        site_dir = build_test_blueprint_site(request.config.getoption("--test-blueprint"))
+        site_dir = build_test_blueprint_site(
+            request.config.getoption("--test-blueprint"),
+            session_root=_shared_session_root(tmp_path_factory),
+        )
     else:
         site_dir = Path(site_dir)
         if not site_dir.is_absolute():
@@ -140,7 +209,8 @@ def serve_site(site_dir: Path, port: int | None = None):
         proc.wait()
 
 
-SITE_SOURCE_ROOTS = ("src", "tests/VersoBlueprintTests", "tests/test_blueprints")
+SITE_SOURCE_ROOTS = ("src", "static-web", "tests/VersoBlueprintTests", "tests/test_blueprints")
+SITE_SOURCE_FILES = ("lakefile.lean", "lake-manifest.json", "lean-toolchain")
 SITE_SOURCE_SUFFIXES = {".lean", ".mjs", ".js", ".css"}
 SKIPPED_SOURCE_DIRS = {".lake", "_out", ".venv", "node_modules"}
 _newest_site_source_mtime: float | None = None
@@ -151,8 +221,15 @@ def newest_site_source_mtime() -> float:
     global _newest_site_source_mtime
     if _newest_site_source_mtime is None:
         newest = 0.0
+        for rel_file in SITE_SOURCE_FILES:
+            file_path = PACKAGE_ROOT / rel_file
+            if file_path.is_file():
+                newest = max(newest, file_path.stat().st_mtime)
         for root in SITE_SOURCE_ROOTS:
-            for directory, subdirs, files in os.walk(PACKAGE_ROOT / root):
+            root_path = PACKAGE_ROOT / root
+            if not root_path.exists():
+                continue
+            for directory, subdirs, files in os.walk(root_path):
                 subdirs[:] = [d for d in subdirs if d not in SKIPPED_SOURCE_DIRS]
                 for file in files:
                     if Path(file).suffix in SITE_SOURCE_SUFFIXES:
@@ -161,18 +238,20 @@ def newest_site_source_mtime() -> float:
     return _newest_site_source_mtime
 
 
-def prebuilt_site_is_current(site: Path) -> bool:
-    """Whether a prebuilt site exists and is newer than every source it is built from.
+def prebuilt_site_is_current(site: Path, required_files: tuple[str, ...] = ("index.html",)) -> bool:
+    """Whether a prebuilt site exists with all required artifacts newer than every source it is built from.
 
-    A site left over from an earlier build would otherwise be served as is, and its
-    tests would fail, or pass, against old output."""
-    index = site / "index.html"
-    if not index.is_file():
-        return False
-    if index.stat().st_mtime >= newest_site_source_mtime():
-        return True
-    warnings.warn(f"prebuilt site {site} predates its sources; building a fresh copy")
-    return False
+    A site left over from an earlier or incomplete build would otherwise be served as is, and its
+    tests would fail, or pass, against stale or partial output."""
+    newest_source = newest_site_source_mtime()
+    for relative in required_files:
+        artifact = site / relative
+        if not artifact.is_file():
+            return False
+        if artifact.stat().st_mtime < newest_source:
+            warnings.warn(f"prebuilt site {site} predates its sources ({relative}); building a fresh copy")
+            return False
+    return True
 
 
 @pytest.fixture(scope="session")
@@ -198,24 +277,15 @@ def named_site(request, tmp_path_factory):
                     if prebuilt_root is not None
                     else None
                 )
-                if prebuilt_site is not None and prebuilt_site_is_current(prebuilt_site):
+                if prebuilt_site is not None and prebuilt_site_is_current(
+                    prebuilt_site, MULTI_SITE_REQUIRED_FILES
+                ):
                     target_site = prebuilt_site
                 else:
-                    isolated_root = tmp_path_factory.mktemp(f"named-site-{name}")
-                    subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "scripts.blueprint_test_blueprints",
-                            "generate-all",
-                            "--output-root",
-                            str(isolated_root),
-                            name,
-                        ],
-                        cwd=PACKAGE_ROOT,
-                        check=True,
+                    target_site = build_test_blueprint_site(
+                        name,
+                        session_root=_shared_session_root(tmp_path_factory),
                     )
-                    target_site = isolated_root / name / "html-multi"
                 sites[name] = stack.enter_context(serve_site(target_site))
             return sites[name]
 
@@ -228,12 +298,9 @@ def playwright_instance():
         yield p
 
 
-@pytest.fixture(scope="session", params=["chromium", "firefox"])
-def browser(request, playwright_instance):
-    browser_type = request.param
-    selected_browsers = selected_browser_types(request.config.getoption("browser"))
-    if browser_type not in selected_browsers:
-        pytest.skip(f"browser {browser_type} not selected")
+@pytest.fixture(scope="session")
+def browser(playwright_instance, browser_name):
+    browser_type = browser_name
     launcher = getattr(playwright_instance, browser_type)
     try:
         browser = launcher.launch()

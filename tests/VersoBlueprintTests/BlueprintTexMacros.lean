@@ -416,12 +416,22 @@ block_extension Block.engineOptionsMathPackage where
   toTeX := some (fun _ _ _ _ _ => pure .empty)
 
 private def lualatexAvailable : IO Bool := do
-  try
-    let packages ← IO.Process.output {
-      cmd := "kpsewhich", args := #["mathtools.sty", "fontspec.sty", "sourcecodepro.sty",
-        "sourcesanspro.sty", "sourceserifpro.sty", "tcolorbox.sty", "newunicodechar.sty"] }
-    pure (packages.exitCode == 0 && (← IO.Process.output { cmd := "lualatex", args := #["--version"] }).exitCode == 0)
-  catch _ => pure false
+  -- Local machines with TeX Live would otherwise invoke six full `lualatex` runs
+  -- on every `lake test`, while CI validates TeX output without TeX Live.
+  -- Set `VBP_RUN_PDF_TESTS=1` (via `run-lean-tests.sh` or `lake lean`) to run the
+  -- end-to-end PDF compilation checks; missing TeX prerequisites fail loudly.
+  if (← IO.getEnv "VBP_RUN_PDF_TESTS") != some "1" then
+    return false
+  let ready ←
+    try
+      let packages ← IO.Process.output {
+        cmd := "kpsewhich", args := #["mathtools.sty", "fontspec.sty", "sourcecodepro.sty",
+          "sourcesanspro.sty", "sourceserifpro.sty", "tcolorbox.sty", "newunicodechar.sty"] }
+      pure (packages.exitCode == 0 && (← IO.Process.output { cmd := "lualatex", args := #["--version"] }).exitCode == 0)
+    catch _ => pure false
+  unless ready do
+    throw <| IO.userError "VBP_RUN_PDF_TESTS=1 requires `lualatex` and TeX Live packages (mathtools, fontspec, sourcecodepro, sourcesanspro, sourceserifpro, tcolorbox, newunicodechar)"
+  return true
 
 #eval show IO Unit from do
   let pdfEnabled ← lualatexAvailable

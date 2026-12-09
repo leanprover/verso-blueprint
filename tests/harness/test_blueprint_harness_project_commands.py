@@ -23,6 +23,13 @@ VBP_BUILD_COMMAND = ("lake", "exe", "vbp", "build")
 class BlueprintHarnessProjectCommandTests(unittest.TestCase):
     def init_git_repo(self, root: Path) -> None:
         subprocess.run(["git", "init"], cwd=root, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["git", "config", "commit.gpgsign", "false"],
+            cwd=root,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
     def test_rewrite_local_blueprint_dependency_replaces_official_git_require(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -352,3 +359,146 @@ class BlueprintHarnessProjectCommandTests(unittest.TestCase):
                 [str(package_root / "scripts" / "lean-low-priority"), *VBP_BUILD_COMMAND],
             ],
         )
+
+    def test_seed_lake_packages_from_root_clones_only_committed_objects(self) -> None:
+        from scripts.blueprint_harness_project_commands import seed_lake_packages_from_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package_root = root / "pkg"
+            project_dir = root / "project"
+            verso_src = package_root / ".lake" / "packages" / "verso"
+            verso_src.mkdir(parents=True)
+            self.init_git_repo(verso_src)
+            subprocess.run(["git", "config", "user.name", "Test User"], cwd=verso_src, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=verso_src, check=True)
+            (verso_src / "Value.lean").write_text("def x := 1\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", "Value.lean"],
+                cwd=verso_src,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                ["git", "commit", "-m", "init"],
+                cwd=verso_src,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                ["git", "remote", "add", "origin", "https://example.invalid/verso.git"],
+                cwd=verso_src,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            # Dirty tracked edit, untracked file, and nested .lake must NOT leak into the seed.
+            (verso_src / "Value.lean").write_text("def x := 99\n", encoding="utf-8")
+            (verso_src / "Untracked.lean").write_text("def bad := 0\n", encoding="utf-8")
+            (verso_src / ".lake" / "build").mkdir(parents=True)
+            (verso_src / ".lake" / "build" / "dummy").write_text("x", encoding="utf-8")
+
+            # Existing package in project_dir must be preserved untouched; non-git dir skipped.
+            (package_root / ".lake" / "packages" / "non_git").mkdir(parents=True)
+            (package_root / ".lake" / "packages" / "existing").mkdir(parents=True)
+            self.init_git_repo(package_root / ".lake" / "packages" / "existing")
+            (project_dir / ".lake" / "packages" / "existing").mkdir(parents=True)
+            (project_dir / ".lake" / "packages" / "existing" / "src.lean").write_text("keep\n", encoding="utf-8")
+
+            import os
+            from scripts import blueprint_harness_project_commands as project_cmds
+
+            clone_commands: list[list[str]] = []
+            original_run = project_cmds.subprocess.run
+
+            def recording_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and len(cmd) >= 2 and cmd[0] == "git" and cmd[1] == "clone":
+                    clone_commands.append(list(cmd))
+                return original_run(cmd, *args, **kwargs)
+
+            project_cmds.subprocess.run = recording_run
+            try:
+                seeded = seed_lake_packages_from_root(package_root, project_dir)
+            finally:
+                project_cmds.subprocess.run = original_run
+
+            self.assertEqual(seeded, ["verso"])
+            self.assertEqual(len(clone_commands), 1)
+            self.assertNotIn("--local", clone_commands[0])
+            self.assertNotIn("-l", clone_commands[0])
+            seeded_verso = project_dir / ".lake" / "packages" / "verso"
+            self.assertEqual((seeded_verso / "Value.lean").read_text(encoding="utf-8"), "def x := 1\n")
+            self.assertFalse((seeded_verso / "Untracked.lean").exists())
+            self.assertFalse((seeded_verso / ".lake").exists())
+            self.assertFalse((project_dir / ".lake" / "packages" / "non_git").exists())
+            remote_url = subprocess.check_output(
+                ["git", "-C", str(seeded_verso), "config", "--get", "remote.origin.url"],
+                text=True,
+            ).strip()
+            self.assertEqual(remote_url, "https://example.invalid/verso.git")
+            self.assertEqual(
+                (project_dir / ".lake" / "packages" / "existing" / "src.lean").read_text(encoding="utf-8"),
+                "keep\n",
+            )
+            self.assertEqual(seed_lake_packages_from_root(package_root, package_root), [])
+
+            shm = Path("/dev/shm")
+            if shm.is_dir() and os.access(shm, os.W_OK) and os.stat(shm).st_dev != os.stat(package_root).st_dev:
+                with tempfile.TemporaryDirectory(dir=shm) as cross_tmp:
+                    cross_project = Path(cross_tmp) / "project"
+                    cross_seeded = seed_lake_packages_from_root(package_root, cross_project)
+                    self.assertEqual(cross_seeded, ["existing", "verso"])
+                    self.assertEqual(
+                        (cross_project / ".lake" / "packages" / "verso" / "Value.lean").read_text(encoding="utf-8"),
+                        "def x := 1\n",
+                    )
+
+    def test_seed_lake_packages_from_root_preserves_partial_clone_promisor_for_older_pin(self) -> None:
+        from scripts.blueprint_harness_project_commands import seed_lake_packages_from_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            remote = root / "remote.git"
+            work = root / "work"
+            package_root = root / "pkg"
+            project_dir = root / "project"
+            work.mkdir()
+            self.init_git_repo(work)
+            subprocess.run(["git", "config", "user.name", "Test User"], cwd=work, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=work, check=True)
+            (work / "Value.lean").write_text("def v := 1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "Value.lean"], cwd=work, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "commit", "-m", "v1"], cwd=work, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            first_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+            (work / "Value.lean").write_text("def v := 2\n", encoding="utf-8")
+            subprocess.run(["git", "add", "Value.lean"], cwd=work, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["git", "commit", "-m", "v2"], cwd=work, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            subprocess.run(
+                ["git", "clone", "--bare", "--quiet", str(work), str(remote)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(["git", "-C", str(remote), "config", "uploadpack.allowFilter", "true"], check=True)
+
+            donor = package_root / ".lake" / "packages" / "dep"
+            donor.parent.mkdir(parents=True)
+            subprocess.run(
+                ["git", "clone", "--filter=tree:0", "--quiet", f"file://{remote}", str(donor)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+            seeded = seed_lake_packages_from_root(package_root, project_dir)
+            self.assertEqual(seeded, ["dep"])
+            seeded_dep = project_dir / ".lake" / "packages" / "dep"
+            # Checking out the older commit requires fetching the missing tree from the promisor remote.
+            subprocess.run(
+                ["git", "-C", str(seeded_dep), "checkout", "--quiet", first_commit],
+                check=True,
+            )
+            self.assertEqual((seeded_dep / "Value.lean").read_text(encoding="utf-8"), "def v := 1\n")

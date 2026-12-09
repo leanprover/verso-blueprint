@@ -1,26 +1,40 @@
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
+from conftest import _shared_session_root
 from support import (
     PACKAGE_ROOT,
     assert_no_runtime_errors,
     find_free_port,
+    lake_build_lock,
     record_runtime_errors,
     wait_for_server,
 )
 from scripts.blueprint_harness_project_commands import (
     maybe_rewrite_in_repo_blueprint_dependency,
     restore_tracked_project_manifest,
+    seed_lake_packages_from_root,
     snapshot_tracked_project_manifest,
 )
 from scripts.blueprint_harness_utils import lean_low_priority_command
+
+
+SLIDES_RUNTIME_REQUIRED_FILES = (
+    "index.html",
+    "-verso-data/blueprint-manifest.json",
+    "-verso-data/blueprint-html-cache.json",
+    "-verso-docs.json",
+)
 
 COLLATZ_STEP_HREF = "Collatz/Source-Entries/#--informal-preview-collatz_step--statement"
 COLLATZ_STEP_REWRITTEN = (
@@ -42,6 +56,7 @@ def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path
         PACKAGE_ROOT,
     )
     try:
+        seed_lake_packages_from_root(PACKAGE_ROOT, project_dir)
         subprocess.run(
             lean_low_priority_command(PACKAGE_ROOT, "lake", "update"),
             cwd=project_dir,
@@ -83,31 +98,45 @@ def generate_project_template_preview_data(output_dir: Path) -> tuple[Path, Path
 
 @pytest.fixture(scope="session")
 def slides_server(tmp_path_factory):
-    output_dir = tmp_path_factory.mktemp("blueprint-slides-runtime")
-    manifest_path, html_cache_path = generate_project_template_preview_data(
-        output_dir / "project-template-blueprint"
-    )
-    subprocess.run(
-        ["scripts/lean-low-priority", "lake", "build", "VersoBlueprint.Slides"],
-        cwd=PACKAGE_ROOT,
-        check=True,
-    )
-    subprocess.run(
-        [
-            "scripts/lean-low-priority",
-            "lake",
-            "lean",
-            "tests/browser/BlueprintSlidesRuntime.lean",
-            "--",
-            "--run",
-            "tests/browser/BlueprintSlidesRuntime.lean",
-            str(output_dir),
-            str(manifest_path),
-            str(html_cache_path),
-        ],
-        cwd=PACKAGE_ROOT,
-        check=True,
-    )
+    session_root = _shared_session_root(tmp_path_factory)
+    output_dir = session_root / "session-blueprint-slides-runtime"
+    with lake_build_lock():
+        if not (
+            output_dir.is_dir()
+            and all((output_dir / rel).is_file() for rel in SLIDES_RUNTIME_REQUIRED_FILES)
+        ):
+            staging_dir = Path(tempfile.mkdtemp(prefix=".staging-slides-runtime-", dir=session_root))
+            try:
+                manifest_path, html_cache_path = generate_project_template_preview_data(
+                    staging_dir / "project-template-blueprint"
+                )
+                subprocess.run(
+                    ["scripts/lean-low-priority", "lake", "build", "VersoBlueprint.Slides"],
+                    cwd=PACKAGE_ROOT,
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "scripts/lean-low-priority",
+                        "lake",
+                        "lean",
+                        "tests/browser/BlueprintSlidesRuntime.lean",
+                        "--",
+                        "--run",
+                        "tests/browser/BlueprintSlidesRuntime.lean",
+                        str(staging_dir),
+                        str(manifest_path),
+                        str(html_cache_path),
+                    ],
+                    cwd=PACKAGE_ROOT,
+                    check=True,
+                )
+                if not all((staging_dir / rel).is_file() for rel in SLIDES_RUNTIME_REQUIRED_FILES):
+                    raise RuntimeError(f"Incomplete staged slides runtime output at {staging_dir}")
+                os.replace(staging_dir, output_dir)
+            finally:
+                if staging_dir.exists():
+                    shutil.rmtree(staging_dir, ignore_errors=True)
 
     port = find_free_port()
     proc = subprocess.Popen(

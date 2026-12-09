@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import socket
 import subprocess
 import time
@@ -16,6 +18,25 @@ def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+@contextmanager
+def lake_build_lock():
+    """Serialize Lake builds and Lean runs against PACKAGE_ROOT across xdist workers.
+
+    Lake has no inter-process build lock, so concurrent `lake build`, `lake exe`, or
+    `lake lean` invocations against the shared package root can race on `.lake/build/`
+    artifacts or `project_template/` files.
+    """
+    lock_dir = PACKAGE_ROOT / ".lake" / "browser-locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / "lake-build.lock"
+    with open(lock_path, "w", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def wait_for_server(url: str, proc: subprocess.Popen[bytes], timeout_s: float = 10.0) -> None:
