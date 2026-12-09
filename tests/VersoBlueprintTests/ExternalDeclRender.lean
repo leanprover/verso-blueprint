@@ -993,4 +993,45 @@ private def canonicalDefiningNamespaceTest : MetaM Unit := do
 
 #eval canonicalDefiningNamespaceTest
 
+-- Verify shared `ExternalDeclDom` pure helpers (namespace splitting including
+-- guillemet-escaped components and status badge classes).
+/-- info: true -/
+#guard_msgs in
+#eval
+  let openDom := VersoBlueprint.Runtime.ExternalDeclDom.splitDeclNamespace?
+  openDom "Nat.add" == some (#["Nat"], "add") &&
+  openDom "A.B.C.foo" == some (#["A", "B", "C"], "foo") &&
+  openDom "foo" == none &&
+  openDom "A.«x.y»" == some (#["A"], "«x.y»") &&
+  openDom "«a.b».c" == some (#["«a.b»"], "c") &&
+  openDom "«a.b»" == none &&
+  openDom ".leading" == none &&
+  openDom "trailing." == none &&
+  VersoBlueprint.Runtime.ExternalDeclDom.statusBadgeClass "bp_external_decl_ok" "ok" ==
+    "bp_external_status_badge bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_ok"
+
+/-- Verify `captureExternalDeclDirectFromInfoE` preserves declaration metadata,
+docstrings, nested member docstrings, and renders identical HTML purely. -/
+private def canonicalCaptureParityTest : MetaM Unit := do
+  let env ← getEnv
+  let some unsafeInfo := env.find? ``sameModuleRenderUnsafeDef
+    | throwError "missing sameModuleRenderUnsafeDef"
+  let .ok capturedUnsafe ← Informal.captureExternalDeclDirectFromInfoE ``sameModuleRenderUnsafeDef unsafeInfo
+    | throwError "capture unsafe def failed"
+  unless capturedUnsafe.safety == .unsafe && !capturedUnsafe.bodyHidden && !capturedUnsafe.isNoncomputable do
+    throwError "unexpected unsafe capture metadata"
+  let some pkgInfo := env.find? ``sameModuleRenderPackage
+    | throwError "missing sameModuleRenderPackage"
+  let .ok capturedPkg ← Informal.captureExternalDeclDirectFromInfoE ``sameModuleRenderPackage pkgInfo
+    | throwError "capture structure failed"
+  let .ok renderedDirect ← Informal.renderDeclHtmlDirectFromInfoE ``sameModuleRenderPackage pkgInfo
+    | throwError "direct render structure failed"
+  unless capturedPkg.renderHtml == renderedDirect do
+    throwError "pure renderHtml diverged from renderDeclHtmlDirectFromInfoE"
+  unless capturedPkg.docstring?.isSome &&
+      (capturedPkg.nestedDocstrings.find? ``sameModuleRenderPackage.x |>.join).isSome do
+    throwError "capture dropped structure or field docstring"
+
+#eval canonicalCaptureParityTest
+
 end Verso.VersoBlueprintTests.ExternalDeclRender
