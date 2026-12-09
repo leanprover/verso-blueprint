@@ -6,6 +6,7 @@ package_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$package_root"
 
 ./scripts/lean-low-priority lake test
+./scripts/lean-low-priority lake lean tests/verification/N1cAxiomAudit.lean
 ./scripts/lean-low-priority lake build vbp
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_native_reattachment.py

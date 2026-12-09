@@ -77,33 +77,27 @@ private def manifestRealizationClassifications (manifest : ManifestFile) : Reali
       classifications := classifications.insert key classification
   return classifications
 
-/-- A prose-to-Lean correspondence relation connects at least one prose
-realization (`verso`/`markdown`) and at least one `lean` realization, with no
-foreign/unknown endpoints and `kind != "proves"`. -/
+/-- Only semantic endpoints establish a prose-to-Lean correspondence. -/
 private def isProseToLeanCorrespondence (classifications : RealizationClassifications)
-    (translationValue : Json) : Bool :=
+    (hasCorrespondenceContract : Bool) (translationValue : Json) : Bool := Id.run do
   let kind := (jsonStringField? translationValue "kind").getD ""
-  if kind == "proves" then
-    false
-  else
-    let endpoints := (jsonArrayField? translationValue "source").getD #[] ++
-      (jsonArrayField? translationValue "target").getD #[]
-    if endpoints.isEmpty then
-      false
+  if kind == "proves" || (kind == "formalization" && !hasCorrespondenceContract) then
+    return false
+  let endpoints := (jsonArrayField? translationValue "source").getD #[] ++
+    (jsonArrayField? translationValue "target").getD #[]
+  let mut hasProse := false
+  let mut hasLean := false
+  for endpoint in endpoints do
+    if jsonStringField? endpoint "role" == some "context" then continue
+    let some keyId := jsonField? endpoint "realization" >>= realizationKeyId? | return false
+    let some classification := classifications[keyId]? | return false
+    if classification.isProse then
+      hasProse := true
+    else if classification.system == some "lean" then
+      hasLean := true
     else
-      Id.run do
-        let mut hasProse := false
-        let mut hasLean := false
-        for endpoint in endpoints do
-          let some keyId := jsonField? endpoint "realization" >>= realizationKeyId? | return false
-          let some classification := classifications[keyId]? | return false
-          if classification.isProse then
-            hasProse := true
-          else if classification.system == some "lean" then
-            hasLean := true
-          else
-            return false
-        return hasProse && hasLean
+      return false
+  return hasProse && hasLean
 
 /-- Summarize prose realizations (`verso`/`markdown`) and prose-to-Lean
 correspondence translations independently of native Lean completion and
@@ -181,8 +175,9 @@ private def proseCorrespondenceJson (manifestClassifications : RealizationClassi
       ("localComplete", Json.bool ((result?.bind (jsonBoolField? · "localComplete")).getD false)),
       ("blockedByCount", Json.num blockedByCount)
     ]
+    let hasCorrespondenceContract := (jsonBoolField? item "hasCorrespondenceContract").getD false
     let isProseCorrespondence :=
-      value?.any (isProseToLeanCorrespondence classifications)
+      value?.any (isProseToLeanCorrespondence classifications hasCorrespondenceContract)
     if isProseCorrespondence then
       proseTranslationStatuses := proseTranslationStatuses.push status
       proseTranslations := proseTranslations.push row

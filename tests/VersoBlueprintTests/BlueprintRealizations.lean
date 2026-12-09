@@ -173,14 +173,16 @@ def withMockEvidence (input : Input) (id : Name) (key : RequirementKey) (observa
       return observedInput
   | _ => return observedInput
 
-def reverseInput (input : Input) : Input := {
+def reverseInput (input : Input) : Input := { input with
   nodes := input.nodes.reverse, documents := input.documents.reverse
   objects := input.objects.reverse, realizations := input.realizations.reverse
   translations := input.translations.reverse, claims := input.claims.reverse
   requirements := input.requirements.reverse, evidence := input.evidence.reverse
-  bindingInputs := input.bindingInputs.reverse, reviewSelections := input.reviewSelections.reverse }
+  bindingInputs := input.bindingInputs.reverse, reviewSelections := input.reviewSelections.reverse
+  vocab := ⟨input.vocab.origins.reverse, input.vocab.formats.reverse, input.vocab.roles.reverse⟩
+  baseClassifications := input.baseClassifications.reverse.map fun (base, roles) => (base, roles.reverse) }
 
-def replay (input : Input) : Input := {
+def replay (input : Input) : Input := { input with
   nodes := input.nodes ++ input.nodes, documents := input.documents ++ input.documents
   objects := input.objects ++ input.objects, realizations := input.realizations ++ input.realizations
   translations := input.translations ++ input.translations, claims := input.claims ++ input.claims
@@ -411,12 +413,12 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   expect "named tests: selected contract complete" ((r.resultFor (.realization rustKey)).complete)
   expect "named tests: no effect on Lean proof" (!(r.resultForRequirement proofKey).complete)
 
--- Unknown realization selection, a proof contract in the wrong project, and a
+-- Unknown endpoint vocabulary, a proof contract in the wrong project, and a
 -- witness outside its goal's project fail admission.
 #eval show IO Unit from do
   let unknownRealization : Input := { fixture with translations := fixture.translations.map fun c =>
     { c with value := { c.value with source := #[{ realization := ⟨rocqKey.node, `absent, `lean, `statement⟩ }] } } }
-  expect "endpoint realization must exist" (rejectsWith unknownRealization "unknown-realization")
+  expect "endpoint vocabulary must be known" (rejectsWith unknownRealization DiagnosticCode.unknownVocabulary)
   let foreignGoal : Goal := ⟨rocqContext, "Independent foreign statement", #[]⟩
   let wrongContext : Input := { fixture with requirements := fixture.requirements.map fun c =>
     if c.value.key == proofKey then { c with value := { c.value with expected := .proof foreignGoal rocqObject } } else c }

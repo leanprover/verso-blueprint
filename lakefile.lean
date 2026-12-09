@@ -122,6 +122,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintCanonicalNativePersistence.Conflict,
     `VersoBlueprintTests.BlueprintRealizations,
     `VersoBlueprintTests.BlueprintTranslations,
+    `VersoBlueprintTests.BlueprintN1cKernelLaws,
     `VersoBlueprintTests.BlueprintRealizationAdapter,
     `VersoBlueprintTests.BlueprintExternalDocstring,
     `VersoBlueprintTests.BlueprintRealizationThreeWay,

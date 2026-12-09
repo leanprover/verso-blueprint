@@ -1227,7 +1227,9 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
     record.value.parent.map (fun label => (show Name from label))
   let labelIssues := publicLabelIssues labels ++ publicLabelIssues groups
   unless labelIssues.isEmpty do throw labelIssues
-  let keyIssues := publicRealizationKeyIssues (collected.input.realizations.map (·.value.key))
+  let endpointKeys := collected.input.translations.flatMap fun record =>
+    (record.value.source ++ record.value.target).map (·.realization)
+  let keyIssues := publicRealizationKeyIssues (collected.input.realizations.map (·.value.key) ++ endpointKeys)
   unless keyIssues.isEmpty do throw keyIssues
   let uses := selectUses collected
   let collected := connectUses collected uses
