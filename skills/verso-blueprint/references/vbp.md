@@ -4,11 +4,12 @@ Use `lake exe vbp ...` from the Blueprint project root.
 
 ## Commands
 
-Run `lake exe vbp --help` for complete local CLI usage. The main command forms are:
+Run `lake exe vbp --help` for complete local CLI usage, or `lake exe vbp <subcommand> --help` (for `discover`, `build`, `serve`, `query`, or `check`) for focused subcommand help. The main command forms are:
 
 ```bash
 lake exe vbp discover
 lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]
+lake exe vbp serve [--site <dir>] [--port <n>]
 lake exe vbp query [--site <dir>] <selector>
 lake exe vbp check [--site <dir>]
 ```
@@ -17,7 +18,7 @@ Query selectors:
 
 ```text
 selectors
-labels
+labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]
 node <label>
 node-compact <label>
 status <label>
@@ -41,11 +42,12 @@ stats
 Defaults:
 
 - `build` writes `_out/site`.
+- `serve` serves `_out/site/html-multi` without rebuilding.
 - `query` and `check` read `_out/site`.
 - Pass `--output <dir>` only to choose where `build` writes generated output.
 - Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX.
 - Pass `--verbose` to show Blueprint generation phase progress while building.
-- Pass `--site <dir>` to `query` or `check` only when reading a non-default site.
+- Pass `--site <dir>` to `serve`, `query`, or `check` only when reading a non-default site.
 
 ## Build And Serve
 
@@ -65,7 +67,9 @@ Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX output.
 the local project's `vbp` binary supports them; run `lake exe vbp --help` for the
 exact local flag surface.
 
-`build --serve` builds once, then serves `<output>/html-multi` with a local static server and keeps running. Without `--port`, it tries port `8000` and falls back to an available port. With `--serve --port <n>`, it fails if the requested port is unavailable. `--port` is accepted only with `--serve`. The command prints the actual preview URL.
+`build --serve` builds once, then serves `<output>/html-multi` with a local static server and keeps running. Without `--port`, it tries port `8000` and falls back to an available port. With `--serve --port <n>`, it fails if the requested port is unavailable. `--port` is accepted only with `--serve` on `build`. The command prints the actual preview URL.
+
+`serve` serves an already-built site from `<site>/html-multi` (or `<site>` directly when `<site>/-verso-data/blueprint-manifest.json` exists) without forcing a rebuild. It defaults to `--site _out/site` and shares the same port selection behavior (`--port <n>` pins a fixed TCP port; omitting `--port` tries `8000` then falls back to an available port). If the HTML directory does not exist, `serve` exits nonzero and instructs you to run `lake exe vbp build` first.
 
 `discover`, `query`, and `check` print compact JSON to stdout on success.
 `build` streams the attached Lake/generator stdout and stderr. If the generator
@@ -79,7 +83,11 @@ generated data also prints an error to stderr and exits nonzero.
 All query commands print compact JSON for agent consumption. The JSON shape is fully unstable today; do not treat it as a compatibility contract. Top-level query objects include `"apiStability":"unstable"`. Query arguments are validated before generated data is read, so unknown or malformed selectors do not require a built site. Query reads the semantic manifest only for valid selectors; use `check` when you need to validate the rendered HTML cache as well.
 
 - `selectors`: query selector forms supported by this `vbp` binary. This selector does not require generated Blueprint data.
-- `labels`: summaries for all included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes).
+- `labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Optional filters combine as logical AND and are validated before reading the manifest:
+  - `--state <state>`: one of `complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`.
+  - `--owner <owner>`: exact match against `ownerDisplayName` or authored `owner` label.
+  - `--tag <tag>`: exact tag match (may be repeated to require multiple tags).
+  - `--kind <kind>`: one of `definition`, `proposition`, `lemma`, `theorem`, `corollary`, `unknown` (case-insensitive).
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData`/`details` blobs.
 - `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `externalDeclarationChecks`, and `details`), and display-only `sourceDeclarationSnapshots`.

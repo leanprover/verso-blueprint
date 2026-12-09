@@ -10,7 +10,16 @@ namespace VersoBlueprint.Vbp.Internal
 
 open Lean
 
-private def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessment) : String :=
+def validNodeStates : List String := [
+  "complete",
+  "locally-complete-blocked",
+  "native-actionable",
+  "native-blocked",
+  "prose-only",
+  "uncaptured"
+]
+
+def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessment) : String :=
   match assessment? with
   | none => "uncaptured"
   | some assessment =>

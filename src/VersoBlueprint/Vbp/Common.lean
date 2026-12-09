@@ -80,6 +80,17 @@ def kindString : Option Informal.Data.NodeKind → String
   | none => "unknown"
   | some kind => (toString kind).toLower
 
+def allNodeKinds : List Informal.Data.NodeKind := [
+  .definition, .proposition, .lemma, .theorem, .corollary
+]
+
+private theorem allNodeKinds_complete (kind : Informal.Data.NodeKind) :
+    kind ∈ allNodeKinds := by
+  cases kind <;> decide
+
+def validNodeKinds : List String :=
+  allNodeKinds.map (fun kind => kindString (some kind)) ++ [kindString none]
+
 def useRefJson (useRef : Informal.Data.UseRef) : Json :=
   Json.mkObj [
     ("label", nameJson useRef.label),

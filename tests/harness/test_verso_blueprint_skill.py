@@ -15,6 +15,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertTrue(text.startswith("---\n"))
         self.assertIn("name: verso-blueprint", text)
         self.assertIn("description: Work with Verso Blueprint Lean projects.", text)
+        self.assertNotIn("Use when Codex", text)
         self.assertIn("references/vbp.md", text)
         self.assertIn("references/authoring-patterns.md", text)
         self.assertIn("JSON shapes as unstable", text)
@@ -31,6 +32,9 @@ class VersoBlueprintSkillTests(unittest.TestCase):
     def test_vbp_reference_documents_public_surface(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")
         self.assertIn("lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]", text)
+        self.assertIn("lake exe vbp serve [--site <dir>] [--port <n>]", text)
+        self.assertIn("lake exe vbp <subcommand> --help", text)
+        self.assertIn("labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", text)
         self.assertIn("Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX.", text)
         self.assertIn("`build --verbose` passes `--verbose` through to the generator run", text)
         self.assertIn("lake exe vbp query [--site <dir>] <selector>", text)
@@ -133,6 +137,11 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("`context.language`", text)
         self.assertIn("`@[blueprint (docstring := false)]`", text)
         self.assertIn("takes default display precedence", text)
+        self.assertIn("{includeBlueprintModule", text)
+        self.assertIn("{blueprint_graph}", text)
+        self.assertIn("verso.blueprint.project", text)
+        self.assertIn("(uses := [Producer.target])", text)
+        self.assertIn("lean-beam", text)
 
     def test_openai_metadata_matches_skill(self) -> None:
         text = (SKILL_ROOT / "agents" / "openai.yaml").read_text(encoding="utf-8")

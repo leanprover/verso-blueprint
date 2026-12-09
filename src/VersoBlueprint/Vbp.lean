@@ -15,12 +15,12 @@ open System
 open Internal
 
 private def nodeSummaries (manifest : ManifestFile)
-    (includeNode : NodeOccurrenceMetadata → Option Entry → Bool := fun _ _ => true) : Array Json :=
+    (includeNode : NodeRow → NodeOccurrenceMetadata → Option Entry → Bool := fun _ _ _ => true) : Array Json :=
   let index := manifest.index
   manifest.nodes.filterMap fun row => do
     let node ← index.nodeMetadata? row
     let entry := index.primaryEntry? row
-    guard (includeNode node entry)
+    guard (includeNode row node entry)
     return Json.mkObj (nodeSummaryFields node entry)
 
 private def workQueueItemJson (index : ManifestIndex) (item : WorkQueueItem) : Option Json := do
@@ -170,47 +170,112 @@ private def withNode (manifest : ManifestFile) (label : String)
     let node ← index.nodeMetadata? row
     return mkJson row node (index.primaryEntry? row)).getD (missingLabelJson label)
 
+private structure LabelFilter where
+  state? : Option String := none
+  owner? : Option String := none
+  tags : Array String := #[]
+  kind? : Option String := none
+
+private def parseFilterValue (option raw : String) : Except String String :=
+  let value := raw.trimAscii.toString
+  if value.isEmpty then
+    .error s!"empty value after {option}"
+  else if value.startsWith "-" then
+    .error s!"expected a value after {option}, got option '{raw}'"
+  else
+    .ok value
+
+private partial def parseLabelFilter : List String → LabelFilter → Except String LabelFilter
+  | [], filter => .ok filter
+  | "--state" :: raw :: rest, filter => do
+      if filter.state?.isSome then
+        .error "duplicate --state option"
+      else
+        let state ← parseFilterValue "--state" raw
+        if validNodeStates.contains state then
+          parseLabelFilter rest { filter with state? := some state }
+        else
+          .error s!"unknown --state value '{state}'; expected one of {String.intercalate ", " validNodeStates}"
+  | "--state" :: [], _ => .error "missing value after --state"
+  | "--owner" :: raw :: rest, filter => do
+      if filter.owner?.isSome then
+        .error "duplicate --owner option"
+      else
+        let owner ← parseFilterValue "--owner" raw
+        parseLabelFilter rest { filter with owner? := some owner }
+  | "--owner" :: [], _ => .error "missing value after --owner"
+  | "--tag" :: raw :: rest, filter => do
+      let tag ← parseFilterValue "--tag" raw
+      parseLabelFilter rest { filter with tags := filter.tags.push tag }
+  | "--tag" :: [], _ => .error "missing value after --tag"
+  | "--kind" :: raw :: rest, filter => do
+      if filter.kind?.isSome then
+        .error "duplicate --kind option"
+      else
+        let kind := (← parseFilterValue "--kind" raw).toLower
+        if validNodeKinds.contains kind then
+          parseLabelFilter rest { filter with kind? := some kind }
+        else
+          .error s!"unknown --kind value '{raw}'; expected one of {String.intercalate ", " validNodeKinds}"
+  | "--kind" :: [], _ => .error "missing value after --kind"
+  | arg :: _, _ => .error s!"unknown labels option '{arg}'"
+
+private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
+    (node : NodeOccurrenceMetadata) : Bool :=
+  filter.state?.all (fun state => nodeAssessmentState row.assessment == state) &&
+  filter.owner?.all (fun owner =>
+    node.ownerDisplayName == some owner ||
+      node.owner.any (fun n => Informal.PreviewManifest.labelString n == owner)) &&
+  filter.tags.all (fun tag => node.tags.contains tag) &&
+  filter.kind?.all (fun kind => kindString node.kind == kind)
+
 /-- A validated query of the semantic manifest. -/
 structure QueryPlan where
   run : ManifestFile → Json
 
 private structure QuerySelector where
   name : String
-  argumentName : String
-  run : Sum (ManifestFile → Json) (String → ManifestFile → Json)
+  usage : String
+  valueOptions : List String := []
+  parse : List String → Except String QueryPlan
 
 private def QuerySelector.noArg
-    (name : String) (run : ManifestFile → Json) : QuerySelector :=
-  { name, argumentName := "", run := .inl run }
+    (name : String) (run : ManifestFile → Json) : QuerySelector := {
+  name
+  usage := name
+  parse := fun
+    | [] => .ok { run }
+    | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name}'"
+}
 
 private def QuerySelector.oneArg
     (name argumentName : String) (run : String → ManifestFile → Json) : QuerySelector :=
-  { name, argumentName, run := .inr run }
+  let usage := s!"{name} <{argumentName}>"
+  {
+    name
+    usage
+    parse := fun
+      | [argument] => .ok { run := run argument }
+      | _ => .error s!"invalid arguments for query selector '{name}'; expected '{usage}'"
+  }
 
-private def QuerySelector.line (selector : QuerySelector) : String :=
-  match selector.run with
-  | .inl _ => selector.name
-  | .inr _ => s!"{selector.name} <{selector.argumentName}>"
-
-private def QuerySelector.plan? (selector : QuerySelector) (args : List String) : Option QueryPlan :=
-  match selector.run, args with
-  | .inl run, [name] =>
-      if name == selector.name then
-        some { run }
-      else
-        none
-  | .inr run, [name, argument] =>
-      if name == selector.name then
-        some { run := run argument }
-      else
-        none
-  | _, _ => none
+private def QuerySelector.custom
+    (name usage : String) (valueOptions : List String := [])
+    (parse : List String → Except String QueryPlan) : QuerySelector :=
+  { name, usage, valueOptions, parse }
 
 private def querySelectors : List QuerySelector := [
-  QuerySelector.noArg "labels" fun manifest =>
-    responseJson [
-      ("labels", Json.arr (nodeSummaries manifest))
-    ],
+  QuerySelector.custom "labels"
+    "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]"
+    ["--state", "--owner", "--tag", "--kind"]
+    fun args => do
+      let filter ← parseLabelFilter args {}
+      return {
+        run := fun manifest =>
+          responseJson [
+            ("labels", Json.arr (nodeSummaries manifest fun row node _ => filter.matches row node))
+          ]
+      },
   QuerySelector.oneArg "node" "label" fun label manifest =>
     withNode manifest label fun _ node entry =>
       match entry with
@@ -270,17 +335,17 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.noArg "diagnostics" diagnosticsJson,
   QuerySelector.noArg "metadata" fun manifest =>
     responseJson [
-      ("entries", Json.arr (nodeSummaries manifest fun node _ => node.hasTriageMetadata))
+      ("entries", Json.arr (nodeSummaries manifest fun _ node _ => node.hasTriageMetadata))
     ],
   QuerySelector.oneArg "search" "text" fun text manifest =>
     responseJson [
       ("query", Json.str text),
-      ("labels", Json.arr (nodeSummaries manifest fun node _ => node.matchesText text))
+      ("labels", Json.arr (nodeSummaries manifest fun _ node _ => node.matchesText text))
     ],
   QuerySelector.oneArg "code" "decl" fun decl manifest =>
     responseJson [
       ("query", Json.str decl),
-      ("labels", Json.arr (nodeSummaries manifest fun node entry =>
+      ("labels", Json.arr (nodeSummaries manifest fun _ node entry =>
         entry.any (·.matchesCode decl) || (manifest.findBlockEntriesByLabel node.authoredLabel).any
           (·.matchesCode decl)))
     ],
@@ -288,39 +353,35 @@ private def querySelectors : List QuerySelector := [
 ]
 
 def querySelectorLines : List String :=
-  "selectors" :: querySelectors.map QuerySelector.line
+  "selectors" :: querySelectors.map (·.usage)
 
 def querySelectorsJson : Json :=
   responseJson [
     ("selectors", Json.arr (querySelectorLines.toArray.map Json.str))
   ]
 
-private def findQueryPlan? (args : List String) : List QuerySelector → Option QueryPlan
-  | [] => none
-  | selector :: selectors =>
-      selector.plan? args |>.orElse (fun _ => findQueryPlan? args selectors)
-
 private def findQuerySelector? (name : String) : List QuerySelector → Option QuerySelector
   | [] => none
   | selector :: selectors =>
       if selector.name == name then some selector else findQuerySelector? name selectors
+
+def hasQuerySelector (name : String) : Bool :=
+  name == "selectors" || (findQuerySelector? name querySelectors).isSome
+
+def querySelectorValueOptions (name : String) : List String :=
+  (findQuerySelector? name querySelectors).map (·.valueOptions) |>.getD []
 
 /-- Parse and validate a query before reading any generated data. -/
 def parseQueryPlan (args : List String) : Except String (Option QueryPlan) :=
   match args with
   | ["selectors"] => .ok none
   | [] => .error "missing query selector"
-  | name :: _ =>
-      match findQueryPlan? args querySelectors with
-      | some plan => .ok (some plan)
-      | none =>
-          if name == "selectors" then
-            .error "invalid arguments for query selector 'selectors'; expected 'selectors'"
-          else
-            match findQuerySelector? name querySelectors with
-            | some selector =>
-                .error s!"invalid arguments for query selector '{name}'; expected '{selector.line}'"
-            | none => .error s!"unknown query selector '{name}'"
+  | "selectors" :: _ =>
+      .error "invalid arguments for query selector 'selectors'; expected 'selectors'"
+  | name :: rest =>
+      match findQuerySelector? name querySelectors with
+      | some selector => (selector.parse rest).map some
+      | none => .error s!"unknown query selector '{name}'"
 
 private def readManifestWith
     (read : FilePath → IO ManifestFile) (site : FilePath) : IO ManifestFile := do
