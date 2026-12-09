@@ -56,15 +56,32 @@ run_cmd liftCoreM do
     code := "unavailable-native-contract", subject := "display subject", message := "display message"
     provenance := #[{ id := `site, moduleName := `Producer.Module, source := "module:producer", generated := true }] })).compress
   ensure (registry.bindingFor review == some
-    "vbp-binding-sha256-v5:0868d0b7c3f56928c2f8e7ab6ce6b2b76e2d572d154cbe95e23ef8f2f86e9937")
-    "Admitted review binding golden vector changed unexpectedly"
+    "vbp-binding-sha256-v6:8da05deab08adf6628f17eca484b13f9676ede0c49f2c48a86271e0b631b33c8")
+    s!"Admitted review binding golden vector changed: {repr (registry.bindingFor review)}"
   ensure (registry.bindingFor check == some
-    "vbp-binding-sha256-v5:9c4d1117ff7431c14ccd65b8f1280633530e1a7eeeec45f59a2aa002c7f1705e")
-    "Admitted native check binding golden vector changed unexpectedly"
+    "vbp-binding-sha256-v6:ed44c4cdf8625e05ec8b98486b2f5b30ca901ef13e5c5735e958deaf5c51f89b")
+    s!"Admitted native check binding golden vector changed: {repr (registry.bindingFor check)}"
   ensure (SHA256.text selected == "22b112b405e3c6aca07b7fc3f7aa7f9f380221f38eb468fb82f280e2afce7273")
     "Resolved selected-use encoding golden vector changed unexpectedly"
   ensure (SHA256.text unresolved == "dd39f0f0ecdc78390d6b873d2d63efc989f486a09f111e142acd0364860bc7c0")
     "Unresolved selected-use encoding golden vector changed unexpectedly"
+
+  let relation : TranslationKey := ⟨`goldenProject, `alignment⟩
+  let relationReview : RequirementKey := ⟨.translation relation, `review⟩
+  let inputWithRole (role : Translations.EndpointRole) : Translations.Input := { input with
+    translations := #[producer `alignment {
+      key := relation, source := #[{ realization := prose, role }, native], target := #[native]
+      required := #[relationReview] }]
+    requirements := input.requirements.push (producer `alignmentReview {
+      key := relationReview, expected := .review `statementAgreement `mockReviewer }) }
+  let .ok targetBinding := Translations.admit (inputWithRole .target)
+    | throwError "Target endpoint failed golden admission"
+  let .ok contextBinding := Translations.admit (inputWithRole .context)
+    | throwError "Context endpoint failed golden admission"
+  ensure ((targetBinding.bindingFor relationReview).isSome &&
+      (contextBinding.bindingFor relationReview).isSome &&
+      targetBinding.bindingFor relationReview != contextBinding.bindingFor relationReview)
+    "Changing only the endpoint role must change its review binding"
 
 open Informal Realizations Validation in
 run_cmd liftCoreM do

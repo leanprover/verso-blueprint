@@ -229,3 +229,26 @@ Custom registration producers can use `introduces := true` for a new concept.
 Data definitions now have a type-only statement and an implementation that
 depends on it. Uses targeting a data definition require its implementation on
 both axes because a dependent type can refer to its value.
+
+
+## Validation bindings v6 and pending endpoints
+
+Rebuild generated manifests for internal schema 23. A translation endpoint now
+carries a `role` of `target` or `context`, and realization records carry a `stub`
+flag. Reassess saved reviews against the new `vbp-binding-sha256-v6:` bindings.
+Each side of a translation needs at least one semantic endpoint with role
+`target`. A context endpoint contributes content to the review binding without
+gating formal target completion. A `proves` relation requires materialized,
+non-stub semantic endpoints.
+
+Declare vocabulary for intended endpoints that have yet to be materialized.
+They block assessment and have no binding. An explicit planning stub has the
+same restrictions and retains its exact key even when classification excludes
+that role. A compatible contribution with documents or declarations at the
+exact key fulfills the stub and retains its required validations. Adding only
+an implementation leaves a proof stub unresolved.
+
+Formalization without a required review or attached claim reports target
+coverage. Each translation report row records this contract information in
+`hasCorrespondenceContract`. The CLI uses it with the semantic endpoint kinds
+and the assessment result to report verified prose-to-Lean correspondence.

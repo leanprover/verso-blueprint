@@ -476,7 +476,7 @@ Each review obligation names its criterion and required reviewer. A
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
 older approval. Requirement bindings include the selected subject/content and
 its local contract, while evidence and review-selection state affect eligibility
-and completion rather than the binding. The `vbp-binding-sha256-v5` encoding
+and completion rather than the binding. The `vbp-binding-sha256-v6` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.
@@ -749,7 +749,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 21. Manifest readers check the
+The internal manifest schema is version 23. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.

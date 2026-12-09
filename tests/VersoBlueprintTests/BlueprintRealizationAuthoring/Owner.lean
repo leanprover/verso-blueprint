@@ -69,7 +69,8 @@ run_cmd liftCoreM <| Realizations.Authoring.expectNative `toggleProof node `Vers
 def expected : Prop := ∀ flag : RealizationAdapterFixture.Flag,
   RealizationAdapterFixture.toggle (RealizationAdapterFixture.toggle flag) = flag
 
--- These endpoints refer forward to Attachment.lean; staging is not admission.
+-- Attachment.lean supplies the forward endpoints and their vocabulary.
+-- Staging alone does not declare that vocabulary.
 run_cmd liftCoreM <| Realizations.Authoring.stage `correspondences {
   translations := #[
     { key := versoLink, source := #[{ realization := proseKey }]
@@ -91,9 +92,9 @@ run_cmd liftCoreM <| Realizations.Authoring.stage `prefixSite {}
 run_cmd liftTermElabM do
   let before ← Environment.stagedAuthoring
   match (← Realizations.Capture.capture).map (·.registry) with
-  | .error issues => unless issues.any (·.code == "unknown-realization") do
-      throwError "Expected the staged forward endpoint to remain unresolved: {repr issues}"
-  | .ok _ => throwError "Owner alone must not admit a partial model without its forward attachment"
+  | .error issues => unless issues.any (·.code == DiagnosticCode.unknownVocabulary) do
+      throwError "Expected missing vocabulary for the staged forward endpoint: {repr issues}"
+  | .ok _ => throwError "Owner alone admitted an endpoint outside its vocabulary"
   unless decide (before = (← Environment.stagedAuthoring)) do throwError "Query changed staged source"
 
 end VersoBlueprintTests.BlueprintRealizationAuthoring.Owner

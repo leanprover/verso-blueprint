@@ -1155,4 +1155,358 @@ def withMissingProofHelper : IO Input := do
     | _ => false
   expect "unavailable source: Report.ofNode serializes preserved claim blockedBy" claimBlockedByOk
 
+section PendingEndpoints
+
+private def pendingTarget : RealizationKey := ⟨`newPort, `Edition, `lean, `proof⟩
+private def pendingSource : RealizationKey := ⟨`newPort, `Edition, `verso, `statement⟩
+private def contextualKey : RealizationKey := ⟨`newPort, `Notes, `markdown, `statement⟩
+private def formalizationKey : TranslationKey := ⟨`Edition, `formalize⟩
+private def portReview : RequirementKey := ⟨.translation formalizationKey, `review⟩
+private def targetCheck : RequirementKey := ⟨.realization pendingTarget, `validate⟩
+private def portContext := Context.forSystem `lean `Edition
+private def portDoc : DocumentKey := ⟨portContext, "Port.lean"⟩
+private def notesDoc : DocumentKey := ⟨Context.prose `Notes, "notes.md"⟩
+
+private def pendingInput (targets : Array Endpoint := #[pendingTarget]) : Input :=
+  let sourceContext := Context.prose `Edition
+  let sourceDoc : DocumentKey := ⟨sourceContext, "port.verso"⟩
+  {
+    nodes := #[contribution `portNode { label := pendingTarget.node, title := "A proposed formalization" }]
+    documents := #[
+      contribution `portProse { key := sourceDoc, format := `verso, text := "Statement of P" },
+      contribution `portCode { key := portDoc, format := `lean, text := "The checked target" },
+      contribution `portNotes { key := notesDoc, format := `markdown, text := "Background" }]
+    realizations := #[contribution `proseModel {
+      key := pendingSource, context := sourceContext, documents := #[sourceDoc] }]
+    translations := #[contribution `formalization {
+      key := formalizationKey, kind := `formalization, source := #[pendingSource], target := targets }]
+    vocab := ⟨#[`Edition, `Notes, `Edition], #[`lean], #[`proof, `implementation]⟩
+  }
+
+private def requirePortReview (input : Input) : Input :=
+  { input with
+    translations := input.translations.map fun c =>
+      { c with value.required := c.value.required.push portReview }
+    requirements := input.requirements.push (contribution `portReview {
+      key := portReview, expected := .review `statement_correspondence `MockReviewer }) }
+
+private def withTarget (input : Input) (model : Realization) : Input :=
+  { input with realizations := input.realizations.push (contribution `portTarget model) }
+
+private def assessedTarget (input : Input) : Input :=
+  let model : Realization := {
+    key := pendingTarget, context := portContext, documents := #[portDoc], required := #[targetCheck] }
+  { withTarget input model with
+    requirements := input.requirements.push (contribution `portCheck {
+      key := targetCheck, expected := .check `mock_target }) }
+
+#eval show IO Unit from do
+  let base := pendingTarget.base
+  let statement := base.keyFor `statement
+  let proof := base.keyFor `proof
+  let input := requirePortReview (pendingInput)
+  let target (key : RealizationKey) := requirePortReview (pendingInput #[key])
+  let subject := Subject.translation formalizationKey
+  let blocked (r : Registry) (s : Subject) (code : String) :=
+    let result := r.resultFor s
+    result.status == .blocked && hasIssue result code
+  expect "N1c: missing node has precedence over unknown vocabulary"
+    (rejectsWith (target ⟨`missingNode, `absent, `laen, `proff⟩) DiagnosticCode.missingNode)
+  for key in #[{ proof with origin := `absent }, { proof with format := `laen },
+      { proof with role := `proff }, { proof with role := .anonymous }] do
+    expect "N1c: unknown endpoint vocabulary rejects" (rejectsWith (target key) DiagnosticCode.unknownVocabulary)
+  let r ← registry input
+  expect "N1c: declared and observed vocabulary are combined"
+    (r.vocab.origins == canonical #[`Edition, `Notes] &&
+      r.vocab.formats == canonical #[`lean, `verso, `markdown] &&
+      r.vocab.roles == canonical #[`statement, `proof, `implementation])
+  expect "N1c: valid missing endpoint is admitted, blocked, and has no review binding"
+    ((r.endpointAdmissionIssue? ⟨proof, .target⟩).isNone && (r.bindingFor portReview).isNone &&
+      blocked r subject DiagnosticCode.missingRealization)
+  let claim : ClaimKey := ⟨formalizationKey, `claim⟩
+  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
+  let r ← registry { input with
+    claims := #[contribution `claim { key := claim, interpretation := "Alignment", required := #[claimReview] }]
+    requirements := input.requirements.push (contribution `claimReview {
+      key := claimReview, expected := .review `alignment `MockReviewer }) }
+  expect "N1c: missing endpoint also removes the attached claim binding"
+    ((r.bindingFor claimReview).isNone && blocked r (.claim claim) DiagnosticCode.missingRealization)
+  let implementation : Realization := {
+    key := base.keyFor `implementation, context := portContext, documents := #[portDoc] }
+  let r ← registry (withTarget input implementation)
+  expect "N1c: an implementation cannot fill the missing proof"
+    (blocked r subject DiagnosticCode.missingRealization && (r.bindingFor portReview).isNone)
+
+  let classified := { input with baseClassifications := #[(base, #[`statement])] }
+  expect "N1c: complete Prop-definition classification excludes the missing proof"
+    (rejectsWith classified DiagnosticCode.roleNotApplicable)
+  let badClass := { input with baseClassifications := #[(base, #[`statement]), (base, #[`proof])] }
+  for candidate in #[badClass, reverseInput badClass] do
+    expect "N1c: competing complete classifications reject in either order"
+      (rejectsWith candidate DiagnosticCode.semanticConflict)
+  expect "N1c: empty names in vocabulary reject"
+    (rejectsWith { input with vocab.origins := #[Name.anonymous] } DiagnosticCode.unknownVocabulary)
+  for baseClasses in #[#[(base, #[Name.anonymous])], #[({ base with origin := .anonymous }, #[`proof])]] do
+    expect "N1c: invalid complete role evidence rejects"
+      (rejectsWith { input with baseClassifications := baseClasses } DiagnosticCode.invalidRealization)
+  let stub : Realization := { key := proof, context := portContext, stub := true, required := #[targetCheck] }
+  let planned := { withTarget classified stub with
+    requirements := classified.requirements.push (contribution `portCheck {
+      key := targetCheck, expected := .check `mock_target }) }
+  let r ← registry { planned with evidence := #[contribution `falseApproval {
+    id := `falseApproval, requirement := targetCheck, binding := "forced stub binding",
+    observation := .check { validator := `mock_target, outcome := .passed } }] }
+  expect "N1c: a stub takes precedence over classification and cannot consume evidence"
+    ((r.endpointAdmissionIssue? ⟨proof, .target⟩).isNone && (r.bindingFor targetCheck).isNone &&
+      (r.bindingFor portReview).isNone && blocked r (.realization proof) DiagnosticCode.plannedRealization &&
+      blocked r subject DiagnosticCode.plannedRealization &&
+      hasIssue (r.localResult targetCheck) DiagnosticCode.plannedRealization)
+  let withBoth := { planned with realizations := planned.realizations.push (contribution `implementation implementation) }
+  let r ← registry withBoth
+  expect "N1c: a materialized implementation leaves a proof stub blocked"
+    (blocked r subject DiagnosticCode.plannedRealization && (r.bindingFor portReview).isNone)
+
+  for model in #[{ stub with documents := #[portDoc] },
+      { stub with declarations := #[{ object := ⟨portContext, "P"⟩ }] }] do
+    expect "N1c: a stub may not carry source content"
+      (rejectsWith (withTarget classified model) DiagnosticCode.invalidRealization)
+  let empty : Realization := { key := proof, context := portContext }
+  let r ← registry (withTarget input empty)
+  expect "N1c: present empty content has a different diagnostic and retains the legacy binding"
+    (blocked r (.realization proof) DiagnosticCode.contentUnavailable &&
+      blocked r subject DiagnosticCode.contentUnavailable && (r.bindingFor portReview).isSome)
+  let r ← registry (withTarget (pendingInput) { empty with documents := #[portDoc] })
+  expect "N1c: present content without a contract is unassessed and blocks target coverage"
+    ((r.resultFor (.realization proof)).status == .unassessed &&
+      blocked r subject DiagnosticCode.unassessedTarget)
+  let present := { empty with key := statement, documents := #[portDoc] }
+  let r ← registry (withTarget (target statement) present)
+  expect "N1c: a materialized statement remains structurally admitted"
+    ((r.endpointAdmissionIssue? ⟨statement, .target⟩).isNone)
+
+#eval show IO Unit from do
+  let contextual : Endpoint := ⟨contextualKey, .context⟩
+  let contextualCheck : RequirementKey := ⟨.realization contextualKey, `notes_check⟩
+  let targets := #[⟨pendingTarget, .target⟩, contextual]
+  let base := assessedTarget (pendingInput targets)
+  let contextModel : Realization := {
+    key := contextualKey, context := notesDoc.context, documents := #[notesDoc] }
+  let model := contribution `notesModel contextModel
+  let input := { base with realizations := base.realizations.push model }
+  let subject := Subject.translation formalizationKey
+  let passing := Observation.check { validator := `mock_target, outcome := .passed }
+  let r ← registry input
+  expect "N1c: a pending semantic target keeps formalization pending" ((r.resultFor subject).status == .pending)
+  let checked ← withMockEvidence input `targetPassed targetCheck passing
+  let r ← registry checked
+  expect "N1c: formalization without review reports target coverage"
+    ((r.resultFor subject).complete && (r.resultFor (.realization contextualKey)).status == .unassessed)
+  let notesPending := { checked with
+    realizations := checked.realizations.map fun record =>
+      if record.value.key == contextualKey then { record with value.required := #[contextualCheck] } else record
+    requirements := checked.requirements.push (contribution `notesCheck {
+      key := contextualCheck, expected := .check `mock_notes }) }
+  let r ← registry notesPending
+  expect "N1c: a pending context contract does not gate formal target coverage"
+    ((r.resultFor subject).complete && (r.resultForRequirement contextualCheck).status == .pending)
+  let unavailable ← withMockEvidence input `targetUnavailable targetCheck
+    (.check { validator := `mock_target, outcome := .unavailable })
+  let r ← registry unavailable
+  expect "N1c: blocked target diagnostics reach the formalization"
+    ((r.resultFor subject).status == .blocked && hasIssue (r.resultFor subject) DiagnosticCode.validationUnavailable)
+  let blockedTarget := { notesPending with requirements := notesPending.requirements.map fun record =>
+    if record.value.key == targetCheck then { record with value.prerequisites := #[contextualCheck] } else record }
+  let r ← registry (← withMockEvidence blockedTarget `checkedBlocked targetCheck passing)
+  expect "N1c: target's own unfinished prerequisites remain blockers"
+    ((r.resultFor subject).status == .blocked && (r.resultFor subject).blockedBy == #[contextualCheck])
+
+  let reviewInput := requirePortReview checked
+  let reviewed ← withMockEvidence reviewInput `approvedPort portReview mockReview
+  let current ← registry reviewed
+  expect "N1c: complete targets and a current review complete formalization" ((current.resultFor subject).complete)
+  let r ← registry { reviewed with evidence := reviewed.evidence.filter (·.value.requirement != targetCheck) }
+  expect "N1c: a passing review cannot discharge a pending target"
+    ((r.localResult portReview).complete && (r.resultFor subject).status == .pending)
+  let r ← registry { reviewed with evidence := reviewed.evidence.map fun c =>
+    if c.value.requirement == portReview then
+      { c with value.binding := "vbp-binding-sha256-v5:0868d0b7c3f56928c2f8e7ab6ce6b2b76e2d572d154cbe95e23ef8f2f86e9937" }
+    else c }
+  expect "N1c: old v5 review evidence stays stale at the release boundary"
+    ((r.resultFor subject).status == .pending && hasIssue (r.resultFor subject) DiagnosticCode.staleContent)
+  let edited := { reviewed with documents := reviewed.documents.map fun c =>
+    if c.value.key == notesDoc then { c with value.text := "Edited background" } else c }
+  let r ← registry edited
+  expect "N1c: context content binds reviews while target checks are independent"
+    (r.bindingFor portReview != current.bindingFor portReview &&
+      r.bindingFor targetCheck == current.bindingFor targetCheck &&
+      (r.resultForRequirement targetCheck).complete && hasIssue (r.resultFor subject) DiagnosticCode.staleContent)
+  let noContext := { reviewed with realizations := reviewed.realizations.filter (·.value.key != contextualKey) }
+  let stubModel := { model with value := { contextModel with documents := #[], stub := true } }
+  let stubContext := { noContext with realizations := noContext.realizations.push stubModel }
+  for (candidate, code) in #[(noContext, DiagnosticCode.missingRealization),
+      (stubContext, DiagnosticCode.plannedRealization)] do
+    let r ← registry candidate
+    expect "N1c: missing or stub context blocks assessment and leaves no review binding"
+      ((r.bindingFor portReview).isNone && (r.resultFor subject).status == .blocked && hasIssue (r.resultFor subject) code)
+
+  let claim : ClaimKey := ⟨formalizationKey, `uncontracted⟩
+  let r ← registry { checked with claims := #[contribution `uncontracted {
+    key := claim, interpretation := "A claim requiring its own contract" }] }
+  expect "N1c: an uncontracted claim keeps formalization unassessed" ((r.resultFor subject).status == .unassessed)
+
+  let invalid (source target : Array Endpoint) := { input with translations := input.translations.map fun c =>
+    { c with value.source := source, value.target := target } }
+  expect "N1c: a context-only source array cannot pass"
+    (rejectsWith (invalid #[contextual] #[pendingTarget]) DiagnosticCode.invalidEndpoints)
+  expect "N1c: a context-only target array cannot pass"
+    (rejectsWith (invalid #[pendingSource] #[contextual]) DiagnosticCode.invalidEndpoints)
+  expect "N1c: duplicate target keys reject even across endpoint roles"
+    (rejectsWith (invalid #[pendingSource] #[pendingTarget, ⟨pendingTarget, .context⟩]) DiagnosticCode.invalidEndpoints)
+  expect "N1c: duplicate source keys reject even across endpoint roles"
+    (rejectsWith (invalid #[pendingSource, ⟨pendingSource, .context⟩] targets) DiagnosticCode.invalidEndpoints)
+  let wrongProof := { input with translations := input.translations.map fun c => { c with value.kind := `proves } }
+  expect "N1c: proves cannot use a context endpoint"
+    (rejectsWith wrongProof DiagnosticCode.wrongProofEndpoints)
+
+  let orderInput := { reviewed with baseClassifications := #[
+    (pendingTarget.base, #[`statement, `proof]), (contextualKey.base, #[`statement]),
+    (pendingTarget.base, #[`proof, `statement, `proof])] }
+  let a ← registry orderInput
+  let b ← registry (reverseInput orderInput)
+  expect "N1c: reordering all inputs preserves vocabulary, bindings, and assessment"
+    (a.vocab == b.vocab && a.contributions.baseClassifications == b.contributions.baseClassifications &&
+      a.bindingFor portReview == b.bindingFor portReview &&
+      a.resultFor subject == b.resultFor subject && (b.resultFor subject).complete)
+
+#eval show IO Unit from do
+  let stubCheck : RequirementKey := ⟨.realization pendingTarget, `plannedCheck⟩
+  let base := assessedTarget (pendingInput)
+  let stub := contribution `plannedTarget {
+    key := pendingTarget, context := portContext, stub := true, required := #[stubCheck] }
+  let merged := { base with
+    realizations := base.realizations.push stub
+    requirements := base.requirements.push (contribution `plannedCheck {
+      key := stubCheck, expected := .check `planned_validator }) }
+  let checked ← withMockEvidence merged `contentPass targetCheck
+    (.check { validator := `mock_target, outcome := .passed })
+  let approved ← withMockEvidence checked `plannedPass stubCheck
+    (.check { validator := `planned_validator, outcome := .passed })
+  let subject := Subject.realization pendingTarget
+  let pending ← registry checked
+  let forward ← registry approved
+  let reversed ← registry (reverseInput approved)
+  expect "N1c: a materialized stub retains and waits for its planning requirements"
+    ((pending.resultForRequirement targetCheck).complete && (pending.resultFor subject).status == .pending &&
+      (forward.realization? pendingTarget).any (fun model =>
+        !model.stub && model.documents == #[portDoc] && model.required == canonical #[targetCheck, stubCheck]))
+  expect "N1c: composing compatible stub and content in either order preserves bindings and results"
+    (forward.contributions.realizations.contains stub &&
+      forward.realization? pendingTarget == reversed.realization? pendingTarget &&
+      (#[stubCheck, targetCheck].all fun key =>
+        (forward.bindingFor key).isSome && forward.bindingFor key == reversed.bindingFor key) &&
+      (forward.resultFor subject).complete && forward.resultFor subject == reversed.resultFor subject)
+  let content := base.realizations.filter (·.value.key == pendingTarget)
+  let withStub (record : Contribution Realization) := { base with realizations := base.realizations.push record }
+  let wrongContext := withStub { stub with value.context := Context.forSystem `lean `OtherEdition }
+  for candidate in #[wrongContext, reverseInput wrongContext] do
+    expect "N1c: stub/content context disagreement retains both provenances"
+      (match admit candidate with
+       | .ok _ => false
+       | .error issues => issues.any fun issue => issue.code == DiagnosticCode.semanticConflict &&
+          issue.provenance == canonical (#[stub.provenance] ++ content.map (·.provenance)))
+  for bad in #[{ stub with value.documents := #[portDoc] },
+      { stub with value.declarations := #[{ object := ⟨portContext, "P"⟩ }] }] do
+    expect "N1c: content cannot absorb an invalid planning stub"
+      (rejectsWith (withStub bad) DiagnosticCode.invalidRealization)
+  let some model := content[0]? | throw <| IO.userError "Missing fixture content"
+  for conflicting in #[{ model.value with documents := #[] }, { model.value with required := #[] }] do
+    expect "N1c: two different content definitions still conflict"
+      (rejectsWith (withStub (contribution `conflictingBody conflicting)) DiagnosticCode.semanticConflict)
+  expect "N1c: normalization does not hide a producer collision"
+    (rejectsWith { merged with realizations := base.realizations.push { stub with provenance := model.provenance } }
+      DiagnosticCode.producerCollision)
+  let onlyStubs := { merged with realizations :=
+    (merged.realizations.filter (·.value.key != pendingTarget)) ++
+      #[stub, contribution `anotherPlan { stub.value with required := #[targetCheck] }] }
+  let r ← registry (reverseInput onlyStubs)
+  expect "N1c: compatible stubs compose their planning requirements without materializing"
+    ((r.realization? pendingTarget).any (fun model => model.stub && model.required == canonical #[targetCheck, stubCheck]) &&
+      (r.bindingFor stubCheck).isNone && hasIssue (r.resultFor subject) DiagnosticCode.plannedRealization)
+
+#eval show IO Unit from do
+  let second : RealizationKey := { pendingTarget with role := `statement }
+  let base := requirePortReview (assessedTarget (pendingInput #[pendingTarget, second]))
+  let full := { base with realizations := base.realizations.push (contribution `secondTarget {
+    key := second, context := portContext, documents := #[portDoc] }) }
+  let unavailable ← withMockEvidence full `unavailableTarget targetCheck
+    (.check { validator := `mock_target, outcome := .unavailable })
+  let approved ← withMockEvidence unavailable `oldApproval portReview mockReview
+  for (candidate, reviewCode) in #[(unavailable, DiagnosticCode.noCurrentReview),
+      (approved, DiagnosticCode.missingBinding)] do
+    let missing := { candidate with realizations := candidate.realizations.filter (·.value.key != second) }
+    let stubbed := { candidate with realizations := candidate.realizations.map fun record =>
+      if record.value.key == second then { record with value.documents := #[], value.stub := true } else record }
+    for (input, contentCode) in #[(missing, DiagnosticCode.missingRealization), (stubbed, DiagnosticCode.plannedRealization)] do
+      let report := Report.ofNode (← registry input) pendingTarget.node
+      let some row := report.translations.find? (·.value.key == formalizationKey)
+        | throw <| IO.userError "Missing formalization report"
+      expect "N1c: a report preserves independent content, target, and review blockers"
+        (row.result.status == .blocked && hasIssue row.result contentCode &&
+          hasIssue row.result DiagnosticCode.validationUnavailable && hasIssue row.result reviewCode &&
+          !hasIssue row.result DiagnosticCode.unknownSubject &&
+          (reviewCode != DiagnosticCode.missingBinding || !hasIssue row.result DiagnosticCode.noCurrentReview))
+
+#eval show IO Unit from do
+  let statement : RealizationKey := { pendingTarget with role := `statement }
+  let base := requirePortReview (pendingInput #[statement])
+  let relationInput := { base with
+    translations := base.translations.map fun c =>
+      { c with value.kind := `proves, value.source := #[pendingTarget] }
+    requirements := base.requirements.map fun c =>
+      { c with value.expected := .review mathematicalProofCriterion `MockReviewer }
+    realizations := base.realizations.push (contribution `statementModel {
+      key := statement, context := portContext, documents := #[portDoc] }) }
+  let proof : Realization := { key := pendingTarget, context := portContext, documents := #[portDoc] }
+  let stub : Realization := { proof with documents := #[], stub := true }
+  expect "N1c: a mathematical review cannot use an absent proves endpoint"
+    (rejectsWith relationInput DiagnosticCode.wrongProofEndpoints)
+  expect "N1c: a mathematical review cannot use a planning stub as a proves endpoint"
+    (rejectsWith (withTarget relationInput stub) DiagnosticCode.wrongProofEndpoints)
+  let materialized ← registry (withTarget relationInput proof)
+  expect "N1c: materialized semantic endpoints admit the review-backed proves relation"
+    ((materialized.bindingFor portReview).isSome)
+  let unknown := { relationInput with translations := relationInput.translations.map fun record =>
+    { record with value.source := #[⟨{ pendingTarget with format := `unknown_format }, .target⟩] } }
+  expect "N1c: proves materialization checks preserve the endpoint vocabulary diagnostic"
+    (rejectsWith unknown DiagnosticCode.unknownVocabulary && !rejectsWith unknown DiagnosticCode.wrongProofEndpoints)
+
+  let stubCheck : RequirementKey := ⟨.realization pendingTarget, `plannedCheck⟩
+  let formalization := requirePortReview (assessedTarget (pendingInput))
+  let empty := { formalization with realizations := formalization.realizations.map fun record =>
+    if record.value.key == pendingTarget then { record with value.documents := #[] } else record }
+  let subject := Subject.realization pendingTarget
+  let standalone ← registry empty
+  expect "N1c: a standalone empty realization retains unavailable-content semantics"
+    ((standalone.realization? pendingTarget).any (! ·.stub) && (standalone.bindingFor portReview).isSome &&
+      hasIssue (standalone.resultFor subject) DiagnosticCode.contentUnavailable)
+  let planned := { empty with
+    realizations := empty.realizations.push (contribution `plannedTarget { stub with required := #[stubCheck] })
+    requirements := empty.requirements.push (contribution `plannedCheck {
+      key := stubCheck, expected := .check `planned_validator }) }
+  for candidate in #[planned, reverseInput planned] do
+    let r ← registry candidate
+    expect "N1c: empty content preserves planning status, obligations, and missing bindings in either order"
+      ((r.realization? pendingTarget).any (fun model =>
+        model.stub && model.required == canonical #[targetCheck, stubCheck]) &&
+        (#[targetCheck, stubCheck, portReview].all fun key => (r.bindingFor key).isNone) &&
+        hasIssue (r.resultFor subject) DiagnosticCode.plannedRealization &&
+        hasIssue (r.resultFor (.translation formalizationKey)) DiagnosticCode.plannedRealization)
+    let proves := { relationInput with
+      realizations := relationInput.realizations ++ candidate.realizations.filter (·.value.key == pendingTarget)
+      requirements := relationInput.requirements ++ candidate.requirements.filter (·.value.key.subject == subject) }
+    expect "N1c: an empty record cannot make a proof stub eligible for proves"
+      (rejectsWith proves DiagnosticCode.wrongProofEndpoints)
+
+end PendingEndpoints
+
 end VersoBlueprintTests.BlueprintTranslations
