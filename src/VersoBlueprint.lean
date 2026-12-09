@@ -23,6 +23,7 @@ import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Macros
 import VersoBlueprint.Math
 import VersoBlueprint.Rust
+import VersoBlueprint.ForeignCode
 import VersoBlueprint.Source
 import VersoBlueprint.Environment
 import VersoBlueprint.DependencyAnalysis
@@ -35,7 +36,7 @@ import VersoBlueprint.Commands.Bibliography
 import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Code
-import VersoBlueprint.Informal.RustBlock
+import VersoBlueprint.Informal.ForeignCodeBlock
 import VersoBlueprint.Informal.Block
 import VersoBlueprint.Informal.Block.RelatedPanel
 import VersoBlueprint.Informal.Block.Store
@@ -56,6 +57,7 @@ import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Graft
 import VersoBlueprint.ModuleInclude
 import VersoBlueprint.Resolve
+import VersoBlueprint.Rosetta
 import VersoBlueprint.TraversalIndex
 import VersoBlueprint.PageBehavior
 import VersoBlueprint.Profiling

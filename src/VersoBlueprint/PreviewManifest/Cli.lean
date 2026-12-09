@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprint.ForeignCode
 import VersoBlueprint.Informal.ExternalMarkupRender
 
 namespace Informal.PreviewManifest
@@ -129,6 +130,103 @@ private partial def parsePdfOptionsCore :
 def parsePdfOptions (args : List String) : Except String (PdfOptions × List String) :=
   parsePdfOptionsCore args {} []
 
+def rosettaBundleFlag : String := "--rosetta-bundle"
+def rosettaSourceDirFlag : String := "--rosetta-source-dir"
+def rosettaPackageSrcDirFlag : String := "--rosetta-package-src-dir"
+def rosettaPackageTargetFlag : String := "--rosetta-package-target"
+
+private def parseFlagFilename (flag : String) (args : List String) :
+    Except String (System.FilePath × List String) :=
+  match Verso.CLI.requireFilename flag args with
+  | .ok file rest _ =>
+      if file.trimAscii.isEmpty then
+        .error s!"empty path after {flag}"
+      else
+        .ok (file, rest)
+  | .error err => .error err
+
+/-- Parse a filename argument for `--rosetta-bundle` using Verso's CLI rule. -/
+def parseRosettaBundleFilename (args : List String) :
+    Except String (System.FilePath × List String) :=
+  parseFlagFilename rosettaBundleFlag args
+
+private def parseRosettaSourceDirFilename (args : List String) :
+    Except String (System.FilePath × List String) :=
+  parseFlagFilename rosettaSourceDirFlag args
+
+private def parseRosettaPackageSrcDirArg (args : List String) :
+    Except String ((String × System.FilePath) × List String) :=
+  match args with
+  | [] => .error s!"Missing package source directory after {rosettaPackageSrcDirFlag}"
+  | raw :: rest =>
+      match raw.splitOn "=" with
+      | pkgId :: dirHead :: dirTail =>
+          let pkgId := pkgId.trimAscii.toString
+          let dir := (String.intercalate "=" (dirHead :: dirTail)).trimAscii.toString
+          if pkgId.isEmpty || dir.isEmpty then
+            .error s!"expected '<package>=<dir>' after {rosettaPackageSrcDirFlag}, got '{raw}'"
+          else
+            .ok ((pkgId, System.FilePath.mk dir), rest)
+      | _ => .error s!"expected '<package>=<dir>' after {rosettaPackageSrcDirFlag}, got '{raw}'"
+
+private def parseRosettaPackageTargetArg (args : List String) :
+    Except String (Informal.ForeignCode.PackageSourceTarget × List String) :=
+  match args with
+  | [] => .error s!"Missing package target JSON after {rosettaPackageTargetFlag}"
+  | raw :: rest => do
+      let json ← Lean.Json.parse raw |>.mapError fun err =>
+        s!"invalid JSON after {rosettaPackageTargetFlag}: {err}"
+      let target ← Lean.fromJson? (α := Informal.ForeignCode.PackageSourceTarget) json |>.mapError fun err =>
+        s!"invalid package target after {rosettaPackageTargetFlag}: {err}"
+      if target.packageId.trimAscii.isEmpty || target.dir.trimAscii.isEmpty then
+        throw s!"empty packageId or dir in {rosettaPackageTargetFlag}"
+      return (target, rest)
+
+structure RosettaReplayOptions where
+  bundle? : Option System.FilePath := none
+  sourceDirs : Array System.FilePath := #[]
+  packageSrcDirs : Array (String × System.FilePath) := #[]
+  packageTargets : Array Informal.ForeignCode.PackageSourceTarget := #[]
+deriving Inhabited, Repr, BEq
+
+private partial def parseRosettaReplayOptionsCore :
+    List String → RosettaReplayOptions → List String →
+    Except String (RosettaReplayOptions × List String)
+  | [], opts, rest => .ok (opts, rest.reverse)
+  | flag :: args, opts, rest =>
+      if flag == rosettaBundleFlag then
+        if opts.bundle?.isSome then
+          .error s!"{rosettaBundleFlag} may only be given once"
+        else
+          match parseRosettaBundleFilename args with
+          | .ok (file, more) => parseRosettaReplayOptionsCore more { opts with bundle? := some file } rest
+          | .error err => .error err
+      else if flag == rosettaSourceDirFlag then
+        match parseRosettaSourceDirFilename args with
+        | .ok (dir, more) =>
+            parseRosettaReplayOptionsCore more { opts with sourceDirs := opts.sourceDirs.push dir } rest
+        | .error err => .error err
+      else if flag == rosettaPackageSrcDirFlag then
+        match parseRosettaPackageSrcDirArg args with
+        | .ok (entry, more) =>
+            parseRosettaReplayOptionsCore more { opts with packageSrcDirs := opts.packageSrcDirs.push entry } rest
+        | .error err => .error err
+      else if flag == rosettaPackageTargetFlag then
+        match parseRosettaPackageTargetArg args with
+        | .ok (target, more) =>
+            parseRosettaReplayOptionsCore more { opts with packageTargets := opts.packageTargets.push target } rest
+        | .error err => .error err
+      else
+        parseRosettaReplayOptionsCore args opts (flag :: rest)
+
+def parseRosettaReplayOptions (args : List String) :
+    Except String (RosettaReplayOptions × List String) := do
+  let (opts, rest) ← parseRosettaReplayOptionsCore args {} []
+  if (!opts.sourceDirs.isEmpty || !opts.packageSrcDirs.isEmpty || !opts.packageTargets.isEmpty) &&
+      opts.bundle?.isNone then
+    throw s!"{rosettaSourceDirFlag} and {rosettaPackageSrcDirFlag} require {rosettaBundleFlag}"
+  return (opts, rest)
+
 def dumpSchemaFlag : String := "--dump-schema"
 def dumpManifestFlag : String := "--dump-manifest"
 def dumpHtmlCacheFlag : String := "--dump-html-cache"
@@ -146,6 +244,11 @@ def helpText : String := String.intercalate "\n" [
   s!"  {pdfFlag}               Emit TeX and build pdf/main.pdf with lualatex.",
   s!"  {pdfEngineFlag} <cmd>  Use a lualatex-compatible command for PDF builds.",
   s!"  {pdfRunsFlag} <n>      Number of LaTeX passes for PDF builds, default 2.",
+  "",
+  "Blueprint Rosetta replay options:",
+  s!"  {rosettaBundleFlag} <file>      Replay a saved Rosetta analysis bundle into foreign blocks and references.",
+  s!"  {rosettaSourceDirFlag} <dir>  Additional Lean source directory for resolving authored modules during replay.",
+  s!"  {rosettaPackageSrcDirFlag} <pkg>=<dir>  Package-scoped active Lean source directory mapping for replay.",
   "",
   "Standard manual rendering options:",
   "  --output <dir>",

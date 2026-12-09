@@ -33,6 +33,7 @@ import VersoBlueprint.Html
 import VersoBlueprint.HtmlDocument
 import VersoBlueprint.Process
 import VersoBlueprint.Resolve
+import VersoBlueprint.Rosetta
 import VersoBlueprint.Source.Data
 import VersoBlueprint.TeX.Cleanup
 import VersoBlueprint.TeX.Pdf
@@ -1204,7 +1205,7 @@ private def blockPartOwner? (state : TraverseState) (container : Manual.Block) :
     | some id, .ok label => some (some (id, s!"{label}"))
     | _, _ => none
   else if container.name == `Informal.Block.informalCode ||
-      container.name == `Informal.Block.informalRustCode then
+      container.name == `Informal.Block.informalForeignCode then
     match container.id, container.data.getObjValAs? Data.Label "label" with
     | some id, .ok label =>
       if (Informal.TraversalIndex.Nodes.display? state label).isSome then
@@ -3111,9 +3112,49 @@ def blueprintMainWithPreviewData
     (extensionImpls : ExtensionImpls)
     (config : RenderConfig := {})
     (extraSteps : List BlueprintExtraStep := [])
-    (model : RenderModel := by exact blueprint_render_model%) : IO UInt32 := do
-  let extensionImpls := model.withExtensions extensionImpls
+    (model : RenderModel := by exact blueprint_render_model%)
+    (rosettaSourceDirs : Array System.FilePath := #[])
+    (rosettaPackageSrcDirs : Array (String × System.FilePath) := #[]) : IO UInt32 := do
   let config := withBlueprintAssets config
+  if options.contains helpFlag then
+    IO.println helpText
+    return 0
+  if options.contains dumpSchemaFlag then
+    let (dumped?, _) ← handleDumpSchemaFlag options
+    return dumped?.getD 0
+  let (rosettaOptions, options) ←
+    match parseRosettaReplayOptions options with
+    | .ok parsed => pure parsed
+    | .error err =>
+        IO.eprintln err
+        return 2
+  let (text, model) ← match rosettaOptions.bundle? with
+    | none => pure (text, model)
+    | some path => do
+      -- A resumed traversal already contains the document selected at save time.
+      let resumes : EmitHtml → Bool
+        | .resumeFrom _ => true
+        | _ => false
+      if resumes config.emitHtmlSingle || resumes config.emitHtmlMulti ||
+          options.contains "--resume-html-single" || options.contains "--resume-html-multi" then
+        IO.eprintln s!"{rosettaBundleFlag} requires a fresh HTML traversal"
+        return 2
+      try
+        let explicitDirs :=
+          if !rosettaOptions.sourceDirs.isEmpty then rosettaOptions.sourceDirs else rosettaSourceDirs
+        let hasCliPkgScope := !rosettaOptions.packageSrcDirs.isEmpty || !rosettaOptions.packageTargets.isEmpty
+        let packageSrcDirs :=
+          if hasCliPkgScope then rosettaOptions.packageSrcDirs else rosettaPackageSrcDirs
+        let packageTargets := rosettaOptions.packageTargets
+        let srcDirs ← Informal.RosettaReplay.defaultReplaySourceDirs explicitDirs
+        let bundle ← IO.ofExcept (← Informal.RosettaReplay.loadRosettaBundle path)
+        let resolveSource ← IO.ofExcept (← (Informal.RosettaReplay.resolveBlueprintModuleSources srcDirs text
+          (packageSrcDirs := packageSrcDirs) (packageTargets := packageTargets) (model? := some model)).run)
+        IO.ofExcept (Informal.RosettaReplay.enrichBlueprintWithRosetta resolveSource bundle text model)
+      catch error =>
+        IO.eprintln s!"Rosetta bundle {path}: {error}"
+        return 1
+  let extensionImpls := model.withExtensions extensionImpls
   let (dumped?, options, externalMarkupConfig) ← handleCliFlags text options extensionImpls config
   if let some code := dumped? then
     return code

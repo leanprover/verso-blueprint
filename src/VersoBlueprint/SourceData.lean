@@ -99,6 +99,11 @@ def SourceSelection.adoptedProjectIssue (source : SourceSelection) : Diagnostic 
   { code := DiagnosticCode.docstringSourceProjectMismatch, subject := source.destination.address
     message := "The attached docstring's origin must match its Lake package evidence" }
 
+/-- Built-in prose, docstring, and native Lean formats that cannot be claimed as
+foreign code-block languages. -/
+def isReservedForeignFormat (name : Name) : Bool :=
+  name == `verso || name == `markdown || name == `docstring || name == `versodocstring || name == `lean
+
 /-- Stable identity of an owning Lean module, independent of its display name and checkout. -/
 def modulePath (moduleName : Name) : String :=
   "module:" ++ Vir.nameKey moduleName

@@ -4,9 +4,9 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.LakeWorkspace
 import VersoBlueprint.Vbp
 import Lake.CLI.Actions
-import Lake.Load.Workspace
 
 open Lean
 open System
@@ -17,7 +17,7 @@ private def discoverUsageLine : String :=
   "lake exe vbp discover"
 
 private def buildUsageLine : String :=
-  "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]"
+  "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>] [--rosetta-bundle <file>]"
 
 private def serveUsageLine : String :=
   "lake exe vbp serve [--site <dir>] [--port <n>]"
@@ -53,7 +53,8 @@ private def buildOptionLines : List String := [
   "--pdf-runs <n>      Run the PDF engine <n> times",
   "--verbose           Show Blueprint generation phase progress",
   "--serve             Serve the generated html-multi directory after build",
-  "--port <n>          Serve on a fixed TCP port; requires --serve"
+  "--port <n>          Serve on a fixed TCP port; requires --serve",
+  "--rosetta-bundle <file>  Replay a saved Rosetta analysis bundle into the built site"
 ]
 
 private def serveOptionLines : List String := [
@@ -164,48 +165,6 @@ private structure GeneratorContext where
   workspace : Lake.Workspace
   generatorFile : FilePath
 
-/--
-Resolve Lake relative to the Lean installation selected for the project.
-
-Unlike the `lake` executable, `vbp` is built inside the project, so Lake cannot
-discover a co-located Lean installation from `IO.appPath`. In an Elan toolchain,
-`LAKE_HOME` can also name Lean's sysroot, whose Lake layout is represented by
-`LakeInstall.ofLean` rather than the standalone Lake build layout.
--/
-private def findLakeInstallForLean
-    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
-  if let some home ← IO.getEnv "LAKE_HOME" then
-    let home := FilePath.mk home
-    if home == leanInstall.sysroot then
-      return some <| Lake.LakeInstall.ofLean leanInstall
-    else
-      return some { home }
-  let colocatedLake := leanInstall.binDir / Lake.lakeExe
-  if ← colocatedLake.pathExists then
-    return some <| Lake.LakeInstall.ofLean leanInstall
-  Lake.findLakeInstall?
-
-private def loadWorkspace : IO (Except String Lake.Workspace) := do
-  let cwd ← IO.currentDir
-  let elanInstall? ← Lake.findElanInstall?
-  let leanInstall? ← Lake.findLeanInstall?
-  let some leanInstall := leanInstall?
-    | pure (.error "could not detect a Lean installation")
-  let lakeInstall? ← findLakeInstallForLean leanInstall
-  let some lakeInstall := lakeInstall?
-    | pure (.error "could not detect the configuration of the Lake installation")
-  match ← (Lake.Env.compute lakeInstall leanInstall elanInstall?).toBaseIO with
-  | .error err => pure (.error err)
-  | .ok lakeEnv =>
-      let config : Lake.LoadConfig := {
-        lakeEnv,
-        wsDir := cwd,
-        updateToolchain := false
-      }
-      match ← (Lake.loadWorkspace config).toBaseIO with
-      | some workspace => pure (.ok workspace)
-      | none => pure (.error "could not load Lake workspace")
-
 private def lineImportModule? (line : String) : Option String :=
   let line := line.trimAscii.toString
   if line.startsWith "import " then
@@ -266,7 +225,7 @@ private def findGeneratorFile? (cwd : FilePath) (packageName : String) : IO (Opt
 
 private def generatorContext : IO (Except String GeneratorContext) := do
   let cwd ← IO.currentDir
-  match ← loadWorkspace with
+  match ← VersoBlueprint.LakeWorkspace.loadWorkspace with
   | .error err => pure (.error err)
   | .ok workspace =>
       let packageName := workspace.root.prettyName
@@ -337,6 +296,7 @@ structure BuildOptions where
   verbose : Bool := false
   serve : Bool := false
   port? : Option Nat := none
+  rosettaBundle? : Option FilePath := none
 
 private def maxTcpPort : Nat := 65535
 
@@ -391,6 +351,13 @@ private partial def parseBuildOptionsCore : List String → BuildOptions → Exc
             | .ok runs => parseBuildOptionsCore more { opts with pdf := true, pdfRuns? := some runs }
             | .error err => .error err
         | [] => .error s!"missing value after {Informal.PreviewManifest.pdfRunsFlag}"
+      else if arg == Informal.PreviewManifest.rosettaBundleFlag then
+        if opts.rosettaBundle?.isSome then
+          .error s!"{arg} may only be given once"
+        else
+          match Informal.PreviewManifest.parseRosettaBundleFilename args with
+          | .ok (file, more) => parseBuildOptionsCore more { opts with rosettaBundle? := some file }
+          | .error err => .error err
       else
         match arg, args with
         | "--verbose", args => parseBuildOptionsCore args { opts with verbose := true }
@@ -508,6 +475,25 @@ private def generateSite (opts : BuildOptions) : IO UInt32 := do
       pure 1
   | .ok context =>
       let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
+      let args ← match opts.rosettaBundle? with
+        | some bundle => do
+            let mut extra := #[Informal.PreviewManifest.rosettaBundleFlag, bundle.toString]
+            for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace context.workspace do
+              extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
+            for target in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
+                context.workspace (activeExeFile? := some context.generatorFile) do
+              let payload : Informal.ForeignCode.PackageSourceTarget := {
+                packageId := target.packageId
+                dir := target.srcDir.toString
+                modulePrefixes := target.modulePrefixes
+                submodulePrefixes := target.submodulePrefixes
+                exactModules := target.exactModules
+                isActiveTarget := target.isActiveTarget
+                unrestricted := target.unrestricted
+              }
+              extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson payload).compress]
+            pure (args ++ extra)
+        | none => pure args
       runGenerator context args
 
 private def serveScript : String := String.intercalate "\n" [

@@ -9,7 +9,7 @@ import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
 import VersoBlueprint.Cite
 import VersoBlueprint.Graft
-import VersoBlueprint.Informal.RustBlock
+import VersoBlueprint.Informal.ForeignCodeBlock
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Informal.Uses
 import VersoBlueprint.Slides
@@ -86,9 +86,9 @@ private def panelCss (extras : List String) : List String :=
 /-- info: true -/
 #guard_msgs in
 #eval
-  Informal.rustBlockAssetBundle.css ==
-      Informal.Block.Assets.codeCssAssets ++ [Informal.Rust.css] &&
-    Informal.rustBlockAssetBundle.js == []
+  Informal.foreignCodeAssetBundle.css ==
+      Informal.Block.Assets.codeCssAssets ++ [Informal.ForeignCode.css] &&
+    Informal.foreignCodeAssetBundle.js == []
 
 /-- info: true -/
 #guard_msgs in
@@ -139,7 +139,8 @@ private def cascadeFixture : String :=
 #eval
   (Informal.Block.Assets.blockCssAssets ++ Informal.Graft.cssAssets ++
       [Informal.Commands.graphCss, Informal.Commands.summaryCss,
-        Informal.Commands.bibliographyCss, Informal.Rust.css, Informal.ExternalMarkupRender.css]).all
+        Informal.Commands.bibliographyCss, Informal.Rust.css, Informal.ForeignCode.css,
+        Informal.ExternalMarkupRender.css]).all
     fun css => Informal.Stylesheet.isMarked css || css == Verso.Genre.Manual.docstringStyle
 
 -- The ordered copy goes ahead of the project's own head entries, so a project

@@ -23,7 +23,7 @@ open Lean
 
 def informalDomainName : Name := Name.mkSimple "Informal.Block.informal"
 def informalCodeDomainName : Name := Name.mkSimple "Informal.Block.informalCode"
-def informalRustCodeDomainName : Name := Name.mkSimple "Informal.Block.informalRustCode"
+def informalForeignCodeDomainName : Name := Name.mkSimple "Informal.Block.informalForeignCode"
 /-- Traversal domain for declared source documents. -/
 def sourceDocumentDomainName : Name := Name.mkSimple "Informal.Source.document"
 /--

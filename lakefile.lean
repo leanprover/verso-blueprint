@@ -7,6 +7,8 @@ require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc1"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.121"
 require lean_vir from git "https://github.com/leanprover/lean-vir"@"main"
+require rosetta from git "https://github.com/ejgallego/rosetta"@"806975db26df762543102445b8d38a244b05512d"
+require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"806975db26df762543102445b8d38a244b05512d" / "verso"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
@@ -111,6 +113,18 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprint.Lib.BrowserString
   ]
 
+-- Non-core Lake workspace helper and `vbp` CLI main; kept after `VersoBlueprint`
+-- so Lake assigns them outside the precompiled core library.
+lean_lib VersoBlueprintLakeWorkspace where
+  srcDir := "src"
+  roots := #[`VersoBlueprint.LakeWorkspace, `VersoBlueprint.VbpMain]
+
+-- Optional live Rosetta analysis runner; kept after `VersoBlueprint` so Lake
+-- assigns it outside the core library and neither core chapters nor offline replay import it.
+lean_lib VersoBlueprintRosettaAnalysis where
+  srcDir := "src"
+  roots := #[`VersoBlueprint.Rosetta.Analysis]
+
 @[default_target]
 lean_exe «vbp» where
   root := `VersoBlueprint.VbpMain
@@ -207,6 +221,8 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.SorryImport.CapturedConsumer,
     `VersoBlueprintTests.BlueprintSourceIdentity,
     `VersoBlueprintTests.BlueprintRustCode,
+    `VersoBlueprintTests.BlueprintForeignCodeLarge,
+    `VersoBlueprintTests.BlueprintIsabelleRosetta,
     `VersoBlueprintTests.BlueprintSummaryLinks,
     `VersoBlueprintTests.BlueprintSummaryStatus,
     `VersoBlueprintTests.BlueprintTeXCleanup,
@@ -235,3 +251,21 @@ lean_exe «blueprint-contribution-bench» where
   root := `BlueprintContributionBench
   srcDir := "tests"
   moreLeancArgs := #["-O3"]
+
+-- Rosetta integration examples and checks (not default targets).
+lean_lib RosettaDocs where
+  srcDir := "tests"
+  roots := #[`RosettaDocs.Plain, `RosettaDocs.Blueprint]
+
+lean_exe «rosetta-docs» where
+  root := `RosettaDocsMain
+  srcDir := "tests"
+
+lean_lib IsabelleBlueprint where
+  srcDir := "tests"
+  roots := #[`IsabelleBlueprint.Document]
+
+lean_exe «isabelle-blueprint-docs» where
+  root := `IsabelleBlueprintMain
+  srcDir := "tests"
+  supportInterpreter := true
