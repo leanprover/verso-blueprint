@@ -107,6 +107,7 @@ one exists.
 | Module system | [`UPC-0032 Module-Aware Coverage-Checked Axiom and Sorry Query`](./cards/UPC-0032-module-aware-axiom-and-sorry-query/README.md) | Lean | high |
 | Filesystem IO | [`UPC-0039 Atomic File Staging, mkdtemp, and O_NOFOLLOW Primitives`](./cards/UPC-0039-atomic-file-staging-and-nofollow-io/README.md) | Lean | medium |
 | HTML fragments | [`UPC-0038 HTML Fragment ID-Scoping Helper`](./cards/UPC-0038-html-fragment-id-scoping-helper/README.md) | Verso | low |
+| Array algorithms | [`UPC-0040 Array Quicksort Permutation Law`](./cards/UPC-0040-array-qsort-perm/README.md) | Lean | medium |
 
 ## Triage Candidates
 

@@ -88,9 +88,7 @@ jobs:
           ./scripts/lean-low-priority lake build
           +VersoBlueprint.Contributions.Laws:olean
           +VersoBlueprint.NodeAssembly.Laws:olean
-      - name: Print contribution and assembly proof dependencies
-        run: ./scripts/lean-low-priority lake lean tests/verification/AssemblyAxiomAudit.lean
-      - name: Run Lean tests
+      - name: Run Lean tests and enforce axiom policy
         run: ./scripts/run-lean-tests.sh
       - name: Check assessment freshness across source edits
         run: python3 tests/test-assessment-snapshot.py --output "$RUNNER_TEMP/assessment-snapshot"
