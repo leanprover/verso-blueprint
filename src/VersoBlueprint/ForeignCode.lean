@@ -30,6 +30,25 @@ structure InlineCodeData where
   rosetta? : Option VersoRosetta.PendingRequest := none
 deriving Inhabited, ToJson, FromJson, Quote
 
+/-- Normalize common foreign language aliases for display and Rosetta `languageId` matching. -/
+def canonicalLanguageId (raw : String) : String :=
+  match raw.trimAscii.toString.toLower with
+  | "rocq" | "coq" => "rocq"
+  | "c++" | "cpp" | "cxx" => "cpp"
+  | "rs" | "rust" => "rust"
+  | "thy" | "isabelle" => "isabelle"
+  | other => other
+
+/-- Default panel header label for a foreign language name. -/
+def defaultDisplayLanguage (raw : String) : String :=
+  match canonicalLanguageId raw with
+  | "rust" => "Rust"
+  | "rocq" => "Rocq"
+  | "c" => "C"
+  | "cpp" => "C++"
+  | "isabelle" => "Isabelle"
+  | _ => raw.trimAscii.toString
+
 /-- Unique lossless traversal-index key for a foreign code block on a Blueprint node. -/
 def indexKey (label origin language role : Name) : String :=
   (toJson (Vir.nameKey label, Vir.nameKey origin, Vir.nameKey language, Vir.nameKey role)).compress

@@ -193,29 +193,21 @@ private partial def parseRosettaReplayOptionsCore :
     List String → RosettaReplayOptions → List String →
     Except String (RosettaReplayOptions × List String)
   | [], opts, rest => .ok (opts, rest.reverse)
-  | flag :: args, opts, rest =>
+  | flag :: args, opts, rest => do
       if flag == rosettaBundleFlag then
         if opts.bundle?.isSome then
-          .error s!"{rosettaBundleFlag} may only be given once"
-        else
-          match parseRosettaBundleFilename args with
-          | .ok (file, more) => parseRosettaReplayOptionsCore more { opts with bundle? := some file } rest
-          | .error err => .error err
+          throw s!"{rosettaBundleFlag} may only be given once"
+        let (file, more) ← parseRosettaBundleFilename args
+        parseRosettaReplayOptionsCore more { opts with bundle? := some file } rest
       else if flag == rosettaSourceDirFlag then
-        match parseRosettaSourceDirFilename args with
-        | .ok (dir, more) =>
-            parseRosettaReplayOptionsCore more { opts with sourceDirs := opts.sourceDirs.push dir } rest
-        | .error err => .error err
+        let (dir, more) ← parseRosettaSourceDirFilename args
+        parseRosettaReplayOptionsCore more { opts with sourceDirs := opts.sourceDirs.push dir } rest
       else if flag == rosettaPackageSrcDirFlag then
-        match parseRosettaPackageSrcDirArg args with
-        | .ok (entry, more) =>
-            parseRosettaReplayOptionsCore more { opts with packageSrcDirs := opts.packageSrcDirs.push entry } rest
-        | .error err => .error err
+        let (entry, more) ← parseRosettaPackageSrcDirArg args
+        parseRosettaReplayOptionsCore more { opts with packageSrcDirs := opts.packageSrcDirs.push entry } rest
       else if flag == rosettaPackageTargetFlag then
-        match parseRosettaPackageTargetArg args with
-        | .ok (target, more) =>
-            parseRosettaReplayOptionsCore more { opts with packageTargets := opts.packageTargets.push target } rest
-        | .error err => .error err
+        let (target, more) ← parseRosettaPackageTargetArg args
+        parseRosettaReplayOptionsCore more { opts with packageTargets := opts.packageTargets.push target } rest
       else
         parseRosettaReplayOptionsCore args opts (flag :: rest)
 
@@ -224,7 +216,7 @@ def parseRosettaReplayOptions (args : List String) :
   let (opts, rest) ← parseRosettaReplayOptionsCore args {} []
   if (!opts.sourceDirs.isEmpty || !opts.packageSrcDirs.isEmpty || !opts.packageTargets.isEmpty) &&
       opts.bundle?.isNone then
-    throw s!"{rosettaSourceDirFlag} and {rosettaPackageSrcDirFlag} require {rosettaBundleFlag}"
+    throw s!"{rosettaSourceDirFlag}, {rosettaPackageSrcDirFlag}, and {rosettaPackageTargetFlag} require {rosettaBundleFlag}"
   return (opts, rest)
 
 def dumpSchemaFlag : String := "--dump-schema"
@@ -249,6 +241,7 @@ def helpText : String := String.intercalate "\n" [
   s!"  {rosettaBundleFlag} <file>      Replay a saved Rosetta analysis bundle into foreign blocks and references.",
   s!"  {rosettaSourceDirFlag} <dir>  Additional Lean source directory for resolving authored modules during replay.",
   s!"  {rosettaPackageSrcDirFlag} <pkg>=<dir>  Package-scoped active Lean source directory mapping for replay.",
+  s!"  {rosettaPackageTargetFlag} <json>  Target-scoped Lake package ownership entry for replay.",
   "",
   "Standard manual rendering options:",
   "  --output <dir>",

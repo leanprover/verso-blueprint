@@ -10,6 +10,12 @@ namespace Informal.RosettaReplay
 
 open Lean
 
+def pushUnique [BEq α] (xs : Array α) (x : α) : Array α :=
+  if xs.contains x then xs else xs.push x
+
+def canonicalizePath (path : System.FilePath) : IO System.FilePath := do
+  try IO.FS.realPath path catch _ => pure path.normalize
+
 def isRegularFilePath (path : System.FilePath) : IO Bool := do
   try
     return (← path.metadata).type == .file
@@ -28,7 +34,7 @@ enclosing directory containing a Lake configuration file (`lakefile.lean` or
 `lakefile.toml`). -/
 partial def nearestLakeConfigDirSelf? (dir : System.FilePath) :
     IO (Option System.FilePath) := do
-  let start ← try IO.FS.realPath dir catch _ => pure dir.normalize
+  let start ← canonicalizePath dir
   let rec loop (dir? : Option System.FilePath) : IO (Option System.FilePath) := do
     let some d := dir? | return none
     if ← hasLakeConfigFile d then
@@ -44,7 +50,7 @@ partial def nearestLakeConfigDirSelf? (dir : System.FilePath) :
 containing a Lake configuration file (`lakefile.lean` or `lakefile.toml`). -/
 def nearestLakeConfigDir? (filePath : System.FilePath) :
     IO (Option System.FilePath) := do
-  let start ← try IO.FS.realPath filePath catch _ => pure filePath.normalize
+  let start ← canonicalizePath filePath
   match start.parent with
   | some parent => nearestLakeConfigDirSelf? parent
   | none => return none

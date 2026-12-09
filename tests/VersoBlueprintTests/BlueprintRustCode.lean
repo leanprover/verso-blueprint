@@ -232,6 +232,12 @@ def badLean : Nat := 0
     Informal.ForeignCode.indexKey atomicDotted `proj `rust `implementation !=
       Informal.ForeignCode.indexKey hierarchical `proj `rust `implementation &&
     Informal.ForeignCode.indexKey `foo `proj_a `rust `implementation !=
-      Informal.ForeignCode.indexKey `foo `proj_b `rust `implementation
+      Informal.ForeignCode.indexKey `foo `proj_b `rust `implementation &&
+    Informal.ForeignCode.defaultDisplayLanguage "rs" == "Rust" &&
+    Informal.ForeignCode.defaultDisplayLanguage "cxx" == "C++" &&
+    Informal.ForeignCode.defaultDisplayLanguage " c++ " == "C++" &&
+    Informal.ForeignCode.defaultDisplayLanguage "coq" == "Rocq" &&
+    Informal.ForeignCode.defaultDisplayLanguage "thy" == "Isabelle" &&
+    Informal.ForeignCode.defaultDisplayLanguage " python " == "python"
 
 end Verso.VersoBlueprintTests.BlueprintRustCode

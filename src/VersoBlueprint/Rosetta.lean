@@ -19,24 +19,12 @@ open Verso.Genre.Manual
 
 namespace Informal.RosettaReplay
 
-/-- Normalize common language aliases for declared-vs-LSP `languageId` matching. -/
-def canonicalLanguageId (raw : String) : String :=
-  match raw.trimAscii.toString.toLower with
-  | "rocq" | "coq" => "rocq"
-  | "c++" | "cpp" | "cxx" => "cpp"
-  | "rs" | "rust" => "rust"
-  | "thy" | "isabelle" => "isabelle"
-  | other => other
-
 /-- Check whether an authored Blueprint foreign language name matches an LSP
 `languageId` (e.g. `` `rocq `` matches `"coq"`, `` `isabelle `` matches `"isabelle"`). -/
 def declaredLanguageMatchesLspId (declared : Name) (languageId : String) : Bool :=
-  let decl := canonicalLanguageId (declared.toString (escape := false))
-  let lsp := canonicalLanguageId languageId
+  let decl := Informal.ForeignCode.canonicalLanguageId (declared.toString (escape := false))
+  let lsp := Informal.ForeignCode.canonicalLanguageId languageId
   !decl.isEmpty && !lsp.isEmpty && decl == lsp
-
-private def pushUnique [BEq α] (xs : Array α) (x : α) : Array α :=
-  if xs.contains x then xs else xs.push x
 
 private partial def mapBlocksM [Monad m]
     (onOther : Array (Informal.Data.Label × String) → Verso.Genre.Manual.Block →
@@ -335,8 +323,7 @@ def defaultReplaySourceDirs (explicit : Array System.FilePath := #[]) : IO (Arra
       #[cwd, cwd / "src", cwd / "tests"].filterM (·.isDir)
   let mut out := #[]
   for dir in rawDirs do
-    let resolved ← try IO.FS.realPath dir catch _ => pure dir.normalize
-    out := pushUnique out resolved
+    out := pushUnique out (← canonicalizePath dir)
   return out
 
 /-- Collect all Rosetta analysis requests from a Manual or Blueprint part

@@ -25,23 +25,22 @@ def resolveSourceForPart (part : Part Manual)
     (packageSrcDirs? : Option (Array (String × System.FilePath)) := none)
     (workspaceRoot? : Option System.FilePath := none)
     (model? : Option Informal.RenderModel := none) :
-    IO (Except String VersoRosetta.SourceResolver) := do
-  match srcDirs?, packageSrcDirs? with
-  | some dirs, some pkgDirs =>
-    let dirs ← defaultReplaySourceDirs dirs
-    (resolveBlueprintModuleSources dirs part (packageSrcDirs := pkgDirs) (model? := model?)).run
-  | _, _ =>
-    match ← VersoBlueprint.LakeWorkspace.workspaceSourceTargets workspaceRoot? with
-    | .ok (wsDirs, wsTargets) =>
+    IO (Except String VersoRosetta.SourceResolver) :=
+  ExceptT.run do
+    match srcDirs?, packageSrcDirs? with
+    | some dirs, some pkgDirs =>
+      let dirs ← defaultReplaySourceDirs dirs
+      resolveBlueprintModuleSources dirs part (packageSrcDirs := pkgDirs) (model? := model?)
+    | _, _ =>
+      let (wsDirs, wsTargets) ← ExceptT.mk (VersoBlueprint.LakeWorkspace.workspaceSourceTargets workspaceRoot?)
       let dirs ← match srcDirs? with
         | some d => defaultReplaySourceDirs d
         | none => pure wsDirs
       match packageSrcDirs? with
       | some pkgDirs =>
-        (resolveBlueprintModuleSources dirs part (packageSrcDirs := pkgDirs) (model? := model?)).run
+        resolveBlueprintModuleSources dirs part (packageSrcDirs := pkgDirs) (model? := model?)
       | none =>
-        (resolveBlueprintModuleSources dirs part (packageTargets := wsTargets) (model? := model?)).run
-    | .error err => return .error err
+        resolveBlueprintModuleSources dirs part (packageTargets := wsTargets) (model? := model?)
 
 private def ownerReadWriteRights : IO.FileRight :=
   { user := { read := true, write := true } }
@@ -120,22 +119,16 @@ private def runValidatedAnalysis
     (workspaceRoot? : Option System.FilePath)
     (model? : Option Informal.RenderModel)
     (analyze : Array Rosetta.Request → EIO Rosetta.ClientError Rosetta.Bundle) :
-    IO (Except String Rosetta.Bundle) := do
-  if let some token := options.cancel? then
-    if ← token.isCancelled then
-      return .error (toString (Rosetta.ClientError.cancelled "analysis"))
-  let checkForeign ← match validateForeign with
-    | .ok f => pure f
-    | .error err => return .error err
-  if let .error err := validateForeignBlocks checkForeign part model? then
-    return .error err
-  let resolveSource ← match ← resolveSourceForPart part srcDirs? packageSrcDirs? workspaceRoot? model? with
-    | .ok r => pure r
-    | .error err => return .error err
-  let requests ← match collectRosettaRequests resolveSource part model? with
-    | .ok reqs => pure reqs
-    | .error err => return .error err
-  return (← (analyze requests).toBaseIO).mapError toString
+    IO (Except String Rosetta.Bundle) :=
+  ExceptT.run do
+    if let some token := options.cancel? then
+      if ← token.isCancelled then
+        throw (toString (Rosetta.ClientError.cancelled "analysis"))
+    let checkForeign ← MonadExcept.ofExcept validateForeign
+    MonadExcept.ofExcept (validateForeignBlocks checkForeign part model?)
+    let resolveSource ← ExceptT.mk (resolveSourceForPart part srcDirs? packageSrcDirs? workspaceRoot? model?)
+    let requests ← MonadExcept.ofExcept (collectRosettaRequests resolveSource part model?)
+    MonadExcept.ofExcept ((← (analyze requests).toBaseIO).mapError toString)
 
 /-- Collect Rosetta analysis requests from a Manual or Blueprint `Part` and
 analyze them with caller-supplied `ContextProfile`s, checking declared foreign

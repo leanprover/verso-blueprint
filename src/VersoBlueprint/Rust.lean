@@ -76,9 +76,6 @@ private def classifyIdent (txt : String) : String :=
   else
     ""
 
-private def isNumberStart (c : Char) : Bool :=
-  c.isDigit
-
 private def isNumberRest (c : Char) : Bool :=
   c.isDigit || c == '_' || c.isAlpha
 
@@ -91,16 +88,6 @@ private def scanWhile (source : String) (start : String.Pos.Raw) (p : Char → B
         pos := pos.next source
       else
         break
-    return pos
-
-private def scanComment (source : String) (start : String.Pos.Raw) : String.Pos.Raw :=
-  Id.run do
-    let mut pos := start
-    while !pos.atEnd source do
-      let c := pos.get source
-      if c == '\n' then
-        break
-      pos := pos.next source
     return pos
 
 private def scanString (source : String) (start : String.Pos.Raw) : String.Pos.Raw :=
@@ -124,10 +111,9 @@ def highlightHtml (source : String) : Verso.Output.Html :=
     let mut out : Array Verso.Output.Html := #[]
     while !pos.atEnd source do
       let c := pos.get source
-      let nextPos :=
-        if pos.atEnd source then pos else pos.next source
+      let nextPos := pos.next source
       if c == '/' && !nextPos.atEnd source && nextPos.get source == '/' then
-        let stop := scanComment source pos
+        let stop := scanWhile source pos (· != '\n')
         out := out.push <| tokenNode "bp_rust_comment" (pos.extract source stop)
         pos := stop
       else if c == '"' then
@@ -139,7 +125,7 @@ def highlightHtml (source : String) : Verso.Output.Html :=
         let txt := pos.extract source stop
         out := out.push <| tokenNode (classifyIdent txt) txt
         pos := stop
-      else if isNumberStart c then
+      else if c.isDigit then
         let stop := scanWhile source pos isNumberRest
         out := out.push <| tokenNode "bp_rust_num" (pos.extract source stop)
         pos := stop

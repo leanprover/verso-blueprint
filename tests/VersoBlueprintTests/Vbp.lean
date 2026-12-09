@@ -1763,9 +1763,18 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
-    match Informal.PreviewManifest.parseRosettaReplayOptions ["--rosetta-source-dir", "src"] with
-    | .ok _ => false
-    | .error err => err == "--rosetta-source-dir and --rosetta-package-src-dir require --rosetta-bundle"
+    let target : Informal.RosettaReplay.PackageSourceTarget := {
+      packageId := "MyPkg", dir := "/tmp/manual", modulePrefixes := #[`MyPkg]
+    }
+    let expected :=
+      "--rosetta-source-dir, --rosetta-package-src-dir, and --rosetta-package-target require --rosetta-bundle"
+    (match Informal.PreviewManifest.parseRosettaReplayOptions ["--rosetta-source-dir", "src"] with
+     | .error err => err == expected
+     | .ok _ => false) &&
+    (match Informal.PreviewManifest.parseRosettaReplayOptions
+        ["--rosetta-package-target", (Lean.toJson target).compress] with
+     | .error err => err == expected
+     | .ok _ => false)
 
 /-- info: true -/
 #guard_msgs in
