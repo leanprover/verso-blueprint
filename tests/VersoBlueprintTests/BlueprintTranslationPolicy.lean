@@ -284,7 +284,8 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
   expect "removing an implicit reviewer leaves the authored override assessable"
     ((r.correspondenceResult owner).any (·.complete) && (r.localResult q).complete &&
       (r.requirement? retired).isNone && r.reviewSelections.map (·.requirement) == #[q] &&
-      r.contributions.retiredSubjectRequirements.isEmpty)
+      !r.contributions.retiredBlockers.any (·.requirement.isNone) &&
+      (r.resultForRequirement dependent).blockedBy == #[old])
   let explicit := { input with translations := input.translations.map fun row => { row with value.required := #[retired] } }
   let explicit ← expand explicit
   let r ← registry explicit.input

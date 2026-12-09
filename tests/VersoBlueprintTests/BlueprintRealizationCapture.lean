@@ -1562,11 +1562,11 @@ run_cmd liftTermElabM do
     "Selected requirement identities must preserve typed names"
   let unresolved (code subject message : String) : Capture.SelectedUse :=
     { edge with diagnostic := some { code, subject, message } }
-  ensure ((unresolved "missing-target" "target" "first wording").bindingData ==
-      (unresolved "missing-target" "Target Display" "reworded diagnostic").bindingData)
+  ensure ((unresolved DiagnosticCode.missingNode "target" "first wording").bindingData ==
+      (unresolved DiagnosticCode.missingNode "Target Display" "reworded diagnostic").bindingData)
     "Unresolved use bindings must not depend on display subject or diagnostic wording"
-  ensure ((unresolved "missing-target" "target" "msg").bindingData !=
-      (unresolved "ambiguous-target" "target" "msg").bindingData)
+  ensure ((unresolved DiagnosticCode.missingNode "target" "msg").bindingData !=
+      (unresolved DiagnosticCode.ambiguousNativeContract "target" "msg").bindingData)
     "Unresolved use bindings must distinguish diagnostic codes"
   ensure ({ edge with use.origin := .manual }.bindingData !=
       { edge with use.origin := .automatic }.bindingData &&

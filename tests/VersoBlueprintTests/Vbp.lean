@@ -2658,7 +2658,8 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let check (input : Input) (expected : Array Action) (edges : Array UseEdge := #[unresolvedCitation])
       (owners : Std.HashMap TranslationKey Policies.Obligation := owners) : IO Snapshot := do
     let r ← registry input
-    let frontier := Frontier.capture r edges {} owners
+    let roles := Policies.destinationRoles r.contributions.baseClassifications {} r.nodes r.realizations
+    let frontier := Frontier.capture r edges {} owners roles
     let manifest := frontierFixture root frontier (realizations := (Informal.RealizationDisplay.Index.build r).node root)
     let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
     let result ← IO.ofExcept (executeQuery roundTrip ["frontier", "root"])
@@ -2748,7 +2749,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
       kind := .formalization, source := #[informalKey], target := #[leanProofKey] } } }
   let containsReview (input : Input) (code : String) : IO Bool := do
     let r ← registry input
-    let result ← IO.ofExcept <| executeQuery (frontierFixture informalKey.node (Frontier.capture r #[] {}))
+    let result ← IO.ofExcept <| executeQuery (frontierFixture informalKey.node (Frontier.capture r #[] {} {} {}))
       ["frontier", informalKey.node.toString]
     return (r.coverageResult translationKey).any (·.status == .pending) &&
       (r.localResult reviewKey).diagnostics.any (·.code == code) &&
@@ -2786,7 +2787,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   for input in #[blank, descriptorless] do
     checkParity input
     let r ← registry input
-    let snapshot := Frontier.capture r #[] {}
+    let snapshot := Frontier.capture r #[] {} {} {}
     expect "Unavailable exact review inputs suppress the action"
       ((r.requirementAvailabilityFor reviewKey).any (! ·.isEmpty) &&
         !snapshot.actions.any (·.action == .reviewCorrespondence translationKey reviewKey))
@@ -2835,7 +2836,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
   let ordinary := #[aProof, bProof, aType, bType, cProof].foldl (·.insert ·) ({} : Std.HashSet RequirementKey)
   let run (input : Input) : IO (Snapshot × Json) := do
     let r ← registry input
-    let data := Frontier.capture r #[] ordinary
+    let data := Frontier.capture r #[] ordinary {} {}
     let display := (Informal.RealizationDisplay.Index.build r).node root
     let result ← IO.ofExcept (executeQuery (frontierFixture root data (realizations := display)) ["frontier", "mixed"])
     return (data, result)
@@ -3082,7 +3083,7 @@ run_cmd liftTermElabM do
         contribution `bridgeReview { key := review, expected := .review `alignment `Reviewer
                                      prerequisites := #[native] }] }
     let r ← registry input
-    let frontier := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native)
+    let frontier := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native) {} {}
     let manifest := frontierFixture source.node frontier (realizations := (Informal.RealizationDisplay.Index.build r).node source.node)
     let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
     let reply ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot"])

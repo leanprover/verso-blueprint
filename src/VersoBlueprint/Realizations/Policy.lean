@@ -27,6 +27,9 @@ structure TranslationPolicy where
   requireReview : Option (Name × Name) := none
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
+private def optionalField [FromJson α] (j : Json) (field : String) (fallback : α) : Except String α :=
+  if (j.getObjVal? field).isOk then j.getObjValAs? α field else pure fallback
+
 instance : FromJson TranslationPolicy where
   fromJson? j := do
     let fields ← j.getObj?
@@ -41,12 +44,9 @@ instance : FromJson TranslationPolicy where
       targetOrigin := ← j.getObjValAs? Name "targetOrigin"
       targetFormat := ← j.getObjValAs? Name "targetFormat" }
     return { policy with
-      nodeKinds := ← if (j.getObjVal? "nodeKinds").isOk then j.getObjValAs? (Array NodeKind) "nodeKinds"
-        else pure policy.nodeKinds
-      includeProof := ← if (j.getObjVal? "includeProof").isOk then j.getObjValAs? Bool "includeProof"
-        else pure false
-      requireReview := ← if (j.getObjVal? "requireReview").isOk then
-        j.getObjValAs? (Option (Name × Name)) "requireReview" else pure none }
+      nodeKinds := ← optionalField j "nodeKinds" policy.nodeKinds
+      includeProof := ← optionalField j "includeProof" policy.includeProof
+      requireReview := ← optionalField j "requireReview" policy.requireReview }
 
 namespace Policies
 
@@ -274,48 +274,43 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     requirements := #[], claims := #[], evidence := #[], reviewSelections := #[]
     bindingInputs := #[], realizations := #[], translations := #[] }
   let mut diagnostics := #[]
-  let strip (holder : Subject) (keys : Array RequirementKey) :=
-    keys.foldl (init := ((#[] : Array RequirementKey), (#[] : Array (RetiredBlocker Subject)))) fun (kept, blocked) key =>
+  let mut blockers := input.retiredBlockers
+  let strip (holder : Subject) (requirement : Option Name) (keys : Array RequirementKey)
+      (blocked : Array RetiredBlocker) : Array RequirementKey × Array RetiredBlocker :=
+    keys.foldl (init := (#[], blocked)) fun (kept, blocked) key =>
       match requirementCode key with
       | none => (kept.push key, blocked)
-      | some code => (kept, blocked.push ⟨holder, key, code⟩)
+      | some code => (kept, blocked.push ⟨holder, key, code, requirement⟩)
   for record in input.requirements do
     let key := record.value.key
     if let some code := requirementCode key then
       diagnostics := diagnostics.push (diagnostic key code record.provenance)
       continue
-    let mut prerequisites := #[]
-    for dep in record.value.prerequisites do
-      if let some code := requirementCode dep then
-        out := { out with retiredPrerequisites := out.retiredPrerequisites.push ⟨key, dep, code⟩ }
-      else prerequisites := prerequisites.push dep
+    let (prerequisites, blocked) := strip key.subject (some key.name) record.value.prerequisites blockers
+    blockers := blocked
     out := { out with requirements := out.requirements.push { record with value.prerequisites := prerequisites } }
   for record in input.claims do
     if let some code := subjectCode (.claim record.value.key) then
       diagnostics := diagnostics.push (diagnostic record.value.key code record.provenance)
     else
-      let (required, blocked) := strip (.claim record.value.key) record.value.required
-      out := { out with
-        claims := out.claims.push { record with value.required := required }
-        retiredSubjectRequirements := out.retiredSubjectRequirements ++ blocked }
+      let (required, blocked) := strip (.claim record.value.key) none record.value.required blockers
+      blockers := blocked
+      out := { out with claims := out.claims.push { record with value.required := required } }
   for record in input.translations do
-    let (required, blocked) := strip (.translation record.value.key) record.value.required
-    out := { out with
-      translations := out.translations.push { record with value.required := required }
-      retiredSubjectRequirements := out.retiredSubjectRequirements ++ blocked }
+    let (required, blocked) := strip (.translation record.value.key) none record.value.required blockers
+    blockers := blocked
+    out := { out with translations := out.translations.push { record with value.required := required } }
   for record in input.realizations do
     let model := record.value
-    let (required, blocked) := strip (.realization model.key) model.required
-    let mut blockers := blocked
+    let (required, blocked) := strip (.realization model.key) none model.required blockers
+    blockers := blocked
     let mut declarations := #[]
     for decl in model.declarations do
-      let (required, blocked) := strip (.declaration model.key decl.object) decl.required
+      let (required, blocked) := strip (.declaration model.key decl.object) none decl.required blockers
+      blockers := blocked
       declarations := declarations.push { decl with required }
-      blockers := blockers ++ blocked
     let body := if model.isPlanned then RealizationBody.planned else .materialized declarations model.documents
-    out := { out with
-      realizations := out.realizations.push { record with value := { model with required, body } }
-      retiredSubjectRequirements := out.retiredSubjectRequirements ++ blockers }
+    out := { out with realizations := out.realizations.push { record with value := { model with required, body } } }
   for record in input.evidence do
     let reason := requirementCode record.value.requirement <|>
       (if (record.value.observation matches .review _) && isCoverageReview record.value.requirement then
@@ -333,7 +328,7 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     if let some code := subjectCode record.value.subject <|> (record.value.requirement.bind requirementCode) then
       diagnostics := diagnostics.push (diagnostic record.value.subject code record.provenance)
     else out := { out with bindingInputs := out.bindingInputs.push record }
-  return { input := out, diagnostics := canonical diagnostics }
+  return { input := { out with retiredBlockers := blockers }, diagnostics := canonical diagnostics }
 
 /-- Select current obligations and overrides, quarantine obsolete authored
 records, then attach the surviving policy reviews. -/

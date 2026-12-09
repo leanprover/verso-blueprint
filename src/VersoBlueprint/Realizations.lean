@@ -307,18 +307,12 @@ def missingDocstring : String := "missing-docstring"
 def docstringUsesChanged : String := "docstring-uses-changed"
 /-- A proves relation lacks a formal or mathematical review contract. -/
 def missingMathematicalSupport : String := "missing-mathematical-support"
-/-- A dependency has no eligible ordinary native declaration contracts. -/
-def missingNativeContract : String := "missing-native-contract"
 /-- The replay batch lacks an answer the capture plan requested. -/
 def missingObservation : String := "missing-observation"
 /-- A prerequisite selector matches no contract. -/
 def missingPrerequisite : String := "missing-prerequisite"
 /-- An accepted concept lacks its retained source registrations. -/
 def missingSourceEnvelope : String := "missing-source-envelope"
-/-- A dependency's target label has no accepted concept. -/
-def missingTarget : String := "missing-target"
-/-- There is no usable realization to own a declared dependency. -/
-def missingUseOwner : String := "missing-use-owner"
 /-- Source preparation and native checking classified a declaration differently. -/
 def nativeRoleDisagreement : String := "native-role-disagreement"
 /-- No current review judgment was selected. -/
