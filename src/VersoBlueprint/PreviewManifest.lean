@@ -605,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 23
+def manifestInternalSchemaVersion : Nat := 24
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -917,8 +917,10 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
   entry.sources[0]?
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
-def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssessment := none) : Informal.BlockData := {
+def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssessment := none)
+    (realizations : Informal.RealizationDisplay.Node := {}) : Informal.BlockData := {
   assessment
+  realizations
   toBlockMetadata := entry.toBlockMetadata
   kind := entry.kind.getD .theorem
   role := if entry.facet == .proof then .proof else .authoredStatement
@@ -978,6 +980,8 @@ structure NodeRow where
   primaryKey : Option String := none
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Realizations.NodeAssessment
+  /-- The node's realizations and their links, shaped for display. -/
+  realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
 
 structure File where
@@ -2349,7 +2353,9 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       kind := some data.kind, title := reference.title, href := reference.href
       parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
-  return { label := data.label, assessment := data.assessment, primaryKey := primary.map (·.1.key), bodyless }
+  return {
+    label := data.label, assessment := data.assessment, realizations := data.realizations
+    primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Prefer real prose on either facet, then a code-only facet, then a witness/markup body. -/
 private def SiteNode.defaultKey? (node : SiteNode) : Option PreviewKey := do

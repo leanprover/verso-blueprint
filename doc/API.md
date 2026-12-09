@@ -83,7 +83,7 @@ Start from what you are building:
 | A custom browser widget beside an existing graph block | [`getGraphData(element)`](#graph-data-apis) | This reads the graph data and its `variants` from the single payload embedded next to a rendered graph. `getGraphVariants(element)` remains a convenience projection. |
 | A custom page or slide that wants to render manifest graph data | [`renderGraphData(host, graph, { previewUtils })`](#graph-data-apis) | It constructs the standard graph block from finalized graph data and initializes the same renderer used by generated graph pages. |
 | A custom page or slide that already has graph-block markup | [`renderGraphBlock(element, { previewUtils })`](#graph-data-apis) | It loads the graph renderer and initializes an existing standard graph block, using an explicit preview renderer for graph popovers. |
-| A custom page that needs a rendered preview body only | [`renderPreviewInto(element, key)`](#browser-esm-apis) or [`api.renderPreviewInto`](#browser-runtime-api) | This inserts the cached rendered fragment into your own wrapper. |
+| A custom page that needs a rendered preview body only | [`renderPreviewInto(element, key)`](#browser-esm-apis) or [`api.renderPreviewInto`](#browser-runtime-api) | This inserts the cached rendered fragment into your own wrapper. IDs in the copy are renamed so they never repeat the original's. |
 | A custom page that should look like generated Blueprint nodes | [`renderCanonicalPreviewInto(element, key)`](#browser-esm-apis) or [`api.renderCanonicalPreviewInto`](#browser-runtime-api) | This inserts the standard Blueprint node wrapper and body. |
 | A custom page that starts from a label and can render external TeX or Markdown fallback source | [`renderNode(element, request)`](#browser-esm-apis) | This renders the generated node shell for native previews and external-markup fallbacks; external renderers own only the content slot. |
 | A Lean generator that renders Blueprint nodes into another page | [`Informal.Graft.renderNodeFromManifestCache`](#lean-graft-and-render-apis) | It reuses the generated manifest/cache pair while letting the generator choose wrapper classes and diagnostics. |
@@ -679,7 +679,7 @@ sourced Blueprint nodes that share the same rendered Lean preview.
 
 Generated browser APIs expose the same split. Data-only clients should use
 `api/data.mjs` when they only need manifest facts: `loadManifestEntry`,
-`loadGroup`, `loadGroups`, `loadSourceDocument`, `loadSourceDocuments`, and
+`loadManifestNode`, `loadGroup`, `loadGroups`, `loadSourceDocument`, `loadSourceDocuments`, and
 `resolveSourceMetadata` do not import DOM rendering code. Render-capable clients
 should use `api/preview.mjs`
 when they also need `resolvePreview`, `renderNode`, canonical node loading, or
@@ -749,7 +749,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 23. Manifest readers check the
+The internal manifest schema is version 24. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -1706,6 +1706,7 @@ signature and type reference.
 | `api.loadManifest(options)` / `api.loadHtmlCache(options)` | Load the generated `Map` values keyed by preview key. `options.fetchJson` can override the renderer's default JSON loader for that call. |
 | `api.readManifestStatus()` / `api.readHtmlCacheStatus()` | Inspect diagnostics such as `idle`, `loading`, `ready`, and `error`. |
 | `api.loadManifestEntry(key, options)` / `api.loadHtmlCacheEntry(key, options)` | Read one generated entry by key. `options.fetchJson` can override the renderer's default JSON loader for that call. |
+| `api.loadManifestNode(label, options)` | Read the node row for a Blueprint label: its captured `assessment` and `realizations`, listed once per included node. |
 | `api.loadGroups(options)` / `api.loadGroup(label, options)` | Read the shared group catalog or one group by its label. Manifest entries join to this catalog through `entry.parent`. |
 | `api.loadSourceDocuments(options)` / `api.loadSourceDocument(id, options)` | Read declared source-document metadata from the manifest, either as the full list or by source-document id. |
 | `api.dataApiModuleUrl()` | Resolve the generated ESM data API module URL for dynamic imports from custom clients. |
@@ -2008,6 +2009,67 @@ requirements, observations and per-edge diagnostics without raw source or conten
 bindings. Graph colors summarize the native track; use the explicit assessment
 for claims about other contracts. Source-only producer previews are uncaptured
 and cannot infer completion from retained declaration snapshots.
+
+Each manifest node row also carries `realizations`, a display projection built by
+`Informal.RealizationDisplay.Index` from the same admitted registry: the node's
+realizations (language, project, role, selected declarations and documents,
+status, and requirements with their results) and the
+links that touch them (kind, source and target addresses, status, claims). Each
+realization has a provisional slug, `<language>.<role>` with `-2`, `-3`… for
+repeats, until the realization model provides readable addresses. A link or
+claim marks `reviewOutOfDate` when its selected review was made for different
+content. A document carries its captured text only for languages other than Lean
+and prose, whose content has its own previews. The projection copies registry
+results and evaluates nothing itself.
+
+`realizations.prerequisites` holds the requirements elsewhere that the node's open
+requirements wait on, directly or through others, so every chain can be followed
+from the node row alone. Each requirement carries its `ref` (the node, subject
+and name to look it up by), its `status` with prerequisites and `localStatus` on
+its own evidence, its `reasons` with stable diagnostic codes, the `waitsOn`
+references it is blocked by, `inCycle`, and its `evidence`: what was recorded for
+it, each with its `kind` (`check`, `proof` or `review`), `outcome`, and whether it
+is `current` for the requirement's content and contract, with the registry's
+`mismatch` code when it is not. A review names its `reviewer`, carries the
+reviewer's `note`, and marks the `selected` one; a native check or proof lists the
+`assumptions` (axioms) the checked declaration relies on, as Lean reports them,
+without judging them.
+
+`lake exe vbp query realizations <label>` returns the node's whole `realizations`
+record. Both queries report `asOf`: `captured-build` when the row has a captured
+assessment, else `uncaptured`.
+
+### Why not complete?
+
+`lake exe vbp query why-not-complete <label>` answers why each of a node's
+realizations and links is not complete, computed by
+`Informal.RealizationDisplay.Node.explanations` from the node row. Pages use the
+same function. Each explanation has the subject (`kind`, `name`), its
+`status` and `localComplete`, its own `reasons`, the requirements still open in
+`blocking`, and in `causes` the requirements where the chains of what they wait
+on end: requirements whose own evidence fails or that sit in a cycle, possibly
+on other nodes. `start` is the reference to act on first: an open requirement
+whose own evidence fails, else the first cause, else the first open
+requirement. `note` is `no-requirements` when nothing checks the subject, or
+`unchecked-content` when some selected content has no check. Reasons a checker
+reports inside its explanation (dependencies it could not select, a Lean verdict)
+are read back into separate reasons, with the `node` they concern. This reading
+is temporary: once checkers record these details as data, the reasons come from
+that data instead.
+
+`realizations.views` lists the ways to read the node, Lean first: one per language with realizations, informal text only when a link
+touches it, and none at all when the node has nothing beyond its Lean code and
+text. A view names its realizations' slugs and one `status` among `complete`,
+`unfinished`, `waiting` (local evidence passed, prerequisites open),
+`unassessed` and `linked`: the least finished of its realizations, with that
+realization's `role` when they disagree. A realization nothing checks, such as a
+reader's plain-text statement, lists in `checkedThrough` the complete links that
+tie it to a complete realization of its node, such as a reviewed correspondence
+to the checked Lean statement; its view is then `linked`, names those links in
+`through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
+realization. To read a node as a page does in, say, its Rocq view, take the view
+whose `language` is `rocq`, its realizations by slug, and the links touching
+them; a node with no such view has no Rocq realization.
 
 Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
 and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.

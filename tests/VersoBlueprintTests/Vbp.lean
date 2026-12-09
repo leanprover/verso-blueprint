@@ -600,6 +600,48 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
          | none => false
      | .error _ => false)
 
+section WhyNotComplete
+open Informal.RealizationDisplay
+
+/-- A Lean proof whose own check passes but waits on another node's unfinished proof. -/
+private def waitingDisplay : Node :=
+  let proofRef : RequirementRef :=
+    { node := "addition_assoc", kind := "declaration", subject := "lean.proof", declaration := "assoc", name := "proof" }
+  let specRef : RequirementRef :=
+    { node := "addition_spec", kind := "declaration", subject := "lean.proof", declaration := "spec", name := "proof" }
+  let proof : Requirement :=
+    { ref := proofRef, name := "proof", kind := "check", status := "blocked", localStatus := "complete",
+      waitsOn := #[specRef] }
+  let spec : Requirement :=
+    { ref := specRef, name := "proof", kind := "check", status := "pending", localStatus := "pending",
+      reasons := #[{ code := "check-not-passed", message := "Lean found sorry in its proof." }] }
+  let realization : Realization :=
+    { slug := "lean.proof", language := "lean", project := "P", role := "proof", status := "blocked",
+      localComplete := true, requirements := #[proof] }
+  { realizations := #[realization], prerequisites := #[spec] }
+
+-- `why-not-complete` follows what a requirement waits on to where it ends, and starts there.
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    let withDisplay (row : Informal.PreviewManifest.NodeRow) :=
+      if row.label == Name.mkSimple "addition_assoc" then { row with realizations := waitingDisplay } else row
+    let manifest := { sampleManifest with nodes := sampleManifest.nodes.map withDisplay }
+    match executeQuery manifest ["why-not-complete", "addition_assoc"] with
+    | .ok json =>
+      match (json.getObjValAs? (Array Json) "explanations").toOption with
+      | some #[explanation] =>
+        (explanation.getObjValAs? String "name").toOption == some "lean.proof" &&
+        (explanation.getObjValAs? Bool "localComplete").toOption == some true &&
+        ((explanation.getObjValD "causes").getArrVal? 0 |>.toOption |>.bind fun cause =>
+          ((cause.getObjValD "ref").getObjValAs? String "node").toOption) == some "addition_spec" &&
+        ((explanation.getObjValD "start").getObjValAs? String "node").toOption == some "addition_spec"
+      | _ => false
+    | .error _ => false
+
+end WhyNotComplete
+
 private def previewKeyValue? (key? : Option Informal.PreviewKey) : Option String :=
   key?.map (·.value)
 
@@ -842,6 +884,8 @@ private def queryExamples : List (String × List String) := [
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
   ("frontier <label>", ["frontier", "addition_assoc"]),
+  ("realizations <label>", ["realizations", "addition_assoc"]),
+  ("why-not-complete <label>", ["why-not-complete", "addition_assoc"]),
   ("uses <label>", ["uses", "addition_assoc"]),
   ("used-by <label>", ["used-by", "addition_assoc"]),
   ("group <label>", ["group", "addition_assoc"]),

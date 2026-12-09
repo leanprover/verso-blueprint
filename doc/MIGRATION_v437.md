@@ -252,3 +252,12 @@ Formalization without a required review or attached claim reports target
 coverage. Each translation report row records this contract information in
 `hasCorrespondenceContract`. The CLI uses it with the semantic endpoint kinds
 and the assessment result to report verified prose-to-Lean correspondence.
+
+## Realization records on manifest nodes
+
+Rebuild generated manifests for internal schema 24. Node rows now carry
+`realizations`: typed records of a node's realizations, the links that touch
+them, and what open requirements wait on. Read them with
+`loadManifestNode(label)` instead of parsing `assessment.details`, or query them
+with `lake exe vbp query realizations <label>` and
+`lake exe vbp query why-not-complete <label>`.

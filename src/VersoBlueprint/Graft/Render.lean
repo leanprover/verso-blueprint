@@ -82,6 +82,7 @@ public def renderedContent?
         override?.getD (Informal.PreviewManifest.BlockRender.htmlFragment html)
       pure <| some {
         assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
+        realizations := (ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)).map (·.realizations) |>.getD {}
         body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
         codeBodies
         codeData := withFacetExternalChecks codeData entry.codeData

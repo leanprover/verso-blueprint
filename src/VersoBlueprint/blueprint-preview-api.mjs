@@ -34,7 +34,7 @@ import { createPreviewRuntimeApi } from "./Commands/preview-runtime-api.mjs";
  * @module blueprint-preview-api
  */
 
-/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintPreviewOptions, BlueprintPreviewApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintPreviewResult, BlueprintCanonicalPreviewResult, BlueprintRenderNodeRequest, BlueprintRenderNodeResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
+/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintPreviewOptions, BlueprintPreviewApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintManifestNode, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintPreviewResult, BlueprintCanonicalPreviewResult, BlueprintRenderNodeRequest, BlueprintRenderNodeResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
 
 export { version };
 
@@ -245,6 +245,18 @@ export function loadManifestEntry(key, options) {
 }
 
 /**
+ * Load the manifest's node row for a Blueprint label: its captured assessment
+ * and its realizations, listed once per included node.
+ *
+ * @param {string} label Blueprint label.
+ * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
+ * @returns {Promise<BlueprintManifestNode | null>}
+ */
+export function loadManifestNode(label, options) {
+  return callDefaultApi(defaultRenderHandle.readDefaultApi, "render", "loadManifestNode", [label, options]);
+}
+
+/**
  * Load the shared group catalog from the Blueprint manifest.
  *
  * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
@@ -372,6 +384,10 @@ export function resolvePreview(key, options) {
  * This writes the rendered body fragment from `blueprint-html-cache.json` into
  * your existing wrapper. Use this when your application owns the surrounding
  * card, panel, or component layout.
+ *
+ * The fragment is a copy of content that has its own place, so its element IDs
+ * are renamed to stay unique on the page; ID references inside it, such as
+ * `aria-labelledby`, follow. Links keep their `#id` targets.
  *
  * @param {Element} element Target element to replace with the resolved fragment.
  * @param {string} key Preview key such as `label--statement`.
@@ -504,6 +520,7 @@ const previewApi = {
   loadManifest,
   readManifestStatus,
   loadManifestEntry,
+  loadManifestNode,
   loadGroups,
   loadGroup,
   loadSourceDocuments,
