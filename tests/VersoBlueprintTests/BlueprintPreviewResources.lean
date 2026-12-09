@@ -243,7 +243,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
           hasSubstr cached s!"<a href=\"{href}\" title=\"resource_missing\">Nested unavailable target</a>" do
         throw <| IO.userError "Cached references changed links or retained unavailable previews"
       for entry in files.htmlCache.entries do
-        unless !(hasSubstr entry.html "verso-blueprint-preview-choice") do
+        unless !(hasSubstr entry.renderedHtml "verso-blueprint-preview-choice") do
           throw <| IO.userError "Deferred render marker leaked into a serialized resource"
       for doc in files.htmlCache.hoverDocs do
         unless !(hasSubstr doc.html "verso-blueprint-preview-choice") do

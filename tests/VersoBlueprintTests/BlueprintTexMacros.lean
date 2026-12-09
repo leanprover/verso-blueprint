@@ -289,17 +289,21 @@ runWidgetPreview(fixture.imageHtml, { '.bp_math.inline': [formula(), surviving] 
 });
 assert.equal(surviving.rendered, true);
 
-// The chapter's statement and raw external panel come from the same rendered page.
-// Neither bakes chapter-local `data-bp-tex-prelude`; both select the project table
-// via `data-bp-tex-prelude-id="default"`.
-const math = [...fixture.chapterHtml.matchAll(/<code\b([^>]*)>\\chapterconflict<\/code>/g)]
+// The adopted chapter statement (`chapterHtml`) and the non-adopted external panel
+// (`panelHtml`) both select the project table via `data-bp-tex-prelude-id="default"`
+// without baking chapter-local `data-bp-tex-prelude`.
+const extractMath = html => [...html.matchAll(/<code\b([^>]*)>\\chapterconflict<\/code>/g)]
   .map(match => Object.fromEntries([...match[1].matchAll(/([\w-]+)="([^"]*)"/g)]
     .map(([, name, value]) => [name, value])))
   .filter(attrs => attrs.class?.split(/\s+/).includes('bp_math'));
-assert.equal(math.length, 2);
+const statementMath = extractMath(fixture.chapterHtml);
+const panelMath = extractMath(fixture.panelHtml);
+assert.equal(statementMath.length, 1);
+assert.equal(panelMath.length, 1);
+const math = [...statementMath, ...panelMath];
 assert.ok(math.every(attrs => attrs['data-bp-tex-prelude-id'] === 'default'));
 assert.ok(math.every(attrs => attrs['data-bp-tex-prelude'] === undefined));
-const panel = math[1];
+const panel = panelMath[0];
 
 class Element {
   constructor(attrs, textContent) {
@@ -377,19 +381,22 @@ checkRawMathInput(root => renderBlueprintMath(root, {
   let markdownHtml := (← markdown.renderPreviewHtml).render
   let model := widgetPreviewDocBlueprint.model
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
+  let (panelHtml, _) ← renderManualDocHtmlStringAndState extension_impls% externalPanelOnly (model := model)
   let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
     (fun msg => throw <| IO.userError msg) (PreviewManifest.PreparedPreviewState.prepare state)
   unless previewFiles.htmlCache.texPrelude == model.projectTexPrelude do
     throwError "HTML cache must carry the assembled project TeX prelude for detached consumers"
   let tableJs := Macros.texPreludeTableJs model.projectTexPrelude
   unless state.extraJs.toArray.any (·.js == tableJs) &&
-      countSubstr chapterHtml "data-bp-tex-prelude-id=\"default\"" == 2 do
-    throwError "Chapter A's statement and panel must both select the project macro table"
+      countSubstr chapterHtml "data-bp-tex-prelude-id=\"default\"" == 1 &&
+      countSubstr panelHtml "data-bp-tex-prelude-id=\"default\"" == 1 do
+    throwError "Chapter A's adopted statement and the non-adopted external panel must both select the project macro table"
   let response ← IO.Process.output {
     cmd := "node", args := #["--input-type=module", "--eval", checkMathRenderingJs] }
     (some (Json.mkObj [
       ("imageHtml", toJson imageHtml), ("rowHtml", toJson rowHtml),
       ("markdownHtml", toJson markdownHtml), ("chapterHtml", toJson chapterHtml),
+      ("panelHtml", toJson panelHtml),
       ("rawHtml", toJson (Lean.Html.raw "<em>raw widget markup</em>").render),
       ("projectMacros", toJson model.projectTexPrelude),
       ("htmlCacheTexPrelude", toJson previewFiles.htmlCache.texPrelude),

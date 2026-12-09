@@ -346,11 +346,76 @@
  */
 
 /**
+ * Status badge shown in an external Lean declaration row header.
+ *
+ * @typedef {Object} BlueprintExternalDeclHeaderBadge
+ * @property {string} className CSS class for the declaration status.
+ * @property {string} markSuffix Status mark class suffix.
+ * @property {string} symbol Compact status symbol.
+ * @property {string} title Tooltip explaining the status mark.
+ */
+
+/**
+ * Resolved origin label and optional source link for an external Lean declaration.
+ *
+ * @typedef {Object} BlueprintExternalDeclHeaderSource
+ * @property {string} origin Short origin label (e.g. `"source"` or package name).
+ * @property {string} text Source path shown as the tooltip.
+ * @property {string} [href] Optional source URL.
+ */
+
+/**
+ * Rendered main docstring leaf for a canonical external Lean declaration view.
+ *
+ * @typedef {Object} BlueprintExternalDeclDocstringView
+ * @property {"markdown" | "verso" | string} format Source docstring format.
+ * @property {string} html Rendered docstring HTML leaf.
+ */
+
+/**
+ * One titled member section inside a canonical external Lean declaration view.
+ *
+ * @typedef {Object} BlueprintExternalDeclSectionView
+ * @property {string} id Section heading element ID.
+ * @property {string} label Section title (`"Constructors"`, `"Fields"`, `"Methods"`, `"Extends"`, etc.).
+ * @property {string} bodyHtml Rendered section content HTML leaf.
+ */
+
+/**
+ * Declaration-intrinsic canonical presentation stored once per Lean declaration.
+ *
+ * @typedef {Object} BlueprintCanonicalExternalDeclView
+ * @property {string} decl Canonical Lean declaration name.
+ * @property {string} kindClass Declaration kind CSS class.
+ * @property {string} kindMarker Declaration kind marker (`data-kind`).
+ * @property {string} signatureWideHtml Rendered wide signature HTML leaf.
+ * @property {string} signatureNarrowHtml Rendered narrow signature HTML leaf.
+ * @property {BlueprintExternalDeclDocstringView} [docstring] Optional main docstring leaf.
+ * @property {BlueprintExternalDeclSectionView[]} sections Ordered member sections.
+ */
+
+/**
+ * Precomputed per-occurrence presentation record for one external Lean declaration.
+ *
+ * @typedef {Object} BlueprintExternalDeclOccurrenceView
+ * @property {string} written Authored declaration spelling.
+ * @property {"ok" | "missing" | "renderError" | string} kind Occurrence outcome.
+ * @property {string} panelText Compact status text for missing/failed rows.
+ * @property {string} [renderError] Render error message when `kind === "renderError"`.
+ * @property {BlueprintExternalDeclHeaderBadge} badge Header status badge.
+ * @property {BlueprintExternalDeclHeaderSource} [origin] Resolved source origin.
+ * @property {string} [openSourceHref] Optional fallback source URL for failed rows.
+ * @property {boolean} adoptedDocstring Whether the enclosing statement adopted the docstring.
+ */
+
+/**
  * Rendered-fragment cache entry.
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
  * @property {string} key Canonical cache key.
- * @property {string} html Rendered HTML fragment.
+ * @property {string} [html] Rendered HTML fragment for ordinary block/inline/citation entries.
+ * @property {BlueprintCanonicalExternalDeclView} [externalDeclView] Structured canonical view for `.leanDecl` entries.
+ * @property {BlueprintExternalDeclOccurrenceView} [defaultOccurrence] Default occurrence presentation for standalone `.leanDecl` previews.
  */
 
 /**

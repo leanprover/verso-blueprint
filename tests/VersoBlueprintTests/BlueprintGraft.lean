@@ -541,7 +541,7 @@ private def exportInBothModes (state : TraverseState) :
       hasSubstr cachedHtml.render headingStatus && hasSubstr cachedHtml.render panelStatus do
     throw <| IO.userError "Manifest-backed graft lost the captured heading or external panel check"
   let blankCache := { files.htmlCache with entries := files.htmlCache.entries.map fun panel =>
-    if panel.key == codeKey then { panel with html := graftBlankPanelText } else panel }
+    if panel.key == codeKey then { key := panel.key, html := graftBlankPanelText } else panel }
   let blankCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankCache)
   let some blank ← blankCtx.renderedContent? node entry
     | throw <| IO.userError "Expected the graft body even when its code fragment is blank"
@@ -758,72 +758,139 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   let emptyHtmlManualStr := emptyHtmlManual.render
   unless countSubstr emptyHtmlManualStr "render failed for 1 declaration" >= 2 do
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"
-  -- Browser code-only previews must apply the same missing/failed/status occurrence
-  -- overrides as cache-backed grafts, while preserving missing-cache diagnostics when
-  -- a linked canonical cache entry is absent.
-  let some canonicalCachedHtml := files.htmlCache.index.findHtml? codeKey
+  -- Cross-renderer parity check (Lean SSR / cache-backed graft / Node `resolveBlueprintPreview`):
+  -- verifies structured `HtmlCache.Entry` (`externalDeclView` + `defaultOccurrence`, no duplicated `html`),
+  -- checked vs unchecked badges, adopted docstring omitting main docstring while keeping member sections,
+  -- missing & explicit renderError precedence, incomplete cache (`html-cache-entry-missing`),
+  -- `decodeBlueprintHtmlCache`, and non-aliasing hover IDs across two declarations both using local hover 0.
+  let some canonicalCacheEntry := files.htmlCache.index.findEntry? codeKey
     | throw <| IO.userError "Missing canonical List.map HTML cache entry"
-  let canonicalCachedHtmlJson := (Lean.toJson canonicalCachedHtml).compress
-  let checkedRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, provedStatus := none, renderError? := none } : Data.ExternalRef)).compress
-  let checkedChecksJson := (Lean.toJson (#[(`List.map, some Data.ProvedStatus.proved)] : Informal.ExternalDeclarationChecks)).compress
-  let uncheckedChecksJson := (Lean.toJson (#[] : Informal.ExternalDeclarationChecks)).compress
-  let missingRefJson := (Lean.toJson ({ okDecl with written := `map, present := false, renderError? := none } : Data.ExternalRef)).compress
-  let unavailRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, renderError? := some (.moduleUnavailable `List.map) } : Data.ExternalRef)).compress
-  let excRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, renderError? := some (.exception `List.map "browser-only error") } : Data.ExternalRef)).compress
+  unless canonicalCacheEntry.html.isEmpty &&
+      canonicalCacheEntry.externalDeclView?.isSome &&
+      canonicalCacheEntry.defaultOccurrence?.isSome do
+    throw <| IO.userError "Expected structured externalDeclView + defaultOccurrence without duplicated html"
+  let canonicalCacheEntryJson := (Lean.toJson canonicalCacheEntry).compress
+  let checkedDecl := { okDecl with written := `map, present := true, provedStatus := some .proved, renderError? := none }
+  let uncheckedDecl := { okDecl with written := `map, present := true, provedStatus := none, renderError? := none }
+  let missingDecl := { okDecl with written := `map, present := false, renderError? := none }
+  let unavailDecl := { okDecl with written := `map, present := true, renderError? := some (.moduleUnavailable `List.map) }
+  let excDecl := { okDecl with written := `map, present := true, renderError? := some (.exception `List.map "browser-only error") }
+  let checkedOcc := Informal.ExternalCode.occurrenceViewForCachedDecl checkedDecl canonicalCacheEntry.externalDeclView?
+  let uncheckedOcc := Informal.ExternalCode.occurrenceViewForCachedDecl uncheckedDecl canonicalCacheEntry.externalDeclView?
+  let missingOcc := Informal.ExternalCode.occurrenceViewForCachedDecl missingDecl canonicalCacheEntry.externalDeclView?
+  let unavailOcc := Informal.ExternalCode.occurrenceViewForCachedDecl unavailDecl canonicalCacheEntry.externalDeclView?
+  let excOcc := Informal.ExternalCode.occurrenceViewForCachedDecl excDecl canonicalCacheEntry.externalDeclView?
+  let leanCheckedHtml := (Informal.ExternalCode.renderCachedOccurrenceHtml checkedDecl canonicalCacheEntry.externalDeclView?).render
+  let leanUncheckedHtml := (Informal.ExternalCode.renderCachedOccurrenceHtml uncheckedDecl canonicalCacheEntry.externalDeclView?).render
+  let leanMissingHtml := (Informal.ExternalCode.renderCachedOccurrenceHtml missingDecl canonicalCacheEntry.externalDeclView?).render
+  let leanExcHtml := (Informal.ExternalCode.renderCachedOccurrenceHtml excDecl canonicalCacheEntry.externalDeclView?).render
+  -- Also test adoptedDocstring omitting main docstring while preserving member sections (`Constructors`)
+  -- and non-aliasing hover IDs when two declarations both start at local hover ID 0.
+  let sectionView : Informal.CanonicalExternalDeclView := {
+    decl := "Parity.Stage"
+    kindClass := "inductive"
+    kindMarker := "inductive"
+    signatureWideHtml := "<pre data-verso-hover=\"1000000\">inductive Stage</pre>"
+    signatureNarrowHtml := "<pre data-verso-hover=\"1000000\">inductive Stage</pre>"
+    docstring? := some { format := .markdown, html := "<div class=\"docstring\"><p>MAIN DOCSTRING TEXT</p></div>" }
+    sections := #[{ id := "sec-ctors", label := "Constructors", bodyHtml := "<div class=\"constructor\">initial : Stage</div>" }]
+  }
+  let stageRef : Data.ExternalRef := {
+    written := `Stage, canonical := `Parity.Stage, present := true, provedStatus := some .proved, renderError? := none
+  }
+  let stagePlainOcc := Informal.ExternalCode.occurrenceViewForCachedDecl stageRef (some sectionView)
+  let stageAdoptedOcc := Informal.ExternalCode.occurrenceViewForCachedDecl stageRef (some sectionView) (adoptedDocstring? := some `Parity.Stage)
+  let leanStagePlain := (Informal.ExternalCode.renderCachedOccurrenceHtml stageRef (some sectionView)).render
+  let leanStageAdopted := (Informal.ExternalCode.renderCachedOccurrenceHtml stageRef (some sectionView) (adoptedDocstring? := some `Parity.Stage)).render
+  unless hasSubstr leanStagePlain "MAIN DOCSTRING TEXT" &&
+      hasSubstr leanStagePlain "Constructors" &&
+      !hasSubstr leanStageAdopted "MAIN DOCSTRING TEXT" &&
+      hasSubstr leanStageAdopted "Its docstring is the statement above." &&
+      hasSubstr leanStageAdopted "Constructors" do
+    throw <| IO.userError s!"Adopted docstring parity failed in Lean:\nplain={leanStagePlain}\nadopted={leanStageAdopted}"
+  -- Two declarations with distinct local hover ID 0 payloads must remap to distinct destination hover IDs.
+  let mkLocal0 (declName payload : String) : Informal.ExternalDeclRenderedHtml := {
+    view := {
+      decl := declName, kindClass := "def", kindMarker := "def"
+      signatureWideHtml := "<span data-bp-external-hover-local=\"0\">x<span data-bp-external-hover-inline-local=\"0\"></span></span>"
+      signatureNarrowHtml := "<span data-bp-external-hover-local=\"0\">x<span data-bp-external-hover-inline-local=\"0\"></span></span>"
+    }
+    hoverPayloads := #[{ localId := 0, html := payload }]
+  }
+  let localLookup (n : Lean.Name) : Option Informal.ExternalDeclRenderedHtml :=
+    if n == `HoverA then some (mkLocal0 "HoverA" "<p>hover-A</p>")
+    else if n == `HoverB then some (mkLocal0 "HoverB" "<p>hover-B</p>")
+    else none
+  let refA : Data.ExternalRef := { written := `HoverA, canonical := `HoverA, present := true, provedStatus := some .proved, renderError? := none }
+  let refB : Data.ExternalRef := { written := `HoverB, canonical := `HoverB, present := true, provedStatus := some .proved, renderError? := none }
+  let (some viewA, _, hs1) := Informal.ExternalCode.renderCanonicalCacheEntry refA PreviewManifest.HtmlCache.initialHoverState localLookup
+    | throw <| IO.userError "Missing viewA in hover-transfer check"
+  let (some viewB, _, _) := Informal.ExternalCode.renderCanonicalCacheEntry refB hs1 localLookup
+    | throw <| IO.userError "Missing viewB in hover-transfer check"
+  unless hasSubstr viewA.signatureWideHtml "data-verso-hover=\"1000000\"" &&
+      hasSubstr viewB.signatureWideHtml "data-verso-hover=\"1000001\"" &&
+      !hasSubstr viewA.signatureWideHtml "data-bp-external-hover-local" &&
+      !hasSubstr viewB.signatureWideHtml "data-bp-external-hover-local" do
+    throw <| IO.userError s!"Hover ID transfer aliased local ID 0: A={viewA.signatureWideHtml}, B={viewB.signatureWideHtml}"
+  let fullCacheJson := (Lean.toJson files.htmlCache).compress
   let jsCheck := s!"
 import assert from 'node:assert/strict';
 import \{ resolveBlueprintPreview } from './src/VersoBlueprint/Commands/preview-runtime-render.mjs';
-const canonicalKey = { (Lean.toJson codeKey).compress };
-const canonicalHtml = {canonicalCachedHtmlJson};
-const runCase = async (declObj, externalChecks = [], includeCodeCache = true) => \{
+import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
+const canonicalKey = {(Lean.toJson codeKey).compress};
+const canonicalEntry = {canonicalCacheEntryJson};
+assert.equal(canonicalEntry.html, undefined);
+const decodedMap = decodeBlueprintHtmlCache({fullCacheJson});
+assert.ok(decodedMap.has(canonicalKey));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'bad' }] }));
+const runCase = async (occObj, cacheEntry = canonicalEntry, declLabel = 'List.map', includeCodeCache = true) => \{
   const facetEntry = \{
     key: 'facet--statement',
     targetKind: 'block',
     codeOnlyPreview: true,
     leanCodePreviewKeys: [canonicalKey],
-    codeData: \{ externalDecls: [declObj], externalChecks }
+    externalDeclOccurrences: [[declLabel, occObj]]
   };
-  const codeEntry = \{ key: canonicalKey, targetKind: 'leanDecl', label: 'List.map' };
+  const codeEntry = \{ key: canonicalKey, targetKind: 'leanDecl', label: declLabel };
   const dataApi = \{
     loadManifestEntry: async (k) => k === facetEntry.key ? facetEntry : (k === canonicalKey ? codeEntry : null),
-    loadHtmlCacheEntry: async (k) => k === facetEntry.key ? \{ html: '<!--inert-->' } : (k === canonicalKey && includeCodeCache ? \{ html: canonicalHtml } : null),
+    loadHtmlCacheEntry: async (k) => k === facetEntry.key ? \{ html: '<!--inert-->' } : (k === canonicalKey && includeCodeCache ? cacheEntry : null),
     readHtmlCacheStatus: () => (\{ state: 'ready' }),
     manifestDiagnosticHtml: () => '',
     htmlCacheDiagnosticHtml: () => '<p>missing-cache</p>'
   };
   return resolveBlueprintPreview(facetEntry.key, \{ dataApi });
 };
-const checkedRes = await runCase({checkedRefJson}, {checkedChecksJson});
+const checkedRes = await runCase({(Lean.toJson checkedOcc).compress});
 assert.equal(checkedRes.ok, true);
-assert.ok(checkedRes.html.includes('bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved'));
-assert.ok(!checkedRes.html.includes('bp_external_decl_header_status bp_external_decl_awaiting'));
-const uncheckedRes = await runCase({checkedRefJson}, {uncheckedChecksJson});
+assert.equal(checkedRes.html, {(Lean.toJson leanCheckedHtml).compress});
+const uncheckedRes = await runCase({(Lean.toJson uncheckedOcc).compress});
 assert.equal(uncheckedRes.ok, true);
-assert.ok(uncheckedRes.html.includes('bp_external_decl_header_status bp_external_decl_awaiting bp_code_link_status_awaiting'));
-assert.ok(!uncheckedRes.html.includes('bp_external_decl_header_status bp_external_decl_ok'));
-const missingRes = await runCase({missingRefJson});
+assert.equal(uncheckedRes.html, {(Lean.toJson leanUncheckedHtml).compress});
+const missingRes = await runCase({(Lean.toJson missingOcc).compress});
 assert.equal(missingRes.ok, true);
-assert.ok(missingRes.html.includes('declaration not found'));
-assert.ok(missingRes.html.includes('<code>map</code>'));
-assert.ok(!missingRes.html.includes('bp_external_decl_line'));
-const unavailRes = await runCase({unavailRefJson});
+assert.equal(missingRes.html, {(Lean.toJson leanMissingHtml).compress});
+const unavailRes = await runCase({(Lean.toJson unavailOcc).compress});
 assert.equal(unavailRes.ok, true);
 assert.ok(unavailRes.html.includes('Render failed: module unavailable for List.map'));
-assert.ok(unavailRes.html.includes('bp_external_decl_render_error'));
-assert.ok(!unavailRes.html.includes('bp_external_decl_line'));
-const errorRes = await runCase({excRefJson});
+const errorRes = await runCase({(Lean.toJson excOcc).compress});
 assert.equal(errorRes.ok, true);
-assert.ok(errorRes.html.includes('Render failed: List.map: browser-only error'));
-assert.ok(errorRes.html.includes('bp_external_decl_render_error'));
-assert.ok(!errorRes.html.includes('bp_external_decl_line'));
-const incompleteCacheRes = await runCase({missingRefJson}, [], false);
+assert.equal(errorRes.html, {(Lean.toJson leanExcHtml).compress});
+const stageCacheEntry = \{ key: canonicalKey, defaultOccurrence: {(Lean.toJson stagePlainOcc).compress}, externalDeclView: {(Lean.toJson sectionView).compress} };
+const stagePlainRes = await runCase({(Lean.toJson stagePlainOcc).compress}, stageCacheEntry, 'Parity.Stage');
+assert.equal(stagePlainRes.ok, true);
+assert.equal(stagePlainRes.html, {(Lean.toJson leanStagePlain).compress});
+const stageAdoptedRes = await runCase({(Lean.toJson stageAdoptedOcc).compress}, stageCacheEntry, 'Parity.Stage');
+assert.equal(stageAdoptedRes.ok, true);
+assert.equal(stageAdoptedRes.html, {(Lean.toJson leanStageAdopted).compress});
+const incompleteCacheRes = await runCase({(Lean.toJson missingOcc).compress}, canonicalEntry, 'List.map', false);
 assert.equal(incompleteCacheRes.ok, false);
 assert.equal(incompleteCacheRes.reason, 'html-cache-entry-missing');
 assert.ok(incompleteCacheRes.diagnosticHtml.includes('missing-cache'));
 "
   let jsOut ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", jsCheck] }
   unless jsOut.exitCode == 0 do
-    throw <| IO.userError s!"Browser code-only preview occurrence override check failed: {jsOut.stderr}"
+    throw <| IO.userError s!"Cross-renderer parity check failed: {jsOut.stderr}"
 
 end CanonicalSpellingFixture
 

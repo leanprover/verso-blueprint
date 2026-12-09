@@ -201,9 +201,9 @@ private def htmlTestContext :
       pure <|
         rendered.hoverPayloads.size > 0 &&
         rendered.hoverPayloads.any (fun payload => payload.html.contains "class=\"docstring\"") &&
-        rendered.html.contains "data-bp-external-hover-local=\"" &&
-        rendered.html.contains "data-bp-external-hover-inline-local=\"" &&
-        !rendered.html.contains "class=\"hover-info\"" &&
+        rendered.view.signatureWideHtml.contains "data-bp-external-hover-local=\"" &&
+        rendered.view.signatureWideHtml.contains "data-bp-external-hover-inline-local=\"" &&
+        !rendered.view.signatureWideHtml.contains "class=\"hover-info\"" &&
         rendered.selfContained.contains "class=\"hover-info\"" &&
         !rendered.selfContained.contains "data-bp-external-hover-local=" &&
         !rendered.selfContained.contains "data-bp-external-hover-inline-local="
@@ -213,17 +213,23 @@ private def htmlTestContext :
 #guard_msgs in
 #eval
   let rendered : Informal.ExternalDeclRenderedHtml := {
-    html :=
-      "before data-bp-external-hover-local=\"1\" " ++
-      "literal data-bp-external-hover-not-a-marker " ++
-      "<span data-bp-external-hover-inline-local=\"2\"></span> after"
+    view := {
+      decl := "Test.decl"
+      kindClass := "def"
+      kindMarker := "def"
+      signatureWideHtml :=
+        "before data-bp-external-hover-local=\"1\" " ++
+        "literal data-bp-external-hover-not-a-marker " ++
+        "<span data-bp-external-hover-inline-local=\"2\"></span> after"
+      signatureNarrowHtml := ""
+    }
     hoverPayloads := #[]
   }
   let rewrites : Array Informal.ExternalDeclHoverRewrite := #[
     { localId := 1, attrReplacement := "data-verso-hover=\"11\"", inlineReplacement := "" },
     { localId := 2, attrReplacement := "data-verso-hover=\"12\"", inlineReplacement := "INLINE" }
   ]
-  rendered.rewriteHovers rewrites ==
+  (rendered.rewriteHoversView rewrites).signatureWideHtml ==
     "before data-verso-hover=\"11\" " ++
     "literal data-bp-external-hover-not-a-marker INLINE after"
 
@@ -844,7 +850,7 @@ private def registrationOrderIndependenceTest : CoreM Bool := do
 
 /-- Canonical external declaration rendering must be invariant to chapter-local
 `pp.*` options (such as `pp.universes`), open declarations, and current namespace,
-must emit `externalDeclHeaderOriginSlot` instead of baking `sourceLinkTemplate`,
+must keep `CanonicalExternalDeclView` free of source links and status badges,
 and must never bake chapter-local `data-bp-tex-prelude`. -/
 private def canonicalOptionAndScopeInvarianceTest : CoreM Bool := do
   let env ← getEnv
@@ -853,16 +859,18 @@ private def canonicalOptionAndScopeInvarianceTest : CoreM Bool := do
       CoreM (Option Informal.ExternalDeclRenderedHtml) := do
     let res ← withOptions (fun _ => opts) <|
       withTheReader Core.Context (fun ctx => { ctx with currNamespace := ns, openDecls := opens }) <|
-        (Informal.renderDeclHtmlDirectFromInfoE `List.map cinfo
-          (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run'
+        (Informal.renderDeclHtmlDirectFromInfoE `List.map cinfo).run'
     return res.toOption
   let optsDefault := ({} : Options).setBool `pp.universes false
   let optsUniverses := ({} : Options).setBool `pp.universes true |>.setBool `pp.explicit true
   let some a ← renderUnder optsDefault .anonymous [] | return false
   let some b ← renderUnder optsUniverses `CustomNs [.simple `List []] | return false
+  let docHtml := (a.view.docstring?.map (·.html)).getD ""
   return a == b &&
-    a.html.contains Informal.externalDeclHeaderOriginSlot &&
-    !a.html.contains "data-bp-tex-prelude="
+    a.view.decl == "List.map" &&
+    !a.view.signatureWideHtml.isEmpty &&
+    !a.view.signatureNarrowHtml.isEmpty &&
+    !docHtml.contains "data-bp-tex-prelude="
 
 /-- info: true -/
 #guard_msgs in
@@ -874,8 +882,18 @@ including with three contributors (`A` and `C` identical, `B` differing). -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>A</div>", hoverPayloads := #[] }
-  let htmlB : Informal.ExternalDeclRenderedHtml := { html := "<div>B</div>", hoverPayloads := #[] }
+  let mkView (sig : String) : Informal.ExternalDeclRenderedHtml := {
+    view := {
+      decl := "List.map"
+      kindClass := "def"
+      kindMarker := "def"
+      signatureWideHtml := sig
+      signatureNarrowHtml := sig
+    }
+    hoverPayloads := #[]
+  }
+  let htmlA := mkView "<div>A</div>"
+  let htmlB := mkView "<div>B</div>"
   let entryA : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModA, rendered := htmlA }
   let entryB1 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlA }
   let entryB2 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlB }
@@ -903,7 +921,16 @@ when installing an empty model after a populated one. -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>Nat.add</div>", hoverPayloads := #[] }
+  let htmlA : Informal.ExternalDeclRenderedHtml := {
+    view := {
+      decl := "Nat.add"
+      kindClass := "def"
+      kindMarker := "def"
+      signatureWideHtml := "<div>Nat.add</div>"
+      signatureNarrowHtml := "<div>Nat.add</div>"
+    }
+    hoverPayloads := #[]
+  }
   let storeA := Informal.RenderExternalDeclHtml.ofEntries #[(`Nat.add, htmlA)]
   let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
   let withA := Informal.TraversalIndex.ExternalDeclHtml.install initial storeA
@@ -912,8 +939,9 @@ when installing an empty model after a populated one. -/
     (Informal.TraversalIndex.ExternalDeclHtml.lookup? withEmpty `Nat.add).isNone
 
 /-- Project-owned `refreshExternalRefSourceHref` + `externalDeclHeaderSourceOfRef?`
-splices the resolved origin link into the header slot, while `present = false` and
-explicit `renderError?` always take precedence over stored canonical HTML. -/
+renders the resolved origin link into the structured card header, while
+`present = false` and explicit `renderError?` always take precedence over the
+stored canonical view. -/
 private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let optsChapter := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
@@ -934,7 +962,6 @@ private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
     (refreshed.sourceHref?.any (·.contains "project.example.invalid")) &&
     rendered.contains "https://project.example.invalid/" &&
     !rendered.contains "https://chapter.example.invalid/" &&
-    !rendered.contains Informal.externalDeclHeaderOriginSlot &&
     missingHtml.contains "declaration not found" &&
     erroredHtml.contains "occurrence error"
 
@@ -976,15 +1003,14 @@ private def canonicalDefiningNamespaceTest : MetaM Unit := do
     withOptions (fun opts => opts.setBool `pp.universes true) <|
       Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.SampleStage indInfo
     | throwError "render SampleStage opened failed"
-  let indBody := indOutside.html
-  let ctorSection :=
-    match indBody.splitOn "<div class=\"constructor\">" with
-    | _ :: rest :: _ => rest
-    | _ => ""
-  unless defHtml.html.contains "bp_decl_namespace" && defHtml.html.contains "CanonicalDeclNsFixture." do
-    throwError "defHtml lost bp_decl_namespace: {defHtml.html}"
+  let ctorSection := (indOutside.view.sections.find? (·.label == "Constructors")).map (·.bodyHtml) |>.getD ""
+  unless defHtml.view.signatureWideHtml.contains "bp_decl_namespace" &&
+      defHtml.view.signatureWideHtml.contains "CanonicalDeclNsFixture." do
+    throwError "defHtml lost bp_decl_namespace: {defHtml.view.signatureWideHtml}"
   unless indOutside == indOpened do
     throwError "indOutside != indOpened"
+  unless indOutside.view.docstring?.any (fun d => d.format == .markdown && d.html.contains "Sample namespaced inductive.") do
+    throwError "indOutside lost structured docstring"
   unless ctorSection.contains ">initial<span" &&
       ctorSection.contains ">SampleStage<span" &&
       !ctorSection.contains "CanonicalDeclNsFixture.SampleStage<" &&

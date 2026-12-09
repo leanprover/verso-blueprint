@@ -62,24 +62,21 @@ public def renderedContent?
         if node.compact then
           #[]
         else
-          ctx.htmlCacheIndex.codeHtmlEntries entry
+          ctx.htmlCacheIndex.codeCacheEntries entry
       let codeData := codeEntries.foldl (init := ({} : Informal.BlockCodeData)) fun facts (key, _) =>
         let data := ctx.manifestIndex?.bind (·.findEntry? key) |>.bind (·.codeData)
         facts.append (data.getD {})
       let facetDisplayDecls : Array Informal.Data.ExternalRef :=
         (entry.codeData.map (·.displayExternalDecls)).getD #[]
-      let codeBodies := codeEntries.map fun (key, html) =>
-        let override? : Option Html := do
+      let adoptedDocstring? := entry.codeData.bind (·.adoptedDocstring)
+      let codeBodies := codeEntries.map fun (key, cacheEntry) =>
+        let rendered? : Option Html := do
           let codeEntry ← ctx.manifestIndex?.bind (·.findEntry? key)
           guard (codeEntry.targetKind == Informal.PreviewManifest.EntryKind.leanDecl)
           let facetDecl ← facetDisplayDecls.find? (·.canonical == codeEntry.label)
-          if !facetDecl.present || facetDecl.renderError?.isSome then
-            some (Informal.ExternalCode.renderPreviewHtml #[facetDecl] (fun _ => none))
-          else
-            some (Informal.PreviewManifest.BlockRender.htmlFragment
-              (Informal.replaceExternalDeclHeaderBadge html
-                (Informal.ExternalCode.headerBadgeForDecl facetDecl)))
-        override?.getD (Informal.PreviewManifest.BlockRender.htmlFragment html)
+          some (Informal.ExternalCode.renderCachedOccurrenceHtml facetDecl
+            cacheEntry.externalDeclView? (adoptedDocstring? := adoptedDocstring?))
+        rendered?.getD (Informal.PreviewManifest.BlockRender.htmlFragment cacheEntry.renderedHtml)
       pure <| some {
         assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
         body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml

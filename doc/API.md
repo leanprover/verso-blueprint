@@ -131,9 +131,12 @@ Generated Blueprint sites write reusable data under `-verso-data/`:
   associations, a shared group catalog, ownership, tags, priority, effort,
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
-- `blueprint-html-cache.json` contains rendered body fragments keyed by
-  preview keys for entries that have generated preview bodies. Some semantic
-  entries, such as source-backed external markup generated with
+- `blueprint-html-cache.json` contains presentation fragments keyed by
+  preview keys for entries that have generated preview bodies: prose/statement
+  entries store `html`, while external Lean declaration (`leanDecl`) entries
+  store structured `externalDeclView` and `defaultOccurrence` records rendered
+  by the generated browser runtime without duplicating HTML strings. Some
+  semantic entries, such as source-backed external markup generated with
   `--external-markup-render none`, intentionally have no cache fragment. The
   cache is presentation data; do not parse it to rediscover graph topology,
   labels, statuses, or dependency relationships.

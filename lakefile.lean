@@ -108,6 +108,7 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
+    `VersoBlueprintRuntime.ExternalDeclView,
     `VersoBlueprint.Lib.BrowserString
   ]
 
