@@ -23,15 +23,18 @@ open Lean
 
 /-- A realization's address: its node's label and its slug within that node. -/
 structure Address where
+  key : Realizations.RealizationKey := default
+  system : Option Name := none
   node : String
   slug : String
   /-- A link endpoint's role: `target` for a semantic endpoint, `context` for one
   that only contributes content to the link's review. -/
-  role : String := "target"
+  role : Translations.EndpointRole := .semantic
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A document a realization selects. -/
 structure Document where
+  format : Name := .anonymous
   /-- The file name, such as `Insertion.v`. The full path is left out: it can hold
   build directories. -/
   name : String
@@ -120,6 +123,9 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- One realization of a node. -/
 structure Realization where
+  key : Realizations.RealizationKey := default
+  system : Option Name := none
+  planned : Bool := false
   /-- Unique within the node: `<language>.<role>`, then `-2`, `-3`… for repeats,
   in realization-key order. -/
   slug : String
@@ -155,8 +161,22 @@ structure Claim where
   requirements : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- The compact result of one independent relation projection. -/
+structure ProjectionResult where
+  status : Validation.Status
+  localComplete : Bool
+  blockedByCount : Nat
+  deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
+private def ProjectionResult.ofResult (r : Validation.Result) : ProjectionResult :=
+  ⟨r.status, r.localComplete, r.blockedBy.size⟩
+
 /-- A directed relation between realizations, such as a proof proving a statement. -/
 structure Link where
+  key : Realizations.TranslationKey := default
+  coverageResult : Option ProjectionResult := none
+  correspondenceResult : Option ProjectionResult := none
+  blockedByCount : Nat := 0
   name : String
   /-- The translation kind, such as `proves` or `correspondence`. -/
   kind : String
@@ -165,9 +185,10 @@ structure Link where
   status : String
   /-- Local evidence passed; only prerequisites are open. -/
   localComplete : Bool := false
-  /-- The link has a claim or a required review, so completing it means someone
-  compared its endpoints' content; a coverage-only formalization has neither. -/
+  /-- The link has an attached claim or a required correspondence review. -/
   hasCorrespondenceContract : Bool := false
+  /-- The correspondence assessment passed, even if target coverage remains open. -/
+  correspondenceComplete : Bool := false
   reviewOutOfDate : Bool := false
   /-- Reviewers named by the link's own required reviews. -/
   reviewers : Array String := #[]
@@ -228,41 +249,53 @@ private def viewRank : String → Nat
   | "linked" => 1
   | _ => 0
 
-/-- The complete links attesting that `realization`, which nothing checks, says the
-same as a complete realization of `owner`: both are semantic endpoints on opposite
-sides of a link whose kind attests correspondence (`Translations.attestsCorrespondence`). -/
+-- Both sides contain the semantic endpoints on the selected node.
+private def witnessedEndpoints [BEq α] (complete : α → Bool) (source target : Array α) : Array α :=
+  let witnessedBy (side opposite : Array α) : Array α :=
+    match opposite.find? complete with
+    | none => #[]
+    | some peer =>
+      if opposite.any (fun key => key != peer && complete key) then side
+      else side.filter (· != peer)
+  witnessedBy source target ++ witnessedBy target source
+
+/-- Completed correspondence links tying an unchecked realization to an
+independently complete peer on the opposite side at the same node. -/
 def checkedThrough (realizations : Array Realization) (links : Array Link) (owner : String)
     (realization : Realization) : Array String :=
   if realization.status != "unassessed" || !realization.requirements.isEmpty then #[] else
+  let complete := realizations.foldl (init := ({} : Std.HashSet String)) fun keys row =>
+    if row.status == "complete" then keys.insert row.slug else keys
+  let keysOnNode (ends : Array Address) := ends.filterMap fun a =>
+    if a.node == owner && a.role == .semantic then some a.slug else none
   links.filterMap fun link =>
-    let oppositeChecked (sameSide otherSide : Array Address) : Bool :=
-      let sameEnds := sameSide.filter (·.role == "target")
-      let otherEnds := otherSide.filter (·.role == "target")
-      sameEnds.any (fun a => a.node == owner && a.slug == realization.slug) &&
-      otherEnds.any fun a =>
-        a.node == owner && a.slug != realization.slug &&
-          realizations.any fun r => r.slug == a.slug && r.status == "complete"
-    let attests := (Translations.TranslationKind.ofWireName? link.kind).any
-      (Translations.attestsCorrespondence · link.hasCorrespondenceContract)
-    if link.status == "complete" && attests &&
-        (oppositeChecked link.source link.target || oppositeChecked link.target link.source) then
+    if link.correspondenceComplete &&
+        (witnessedEndpoints complete.contains (keysOnNode link.source) (keysOnNode link.target)).contains
+          realization.slug then
       some link.name
     else none
 
 /-- The views of a node with these realizations and links, Lean first, then in
 realization order. -/
 def views (realizations : Array Realization) (links : Array Link) (owner : String) : Array View := Id.run do
-  let linked := links.flatMap fun link =>
-    (link.source ++ link.target).filterMap fun a => if a.node == owner then some a.slug else none
-  let linkedLanguages := realizations.filterMap fun r =>
-    if linked.contains r.slug then some r.language else none
+  let mut linkedSlugs : Std.HashSet String := {}
+  for link in links do
+    for address in link.source ++ link.target do
+      if address.node == owner then linkedSlugs := linkedSlugs.insert address.slug
+  let linkedLanguages := realizations.foldl (init := ({} : Std.HashSet String)) fun seen row =>
+    if linkedSlugs.contains row.slug then seen.insert row.language else seen
   let visible := realizations.filter fun r => !informalLanguage r.language || linkedLanguages.contains r.language
   let offersSwitch := !links.isEmpty || visible.any fun r => r.language != "lean" && !informalLanguage r.language
   unless offersSwitch do return #[]
-  let languages := (visible.map (·.language)).toList.eraseDups
-  let languages := if languages.contains "lean" then "lean" :: languages.erase "lean" else languages
-  return languages.toArray.map fun language =>
-    let mine := visible.filter (·.language == language)
+  let mut byLanguage : Std.HashMap String (Array Realization) := {}
+  let mut languages := #[]
+  for row in visible do
+    let language := row.language
+    if !byLanguage.contains language then languages := languages.push language
+    byLanguage := byLanguage.alter language fun rows => some ((rows.getD #[]).push row)
+  let ordered := if byLanguage.contains "lean" then #["lean"] ++ languages.filter (· != "lean") else languages
+  return ordered.map fun language =>
+    let mine := byLanguage[language]?.getD #[]
     let worst := mine.foldl (init := none) fun worst? r =>
       match worst? with
       | some w => if viewRank (viewStatus r) > viewRank (viewStatus w) then some r else some w
@@ -270,7 +303,15 @@ def views (realizations : Array Realization) (links : Array Link) (owner : Strin
     let status := (worst.map viewStatus).getD "unassessed"
     let agree := mine.all fun r => viewStatus r == status
     let role := if agree then "" else (worst.map (·.role)).getD ""
-    let through := if status == "linked" then (mine.flatMap (·.checkedThrough)).toList.eraseDups.toArray else #[]
+    let through := if status != "linked" then #[] else Id.run do
+      let mut seen : Std.HashSet String := {}
+      let mut through := #[]
+      for row in mine do
+        for name in row.checkedThrough do
+          if !seen.contains name then
+            seen := seen.insert name
+            through := through.push name
+      return through
     { language, realizations := mine.map (·.slug), status, role, through }
 
 private def statusText : Validation.Status → String
@@ -316,6 +357,27 @@ the format of its documents. -/
 private def realizationLanguage (report : Realizations.Report.RealizationReport) : Name :=
   report.value.context.system.getD ((report.documents[0]?.map (·.format)).getD `prose)
 
+private def isPolicyObligationKey (key : Realizations.TranslationKey) : Bool :=
+  Realizations.policyObligationNamespace.isPrefixOf key.name
+
+/-- An unmet generated policy obligation with no authored claims or requirements
+represents planned work (surfaced via frontier actions), not an active display link. -/
+private def isUnmetPolicyObligation (registry : Translations.Registry)
+    (claimsByLink : Std.HashMap Realizations.TranslationKey
+      (Array (Realizations.Report.Assessed Translations.Claim)))
+    (tr : Translations.Translation) : Bool :=
+  isPolicyObligationKey tr.key &&
+    tr.required.isEmpty && (claimsByLink.getD tr.key #[]).isEmpty &&
+    tr.target.any fun ep => !(registry.realization? ep.realization).any (! ·.isPlanned)
+
+private def displayLinkName (tr : Translations.Translation) : String :=
+  if isPolicyObligationKey tr.key then
+    let roles := Realizations.canonical (tr.target.map (·.realization.role))
+    if roles.isEmpty then tr.kind.wireName
+    else s!"{tr.kind.wireName} ({String.intercalate ", " (roles.toList.map (·.toString (escape := false)))})"
+  else
+    tr.key.name.toString (escape := false)
+
 def Index.build (registry : Translations.Registry) : Index := Id.run do
   let report := Realizations.Report.ofRegistry registry
   let sorted := report.realizations.qsort (fun a b => compare a.value.key b.value.key == .lt)
@@ -347,19 +409,24 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     map.alter evidence.requirement fun found => some ((found.getD #[]).push evidence)
   let realizationsByNode := sorted.foldl (init := {}) fun map report =>
     map.alter report.value.key.node fun found => some ((found.getD #[]).push report)
-  let linksByNode := report.translations.foldl (init := {}) fun map translation =>
-    let nodes := ((translation.value.source ++ translation.value.target).map (·.realization.node)).toList.eraseDups
-    nodes.foldl (init := map) fun map node =>
-      map.alter node fun found => some ((found.getD #[]).push translation)
   let claimsByLink := report.claims.foldl (init := {}) fun map claim =>
     map.alter claim.value.key.translation fun found => some ((found.getD #[]).push claim)
+  let linksByNode := report.translations.foldl (init := {}) fun map translation =>
+    if isUnmetPolicyObligation registry claimsByLink translation.value then map
+    else
+      let nodes := Realizations.canonical ((translation.value.source ++ translation.value.target).map (·.realization.node))
+      nodes.foldl (init := map) fun map node =>
+        map.alter node fun found => some ((found.getD #[]).push translation)
   return { registry, report, slugs, requirements, staleReviews, linkNodes, evidence
            realizationsByNode, linksByNode, claimsByLink }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
-  { node := endpoint.realization.node.toString (escape := false)
+  { key := endpoint.realization
+    system := ((index.registry.realization? endpoint.realization).map (·.context.system)).getD
+      (Realizations.expectedSystem? endpoint.realization.format).join
+    node := endpoint.realization.node.toString (escape := false)
     slug := index.slugs.getD endpoint.realization ""
-    role := endpoint.role.tag }
+    role := endpoint.role }
 
 private def Index.reviewOutOfDate (index : Index) (required : Array Realizations.RequirementKey) : Bool :=
   required.any index.staleReviews.contains
@@ -387,7 +454,7 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
   let document? := index.registry.document? key
   let text := if rendersOwnContent key.context.system (document?.map (·.format)) then "" else
     (document?.map (·.text)).getD ""
-  { name := documentName key.path, text }
+  { name := documentName key.path, format := (document?.map (·.format)).getD .anonymous, text }
 
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
@@ -520,6 +587,7 @@ private def Index.realization (index : Index) (report : Realizations.Report.Real
     Realization :=
   let value := report.value
   {
+    key := value.key, system := value.context.system, planned := value.isPlanned
     slug := index.slugs.getD value.key ""
     language := ((realizationLanguage report).toString (escape := false))
     project := (value.context.project.toString (escape := false))
@@ -547,13 +615,18 @@ private def Index.link (index : Index) (assessed : Realizations.Report.Translati
       requirements := claim.value.required.map index.requirement
     }
   {
-    name := (value.key.name.toString (escape := false))
+    key := value.key
+    coverageResult := assessed.coverageResult.map ProjectionResult.ofResult
+    correspondenceResult := assessed.correspondenceResult.map ProjectionResult.ofResult
+    blockedByCount := assessed.result.blockedBy.size
+    name := displayLinkName value
     kind := value.kind.wireName
     source := value.source.map index.address
     target := value.target.map index.address
     status := statusText assessed.result.status
     localComplete := assessed.result.localComplete
     hasCorrespondenceContract := assessed.hasCorrespondenceContract
+    correspondenceComplete := assessed.correspondenceResult.any (·.complete)
     reviewOutOfDate := index.reviewOutOfDate value.required
     reviewers := index.reviewers value.required
     claims
@@ -582,27 +655,20 @@ private def Index.prerequisites (index : Index) (own : Array Realizations.Requir
           pending := dependency :: pending
   return found.map index.requirement
 
-/-- Compute per-link witnesses using exact `RealizationKey` identity before
-projecting to display slugs, using the same opposite-side semantic peer rule as
-`Registry.linkedRealizations`. -/
-private def checkedThroughKeys (own : Array Realizations.Report.RealizationReport)
-    (links : Array Realizations.Report.TranslationReport) (owner : Name)
-    (target : Realizations.Report.RealizationReport) : Array String :=
-  if target.result.status != .unassessed || !target.value.requirements.isEmpty then #[] else
-  let completeKeys := own.foldl (init := ({} : Std.HashSet Realizations.RealizationKey)) fun set r =>
-    if r.result.complete then set.insert r.value.key else set
-  links.filterMap fun link =>
+/-- Index witnesses in report order using exact realization keys, before projecting to slugs. -/
+private def checkedThroughIndex (completeKeys : Std.HashSet Realizations.RealizationKey)
+    (links : Array Realizations.Report.TranslationReport) (owner : Name) :
+    Std.HashMap Realizations.RealizationKey (Array String) := Id.run do
+  let keysOnNode (ends : Array Translations.Endpoint) := ends.filterMap fun ep =>
+    if ep.role == .semantic && ep.realization.node == owner then some ep.realization else none
+  let mut witnesses := {}
+  for link in links do
+    if !(link.correspondenceResult.any (·.complete)) then continue
     let tr := link.value
-    let oppositeChecked (sameSide otherSide : Array Translations.Endpoint) : Bool :=
-      sameSide.any (fun ep => ep.role == .semantic && ep.realization == target.value.key) &&
-      otherSide.any fun ep =>
-        ep.role == .semantic && ep.realization.node == owner &&
-          ep.realization != target.value.key && completeKeys.contains ep.realization
-    if link.result.complete &&
-        Translations.attestsCorrespondence tr.kind link.hasCorrespondenceContract &&
-        (oppositeChecked tr.source tr.target || oppositeChecked tr.target tr.source) then
-      some (tr.key.name.toString (escape := false))
-    else none
+    let name := displayLinkName tr
+    for key in witnessedEndpoints completeKeys.contains (keysOnNode tr.source) (keysOnNode tr.target) do
+      witnesses := witnesses.alter key fun names => some ((names.getD #[]).push name)
+  return witnesses
 
 /-- The display projection for one node label. -/
 def Index.node (index : Index) (label : Name) : Node :=
@@ -610,8 +676,14 @@ def Index.node (index : Index) (label : Name) : Node :=
   let linkReports := index.linksByNode.getD label #[]
   let ownKeys := own.flatMap (·.value.requirements) ++ linkReports.flatMap (·.value.required) ++
     linkReports.flatMap fun link => (index.claimsByLink.getD link.value.key #[]).flatMap (·.value.required)
-  let realizations := own.map fun report =>
-    { index.realization report with checkedThrough := checkedThroughKeys own linkReports label report }
+  let realizations := if linkReports.isEmpty then own.map index.realization else
+    let completeKeys := own.foldl (init := ({} : Std.HashSet Realizations.RealizationKey)) fun set row =>
+      if row.result.complete then set.insert row.value.key else set
+    let witnesses := checkedThroughIndex completeKeys linkReports label
+    own.map fun report =>
+      let checkedThrough := if report.result.status == .unassessed && report.value.requirements.isEmpty then
+        witnesses[report.value.key]?.getD #[] else #[]
+      { index.realization report with checkedThrough }
   let links := linkReports.map index.link
   { realizations, links, views := views realizations links (label.toString (escape := false))
     prerequisites := index.prerequisites ownKeys }

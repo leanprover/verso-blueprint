@@ -16,7 +16,7 @@ open Lean
 structure Context where
   system : Option Name
   project : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 /-- A project namespace for prose or other sources without a formal system. -/
 def Context.prose (project : Name) : Context := ⟨none, project⟩
@@ -27,7 +27,7 @@ def Context.forSystem (system project : Name) : Context := ⟨some system, proje
 structure ObjectKey where
   context : Context
   native : String
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 structure DocumentKey where
   context : Context
@@ -59,7 +59,7 @@ structure RealizationKey where
   origin : Name
   format : Name
   role : Name
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 def RealizationBase.keyFor (base : RealizationBase) (role : Name) : RealizationKey :=
   ⟨base.node, base.origin, base.format, role⟩
@@ -76,30 +76,58 @@ def RealizationKey.address (key : RealizationKey) : String :=
 
 instance : ToString RealizationKey := ⟨RealizationKey.address⟩
 
-/-- The source of a dependency within its concept. -/
-inductive UseOwner where
-  | concept
-  | realization (origin : Name) (format : Name) (role : Option Name := none)
+inductive UseDemand where
+  | statement
+  | complete
   deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
 
-def UseOwner.selects (owner : UseOwner) (key : RealizationKey) : Bool :=
-  match owner with
-  | .concept => true
-  | .realization origin format role =>
-    key.origin == origin && key.format == format && role.all (· == key.role)
+def UseDemand.axis : UseDemand → Name
+  | .statement => `statement
+  | .complete => `proof
 
-def UseOwner.origin? : UseOwner → Option Name
-  | .concept => none
-  | .realization origin .. => some origin
+/-- An authored selector, prior to resolving the destination in the assembled project. -/
+inductive AuthoredTarget where
+  | bare (label : Name) (demand : UseDemand := .statement)
+  | reachedBase (base : RealizationBase) (demand : UseDemand)
+  | exact (key : RealizationKey)
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
 
-def UseOwner.valid : UseOwner → Bool
-  | .concept => true
-  | .realization origin format role =>
-    !origin.isAnonymous && !format.isAnonymous && role.all (! ·.isAnonymous)
+def AuthoredTarget.node : AuthoredTarget → Name
+  | .bare node _ => node
+  | .reachedBase base _ => base.node
+  | .exact key => key.node
+
+/-- The completion demand of a selector, including an explicit body endpoint. -/
+def AuthoredTarget.demand : AuthoredTarget → UseDemand
+  | .bare _ demand | .reachedBase _ demand => demand
+  | .exact key => if key.role == `statement then .statement else .complete
+
+structure AuthoredUse where
+  source : RealizationKey
+  target : AuthoredTarget
+  origin : Data.UseOrigin := .manual
+  intent : Data.UseIntent := .regular
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq, ToJson, FromJson
+
+def AuthoredUse.reference (use : AuthoredUse) : Data.UseRef :=
+  { label := use.target.node, origin := use.origin, intent := use.intent }
+
+def AuthoredUse.sourceAxis (use : AuthoredUse) : Name :=
+  if use.source.role == `implementation then `proof else use.source.role
 
 /-- Formats of direct compiled docstrings, distinguished from authored prose. -/
 def isDocstringFormat (format : Name) : Bool :=
   format == `docstring || format == `versodocstring
+
+/-- Supported prose formats (authored prose and compiled docstrings). -/
+def isProseFormat (format : Name) : Bool :=
+  format == `verso || format == `markdown || isDocstringFormat format
+
+/-- Known formats constrain their system. Custom formats declare their own context. -/
+def expectedSystem? (format : Name) : Option (Option Name) :=
+  if isProseFormat format then some none
+  else if #[`lean, `rocq, `isabelle, `hol, `rust].contains format then some (some format)
+  else none
 
 def docstringFormat? (format : Name) : Option Name :=
   if format == `verso then some `versodocstring
@@ -113,12 +141,18 @@ def docstringFormat (format : Name) : Name :=
 structure TranslationKey where
   project : Name
   name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
+
+/-- A policy-owned relation identity. Authored references may name reserved identities. -/
+def policyObligationNamespace : Name := `blueprint.policy.obligation
+
+/-- A policy-owned review requirement identity. -/
+def policyReviewNamespace : Name := `blueprint.policy.review
 
 structure ClaimKey where
   translation : TranslationKey
   name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 /-- Content interpretation belongs to an owned source selection, not a requirement. -/
 inductive ContentScope where
@@ -132,7 +166,7 @@ inductive Subject where
   | declaration (key : RealizationKey) (object : ObjectKey)
   | translation (key : TranslationKey)
   | claim (key : ClaimKey)
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 def Subject.realization? : Subject → Option RealizationKey
   | .realization key | .declaration key _ => some key
@@ -146,7 +180,7 @@ def Subject.translation? : Subject → Option TranslationKey
 structure RequirementKey where
   subject : Subject
   name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 structure Node extends Data.NodeMetadata where
   label : Name
@@ -160,17 +194,36 @@ structure Provenance where
   source : String := ""
   /-- Marks an ordinary contribution generated by capture. -/
   generated : Bool := false
-  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
 structure Diagnostic where
   code : String
   subject : String
   message : String
   provenance : Array Provenance := #[]
-  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
 /-! Shared identifiers for validation, source and capture diagnostics. -/
 namespace DiagnosticCode
+
+/-- Persisted authoring attempted to supply a provider-owned binding input. -/
+def reservedBindingInputName : String := "reserved-binding-input-name"
+
+/-- Invalid policy configuration or imported policy declaration. -/
+def invalidTranslationPolicy : String := "invalid-translation-policy"
+
+/-- More than one explicit translation can override this generated obligation. -/
+def ambiguousPolicyOverride : String := "ambiguous-policy-override"
+
+/-- An authored definition attempts to occupy a generated identity. -/
+def reservedPolicyIdentity : String := "reserved-policy-identity"
+
+
+/-- A validation obligation was retired while a surviving contract still names it. -/
+def retiredObligation : String := "retired-obligation"
+
+/-- A coverage-only proof obligation cannot carry mathematical correspondence. -/
+def proofCoverageCorrespondenceDisallowed : String := "proof-coverage-correspondence-disallowed"
 
 /-- Multiple occupied authored prose bases compete for the same default role. -/
 def ambiguousDefaultProse : String := "ambiguous-default-prose"
@@ -192,6 +245,8 @@ def captureFailed : String := "capture-failed"
 def checkNotPassed : String := "check-not-passed"
 /-- Equal-authority uses disagree on the intent of a shared dependency. -/
 def conflictingDependencyIntents : String := "conflicting-dependency-intents"
+/-- An authored use names an absent source realization. -/
+def missingUseRealization : String := "missing-use-realization"
 /-- Several distinct judgments are selected for one review slot. -/
 def conflictingReviewSelections : String := "conflicting-review-selections"
 /-- A selected source or subject has no canonical content. -/
@@ -350,6 +405,8 @@ def wrongExpectationOwner : String := "wrong-expectation-owner"
 def wrongNativeContext : String := "wrong-native-context"
 /-- An own-declaration check lacks an exact declaration subject. -/
 def wrongNativeSubject : String := "wrong-native-subject"
+/-- A known realization format does not match the declared context system. -/
+def wrongFormatContext : String := "wrong-format-context"
 /-- A declaration or proof goal is outside its owner's context. -/
 def wrongProject : String := "wrong-project"
 /-- The proof observation concerns another witness or proposition. -/
@@ -366,7 +423,9 @@ def wrongValidator : String := "wrong-validator"
 def docstringSourceProjectMismatch : String := "docstring-source-project-mismatch"
 /-- A named docstring has no independently established concept to extend. -/
 def namedDocstringMissingConcept : String := "named-docstring-missing-concept"
-/-- A typed realization key cannot be published without loss. -/
+/-- A translation or requirement identity cannot round-trip in the frontier. -/
+def unsupportedPublicFrontierKey : String := "unsupported-public-frontier-key"
+/-- A captured realization key cannot be encoded as a lossless public address. -/
 def unsupportedPublicRealizationKey : String := "unsupported-public-realization-key"
 /-- A declaration-local proof contract names another witness. -/
 def wrongWitness : String := "wrong-witness"
@@ -415,8 +474,19 @@ instance : ToJson Realization where
     ("key", toJson r.key), ("context", toJson r.context), ("documents", toJson r.documents),
     ("declarations", toJson r.declarations), ("required", toJson r.required), ("stub", toJson r.isPlanned)]
 
-def Realization.requirements (r : Realization) : Array RequirementKey :=
-  (r.required ++ r.declarations.flatMap (·.required)).toList.eraseDups.toArray
+def Realization.requirements (r : Realization) : Array RequirementKey := Id.run do
+  let mut seen : Std.HashSet RequirementKey := {}
+  let mut out : Array RequirementKey := #[]
+  for key in r.required do
+    unless seen.contains key do
+      seen := seen.insert key
+      out := out.push key
+  for decl in r.declarations do
+    for key in decl.required do
+      unless seen.contains key do
+        seen := seen.insert key
+        out := out.push key
+  return out
 
 inductive Resolution where
   | resolved

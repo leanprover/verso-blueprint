@@ -128,8 +128,8 @@ Note the difference between **source** and **target** roles for proposition defi
 
 ## 5. Common Migration Diagnostics
 
-- **Unknown target (`missing-target`):** Fix typos (for example `def: h` vs `def:h`) or references pointing at a `:::group` container rather than a statement node.
-- **Prose-only prerequisite (`missing-native-contract`):** A Lean-backed node depending on a prose-only node still renders and passes `vbp check`, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
+- **Unknown target (`missing-node`):** Fix typos (for example `def: h` vs `def:h`) or references pointing at a `:::group` container rather than a statement node.
+- **Prose-only prerequisite (`missing-realization`, `planned-realization`, or `unavailable-native-contract`):** A Lean-backed node depending on a prose-only node still renders and passes `vbp check`, but its native assessment remains incomplete until the prerequisite gets a Lean declaration (or the edge is moved to `{bpref}` if it is purely expository). Intentional prose-only nodes remain supported.
 - **Statement-only `proofUses` / proof `(lean := ...)`:** Proposition definitions (`def P : Prop := ...`) and `Prop` axioms have only a statement role in `v4.37`; move their dependencies to statement `uses` and attach them on the statement block.
 - **Adopted docstrings (`leanDocstring`) and `@[inherit_doc]`:** In `v4.37`, `(leanDocstring := "Pkg.Decl")` tracks the compiled docstring of a present imported declaration listed in `(lean := ...)` under the `docstring` realization (and displays it as the statement when the directive body is empty; when a Verso body is also present, both `verso` and `docstring` realizations coexist). Bound prose requires the declaration's own direct docstring rather than `@[inherit_doc]`.
 
@@ -277,3 +277,49 @@ custom `Translation.kind` should migrate to one of the four supported kinds
 (using `tags` for classification) and reassess saved review judgments if a
 relation's kind changes, since kind participates in content bindings. Existing
 `vbp-binding-sha256-v6` bindings and internal manifest schema 24 are unchanged.
+
+## Independent coverage and correspondence results
+
+Rebuild generated manifests for internal schema 25. `RealizationDisplay.Link` now
+carries `correspondenceComplete`, and `Report.TranslationReport` exports
+`coverageResult` and `correspondenceResult` independently. Existing schema 24
+sites receive the standard rebuild instruction from `lake exe vbp`.
+
+### Translation policies and source-owned dependencies
+
+Captured use rows now carry
+the exact source realization, authored selector, and selected destinations.
+
+Set `weak.verso.blueprint.policies` to a JSON array in the package's Lean options.
+For example, a project named `MyBook` can set
+`[{"kind":"formalization","sourceOrigin":"MyBook","sourceFormat":"verso","targetOrigin":"MyBook","targetFormat":"lean"}]`.
+An unset option uses the default Verso-to-Lean policy for a uniquely configured
+project in the root Lake package and emits a warning. A module-local project
+configuration takes precedence. Set `[]` to disable that fallback. Explicit
+policies from imported authoring batches still apply. A node can opt out with `policyOptOuts`,
+a JSON array of records with `kind` and optional `targetOrigin` and `targetFormat`.
+Misspelled fields are rejected. An explicit translation overrides a generated
+obligation only when it covers every current semantic target. Authored binding
+inputs must use a namespace outside the provider-reserved `source`, `lean`, and
+`blueprint` namespaces.
+
+Dependencies now belong to exact source realizations. A prose citation works
+within its source origin, and automatic Lean inference retains the exact base
+reached through a declaration. A bodyless proof with an explicit project owns
+a planning slot. Lean and Verso proof slots remain distinct, and a later
+implementation cannot acquire a dependency authored on the Lean proof slot.
+
+Admission requires prose realization formats to use a context with no system,
+and Lean, Rocq, Isabelle, HOL, and Rust formats to use their matching system.
+Custom formats retain their declared contexts.
+
+### Typed frontier readiness
+
+The manifest’s `frontier` carries exact dependencies, requirement edges,
+semantic relation incidences, and ready actions, including dependencies with no
+rendered row. Coverage and correspondence
+results live on the existing per-node link rows. Query consumers should read `nextActions[*].action` for
+the typed payload of `create-target`, `finish-native`, and
+`review-correspondence`. Creation actions identify their exact target.
+`path` steps identify realizations or requirements, and
+`cycles[*].requirements` identifies exact validation contracts. A node's presentation status still describes native Lean completion.

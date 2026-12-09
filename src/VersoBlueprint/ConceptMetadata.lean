@@ -120,7 +120,7 @@ inductive UseOrigin where
   | manual
   /-- The edge was inserted by tooling or another automatic process. -/
   | automatic
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq, ToJson, FromJson, Quote
 
 /-- Parse the documented dependency-origin strings accepted by Blueprint syntax. -/
 def UseOrigin.parse? (raw : String) : Option UseOrigin :=
@@ -142,7 +142,7 @@ inductive UseIntent where
   | auxiliary
   /-- A dependency on a technical lemma or implementation detail. -/
   | technical
-deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
+deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq, ToJson, FromJson, Quote
 
 /-- Parse the documented dependency-intent strings accepted by Blueprint syntax. -/
 def UseIntent.parse? (raw : String) : Option UseIntent :=
@@ -167,18 +167,11 @@ Structured metadata for one declared dependency edge between informal nodes.
 structure UseRef where
   /-- Target informal node label. -/
   label : Label
-  /-- Exact target origin when this dependency reaches a known producer. -/
-  targetOrigin : Option Name := none
   /-- Whether the edge was user-authored or introduced by automation. -/
   origin : UseOrigin := .manual
   /-- Semantic classification for this dependency edge. -/
   intent : UseIntent := .regular
-deriving Repr, Inhabited, DecidableEq, FromJson, Quote
-
-instance : ToJson UseRef where
-  toJson ref := Json.mkObj <| [("label", toJson ref.label), ("origin", toJson ref.origin),
-    ("intent", toJson ref.intent)] ++
-    ref.targetOrigin.toList.map fun origin => ("targetOrigin", toJson origin)
+deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 
 def UseRef.labels (uses : Array UseRef) : Array Label :=
   uses.map (·.label)
@@ -194,15 +187,9 @@ def UseRef.mergeSameLabel (current incoming : UseRef) : UseRef :=
   | .automatic, .manual => incoming
   | _, _ => current
 
-def UseRef.effectiveTargetOrigin (ref : UseRef) (sourceOrigin : Option Name) : Option Name :=
-  ref.targetOrigin <|> sourceOrigin
-
-def UseRef.sameTarget (left right : UseRef) (sourceOrigin : Option Name := none) : Bool :=
-  left.label == right.label && left.effectiveTargetOrigin sourceOrigin == right.effectiveTargetOrigin sourceOrigin
-
-/-- An equal-authority disagreement about the intent of one effective edge. -/
-def UseRef.conflictsWith (left right : UseRef) (sourceOrigin : Option Name := none) : Bool :=
-  left.sameTarget right sourceOrigin && left.origin == right.origin && left.intent != right.intent
+/-- An equal-authority disagreement about the intent of one presented edge. -/
+def UseRef.conflictsWith (left right : UseRef) : Bool :=
+  left.label == right.label && left.origin == right.origin && left.intent != right.intent
 
 private def UseRef.merge (same : UseRef → UseRef → Bool)
     (current incoming : Array UseRef) : Array UseRef :=
@@ -211,14 +198,9 @@ private def UseRef.merge (same : UseRef → UseRef → Bool)
       uses.map fun previous => if same ref previous then previous.mergeSameLabel ref else previous
     else uses.push ref) current
 
-/-- Merge dependencies only within the exact target scope. -/
-def UseRef.mergeByTarget (current incoming : Array UseRef) (fallback : Option Name := none) : Array UseRef :=
-  UseRef.merge (fun left right => left.sameTarget right fallback) current incoming
-
 /-- Project to the concept graph, combining edges to the same concept. -/
 def UseRef.mergeByLabel (current incoming : Array UseRef) : Array UseRef :=
-  (UseRef.merge (fun left right => left.label == right.label) current incoming).map fun ref =>
-    { ref with targetOrigin := none }
+  UseRef.merge (fun left right => left.label == right.label) current incoming
 
 structure AuthorInfo where
   displayName : String
@@ -251,6 +233,39 @@ inductive InProgressKind where
   | proof
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
+/-- The two directions of ordinary Blueprint translation policy. -/
+inductive PolicyKind where
+  | formalization
+  | informalization
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson
+
+instance : FromJson PolicyKind where
+  fromJson? value := do
+    match ← value.getStr? with
+    | "formalization" => pure .formalization
+    | "informalization" => pure .informalization
+    | name => throw s!"Invalid translation policy kind '{name}'; expected 'formalization' or 'informalization'"
+
+structure PolicyOptOut where
+  kind : PolicyKind
+  targetOrigin : Option Name := none
+  targetFormat : Option Name := none
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+
+instance : FromJson PolicyOptOut where
+  fromJson? value := do
+    let fields ← value.getObj?
+    for (field, _) in fields.toArray do
+      unless #["kind", "targetOrigin", "targetFormat"].contains field do
+        throw s!"Unknown translation policy opt-out field '{field}'"
+    return {
+      kind := ← value.getObjValAs? PolicyKind "kind"
+      targetOrigin := ← if (value.getObjVal? "targetOrigin").isOk then
+        value.getObjValAs? (Option Name) "targetOrigin" else pure none
+      targetFormat := ← if (value.getObjVal? "targetFormat").isOk then
+        value.getObjValAs? (Option Name) "targetFormat" else pure none }
+
+
 /-- Shared concept metadata, independent of source language and validation.
 Both accepted registration metadata and the canonical model use this record. -/
 structure NodeMetadata where
@@ -262,6 +277,7 @@ structure NodeMetadata where
   priority : Option String := none -- Optional author-provided triage hint
   owner : Option AuthorId := none
   tags : Array String := #[]
+  policyOptOuts : Array PolicyOptOut := #[]
   effort : Option String := none
   prUrl : Option String := none
   issueUrl : Option String := none
@@ -275,6 +291,7 @@ structure NodeContribution where
   parent : Option Parent := none
   owner : Option AuthorId := none
   tags : Array String := #[]
+  policyOptOuts : Array PolicyOptOut := #[]
   effort : Option String := none
   prUrl : Option String := none
   issueUrl : Option String := none

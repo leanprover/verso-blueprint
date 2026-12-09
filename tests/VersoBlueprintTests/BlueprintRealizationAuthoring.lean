@@ -174,7 +174,7 @@ private def isolated (action : TermElabM α) : TermElabM α := do
   try action finally setEnv env
 
 private def capturePlanned : TermElabM (Except (Array Diagnostic) Capture.Snapshot) := do
-  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
   let plan := Capture.plan raw
   match ← Capture.observe plan with
   | .error issues => pure (.error issues)
@@ -252,7 +252,7 @@ run_cmd liftTermElabM do
   isolated do
     Realizations.Authoring.expectNative `secondFlagSpec Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedFlag
-    let plan := Capture.plan (Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)))
+    let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
     let observations ← obtain (← Capture.observe plan (fun _ => throw (IO.userError "Unexpected source read")))
     let snapshot ← obtain (Capture.evaluate plan observations)
     let r := snapshot.registry
@@ -281,7 +281,7 @@ run_cmd liftTermElabM do
   isolated do
     Realizations.Authoring.expectNative `wrongIndependentGoal (Name.mkSimple "authoring.nativeDependent")
       `VersoBlueprintTests.BlueprintRealizationAuthoring.wrongExpected
-    let plan := Capture.plan (Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)))
+    let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
     for unreadable in #[false, true] do
       let read (path : System.FilePath) : IO String := do
         if unreadable && path.toString.endsWith "/BlueprintRealizationAuthoring.lean" then
@@ -470,7 +470,7 @@ run_cmd liftTermElabM do
       `VersoBlueprintTests.BlueprintRealizationAuthoring.assumedExpected
     Realizations.Authoring.expectNative `laterAmbiguous (Name.mkSimple "authoring.ambiguous")
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedTrue
-    let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+    let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
     let plan := Capture.plan raw
     match ← Capture.observe plan with
     | .error issues =>
@@ -576,6 +576,30 @@ run_cmd liftTermElabM do
       Authoring.configureProject Owner.projectName
       Authoring.stage `alternativeContractControl {
         realizations := #[model], requirements := #[requirement] }
+      if isReview && contractName == `proof then
+        let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+        let raw := { raw with optionPolicies := some #[] }
+        let answers ← obtain (← Capture.observe (Capture.plan raw))
+        for name in #[NativeLean.statementContext, NativeLean.sourceContext,
+            NativeLean.expectedContext, selectedUses, `blueprint.unrecognizedProviderInput] do
+          let contract := if name == NativeLean.expectedContext || name == selectedUses then some key else none
+          let batch : Environment.AuthoredBatch := {
+            bindingInputs := #[{ subject := key.subject, name, requirement := contract, content := "Forged semantics" }] }
+          let .error issues ← Environment.stageAuthored `forgedDescriptor batch
+            | throwError "Staging accepted a provider-owned input: {name}"
+          ensure (issues.any (·.code == DiagnosticCode.reservedBindingInputName))
+            s!"Wrong staging rejection for {name}: {repr issues}"
+          let unvalidated := { raw with authored := raw.authored.push {
+            provenance := { id := `uncheckedDescriptor, moduleName, source := "Raw replay fixture" }
+            project := Owner.projectName
+            authored := batch } }
+          let .error issues := Capture.evaluate (Capture.plan unvalidated) answers
+            | throwError "Capture accepted an unchecked provider-owned input: {name}"
+          ensure (issues.any (·.code == DiagnosticCode.reservedBindingInputName))
+            s!"Wrong replay rejection for {name}: {repr issues}"
+        let supplemental : Environment.AuthoredBatch := {
+          bindingInputs := #[{ subject := key.subject, name := `editor.comments, content := "Author-supplied context" }] }
+        Authoring.stage `supplementalDescriptorControl supplemental
       let snapshot ← obtain (← Realizations.Capture.capture)
       ensure (snapshot.registry.requirement? key == some requirement)
         "Capture rewrote an authored alternative contract based on its name or validator"

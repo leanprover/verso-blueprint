@@ -68,7 +68,7 @@ run_cmd liftTermElabM do
   ensure (summary.pendingInformalEntries.any (·.label == Name.mkSimple "capture.complete"))
     "Optional prose assessment must not erase informational missing-prose coverage"
   let externalProof := Name.mkSimple "summary.externalProofOnly"
-  let raw := Capture.Raw.ofState state
+  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let proofOnly ← obtain (Capture.evaluate (Capture.plan {
     raw with nodes := raw.nodes.filter (·.1 == externalProof), authored := #[] }) {})
   let proofSummary ← liftM (m := CoreM) (Commands.buildSummary proofOnly)
@@ -196,7 +196,7 @@ run_cmd liftTermElabM do
   let forward := Name.mkSimple "summary.forwardAxiom"
   let resolved := Name.mkSimple "summary.resolvedAxiom"
   let declaration := ``declaredLaterAxiom
-  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
   let some (_, node) := raw.nodes.find? (·.1 == resolved) | throwError "Missing resolved axiom control"
   let #[association] := node.nativeAssociations | throwError "Expected one resolved axiom attachment"
   let some range := association.reference.range? | throwError "Expected a recorded declaration range"
@@ -285,7 +285,7 @@ run_cmd liftTermElabM do
         source := .unavailable "Synthetic fixture has no physical path" }
       let some _ ← Environment.contribute label { introduces := true, kind := some .lemma, sources := #[source] }
         | throwError "Could not register the curated coverage fixture {label}"
-      let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+      let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
       let snapshot ← obtain (Capture.evaluate (Capture.plan {
         raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }) {})
       let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)

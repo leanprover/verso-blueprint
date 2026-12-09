@@ -91,7 +91,18 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData`/`details` blobs.
 - `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `externalDeclarationChecks`, and `details`), and display-only `sourceDeclarationSnapshots`.
-- `frontier <label>`: target-scoped authored-frontier and blocker explanation over the node's authored `statementUses` and `proofUses` closure. Distinguishes `openProsePrerequisites` (prose-only plan nodes with no Lean realization yet), `actionableNativePrerequisites`, `blockedNativePrerequisites` (split by `locallyComplete` so checked conditional/locally-proved nodes waiting on open ancestors stay distinct from local holes), `completeNativeDependencies`, `unresolvedPrerequisites` (keeping off-site registered dependencies visible as `off-site-complete` / `off-site-incomplete` / `off-site-error` distinct from capture-confirmed `missing-target`), `uncapturedPrerequisites`, `cycles` (rooted closed paths from `<label>`), and bounded `nextActions` (`formalize-prose`, `formalize-native-statement`, `complete-native-proof`, `complete-native-implementation`, `resolve-dependency-sorry`, `resolve-verification-gap`, `resolve-missing-target`, `resolve-failed-selection`) without inventing local proof tasks for unavailable bodies, dependency-only `sorry` evidence, computational implementations, off-site resolved dependencies, or inherited blockers. Keeps full blocker detail and step paths on `target`, `nextActions`, `unresolvedPrerequisites`, and `cycles`, while emitting compact ancestor summaries (`distance`, `pathLabels`, and per-bucket status/counts/correspondence) across deep-ancestor arrays; drill into any specific ancestor with `frontier <ancestor>` or `node-compact <ancestor>`. Preserves independent `proseCorrespondence` status (covering `verso` and origin-named `docstring` prose realizations with `verso`/`markdown` syntax format while separating non-prose or foreign `otherRealizations`/`otherTranslations` such as Lean-to-Lean `proves` or Verso-to-Rocq relations).
+- `frontier <label>`: follows exact realization citations, policy relations, and
+  validation requirements from a node. Read `target` for captured status and
+  independent `proseCorrespondence` for prose and docstring realizations.
+  Read `dependencies` and `relations` for the reached work, `unresolvedPrerequisites` for failed selections and pending
+  policy citations, and `cycles[*].requirements` for validation cycles.
+  `nextActions[*].action` carries a typed `createTarget` with its exact target,
+  `finishNative` with its requirement, or `reviewCorrespondence` with its
+  translation and requirement. The corresponding `kind` values are
+  `create-target`, `finish-native`, and `review-correspondence`.
+  Follow each row's `path` using its `source`, `target`, and `edgePurpose`
+  fields. Each endpoint identifies a realization or requirement, including
+  translation or claim reviews that lead to off-site work.
 - `realizations <label>`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on).
 - `why-not-complete <label>`: for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
@@ -105,33 +116,29 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   prose-only nodes (`hasNativeDeclarations: false`) and dependency-blocked
   native nodes are omitted; use `prose-backlog` and `frontier <label>` for
   those views.
-- `prose-backlog`: included nodes with captured assessments that have no Lean
-  realization yet (`hasNativeDeclarations: false`), preserving owner, priority,
-  effort, tags, PR/issue links, source location, `readyForFormalization`,
-  `openPrerequisites`, and `blockingDownstream`. Uncaptured nodes are counted
-  separately (`uncapturedNodeCount`) and never treated as prose-only. Also
-  reports site-wide `unresolvedReferenceCount` and `unresolvedReferences`
-  (authored references to labels absent from `manifest.nodes` unless every
-  authored axis is verified `off-site-complete`, retaining `missing-target`,
-  `off-site-incomplete`, and `off-site-unverified` along with per-axis
-  `axisOutcomes` metadata) separately outside `capturedNodeCount`, `totalCount`,
-  and `entries`.
+- `prose-backlog`: included nodes with policy-driven formalization
+  candidates. Each entry lists `targetCandidates` with exact targets and
+  citation statuses, and `readyForFormalization` indicates that a creation
+  action is available. The `readyCount` agrees with `stats.readyProseCount`.
+  Reverse Lean-to-Verso work appears in `frontier <label>`. The backlog also
+  reports `uncapturedNodeCount`, `unresolvedReferenceCount`, and
+  `unresolvedReferences` with the exact captured use selection and reason.
 - `diagnostics`: single-call site-wide inventory of captured dependency selection
   failures (`failedSelections`) and node-level source/provider diagnostics
   (`sourceDiagnostics`), along with `capturedNodeCount`, `uncapturedNodeCount`,
   `failedSelectionCount`, `failedNativeSelectionCount`,
   `unexplainedFailedSelectionCount`, `failedSelectionsByCode`,
   `sourceDiagnosticCount`, and `sourceDiagnosticsByCode`. Each failed selection
-  records source/target labels and states, axis, origin/intent, `sourceOrigin`,
-  `effectiveTargetOrigin`, diagnostic `code`/`subject`/`message`,
-  `selectedByOrdinaryNative`, and `explainedBy` (`"off-site-missing-target"`,
-  `"prose-only-target"`, or `null` when unexplained). Use `diagnostics` directly
-  whenever `stats` reports nonzero `failedSelectionCount` or
-  `sourceDiagnosticCount` instead of sweeping individual nodes.
+  records source/target labels and states, the captured `selection` edge,
+  diagnostic `code`/`subject`/`message`, `selectedByOrdinaryNative`, and
+  `explainedBy` (`"off-site-missing-target"`, `"prose-only-target"`, or `null`
+  when unexplained). Use `diagnostics` directly whenever `stats` reports nonzero
+  `failedSelectionCount` or `sourceDiagnosticCount` instead of sweeping
+  individual nodes.
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
-- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`, covering visible unresolved off-site references, which can overlap with visible prose selection failures to missing off-site targets), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-native-contract` or `missing-target`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or `unresolvedReferenceCount`.
+- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog.readyCount`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-realization`, `planned-realization`, or `missing-node`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
 
 If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
 
@@ -170,9 +177,9 @@ After checking `validation.captured: true`, read these fields under `validation`
   is unfinished. No meaningful contract means `unassessed`, not success.
 - `details.nativeLocalSummary`, `details.uses`, and `details.sourceDiagnostics`:
   local native summary, full selected-use inventory (including failed selections
-  such as `missing-native-contract` when depending on a prose-only node or
-  `missing-target`), and source/provider diagnostics kept separate from native
-  proof outcomes.
+  such as `missing-realization` or `planned-realization` when depending on a
+  prose-only node, or `missing-node`), and source/provider diagnostics kept
+  separate from native proof outcomes.
 - `externalDeclarationChecks`: captured declaration-level native check reports
   (`name`, `facet`, `status`).
 

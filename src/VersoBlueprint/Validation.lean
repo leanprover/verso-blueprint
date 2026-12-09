@@ -285,7 +285,7 @@ inductive Status where
   | pending
   | blocked
   | complete
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson, Quote
 
 /-- Derived reader/CLI classification for an assessed subject, computed purely
 from the admitted registry outside content bindings. -/
@@ -338,11 +338,11 @@ structure Result where
   status : Status
   /-- Independent local evidence survives failure of prerequisite closure. -/
   localComplete : Bool := false
-  /-- Cycle members and immediate unfinished prerequisites (across the
-  component when cyclic) blocking closure. -/
+  /-- Cycle members, immediate unfinished prerequisites (across the component
+  when cyclic), and retired obligations blocking closure. -/
   blockedBy : Array RequirementKey := #[]
   diagnostics : Array Diagnostic := #[]
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
 def Result.complete (result : Result) : Bool := result.status == .complete
 

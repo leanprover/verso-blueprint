@@ -1,6 +1,6 @@
 import VersoBlueprintTests.BlueprintSourceIdentity
 
-open Lean Informal
+open Lean Informal Frontier Realizations
 open Verso.VersoBlueprintTests.BlueprintSourceIdentity
 
 -- Export the actual integration fixture through Lean's serializers, not a
@@ -21,7 +21,21 @@ def main (args : List String) : IO Unit := do
     .incomplete { knownSorry := #[{ location := .statement, refs? := some 1 },
                     { location := .proof, origin := .dependency }] }
   ]
+  let key : RealizationKey := ⟨`schemaFixture, `Edition, `lean, `statement⟩
+  let translation : TranslationKey := ⟨`Edition, `relation⟩
+  let requirement : RequirementKey := ⟨.realization key, `check⟩
+  let claim : RequirementKey := ⟨.claim ⟨translation, `claim⟩, `review⟩
+  let selectors : Array AuthoredTarget := #[.bare key.node, .reachedBase key.base .complete, .exact key]
+  let frontier : Frontier.Snapshot := {
+    uses := selectors.map fun selector => {
+      source := key, authoredSelector := selector, selectedTargets := #[key]
+      edgePurpose := .validation, origin := .manual, intent := .technical, defaultVisible := true
+      resolutionOutcome := { requirements := #[requirement] } }
+    requirements := #[{ key := claim, prerequisites := #[requirement], status := .blocked }]
+    relations := #[{ key := translation, kind := .formalization, source := #[{ key with format := `verso }], target := #[key] }]
+    actions := (#[.createTarget key, .finishNative requirement, .reviewCorrespondence translation claim] :
+      Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [
     ("schema", PreviewManifest.schemaJson), ("cases", toJson cases),
-    ("statusCases", toJson statuses)
+    ("statusCases", toJson statuses), ("frontier", toJson frontier)
   ]).compress

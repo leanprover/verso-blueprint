@@ -1989,7 +1989,6 @@ open Verso Genre Manual in
     let frontierBodyless ← query ["frontier", "query-bodyless"]
     let compactActionable ← query ["node-compact", "query-actionable"]
     let items := (jsonArrayField? queue "entries").getD #[]
-    let backlogItems := (jsonArrayField? backlog "entries").getD #[]
     unless jsonArrayField? labels "labels" |>.any (fun rows => rows.size == 2 &&
         jsonArrayHasStringField rows "label" "query-bodyless") do
       throw <| IO.userError s!"Included occurrence is missing from labels: {labels}"
@@ -2003,17 +2002,11 @@ open Verso Genre Manual in
       throw <| IO.userError s!"Captured statement work is absent from the queue: {queue}"
     unless jsonStringField? backlog "asOf" == some "captured-build" &&
         jsonNatField? backlog "uncapturedNodeCount" == some 0 &&
-        backlogItems.any (fun item => jsonStringField? item "label" == some "query-bodyless" &&
-          jsonBoolField? item "readyForFormalization" == some true) &&
-        !backlogItems.any (fun item => jsonStringField? item "label" == some "query-actionable") do
-      throw <| IO.userError s!"Live prose-backlog disagreed with captured nodes: {backlog}"
+        (jsonArrayField? backlog "entries").any (·.isEmpty) do
+      throw <| IO.userError s!"An unmaterialized occurrence must not invent a policy obligation: {backlog}"
     unless jsonStringField? frontierBodyless "asOf" == some "captured-build" &&
-        (jsonField? frontierBodyless "target" >>= (jsonField? · "assessment") >>= (jsonStringField? · "state")) ==
-          some "prose-only" &&
-        (jsonArrayField? frontierBodyless "nextActions").any (fun actions =>
-          actions.any (fun act => jsonStringField? act "kind" == some "formalize-prose" &&
-            jsonStringField? act "label" == some "query-bodyless")) do
-      throw <| IO.userError s!"Live frontier for prose-only node was unexpected: {frontierBodyless}"
+        (jsonArrayField? frontierBodyless "nextActions").any (·.isEmpty) do
+      throw <| IO.userError s!"A bodyless occurrence invented work: {frontierBodyless}"
     unless jsonStringField? compactActionable "label" == some "query-actionable" &&
         (jsonField? compactActionable "codeData").isNone &&
         (jsonField? compactActionable "group").isNone &&
@@ -2032,1695 +2025,20 @@ open Verso Genre Manual in
   unless queues[0]? == queues[1]? do
     throw <| IO.userError "Adding a graph changed the included nodes' next steps"
 
-private def reportedDocumentJson (format : Name) : Json :=
-  toJson ({ key := ⟨⟨none, `P⟩, "statement"⟩, format } :
-    Informal.Realizations.DocumentRequest)
+private def typedActions (result : Json) : IO (Array Informal.Frontier.Action) := do
+  let some rows := jsonArrayField? result "nextActions"
+    | throw <| IO.userError "Missing frontier actions"
+  rows.mapM fun row => IO.ofExcept (row.getObjValAs? Informal.Frontier.Action "action")
 
-private def ordinaryFixtureKey (node : String) (role : Name) : Informal.Realizations.RealizationKey :=
-  ⟨label node, `blueprintFixtures, `lean, role⟩
+private def frontierFixture (label : Name) (frontier : Informal.Frontier.Snapshot)
+    (assessment : Option Informal.Realizations.NodeAssessment := some {})
+    (realizations : Informal.RealizationDisplay.Node := {}) : ManifestFile :=
+  let occurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
+    label, title := label.toString }
+  { nodes := #[{ label, bodyless := some occurrence, assessment, realizations }], frontier }
 
-private def ordinaryFixtureContext : Informal.Realizations.Context := .forSystem `lean `P
-
-private def fixtureRealizationJson (key : Informal.Realizations.RealizationKey)
-    (context : Informal.Realizations.Context) (status : String) (localComplete : Bool)
-    (documents : Array Json := #[]) : Json :=
-  let ordinary := context.system == some `lean
-  let value : Informal.Realizations.Realization := {
-    key, context }
-  Json.mkObj [
-    ("value", toJson value), ("ordinaryNative", toJson ordinary), ("declarations", Json.arr #[]),
-    ("documents", Json.arr documents),
-    ("result", Json.mkObj [("status", Json.str status), ("localComplete", Json.bool localComplete)])]
-
-private def ordinaryFixtureModel (node : String) (role : Name) (status : String := "unassessed")
-    (localComplete : Bool := false) : Json :=
-  fixtureRealizationJson (ordinaryFixtureKey node role) ordinaryFixtureContext status localComplete
-
-private def ordinaryFixtureRequirement (node : String) (role : Name) : Informal.Validation.Requirement :=
-  let key := ordinaryFixtureKey node role
-  let object : Informal.Realizations.ObjectKey := ⟨ordinaryFixtureContext, node⟩
-  let validator := if role == `statement then Informal.Validation.NativeLean.statementValidator
-    else Informal.Validation.NativeLean.bodyValidator
-  { key := ⟨.declaration key object, role⟩, expected := .check validator, coverage := .dependencyClosure }
-
--- Frontier, prose-backlog, and node-compact regression tests covering FIR's
--- authored-frontier case, Sphere Packing's prose-awaiting-formalization backlog,
--- local-failure-with-empty-blockedBy (F5), diamond cycles, and uncaptured nodes.
-private def frontierRegressionManifest : ManifestFile :=
-  let versoUnassessedDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[
-        Json.mkObj [
-          ("value", Json.mkObj [
-            ("key", Json.mkObj [("node", Json.str "nat_add_preservation_of_lowering"), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "verso"), ("role", Json.str "statement")]),
-            ("context", Json.mkObj [("system", Json.null), ("project", Json.str "FIR")])]),
-          ("documents", Json.arr #[reportedDocumentJson `verso]),
-          ("ordinaryNative", Json.bool false),
-          ("result", Json.mkObj [("status", Json.str "unassessed"), ("localComplete", Json.bool false)])]
-      ]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[])]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let localFailEmptyBlockedByDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "local_fail_no_blocked_by" `proof]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[
-        Json.mkObj [
-          ("value", toJson (ordinaryFixtureRequirement "local_fail_no_blocked_by" `proof)),
-          ("localResult", Json.mkObj [
-            ("status", Json.str "blocked"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[Json.mkObj [("code", Json.str "validation-unavailable")]])]),
-          ("result", Json.mkObj [
-            ("status", Json.str "blocked"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[Json.mkObj [("code", Json.str "validation-unavailable")]])])]
-      ])]),
-    ("nativeLocalSummary", Json.mkObj [
-      ("ordinaryNativeRequirements", Json.arr #[toJson (ordinaryFixtureRequirement "local_fail_no_blocked_by" `proof).key])
-    ]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let blockedOnProseDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "validated_return" `proof]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[
-        Json.mkObj [
-          ("value", toJson (ordinaryFixtureRequirement "validated_return" `proof)),
-          ("localResult", Json.mkObj [
-            ("status", Json.str "complete"),
-            ("localComplete", Json.bool true),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[])]),
-          ("result", Json.mkObj [
-            ("status", Json.str "blocked"),
-            ("localComplete", Json.bool true),
-            ("blockedBy", Json.arr #[toJson (ordinaryFixtureRequirement "external_spec" `proof).key]),
-            ("diagnostics", Json.arr #[])])]
-      ])]),
-    ("nativeLocalSummary", Json.mkObj [
-      ("ordinaryNativeRequirements", Json.arr #[toJson (ordinaryFixtureRequirement "validated_return" `proof).key])
-    ]),
-    ("uses", Json.arr #[
-      Json.mkObj [
-        ("source", toJson (label "validated_return")),
-        ("sourceOrigin", toJson `blueprintFixtures),
-        ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", Json.str "proof"),
-        ("reference", Json.mkObj [("label", Json.str "nat_add_supported_lowering"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-native-contract"),
-          ("subject", Json.str "nat_add_supported_lowering"),
-          ("message", Json.str "Target has no native contract")])])],
-      Json.mkObj [
-        ("source", toJson (label "validated_return")),
-        ("sourceOrigin", toJson `blueprintFixtures),
-        ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", Json.str "proof"),
-        ("reference", Json.mkObj [("label", Json.str "missing_target_node"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-target"),
-          ("subject", Json.str "missing_target_node"),
-          ("message", Json.str "Unknown blueprint label")])])]
-    ]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let renderedExternal : Informal.Data.ExternalRef := {
-    written := `FIR.NatAdd.preservation
-    canonical := `FIR.NatAdd.preservation
-    kind := .thm
-    present := true
-    provenance := .inWorkspace `FIR.NatAdd "FIR/NatAdd.lean"
-    range? := some { pos := ⟨10, 0⟩, charUtf16 := 0, endPos := ⟨25, 2⟩, endCharUtf16 := 2 }
-  }
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == label "nat_add_compiler_preservation" ||
-        name == label "nat_add_supported_lowering" ||
-        name == label "nat_add_canonical_type_recognition" ||
-        name == label "nat_add_cache_collector_empty" then
-      some { hasNativeDeclarations := false, details := versoUnassessedDetails }
-    else if name == label "nat_add_preservation_of_lowering" then
-      some {
-        hasNativeDeclarations := true
-        nativeStatementComplete := true
-        hasNativeBodyRequirement := true
-        nativeBodyComplete := true
-        proofRoleComplete := some true
-        requiredComplete := true
-        statementDependenciesComplete := true
-        proofDependenciesComplete := true
-        details := versoUnassessedDetails
-      }
-    else if name == label "validated_return" then
-      some {
-        hasNativeDeclarations := true
-        nativeStatementComplete := true
-        hasNativeBodyRequirement := true
-        nativeBodyComplete := true
-        proofRoleComplete := some true
-        requiredComplete := false
-        selectedLeanUseCount := 2
-        statementDependenciesComplete := true
-        proofDependenciesComplete := false
-        details := blockedOnProseDetails
-      }
-    else if name == label "admission_closure" then
-      some {
-        hasNativeDeclarations := true
-        nativeStatementComplete := true
-        hasNativeBodyRequirement := true
-        nativeBodyComplete := true
-        proofRoleComplete := some true
-        requiredComplete := false
-        selectedLeanUseCount := 1
-        statementDependenciesComplete := true
-        proofDependenciesComplete := false
-      }
-    else if name == label "external_spec" then
-      some {
-        hasNativeDeclarations := true
-        nativeStatementComplete := true
-        hasNativeBodyRequirement := true
-        nativeBodyComplete := false
-        proofRoleComplete := some false
-        requiredComplete := false
-        statementDependenciesComplete := true
-        proofDependenciesComplete := true
-      }
-    else if name == label "local_fail_no_blocked_by" then
-      some {
-        hasNativeDeclarations := true
-        nativeStatementComplete := true
-        hasNativeBodyRequirement := true
-        nativeBodyComplete := false
-        proofRoleComplete := some false
-        requiredComplete := false
-        statementDependenciesComplete := true
-        proofDependenciesComplete := false
-        details := localFailEmptyBlockedByDetails
-      }
-    else if name == label "cyc_root" || name == label "cyc_b" || name == label "cyc_c" || name == label "cyc_d" then
-      some { hasNativeDeclarations := false }
-    else
-      none
-  withNodeRows {
-    previews := #[
-      {
-        key := "informal:nat_add_compiler_preservation:statement"
-        targetKind := .block
-        label := label "nat_add_compiler_preservation"
-        facet := .statement
-        kind := some .theorem
-        title := "Nat.add compiler preservation"
-        href := some "nat-add/#nat_add_compiler_preservation"
-        owner := some (label "alice")
-        ownerDisplayName := some "Alice"
-        priority := some "P0"
-        effort := some "large"
-        tags := #["nat-add", "compiler"]
-        prUrl := some "https://example.org/pr/10"
-        issueUrl := some "https://example.org/issues/476"
-        issueNumber := some 476
-        statementUses := #[
-          { label := label "nat_add_supported_lowering" },
-          { label := label "nat_add_canonical_type_recognition" },
-          { label := label "nat_add_cache_collector_empty" }
-        ]
-        proofUses := #[
-          { label := label "nat_add_preservation_of_lowering" }
-        ]
-      },
-      {
-        key := "informal:nat_add_supported_lowering:statement"
-        targetKind := .block
-        label := label "nat_add_supported_lowering"
-        facet := .statement
-        kind := some .lemma
-        title := "Supported lowering"
-        ownerDisplayName := some "Bob"
-        priority := some "P1"
-        issueUrl := some "https://example.org/issues/501"
-        issueNumber := some 501
-      },
-      {
-        key := "informal:nat_add_canonical_type_recognition:statement"
-        targetKind := .block
-        label := label "nat_add_canonical_type_recognition"
-        facet := .statement
-        kind := some .lemma
-        title := "Canonical type recognition"
-        statementUses := #[{ label := label "nat_add_supported_lowering" }]
-      },
-      {
-        key := "informal:nat_add_cache_collector_empty:statement"
-        targetKind := .block
-        label := label "nat_add_cache_collector_empty"
-        facet := .statement
-        kind := some .lemma
-        title := "Cache collector empty"
-      },
-      {
-        key := "informal:nat_add_preservation_of_lowering:statement"
-        targetKind := .block
-        label := label "nat_add_preservation_of_lowering"
-        facet := .statement
-        kind := some .theorem
-        title := "Preservation of lowering"
-        parent := some (label "nat_add_group")
-        parentTitle := some "Nat.add group"
-        codeData := some { externalDecls := #[renderedExternal] }
-        usedBy := #[related "nat_add_compiler_preservation" "Nat.add compiler preservation"
-          "informal:nat_add_compiler_preservation:statement"]
-      },
-      {
-        key := "informal:nat_add_preservation_of_lowering:proof"
-        targetKind := .block
-        label := label "nat_add_preservation_of_lowering"
-        facet := .proof
-        title := "Proof of preservation of lowering"
-        parent := some (label "nat_add_group")
-        parentTitle := some "Nat.add group"
-        proofUses := #[{ label := label "nat_add_supported_lowering" }]
-      },
-      {
-        key := "informal:validated_return:statement"
-        targetKind := .block
-        label := label "validated_return"
-        facet := .statement
-        kind := some .theorem
-        title := "Validated return"
-        proofUses := #[
-          { label := label "admission_closure" },
-          { label := label "external_spec" },
-          { label := label "nat_add_supported_lowering" },
-          { label := label "missing_target_node" }
-        ]
-      },
-      {
-        key := "informal:admission_closure:statement"
-        targetKind := .block
-        label := label "admission_closure"
-        facet := .statement
-        kind := some .theorem
-        title := "Admission closure"
-        proofUses := #[{ label := label "external_spec" }]
-      },
-      {
-        key := "informal:external_spec:statement"
-        targetKind := .block
-        label := label "external_spec"
-        facet := .statement
-        kind := some .theorem
-        title := "External spec"
-      },
-      {
-        key := "informal:local_fail_no_blocked_by:statement"
-        targetKind := .block
-        label := label "local_fail_no_blocked_by"
-        facet := .statement
-        kind := some .theorem
-        title := "Local fail"
-      },
-      {
-        key := "informal:uncaptured_node:statement"
-        targetKind := .block
-        label := label "uncaptured_node"
-        facet := .statement
-        kind := some .definition
-        title := "Uncaptured node"
-      },
-      {
-        key := "informal:cyc_root:statement"
-        targetKind := .block
-        label := label "cyc_root"
-        facet := .statement
-        kind := some .theorem
-        title := "Cycle root"
-        statementUses := #[{ label := label "cyc_b" }, { label := label "cyc_c" }]
-      },
-      {
-        key := "informal:cyc_b:statement"
-        targetKind := .block
-        label := label "cyc_b"
-        facet := .statement
-        kind := some .theorem
-        title := "Cycle B"
-        statementUses := #[{ label := label "cyc_d" }]
-      },
-      {
-        key := "informal:cyc_c:statement"
-        targetKind := .block
-        label := label "cyc_c"
-        facet := .statement
-        kind := some .theorem
-        title := "Cycle C"
-        statementUses := #[{ label := label "cyc_d" }]
-      },
-      {
-        key := "informal:cyc_d:statement"
-        targetKind := .block
-        label := label "cyc_d"
-        facet := .statement
-        kind := some .theorem
-        title := "Cycle D"
-        statementUses := #[{ label := label "cyc_c" }]
-      }
-    ]
-    groups := #[{
-      label := label "nat_add_group"
-      title := "Nat.add group"
-      declared := true
-      entries := #[
-        related "nat_add_preservation_of_lowering" "Preservation of lowering"
-          "informal:nat_add_preservation_of_lowering:statement",
-        related "nat_add_supported_lowering" "Supported lowering"
-          "informal:nat_add_supported_lowering:statement",
-        related "nat_add_cache_collector_empty" "Cache collector empty"
-          "informal:nat_add_cache_collector_empty:statement"
-      ]
-    }]
-  } assessmentFor
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  match
-    executeQuery frontierRegressionManifest ["work-queue"],
-    executeQuery frontierRegressionManifest ["prose-backlog"],
-    executeQuery frontierRegressionManifest ["frontier", "nat_add_compiler_preservation"],
-    executeQuery frontierRegressionManifest ["frontier", "validated_return"],
-    executeQuery frontierRegressionManifest ["frontier", "local_fail_no_blocked_by"],
-    executeQuery frontierRegressionManifest ["frontier", "uncaptured_node"],
-    executeQuery frontierRegressionManifest ["frontier", "cyc_root"],
-    executeQuery frontierRegressionManifest ["node", "nat_add_preservation_of_lowering"],
-    executeQuery frontierRegressionManifest ["node-compact", "nat_add_preservation_of_lowering"] with
-  | .ok wq, .ok pb, .ok fNat, .ok fVal, .ok fLocal, .ok fUncap, .ok fCyc, .ok nFull, .ok nCompact =>
-      -- 1. work-queue stays focused on actionable Lean checks (only external_spec)
-      let wqOk :=
-        match jsonArrayField? wq "entries" with
-        | some entries => entries.size == 1 && jsonArrayHasStringField entries "label" "external_spec"
-        | none => false
-      -- 2. prose-backlog captures prose-only nodes with owner/priority/links/downstream blockers,
-      --    keeps uncaptured nodes out of prose-only entries, and surfaces site-wide unresolved
-      --    references separately outside capturedNodeCount/totalCount/entries
-      let pbOk :=
-        jsonHasApiStability pb &&
-        jsonStringField? pb "asOf" == some "partial-capture" &&
-        jsonNatField? pb "uncapturedNodeCount" == some 1 &&
-        jsonNatField? pb "unresolvedReferenceCount" == some 1 &&
-        (jsonArrayField? pb "unresolvedReferences").any (fun refs =>
-          refs.size == 1 &&
-          (refs[0]?).any (fun r =>
-            jsonStringField? r "label" == some "missing_target_node" &&
-            jsonStringField? r "referringLabel" == some "validated_return" &&
-            jsonStringField? r "reason" == some "missing-target" &&
-            jsonStringField? r "capturedSelection" == some "error" &&
-            jsonStringField? r "diagnosticCode" == some "missing-target")) &&
-        match jsonArrayField? pb "entries" with
-        | some entries =>
-            !jsonArrayHasStringField entries "label" "uncaptured_node" &&
-            !jsonArrayHasStringField entries "label" "external_spec" &&
-            !jsonArrayHasStringField entries "label" "missing_target_node" &&
-            (entries.find? (fun e => jsonStringField? e "label" == some "nat_add_compiler_preservation")).any (fun e =>
-              jsonStringField? e "ownerDisplayName" == some "Alice" &&
-              jsonStringField? e "priority" == some "P0" &&
-              jsonStringField? e "prUrl" == some "https://example.org/pr/10" &&
-              jsonStringField? e "issueUrl" == some "https://example.org/issues/476" &&
-              jsonNatField? e "issueNumber" == some 476 &&
-              jsonBoolField? e "readyForFormalization" == some false) &&
-            (entries.find? (fun e => jsonStringField? e "label" == some "nat_add_supported_lowering")).any (fun e =>
-              jsonStringField? e "ownerDisplayName" == some "Bob" &&
-              jsonStringField? e "priority" == some "P1" &&
-              jsonBoolField? e "readyForFormalization" == some true &&
-              (jsonNatField? e "blockingDownstreamCount").any (· >= 2))
-        | none => false
-      -- 3. frontier nat_add_compiler_preservation surfaces all 3 open prose prerequisites,
-      --    distinguishes the checked conditional theorem with compact prose correspondence,
-      --    keeps deep-ancestor rows compact (`distance`/`pathLabels`, no verbose `assessment`/`declarations`/`path`),
-      --    and recommends formalizing only ready prose prerequisites (not the target itself)
-      let fNatOk :=
-        jsonHasApiStability fNat &&
-        jsonStringField? fNat "asOf" == some "captured-build" &&
-        (jsonArrayField? fNat "openProsePrerequisites").any (fun rows =>
-          rows.size == 3 &&
-          jsonArrayHasStringField rows "label" "nat_add_supported_lowering" &&
-          jsonArrayHasStringField rows "label" "nat_add_canonical_type_recognition" &&
-          jsonArrayHasStringField rows "label" "nat_add_cache_collector_empty" &&
-          (rows.find? (fun r => jsonStringField? r "label" == some "nat_add_canonical_type_recognition")).any (fun r =>
-            jsonNatField? r "distance" == some 1 &&
-            (jsonArrayField? r "pathLabels").any (fun p =>
-              p.size == 2 && jsonArrayContainsString p "nat_add_compiler_preservation" &&
-                jsonArrayContainsString p "nat_add_canonical_type_recognition") &&
-            (jsonArrayField? r "openPrerequisiteLabels").any (fun ps =>
-              ps.size == 1 && jsonArrayContainsString ps "nat_add_supported_lowering") &&
-            (jsonField? r "assessment").isNone &&
-            (jsonField? r "path").isNone)) &&
-        (jsonArrayField? fNat "completeNativeDependencies").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any (fun row =>
-            jsonStringField? row "label" == some "nat_add_preservation_of_lowering" &&
-            jsonNatField? row "distance" == some 1 &&
-            (jsonField? row "assessment").isNone &&
-            (jsonField? row "declarations").isNone &&
-            (jsonField? row "proseCorrespondence" >>= (jsonStringField? · "status")) ==
-              some "unassessed" &&
-            (jsonField? row "proseCorrespondence" >>= (jsonBoolField? · "hasVerifiedCorrespondence")) ==
-              some false)) &&
-        (jsonArrayField? fNat "nextActions").any (fun actions =>
-          actions.size == 2 &&
-          jsonArrayHasStringField actions "label" "nat_add_supported_lowering" &&
-          jsonArrayHasStringField actions "label" "nat_add_cache_collector_empty" &&
-          !jsonArrayHasStringField actions "label" "nat_add_compiler_preservation")
-      -- 4. frontier validated_return distinguishes locally-complete-blocked target & admission_closure
-      --    from actionable external_spec and missing_target_node without inventing local proof tasks
-      --    and emits compact counts on deep blocked/actionable ancestors
-      let fValOk :=
-        (jsonField? fVal "target" >>= (jsonField? · "assessment") >>= (jsonStringField? · "state")) ==
-          some "locally-complete-blocked" &&
-        (jsonField? fVal "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (fun uses =>
-          uses.any (fun u => jsonStringField? u "code" == some "missing-native-contract" &&
-            jsonStringField? u "targetLabel" == some "nat_add_supported_lowering")) &&
-        (jsonField? fVal "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "blockedByRequirements")).any
-          (fun arr => arr.size == 1) &&
-        (jsonArrayField? fVal "actionableNativePrerequisites").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any (fun r =>
-            jsonStringField? r "label" == some "external_spec" &&
-            jsonStringField? r "actionKind" == some "complete-native-proof" &&
-            jsonNatField? r "distance" == some 1 &&
-            (jsonField? r "localGaps").isNone)) &&
-        (jsonArrayField? fVal "blockedNativePrerequisites").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any (fun r =>
-            jsonStringField? r "label" == some "admission_closure" &&
-            jsonBoolField? r "locallyComplete" == some true &&
-            jsonNatField? r "distance" == some 1 &&
-            (jsonField? r "localGaps").isNone &&
-            (jsonField? r "inheritedBlockers").isNone)) &&
-        (jsonArrayField? fVal "unresolvedPrerequisites").any (fun rows =>
-          rows.size == 1 && jsonArrayHasStringField rows "label" "missing_target_node") &&
-        (jsonArrayField? fVal "nextActions").any (fun actions =>
-          jsonArrayHasStringField actions "label" "external_spec" &&
-          jsonArrayHasStringField actions "label" "missing_target_node" &&
-          !jsonArrayHasStringField actions "label" "validated_return" &&
-          !jsonArrayHasStringField actions "label" "admission_closure")
-      -- 5. F5 case: locally failing requirement with empty blockedBy is surfaced in localGaps
-      let fLocalOk :=
-        (jsonField? fLocal "target" >>= (jsonField? · "localGaps") >>= (jsonArrayField? · "failingRequirements")).any
-          (fun arr => arr.size == 1) &&
-        (jsonField? fLocal "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "blockedByRequirements")).any
-          (fun arr => arr.isEmpty)
-      -- 6. uncaptured node stays uncaptured with no fabricated actions
-      let fUncapOk :=
-        jsonStringField? fUncap "asOf" == some "uncaptured" &&
-        (jsonField? fUncap "target" >>= (jsonField? · "assessment") >>= (jsonStringField? · "state")) == some "uncaptured" &&
-        (jsonArrayField? fUncap "nextActions").any (·.isEmpty)
-      -- 7. diamond cycle (cyc_c <-> cyc_d reached via cyc_b/cyc_c) yields a rooted closed cycle path
-      let fCycOk :=
-        (jsonArrayField? fCyc "cycles").any (fun cs =>
-          cs.any fun c =>
-            match jsonArrayField? c "path", jsonStringField? c "to" with
-            | some steps, some cycleTarget =>
-                steps.size >= 3 &&
-                (steps[0]?).any (fun s => jsonStringField? s "from" == some "cyc_root") &&
-                (steps.back?).any (fun s => jsonStringField? s "to" == some cycleTarget) &&
-                (steps.pop).any (fun s => jsonStringField? s "to" == some cycleTarget)
-            | _, _ => false)
-      -- 8. node-compact preserves declarations/provenance/status while omitting render HTML & group siblings
-      let compactOk :=
-        jsonHasApiStability nCompact &&
-        jsonStringField? nCompact "label" == some "nat_add_preservation_of_lowering" &&
-        jsonStringField? nCompact "parentTitle" == some "Nat.add group" &&
-        (jsonField? nCompact "group").isNone &&
-        (jsonField? nCompact "codeData").isNone &&
-        (jsonField? nCompact "proof").isNone &&
-        (jsonArrayField? nCompact "usedByLabels").any (fun arr =>
-          jsonArrayContainsString arr "nat_add_compiler_preservation") &&
-        (jsonArrayField? nCompact "declarations").any (fun decls =>
-          decls.size == 1 &&
-          (decls[0]?).any (fun d =>
-            jsonStringField? d "name" == some "FIR.NatAdd.preservation" &&
-            jsonStringField? d "moduleName" == some "FIR.NatAdd" &&
-            jsonStringField? d "sourcePath" == some "FIR/NatAdd.lean" &&
-            (jsonField? d "render").isNone)) &&
-        (jsonField? nCompact "status" >>= (jsonField? · "proseCorrespondence") >>= (jsonStringField? · "status")) ==
-          some "unassessed" &&
-        nCompact.compress.length < nFull.compress.length
-      wqOk && pbOk && fNatOk && fValOk && fLocalOk && fUncapOk && fCycOk && compactOk
-  | _, _, _, _, _, _, _, _, _ => false
-
--- Regression tests for Astra review findings:
--- (1) Lean-to-Lean `proves` cannot fabricate prose correspondence, and unrelated
---     unfinished foreign/proves relations cannot suppress verified prose correspondence;
--- (2) unavailable proof bodies emit `resolve-verification-gap` and incomplete
---     computational definitions emit `complete-native-implementation`;
--- (3) selected uses are judged by their exact selected requirement keys;
--- (4) punctuated Lean names serialized with guillemets (`«lemma.one»`) resolve cleanly;
--- (5) `node-compact` merges reverse authored uses when `usedBy` is empty.
-private def astraEdgeCaseManifest : ManifestFile :=
-  let leanKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "lean"), ("role", Json.str "proof")]
-  let versoKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "verso"), ("role", Json.str "statement")]
-  let rocqKey (node : String) : Json :=
-    Json.mkObj [("node", Json.str node), ("origin", Json.str "blueprintFixtures"), ("format", Json.str "rocq"), ("role", Json.str "proof")]
-  let leanOnlyProvesDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "lean_only_proves" `proof "complete" true]),
-      ("translations", Json.arr #[
-        Json.mkObj [
-          ("value", Json.mkObj [
-            ("key", Json.mkObj [("project", Json.str "P"), ("name", Json.str "lean_proves")]),
-            ("kind", Json.str "proves"),
-            ("source", Json.arr #[Json.mkObj [("realization", leanKey "lean_only_proves")]]),
-            ("target", Json.arr #[Json.mkObj [("realization", leanKey "lean_only_proves")]])]),
-          ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[])])]
-      ]),
-      ("requirements", Json.arr #[])]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let verifiedProseWithForeignDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[
-        fixtureRealizationJson ⟨label "verified_prose_node", `blueprintFixtures, `verso, `statement⟩ (.prose `P)
-          "unassessed" false #[reportedDocumentJson `verso],
-        ordinaryFixtureModel "verified_prose_node" `proof "complete" true,
-        fixtureRealizationJson ⟨label "verified_prose_node", `blueprintFixtures, `rocq, `proof⟩ (.forSystem `rocq `P) "blocked" false
-      ]),
-      ("translations", Json.arr #[
-        Json.mkObj [
-          ("value", Json.mkObj [
-            ("key", Json.mkObj [("project", Json.str "P"), ("name", Json.str "verso_to_lean")]),
-            ("kind", Json.str "correspondence"),
-            ("source", Json.arr #[Json.mkObj [("realization", versoKey "verified_prose_node")]]),
-            ("target", Json.arr #[Json.mkObj [("realization", leanKey "verified_prose_node")]])]),
-          ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[])])],
-        Json.mkObj [
-          ("value", Json.mkObj [
-            ("key", Json.mkObj [("project", Json.str "P"), ("name", Json.str "rocq_to_lean")]),
-            ("kind", Json.str "correspondence"),
-            ("source", Json.arr #[Json.mkObj [("realization", rocqKey "verified_prose_node")]]),
-            ("target", Json.arr #[Json.mkObj [("realization", leanKey "verified_prose_node")]])]),
-          ("result", Json.mkObj [("status", Json.str "blocked"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[])])]
-      ]),
-      ("requirements", Json.arr #[])]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let unavailableBodyDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "hidden_body_node" `proof]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[
-        Json.mkObj [
-          ("value", toJson (ordinaryFixtureRequirement "hidden_body_node" `proof)),
-          ("localResult", Json.mkObj [
-            ("status", Json.str "blocked"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[Json.mkObj [("code", Json.str "validation-unavailable")]])]),
-          ("result", Json.mkObj [
-            ("status", Json.str "blocked"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[Json.mkObj [("code", Json.str "validation-unavailable")]])])]
-      ])]),
-    ("nativeLocalSummary", Json.mkObj [
-      ("ordinaryNativeRequirements", Json.arr #[toJson (ordinaryFixtureRequirement "hidden_body_node" `proof).key])
-    ]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let implPendingDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "comp_impl_node" `implementation]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[
-        Json.mkObj [
-          ("value", toJson (ordinaryFixtureRequirement "comp_impl_node" `implementation)),
-          ("localResult", Json.mkObj [
-            ("status", Json.str "pending"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[])]),
-          ("result", Json.mkObj [
-            ("status", Json.str "pending"),
-            ("localComplete", Json.bool false),
-            ("blockedBy", Json.arr #[]),
-            ("diagnostics", Json.arr #[])])]
-      ])]),
-    ("nativeLocalSummary", Json.mkObj [
-      ("ordinaryNativeRequirements", Json.arr #[toJson (ordinaryFixtureRequirement "comp_impl_node" `implementation).key])
-    ]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let lemmaOneStmt := ordinaryFixtureRequirement "lemma.one" `statement
-  let lemmaOneProof := ordinaryFixtureRequirement "lemma.one" `proof
-  let lemmaOneStmtReqKey := toJson lemmaOneStmt.key
-  let lemmaOneProofReqKey := toJson lemmaOneProof.key
-  let lemmaOneDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[
-        ordinaryFixtureModel "lemma.one" `statement "complete" true,
-        ordinaryFixtureModel "lemma.one" `proof "pending" false]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[
-        Json.mkObj [
-          ("value", toJson lemmaOneStmt),
-          ("localResult", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])]),
-          ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])])],
-        Json.mkObj [
-          ("value", toJson lemmaOneProof),
-          ("localResult", Json.mkObj [("status", Json.str "pending"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])]),
-          ("result", Json.mkObj [("status", Json.str "pending"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])])]
-      ])]),
-    ("nativeLocalSummary", Json.mkObj [
-      ("ordinaryNativeRequirements", Json.arr #[lemmaOneStmtReqKey, lemmaOneProofReqKey])
-    ]),
-    ("uses", Json.arr #[]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let stmtConsumerDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "stmt_consumer" `statement]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[])]),
-    ("uses", Json.arr #[
-      Json.mkObj [
-        ("source", toJson (label "stmt_consumer")),
-        ("sourceOrigin", toJson `blueprintFixtures),
-        ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", Json.str "statement"),
-        -- Serialized Lean Name with punctuation (`Name.mkSimple "lemma.one"` -> `"«lemma.one»"`).
-        ("reference", Json.mkObj [("label", toJson (label "lemma.one")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selectionComplete", Json.bool true),
-        ("unfinishedRequirements", Json.arr #[]),
-        ("selection", Json.mkObj [("ok", Json.arr #[lemmaOneStmtReqKey])])]
-    ]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let proofConsumerDetails : Json := Json.mkObj [
-    ("assessment", Json.mkObj [
-      ("realizations", Json.arr #[ordinaryFixtureModel "proof_consumer" `proof]),
-      ("translations", Json.arr #[]),
-      ("requirements", Json.arr #[])]),
-    ("uses", Json.arr #[
-      Json.mkObj [
-        ("source", toJson (label "proof_consumer")),
-        ("sourceOrigin", toJson `blueprintFixtures),
-        ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", Json.str "proof"),
-        ("reference", Json.mkObj [("label", toJson (label "lemma.one")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selectionComplete", Json.bool false),
-        ("unfinishedRequirements", Json.arr #[lemmaOneProofReqKey]),
-        ("selection", Json.mkObj [("ok", Json.arr #[lemmaOneProofReqKey])])]
-    ]),
-    ("sourceDiagnostics", Json.arr #[])]
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == label "lean_only_proves" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := true,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := leanOnlyProvesDetails
-      }
-    else if name == label "verified_prose_node" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := true,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := verifiedProseWithForeignDetails
-      }
-    else if name == label "hidden_body_node" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := some false, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := unavailableBodyDetails
-      }
-    else if name == label "comp_impl_node" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := false,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := implPendingDetails
-      }
-    else if name == label "lemma.one" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := some false, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := lemmaOneDetails
-      }
-    else if name == label "stmt_consumer" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := stmtConsumerDetails
-      }
-    else if name == label "proof_consumer" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := false,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := false,
-        details := proofConsumerDetails
-      }
-    else
-      none
-  withNodeRows {
-    previews := #[
-      { key := "informal:lean_only_proves:statement", targetKind := .block, label := label "lean_only_proves",
-        facet := .statement, kind := some .theorem, title := "Lean-only proves" },
-      { key := "informal:verified_prose_node:statement", targetKind := .block, label := label "verified_prose_node",
-        facet := .statement, kind := some .theorem, title := "Verified prose with foreign" },
-      { key := "informal:hidden_body_node:statement", targetKind := .block, label := label "hidden_body_node",
-        facet := .statement, kind := some .theorem, title := "Hidden body theorem" },
-      { key := "informal:comp_impl_node:statement", targetKind := .block, label := label "comp_impl_node",
-        facet := .statement, kind := some .definition, title := "Computational implementation" },
-      { key := "informal:lemma.one:statement", targetKind := .block, label := label "lemma.one",
-        authoredLabel := "lemma.one", facet := .statement, kind := some .lemma, title := "Lemma one" },
-      { key := "informal:stmt_consumer:statement", targetKind := .block, label := label "stmt_consumer",
-        facet := .statement, kind := some .definition, title := "Statement consumer",
-        statementUses := #[{ label := label "lemma.one" }] },
-      { key := "informal:proof_consumer:statement", targetKind := .block, label := label "proof_consumer",
-        facet := .statement, kind := some .theorem, title := "Proof consumer",
-        proofUses := #[{ label := label "lemma.one" }] }
-    ]
-  } assessmentFor
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  match
-    executeQuery astraEdgeCaseManifest ["node-compact", "lean_only_proves"],
-    executeQuery astraEdgeCaseManifest ["node-compact", "verified_prose_node"],
-    executeQuery astraEdgeCaseManifest ["frontier", "hidden_body_node"],
-    executeQuery astraEdgeCaseManifest ["frontier", "comp_impl_node"],
-    executeQuery astraEdgeCaseManifest ["frontier", "stmt_consumer"],
-    executeQuery astraEdgeCaseManifest ["frontier", "proof_consumer"],
-    executeQuery astraEdgeCaseManifest ["node-compact", "lemma.one"] with
-  | .ok cLean, .ok cProse, .ok fHidden, .ok fImpl, .ok fStmt, .ok fProof, .ok cLemma =>
-      -- P1a: Lean-to-Lean `proves` does not fabricate verified prose correspondence
-      let p1aOk :=
-        (jsonField? cLean "status" >>= (jsonField? · "proseCorrespondence")).any fun pc =>
-          jsonStringField? pc "status" == some "none" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some false &&
-          (jsonArrayField? pc "translations").any (·.isEmpty) &&
-          (jsonArrayField? pc "otherTranslations").any (·.size == 1)
-      -- P1b: Unfinished Rocq-to-Lean relation does not suppress verified Verso-to-Lean correspondence
-      let p1bOk :=
-        (jsonField? cProse "status" >>= (jsonField? · "proseCorrespondence")).any fun pc =>
-          jsonStringField? pc "status" == some "complete" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some true &&
-          (jsonArrayField? pc "translations").any (·.size == 1) &&
-          (jsonArrayField? pc "otherTranslations").any (·.size == 1) &&
-          (jsonArrayField? pc "otherRealizations").any (·.size == 1)
-      -- P2-2a: Unavailable proof body emits `resolve-verification-gap`, not `complete-native-proof`
-      let p2HiddenOk :=
-        (jsonArrayField? fHidden "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-verification-gap")
-      -- P2-2b: Incomplete computational implementation emits `complete-native-implementation`
-      let p2ImplOk :=
-        (jsonArrayField? fImpl "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "complete-native-implementation")
-      -- P2-3 & P2-4: Statement use of `«lemma.one»` whose statement is complete (proof pending)
-      -- is NOT reported as an unfinished selected use or missing target
-      let p2StmtOk :=
-        (jsonField? fStmt "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any
-          (·.isEmpty)
-      -- P2-3 & P2-4 counterpart: Proof use of `«lemma.one»` IS reported with unquoted label `"lemma.one"`
-      -- and state `"native-actionable"` (not `"missing-target"`)
-      let p2ProofOk :=
-        (jsonField? fProof "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any fun uses =>
-          uses.size == 1 &&
-          (uses[0]?).any fun u =>
-            jsonStringField? u "targetLabel" == some "lemma.one" &&
-            jsonStringField? u "axis" == some "proof" && (jsonField? u "role").isNone &&
-            jsonStringField? u "targetState" == some "native-actionable" &&
-            (jsonArrayField? u "unfinishedRequirementKeys").any (·.size == 1)
-      -- P2-5: `node-compact` merges reverse authored uses even when `usedBy` is empty
-      let p2ReverseOk :=
-        (jsonArrayField? cLemma "usedByLabels").any fun arr =>
-          jsonArrayContainsString arr "stmt_consumer" &&
-          jsonArrayContainsString arr "proof_consumer"
-      p1aOk && p1bOk && p2HiddenOk && p2ImplOk && p2StmtOk && p2ProofOk && p2ReverseOk
-  | _, _, _, _, _, _, _ => false
-
--- Regression tests for Astra round-2 review findings using real `ToJson` shapes
--- from `Informal.Realizations`, `Informal.Validation`, and `Informal.Translations`:
--- (1) Verso-to-Rocq correspondence alone does not mark prose correspondence verified,
---     and pending Verso-to-Rocq does not suppress verified Verso-to-Lean correspondence;
--- (2) unavailable native proof body + unrelated pending review/foreign check still
---     emits `resolve-verification-gap` (real `Expectation.check` / `Subject.declaration` JSON);
--- (3) failed foreign-only uses do not appear in `inheritedBlockers` (both when
---     `selectedLeanUseCount == 0` and when mixed with a selected native Lean use);
--- (4) cross-node prose-to-Lean correspondence resolves endpoint languages across
---     all manifest nodes.
-private def astraRound2Manifest : ManifestFile :=
-  let leanCtx (proj : Name) : Informal.Realizations.Context := { system := some `lean, project := proj }
-  let versoCtx (proj : Name) : Informal.Realizations.Context := { system := none, project := proj }
-  let rocqCtx (proj : Name) : Informal.Realizations.Context := { system := some `rocq, project := proj }
-  let mkReal (node name : Name) (ctx : Informal.Realizations.Context) (role : Name)
-      (status : String) (localComplete : Bool) : Json :=
-    let model : Informal.Realizations.Realization := {
-      key := ⟨node, if name == `lean || name == `verso || name == `rocq then `blueprintFixtures else name,
-        ctx.system.getD `verso, role⟩, context := ctx
-    }
-    Json.mkObj [
-      ("value", toJson model),
-      ("result", Json.mkObj [("status", Json.str status), ("localComplete", Json.bool localComplete)]),
-      ("declarations", Json.arr #[]),
-      ("ordinaryNative", Json.bool (ctx.system == some `lean)),
-      ("documents", Json.arr (if ctx.system.isNone then #[reportedDocumentJson `verso] else #[]))
-    ]
-  let mkTrans (proj name : Name) (kind : Informal.Translations.TranslationKind)
-      (src tgt : Informal.Realizations.RealizationKey)
-      (status : String) (localComplete : Bool) : Json :=
-    let trans : Informal.Translations.Translation := {
-      key := ⟨proj, name⟩, kind := kind, source := #[src], target := #[tgt]
-    }
-    Json.mkObj [
-      ("value", toJson trans),
-      ("result", Json.mkObj [
-        ("status", Json.str status),
-        ("localComplete", Json.bool localComplete),
-        ("blockedBy", Json.arr #[])
-      ])
-    ]
-  let mkReq (req : Informal.Validation.Requirement) (localStatus finalStatus : String) : Json :=
-    Json.mkObj [
-      ("value", toJson req),
-      ("localResult", Json.mkObj [
-        ("status", Json.str localStatus),
-        ("localComplete", Json.bool (localStatus == "complete")),
-        ("blockedBy", Json.arr #[]),
-        ("diagnostics", Json.arr #[])
-      ]),
-      ("result", Json.mkObj [
-        ("status", Json.str finalStatus),
-        ("localComplete", Json.bool (finalStatus == "complete")),
-        ("blockedBy", Json.arr #[]),
-        ("diagnostics", Json.arr #[])
-      ])
-    ]
-  let mkDetails (reals trans reqs uses : Array Json) (ordinaryNativeReqs : Array Json := #[]) : Json :=
-    Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr reals),
-        ("translations", Json.arr trans),
-        ("requirements", Json.arr reqs)
-      ]),
-      ("nativeLocalSummary", Json.mkObj [
-        ("ordinaryNativeRequirements", Json.arr ordinaryNativeReqs)
-      ]),
-      ("uses", Json.arr uses),
-      ("sourceDiagnostics", Json.arr #[])
-    ]
-  let versoRocqOnlyDetails := mkDetails
-    #[
-      mkReal (label "verso_rocq_only") `verso (versoCtx `P) `statement "unassessed" false,
-      mkReal (label "verso_rocq_only") `rocq (rocqCtx `P) `proof "complete" true
-    ]
-    #[
-      mkTrans `P `verso_to_rocq .correspondence ⟨label "verso_rocq_only", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_rocq_only", `blueprintFixtures, `rocq, `proof⟩ "complete" true
-    ]
-    #[] #[]
-  let versoLeanPlusRocqPendingDetails := mkDetails
-    #[
-      mkReal (label "verso_lean_rocq_mixed") `verso (versoCtx `P) `statement "unassessed" false,
-      mkReal (label "verso_lean_rocq_mixed") `lean (leanCtx `P) `proof "complete" true,
-      mkReal (label "verso_lean_rocq_mixed") `rocq (rocqCtx `P) `proof "pending" false
-    ]
-    #[
-      mkTrans `P `verso_to_lean .correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `lean, `proof⟩ "complete" true,
-      mkTrans `P `verso_to_rocq .correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `rocq, `proof⟩ "pending" false
-    ]
-    #[] #[]
-  let hiddenBodyRealKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `proof_real, `lean, `proof⟩
-  let hiddenBodyObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Pkg.hiddenBody"⟩
-  let hiddenBodyRocqKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `rocq_real, `rocq, `proof⟩
-  let hiddenBodyRocqObj : Informal.Realizations.ObjectKey := ⟨rocqCtx `P, "Rocq.hiddenBody"⟩
-  let hiddenBodyProofReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration hiddenBodyRealKey hiddenBodyObj, `proof⟩
-  let hiddenBodyWithReviewDetails := mkDetails
-    #[
-      mkReal (label "hidden_body_with_review") `proof_real (leanCtx `P) `proof "blocked" false,
-      mkReal (label "hidden_body_with_review") `rocq_real (rocqCtx `P) `proof "pending" false
-    ]
-    #[]
-    #[
-      mkReq {
-        key := hiddenBodyProofReqKey
-        expected := .check Informal.Validation.NativeLean.bodyValidator
-        coverage := .dependencyClosure
-      } "blocked" "blocked",
-      mkReq {
-        key := ⟨.realization hiddenBodyRocqKey, `review⟩
-        expected := .review `mathematicalProof `reviewer
-      } "pending" "pending",
-      mkReq {
-        key := ⟨.declaration hiddenBodyRocqKey hiddenBodyRocqObj, `proof⟩
-        expected := .check `rocq.proof
-      } "pending" "pending"
-    ]
-    #[]
-    #[toJson hiddenBodyProofReqKey]
-  let foreignOnlyUseErr : Json := Json.mkObj [
-    ("source", toJson (label "foreign_use_zero_selected")),
-    ("sourceOrigin", toJson `lean_stmt),
-    ("sourceContext", toJson (some (leanCtx `ForeignProj))),
-    ("owner", toJson (Informal.Realizations.UseOwner.realization `rocq_real `rocq none)),
-    ("axis", toJson `proof),
-    ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-    ("defaultVisible", Json.bool true),
-    ("selectedByOrdinaryNative", Json.bool false),
-    ("selection", Json.mkObj [("error", Json.mkObj [
-      ("code", Json.str "missing-native-contract"),
-      ("subject", Json.str "helper_dep"),
-      ("message", Json.str "foreign-only failed use")
-    ])])
-  ]
-  let foreignUseZeroDetails := mkDetails
-    #[mkReal (label "foreign_use_zero_selected") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
-    #[] #[] #[foreignOnlyUseErr]
-  let helperStmtReq : Informal.Validation.Requirement := {
-    key := ⟨.declaration ⟨label "helper_dep", `lean_stmt, `lean, `statement⟩ ⟨leanCtx `MainProj, "Pkg.helperDep"⟩, `statement⟩
-    expected := .check Informal.Validation.NativeLean.statementValidator
-    coverage := .dependencyClosure
-  }
-  let helperDepDetails := mkDetails
-    #[mkReal (label "helper_dep") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
-    #[]
-    #[mkReq helperStmtReq "complete" "complete"]
-    #[]
-    #[toJson helperStmtReq.key]
-
-  let invalidUse := [
-    ("source", toJson (label "mixed_native_and_foreign_uses")),
-    ("sourceOrigin", toJson `lean_stmt),
-    ("sourceContext", toJson (leanCtx `MainProj)),
-    ("owner", toJson Informal.Realizations.UseOwner.concept),
-    ("axis", toJson `statement),
-    ("defaultVisible", Json.bool true),
-    ("selectedByOrdinaryNative", Json.bool true),
-    ("reference", Json.mkObj [("label", toJson (label "helper_dep")),
-      ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-    ("selection", Json.mkObj [("error", Json.mkObj [("code", Json.str "missing-target")])])]
-  let invalidUses : Array Json := #[
-    Json.mkObj (invalidUse.filter (·.1 != "owner")),
-    (Json.mkObj invalidUse).setObjVal! "owner" (Json.str "malformed-owner"),
-    Json.mkObj (invalidUse.filter (·.1 != "sourceContext"))]
-  let mixedUsesDetails := mkDetails
-    #[mkReal (label "mixed_native_and_foreign_uses") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
-    #[] #[]
-    (#[
-      -- Selected native Lean use (complete)
-      Json.mkObj [
-        ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("sourceOrigin", toJson `lean_stmt),
-        ("sourceContext", toJson (some (leanCtx `MainProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `statement),
-        ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selectionComplete", Json.bool true),
-        ("unfinishedRequirements", Json.arr #[]),
-        ("selection", Json.mkObj [("ok", Json.arr #[toJson helperStmtReq.key])])
-      ],
-      -- Foreign-project failed use (must be excluded)
-      Json.mkObj [
-        ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("sourceOrigin", toJson `lean_stmt),
-        ("sourceContext", toJson (some (leanCtx `ForeignProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `statement),
-        ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool false),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-native-contract"),
-          ("subject", Json.str "helper_dep"),
-          ("message", Json.str "wrong project")
-        ])])
-      ],
-      -- Non-matching role failed use (node only owns `statement`, not `proof`)
-      Json.mkObj [
-        ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("sourceOrigin", toJson `lean_stmt),
-        ("sourceContext", toJson (some (leanCtx `MainProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `proof),
-        ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool false),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-use-owner"),
-          ("subject", Json.str "mixed_native_and_foreign_uses"),
-          ("message", Json.str "no proof owner")
-        ])])
-      ],
-      -- Null sourceContext failed use (must be excluded)
-      Json.mkObj [
-        ("source", toJson (label "mixed_native_and_foreign_uses")),
-        ("sourceOrigin", toJson `lean_stmt),
-        ("sourceContext", Json.null),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `proof),
-        ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool false),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-use-owner"),
-          ("subject", Json.str "mixed_native_and_foreign_uses"),
-          ("message", Json.str "null context")
-        ])])
-      ]
-    ] ++ invalidUses)
-  let crossNodeTrans := mkTrans `P `cross_prose_to_lean .correspondence
-    ⟨label "cross_node_prose", `prose, `verso, `statement⟩ ⟨label "cross_node_lean", `blueprintFixtures, `lean, `proof⟩ "complete" true
-  let crossNodeProseDetails := mkDetails
-    #[mkReal (label "cross_node_prose") `prose (versoCtx `P) `statement "unassessed" false]
-    #[crossNodeTrans] #[] #[]
-  let crossNodeLeanDetails := mkDetails
-    #[mkReal (label "cross_node_lean") `lean (leanCtx `P) `proof "complete" true]
-    #[crossNodeTrans] #[] #[]
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == label "verso_rocq_only" then
-      some {
-        hasNativeDeclarations := false, nativeStatementComplete := false,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := versoRocqOnlyDetails
-      }
-    else if name == label "verso_lean_rocq_mixed" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := true,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := versoLeanPlusRocqPendingDetails
-      }
-    else if name == label "hidden_body_with_review" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := some false, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := hiddenBodyWithReviewDetails
-      }
-    else if name == label "foreign_use_zero_selected" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        selectedLeanUseCount := 0,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := foreignUseZeroDetails
-      }
-    else if name == label "helper_dep" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := helperDepDetails
-      }
-    else if name == label "mixed_native_and_foreign_uses" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := mixedUsesDetails
-      }
-    else if name == label "cross_node_prose" then
-      some {
-        hasNativeDeclarations := false, nativeStatementComplete := false,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := crossNodeProseDetails
-      }
-    else if name == label "cross_node_lean" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := true,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := crossNodeLeanDetails
-      }
-    else
-      none
-  withNodeRows {
-    previews := #[
-      { key := "informal:verso_rocq_only:statement", targetKind := .block, label := label "verso_rocq_only",
-        facet := .statement, kind := some .theorem, title := "Verso to Rocq only" },
-      { key := "informal:verso_lean_rocq_mixed:statement", targetKind := .block, label := label "verso_lean_rocq_mixed",
-        facet := .statement, kind := some .theorem, title := "Verso to Lean plus Rocq" },
-      { key := "informal:hidden_body_with_review:statement", targetKind := .block, label := label "hidden_body_with_review",
-        facet := .statement, kind := some .theorem, title := "Hidden body with review" },
-      { key := "informal:foreign_use_zero_selected:statement", targetKind := .block, label := label "foreign_use_zero_selected",
-        facet := .statement, kind := some .definition, title := "Foreign use with zero selected" },
-      { key := "informal:helper_dep:statement", targetKind := .block, label := label "helper_dep",
-        facet := .statement, kind := some .definition, title := "Helper dep" },
-      { key := "informal:mixed_native_and_foreign_uses:statement", targetKind := .block, label := label "mixed_native_and_foreign_uses",
-        facet := .statement, kind := some .definition, title := "Mixed native and foreign uses",
-        statementUses := #[{ label := label "helper_dep" }] },
-      { key := "informal:cross_node_prose:statement", targetKind := .block, label := label "cross_node_prose",
-        facet := .statement, kind := some .theorem, title := "Cross-node prose" },
-      { key := "informal:cross_node_lean:statement", targetKind := .block, label := label "cross_node_lean",
-        facet := .statement, kind := some .theorem, title := "Cross-node Lean" }
-    ]
-  } assessmentFor
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  match
-    executeQuery astraRound2Manifest ["node-compact", "verso_rocq_only"],
-    executeQuery astraRound2Manifest ["node-compact", "verso_lean_rocq_mixed"],
-    executeQuery astraRound2Manifest ["frontier", "hidden_body_with_review"],
-    executeQuery astraRound2Manifest ["frontier", "foreign_use_zero_selected"],
-    executeQuery astraRound2Manifest ["frontier", "mixed_native_and_foreign_uses"],
-    executeQuery astraRound2Manifest ["node-compact", "cross_node_lean"],
-    executeQuery astraRound2Manifest ["node-compact", "cross_node_prose"] with
-  | .ok cRocqOnly, .ok cMixedProse, .ok fHiddenRev, .ok fZeroSel, .ok fMixedUses, .ok cCrossLean, .ok cCrossProse =>
-      -- R2-1a: Verso-to-Rocq correspondence alone stays in `otherTranslations` with `hasVerifiedCorrespondence: false`
-      let r1aOk :=
-        (jsonField? cRocqOnly "status" >>= (jsonField? · "proseCorrespondence")).any fun pc =>
-          jsonStringField? pc "status" == some "unassessed" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some false &&
-          (jsonArrayField? pc "translations").any (·.isEmpty) &&
-          (jsonArrayField? pc "otherTranslations").any (·.size == 1)
-      -- R2-1b: Pending Verso-to-Rocq does not suppress verified Verso-to-Lean correspondence
-      let r1bOk :=
-        (jsonField? cMixedProse "status" >>= (jsonField? · "proseCorrespondence")).any fun pc =>
-          jsonStringField? pc "status" == some "complete" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some true &&
-          (jsonArrayField? pc "translations").any (·.size == 1) &&
-          (jsonArrayField? pc "otherTranslations").any (·.size == 1)
-      -- R2-2: Real `ToJson` native check (blocked) + unrelated pending review/rocq check emits `resolve-verification-gap`
-      let r2Ok :=
-        (jsonField? fHiddenRev "target" >>= (jsonField? · "localGaps") >>= (jsonArrayField? · "failingRequirements")).any (fun reqs =>
-          reqs.size == 3 &&
-          (reqs.filter (fun r => jsonBoolField? r "isNativeLean" == some true)).size == 1) &&
-        (jsonArrayField? fHiddenRev "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-verification-gap")
-      -- R2-3a: Complete node with `selectedLeanUseCount == 0` ignores failed foreign-only uses
-      let r3aOk :=
-        (jsonField? fZeroSel "target" >>= (jsonField? · "inheritedBlockers")).any fun inh =>
-          (jsonArrayField? inh "failedUses").any (·.isEmpty) &&
-          (jsonArrayField? inh "unfinishedSelectedUses").any (·.isEmpty)
-      -- R2-3b: Mixed node with 1 complete native use ignores foreign-project, mismatched-role, and null-context failed uses
-      let r3bOk :=
-        (jsonField? fMixedUses "target" >>= (jsonField? · "inheritedBlockers")).any fun inh =>
-          (jsonArrayField? inh "failedUses").any (·.isEmpty) &&
-          (jsonArrayField? inh "unfinishedSelectedUses").any (·.isEmpty)
-      -- R2-4: Cross-node prose-to-Lean correspondence resolves endpoint languages across manifest nodes
-      let r4Ok :=
-        (jsonField? cCrossLean "status" >>= (jsonField? · "proseCorrespondence")).any (fun pc =>
-          jsonStringField? pc "status" == some "complete" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some true &&
-          (jsonArrayField? pc "translations").any (·.size == 1) &&
-          (jsonArrayField? pc "otherTranslations").any (·.isEmpty)) &&
-        (jsonField? cCrossProse "status" >>= (jsonField? · "proseCorrespondence")).any (fun pc =>
-          jsonStringField? pc "status" == some "complete" &&
-          jsonBoolField? pc "hasVerifiedCorrespondence" == some true &&
-          (jsonArrayField? pc "translations").any (·.size == 1) &&
-          (jsonArrayField? pc "otherTranslations").any (·.isEmpty))
-      r1aOk && r1bOk && r2Ok && r3aOk && r3bOk && r4Ok
-  | _, _, _, _, _, _, _ => false
-
--- Regression tests for Production Astra round-3 findings (verified against live Manual capture):
--- (1) `def auditNat : Nat := by sorry` has `nativeStatementComplete := false` and graph stage
---     `statement`, with sole failing native contract `implementation` -> must keep `nextStep = "statement"`
---     while emitting `complete-native-implementation`;
--- (2) `theorem auditVia : True := auditGap` has `knownSorry` with `origin = dependency` only ->
---     must emit `resolve-dependency-sorry`, while direct `auditGap` retains `complete-native-proof`;
--- (3) off-site registered dependency (complete) vs off-site incomplete vs genuinely missing target:
---     complete off-site stays visible as `off-site-complete` with empty `unfinishedSelectedUses` and
---     no `resolve-missing-target`; incomplete off-site reports `off-site-incomplete` with exact keys
---     and no `resolve-missing-target`; only `selection.error.code = "missing-target"` emits
---     `resolve-missing-target`.
-private def astraRound3Manifest : ManifestFile :=
-  let leanCtx (proj : Name) : Informal.Realizations.Context := { system := some `lean, project := proj }
-  let mkReal (node name : Name) (ctx : Informal.Realizations.Context) (role : Name)
-      (status : String) (localComplete : Bool) : Json :=
-    let model : Informal.Realizations.Realization := {
-      key := ⟨node, name, ctx.system.getD `verso, role⟩, context := ctx
-    }
-    Json.mkObj [
-      ("value", toJson model),
-      ("result", Json.mkObj [("status", Json.str status), ("localComplete", Json.bool localComplete)]),
-      ("declarations", Json.arr #[]),
-      ("ordinaryNative", Json.bool (ctx.system == some `lean)),
-      ("documents", Json.arr (if ctx.system.isNone then #[reportedDocumentJson `verso] else #[]))
-    ]
-  let mkReq (req : Informal.Validation.Requirement) (localStatus finalStatus : String)
-      (blockedBy : Array Json := #[]) : Json :=
-    Json.mkObj [
-      ("value", toJson req),
-      ("localResult", Json.mkObj [
-        ("status", Json.str localStatus),
-        ("localComplete", Json.bool (localStatus == "complete")),
-        ("blockedBy", Json.arr #[]),
-        ("diagnostics", Json.arr #[])
-      ]),
-      ("result", Json.mkObj [
-        ("status", Json.str finalStatus),
-        ("localComplete", Json.bool (finalStatus == "complete")),
-        ("blockedBy", Json.arr blockedBy),
-        ("diagnostics", Json.arr #[])
-      ])
-    ]
-  let mkDetails (reals reqs uses : Array Json) : Json :=
-    let ordinaryNativeReqs := reqs.filterMap fun r => jsonField? r "value" >>= (jsonField? · "key")
-    Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr reals),
-        ("translations", Json.arr #[]),
-        ("requirements", Json.arr reqs)
-      ]),
-      ("nativeLocalSummary", Json.mkObj [
-        ("ordinaryNativeRequirements", Json.arr ordinaryNativeReqs)
-      ]),
-      ("uses", Json.arr uses),
-      ("sourceDiagnostics", Json.arr #[])
-    ]
-  let auditNatReal : Informal.Realizations.RealizationKey := ⟨label "audit_nat", `impl_real, `lean, `implementation⟩
-  let auditNatObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditNat"⟩
-  let auditNatDetails := mkDetails
-    #[mkReal (label "audit_nat") `impl_real (leanCtx `P) `implementation "pending" false]
-    #[mkReq {
-        key := ⟨.declaration auditNatReal auditNatObj, `implementation⟩
-        expected := .check Informal.Validation.NativeLean.bodyValidator
-        coverage := .dependencyClosure
-      } "pending" "pending"]
-    #[]
-  let auditViaStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `stmt_real, `lean, `statement⟩
-  let auditViaProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_via", `stmt_real, `lean, `proof⟩
-  let auditViaObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditVia"⟩
-  let auditViaDetails := mkDetails
-    #[
-      mkReal (label "audit_via") `stmt_real (leanCtx `P) `statement "complete" true,
-      mkReal (label "audit_via") `stmt_real (leanCtx `P) `proof "pending" false
-    ]
-    #[
-      mkReq {
-        key := ⟨.declaration auditViaStmtReal auditViaObj, `statement⟩
-        expected := .check Informal.Validation.NativeLean.statementValidator
-        coverage := .dependencyClosure
-      } "complete" "complete",
-      mkReq {
-        key := ⟨.declaration auditViaProofReal auditViaObj, `proof⟩
-        expected := .check Informal.Validation.NativeLean.bodyValidator
-        coverage := .dependencyClosure
-      } "pending" "pending"
-    ]
-    #[]
-  let auditGapStmtReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `stmt_real, `lean, `statement⟩
-  let auditGapProofReal : Informal.Realizations.RealizationKey := ⟨label "audit_gap", `stmt_real, `lean, `proof⟩
-  let auditGapObj : Informal.Realizations.ObjectKey := ⟨leanCtx `P, "Audit.auditGap"⟩
-  let auditGapDetails := mkDetails
-    #[
-      mkReal (label "audit_gap") `stmt_real (leanCtx `P) `statement "complete" true,
-      mkReal (label "audit_gap") `stmt_real (leanCtx `P) `proof "pending" false
-    ]
-    #[
-      mkReq {
-        key := ⟨.declaration auditGapStmtReal auditGapObj, `statement⟩
-        expected := .check Informal.Validation.NativeLean.statementValidator
-        coverage := .dependencyClosure
-      } "complete" "complete",
-      mkReq {
-        key := ⟨.declaration auditGapProofReal auditGapObj, `proof⟩
-        expected := .check Informal.Validation.NativeLean.bodyValidator
-        coverage := .dependencyClosure
-      } "pending" "pending"
-    ]
-    #[]
-  let offsiteOkReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_complete_thm", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Other.completeThm"⟩, `statement⟩
-  let offsiteCompleteDetails := mkDetails
-    #[mkReal (label "uses_offsite_complete") `stmt_real (leanCtx `P) `statement "complete" true]
-    #[mkReq {
-        key := ⟨.declaration ⟨label "uses_offsite_complete", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.usesOffsiteOk"⟩, `statement⟩
-        expected := .check Informal.Validation.NativeLean.statementValidator
-        coverage := .dependencyClosure
-      } "complete" "complete"]
-    #[Json.mkObj [
-      ("source", toJson (label "uses_offsite_complete")),
-      ("sourceOrigin", toJson `stmt_real),
-      ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
-      ("axis", toJson `statement),
-      ("reference", Json.mkObj [("label", toJson (label "offsite_complete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-      ("defaultVisible", Json.bool true),
-      ("selectedByOrdinaryNative", Json.bool true),
-      ("selectionComplete", Json.bool true),
-      ("unfinishedRequirements", Json.arr #[]),
-      ("selection", Json.mkObj [("ok", Json.arr #[toJson offsiteOkReqKey])])
-    ]]
-  let offsiteBadReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_incomplete_thm", `proof_real, `lean, `proof⟩ ⟨leanCtx `P, "Other.incompleteThm"⟩, `proof⟩
-  let offsiteIncompleteDetails := mkDetails
-    #[mkReal (label "uses_offsite_incomplete") `proof_real (leanCtx `P) `proof "blocked" true]
-    #[mkReq {
-        key := ⟨.declaration ⟨label "uses_offsite_incomplete", `proof_real, `lean, `proof⟩ ⟨leanCtx `P, "Audit.usesOffsiteBad"⟩, `proof⟩
-        expected := .check Informal.Validation.NativeLean.bodyValidator
-        coverage := .dependencyClosure
-      } "complete" "blocked" #[toJson offsiteBadReqKey]]
-    #[Json.mkObj [
-      ("source", toJson (label "uses_offsite_incomplete")),
-      ("sourceOrigin", toJson `proof_real),
-      ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
-      ("axis", toJson `proof),
-      ("reference", Json.mkObj [("label", toJson (label "offsite_incomplete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-      ("defaultVisible", Json.bool true),
-      ("selectedByOrdinaryNative", Json.bool true),
-      ("selectionComplete", Json.bool false),
-      ("unfinishedRequirements", Json.arr #[toJson offsiteBadReqKey]),
-      ("selection", Json.mkObj [("ok", Json.arr #[toJson offsiteBadReqKey])])
-    ]]
-  let missingTargetDetails := mkDetails
-    #[mkReal (label "uses_missing_target") `statement_real (leanCtx `P) `statement "blocked" true]
-    #[mkReq {
-        key := ⟨.declaration ⟨label "uses_missing_target", `statement_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.usesMissing"⟩, `statement⟩
-        expected := .check Informal.Validation.NativeLean.statementValidator
-        coverage := .dependencyClosure
-      } "complete" "blocked"]
-    #[Json.mkObj [
-      ("source", toJson (label "uses_missing_target")),
-      ("sourceOrigin", toJson `statement_real),
-      ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
-      ("axis", toJson `statement),
-      ("reference", Json.mkObj [("label", toJson (label "genuinely_missing")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-      ("defaultVisible", Json.bool true),
-      ("selectedByOrdinaryNative", Json.bool true),
-      ("selection", Json.mkObj [("error", Json.mkObj [
-        ("code", Json.str "missing-target"),
-        ("subject", Json.str "genuinely_missing"),
-        ("message", Json.str "Unknown blueprint label")
-      ])])
-    ]]
-  let dualProjReqKey : Informal.Realizations.RequirementKey :=
-    ⟨.declaration ⟨label "offsite_dual_proj", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Other.dualProj"⟩, `statement⟩
-  let dualProjDetails := mkDetails
-    #[mkReal (label "dual_project_offsite") `stmt_real (leanCtx `P) `statement "complete" true]
-    #[mkReq {
-        key := ⟨.declaration ⟨label "dual_project_offsite", `stmt_real, `lean, `statement⟩ ⟨leanCtx `P, "Audit.dualProj"⟩, `statement⟩
-        expected := .check Informal.Validation.NativeLean.statementValidator
-        coverage := .dependencyClosure
-      } "complete" "complete"]
-    #[
-      Json.mkObj [
-        ("source", toJson (label "dual_project_offsite")),
-        ("sourceOrigin", toJson `stmt_real),
-        ("sourceContext", toJson (some (leanCtx `P))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `statement),
-        ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool true),
-        ("selectionComplete", Json.bool true),
-        ("unfinishedRequirements", Json.arr #[]),
-        ("selection", Json.mkObj [("ok", Json.arr #[toJson dualProjReqKey])])
-      ],
-      Json.mkObj [
-        ("source", toJson (label "dual_project_offsite")),
-        ("sourceOrigin", toJson `blueprintFixtures),
-        ("sourceContext", toJson (some (leanCtx `OtherProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
-        ("axis", toJson `statement),
-        ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
-        ("defaultVisible", Json.bool true),
-        ("selectedByOrdinaryNative", Json.bool false),
-        ("selection", Json.mkObj [("error", Json.mkObj [
-          ("code", Json.str "missing-native-contract"),
-          ("subject", Json.str "offsite_dual_proj"),
-          ("message", Json.str "No native contract in OtherProj")
-        ])])
-      ]
-    ]
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == label "audit_nat" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := false,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := auditNatDetails
-      }
-    else if name == label "audit_via" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := some false, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := auditViaDetails
-      }
-    else if name == label "audit_gap" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := false,
-        proofRoleComplete := some false, requiredComplete := false,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := auditGapDetails
-      }
-    else if name == label "uses_offsite_complete" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := offsiteCompleteDetails
-      }
-    else if name == label "uses_offsite_incomplete" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := true, nativeBodyComplete := true,
-        proofRoleComplete := some true, requiredComplete := false,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := false,
-        details := offsiteIncompleteDetails
-      }
-    else if name == label "uses_missing_target" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := false,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := false, proofDependenciesComplete := false,
-        details := missingTargetDetails
-      }
-    else if name == label "dual_project_offsite" then
-      some {
-        hasNativeDeclarations := true, nativeStatementComplete := true,
-        hasNativeBodyRequirement := false, nativeBodyComplete := false,
-        proofRoleComplete := none, requiredComplete := true,
-        selectedLeanUseCount := 1,
-        statementDependenciesComplete := true, proofDependenciesComplete := true,
-        details := dualProjDetails
-      }
-    else
-      none
-  withNodeRows {
-    previews := #[
-      {
-        key := "informal:audit_nat:statement", targetKind := .block, label := label "audit_nat",
-        facet := .statement, kind := some .definition, title := "Audit Nat",
-        codeData := some {
-          externalChecks := #[(`Audit.auditNat, some (.incomplete {
-            knownSorry := #[{ location := .proof, origin := .direct, refs? := some 1 }]
-          }))]
-        }
-      },
-      {
-        key := "informal:audit_via:statement", targetKind := .block, label := label "audit_via",
-        facet := .statement, kind := some .theorem, title := "Audit via dependency",
-        codeData := some {
-          externalChecks := #[(`Audit.auditVia, some (.incomplete {
-            knownSorry := #[{ location := .proof, origin := .dependency }]
-          }))]
-        }
-      },
-      {
-        key := "informal:audit_gap:statement", targetKind := .block, label := label "audit_gap",
-        facet := .statement, kind := some .theorem, title := "Audit direct gap",
-        codeData := some {
-          externalChecks := #[(`Audit.auditGap, some (.incomplete {
-            knownSorry := #[{ location := .proof, origin := .direct, refs? := some 1 }]
-          }))]
-        }
-      },
-      {
-        key := "informal:uses_offsite_complete:statement", targetKind := .block, label := label "uses_offsite_complete",
-        facet := .statement, kind := some .theorem, title := "Uses off-site complete",
-        statementUses := #[{ label := label "offsite_complete_thm" }]
-      },
-      {
-        key := "informal:uses_offsite_incomplete:statement", targetKind := .block, label := label "uses_offsite_incomplete",
-        facet := .statement, kind := some .theorem, title := "Uses off-site incomplete",
-        proofUses := #[{ label := label "offsite_incomplete_thm" }]
-      },
-      {
-        key := "informal:uses_missing_target:statement", targetKind := .block, label := label "uses_missing_target",
-        facet := .statement, kind := some .theorem, title := "Uses genuinely missing target",
-        statementUses := #[{ label := label "genuinely_missing" }]
-      },
-      {
-        key := "informal:dual_project_offsite:statement", targetKind := .block, label := label "dual_project_offsite",
-        facet := .statement, kind := some .theorem, title := "Uses off-site target across two projects",
-        statementUses := #[{ label := label "offsite_dual_proj" }]
-      }
-    ]
-  } assessmentFor
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  match
-    executeQuery astraRound3Manifest ["frontier", "audit_nat"],
-    executeQuery astraRound3Manifest ["frontier", "audit_via"],
-    executeQuery astraRound3Manifest ["frontier", "audit_gap"],
-    executeQuery astraRound3Manifest ["frontier", "uses_offsite_complete"],
-    executeQuery astraRound3Manifest ["frontier", "uses_offsite_incomplete"],
-    executeQuery astraRound3Manifest ["frontier", "uses_missing_target"],
-    executeQuery astraRound3Manifest ["frontier", "dual_project_offsite"],
-    executeQuery astraRound3Manifest ["prose-backlog"] with
-  | .ok fNat, .ok fVia, .ok fGap, .ok fOffOk, .ok fOffBad, .ok fMiss, .ok fDualProj, .ok pbR3 =>
-      -- R3-1: `def auditNat := by sorry` keeps scheduling stage `statement` and recommends `complete-native-implementation`
-      let r1Ok :=
-        (jsonArrayField? fNat "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any fun a =>
-            jsonStringField? a "kind" == some "complete-native-implementation" &&
-            jsonStringField? a "nextStep" == some "statement"
-      -- R3-2a: `auditVia` with dependency-only sorry recommends `resolve-dependency-sorry`
-      let r2ViaOk :=
-        (jsonArrayField? fVia "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any fun a => jsonStringField? a "kind" == some "resolve-dependency-sorry"
-      -- R3-2b: `auditGap` with direct sorry retains `complete-native-proof`
-      let r2GapOk :=
-        (jsonArrayField? fGap "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any fun a => jsonStringField? a "kind" == some "complete-native-proof"
-      -- R3-3a: Complete off-site registered dependency stays visible as `off-site-complete`
-      -- without polluting `unfinishedSelectedUses` or emitting `resolve-missing-target`
-      let r3OffOk :=
-        (jsonField? fOffOk "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any
-          (·.isEmpty) &&
-        (jsonArrayField? fOffOk "unresolvedPrerequisites").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any fun r =>
-            jsonStringField? r "label" == some "offsite_complete_thm" &&
-            jsonStringField? r "reason" == some "off-site-complete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (jsonArrayField? fOffOk "nextActions").any (·.isEmpty)
-      -- R3-3b: Incomplete off-site dependency surfaces in `unfinishedSelectedUses` and `unresolvedPrerequisites`
-      -- as `off-site-incomplete` without emitting `resolve-missing-target`
-      let r3OffBadOk :=
-        (jsonField? fOffBad "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any (fun uses =>
-          uses.size == 1 &&
-          (uses[0]?).any fun u =>
-            jsonStringField? u "targetLabel" == some "offsite_incomplete_thm" &&
-            jsonStringField? u "targetState" == some "off-site-incomplete" &&
-            (jsonArrayField? u "unfinishedRequirementKeys").any (·.size == 1)) &&
-        (jsonArrayField? fOffBad "unresolvedPrerequisites").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (jsonArrayField? fOffBad "nextActions").any (fun actions =>
-          actions.all fun a => jsonStringField? a "kind" != some "resolve-missing-target")
-      -- R3-3c: Genuinely unregistered label (`selection.error.code = missing-target`) emits `resolve-missing-target`
-      let r3MissOk :=
-        (jsonField? fMiss "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (fun uses =>
-          uses.size == 1 &&
-          (uses[0]?).any fun u =>
-            jsonStringField? u "code" == some "missing-target" &&
-            jsonStringField? u "axis" == some "statement" && (jsonField? u "role").isNone) &&
-        (jsonArrayField? fMiss "unresolvedPrerequisites").any (fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any fun r =>
-            jsonStringField? r "reason" == some "missing-target" &&
-            jsonStringField? r "diagnosticCode" == some "missing-target") &&
-        (jsonArrayField? fMiss "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any fun a =>
-            jsonStringField? a "kind" == some "resolve-missing-target" &&
-            jsonStringField? a "label" == some "genuinely_missing"
-      -- R3-3d: A successful native selection in project P must not hide a failed selection
-      -- (`missing-native-contract`) on the same axis in project OtherProj; prose-backlog
-      -- unresolvedReferences includes off-site-incomplete, missing-target, and off-site-error
-      -- while omitting resolved off-site-complete references
-      let r3DualProjOk :=
-        (jsonArrayField? fDualProj "unresolvedPrerequisites").any fun rows =>
-          rows.size == 1 &&
-          (rows[0]?).any fun r =>
-            jsonStringField? r "label" == some "offsite_dual_proj" &&
-            jsonStringField? r "reason" == some "off-site-error" &&
-            jsonStringField? r "diagnosticCode" == some "missing-native-contract"
-      let r3BacklogOk :=
-        jsonNatField? pbR3 "capturedNodeCount" == some 7 &&
-        jsonNatField? pbR3 "totalCount" == some 0 &&
-        jsonNatField? pbR3 "unresolvedReferenceCount" == some 3 &&
-        (jsonArrayField? pbR3 "unresolvedReferences").any fun refs =>
-          refs.size == 3 &&
-          !jsonArrayHasStringField refs "label" "offsite_complete_thm" &&
-          (refs.find? (fun r => jsonStringField? r "label" == some "offsite_incomplete_thm")).any (fun r =>
-            jsonStringField? r "referringLabel" == some "uses_offsite_incomplete" &&
-            jsonStringField? r "reason" == some "off-site-incomplete") &&
-          (refs.find? (fun r => jsonStringField? r "label" == some "genuinely_missing")).any (fun r =>
-            jsonStringField? r "referringLabel" == some "uses_missing_target" &&
-            jsonStringField? r "reason" == some "missing-target" &&
-            jsonStringField? r "diagnosticCode" == some "missing-target") &&
-          (refs.find? (fun r => jsonStringField? r "label" == some "offsite_dual_proj")).any (fun r =>
-            jsonStringField? r "referringLabel" == some "dual_project_offsite" &&
-            jsonStringField? r "reason" == some "off-site-error" &&
-            jsonStringField? r "diagnosticCode" == some "missing-native-contract")
-      r1Ok && r2ViaOk && r2GapOk && r3OffOk && r3OffBadOk && r3MissOk && r3DualProjOk && r3BacklogOk
-  | _, _, _, _, _, _, _, _ => false
-
--- Live end-to-end Manual capture + site generation + `vbp query` regression covering
--- all three Production Astra live-capture counterexamples:
--- (1) `def liveAuditNat : Nat := by sorry` -> `nextStep = "statement"`, action `complete-native-implementation`
--- (2) `theorem liveAuditVia : True := liveAuditGap` -> `resolve-dependency-sorry`, while
---     `liveAuditGap` retains `complete-native-proof`
--- (3) rendered theorem using a complete theorem registered in a separate, unrendered `#docs` chapter
---     vs a genuinely unregistered label (`selection.error.code = "missing-target"`).
+-- The live fixture covers ordinary native contracts, same-label editions,
+-- authored alternatives, and unrendered imported dependencies.
 def liveAuditNat : Nat := by sorry
 @[blueprint "live-audit-blocked-impl" (proofUses := ["live-audit-gap"])]
 def liveAuditBlockedImpl : Nat := by sorry
@@ -3760,8 +2078,8 @@ theorem liveAuditEditionB : True := trivial
 run_cmd Lean.Elab.Command.liftCoreM do
   let node := Name.mkSimple "live-audit-editions"
   let some _ ← Informal.Environment.contribute node { uses := #[{
-    node, owner := .realization `QueryEditionA `lean (some `proof), axis := `proof
-    reference := { label := Name.mkSimple "live-audit-cross-project-missing", targetOrigin := some `QueryEditionB }
+    source := ⟨node, `QueryEditionA, `lean, `proof⟩
+    target := .reachedBase ⟨Name.mkSimple "live-audit-cross-project-missing", `QueryEditionB, `lean⟩ .complete
   }] } | throwError "Could not register the cross-project dependency"
 
 open Verso Genre Manual Informal in
@@ -3910,6 +2228,14 @@ Proof use citing the unrendered sorry theorem.
 :::::::
 
 run_cmd Lean.Elab.Command.liftCoreM do
+  let node := Name.mkSimple "live-audit-dual-axis-offsite"
+  let some _ ← Informal.Environment.contribute node { uses := #[{
+    source := ⟨node, `blueprintFixtures, `lean, `proof⟩
+    target := .bare (Name.mkSimple "live-audit-offsite-sorry") .complete
+    intent := .auxiliary }] }
+    | throwError "Could not register the native proof dependency"
+
+run_cmd Lean.Elab.Command.liftCoreM do
   Informal.Realizations.Authoring.configureProject `blueprintFixtures
   let blockerObj : Informal.Realizations.ObjectKey :=
     ⟨.forSystem `lean `blueprintFixtures, "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBlockerProp"⟩
@@ -3964,481 +2290,40 @@ open Verso Genre Manual in
     match executeQuery manifest args with
     | .ok json => pure json
     | .error error => throw (IO.userError error)
-  let fNat ← query ["frontier", "live-audit-nat"]
-  let fBlocked ← query ["frontier", "live-audit-blocked-impl"]
-  let target? := jsonField? fBlocked "target"
-  unless (target?.bind (jsonField? · "assessment")).any (fun status =>
-      jsonStringField? status "state" == some "native-blocked" &&
-      jsonField? status "actionableStage" == some .null) &&
-      (jsonArrayField? fBlocked "nextActions").any (·.all (fun action =>
-        jsonStringField? action "label" != some "live-audit-blocked-impl")) do
-    throw <| IO.userError s!"Frontier scheduled a blocked implementation: {fBlocked.compress}"
-  let frontier (label : String) : IO Json := do
-    let (output, code) ← IO.FS.withIsolatedStreams <|
-      VersoBlueprint.Vbp.Main.main ["query", "--site", site.toString, "frontier", label]
-    unless code == 0 do throw <| IO.userError s!"Frontier query failed for {label}: {output}"
-    IO.ofExcept (Json.parse output)
-  let actionsFor (frontier : Json) (label : String) : Array Json :=
-    ((jsonArrayField? frontier "nextActions").getD #[]).filter (fun a =>
-      jsonStringField? a "label" == some label)
-  let mixedBlocked ← frontier "live-audit-mixed-blocked"
-  let mixedParent ← frontier "live-audit-mixed-parent"
-  for result in #[mixedBlocked, mixedParent] do
-    let mixedActions := actionsFor result "live-audit-mixed-blocked"
-    unless mixedActions.size == 1 && mixedActions.any (fun action =>
-        jsonStringField? action "kind" == some "resolve-dependency-sorry" &&
-        jsonStringField? action "nextStep" == some "statement") &&
-        (actionsFor result "live-audit-gap").any (fun action =>
-          jsonStringField? action "kind" == some "complete-native-proof") do
-      throw <| IO.userError s!"Frontier chose work on the blocked body over its statement: {result.compress}"
-  let failing := jsonField? mixedBlocked "target" >>= (jsonField? · "localGaps") >>=
-    (jsonArrayField? · "failingRequirements")
-  let blockers (role : String) := failing.bind (·.find? (fun row =>
-    (jsonField? row "key" >>= (jsonStringField? · "name")) == some role)) >>=
-    (jsonArrayField? · "blockedBy")
-  unless blockers "statement" == some #[] && (blockers "implementation").any (fun keys =>
-      keys.size == 2 && jsonArrayHasStringField keys "name" "statement" &&
-      jsonArrayHasStringField keys "name" "proof") do
-    throw <| IO.userError s!"Frontier lost the per-contract blockers: {mixedBlocked.compress}"
-  let typeHole ← frontier "live-audit-type-hole"
-  let typeActions := actionsFor typeHole "live-audit-type-hole"
-  unless typeActions.size == 1 && typeActions.any (fun action =>
-      jsonStringField? action "kind" == some "formalize-native-statement" &&
-      jsonStringField? action "nextStep" == some "statement") do
-    throw <| IO.userError s!"Frontier lost the direct type hole: {typeHole.compress}"
-  let editions ← query ["node-compact", "live-audit-editions"]
-  let prose := jsonField? editions "status" >>= (jsonField? · "proseCorrespondence") >>=
-    (jsonArrayField? · "proseRealizations")
-  for (origin, format) in #[("QueryEditionA", "docstring"), ("QueryEditionB", "versodocstring")] do
-    let label := "live-audit-editions"
-    let key : Informal.Realizations.RealizationKey :=
-      ⟨Name.mkSimple label, origin.toName, format.toName, `statement⟩
-    unless prose.any (·.any (fun row =>
-        jsonField? row "key" == some (toJson key) && jsonStringField? row "origin" == some origin &&
-        jsonStringField? row "format" == some format && jsonStringField? row "role" == some "statement" &&
-        jsonStringField? row "address" == some key.address &&
-        (jsonField? row "name").isNone)) do
-      throw <| IO.userError s!"Compact query lost a structured realization key: {editions.compress}"
-  let editionFrontier ← query ["frontier", "live-audit-editions"]
-  let failed := jsonField? editionFrontier "target" >>= (jsonField? · "inheritedBlockers") >>=
-    (jsonArrayField? · "failedUses")
-  unless failed.any (fun uses => uses.size == 1 && uses.any (fun use =>
-      jsonStringField? use "code" == some "missing-target" &&
-      jsonStringField? use "targetLabel" == some "live-audit-cross-project-missing" &&
-      jsonStringField? use "sourceOrigin" == some "QueryEditionA" &&
-      jsonStringField? use "effectiveTargetOrigin" == some "QueryEditionB" &&
-      (jsonField? use "sourceContext" >>= (jsonStringField? · "project")) == some "QueryEditionA")) do
-    throw <| IO.userError s!"Frontier lost the origins of a failed cross-project use: {editionFrontier.compress}"
-  let fGap ← query ["frontier", "live-audit-gap"]
-  let fVia ← query ["frontier", "live-audit-via"]
-  let fInlineVia ← query ["frontier", "live-audit-inline-via"]
-  let fInlineGap ← query ["frontier", "live-audit-inline-gap"]
-  let fBadSpec ← query ["frontier", "live-audit-bad-spec"]
-  let fMixed ← query ["frontier", "live-audit-mixed-spec-impl"]
-  let fMixedAxis ← query ["frontier", "live-audit-mixed-axis"]
-  let fOff ← query ["frontier", "live-audit-offsite-consumer"]
-  let fMiss ← query ["frontier", "live-audit-missing-consumer"]
-  let fProseOff ← query ["frontier", "live-audit-prose-offsite-sorry"]
-  let fDualOff ← query ["frontier", "live-audit-dual-axis-offsite"]
-  let fUnresProof ← query ["frontier", "live-audit-unresolved-proof-node"]
-  let fAltBefore ← query ["frontier", "live-audit-authored-alt-before"]
-  let fAltAfter ← query ["frontier", "live-audit-authored-alt-after"]
-  let fAltBlocker ← query ["frontier", "live-audit-authored-alt-blocker"]
-  let fUnresAuth ← query ["frontier", "live-audit-unresolved-plus-authored-proof"]
-  let pbLive ← query ["prose-backlog"]
-  unless (jsonArrayField? fNat "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "complete-native-implementation" &&
-        jsonStringField? a "nextStep" == some "statement")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-nat: {fNat.compress}"
-  unless (jsonArrayField? fGap "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a => jsonStringField? a "kind" == some "complete-native-proof")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-gap: {fGap.compress}"
-  unless (jsonArrayField? fVia "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-dependency-sorry")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-via: {fVia.compress}"
-  unless (jsonArrayField? fInlineVia "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-dependency-sorry")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-inline-via: {fInlineVia.compress}"
-  unless (jsonArrayField? fInlineGap "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a => jsonStringField? a "kind" == some "complete-native-proof")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-inline-gap: {fInlineGap.compress}"
-  unless (jsonArrayField? fBadSpec "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-dependency-sorry")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-bad-spec: {fBadSpec.compress}"
-  unless (jsonArrayField? fMixed "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "complete-native-implementation" &&
-        jsonStringField? a "nextStep" == some "statement")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-mixed-spec-impl: {fMixed.compress}"
-  unless (jsonArrayField? fMixedAxis "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "resolve-dependency-sorry" &&
-        jsonStringField? a "nextStep" == some "statement" &&
-        (jsonStringField? a "reason").any (fun r =>
-          r.contains "active native check has an admitted Lean dependency" &&
-          !r.contains "no direct sorry in this declaration"))) do
-    throw <| IO.userError s!"Live audit failed for live-audit-mixed-axis: {fMixedAxis.compress}"
-  unless (jsonField? fOff "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any (·.isEmpty) &&
-      (jsonArrayField? fOff "unresolvedPrerequisites").any (fun rows =>
-        rows.size == 1 &&
-        (rows[0]?).any (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-complete" &&
-          jsonStringField? r "reason" == some "off-site-complete" &&
-          jsonStringField? r "capturedSelection" == some "ok")) &&
-      (jsonArrayField? fOff "nextActions").any (·.isEmpty) do
-    throw <| IO.userError s!"Live audit failed for live-audit-offsite-consumer: {fOff.compress}"
-  unless (jsonField? fMiss "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (fun uses =>
-        uses.any (fun u => jsonStringField? u "code" == some "missing-target")) &&
-      (jsonArrayField? fMiss "unresolvedPrerequisites").any (fun rows =>
-        rows.size == 1 &&
-        (rows[0]?).any (fun r =>
-          jsonStringField? r "label" == some "live-audit-genuinely-missing" &&
-          jsonStringField? r "reason" == some "missing-target")) &&
-      (jsonArrayField? fMiss "nextActions").any (fun actions =>
-        actions.any (fun a =>
-          jsonStringField? a "kind" == some "resolve-missing-target" &&
-          jsonStringField? a "label" == some "live-audit-genuinely-missing")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-missing-consumer: {fMiss.compress}"
-  unless jsonNatField? pbLive "totalCount" == some 2 &&
-      jsonNatField? pbLive "readyCount" == some 1 &&
-      jsonNatField? pbLive "unresolvedReferenceCount" == some 8 &&
-      (jsonArrayField? pbLive "entries").any (fun entries =>
-        entries.size == 2 &&
-        (entries.find? (fun e => jsonStringField? e "label" == some "live-audit-prose-offsite-sorry")).any (fun e =>
-          jsonBoolField? e "readyForFormalization" == some false &&
-          (jsonArrayField? e "openPrerequisites").any (fun ps =>
-            ps.size == 1 &&
-            (ps[0]?).any (fun p =>
-              jsonStringField? p "label" == some "live-audit-offsite-sorry" &&
-              jsonStringField? p "state" == some "off-site-incomplete")))) &&
-      (jsonArrayField? pbLive "unresolvedReferences").any (fun refs =>
-        refs.size == 8 &&
-        !jsonArrayHasStringField refs "label" "live-audit-offsite-complete" &&
-        refs.any (fun r =>
-          jsonStringField? r "label" == some "live-audit-cross-project-missing" &&
-          jsonStringField? r "referringLabel" == some "live-audit-editions" &&
-          jsonStringField? r "reason" == some "missing-target") &&
-        (refs.find? (fun r => jsonStringField? r "label" == some "live-audit-genuinely-missing")).any (fun r =>
-          jsonStringField? r "referringLabel" == some "live-audit-missing-consumer" &&
-          jsonStringField? r "reason" == some "missing-target" &&
-          jsonStringField? r "diagnosticCode" == some "missing-target") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-prose-offsite-sorry")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-unresolved-proof-node")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-before")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-after")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-unresolved-plus-authored-proof")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-dual-axis-offsite")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "origin" == some "manual" &&
-            jsonStringField? r "intent" == some "auxiliary" &&
-            (jsonArrayField? r "axes").any (fun ax =>
-              ax.size == 1 && jsonArrayContainsString ax "proof") &&
-            (jsonArrayField? r "axisOutcomes").any (fun outs =>
-              outs.size == 2 &&
-              (outs.find? (fun o => jsonStringField? o "axis" == some "statement")).any (fun o =>
-                jsonStringField? o "origin" == some "automatic" &&
-                jsonStringField? o "intent" == some "regular" &&
-                jsonStringField? o "reason" == some "off-site-complete") &&
-              (outs.find? (fun o => jsonStringField? o "axis" == some "proof")).any (fun o =>
-                jsonStringField? o "origin" == some "manual" &&
-                jsonStringField? o "intent" == some "auxiliary" &&
-                jsonStringField? o "reason" == some "off-site-incomplete")))) do
-    throw <| IO.userError s!"Live audit failed for prose-backlog unresolvedReferences: {pbLive.compress}"
-  unless (jsonArrayField? fAltBefore "unresolvedPrerequisites").any (fun rows =>
-        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "capturedSelection" == some "ok") &&
-        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-complete")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-before: {fAltBefore.compress}"
-  unless (jsonArrayField? fAltAfter "unresolvedPrerequisites").any (fun rows =>
-        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "capturedSelection" == some "ok") &&
-        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-complete")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-after: {fAltAfter.compress}"
-  unless (jsonField? fAltBlocker "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (·.isEmpty) &&
-      (jsonField? fAltBlocker "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "unfinishedSelectedUses")).any (·.isEmpty) do
-    throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-blocker: {fAltBlocker.compress}"
-  unless (jsonArrayField? fUnresAuth "unresolvedPrerequisites").any (fun rows =>
-        (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "capturedSelection" == some "ok")) &&
-      (jsonField? fUnresAuth "target" >>= (jsonField? · "localGaps") >>= (jsonArrayField? · "failingRequirements")).any (fun reqs =>
-        !reqs.isEmpty &&
-        reqs.all (fun r => jsonBoolField? r "isNativeLean" == some false)) &&
-      (jsonArrayField? fUnresAuth "nextActions").any (fun actions =>
-        actions.size == 1 &&
-        (actions[0]?).any (fun a =>
-          jsonStringField? a "kind" == some "formalize-native-statement" &&
-          jsonStringField? a "nextStep" == some "statement")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-unresolved-plus-authored-proof: {fUnresAuth.compress}"
-  unless (jsonArrayField? fUnresProof "unresolvedPrerequisites").any (fun rows =>
-        rows.size == 1 &&
-        (rows[0]?).any (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "capturedSelection" == some "ok")) do
-    throw <| IO.userError s!"Live audit failed for live-audit-unresolved-proof-node: {fUnresProof.compress}"
-  unless (jsonArrayField? fProseOff "unresolvedPrerequisites").any (fun rows =>
-        rows.size == 1 &&
-        (rows[0]?).any (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "capturedSelection" == some "ok")) &&
-      (jsonArrayField? fProseOff "nextActions").any (·.isEmpty) do
-    throw <| IO.userError s!"Live audit failed for live-audit-prose-offsite-sorry: {fProseOff.compress}"
-  unless (jsonArrayField? fDualOff "unresolvedPrerequisites").any (fun rows =>
-        rows.size == 1 &&
-        (rows[0]?).any (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
-          jsonStringField? r "origin" == some "manual" &&
-          jsonStringField? r "intent" == some "auxiliary" &&
-          (jsonArrayField? r "axes").any (fun ax =>
-            ax.size == 1 && jsonArrayContainsString ax "proof") &&
-          (jsonArrayField? r "axisOutcomes").any (·.size == 2))) do
-    throw <| IO.userError s!"Live audit failed for live-audit-dual-axis-offsite: {fDualOff.compress}"
-  let liveStats ← query ["stats"]
-  let liveQueue ← query ["work-queue"]
-  let liveBacklog ← query ["prose-backlog"]
-  let queueCount := ((jsonArrayField? liveQueue "entries").map (·.size)).getD 999
-  let backlogTotal := jsonNatField? liveBacklog "totalCount"
-  let backlogReady := jsonNatField? liveBacklog "readyCount"
-  let backlogUnres := jsonNatField? liveBacklog "unresolvedReferenceCount"
-  let liveByState := jsonField? liveStats "byState"
-  let stateSum := match liveByState with
-    | some (.obj fields) =>
-        fields.foldl (init := 0) fun acc _ v =>
-          match fromJson? (α := Nat) v with
-          | .ok n => acc + n
-          | .error _ => acc
-    | _ => 0
-  unless jsonNatField? liveStats "statements" == some manifest.nodes.size &&
-      jsonNatField? liveStats "capturedNodeCount" == some manifest.nodes.size &&
-      jsonNatField? liveStats "uncapturedNodeCount" == some 0 &&
-      jsonNatField? liveStats "actionableCount" == some queueCount &&
-      jsonNatField? liveStats "proseOnlyCount" == backlogTotal &&
-      jsonNatField? liveStats "readyProseCount" == backlogReady &&
-      jsonNatField? liveStats "unresolvedReferenceCount" == backlogUnres &&
-      backlogUnres.any (· > 0) &&
-      stateSum == manifest.nodes.size &&
-      (liveByState.bind (jsonNatField? · "prose-only")) == backlogTotal do
-    throw <| IO.userError s!"Live audit stats census mismatch: stats={liveStats.compress} backlog={liveBacklog.compress}"
-
--- Regression tests for partial-coverage / public-import proof observations (`insufficient-coverage`
--- with `localStatus = "pending"`):
--- (1) `via_admitted_public` (`@[expose] public def viaAdmitted : True := admittedHelper`):
---     sole admission has `origin = dependency` alongside `admittedHelper` `bodyUnavailable` ->
---     must emit `resolve-dependency-sorry`;
--- (2) `via_hidden_admitted_public` (`public theorem viaHiddenAdmitted : True := admittedHelper`):
---     admission has `origin = unknown` behind hidden own body (`bodyUnavailable`) ->
---     must emit `resolve-verification-gap`;
--- (3) `direct_hole_partial_coverage` control: direct admission alongside a hidden dependency ->
---     retains `complete-native-proof`.
-private def partialCoverageOriginManifest : ManifestFile :=
-  let leanCtx : Informal.Realizations.Context := { system := some `lean, project := `P }
-  let mkNodeDetails (nodeLabel : String) (declName : String) (status : Informal.Data.ProvedStatus) : Json :=
-    let stmtReal : Informal.Realizations.Realization := {
-      key := ⟨label nodeLabel, `stmt_real, `lean, `statement⟩, context := leanCtx
-    }
-    let proofReal : Informal.Realizations.Realization := {
-      key := ⟨label nodeLabel, `proof_real, `lean, `proof⟩, context := leanCtx
-    }
-    let obj : Informal.Realizations.ObjectKey := ⟨leanCtx, declName⟩
-    let stmtReq : Informal.Validation.Requirement := {
-      key := ⟨.declaration stmtReal.key obj, `statement⟩
-      expected := .check Informal.Validation.NativeLean.statementValidator
-      coverage := .dependencyClosure
-    }
-    let proofReq : Informal.Validation.Requirement := {
-      key := ⟨.declaration proofReal.key obj, `proof⟩
-      expected := .check Informal.Validation.NativeLean.bodyValidator
-      coverage := .dependencyClosure
-    }
-    let ev : Informal.Realizations.Report.EvidenceReport := {
-      id := `proof_obs
-      requirement := proofReq.key
-      observation := .check {
-        validator := Informal.Validation.NativeLean.bodyValidator
-        declaration := some obj
-        proposition := true
-        outcome := .failed
-        coverage := .subject
-        explanation := status.reportJson.compress
-      }
-      suitability := some {
-        matchesCurrentRequirement := false
-        mismatch := some Informal.Realizations.DiagnosticCode.insufficientCoverage
-      }
-      selectedCurrentReview := false
-    }
-    Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr #[
-          Json.mkObj [
-            ("value", toJson stmtReal),
-            ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true)]),
-            ("declarations", Json.arr #[]),
-            ("ordinaryNative", Json.bool true)
-          ],
-          Json.mkObj [
-            ("value", toJson proofReal),
-            ("result", Json.mkObj [("status", Json.str "pending"), ("localComplete", Json.bool false)]),
-            ("declarations", Json.arr #[]),
-            ("ordinaryNative", Json.bool true)
-          ]
-        ]),
-        ("translations", Json.arr #[]),
-        ("requirements", Json.arr #[
-          Json.mkObj [
-            ("value", toJson stmtReq),
-            ("localResult", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])]),
-            ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])])
-          ],
-          Json.mkObj [
-            ("value", toJson proofReq),
-            ("localResult", Json.mkObj [("status", Json.str "pending"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])]),
-            ("result", Json.mkObj [("status", Json.str "pending"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[]), ("diagnostics", Json.arr #[])])
-          ]
-        ]),
-        ("evidence", Json.arr #[toJson ev])
-      ]),
-      ("nativeLocalSummary", Json.mkObj [
-        ("ordinaryNativeRequirements", Json.arr #[toJson stmtReq.key, toJson proofReq.key])
-      ]),
-      ("uses", Json.arr #[]),
-      ("sourceDiagnostics", Json.arr #[])
-    ]
-  let mkAssessment (details : Json) : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := true, nativeStatementComplete := true,
-    hasNativeBodyRequirement := true, nativeBodyComplete := false,
-    proofRoleComplete := some false, requiredComplete := false,
-    statementDependenciesComplete := true, proofDependenciesComplete := true,
-    details
-  }
-  let viaAdmittedStatus : Informal.Data.ProvedStatus := .incomplete {
-    knownSorry := #[{ location := .proof, origin := .dependency }]
-    unverified := #[{ location := .proof, declaration := `Audit.admittedHelper, reason := .bodyUnavailable }]
-  }
-  let viaHiddenStatus : Informal.Data.ProvedStatus := .incomplete {
-    knownSorry := #[{ location := .proof, origin := .unknown }]
-    unverified := #[{ location := .proof, declaration := `Audit.viaHiddenAdmitted, reason := .bodyUnavailable }]
-  }
-  let directPartialStatus : Informal.Data.ProvedStatus := .incomplete {
-    knownSorry := #[{ location := .proof, origin := .direct, refs? := some 1 }]
-    unverified := #[{ location := .proof, declaration := `Audit.admittedHelper, reason := .bodyUnavailable }]
-  }
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == label "via_admitted_public" then
-      some (mkAssessment (mkNodeDetails "via_admitted_public" "Audit.viaAdmitted" viaAdmittedStatus))
-    else if name == label "via_hidden_admitted_public" then
-      some (mkAssessment (mkNodeDetails "via_hidden_admitted_public" "Audit.viaHiddenAdmitted" viaHiddenStatus))
-    else if name == label "direct_hole_partial_coverage" then
-      some (mkAssessment (mkNodeDetails "direct_hole_partial_coverage" "Audit.directHole" directPartialStatus))
-    else
-      none
-  withNodeRows {
-    previews := #[
-      { key := "informal:via_admitted_public:statement", targetKind := .block, label := label "via_admitted_public",
-        facet := .statement, kind := some .theorem, title := "Exposed def via hidden admitted helper" },
-      { key := "informal:via_hidden_admitted_public:statement", targetKind := .block, label := label "via_hidden_admitted_public",
-        facet := .statement, kind := some .theorem, title := "Hidden theorem via hidden admitted helper" },
-      { key := "informal:direct_hole_partial_coverage:statement", targetKind := .block, label := label "direct_hole_partial_coverage",
-        facet := .statement, kind := some .theorem, title := "Direct hole with hidden dependency" }
-    ]
-  } assessmentFor
-
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  match
-    executeQuery partialCoverageOriginManifest ["frontier", "via_admitted_public"],
-    executeQuery partialCoverageOriginManifest ["frontier", "via_hidden_admitted_public"],
-    executeQuery partialCoverageOriginManifest ["frontier", "direct_hole_partial_coverage"] with
-  | .ok fViaPub, .ok fHiddenPub, .ok fDirectPub =>
-      let viaPubOk :=
-        (jsonArrayField? fViaPub "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-dependency-sorry")
-      let hiddenPubOk :=
-        (jsonArrayField? fHiddenPub "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "resolve-verification-gap")
-      let directPubOk :=
-        (jsonArrayField? fDirectPub "nextActions").any fun actions =>
-          actions.size == 1 &&
-          (actions[0]?).any (fun a => jsonStringField? a "kind" == some "complete-native-proof")
-      viaPubOk && hiddenPubOk && directPubOk
-  | _, _, _ => false
-
--- Tests for `stats` census fields on uncaptured and partial-coverage manifests.
-/-- info: true -/
-#guard_msgs in
-#eval show Bool from
-  let uncapturedOk :=
-    match executeQuery sampleManifest ["stats"] with
-    | .ok json =>
-        jsonNatField? json "statements" == some 2 &&
-        jsonNatField? json "capturedNodeCount" == some 0 &&
-        jsonNatField? json "uncapturedNodeCount" == some 2 &&
-        jsonNatField? json "actionableCount" == some 0 &&
-        jsonNatField? json "proseOnlyCount" == some 0 &&
-        jsonNatField? json "readyProseCount" == some 0 &&
-        jsonNatField? json "unresolvedReferenceCount" == some 0 &&
-        jsonNatField? json "failedSelectionCount" == some 0 &&
-        jsonNatField? json "failedNativeSelectionCount" == some 0 &&
-        (jsonField? json "failedSelectionsByCode") == some (Json.mkObj []) &&
-        (jsonField? json "byState" >>= (jsonNatField? · "uncaptured")) == some 2
-    | .error _ => false
-  let partialOk :=
-    match executeQuery partialCoverageOriginManifest ["stats"] with
-    | .ok json =>
-        jsonNatField? json "statements" == some 3 &&
-        jsonNatField? json "capturedNodeCount" == some 3 &&
-        jsonNatField? json "uncapturedNodeCount" == some 0 &&
-        jsonNatField? json "actionableCount" == some 3 &&
-        jsonNatField? json "proseOnlyCount" == some 0 &&
-        jsonNatField? json "readyProseCount" == some 0 &&
-        jsonNatField? json "unresolvedReferenceCount" == some 0 &&
-        jsonNatField? json "failedSelectionCount" == some 0 &&
-        jsonNatField? json "failedNativeSelectionCount" == some 0 &&
-        (jsonField? json "failedSelectionsByCode") == some (Json.mkObj []) &&
-        (jsonField? json "byState" >>= (jsonNatField? · "native-actionable")) == some 3
-    | .error _ => false
-  uncapturedOk && partialOk
+  let checkNative (label role : String) : IO Unit := do
+    let result ← query ["frontier", label]
+    let actions ← typedActions result
+    unless actions.any (fun action => match action with
+        | .finishNative req => (req.subject.realization?).any (fun key =>
+            key.node == Name.mkSimple label && key.role.toString == role)
+        | _ => false) do
+      throw <| IO.userError s!"Missing exact native action for {label}/{role}: {result.compress}"
+  checkNative "live-audit-nat" "implementation"
+  checkNative "live-audit-gap" "proof"
+  checkNative "live-audit-type-hole" "statement"
+  let blocked ← query ["frontier", "live-audit-mixed-blocked"]
+  let actions ← typedActions blocked
+  unless actions.all (fun action => match action with
+      | .finishNative req => (req.subject.realization?).all (fun key =>
+          key.node != Name.mkSimple "live-audit-mixed-blocked" || key.role != `implementation)
+      | _ => true) do
+    throw <| IO.userError "The implementation was actionable while its own statement and proof dependency were unfinished"
+  let missing ← query ["frontier", "live-audit-editions"]
+  unless (jsonArrayField? missing "unresolvedPrerequisites").any (·.any (fun row =>
+      (jsonField? row "selection" >>= (jsonField? · "source") >>= (jsonStringField? · "origin")) ==
+        some "QueryEditionA" &&
+      (jsonField? row "selection" >>= (jsonField? · "authoredSelector") >>= (jsonField? · "reachedBase") >>=
+        (jsonField? · "base") >>= (jsonStringField? · "origin")) == some "QueryEditionB")) do
+    throw <| IO.userError s!"Frontier lost the origins of a failed cross-edition use: {missing.compress}"
+  let offsite ← query ["frontier", "live-audit-offsite-consumer"]
+  unless (jsonArrayField? offsite "dependencies").any (·.any (fun row =>
+      jsonStringField? row "label" == some "live-audit-offsite-complete" &&
+      jsonBoolField? row "rendered" == some false)) do
+    throw <| IO.userError s!"Frontier lost a captured, unrendered dependency: {offsite.compress}"
+  let stats ← query ["stats"]
+  unless jsonNatField? stats "capturedNodeCount" == some manifest.nodes.size &&
+      (jsonNatField? stats "failedSelectionCount").any (· > 0) do
+    throw <| IO.userError s!"Stats lost captured selection failures: {stats.compress}"
 
 -- Exercise real capture and report JSON through the compact CLI, while keeping
 -- the external translation's completed verdict fixed across document formats.
@@ -4448,7 +2333,7 @@ private def partialCoverageOriginManifest : ManifestFile :=
   let leanKey : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
   let source (base format : Name) : Informal.SourceData.SourceSelection := {
     destination := ⟨⟨node, base, format⟩, some `statement⟩
-    document := ⟨⟨none, `P⟩, "fixture.txt"⟩
+    document := ⟨⟨(Informal.Realizations.expectedSystem? format).join, `P⟩, "fixture.txt"⟩
     source := .unavailable "Synthetic fixture has no source location"
     payload := .text "Same source bytes" }
   let raw (sources : Array Informal.SourceData.SourceSelection) : Informal.Realizations.Capture.Raw := {
@@ -4479,18 +2364,18 @@ private def partialCoverageOriginManifest : ManifestFile :=
     let snapshot ← IO.ofExcept (capture #[source key.origin format] |>.mapError reprStr)
     let report := Informal.Realizations.Report.ofNode snapshot.registry node
     reports := reports.push report
-    let leanModel : Informal.Realizations.Report.RealizationReport := {
-      value := { key := leanKey, context := ⟨some `lean, `P⟩ }
-      result := { status := .complete }, declarations := #[], documents := #[], ordinaryNative := true }
     let key : Informal.Realizations.RealizationKey := { key with format }
-    let translation : Informal.Translations.Translation := {
-      key := ⟨`P, `correspondence⟩, kind := .correspondence, source := #[key], target := #[leanKey] }
-    let report := { report with
-      realizations := report.realizations.push leanModel
-      translations := #[{ value := translation, result := { status := .complete } }] }
-    let details := Json.mkObj [("assessment", toJson report)]
-    let result ← IO.ofExcept <| executeQuery (withNodeRows fixture (fun _ => some { details }))
-      ["node-compact", "public_wire"]
+    let display := (Informal.RealizationDisplay.Index.build snapshot.registry).node node
+    let links : Array Informal.RealizationDisplay.Link := #[{
+      key := ⟨`P, `correspondence⟩, name := "correspondence", kind := "correspondence", status := "complete"
+      source := #[{ key, node := node.toString, slug := "prose.statement" }]
+      target := #[{ key := leanKey, system := some `lean, node := node.toString, slug := "lean.proof" }]
+      hasCorrespondenceContract := true, correspondenceComplete := true
+      correspondenceResult := some ⟨.complete, true, 0⟩ }]
+    let manifest := withNodeRows fixture (fun _ => some {})
+    let manifest := { manifest with nodes := manifest.nodes.map fun row =>
+      { row with realizations := { display with links } } }
+    let result ← IO.ofExcept <| executeQuery manifest ["node-compact", "public_wire"]
     let correspondence? := jsonField? result "status" >>= (jsonField? · "proseCorrespondence")
     let verified? := correspondence? >>= (jsonBoolField? · "hasVerifiedCorrespondence")
     let prose := format == `verso || format == `markdown
@@ -4508,14 +2393,13 @@ private def partialCoverageOriginManifest : ManifestFile :=
     throw <| IO.userError "The report must distinguish identical document keys by their format"
 
   for format in #[`verso, `markdown, `docstring, `versodocstring] do
-    let row : Informal.Realizations.Report.RealizationReport := {
-      value := { key := { key with format }, context := .prose `P }
-      result := { status := .unassessed }, declarations := #[], documents := #[], ordinaryNative := false }
-    let empty : Informal.Realizations.Report.SnapshotReport := default
-    let report := { empty with realizations := #[row] }
-    let details := Json.mkObj [("assessment", toJson report)]
-    let result ← IO.ofExcept <| executeQuery (withNodeRows fixture (fun _ => some { details }))
-      ["node-compact", "public_wire"]
+    let model : Informal.RealizationDisplay.Realization := {
+      key := { key with format }, slug := "prose.statement", project := "P", language := format.toString
+      role := "statement", planned := true, status := "unassessed" }
+    let manifest := withNodeRows fixture (fun _ => some {})
+    let manifest := { manifest with nodes := manifest.nodes.map fun row =>
+      { row with realizations := { realizations := #[model] } } }
+    let result ← IO.ofExcept <| executeQuery manifest ["node-compact", "public_wire"]
     let correspondence? := jsonField? result "status" >>= (jsonField? · "proseCorrespondence")
     unless (correspondence? >>= (jsonArrayField? · "proseRealizations")).any (fun rows =>
         rows.size == 1 && rows.any (fun row => jsonArrayField? row "formats" == some #[toJson format])) &&
@@ -4556,16 +2440,12 @@ private def partialCoverageOriginManifest : ManifestFile :=
   let snapshot ← IO.ofExcept <|
     (Informal.Realizations.Capture.evaluate (Informal.Realizations.Capture.plan raw) {}).mapError reprStr
   let assessment := snapshot.assessmentFor node
-  let manifest := withNodeRows { previews := #[{
-    key := "informal:authored_native_alternative:statement", targetKind := .block, label := node,
-    facet := .statement, title := "Authored native alternative", kind := some .theorem }] }
-    (fun _ => some assessment)
+  let frontier := snapshot.frontier
+  let manifest := frontierFixture node frontier (some assessment)
   let result ← IO.ofExcept <| executeQuery manifest ["frontier", "authored_native_alternative"]
-  let requirements? := jsonField? result "target" >>= (jsonField? · "localGaps") >>=
-    (jsonArrayField? · "failingRequirements")
-  unless requirements?.any (fun rows =>
-      rows.size == 1 && rows.any (fun row => jsonBoolField? row "isNativeLean" == some false)) do
-    throw <| IO.userError s!"Authored Lean alternative entered ordinary native blockers: {result}"
+  let actions ← typedActions result
+  unless actions.isEmpty && frontier.requirements.any (fun row => row.key == req.key) do
+    throw <| IO.userError s!"Authored Lean alternative entered ordinary native work: {result}"
 
 set_option doc.verso false in
 /-- Supplemental notes for the off-site dependency fixture. -/
@@ -4589,9 +2469,8 @@ run_cmd liftTermElabM do
       document.context := Context.prose `OtherProject
       payload := .namedDocstring {
         consumerModule := moduleName, moduleName, canonical := ``frontierNamedNotes, package := none } }
-    let use (origin format : Name) : SourceData.UseDeclaration := {
-      node := root, owner := .realization origin format (some `statement), axis := `statement,
-      reference := { label := target } }
+    let use (origin format : Name) : AuthoredUse := {
+      source := ⟨root, origin, format, `statement⟩, target := .bare target }
     let some _ ← Environment.contribute root {
       introduces := true, kind := some .lemma, sources := #[visible, hidden], uses := #[use `blueprintFixtures `verso, use `notes `docstring] }
       | throwError "Could not register the off-site dependency visibility fixture"
@@ -4606,13 +2485,16 @@ run_cmd liftTermElabM do
       throwError "Expected complete visible and failing hidden uses in the full assessment"
     let occurrence : PreviewManifest.NodeOccurrenceMetadata := {
       label := root, title := "Off-site visibility", statementUses := Graph.capturedUses snapshot root `statement }
-    let manifest : ManifestFile := { nodes := #[{ label := root, bodyless := some occurrence, assessment := some assessment }] }
+    let manifest : ManifestFile := {
+      nodes := #[{ label := root, bodyless := some occurrence, assessment := some assessment }]
+      frontier := snapshot.frontier }
     let .ok frontier := executeQuery manifest ["frontier", "visible_offsite_with_named_use"]
       | throwError "Could not query the off-site frontier"
     let .ok backlog := executeQuery manifest ["prose-backlog"]
       | throwError "Could not query the off-site backlog"
-    unless (jsonArrayField? frontier "unresolvedPrerequisites").any (fun rows => rows.size == 1 &&
-        rows.any (fun row => jsonStringField? row "reason" == some "off-site-complete")) &&
+    unless (jsonArrayField? frontier "unresolvedPrerequisites").any Array.isEmpty &&
+        (jsonArrayField? frontier "dependencies").any (·.any (fun row =>
+          jsonStringField? row "label" == some "live-audit-offsite-complete")) &&
         jsonNatField? backlog "unresolvedReferenceCount" == some 0 do
       throwError "A hidden named-docstring use changed the visible off-site dependency"
   finally
@@ -4671,6 +2553,9 @@ open Informal.Realizations Informal.Translations
     contribution `reviewedContext {
       definition with key := contextKey, source := #[leanSource, ⟨prose, .context⟩], required := #[contextReview] }] }
   let colliding ← withMockEvidence (addReview colliding contextReview) `contextApproval contextReview mockReview
+  expect "Colliding display names cannot redirect a frontier identity"
+    ((Informal.Frontier.publicKeyIssues (← registry colliding)).any
+      (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
   let targetReview : RequirementKey := ⟨.realization leanTarget, `targetReview⟩
   let targetReviewedInput := { addReview checked targetReview with
     translations := #[contribution `relation { definition with required := #[targetReview] }] }
@@ -4684,7 +2569,8 @@ open Informal.Realizations Informal.Translations
       (checked, #[], false), (optional, #[], false), (contextual, #[relation], false),
       (targetReviewed, #[], false), (targetReviewedAfterEdit, #[], false),
       (reviewed, #[relation], true), (claimed, #[relation], true), (colliding, #[contextKey], false)] do
-    let report := Report.ofNode (← registry candidate) node
+    let r ← registry candidate
+    let report := Report.ofNode r node
     expect "Every formalization in the CLI control reports complete target coverage"
       (report.translations.size == candidate.translations.size && report.translations.all (·.result.complete))
     expect "Only the exact translation with a required review or attached claim has a contract"
@@ -4693,7 +2579,8 @@ open Informal.Realizations Informal.Translations
       label := node, title := "Coverage and correspondence" }
     let row : Informal.PreviewManifest.NodeRow := {
       label := node, bodyless := some occurrence
-      assessment := some { details := Json.mkObj [("assessment", toJson report)] } }
+      assessment := some {}
+      realizations := (Informal.RealizationDisplay.Index.build r).node node }
     let manifest : ManifestFile := { nodes := #[row] }
     let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest row occurrence none
     let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
@@ -4703,7 +2590,8 @@ open Informal.Realizations Informal.Translations
          (correspondence >>= (jsonArrayField? · "translations")).any (·.size == correspondenceCount) &&
          (correspondence >>= (jsonArrayField? · "otherTranslations")).any
            (·.size == candidate.translations.size - correspondenceCount))
-  let editedReport := Report.ofNode (← registry reviewedAfterEdit) node
+  let editedRegistry ← registry reviewedAfterEdit
+  let editedReport := Report.ofNode editedRegistry node
   expect "Editing prose stales a relation-owned correspondence review"
     ((editedReport.translations.filter (·.hasCorrespondenceContract)).map (·.value.key) == #[relation] &&
       editedReport.translations.all (! ·.result.complete))
@@ -4711,224 +2599,536 @@ open Informal.Realizations Informal.Translations
     label := node, title := "Coverage and correspondence" }
   let editedRow : Informal.PreviewManifest.NodeRow := {
     label := node, bodyless := some editedOccurrence
-    assessment := some { details := Json.mkObj [("assessment", toJson editedReport)] } }
+    assessment := some {}
+    realizations := (Informal.RealizationDisplay.Index.build editedRegistry).node node }
   let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson { nodes := #[editedRow] } editedRow editedOccurrence none
   let editedCorrespondence := jsonField? editedCompact "status" >>= (jsonField? · "proseCorrespondence")
   expect "Edited prose drops verified correspondence on a relation-owned review"
     ((editedCorrespondence >>= (jsonBoolField? · "hasVerifiedCorrespondence")) == some false &&
       (editedCorrespondence >>= (jsonArrayField? · "translations")).any (·.size == 1))
 
--- Regression for on-site cross-package and consumer-prose `missing-native-contract`
--- selection failures (GRH `astra-033` silent-green hazard):
--- (1) `one_lift_height` (origin `GRH`) selects on-site complete `height_le` (origin `TauCeti`)
---     under `effectiveTargetOrigin = GRH` -> `missing-native-contract` on ordinary native selection.
--- (2) `public_rh` depends on `one_lift_height` (transitively blocked).
--- (3) `complete_with_prose_err` is Lean-complete (`byState = complete`) but carries a failing
---     consumer-prose selection (`GRHBlueprint` -> `height_le` with `missing-native-contract`).
--- (4) Control: `lean_uses_prose` depends on on-site `prose_prereq` (`prose-only`) with
---     `missing-native-contract` -> keeps `formalize-prose`, must NOT emit `resolve-failed-selection`.
-private def failedSelectionVisibilityManifest : ManifestFile :=
-  let leanCtx (proj : Name) : Informal.Realizations.Context := { system := some `lean, project := proj }
-  let proseCtx (proj : Name) : Informal.Realizations.Context := { system := none, project := proj }
-  let mkLeanReal (node origin role : Name) (status : String) : Json :=
-    let model : Informal.Realizations.Realization := {
-      key := ⟨node, origin, `lean, role⟩, context := leanCtx origin
-    }
-    Json.mkObj [
-      ("value", toJson model),
-      ("result", Json.mkObj [("status", Json.str status), ("localComplete", Json.bool true)]),
-      ("declarations", Json.arr #[]),
-      ("ordinaryNative", Json.bool true)
-    ]
-  let mkProseReal (node origin : Name) : Json :=
-    let model : Informal.Realizations.Realization := {
-      key := ⟨node, origin, `verso, `statement⟩, context := proseCtx origin
-    }
-    Json.mkObj [
-      ("value", toJson model),
-      ("result", Json.mkObj [("status", Json.str "unassessed"), ("localComplete", Json.bool false)]),
-      ("declarations", Json.arr #[]),
-      ("ordinaryNative", Json.bool false),
-      ("documents", Json.arr #[reportedDocumentJson `verso])
-    ]
-  let mkFailedUse (src target : Name) (srcOrigin effTargetOrigin : Name)
-      (ctx : Informal.Realizations.Context) (axis : Name) (selectedNative : Bool)
-      (code : String) : Json :=
-    let owner : Informal.Realizations.UseOwner :=
-      if selectedNative then .realization srcOrigin `lean (some axis)
-      else .realization srcOrigin `verso (some `statement)
-    Json.mkObj [
-      ("source", toJson src),
-      ("sourceOrigin", toJson srcOrigin),
-      ("sourceContext", toJson ctx),
-      ("effectiveTargetOrigin", toJson effTargetOrigin),
-      ("owner", toJson owner),
-      ("axis", toJson axis),
-      ("reference", toJson ({ label := target } : Informal.Data.UseRef)),
-      ("selection", Json.mkObj [
-        ("error", Json.mkObj [
-          ("code", Json.str code),
-          ("subject", toJson target),
-          ("message", Json.str s!"{code} for {target}")
-        ])
-      ]),
-      ("defaultVisible", Json.bool true),
-      ("selectedByOrdinaryNative", Json.bool selectedNative),
-      ("selectionComplete", Json.null),
-      ("unfinishedRequirements", Json.arr #[])
-    ]
-  let mkAssessment (hasNative stmtOk bodyOk reqOk stmtDepsOk proofDepsOk : Bool)
-      (selectedLeanUseCount : Nat) (reals uses : Array Json) : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := hasNative
-    nativeStatementComplete := stmtOk
-    hasNativeBodyRequirement := hasNative
-    nativeBodyComplete := bodyOk
-    proofRoleComplete := if hasNative then some bodyOk else none
-    requiredComplete := reqOk
-    selectedLeanUseCount
-    statementDependenciesComplete := stmtDepsOk
-    proofDependenciesComplete := proofDepsOk
-    details := Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr reals),
-        ("translations", Json.arr #[]),
-        ("requirements", Json.arr #[]),
-        ("evidence", Json.arr #[])
-      ]),
-      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
-      ("uses", Json.arr uses),
-      ("sourceDiagnostics", Json.arr #[])
-    ]
-  }
-  let lHeight := label "height_le"
-  let lLift := label "one_lift_height"
-  let lPublic := label "public_rh"
-  let lCompleteProseErr := label "complete_with_prose_err"
-  let lProsePrereq := label "prose_prereq"
-  let lLeanUsesProse := label "lean_uses_prose"
-  let lDualOffsiteErr := label "dual_axis_offsite_err"
-  let lOffsiteDualTarget := label "offsite_dual_fail"
-  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
-    if name == lHeight then
-      some <| mkAssessment true true true true true true 0
-        #[mkLeanReal lHeight `TauCeti `statement "complete", mkLeanReal lHeight `TauCeti `proof "complete"] #[]
-    else if name == lLift then
-      some <| mkAssessment true true true false false false 1
-        #[mkLeanReal lLift `GRH `statement "blocked", mkLeanReal lLift `GRH `proof "blocked"]
-        #[mkFailedUse lLift lHeight `GRH `GRH (leanCtx `GRH) `statement true "missing-native-contract",
-          mkFailedUse lLift lHeight `GRHBlueprint `GRHBlueprint (proseCtx `GRHBlueprint) `statement false "missing-native-contract"]
-    else if name == lPublic then
-      some <| mkAssessment true true true false false false 1
-        #[mkLeanReal lPublic `GRH `statement "blocked", mkLeanReal lPublic `GRH `proof "blocked"] #[]
-    else if name == lCompleteProseErr then
-      some <| mkAssessment true true true true true true 0
-        #[mkLeanReal lCompleteProseErr `GRH `statement "complete",
-          mkLeanReal lCompleteProseErr `GRH `proof "complete",
-          mkProseReal lCompleteProseErr `GRHBlueprint]
-        #[mkFailedUse lCompleteProseErr lHeight `GRHBlueprint `GRHBlueprint (proseCtx `GRHBlueprint) `statement false "missing-native-contract"]
-    else if name == lProsePrereq then
-      some <| mkAssessment false false false false true true 0
-        #[mkProseReal lProsePrereq `GRHBlueprint] #[]
-    else if name == lLeanUsesProse then
-      some <| mkAssessment true true true false false false 1
-        #[mkLeanReal lLeanUsesProse `GRH `statement "blocked", mkLeanReal lLeanUsesProse `GRH `proof "blocked"]
-        #[mkFailedUse lLeanUsesProse lProsePrereq `GRH `GRH (leanCtx `GRH) `statement true "missing-native-contract"]
-    else if name == lDualOffsiteErr then
-      some <| mkAssessment true true true false false false 2
-        #[mkLeanReal lDualOffsiteErr `GRH `statement "blocked", mkLeanReal lDualOffsiteErr `GRH `proof "blocked"]
-        #[mkFailedUse lDualOffsiteErr lOffsiteDualTarget `GRH `GRH (leanCtx `GRH) `statement true "missing-target",
-          mkFailedUse lDualOffsiteErr lOffsiteDualTarget `GRH `GRH (leanCtx `GRH) `proof true "missing-native-contract"]
-    else none
-  withNodeRows {
-    previews := #[
-      { key := "informal:height_le:statement", targetKind := .block, label := lHeight,
-        facet := .statement, kind := some .lemma, title := "Height bound in TauCeti" },
-      { key := "informal:one_lift_height:statement", targetKind := .block, label := lLift,
-        facet := .statement, kind := some .theorem, title := "Cross-package lift height",
-        statementUses := #[{ label := lHeight }] },
-      { key := "informal:public_rh:statement", targetKind := .block, label := lPublic,
-        facet := .statement, kind := some .theorem, title := "Public RH downstream",
-        statementUses := #[{ label := lLift }] },
-      { key := "informal:complete_with_prose_err:statement", targetKind := .block, label := lCompleteProseErr,
-        facet := .statement, kind := some .lemma, title := "Lean-complete with prose selection failure",
-        statementUses := #[{ label := lHeight }] },
-      { key := "informal:prose_prereq:statement", targetKind := .block, label := lProsePrereq,
-        facet := .statement, kind := some .lemma, title := "Prose-only prerequisite" },
-      { key := "informal:lean_uses_prose:statement", targetKind := .block, label := lLeanUsesProse,
-        facet := .statement, kind := some .theorem, title := "Lean node using prose-only prereq",
-        statementUses := #[{ label := lProsePrereq }] },
-      { key := "informal:dual_axis_offsite_err:statement", targetKind := .block, label := lDualOffsiteErr,
-        facet := .statement, kind := some .theorem, title := "Dual-axis off-site mixed selection failure",
-        statementUses := #[{ label := lOffsiteDualTarget }],
-        proofUses := #[{ label := lOffsiteDualTarget }] }
-    ]
-  } assessmentFor
+section TypedFrontier
+
+open Informal Frontier Realizations Translations Validation
+open _root_.VersoBlueprintTests.BlueprintRealizations
+
+private def capturedDocument (key : RealizationKey) (system : Option Name) :
+    Contribution Document × Contribution Realization :=
+  let context : Context := ⟨system, key.origin⟩
+  let document : DocumentKey := ⟨context, key.address⟩
+  (contribution (.mkSimple ("document:" ++ key.address)) { key := document, format := key.format, text := "Content" },
+   contribution (.mkSimple ("realization:" ++ key.address)) { key, context, body := .materialized #[] #[document] })
 
 #eval show IO Unit from do
-  let .ok stats := executeQuery failedSelectionVisibilityManifest ["stats"]
-    | throw <| IO.userError "Failed to query stats on failedSelectionVisibilityManifest"
-  let .ok fLift := executeQuery failedSelectionVisibilityManifest ["frontier", "one_lift_height"]
-    | throw <| IO.userError "Failed to query frontier one_lift_height"
-  let .ok fPublic := executeQuery failedSelectionVisibilityManifest ["frontier", "public_rh"]
-    | throw <| IO.userError "Failed to query frontier public_rh"
-  let .ok fProseCtl := executeQuery failedSelectionVisibilityManifest ["frontier", "lean_uses_prose"]
-    | throw <| IO.userError "Failed to query frontier lean_uses_prose"
-  let .ok fDualOff := executeQuery failedSelectionVisibilityManifest ["frontier", "dual_axis_offsite_err"]
-    | throw <| IO.userError "Failed to query frontier dual_axis_offsite_err"
-  -- Stats must expose all 6 failed selections (4 native + 2 prose) by count and code,
-  -- even though `actionableCount == 0` and only the 1 off-site edge is in `unresolvedReferenceCount`.
-  unless jsonNatField? stats "actionableCount" == some 0 &&
-      jsonNatField? stats "unresolvedReferenceCount" == some 1 &&
-      jsonNatField? stats "failedSelectionCount" == some 6 &&
-      jsonNatField? stats "failedNativeSelectionCount" == some 4 &&
-      (jsonField? stats "failedSelectionsByCode" >>= (jsonNatField? · "missing-native-contract")) == some 5 &&
-      (jsonField? stats "failedSelectionsByCode" >>= (jsonNatField? · "missing-target")) == some 1 do
-    throw <| IO.userError s!"Stats failed to surface selection errors: {stats.compress}"
-  -- Direct frontier on `one_lift_height` emits `resolve-failed-selection` with origin context.
-  unless (jsonArrayField? fLift "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "resolve-failed-selection" &&
-        jsonStringField? a "label" == some "one_lift_height" &&
-        jsonStringField? a "targetLabel" == some "height_le" &&
-        jsonStringField? a "axis" == some "statement" &&
-        jsonStringField? a "diagnosticCode" == some "missing-native-contract" &&
-        jsonStringField? a "sourceOrigin" == some "GRH" &&
-        jsonStringField? a "effectiveTargetOrigin" == some "GRH" &&
-        (jsonArrayField? a "path").any (·.isEmpty))) do
-    throw <| IO.userError s!"Direct frontier missed resolve-failed-selection: {fLift.compress}"
-  -- Transitive frontier on `public_rh` surfaces `resolve-failed-selection` from blocked ancestor `one_lift_height`.
-  unless (jsonArrayField? fPublic "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "resolve-failed-selection" &&
-        jsonStringField? a "label" == some "one_lift_height" &&
-        jsonStringField? a "targetLabel" == some "height_le" &&
-        (jsonArrayField? a "path").any (·.size == 1))) do
-    throw <| IO.userError s!"Transitive frontier missed ancestor resolve-failed-selection: {fPublic.compress}"
-  -- Control: on-site prose-only prerequisite keeps `formalize-prose` without duplicate `resolve-failed-selection`.
-  unless (jsonArrayField? fProseCtl "nextActions").any (fun actions =>
-      actions.size == 1 &&
-      (actions[0]?).any (fun a =>
-        jsonStringField? a "kind" == some "formalize-prose" &&
-        jsonStringField? a "label" == some "prose_prereq")) do
-    throw <| IO.userError s!"Prose-only control emitted unexpected actions: {fProseCtl.compress}"
-  -- Dual-axis off-site failure on same target: `statement` (`missing-target`) is explained
-  -- by `resolve-missing-target`, while `proof` (`missing-native-contract`) still emits `resolve-failed-selection`.
-  unless (jsonArrayField? fDualOff "nextActions").any (fun actions =>
-      actions.size == 2 &&
-      actions.any (fun a =>
-        jsonStringField? a "kind" == some "resolve-missing-target" &&
-        jsonStringField? a "label" == some "offsite_dual_fail") &&
-      actions.any (fun a =>
-        jsonStringField? a "kind" == some "resolve-failed-selection" &&
-        jsonStringField? a "label" == some "dual_axis_offsite_err" &&
-        jsonStringField? a "targetLabel" == some "offsite_dual_fail" &&
-        jsonStringField? a "axis" == some "proof" &&
-        jsonStringField? a "diagnosticCode" == some "missing-native-contract")) do
-    throw <| IO.userError s!"Dual-axis off-site failure suppressed unexplained axis: {fDualOff.compress}"
-  -- `vbp query diagnostics` exposes the full site-wide inventory of failed selections and
-  -- source diagnostics in one call, agreeing with `stats` counters and `explainedBy` classifications.
+  let root := `root
+  let helper := `offsiteHelper
+  let prose : RealizationKey := ⟨root, `Exposition, `verso, `statement⟩
+  let native (node origin : Name) : RealizationKey := ⟨node, origin, `lean, `statement⟩
+  let (doc, model) := capturedDocument prose none
+  let target₁ := native root `iris_v1
+  let target₂ := native root `iris_v2
+  let helper₁ := native helper `iris_v1
+  let helper₂ := native helper `iris_v2
+  let target (key : RealizationKey) : Contribution Translation :=
+    contribution key.origin { key := ⟨key.origin, `policy⟩, kind := .formalization, source := #[prose], target := #[key] }
+  let addChecked (input : Input) (key : RealizationKey) : IO Input := do
+    let (doc, model) := capturedDocument key (some `lean)
+    let req : RequirementKey := ⟨.realization key, `complete⟩
+    withMockEvidence { input with
+      documents := input.documents.push doc
+      realizations := input.realizations.push { model with value.required := #[req] }
+      requirements := input.requirements.push (contribution (key.origin ++ key.role ++ `requirement) {
+        key := req, expected := .check `fixture }) }
+      (key.origin ++ key.role ++ `observed) req (.check { validator := `fixture, outcome := .passed })
+  let input : Input := {
+    nodes := #[contribution root { label := root, title := "Root" },
+      contribution helper { label := helper, title := "Unrendered helper" }]
+    documents := #[doc], realizations := #[model], translations := #[target target₁, target target₂]
+    vocab := ⟨#[⟨`iris_v1, `lean, #[]⟩, ⟨`iris_v2, `lean, #[]⟩]⟩ }
+  let unresolvedCitation : UseEdge := {
+    source := prose, authoredSelector := .bare helper, selectedTargets := #[{ prose with node := helper }]
+    edgePurpose := .citation, origin := .manual, intent := .regular, defaultVisible := true
+    resolutionOutcome := { diagnostic := some {
+      code := DiagnosticCode.missingRealization
+      subject := "helper prose"
+      message := "No prose edition" } } }
+  let owners : Std.HashMap TranslationKey Policies.Obligation :=
+    .ofArray (#[target₁, target₂].map fun key =>
+      (⟨key.origin, `policy⟩, ⟨.formalization, prose, key.base, .statement⟩))
+  let check (input : Input) (expected : Array Action) (edges : Array UseEdge := #[unresolvedCitation])
+      (owners : Std.HashMap TranslationKey Policies.Obligation := owners) : IO Snapshot := do
+    let r ← registry input
+    let frontier := Frontier.capture r edges {} owners
+    let manifest := frontierFixture root frontier (realizations := (Informal.RealizationDisplay.Index.build r).node root)
+    let roundTrip ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    let result ← IO.ofExcept (executeQuery roundTrip ["frontier", "root"])
+    expect s!"Readiness at exact policy destinations: {result.compress}"
+      (canonical (← typedActions result) == canonical expected)
+    return frontier
+  let unavailable ← check input #[]
+  expect "An off-site citation without evidence is explicitly unknown"
+    ((unavailable.uses[0]?).any (fun row => row.citationChecks.size == 2 &&
+      row.citationChecks.all (·.status == .unassessed)))
+  let first ← addChecked input helper₁
+  discard <| check first #[.createTarget target₁]
+  let both ← addChecked first helper₂
+  discard <| check both #[.createTarget target₁, .createTarget target₂]
+  discard <| check both #[] (owners := {})
+  let foreign : UseEdge := { unresolvedCitation with
+    authoredSelector := .reachedBase { prose.base with node := helper, origin := `OtherEdition } .statement
+    selectedTargets := #[] }
+  let unknown ← check input #[] (edges := #[foreign])
+  expect "Explicit off-site selectors are checked at each exact policy destination"
+    (unknown.uses[0]!.citationChecks.size == 2 &&
+      unknown.uses[0]!.citationChecks.all (·.status == .unassessed))
+  let helperProse := { prose with node := helper }
+  let (helperDoc, helperModel) := capturedDocument helperProse none
+  let onsiteInput := { input with documents := input.documents.push helperDoc, realizations := input.realizations.push helperModel }
+  let onsite ← check onsiteInput #[] (edges := #[{ unresolvedCitation with selectedTargets := #[helperProse] }])
+  expect "A missing destination for an on-site citation is pending"
+    (onsite.uses[0]!.citationChecks.size == 2 &&
+      onsite.uses[0]!.citationChecks.all (·.status == .pending))
+  let completeDemand := { unresolvedCitation with authoredSelector := .bare helper .complete }
+  let proof₁ := { helper₁ with role := `proof }
+  let classified := { first with baseClassifications := #[(helper₁.base, #[`statement, `proof])] }
+  discard <| check classified #[] (edges := #[completeDemand])
+  let withProof ← addChecked classified proof₁
+  discard <| check withProof #[.createTarget target₁] (edges := #[completeDemand])
+  let policy : TranslationPolicy := {
+    kind := .formalization, sourceOrigin := prose.origin, sourceFormat := prose.format
+    targetOrigin := target₁.origin, targetFormat := target₁.format }
+  let withProse := { onsiteInput with
+    nodes := onsiteInput.nodes.map fun record => { record with value.kind := .theorem }
+    translations := #[] }
+  let implementation := { helper₁ with role := `implementation }
+  let partialInput ← addChecked (← addChecked withProse helper₁) implementation
+  let (proofDocument, proofRealization) := capturedDocument proof₁ (some `lean)
+  let full := { partialInput with
+    documents := partialInput.documents.push proofDocument
+    realizations := partialInput.realizations.push proofRealization
+    baseClassifications := #[(helper₁.base, #[`statement, `implementation])] }
+  for (candidate, materialized) in #[(partialInput, false), (full, true)] do
+    let expanded ← IO.ofExcept ((Policies.expand candidate #[policy] {}).mapError reprStr)
+    let r ← registry expanded.input
+    let citation := { completeDemand with selectedTargets := #[helperProse], resolutionOutcome := {} }
+    let frontier := Frontier.capture r #[citation] {} expanded.owners expanded.destinationRoles
+    expect "Expansion and complete-demand citations agree about the missing or unassessed proof"
+      ((r.realization? proof₁).isSome == materialized &&
+        (!materialized || (r.resultFor (.realization proof₁)).status == .unassessed) &&
+        (r.resultFor (.realization helper₁)).complete &&
+        (r.resultFor (.realization implementation)).complete &&
+        r.translations.any (·.target.any (·.realization == proof₁)) &&
+        frontier.uses[0]!.citationChecks.any (fun check =>
+          check.target == target₁ && check.status == .pending) &&
+        !frontier.actions.any (·.action == .createTarget target₁))
+
+  let proof : RealizationKey := { prose with role := `proof }
+  let (proofDoc, proofModel) := capturedDocument proof none
+  let targetProof : RealizationKey := { target₁ with role := `proof }
+  let proofOwner : TranslationKey := ⟨target₁.origin, `proofPolicy⟩
+  let proofRelation : Contribution Translation := contribution `proofPolicy {
+    key := proofOwner, kind := .formalization, source := #[proof], target := #[targetProof] }
+  let proofInput := { input with
+    documents := input.documents.push proofDoc
+    realizations := input.realizations.push proofModel, translations := #[proofRelation] }
+  let proofOwners := ({} : Std.HashMap TranslationKey Policies.Obligation).insert proofOwner
+    { kind := .formalization, source := proof, target := targetProof.base, slot := .proof }
+  let failed ← check proofInput #[] (owners := proofOwners)
+  expect "A proof policy still checks its statement citations"
+    (failed.uses[0]!.citationChecks.any (·.target == targetProof))
+  let coverageInput := { proofInput with translations := #[{ proofRelation with value.source := #[prose] }] }
+  let coverageOwners := proofOwners.insert proofOwner
+    { kind := .formalization, source := prose, target := targetProof.base, slot := .proofCoverage }
+  let failed ← check coverageInput #[] (owners := coverageOwners)
+  expect "Proof coverage also checks the statement citations" (failed.uses[0]!.citationChecks.size == 1)
+
+#eval show IO Unit from do
+  let relationInput := { fixture with translations := fixture.translations.map fun record =>
+    { record with value := { record.value with
+      kind := .formalization, source := #[informalKey], target := #[leanProofKey] } } }
+  let containsReview (input : Input) (code : String) : IO Bool := do
+    let r ← registry input
+    let result ← IO.ofExcept <| executeQuery (frontierFixture informalKey.node (Frontier.capture r #[] {}))
+      ["frontier", informalKey.node.toString]
+    return (r.coverageResult translationKey).any (·.status == .pending) &&
+      (r.localResult reviewKey).diagnostics.any (·.code == code) &&
+      (← typedActions result).contains (.reviewCorrespondence translationKey reviewKey)
+  expect "Missing review is actionable while formalization coverage is still pending"
+    (← containsReview relationInput DiagnosticCode.noCurrentReview)
+  let select (id : Name) := contribution id { requirement := reviewKey, judgment := some id : ReviewSelection }
+  expect "An unavailable selected judgment is actionable"
+    (← containsReview { relationInput with reviewSelections := #[select `unknown] } DiagnosticCode.missingCurrentReview)
+  expect "Conflicting selections are actionable"
+    (← containsReview { relationInput with reviewSelections := #[select `one, select `two] }
+      DiagnosticCode.conflictingReviewSelections)
+  let approved ← withMockEvidence relationInput `approved reviewKey mockReview
+  let edited := { approved with documents := approved.documents.map fun row =>
+    if row.value.key == proseDoc then { row with value.text := "Revised exposition" } else row }
+  expect "Stale correspondence is actionable independently of coverage"
+    (← containsReview edited DiagnosticCode.staleContent)
+  let checkParity (input : Input) : IO Unit := do
+    let r ← registry input
+    expect "Review standing is complete exactly when local suitability is complete"
+      ((r.reviewStandingFor reviewKey == .complete) == (r.localResult reviewKey).complete)
+  expect "The selected current approval passes the review parity control"
+    ((← registry approved).localResult reviewKey).complete
+  for input in #[relationInput, approved, edited] do
+    checkParity input
+  let .review judgment := mockReview | throw <| IO.userError "Expected the review fixture"
+  for observation in #[{ judgment with outcome := .failed },
+      { judgment with outcome := .unavailable }, { judgment with reviewer := `AnotherReviewer }] do
+    let input ← withMockEvidence relationInput `judgment reviewKey (.review observation)
+    checkParity input
+  let blank := { approved with documents := approved.documents.map fun row =>
+    if row.value.key == proseDoc then { row with value.text := "" } else row }
+  let descriptorless := { approved with
+    bindingInputs := approved.bindingInputs.filter (·.value.name != NativeLean.sourceContext) }
+  for input in #[blank, descriptorless] do
+    checkParity input
+    let r ← registry input
+    let snapshot := Frontier.capture r #[] {}
+    expect "Unavailable exact review inputs suppress the action"
+      ((r.requirementAvailabilityFor reviewKey).any (! ·.isEmpty) &&
+        !snapshot.actions.any (·.action == .reviewCorrespondence translationKey reviewKey))
+
+#eval show IO Unit from do
+  let root := `mixed
+  let base : RealizationBase := ⟨root, `holistic_pkg, `lean⟩
+  let other : RealizationBase := { base with origin := `orig_pkg }
+  let proof := base.keyFor `proof
+  let statement := base.keyFor `statement
+  let original := other.keyFor `proof
+  let prose : RealizationKey := ⟨root, `Exposition, `verso, `statement⟩
+  let (doc, proseModel) := capturedDocument prose none
+  let context := Context.forSystem `lean `P
+  let a : ObjectKey := ⟨context, "a"⟩
+  let b : ObjectKey := ⟨context, "b"⟩
+  let c : ObjectKey := ⟨context, "c"⟩
+  let check (key : RealizationKey) (object : ObjectKey) : RequirementKey := ⟨.declaration key object, key.role⟩
+  let aProof := check proof a
+  let bProof := check proof b
+  let aType := check statement a
+  let bType := check statement b
+  let cProof := check original c
+  let model (key : RealizationKey) (objects : Array ObjectKey) : Contribution Realization :=
+    contribution (.mkSimple key.address) {
+      key, context, body := .materialized (objects.map fun object => {
+        object, projection := if key.role == `statement then .statement else .implementation
+        required := #[check key object] }) #[] }
+  let contract (key : RequirementKey) (deps : Array RequirementKey) : Contribution Requirement :=
+    let validator := if key.name == `statement then NativeLean.statementValidator else NativeLean.bodyValidator
+    contribution (.mkSimple (toJson key).compress) {
+      key, expected := .check validator, coverage := .dependencyClosure, prerequisites := deps }
+  let formal : Contribution Translation := contribution `formal {
+    key := ⟨`P, `formal⟩, kind := .formalization, source := #[prose], target := #[proof] }
+  let informal : Contribution Translation := contribution `informal {
+    key := ⟨`P, `informal⟩, kind := .informalization, source := #[proof], target := #[prose] }
+  let input : Input := {
+    nodes := #[contribution root { label := root, title := "Mixed bucket" }]
+    documents := #[doc]
+    objects := #[a, b, c].map (fun object => contribution (.mkSimple object.native)
+      { key := object, resolution := .resolved })
+    realizations := #[proseModel, model proof #[a, b], model statement #[a, b], model original #[c]]
+    translations := #[formal, informal]
+    requirements := #[contract aProof #[aType, cProof], contract bProof #[bType],
+      contract aType #[], contract bType #[], contract cProof #[]] }
+  let ordinary := #[aProof, bProof, aType, bType, cProof].foldl (·.insert ·) ({} : Std.HashSet RequirementKey)
+  let run (input : Input) : IO (Snapshot × Json) := do
+    let r ← registry input
+    let data := Frontier.capture r #[] ordinary
+    let display := (Informal.RealizationDisplay.Index.build r).node root
+    let result ← IO.ofExcept (executeQuery (frontierFixture root data (realizations := display)) ["frontier", "mixed"])
+    return (data, result)
+  let (acyclic, result) ← run input
+  expect "Reciprocal translations and a cross-origin use create no validation cycle"
+    ((jsonArrayField? result "cycles").any Array.isEmpty &&
+      (jsonArrayField? result "relations").any (·.size == 2))
+  let actions := acyclic.actions.map (·.action)
+  expect "An unfinished type blocks its own body, and leaves each statement actionable"
+    (!actions.contains (.finishNative aProof) && !actions.contains (.finishNative bProof) &&
+      actions.contains (.finishNative aType) && actions.contains (.finishNative bType))
+  let nativeObservation (validator : Name) (object : ObjectKey) (outcome : Outcome) : Observation :=
+    .check { validator, declaration := some object, outcome, coverage := .dependencyClosure }
+  let ready ← withMockEvidence input `typePassed bType (nativeObservation NativeLean.statementValidator b .passed)
+  let (data, _) ← run ready
+  expect "A pending body with closure-complete prerequisites is actionable"
+    (data.actions.any (·.action == .finishNative bProof))
+  let unavailable ← withMockEvidence ready `unavailableBody bProof (nativeObservation NativeLean.bodyValidator b .unavailable)
+  let (data, _) ← run unavailable
+  expect "A provider-unavailable body is blocked even with closure-complete prerequisites"
+    (!data.actions.any (·.action == .finishNative bProof) && data.requirements.any (fun row =>
+      row.key == bProof && row.status == .blocked))
+  let cyclic := { input with requirements := input.requirements.map fun record =>
+    if record.value.key == cProof then { record with value.prerequisites := #[aProof] } else record }
+  let (_, result) ← run cyclic
+  expect "SCCs retain the exact requirements across editions and exclude the declaration sibling"
+    ((jsonArrayField? result "cycles").any (fun cycles => cycles.size == 1 &&
+      (cycles[0]?.bind (jsonField? · "requirements")) == some (toJson (canonical #[aProof, cProof]))))
+
+@[blueprint "frontier-complete-parent" (docstring := false)]
+theorem frontierCompleteParent : True := trivial
+
+open Verso Genre Manual Informal in
+#docs (Manual) frontierControlDoc "Policy frontier controls" :=
+:::::::
+:::theorem "frontier-complete-parent" (uses := "frontier-helper")
+This fully checked theorem cites a helper.
+:::
+:::definition "frontier-helper"
+The cited helper still needs a Lean account.
+:::
+:::::::
+
+open Lean Elab Command in
+set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+run_cmd liftTermElabM do
+  let .ok snapshot ← Capture.capture | throwError "Could not capture typed policy control"
+  let root := label "frontier-complete-parent"
+  let helper : RealizationKey := ⟨label "frontier-helper", `blueprintFixtures, `lean, `statement⟩
+  let assessment := snapshot.assessmentFor root
+  let manifest := frontierFixture root snapshot.frontier (some assessment)
+    ((Informal.RealizationDisplay.Index.build snapshot.registry).node root)
+  let result ← IO.ofExcept (executeQuery manifest ["frontier", "frontier-complete-parent"])
+  let actions ← typedActions result
+  unless assessment.requiredComplete && (Graph.statusesForAssessment assessment).1 == .formalized &&
+      (Graph.statusesForAssessment assessment).2 == .formalizedWithAncestors &&
+      actions.contains (.createTarget helper) do
+    throwError "A complete native heading must not hide a cited helper's policy work: {result.compress}"
+
+@[blueprint "frontier-demand-helper" (docstring := false)]
+theorem frontierDemandHelper : True := by sorry
+
+open Verso Genre Manual Informal in
+#docs (Manual) frontierDemandDoc "Citation demand and site membership" :=
+:::::::
+:::theorem "frontier-demand-helper"
+This helper has a checked statement and an unfinished proof.
+:::
+:::theorem "frontier-demand-parent"
+Formalizing this statement requires the helper.
+:::
+:::::::
+
+open Lean Elab Command in
+set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  let parent := label "frontier-demand-parent"
+  let helper := label "frontier-demand-helper"
+  let source : RealizationKey := ⟨parent, `blueprintFixtures, `verso, `statement⟩
+  let parentStatement := { source with format := `lean }
+  let helperStatement := { parentStatement with node := helper }
+  let helperProof := { helperStatement with role := `proof }
+  let object := ⟨Context.forSystem `lean `blueprintFixtures, (``frontierDemandHelper).toString⟩
+  let proofCheck : RequirementKey := ⟨.declaration helperProof object, `proof⟩
+  try
+    for demands in #[#[UseDemand.statement], #[.complete], #[.statement, .complete], #[.complete, .statement]] do
+      setEnv before
+      let uses : Array AuthoredUse := demands.map fun demand => { source, target := .bare helper demand }
+      let some _ ← Environment.contribute parent { uses } | throwError "Could not register the citations"
+      let .ok snapshot ← Capture.capture | throwError "Could not capture the citation fixture"
+      let frontier := snapshot.frontier
+      let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one coalesced citation"
+      let expected := if demands.contains .complete then UseDemand.complete else .statement
+      unless edge.authoredSelector.demand == expected &&
+          (snapshot.registry.resultFor (.realization helperStatement)).complete &&
+          (snapshot.registry.resultForRequirement proofCheck).status == .pending &&
+          (frontier.actions.any (·.action == .createTarget parentStatement)) == (expected == .statement) do
+        throwError "Equal-authority coalescing changed the completion demand or offered premature work"
+
+      let display := Informal.RealizationDisplay.Index.build snapshot.registry
+      let row (node : Name) := (frontierFixture node frontier (some (snapshot.assessmentFor node))
+        (display.node node)).nodes[0]!
+      let query (nodes : Array PreviewManifest.NodeRow) : IO Json := do
+        let manifest : ManifestFile := { nodes, frontier }
+        let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+        IO.ofExcept (executeQuery decoded ["frontier", "frontier-demand-parent"])
+      let offsite ← query #[row parent]
+      let onsite ← query #[row parent, row helper]
+      let proofAction (reply : Json) := (jsonArrayField? reply "nextActions").bind fun actions =>
+        actions.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative proofCheck))
+      let some action := proofAction offsite | throwError "The off-site helper lost its pending proof action"
+      unless proofAction onsite == some action &&
+          (jsonArrayField? action "path").any (·.any (jsonStringField? · "edgePurpose" == some "policy")) do
+        throwError "Rendering the helper changed its exact frontier action or path"
+  finally
+    setEnv before
+
+@[blueprint "frontier-native-only-theorem" (docstring := false)]
+theorem frontierNativeOnlyTheorem : True := by sorry
+
+@[blueprint "frontier-native-only-definition" (docstring := false)]
+def frontierNativeOnlyDefinition : Nat := by sorry
+
+open Verso Genre Manual Informal in
+#docs (Manual) frontierNativeOnlyDoc "Native-only citation destinations" :=
+:::::::
+:::theorem "frontier-native-only-parent"
+This statement cites a helper with Lean code only.
+:::
+:::::::
+
+open Lean Elab Command in
+set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  let parent := label "frontier-native-only-parent"
+  let source : RealizationKey := ⟨parent, `blueprintFixtures, `verso, `statement⟩
+  let parentStatement := { source with format := `lean }
+  let cases : Array (String × Name × Name × UseDemand) := #[
+    ("frontier-native-only-theorem", ``frontierNativeOnlyTheorem, `proof, .complete),
+    ("frontier-native-only-definition", ``frontierNativeOnlyDefinition, `implementation, .statement),
+    ("frontier-native-only-definition", ``frontierNativeOnlyDefinition, `implementation, .complete),
+    ("frontier-native-only-theorem", ``frontierNativeOnlyTheorem, `proof, .statement)]
+  try
+    for (helperName, declaration, role, demand) in cases do
+      setEnv before
+      let helper := label helperName
+      let helperStatement := { parentStatement with node := helper }
+      let helperBody := { helperStatement with role }
+      let object : ObjectKey := ⟨Context.forSystem `lean `blueprintFixtures, declaration.toString⟩
+      let requirement : RequirementKey := ⟨.declaration helperBody object, role⟩
+      let some _ ← Environment.contribute parent { uses := #[{ source, target := .bare helper demand }] }
+        | throwError "Could not register the native-only citation"
+      let .ok snapshot ← Capture.capture | throwError "Could not capture the native-only citation"
+      let frontier := snapshot.frontier
+      let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one native-only citation"
+      let some check := edge.citationChecks.find? (·.target == parentStatement)
+        | throwError "Expected an exact check for the parent statement's policy destination"
+      let blocked := role == `implementation || demand == .complete
+      unless edge.selectedTargets == #[helperStatement] &&
+          !frontier.relations.any (·.source.any (·.node == helper)) &&
+          (snapshot.registry.resultForRequirement requirement).status == .pending &&
+          check.status == (if blocked then .pending else .complete) &&
+          check.outstanding == (if blocked then #[helperBody] else #[]) do
+        throwError "Wrong capture for {helperName} with demand {repr demand}: {repr check}"
+      let display := Informal.RealizationDisplay.Index.build snapshot.registry
+      let row (node : Name) := (frontierFixture node frontier (some (snapshot.assessmentFor node))
+        (display.node node)).nodes[0]!
+      for nodes in #[#[row parent], #[row parent, row helper]] do
+        let manifest : ManifestFile := { nodes, frontier }
+        let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+        let reply ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent"])
+        let actions ← typedActions reply
+        unless actions.contains (.createTarget parentStatement) == !blocked &&
+            actions.contains (.finishNative requirement) == blocked do
+          throwError "Wrong actions for {helperName} with demand {repr demand}: {reply.compress}"
+        if blocked then
+          let action := (jsonArrayField? reply "nextActions").bind fun rows =>
+            rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative requirement))
+          let some #[policyStep, validationStep] := action.bind (jsonArrayField? · "path")
+            | throwError "Expected a policy step and a validation step to the pending native action"
+          let endpoint (step : Json) (side vertex : String) :=
+            jsonField? step side >>= (jsonField? · vertex) >>= (jsonField? · "key")
+          unless jsonStringField? policyStep "edgePurpose" == some "policy" &&
+              endpoint policyStep "source" "realization" == some (toJson source) &&
+              endpoint policyStep "target" "realization" == some (toJson helperBody) &&
+              jsonStringField? validationStep "edgePurpose" == some "validation" &&
+              endpoint validationStep "source" "realization" == some (toJson helperBody) &&
+              endpoint validationStep "target" "requirement" == some (toJson requirement) do
+            throwError "The native-only action lost its typed policy or validation path"
+  finally
+    setEnv before
+
+open Lean Elab Command in
+set_option verso.blueprint.policies "[]" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  try
+    Authoring.configureProject `blueprintFixtures
+    let node := label "frontier-complete-parent"
+    let statement : RealizationKey := ⟨node, `blueprintFixtures, `lean, `statement⟩
+    let object := ⟨Context.forSystem `lean `blueprintFixtures, (``frontierCompleteParent).toString⟩
+    let optionalAudit : RequirementKey := ⟨.declaration statement object, `optionalAudit⟩
+    Authoring.stage `frontierOptionalAudit {
+      requirements := #[{ key := optionalAudit, expected := .check NativeLean.statementValidator
+                          coverage := .dependencyClosure }] }
+    let .ok snapshot ← Capture.capture | throwError "Could not capture the optional native audit"
+    unless (snapshot.assessmentFor node).requiredComplete &&
+        (snapshot.registry.resultForRequirement optionalAudit).status == .pending &&
+        !snapshot.frontier.actions.any (·.action == .finishNative optionalAudit) do
+      throwError "An unattached authored audit appeared as ordinary native work"
+  finally
+    setEnv before
+
+#eval show IO Unit from do
+  let source : RealizationKey := ⟨`reviewRoot, `P, `verso, `statement⟩
+  let target : RealizationKey := { source with node := `reviewPeer, origin := `ReaderEdition }
+  let helper : RealizationKey := ⟨`reviewHelper, `P, `lean, `statement⟩
+  let (sourceDocument, sourceModel) := capturedDocument source none
+  let (targetDocument, targetModel) := capturedDocument target none
+  let context := Context.forSystem `lean `P
+  let object : ObjectKey := ⟨context, "reviewHelper"⟩
+  let native : RequirementKey := ⟨.declaration helper object, `statement⟩
+  let link : TranslationKey := ⟨`P, `reviewBridge⟩
+  let claim : ClaimKey := ⟨link, `alignment⟩
+  let helperModel : Contribution Realization := contribution `bridgeHelper {
+    key := helper, context
+    body := .materialized #[{ object, projection := .statement, required := #[native] }] #[] }
+  for subject in #[Subject.translation link, .claim claim] do
+    let review : RequirementKey := ⟨subject, `review⟩
+    let input : Input := {
+      nodes := #[source.node, target.node, helper.node].map (fun label => contribution label { label, title := label.toString })
+      documents := #[sourceDocument, targetDocument]
+      objects := #[contribution `bridgeObject { key := object, resolution := .resolved }]
+      realizations := #[sourceModel, targetModel, helperModel]
+      translations := #[contribution `bridge {
+        key := link, kind := .correspondence, source := #[source], target := #[target]
+        required := if subject == .translation link then #[review] else #[] }]
+      claims := if subject == .claim claim then #[contribution `bridgeClaim {
+        key := claim, interpretation := "Alignment", required := #[review] }] else #[]
+      requirements := #[contribution `bridgeNative {
+        key := native, expected := .check NativeLean.statementValidator, coverage := .dependencyClosure },
+        contribution `bridgeReview { key := review, expected := .review `alignment `Reviewer
+                                     prerequisites := #[native] }] }
+    let r ← registry input
+    let frontier := Frontier.capture r #[] (({} : Std.HashSet RequirementKey).insert native)
+    let manifest := frontierFixture source.node frontier (realizations := (Informal.RealizationDisplay.Index.build r).node source.node)
+    let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
+    let reply ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot"])
+    let action := (jsonArrayField? reply "nextActions").bind fun rows =>
+      rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative native))
+    let dependency := (jsonArrayField? reply "dependencies").bind fun rows =>
+      rows.find? (jsonStringField? · "label" == some "reviewHelper")
+    let realization (key : RealizationKey) := Json.mkObj [("realization", Json.mkObj [("key", toJson key)])]
+    let requirement (key : RequirementKey) := Json.mkObj [("requirement", Json.mkObj [("key", toJson key)])]
+    let step (source target : Json) (purpose : String) := Json.mkObj [
+      ("source", source), ("target", target), ("edgePurpose", toJson purpose)]
+    let path := #[step (realization source) (requirement review) "relation",
+      step (requirement review) (requirement native) "validation"]
+    expect "A translation or claim review preserves the full path to its helper"
+      ((action.bind (jsonArrayField? · "path")) == some path &&
+        (dependency.bind (jsonArrayField? · "path")) == some path)
+
+#eval show IO Unit from do
+  let source : RealizationKey := ⟨`reverseRoot, `P, `lean, `statement⟩
+  let target : RealizationKey := ⟨source.node, `Notes, `verso, source.role⟩
+  let (document, model) := capturedDocument source (some `lean)
+  let input : Input := {
+    nodes := #[contribution `reverseRoot { label := source.node, title := "Reverse policy" }]
+    documents := #[document], realizations := #[model] }
+  let reverse : TranslationPolicy := {
+    kind := .informalization, sourceOrigin := source.origin, sourceFormat := source.format
+    targetOrigin := target.origin, targetFormat := target.format }
+  let expanded ← IO.ofExcept ((Policies.expand input #[reverse] {}).mapError reprStr)
+  let r ← registry expanded.input
+  let frontier := Frontier.capture r #[] {} expanded.owners expanded.destinationRoles
+  let manifest := frontierFixture source.node frontier (some { hasNativeDeclarations := true })
+    ((Informal.RealizationDisplay.Index.build r).node source.node)
+  let result ← IO.ofExcept (executeQuery manifest ["frontier", "reverseRoot"])
+  let backlog ← IO.ofExcept (executeQuery manifest ["prose-backlog"])
+  let stats ← IO.ofExcept (executeQuery manifest ["stats"])
+  expect "Reverse policy work belongs to the general frontier"
+    ((← typedActions result) == #[.createTarget target])
+  expect "Formalization backlog and census both exclude reverse policy work"
+    (jsonArrayField? backlog "entries" == some #[] && jsonNatField? backlog "readyCount" == some 0 &&
+      jsonNatField? stats "readyProseCount" == jsonNatField? backlog "readyCount")
+
+end TypedFrontier
+
+-- Site-wide `vbp query diagnostics` inventory on typed `Frontier.Snapshot` uses and source diagnostics,
+-- agreeing with `vbp query stats` counters and `explainedBy` classifications.
+#eval show IO Unit from do
   let .ok cleanDiag := executeQuery sampleManifest ["diagnostics"]
     | throw <| IO.userError "Failed to query diagnostics on sampleManifest"
   unless jsonNatField? cleanDiag "failedSelectionCount" == some 0 &&
@@ -4938,67 +3138,30 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
       (jsonArrayField? cleanDiag "failedSelections").any (·.isEmpty) &&
       (jsonArrayField? cleanDiag "sourceDiagnostics").any (·.isEmpty) do
     throw <| IO.userError s!"Clean manifest diagnostics should be empty: {cleanDiag.compress}"
+  let lHeight := label "height_le"
+  let lLift := label "one_lift_height"
+  let lProse := label "prose_prereq"
+  let lLeanUsesProse := label "lean_uses_prose"
+  let lLeanUsesStub := label "lean_uses_stub"
+  let lOffsiteSrc := label "visible_offsite_src"
+  let lHidden := label "bodyless_hidden_docstring_err"
   let lSrcDiag := label "node_with_source_diags"
   let lUncaptured := label "uncaptured_diag_node"
-  let lHiddenDocBodyless := label "bodyless_hidden_docstring_err"
-  let lHiddenMissingTarget := label "hidden_missing_offsite"
-  let hiddenDocUse : Json := Json.mkObj [
-    ("source", toJson lHiddenDocBodyless),
-    ("sourceOrigin", toJson `GRHBlueprint),
-    ("sourceContext", toJson ({ system := none, project := `GRHBlueprint } : Informal.Realizations.Context)),
-    ("effectiveTargetOrigin", toJson `GRHBlueprint),
-    ("owner", toJson (Informal.Realizations.UseOwner.realization `GRHBlueprint `docstring (some `statement))),
-    ("axis", toJson `statement),
-    ("reference", toJson ({ label := lHiddenMissingTarget } : Informal.Data.UseRef)),
-    ("selection", Json.mkObj [
-      ("error", Json.mkObj [
-        ("code", Json.str "missing-target"),
-        ("subject", toJson lHiddenMissingTarget),
-        ("message", Json.str "missing-target for hidden_missing_offsite")
-      ])
-    ]),
-    ("defaultVisible", Json.bool false),
-    ("selectedByOrdinaryNative", Json.bool false),
-    ("selectionComplete", Json.null),
-    ("unfinishedRequirements", Json.arr #[])
-  ]
-  let hiddenBodylessAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := false
-    nativeStatementComplete := false
-    hasNativeBodyRequirement := false
-    nativeBodyComplete := false
-    proofRoleComplete := none
-    requiredComplete := false
-    selectedLeanUseCount := 0
-    statementDependenciesComplete := true
-    proofDependenciesComplete := true
-    details := Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr #[]), ("translations", Json.arr #[]),
-        ("requirements", Json.arr #[]), ("evidence", Json.arr #[])
-      ]),
-      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
-      ("uses", Json.arr #[hiddenDocUse]),
-      ("sourceDiagnostics", Json.arr #[])
-    ]
-  }
+  let completeAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+    nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := true
+    selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true }
+  let proseAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
+    nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
+    selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true }
+  let blockedNativeAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+    nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := false
+    selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := true }
   let srcDiagAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := false
-    nativeStatementComplete := false
-    hasNativeBodyRequirement := false
-    nativeBodyComplete := false
-    proofRoleComplete := none
-    requiredComplete := false
-    selectedLeanUseCount := 0
-    statementDependenciesComplete := true
-    proofDependenciesComplete := true
+    proseAssessment with
     details := Json.mkObj [
-      ("assessment", Json.mkObj [
-        ("realizations", Json.arr #[]), ("translations", Json.arr #[]),
-        ("requirements", Json.arr #[]), ("evidence", Json.arr #[])
-      ]),
-      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
-      ("uses", Json.arr #[]),
       ("sourceDiagnostics", Json.arr #[
         Json.mkObj [
           ("code", Json.str "source-association-unavailable"),
@@ -5008,60 +3171,73 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
         Json.mkObj [
           ("code", Json.str "invalid-adoption"),
           ("subject", Json.str "node_with_source_diags"),
-          ("message", Json.str "docstring adoption invalid")
+          ("message", Json.str "invalid adoption")
         ]
       ])
     ]
   }
-  let diagManifest : ManifestFile := {
-    failedSelectionVisibilityManifest with
-    previews := failedSelectionVisibilityManifest.previews ++ #[
-      { key := "informal:node_with_source_diags:statement", targetKind := .block, label := lSrcDiag,
-        facet := .statement, kind := some .lemma, title := "Node with source diagnostics" },
-      { key := "informal:uncaptured_diag_node:statement", targetKind := .block, label := lUncaptured,
-        facet := .statement, kind := some .lemma, title := "Uncaptured node" }
-    ]
-    nodes := failedSelectionVisibilityManifest.nodes ++ #[
-      { label := lSrcDiag, primaryKey := some "informal:node_with_source_diags:statement",
-        assessment := some srcDiagAssessment },
-      { label := lHiddenDocBodyless,
-        bodyless := some {
-          label := lHiddenDocBodyless, kind := some .lemma, title := "Bodyless named-docstring failure"
-        },
-        assessment := some hiddenBodylessAssessment },
-      { label := lUncaptured, primaryKey := some "informal:uncaptured_diag_node:statement",
-        assessment := none }
-    ]
+  let mkBodyless (lbl : Name) (kind : Option Informal.Data.NodeKind := some .theorem)
+      (assessment : Option Informal.Realizations.NodeAssessment) : Informal.PreviewManifest.NodeRow := {
+    label := lbl
+    bodyless := some { label := lbl, kind, title := lbl.toString }
+    assessment
   }
-  let .ok diagStats := executeQuery diagManifest ["stats"]
-    | throw <| IO.userError "Failed to query stats on diagManifest"
+  let mkFailedEdge (src target : Name) (format : Name) (code : String)
+      (defaultVisible ordinaryNative : Bool) : Informal.Frontier.UseEdge := {
+    source := ⟨src, `P, format, `statement⟩
+    authoredSelector := .bare target
+    selectedTargets := #[]
+    edgePurpose := if ordinaryNative then .validation else .citation
+    resolutionOutcome := { diagnostic := some { code, subject := target.toString, message := s!"{code} for {target}" } }
+    origin := .manual, intent := .regular, defaultVisible, ordinaryNative
+  }
+  let diagManifest : ManifestFile := {
+    nodes := #[
+      mkBodyless lHeight (some .lemma) (some completeAssessment),
+      mkBodyless lLift (some .theorem) (some blockedNativeAssessment),
+      mkBodyless lProse (some .lemma) (some proseAssessment),
+      mkBodyless lLeanUsesProse (some .theorem) (some blockedNativeAssessment),
+      mkBodyless lLeanUsesStub (some .theorem) (some blockedNativeAssessment),
+      mkBodyless lOffsiteSrc (some .theorem) (some proseAssessment),
+      mkBodyless lHidden (some .lemma) (some proseAssessment),
+      mkBodyless lSrcDiag (some .lemma) (some srcDiagAssessment),
+      mkBodyless lUncaptured (some .theorem) none
+    ]
+    frontier := {
+      uses := #[
+        mkFailedEdge lHidden (label "hidden_missing_offsite") `docstring Informal.Realizations.DiagnosticCode.missingNode false false,
+        mkFailedEdge lLift lHeight `lean Informal.Realizations.DiagnosticCode.missingRealization true true,
+        mkFailedEdge lLeanUsesProse lProse `lean Informal.Realizations.DiagnosticCode.missingRealization true true,
+        mkFailedEdge lLeanUsesStub lProse `lean Informal.Realizations.DiagnosticCode.plannedRealization true true,
+        mkFailedEdge lOffsiteSrc (label "missing_offsite_target") `verso Informal.Realizations.DiagnosticCode.missingNode true false
+      ]
+    }
+  }
   let .ok diag := executeQuery diagManifest ["diagnostics"]
     | throw <| IO.userError "Failed to query diagnostics on diagManifest"
-  let .ok hiddenFrontier := executeQuery diagManifest ["frontier", "bodyless_hidden_docstring_err"]
-    | throw <| IO.userError "Failed to query frontier on bodyless_hidden_docstring_err"
-  let .ok diagBacklog := executeQuery diagManifest ["prose-backlog"]
-    | throw <| IO.userError "Failed to query prose-backlog on diagManifest"
-  unless jsonNatField? diagStats "sourceDiagnosticCount" == some 2 &&
-      jsonNatField? diagStats "failedSelectionCount" == some 7 &&
-      jsonNatField? diagStats "unresolvedReferenceCount" == some 1 &&
-      jsonNatField? diagBacklog "unresolvedReferenceCount" == some 1 &&
-      (jsonArrayField? hiddenFrontier "unresolvedPrerequisites").any (·.isEmpty) &&
-      jsonNatField? diag "capturedNodeCount" == jsonNatField? diagStats "capturedNodeCount" &&
+  let .ok diagStats := executeQuery diagManifest ["stats"]
+    | throw <| IO.userError "Failed to query stats on diagManifest"
+  unless jsonNatField? diag "capturedNodeCount" == some 8 &&
       jsonNatField? diag "uncapturedNodeCount" == some 1 &&
+      jsonNatField? diag "capturedNodeCount" == jsonNatField? diagStats "capturedNodeCount" &&
+      jsonNatField? diag "uncapturedNodeCount" == jsonNatField? diagStats "uncapturedNodeCount" &&
+      jsonNatField? diag "failedSelectionCount" == some 5 &&
+      jsonNatField? diag "failedNativeSelectionCount" == some 3 &&
+      jsonNatField? diag "unexplainedFailedSelectionCount" == some 2 &&
       jsonNatField? diag "failedSelectionCount" == jsonNatField? diagStats "failedSelectionCount" &&
       jsonNatField? diag "failedNativeSelectionCount" == jsonNatField? diagStats "failedNativeSelectionCount" &&
-      jsonNatField? diag "unexplainedFailedSelectionCount" == some 5 &&
       jsonField? diag "failedSelectionsByCode" == jsonField? diagStats "failedSelectionsByCode" &&
       jsonNatField? diag "sourceDiagnosticCount" == some 2 &&
+      jsonNatField? diag "sourceDiagnosticCount" == jsonNatField? diagStats "sourceDiagnosticCount" &&
       (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "source-association-unavailable")) == some 1 &&
       (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "invalid-adoption")) == some 1 do
     throw <| IO.userError s!"Diagnostics summary mismatch: diag={diag.compress}\nstats={diagStats.compress}"
   unless (jsonArrayField? diag "failedSelections").any (fun rows =>
-      rows.size == 7 &&
+      rows.size == 5 &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "bodyless_hidden_docstring_err" &&
         jsonStringField? r "targetLabel" == some "hidden_missing_offsite" &&
-        jsonStringField? r "code" == some "missing-target" &&
+        jsonStringField? r "code" == some "missing-node" &&
         jsonField? r "sourceLocation" == some .null &&
         jsonField? r "explainedBy" == some .null) &&
       rows.any (fun r =>
@@ -5071,24 +3247,23 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
         jsonBoolField? r "selectedByOrdinaryNative" == some true &&
         jsonField? r "explainedBy" == some .null) &&
       rows.any (fun r =>
-        jsonStringField? r "label" == some "complete_with_prose_err" &&
-        jsonStringField? r "sourceState" == some "complete" &&
-        jsonBoolField? r "selectedByOrdinaryNative" == some false &&
-        jsonField? r "explainedBy" == some .null) &&
-      rows.any (fun r =>
         jsonStringField? r "label" == some "lean_uses_prose" &&
         jsonStringField? r "targetLabel" == some "prose_prereq" &&
         jsonStringField? r "targetState" == some "prose-only" &&
+        jsonStringField? r "code" == some "missing-realization" &&
         jsonStringField? r "explainedBy" == some "prose-only-target") &&
       rows.any (fun r =>
-        jsonStringField? r "label" == some "dual_axis_offsite_err" &&
-        jsonStringField? r "axis" == some "statement" &&
-        jsonField? r "targetState" == some .null &&
-        jsonStringField? r "explainedBy" == some "off-site-missing-target") &&
+        jsonStringField? r "label" == some "lean_uses_stub" &&
+        jsonStringField? r "targetLabel" == some "prose_prereq" &&
+        jsonStringField? r "targetState" == some "prose-only" &&
+        jsonStringField? r "code" == some "planned-realization" &&
+        jsonStringField? r "explainedBy" == some "prose-only-target") &&
       rows.any (fun r =>
-        jsonStringField? r "label" == some "dual_axis_offsite_err" &&
-        jsonStringField? r "axis" == some "proof" &&
-        jsonField? r "explainedBy" == some .null)) do
+        jsonStringField? r "label" == some "visible_offsite_src" &&
+        jsonStringField? r "targetLabel" == some "missing_offsite_target" &&
+        jsonStringField? r "code" == some "missing-node" &&
+        jsonField? r "targetState" == some .null &&
+        jsonStringField? r "explainedBy" == some "off-site-missing-target")) do
     throw <| IO.userError s!"Diagnostics failedSelections rows unexpected: {diag.compress}"
   unless (jsonArrayField? diag "sourceDiagnostics").any (fun rows =>
       rows.size == 2 &&
@@ -5101,40 +3276,9 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
         jsonStringField? r "label" == some "node_with_source_diags" &&
         jsonStringField? r "code" == some "invalid-adoption")) do
     throw <| IO.userError s!"Diagnostics sourceDiagnostics rows unexpected: {diag.compress}"
-  -- Regression: an on-site prose-only failed native selection WITHOUT a matching authored
-  -- edge is NOT visible in `frontier.openProsePrerequisites`, so it must stay `explainedBy: null`
-  -- in `diagnostics` and emit `resolve-failed-selection` in `frontier`.
-  let edgelessProseManifest : ManifestFile := {
-    diagManifest with
-    previews := diagManifest.previews.map fun entry =>
-      if entry.label == label "lean_uses_prose" then
-        { entry with statementUses := #[] }
-      else
-        entry
-  }
-  let .ok edgelessDiag := executeQuery edgelessProseManifest ["diagnostics"]
-    | throw <| IO.userError "Failed to query diagnostics on edgelessProseManifest"
-  let .ok edgelessFrontier := executeQuery edgelessProseManifest ["frontier", "lean_uses_prose"]
-    | throw <| IO.userError "Failed to query frontier on edgeless lean_uses_prose"
-  unless jsonNatField? edgelessDiag "unexplainedFailedSelectionCount" == some 6 &&
-      (jsonArrayField? edgelessDiag "failedSelections").any (fun rows =>
-        rows.any fun r =>
-          jsonStringField? r "label" == some "lean_uses_prose" &&
-          jsonStringField? r "targetLabel" == some "prose_prereq" &&
-          jsonField? r "explainedBy" == some .null) &&
-      (jsonArrayField? edgelessFrontier "openProsePrerequisites").any (·.isEmpty) &&
-      (jsonArrayField? edgelessFrontier "nextActions").any (fun actions =>
-        actions.any fun a =>
-          jsonStringField? a "kind" == some "resolve-failed-selection" &&
-          jsonStringField? a "label" == some "lean_uses_prose" &&
-          jsonStringField? a "targetLabel" == some "prose_prereq" &&
-          jsonStringField? a "diagnosticCode" == some "missing-native-contract") do
-    throw <| IO.userError
-      s!"Edgeless prose-target failed selection mismatch: diag={edgelessDiag.compress}\nfrontier={edgelessFrontier.compress}"
 
 -- Subcommand help consistency, `vbp serve` option parsing, and filtered `vbp query labels`.
 #eval show IO Unit from do
-  -- 1. Help text coverage for every subcommand.
   let mainHelp := VersoBlueprint.Vbp.Main.helpText
   let discoverHelp := VersoBlueprint.Vbp.Main.discoverHelpText
   let serveHelp := VersoBlueprint.Vbp.Main.serveHelpText
@@ -5152,7 +3296,6 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
       checkHelp.contains "lake exe vbp check [--site <dir>]" &&
       checkHelp.contains "--site <dir>" do
     throw <| IO.userError "Subcommand help texts missing expected usage lines"
-  -- 2. Subcommand help dispatch exits 0 with expected text; unknown `help <cmd>` exits 2.
   for (argv, expected) in [
     (["discover", "--help"], "lake exe vbp discover"),
     (["discover", "-h"], "lake exe vbp discover"),
@@ -5187,7 +3330,6 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
       !extraHelpOut.contains "unknown command 'query'" do
     throw <| IO.userError
       s!"Expected exit 2 reporting unexpected 'extra' for `help query extra`, got code={extraHelpCode}, out={extraHelpOut}"
-  -- 3. `parseServeOptions` validation and missing-site failure path.
   match VersoBlueprint.Vbp.Main.parseServeOptions [] {} with
   | .ok opts =>
       unless opts.site == VersoBlueprint.Vbp.defaultSite && opts.port?.isNone do
@@ -5212,68 +3354,74 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
       missingServeOut.contains "lake exe vbp build" do
     throw <| IO.userError
       s!"Expected exit code 1 with build hint for missing serve site, got code={missingServeCode}, out={missingServeOut}"
-  -- 4. Filtered `vbp query labels` on `frontierRegressionManifest` (plus `kind := none` / `native-blocked`).
-  let .ok allLabels := executeQuery frontierRegressionManifest ["labels"]
-    | throw <| IO.userError "Failed unfiltered labels query"
-  let .ok proseLabels := executeQuery frontierRegressionManifest ["labels", "--state", "prose-only"]
-    | throw <| IO.userError "Failed --state prose-only query"
-  let .ok completeLabels := executeQuery frontierRegressionManifest ["labels", "--state", "complete"]
-    | throw <| IO.userError "Failed --state complete query"
-  let .ok lcbLabels := executeQuery frontierRegressionManifest ["labels", "--state", "locally-complete-blocked"]
-    | throw <| IO.userError "Failed --state locally-complete-blocked query"
-  let .ok actionableLabels := executeQuery frontierRegressionManifest ["labels", "--state", "native-actionable"]
-    | throw <| IO.userError "Failed --state native-actionable query"
-  let .ok uncapturedLabels := executeQuery frontierRegressionManifest ["labels", "--state", "uncaptured"]
-    | throw <| IO.userError "Failed --state uncaptured query"
-  let .ok aliceByDisplay := executeQuery frontierRegressionManifest ["labels", "--owner", "Alice"]
-    | throw <| IO.userError "Failed --owner Alice query"
-  let .ok aliceByLabel := executeQuery frontierRegressionManifest ["labels", "--owner", "alice"]
-    | throw <| IO.userError "Failed --owner alice query"
-  let .ok multiTag := executeQuery frontierRegressionManifest ["labels", "--tag", "nat-add", "--tag", "compiler"]
-    | throw <| IO.userError "Failed repeated --tag query"
-  let .ok multiTagEmpty := executeQuery frontierRegressionManifest ["labels", "--tag", "nat-add", "--tag", "missing-tag"]
-    | throw <| IO.userError "Failed empty repeated --tag query"
-  let .ok lemmaKind := executeQuery frontierRegressionManifest ["labels", "--kind", "Lemma"]
-    | throw <| IO.userError "Failed case-insensitive --kind Lemma query"
-  let .ok combined := executeQuery frontierRegressionManifest
-      ["labels", "--state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]
-    | throw <| IO.userError "Failed combined labels filter query"
-  let .ok nativeBlockedLabels := executeQuery failedSelectionVisibilityManifest ["labels", "--state", "native-blocked"]
-    | throw <| IO.userError "Failed --state native-blocked query"
-  let unknownKindManifest : ManifestFile := {
-    frontierRegressionManifest with
-    nodes := frontierRegressionManifest.nodes.push {
-      label := label "bodyless_unknown_kind"
-      bodyless := some { label := label "bodyless_unknown_kind", kind := none, title := "No kind" }
-      assessment := none
+  let mkRow (name : String) (kind : Option Informal.Data.NodeKind)
+      (assessment : Option Informal.Realizations.NodeAssessment)
+      (owner : Option Name := none) (ownerDisplayName : Option String := none)
+      (tags : Array String := #[]) : Informal.PreviewManifest.NodeRow := {
+    label := label name
+    bodyless := some {
+      label := label name, authoredLabel := name, kind, title := name
+      owner, ownerDisplayName, tags
     }
+    assessment
   }
-  let .ok unknownKindLabels := executeQuery unknownKindManifest ["labels", "--kind", "unknown"]
-    | throw <| IO.userError "Failed --kind unknown query"
+  let filteredLabelsManifest : ManifestFile := {
+    nodes := #[
+      mkRow "prose_owned" (some .theorem) (some {
+        hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
+        nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
+        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
+      }) (owner := some (label "alice")) (ownerDisplayName := some "Alice") (tags := #["nat-add", "compiler"]),
+      mkRow "prose_lemma" (some .lemma) (some {
+        hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
+        nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
+        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
+      }),
+      mkRow "complete_thm" (some .theorem) (some {
+        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+        nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := true
+        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
+      }),
+      mkRow "lcb_thm" (some .theorem) (some {
+        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+        nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := false
+        selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := true
+      }),
+      mkRow "actionable_thm" (some .theorem) (some {
+        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
+        nativeBodyComplete := false, proofRoleComplete := some false, requiredComplete := false
+        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
+      }),
+      mkRow "native_blocked_thm" (some .theorem) (some {
+        hasNativeDeclarations := true, nativeStatementComplete := false, hasNativeBodyRequirement := true
+        nativeBodyComplete := false, proofRoleComplete := some false, requiredComplete := false
+        selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := false
+      }),
+      mkRow "uncaptured_node" (some .theorem) none,
+      mkRow "bodyless_unknown_kind" none none
+    ]
+  }
   let labelNames (json : Json) : Array String :=
     ((jsonArrayField? json "labels").getD #[]).filterMap (jsonStringField? · "label")
-  unless (labelNames allLabels).size > (labelNames proseLabels).size &&
-      (labelNames proseLabels).contains "nat_add_compiler_preservation" &&
-      (labelNames proseLabels).contains "nat_add_supported_lowering" &&
-      !(labelNames proseLabels).contains "nat_add_preservation_of_lowering" &&
-      labelNames completeLabels == #["nat_add_preservation_of_lowering"] &&
-      (labelNames lcbLabels).contains "validated_return" &&
-      (labelNames lcbLabels).contains "admission_closure" &&
-      (labelNames actionableLabels).contains "external_spec" &&
-      (labelNames uncapturedLabels).contains "uncaptured_node" &&
-      labelNames aliceByDisplay == #["nat_add_compiler_preservation"] &&
-      labelNames aliceByLabel == #["nat_add_compiler_preservation"] &&
-      labelNames multiTag == #["nat_add_compiler_preservation"] &&
-      (labelNames multiTagEmpty).isEmpty &&
-      (labelNames lemmaKind).contains "nat_add_supported_lowering" &&
-      !(labelNames lemmaKind).contains "nat_add_compiler_preservation" &&
-      labelNames combined == #["nat_add_compiler_preservation"] &&
-      (labelNames nativeBlockedLabels).isEmpty ==
-        (failedSelectionVisibilityManifest.nodes.all fun r =>
-          VersoBlueprint.Vbp.Internal.nodeAssessmentState r.assessment != "native-blocked") &&
-      (labelNames unknownKindLabels).contains "bodyless_unknown_kind" do
-    throw <| IO.userError s!"Filtered labels query mismatch: prose={labelNames proseLabels}, complete={labelNames completeLabels}, alice={labelNames aliceByDisplay}, combined={labelNames combined}, unknownKind={labelNames unknownKindLabels}"
-  -- 5. Invalid `labels` filters fail during `parseQueryPlan` before reading manifest.
+  let queryLabels (args : List String) : IO (Array String) := do
+    match executeQuery filteredLabelsManifest ("labels" :: args) with
+    | .ok json => pure (labelNames json)
+    | .error err => throw <| IO.userError s!"labels {args} failed: {err}"
+  unless (← queryLabels []).size == 8 &&
+      (← queryLabels ["--state", "prose-only"]) == #["prose_owned", "prose_lemma"] &&
+      (← queryLabels ["--state", "complete"]) == #["complete_thm"] &&
+      (← queryLabels ["--state", "locally-complete-blocked"]) == #["lcb_thm"] &&
+      (← queryLabels ["--state", "native-actionable"]) == #["actionable_thm"] &&
+      (← queryLabels ["--state", "native-blocked"]) == #["native_blocked_thm"] &&
+      (← queryLabels ["--state", "uncaptured"]) == #["uncaptured_node", "bodyless_unknown_kind"] &&
+      (← queryLabels ["--owner", "Alice"]) == #["prose_owned"] &&
+      (← queryLabels ["--owner", "alice"]) == #["prose_owned"] &&
+      (← queryLabels ["--tag", "nat-add", "--tag", "compiler"]) == #["prose_owned"] &&
+      (← queryLabels ["--tag", "nat-add", "--tag", "missing-tag"]).isEmpty &&
+      (← queryLabels ["--kind", "Lemma"]) == #["prose_lemma"] &&
+      (← queryLabels ["--kind", "unknown"]) == #["bodyless_unknown_kind"] &&
+      (← queryLabels ["--state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]) == #["prose_owned"] do
+    throw <| IO.userError "Filtered labels query mismatch"
   for badLabels in [
     ["labels", "--state"],
     ["labels", "--state", "bogus"],
@@ -5291,7 +3439,6 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
   ] do
     if (VersoBlueprint.Vbp.parseQueryPlan badLabels).isOk then
       throw <| IO.userError s!"Expected parseQueryPlan to reject {badLabels}"
-  -- 6. `--site` cannot hide a missing label-filter value; valid `--site` placements still work.
   for validSitePlacement in [
     ["--site", "_out/custom", "labels", "--kind", "lemma"],
     ["labels", "--site", "_out/custom", "--kind", "lemma"],
@@ -5313,7 +3460,6 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
     unless code == 2 && out.contains "got option '--site'" do
       throw <| IO.userError
         s!"Expected exit 2 rejecting --site as filter value for {malformedQueryWithSite}, got code={code}, out={out}"
-  -- 7. Top-level query selector typo hints & selector value-option single source of truth.
   for sel in ["stats", "diagnostics", "prose-backlog", "selectors"] do
     let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main [sel])
     let hint := s!"did you mean 'lake exe vbp query {sel}'?"

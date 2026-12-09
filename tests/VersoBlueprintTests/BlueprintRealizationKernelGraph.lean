@@ -22,8 +22,8 @@ private def obtain [Repr ε] : Except ε α → IO α
 private def contribution (id : Name) (value : α) : Contribution α :=
   { provenance := { id, moduleName := `MOCK_GRAPH, source := "synthetic" }, value }
 
-private def context : Context := ⟨some `mockGraph, `mockGraph⟩
-private def key : RealizationKey := ⟨`graph, `implementation, `lean, `account⟩
+private def context : Context := Context.forSystem `mockGraph `mockGraph
+private def key : RealizationKey := ⟨`graph, `implementation, `mockGraph, `account⟩
 private def document : DocumentKey := ⟨context, "MOCK.lean"⟩
 private def realizationKey (n : Nat) : RealizationKey :=
   { key with origin := .num `realization n, role := .num `mockRole n }

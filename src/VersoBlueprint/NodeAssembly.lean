@@ -38,16 +38,19 @@ private def occupiesProseOrText : SourceData.ProviderPayload → Bool
   | .ownDocstring _ | .attachedDocstring _ | .namedDocstring _ | .text .. => true
   | _ => false
 
-/-- Append dependency declarations, reporting disagreements at equal authority and overlapping scope. -/
-def mergeUses (label : Label) (current incoming : Array SourceData.UseDeclaration) :
-    StateM (Array String) (Array SourceData.UseDeclaration) := do
-  let mut uses := current
-  for use in incoming do
-    for previous in uses do
-      if previous.scopesOverlap use && previous.reference.conflictsWith use.reference use.owner.origin? then
-        conflict s!"Label {label} declares conflicting {use.axis} dependency intents for '{use.reference.label}' ({use.reference.origin}): existing '{previous.reference.intent}', new '{use.reference.intent}'"
-    uses := uses.push use
-  return uses
+/-- Append exact source-owned dependency declarations, checking equal authority
+before any duplicate presentation edges are merged. -/
+def mergeUses (label : Label) (current incoming : Array Realizations.AuthoredUse) :
+    StateM (Array String) (Array Realizations.AuthoredUse) := do
+  let mut byEdge : Std.HashMap (Realizations.RealizationKey × Realizations.AuthoredTarget × Bool)
+      Data.UseIntent := {}
+  for use in current ++ incoming do
+    let key := (use.source, use.target, use.origin == .manual)
+    if let some previous := byEdge[key]? then
+      if previous != use.intent then
+        conflict s!"Label {label} declares conflicting {use.sourceAxis} dependency intents for '{use.target.node}' ({use.origin}): existing '{previous}', new '{use.intent}'"
+    else byEdge := byEdge.insert key use.intent
+  return current ++ incoming
 
 /-- Pure registration reducer step, public for specification and law proofs. -/
 def mergeContribution (label : Label) (node : NodeInventory)
@@ -66,6 +69,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
     sources := sources.push source
   let uses ← mergeUses label node.uses incoming.uses
+  let planning := node.planning ++ incoming.planning
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
   let effort ← mergeMetadata label "effort values" node.effort incoming.effort
@@ -82,18 +86,24 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, uses, parent, owner, effort, prUrl, issueUrl
-    tags := incoming.tags.foldl pushUnique node.tags }
+    sources, uses, planning, parent, owner, effort, prUrl, issueUrl
+    tags := incoming.tags.foldl pushUnique node.tags
+    policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 
 /-- Raw well-formedness only. Destination membership is checked after complete
 realization composition; no fixed language-slot representability gate remains. -/
 def registrationIssues (label : Label) (incoming : SourceData.Registration) : Array String := Id.run do
   let mut errors := incoming.sources.flatMap fun source =>
     (source.rawIssues label).map fun issue => s!"Label {label}: {issue.code}: {issue.message}"
+  if incoming.policyOptOuts.any (fun opt =>
+      opt.targetOrigin.any Name.isAnonymous || opt.targetFormat.any Name.isAnonymous) then
+    errors := errors.push s!"Label {label}: policy opt-out targets must be nonempty"
+  for (key, context) in incoming.planning do
+    if !key.valid || key.node != label || !context.valid then
+      errors := errors.push s!"Label {label}: invalid planning source"
   for use in incoming.uses do
-    if use.node != label || use.reference.label.isAnonymous || use.axis.isAnonymous ||
-        !use.owner.valid || (use.axis != `statement && use.axis != `proof) then
-      errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve its concept, scope and explicit axis"
+    if !SourceData.validUse label use then
+      errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve an exact source and valid target"
   return errors
 
 end Informal.NodeAssembly
@@ -245,7 +255,7 @@ def defaultAuthoredProseIssues (label : Label) (node : NodeInventory) : Array Re
     else none
 /-- Report ambiguity in the presentation default while retaining each exact comment. -/
 def defaultDocstringIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
-  if node.hasAuthoredStatementBody then #[] else
+  if !(node.defaultProseCandidates `statement).isEmpty then #[] else
     #[("own", node.ownDocstringCandidates), ("attached", node.attachedDocstringCandidates)].filterMap
       fun (kind, candidates) =>
         if candidates.size <= 1 then none
@@ -260,17 +270,19 @@ def defaultProseIssues (label : Label) (node : NodeInventory) : Array Realizatio
 /-- Raw keyed destination checks shared by local planning and complete import
 reassembly. They do not establish composed membership or native-name stability. -/
 def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration)
-    (records : List Record) (complete : Bool := true) : Array String := Id.run do
+    (records : List Record) (_complete : Bool := true) : Array String := Id.run do
   let records := (recordsFor label records).toArray
   let mut issues := records.flatMap fun record =>
     record.nativeAssociations.flatMap fun association =>
       (association.rawIssues label).map fun issue =>
         s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
   let sources := payloads.flatMap (·.sources)
-  if complete then
-    issues := issues ++ (defaultProseIssues label { sources }).map fun issue =>
-      s!"Label {label}: {issue.code}: {issue.message}"
   let mut sourceContexts : Std.HashMap (Realizations.RealizationBase × Name) Realizations.Context := {}
+  for (key, context) in payloads.flatMap (·.planning) do
+    let slot := (key.base, key.role)
+    if (sourceContexts[slot]?).any (· != context) then
+      issues := issues.push s!"Label {label}: source-context-mismatch: Planning source '{key.address}' has conflicting contexts"
+    sourceContexts := sourceContexts.insert slot context
   let mut nativeContexts : Std.HashMap Realizations.RealizationBase Realizations.Context := {}
   for source in sources do
     let destination := source.destination

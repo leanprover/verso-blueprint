@@ -22,7 +22,7 @@ structure Registration where
 
 structure Kernel where
   nodes : List Name
-  /-- Effective vocabulary, after combining declarations and observed formats. -/
+  /-- Effective planning vocabulary scoped by origin and format. -/
   vocab : Vocab
   baseClassifications : List (RealizationBase × List Name)
   registrations : List Registration
@@ -87,16 +87,16 @@ def Kernel.admitsRealization (kernel : Kernel) (key : RealizationKey) : Bool :=
 
 def Kernel.known (kernel : Kernel) (key : RealizationKey) : Bool :=
   !key.origin.isAnonymous && !key.format.isAnonymous && !key.role.isAnonymous &&
-    kernel.vocab.origins.toList.contains key.origin &&
-    kernel.vocab.formats.toList.contains key.format &&
-    kernel.vocab.roles.toList.contains key.role
+    kernel.vocab.entries.toList.any (fun entry =>
+      entry.origin == key.origin && entry.format == key.format && entry.roles.contains key.role)
 
 def Kernel.inapplicable (kernel : Kernel) (key : RealizationKey) : Bool :=
   kernel.baseClassifications.any fun (base, roles) => base == key.base && !roles.contains key.role
 
 def Kernel.endpointIssue (kernel : Kernel) (key : RealizationKey) : Option String :=
   if !kernel.nodes.contains key.node then some DiagnosticCode.missingNode
-  else if !kernel.known key then some DiagnosticCode.unknownVocabulary
+  else if key.origin.isAnonymous || key.format.isAnonymous || key.role.isAnonymous ||
+      (!kernel.present key && !kernel.known key) then some DiagnosticCode.unknownVocabulary
   else if !kernel.present key && kernel.inapplicable key then some DiagnosticCode.roleNotApplicable
   else none
 
@@ -318,9 +318,7 @@ theorem originNonInterference (before after : Kernel) (slice : RealizationKey �
 evidence. The returned native blocker set is extensional. -/
 theorem orderIndependence (a b : Kernel)
     (nodes : a.nodes.Perm b.nodes)
-    (origins : a.vocab.origins.toList.Perm b.vocab.origins.toList)
-    (formats : a.vocab.formats.toList.Perm b.vocab.formats.toList)
-    (roles : a.vocab.roles.toList.Perm b.vocab.roles.toList)
+    (vocab : a.vocab.entries.toList.Perm b.vocab.entries.toList)
     (classifications : a.baseClassifications.Perm b.baseClassifications)
     (registrations : a.registrations.Perm b.registrations) (uses : a.uses.Perm b.uses)
     (fuel : Nat) :
@@ -332,7 +330,7 @@ theorem orderIndependence (a b : Kernel)
       a.formalizationResult fuel relation requireReview saved = b.formalizationResult fuel relation requireReview saved := by
   let h : SliceAgreement a b (fun _ => True) := {
     nodes := fun _ _ => by simp only [List.contains_eq_mem, nodes.mem_iff]
-    vocab := fun _ _ => by simp only [Kernel.known, List.contains_eq_mem, origins.mem_iff, formats.mem_iff, roles.mem_iff]
+    vocab := fun _ _ => by simp only [Kernel.known, vocab.any_eq]
     roles := fun _ _ => classifications.any_eq
     registrations := fun _ _ => registrations.mem_iff
     uses := fun _ _ _ => uses.mem_iff }
@@ -375,13 +373,15 @@ private theorem bindingFails {kernel : Kernel} {relation : Translation} {endpoin
 
 /-- These implications describe disjoint branches of the structural ladder.
 A valid absent endpoint has no selection and blocks native evaluation. -/
-theorem structuralLadderSeparation (kernel : Kernel) (key : RealizationKey) (fuel : Nat) :
+theorem structuralLadderSeparation (kernel : Kernel) (key : RealizationKey) (fuel : Nat)
+    (validOrigin : key.origin.isAnonymous = false)
+    (validFormat : key.format.isAnonymous = false) (validRole : key.role.isAnonymous = false) :
     (kernel.nodes.contains key.node = false → kernel.endpointIssue key = some DiagnosticCode.missingNode) ∧
-    (kernel.nodes.contains key.node = true → kernel.known key = false →
+    (kernel.nodes.contains key.node = true → kernel.present key = false → kernel.known key = false →
       kernel.endpointIssue key = some DiagnosticCode.unknownVocabulary) ∧
     (kernel.nodes.contains key.node = true → kernel.known key = true → kernel.present key = false →
       kernel.inapplicable key = true → kernel.endpointIssue key = some DiagnosticCode.roleNotApplicable) ∧
-    (kernel.nodes.contains key.node = true → kernel.known key = true → kernel.present key = true →
+    (kernel.nodes.contains key.node = true → kernel.present key = true →
       kernel.endpointIssue key = none) ∧
     (kernel.nodes.contains key.node = true → kernel.known key = true → kernel.present key = false →
       kernel.inapplicable key = false → kernel.endpointIssue key = none ∧
@@ -396,7 +396,7 @@ theorem structuralLadderSeparation (kernel : Kernel) (key : RealizationKey) (fue
   intro node known absent applicable
   have empty : kernel.entries key = [] := by simpa [Kernel.present] using absent
   have content : kernel.content key = none := by simp [Kernel.content, Kernel.contents, empty, uniqueValue]
-  refine ⟨by rw [Kernel.endpointIssue, node, known, absent, applicable]; rfl,
+  refine ⟨by simpa [Kernel.endpointIssue, known, absent, applicable, validOrigin, validFormat, validRole] using node,
     fun _ => by simp [Kernel.bindEndpoint, content], nativeBlockedOfAbsent kernel key content fuel, ?_⟩
   rintro relation requireReview saved ⟨endpoint, mem, keyEq⟩
   have noBinding : kernel.bindingFor relation = none :=

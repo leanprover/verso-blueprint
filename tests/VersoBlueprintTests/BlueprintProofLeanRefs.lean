@@ -425,8 +425,8 @@ run_cmd liftTermElabM do
     throwError "Graph treated the missing mixed member as complete"
   unless graph.nodes.any (fun node => node.label == dependent &&
       node.assessment.any (fun assessment => assessment.nativeLocallyComplete &&
-        !assessment.statementDependenciesComplete && !assessment.requiredComplete)) do
-    throwError "Graph lost the dependent statement's failed target selection"
+        assessment.statementDependenciesComplete && assessment.requiredComplete)) do
+    throwError "A prose citation must leave the dependent Lean theorem assessed independently"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   unless summary.missingLeanDecls.countP (·.label == mixedLabel) == 1 &&
       summary.actionablePriorities.any (fun item => item.label == mixedLabel && item.stage == "statement") do

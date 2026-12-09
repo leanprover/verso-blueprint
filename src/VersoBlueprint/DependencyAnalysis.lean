@@ -44,9 +44,6 @@ deriving Inhabited, Repr
 def enabled (opts : Options) (local? : Option Bool) : Bool :=
   local?.getD (verso.blueprint.autoDeps.get opts)
 
-def automaticUseRef (base : RealizationBase) : Data.UseRef :=
-  { label := base.node, targetOrigin := some base.origin, origin := .automatic }
-
 private def bodyConstants (info : ConstantInfo) : Array Name :=
   match info with
   | .defnInfo info => info.value.getUsedConstants
@@ -121,33 +118,25 @@ def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
 definitions have a type and an implementation. Proposition definitions supply
 both parts through their statement. -/
 private def inferUses (base : RealizationBase) (decl : Name) (info : ConstantInfo) :
-    CoreM (Array SourceData.UseDeclaration) := do
+    CoreM (Array AuthoredUse) := do
   let refs ← infer decl info
   if refs.type.isEmpty && refs.body.isEmpty then return #[]
   let roles ← Validation.NativeLean.declarationRoles info
   let bodyOwner := Validation.NativeLean.roleForAxis roles `proof
-  let uses (owner axis : Name) (targets : Array RealizationBase) :=
-    SourceData.usesFor base.node (.realization base.origin base.format (some owner)) axis
-      ((targets.filter (· != base)).map automaticUseRef)
-  let typeUses := uses `statement `statement refs.type
-  let bodyUses := uses bodyOwner.toName (if bodyOwner == .statement then `statement else `proof) refs.body
-  return typeUses ++ bodyUses
+  let uses (role : Name) (demand : UseDemand) (targets : Array RealizationBase) :=
+    (targets.filter (· != base)).map fun target =>
+      { source := base.keyFor role, target := .reachedBase target demand, origin := .automatic : AuthoredUse }
+  return uses `statement .statement refs.type ++
+    uses bodyOwner.toName (if bodyOwner == .statement then .statement else .complete) refs.body
 
-def inferDeclUses (base : RealizationBase) (decls : Array Name) : CoreM (Array SourceData.UseDeclaration) := do
+def inferDeclUses (base : RealizationBase) (decls : Array Name) : CoreM (Array AuthoredUse) := do
   let env ← getEnv
-  let mut uses := #[]
-  let mut seen : Std.HashSet (UseOwner × Name × Name × Option Name) := {}
-  for decl in decls do
+  let uses ← decls.flatMapM fun decl => do
     let name := decl.eraseMacroScopes
-    if let some info := env.find? name then
-      for use in ← inferUses base name info do
-        let key := (use.owner, use.axis, (use.reference.label : Name), use.reference.targetOrigin)
-        unless seen.contains key do
-          seen := seen.insert key
-          uses := uses.push use
-  return uses.qsort fun left right =>
-    ((compare (left.reference.label : Name) right.reference.label).then
-      (compare left.reference.targetOrigin right.reference.targetOrigin)) == .lt
+    match env.find? name with
+    | some info => inferUses base name info
+    | none => pure #[]
+  return canonical uses
 
 end DependencyAnalysis
 

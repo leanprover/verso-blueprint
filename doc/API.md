@@ -385,11 +385,12 @@ bodyless statements. Proof and metadata extensions can leave it false. Prose, te
 state their role, such as `statement`, `proof` or `implementation`; Rust code
 blocks are `implementation`. Compiled Lean payloads state no role
 (`role := none`): capture derives each declaration's roles from its checked
-classification. Each use carries a dependency `axis`, such as `statement` or
-`proof`, and a `UseOwner`. The owner selects the concept as a whole or a
-realization by origin and format, with an optional specific role. An inferred
-use also records `targetOrigin`. A concept-level dependency can omit it and use
-the consuming realization's origin.
+classification. Each `AuthoredUse` names its exact source realization and an
+`AuthoredTarget`. A bare label uses the source origin, a reached base retains
+the target base discovered through a Lean declaration, and an exact target
+names all four fields. Lean statement and completion demands select different
+contracts. A prose citation records the authored selector in its review binding
+and can be resolved without depending on native completion.
 
 A `SourceData.NativeAssociation` attaches a compiled declaration to a node. Its
 `placement`, such as `statement` or `proof`, only says where the declaration is
@@ -477,6 +478,20 @@ selected statement and its interpretation stay unchanged. A proof required only
 as a completion prerequisite remains a separate gate and is not implicitly added
 to the reviewed content. Native completeness is still checked against the
 current source.
+
+Planning vocabulary is scoped by `(origin, format)`. Built-in roles apply to
+known scopes, and explicitly registered realization keys can use a custom role
+without authorizing that role for absent keys. A node report includes translations
+incident to the node through either semantic or context endpoints.
+
+Translation report rows expose optional `coverageResult` and
+`correspondenceResult` projections. Formalization coverage checks semantic target
+completion, and informalization coverage checks delivery of target content.
+Correspondence requires an attached claim or a translation-owned review listed in
+`required`. When correspondence is contracted, its own obligations are evaluated
+independently of target coverage. The aggregate `result` requires all applicable
+projections to complete. A completed correspondence can link a realization to an
+independently complete semantic peer on the opposite side at the same node.
 
 Each review obligation names its criterion and required reviewer. A
 `ReviewSelection` explicitly selects its current judgment, or selects none;
@@ -762,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 24. Manifest readers check the
+The internal manifest schema is version 25. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -777,6 +792,18 @@ source-backed bodyless external-markup nodes. Entry- and node-level helpers
 `Entry.matchesCode` provide
 the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
+
+The manifest’s `frontier` contains exact-key `uses`, the direct requirement
+graph (`key`, `prerequisites`, and `status`), minimal semantic relation
+incidences, and typed `actions` with exact anchors. The existing display rows
+carry the independent `coverageResult` and `correspondenceResult` projections.
+`vbp query frontier <label>` follows these identities across rendered and
+off-site nodes. Each `path` step identifies its source and target by realization
+or requirement key, including hops through translation and claim reviews.
+A `create-target` action carries its exact `target`. A missing policy
+destination is `pending` for an on-site citation and `unassessed` for an
+off-site citation without evidence. A citation check's `outstanding` lists the
+exact destination roles that still need to complete.
 
 ```lean
 import VersoBlueprint.PreviewManifest
@@ -2076,10 +2103,10 @@ text. A view names its realizations' slugs and one `status` among `complete`,
 `unfinished`, `waiting` (local evidence passed, prerequisites open),
 `unassessed` and `linked`: the least finished of its realizations, with that
 realization's `role` when they disagree. A realization nothing checks, such as a
-reader's plain-text statement, lists in `checkedThrough` the complete links that
-tie it to a complete realization of its node, such as a reviewed correspondence
-to the checked Lean statement; its view is then `linked`, names those links in
-`through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
+reader's plain-text statement, lists in `checkedThrough` the links with
+`correspondenceComplete` that tie it to a complete opposite-side realization
+on the same node. Target coverage can still be open. Its view is then `linked`,
+names those links in `through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
 realization. To read a node as a page does in, say, its Rocq view, take the view
 whose `language` is `rocq`, its realizations by slug, and the links touching
 them; a node with no such view has no Rocq realization.

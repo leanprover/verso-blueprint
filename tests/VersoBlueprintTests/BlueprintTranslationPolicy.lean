@@ -1,0 +1,715 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+import VersoBlueprintTests.BlueprintRealizations
+import VersoBlueprint.Realizations.Capture
+import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
+
+namespace VersoBlueprintTests.BlueprintTranslationPolicy
+
+open Lean Informal Informal.Data Informal.Realizations Informal.Translations Informal.Validation
+open VersoBlueprintTests.BlueprintRealizations
+
+private def policy : TranslationPolicy := {
+  kind := .formalization, sourceOrigin := `PolicyProject, sourceFormat := `verso
+  targetOrigin := `PolicyProject, targetFormat := `lean
+  requireReview := some (`statement_correspondence, `MockReviewer) }
+
+private def otherReviewer : TranslationPolicy :=
+  { policy with requireReview := some (`statement_correspondence, `OtherReviewer) }
+
+private def prose (node role : Name) : RealizationKey := ⟨node, policy.sourceOrigin, `verso, role⟩
+private def native (node role : Name) : RealizationKey := ⟨node, policy.targetOrigin, `lean, role⟩
+private def main := `policyExample
+
+private def key (node : Name) (slot : ObligationSlot) : TranslationKey :=
+  let role := if slot == .proof then `proof else `statement
+  (Policies.Obligation.mk .formalization (prose node role) (native node `statement).base slot).key
+
+private def documentModel (key : RealizationKey) (text : String) : Contribution Document × Contribution Realization :=
+  let context := if key.format == `lean then Context.forSystem `lean key.origin else Context.prose key.origin
+  let document : DocumentKey := ⟨context, key.address⟩
+  (contribution (.mkSimple ("document " ++ key.address)) { key := document, format := key.format, text },
+    contribution (.mkSimple ("model " ++ key.address)) { key, context, body := .materialized #[] #[document] })
+
+private def addModel (input : Input) (key : RealizationKey) (text : String := "content") : Input :=
+  let (doc, model) := documentModel key text
+  { input with documents := input.documents.push doc, realizations := input.realizations.push model }
+
+private def node (label : Name) (kind : NodeKind := .theorem) : Contribution Realizations.Node :=
+  contribution label { label, title := label.toString, kind }
+
+private def base : Input :=
+  let input : Input := { nodes := #[node main] }
+  (((input |> (addModel · (prose main `statement))) |> (addModel · (native main `statement))) |>
+    (addModel · (native main `proof)))
+
+private def expand (input : Input) (policies : Array TranslationPolicy := #[policy])
+    (observed : Std.HashMap RealizationBase (Array Name) := {}) : IO Policies.Expanded :=
+  match Policies.expand input policies observed with
+  | .ok result => pure result
+  | .error issues => throw <| IO.userError s!"Policy expansion failed: {repr issues}"
+
+#eval show IO Unit from do
+  let strict := "{\"kind\":\"formalization\",\"sourceOrigin\":\"PolicyProject\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
+  let parse (s : String) := Policies.parseOption (some s)
+  let r := Policies.effective none #[] #[]
+  expect "absent policy with no project preserves project-free concepts"
+    (r.toOption == some (#[], none))
+  expect "one project has a fallback, and [] suppresses it"
+    ((Policies.effective none #[] #[policy.sourceOrigin]).toOption.any (fun (ps, fallback) =>
+       ps.size == 1 && fallback == some policy.sourceOrigin) &&
+      (parse "[]").toOption == some (some #[]) &&
+      (Policies.effective (some #[]) #[] #[policy.sourceOrigin]).toOption == some (#[], none))
+  expect "multiple projects need explicit authority"
+    ((Policies.effective none #[] #[`a, `b]).isOk == false)
+  expect "explicit [] leaves imported policies active"
+    ((Policies.effective (some #[]) #[policy] #[`a, `b]).toOption.any (fun (ps, _) => ps.size == 1))
+  let .ok (some #[parsed]) := parse ("[" ++ strict ++ "]")
+    | throw <| IO.userError "Strict parser rejected an ordinary policy"
+  for json in #["not JSON", "{}", "[{}]", "[" ++ strict.replace "\"lean\"" "\"lean\",\"extra\":true" ++ "]",
+      "[" ++ strict.replace "\"formalization\"" "\"invalid\"" ++ "]"] do
+    expect "invalid option syntax, required fields and kinds are rejected" (!(parse json).isOk)
+  let foreign := { parsed with targetFormat := `rocq }
+  let reflexive := { parsed with targetFormat := `verso }
+  for invalid in #[foreign, reflexive, { parsed with sourceOrigin := .anonymous }] do
+    expect "the same semantic check rejects invalid option and imported policies"
+      (!(Policies.effective (some #[invalid]) #[] #[]).isOk &&
+        !(Policies.effective none #[invalid] #[]).isOk)
+  let lhs := Policies.effective (some #[policy]) #[otherReviewer, policy] #[]
+  let rhs := Policies.effective (some #[policy]) #[policy, otherReviewer, policy] #[]
+  expect "policy union is order-independent and deduplicated under repeated imports"
+    (lhs.toOption == rhs.toOption && lhs.toOption.any (fun (ps, _) => ps.size == 2))
+
+private def parseOptOut (json : String) : Except String PolicyOptOut :=
+  (Json.parse json).bind fromJson?
+
+#eval show IO Unit from do
+  let .ok scopedOptOut := parseOptOut "{\"kind\":\"formalization\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
+    | throw <| IO.userError "Rejected valid scoped policy opt-out"
+  expect "the opt-out decoder preserves explicit target scope"
+    (scopedOptOut == ⟨.formalization, some policy.targetOrigin, some `lean⟩)
+  let .ok kindWide := parseOptOut "{\"kind\":\"formalization\"}"
+    | throw <| IO.userError "Rejected intentional kind-wide policy opt-out"
+  expect "omitting both targets preserves an intentional kind-wide opt-out"
+    (kindWide == ⟨.formalization, none, none⟩)
+  let .error message := parseOptOut "{\"kind\":\"formalization\",\"targetOrign\":\"Other\"}"
+    | throw <| IO.userError "A misspelled field widened the opt-out"
+  expect "a misspelled target field is named in the error" (message.contains "targetOrign")
+
+#eval show IO Unit from do
+  let second := `policySibling
+  let left := Name.mkSimple "foo.bar»"
+  let right := Name.str (Name.mkSimple "foo") "bar»"
+  let leftKey := key left .statement
+  let rightKey := key right .statement
+  expect "generated identities distinguish structural names with the same displayed spelling"
+    (leftKey != rightKey && (fromJson? (toJson leftKey.name)).toOption == some leftKey.name &&
+      Policies.reviewKey (key main .statement) left right != Policies.reviewKey (key main .statement) right left)
+  let input := addModel { base with nodes := base.nodes.push (node second .definition) } (prose second `statement)
+  let first := key main .statement
+  let q := Policies.reviewKey first `statement_correspondence `MockReviewer
+  let q₂ := Policies.reviewKey first `statement_correspondence `OtherReviewer
+  let expanded ← expand input #[otherReviewer, policy, otherReviewer]
+  let r ← registry expanded.input
+  expect "generated keys distinguish two nodes under one policy and only own review requirements"
+    (first != key second .statement &&
+      (r.translation? first).any (·.required == canonical #[q, q₂]) &&
+      (r.translation? (key second .statement)).isSome &&
+      (r.translation? (key second .proofCoverage)).isNone &&
+      (r.translation? (key main .proofCoverage)).any (·.required.isEmpty))
+  let approved ← withMockEvidence expanded.input `approved q mockReview
+  let wider := addModel { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
+    (native main `implementation)
+  let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert (native main `statement).base #[`implementation]
+  let wider ← expand wider #[policy, otherReviewer] observed
+  let wider ← registry wider.input
+  expect "role expansion preserves the relation and review keys and stales the old review"
+    ((wider.translation? first).any (fun rel => rel.target.map (·.realization.role) == #[`statement, `implementation]) &&
+      (wider.bindingFor q).isSome && wider.bindingFor q != r.bindingFor q &&
+      (wider.localResult q).diagnostics.any (·.code == DiagnosticCode.staleContent))
+  let scopedOptOut ← IO.ofExcept <| parseOptOut
+    "{\"kind\":\"formalization\",\"targetOrigin\":\"PolicyProject\",\"targetFormat\":\"lean\"}"
+  let opted := { input with nodes := input.nodes.map fun record =>
+    if record.value.label == main then { record with value.policyOptOuts := #[scopedOptOut] } else record }
+  let otherProject := { policy with targetOrigin := `OtherPort }
+  let opted ← expand opted #[policy, otherProject]
+  let r ← registry opted.input
+  expect "a target-specific opt-out leaves the other destination and other nodes active"
+    ((r.translation? first).isNone && (r.translation? (key second .statement)).isSome &&
+      r.translations.any (fun rel => rel.key.project == `OtherPort && rel.source.any (·.realization.node == main)))
+  let dual : TranslationPolicy := {
+    kind := .informalization, sourceOrigin := policy.targetOrigin, sourceFormat := `lean
+    targetOrigin := policy.sourceOrigin, targetFormat := `verso }
+  let input := addModel base (prose main `proof)
+  for includeProof in #[false, true] do
+    let out ← expand input #[{ dual with includeProof }]
+    let r ← registry out.input
+    expect "informalization emits the proof obligation only when requested"
+      (r.translations.size == if includeProof then 2 else 1)
+
+#eval show IO Unit from do
+  let proof := prose main `proof
+  let withProof (context : Context) (format : Name) : Input :=
+    let document : DocumentKey := ⟨context, "ineligible-verso-proof"⟩
+    { base with
+      documents := base.documents.push (contribution `unavailableProofDoc {
+        key := document, format, text := "Nonblank" })
+      realizations := base.realizations.push (contribution `unavailableProofBody {
+        key := proof, context, body := .materialized #[] #[document] }) }
+  let wrongContext ← expand (withProof (Context.forSystem `lean policy.sourceOrigin) `verso)
+  let .error issues := admit wrongContext.input | throw <| IO.userError "Admitted a formal-context Verso proof"
+  expect "A Verso proof requires a prose context" (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+  let out ← expand (withProof (Context.prose policy.sourceOrigin) `lean)
+  let r ← registry out.input
+  expect "A non-prose document cannot suppress the coverage-only obligation"
+    ((r.translation? (key main .proof)).isNone && (r.translation? (key main .proofCoverage)).isSome)
+
+#eval show IO Unit from do
+  let statement := native main `statement
+  let implementation := native main `implementation
+  let generated := key main .statement
+  let owner : TranslationKey := ⟨policy.targetOrigin, `narrowOverride⟩
+  let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  let statementCheck : RequirementKey := ⟨.realization statement, `check⟩
+  let implementationCheck : RequirementKey := ⟨.realization implementation, `check⟩
+  let input := { base with
+    realizations := base.realizations.map fun record =>
+      if record.value.key == statement then { record with value.required := #[statementCheck] } else record
+    translations := #[contribution `narrowOverride {
+      key := owner, kind := .formalization, source := #[prose main `statement], target := #[statement] }]
+    requirements := #[contribution `statementCheck { key := statementCheck, expected := .check `policyControl }] }
+  let initial ← expand input
+  let checked ← withMockEvidence initial.input `passedStatement statementCheck
+    (.check { validator := `policyControl, outcome := .passed })
+  let approved ← withMockEvidence checked `narrowApproval review mockReview
+  let r ← registry approved
+  expect "the statement-only override is initially approved and covers the statement"
+    ((r.coverageResult owner).any (·.complete) && (r.correspondenceResult owner).any (·.complete))
+  let (doc, impl) := documentModel implementation "Computational body"
+  let wider := { input with
+    evidence := approved.evidence
+    reviewSelections := approved.reviewSelections
+    documents := input.documents.push doc
+    realizations := input.realizations.push { impl with value.required := #[implementationCheck] }
+    requirements := input.requirements.push (contribution `implementationCheck {
+      key := implementationCheck, expected := .check `policyControl }) }
+  let observed := ({} : Std.HashMap RealizationBase (Array Name)).insert statement.base #[`implementation]
+  let narrow ← expand wider #[policy] observed
+  let r ← registry narrow.input
+  expect "a narrow override leaves the generated obligation and its pending implementation visible"
+    ((r.translation? generated).any (fun relation => relation.target.map (·.realization) == #[statement, implementation]) &&
+      (r.resultForRequirement implementationCheck).status == .pending &&
+      (r.coverageResult generated).any (·.status == .pending) &&
+      (r.requirement? review).isNone)
+  let updated := { wider with translations := wider.translations.map fun record =>
+    { record with value.target := #[statement, implementation] } }
+  let updated ← expand updated #[policy] observed
+  let r ← registry updated.input
+  expect "an override that includes the implementation replaces the policy relation and stales its old approval"
+    ((r.translation? generated).isNone &&
+      (r.coverageResult owner).any (·.status == .pending) &&
+      (r.localResult review).diagnostics.any (·.code == DiagnosticCode.staleContent))
+
+#eval show IO Unit from do
+  let proof := key main .proof
+  let coverage := key main .proofCoverage
+  let claim : ClaimKey := ⟨proof, `authoredClaim⟩
+  let judgment : RequirementKey := ⟨.claim claim, `review⟩
+  let dependency : RequirementKey := ⟨.realization (prose main `statement), `dependsOnReview⟩
+  let q := Policies.reviewKey proof `statement_correspondence `MockReviewer
+  let input := addModel base (prose main `proof)
+  let input := { input with
+    claims := #[contribution `authoredClaim { key := claim, interpretation := "Proof translation", required := #[judgment] }]
+    requirements := #[
+      contribution `review { key := judgment, expected := .review `statement_correspondence `MockReviewer },
+      contribution `dependent { key := dependency, expected := .check `dependent, prerequisites := #[judgment, q] }]
+    bindingInputs := #[contribution `claimBinding {
+      subject := .claim claim, requirement := some judgment, name := `claimInput, content := "independent review input" }] }
+  let expanded ← expand input
+  let approved ← withMockEvidence expanded.input `claimApproval judgment mockReview
+  let approved ← withMockEvidence approved `policyApproval q mockReview
+  let checked ← withMockEvidence approved `checkedDependency dependency (.check { validator := `dependent, outcome := .passed })
+  let input := { input with evidence := checked.evidence, reviewSelections := checked.reviewSelections }
+  let blank := { input with documents := input.documents.map fun row =>
+    if row.value.key.path == (prose main `proof).address then { row with value.text := "" } else row }
+  let quarantined ← expand blank
+  let r ← registry quarantined.input
+  expect "blank proof quarantines old claim, reviewer, evidence, selection and contract input"
+    ((r.translation? proof).isNone && (r.translation? coverage).isSome &&
+      (r.claim? claim).isNone && (r.requirement? judgment).isNone && r.reviewSelections.isEmpty &&
+      !r.evidence.any (fun ev => ev.requirement == judgment || ev.requirement == q) &&
+      !r.bindingInputs.any (fun bound => bound.subject == .claim claim) &&
+      quarantined.diagnostics.any (·.code == DiagnosticCode.retiredObligation))
+  expect "retirement blocks the surviving dependent while preserving its local binding"
+    ((r.localResult dependency).complete && (r.resultForRequirement dependency).status == .blocked &&
+      (r.resultForRequirement dependency).blockedBy == canonical #[q, judgment])
+  let restored ← expand input
+  let restored ← registry restored.input
+  expect "restoring the exact proof re-admits the saved approval"
+    ((restored.localResult judgment).complete && (restored.localResult q).complete &&
+      (restored.resultForRequirement dependency).complete)
+  let kindWide ← IO.ofExcept <| parseOptOut "{\"kind\":\"formalization\"}"
+  let off := { input with nodes := #[{ node main with value.policyOptOuts := #[kindWide] }] }
+  let off ← expand off
+  let off ← registry off.input
+  expect "opting out retires the obligation even with a surviving dependent"
+    ((off.translation? proof).isNone && (off.resultForRequirement dependency).blockedBy.contains q)
+
+#eval show IO Unit from do
+  let generated := key main .statement
+  let owner : TranslationKey := ⟨policy.targetOrigin, `authoredOverride⟩
+  let q := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  let retired := Policies.reviewKey owner `statement_correspondence `OtherReviewer
+  let old := Policies.reviewKey generated `statement_correspondence `MockReviewer
+  let dependent : RequirementKey := ⟨.realization (prose main `statement), `live⟩
+  let input := { base with
+    translations := #[contribution `override {
+      key := owner, kind := .formalization, source := #[prose main `statement], target := #[native main `statement] }]
+    requirements := #[contribution `live {
+      key := dependent, expected := .check `dependent, prerequisites := #[old] }] }
+  let full ← expand input #[policy, otherReviewer]
+  let r ← registry full.input
+  expect "the explicit override owns the policy reviews, and old generated references are retired"
+    ((r.translation? generated).isNone && (r.translation? owner).any (·.required == canonical #[q, retired]) &&
+      (r.resultForRequirement dependent).blockedBy.contains old)
+  let approved ← withMockEvidence full.input `kept q mockReview
+  let approved ← withMockEvidence approved `removed retired (.review {
+    criterion := `statement_correspondence, reviewer := `OtherReviewer, outcome := .passed })
+  let input := { input with evidence := approved.evidence, reviewSelections := approved.reviewSelections }
+  let reduced ← expand input
+  let r ← registry reduced.input
+  expect "removing an implicit reviewer leaves the authored override assessable"
+    ((r.correspondenceResult owner).any (·.complete) && (r.localResult q).complete &&
+      (r.requirement? retired).isNone && r.reviewSelections.map (·.requirement) == #[q] &&
+      r.contributions.retiredSubjectRequirements.isEmpty)
+  let explicit := { input with translations := input.translations.map fun row => { row with value.required := #[retired] } }
+  let explicit ← expand explicit
+  let r ← registry explicit.input
+  expect "removing a reviewer explicitly listed by the author still blocks the override"
+    ((r.correspondenceResult owner).any (fun result => result.status == .blocked && result.blockedBy == #[retired]) &&
+      (r.localResult q).complete)
+
+#eval show IO Unit from do
+  let coverage := key main .proofCoverage
+  let claim : ClaimKey := ⟨coverage, `forbidden⟩
+  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
+  let direct : RequirementKey := ⟨.translation coverage, `review⟩
+  let live : RequirementKey := ⟨.realization (prose main `statement), `live⟩
+  let unauthorized (req : RequirementKey) : Requirement :=
+    { key := req, expected := .review `statement_correspondence `MockReviewer }
+  let input := { base with
+    claims := #[contribution `forbidden { key := claim, interpretation := "Forbidden", required := #[claimReview] }]
+    requirements := #[
+      contribution `direct (unauthorized direct), contribution `review (unauthorized claimReview),
+      contribution `live { key := live, expected := .check `dependent, prerequisites := #[claimReview, direct] }]
+    evidence := #[contribution `approval { id := `approval, requirement := claimReview, binding := "old", observation := mockReview }]
+    reviewSelections := #[contribution `selection { requirement := claimReview, judgment := some `approval }]
+    bindingInputs := #[contribution `bound {
+      subject := .translation coverage, requirement := some direct, name := `manual, content := "discard me" }] }
+  let out ← expand input
+  let r ← registry out.input
+  expect "policy proof coverage quarantines the authored review closure"
+    ((r.translation? coverage).any (·.required.isEmpty) && r.claims.isEmpty &&
+      (r.correspondenceResult coverage).isNone && r.evidence.isEmpty && r.reviewSelections.isEmpty &&
+      r.bindingInputs.isEmpty && (r.resultForRequirement live).blockedBy == canonical #[claimReview, direct] &&
+      out.diagnostics.all (·.code == DiagnosticCode.proofCoverageCorrespondenceDisallowed))
+  let unresolved : RequirementKey := ⟨.translation ⟨`PolicyProject, `typo⟩, `review⟩
+  let bad ← expand { base with requirements := #[contribution `live {
+    key := live, expected := .check `dependent, prerequisites := #[unresolved] }] }
+  expect "the policy prepass leaves ordinary dangling references fatal"
+    (rejectsWith bad.input DiagnosticCode.unknownRequirement)
+
+open Lean Elab Command Term
+
+set_option verso.blueprint.project "PolicyProject"
+
+@[blueprint "policy-import-target" (docstring := false)]
+theorem sibling : True := True.intro
+
+@[blueprint "policy-real-theorem" (docstring := false)]
+theorem realTheorem : True := True.intro
+
+@[blueprint "policy-real-mixed" (docstring := false)]
+theorem mixedProof : True := True.intro
+
+@[blueprint "policy-real-mixed" (docstring := false)]
+def mixedData : Nat := 1
+
+axiom realAxiom : True
+
+set_option linter.defProp false in
+@[blueprint "policy-real-def-proof" (docstring := false)]
+def realDefProof : True := True.intro
+
+@[blueprint "policy-real-definition" (docstring := false)]
+def realDefinition : Nat := 1
+
+open Verso Genre Manual Informal in
+#docs (Manual) policyDoc "Policy controls" :=
+:::::::
+:::theorem "policy-real-theorem"
+The theorem statement.
+:::
+:::proof "policy-real-theorem"
+:::
+:::theorem "policy-real-mixed"
+The mixed statement.
+:::
+:::theorem "policy-real-axiom" (lean := "realAxiom")
+The axiom statement.
+:::
+:::theorem "policy-real-def-proof"
+The proof-valued definition statement.
+:::
+:::definition "policy-real-definition"
+The computational definition statement.
+:::
+:::::::
+
+private def verify (condition : Bool) (message : MessageData) : TermElabM Unit :=
+  unless condition do throwError message
+
+private def captureRaw (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
+  let plan := Capture.plan raw
+  let .ok observed ← Capture.observe plan | throwError "Policy fixture observation failed"
+  match Capture.evaluate plan observed with
+  | .ok snapshot => pure snapshot
+  | .error issues => throwError "Policy fixture rejected: {repr issues}"
+
+run_cmd liftTermElabM do
+  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let snapshot ← captureRaw { raw with optionPolicies := some #[policy] }
+  let r := snapshot.registry
+  for (label, roles, proofCoverage) in #[
+      ("policy-real-theorem", #[`statement], true),
+      ("policy-real-mixed", #[`statement, `implementation], true),
+      ("policy-real-axiom", #[`statement], false),
+      ("policy-real-def-proof", #[`statement], true),
+      ("policy-real-definition", #[`statement, `implementation], false)] do
+    let label := Name.mkSimple label
+    verify ((r.translation? (key label .statement)).any (fun rel => rel.target.map (·.realization.role) == roles) &&
+      (r.translation? (key label .proofCoverage)).isSome == proofCoverage)
+      m!"Incorrect compiled-role expansion for {label}"
+  let theoremLabel := Name.mkSimple "policy-real-theorem"
+  verify ((r.realization? (prose theoremLabel `proof)).any (·.isPlanned) &&
+    (r.translation? (key theoremLabel .proof)).isNone &&
+    (r.translation? (key theoremLabel .proofCoverage)).any (·.required.isEmpty))
+    "A bodyless authored proof supplies a distinct planning slot and coverage-only policy"
+  let importPolicy (moduleName : Name) (p : TranslationPolicy) : Environment.Entry :=
+    .authoring {
+      provenance := { id := moduleName, moduleName, source := "policy import receipt" }
+      project := policy.sourceOrigin
+      authored.policies := #[p] }
+  let shared := importPolicy `PolicyShared policy
+  let left := importPolicy `PolicyLeft otherReviewer
+  let right := importPolicy `PolicyRight policy
+  let withImports (entries : Array Environment.Entry) := {
+    raw with
+    optionPolicies := some #[policy]
+    authored := (entries.foldl Environment.State.collectImportedEntry {}).authoringRecords }
+  let forward ← captureRaw (withImports #[shared, left, shared, right])
+  let reverse ← captureRaw (withImports #[shared, right, shared, left])
+  let owner := key theoremLabel .statement
+  let reviews := canonical #[Policies.reviewKey owner `statement_correspondence `MockReviewer,
+    Policies.reviewKey owner `statement_correspondence `OtherReviewer]
+  verify (forward.registry.translations == reverse.registry.translations &&
+    (forward.registry.translation? owner).any (·.required == reviews))
+    "Reversed import branches with a shared policy must produce the same two reviewers"
+  let target := Name.mkSimple "policy-import-target"
+  let source := Name.mkSimple "policy-import-consumer"
+  let .some edge := snapshot.uses.find? (·.source == source) | throwError "Missing imported use"
+  verify (edge.use.target == .reachedBase (native target `statement).base .complete &&
+    edge.requirements.size == 2 &&
+    edge.requirements.all (fun req => (r.resultForRequirement req).complete))
+    "The imported caller must resolve both declarations at its persisted reached base"
+  let sourceKey := native source `proof
+  let targetKey := native target `proof
+  let withSelectors (targets : Array AuthoredTarget) := {
+    raw with
+    optionPolicies := some #[]
+    nodes := raw.nodes.map fun (label, inventory) =>
+      (label, if label == source then
+        { inventory with uses := targets.map fun target => { source := sourceKey, target } }
+      else inventory) }
+  let selectors : Array AuthoredTarget := #[.bare target .complete, .exact targetKey]
+  let forward ← captureRaw (withSelectors selectors)
+  let reverse ← captureRaw (withSelectors selectors.reverse)
+  let edges (snapshot : Capture.Snapshot) := snapshot.uses.filter (·.source == source)
+  let #[selected] := edges forward | throwError "Equivalent selectors must deduplicate"
+  let #[same] := edges reverse | throwError "Reversed selectors must deduplicate"
+  let witness : ObjectKey := ⟨Context.forSystem `lean sourceKey.origin, (``PolicyDependencyOwner.consumer).toString⟩
+  let gate : RequirementKey := ⟨.declaration sourceKey witness, `proof.dependencySelection⟩
+  let some binding := forward.registry.bindingFor gate | throwError "Missing the dependency-selection binding"
+  verify (selected.use == same.use && selected.targets == same.targets &&
+    selected.requirements == same.requirements && selected.requirements.size == 2 &&
+    (forward.assessmentFor source).details == (reverse.assessmentFor source).details &&
+    reverse.registry.bindingFor gate == some binding)
+    "Equivalent selectors must publish the same edge and exact binding in either order"
+
+  let unconfigured := { targetKey with origin := `UnconfiguredPolicyOrigin }
+  let reached ← captureRaw (withSelectors #[.reachedBase unconfigured.base .complete])
+  let exact ← captureRaw (withSelectors #[.exact unconfigured])
+  let #[reachedEdge] := edges reached | throwError "Missing the unknown reached-base edge"
+  let #[exactEdge] := edges exact | throwError "Missing the unknown exact edge"
+  verify (reachedEdge.targets == #[unconfigured] && reachedEdge.diagnostic == exactEdge.diagnostic &&
+    reachedEdge.diagnostic.any (·.code == DiagnosticCode.unknownVocabulary))
+    "Persisted reached bases must use the same scoped vocabulary as exact endpoints"
+
+  -- Remove the target's compiled attachments and keep only an explicit planning slot.
+  let stubSelectors : Array AuthoredTarget := #[.bare target .complete, .reachedBase targetKey.base .complete]
+  for (plannedRole, expected) in #[(`proof, DiagnosticCode.plannedRealization),
+      (`statement, DiagnosticCode.missingRealization)] do
+    for targetSelector in stubSelectors do
+      let selectedRaw := withSelectors #[targetSelector]
+      let isolated := { selectedRaw with
+        nodes := selectedRaw.nodes.filterMap fun (label, inventory) =>
+          if label == target then some (label, { inventory with
+            sources := #[]
+            nativeAssociations := #[]
+            planning := #[(native target plannedRole, Context.forSystem `lean policy.targetOrigin)] })
+          else if label == source then some (label, inventory) else none
+        facts := raw.facts.filter (·.label == source) }
+      let pending ← captureRaw isolated
+      verify (pending.uses.size == 1 && pending.uses.all (fun edge =>
+        edge.diagnostic.any (·.code == expected) && edge.targets == #[targetKey]) &&
+        pending.registry.contributions.baseClassifications.all (fun (base, _) => base.node != target))
+        "Bare and reached dependencies must differentiate an exact stub from a missing sibling role"
+
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "policy-import-target"
+  let state := Environment.informalExt.getState (← getEnv)
+  let some node := state.inventory.get? label | throwError "Missing fixture for capture planning"
+  let sources : Array SourceData.SourceSelection := (Array.range 32).map fun idx =>
+    let origin := Name.num `planEdition idx
+    {
+      destination := ⟨⟨label, origin, `verso⟩, some `statement⟩
+      document := ⟨Context.prose origin, "chapter.lean"⟩
+      source := .unavailable "Planning fixture"
+      payload := .text s!"Edition {idx}" }
+  let raw := { Capture.Raw.ofState state with nodes := #[(label, { node with sources })] }
+  let #[step] := (Capture.plan raw).ordinary | throwError "Missing isolated planning step"
+  let nativeBase := (native label `statement).base
+  let baseOf (source : SourceData.SourceSelection) := source.destination.realization
+  verify (step.realizations.map (·.key) == canonical ((sources.map baseOf).push nativeBase) &&
+    step.realizations.all (fun step =>
+      if step.key == nativeBase then step.sources.isEmpty && step.associations == node.nativeAssociations
+      else step.associations.isEmpty && step.sources.size == 1 &&
+        step.sources.all (fun source => baseOf source.source == step.key)))
+    "Planning groups sources and native associations at their exact bases in canonical order"
+
+run_cmd liftTermElabM do
+  let root := `policyCitation
+  let reference := `policyReferenced
+  let author (key : RealizationKey) (context : Realizations.Context) (text : String) : SourceData.SourceSelection := {
+    destination := ⟨key.base, some key.role⟩
+    document := ⟨context, key.address⟩
+    source := .unavailable "Synthetic source"
+    payload := .text text }
+  let rootKey := prose root `statement
+  let foreignKey : RealizationKey := ⟨reference, `anotherEdition, `verso, `statement⟩
+  let leanTarget := native reference `statement
+  let referenceSources := #[
+    author foreignKey (Context.prose foreignKey.origin) "Other edition",
+    author leanTarget (Context.forSystem `lean leanTarget.origin) "Unchecked Lean selection"]
+  let review : RequirementKey := ⟨.realization rootKey, `review⟩
+  let record : Environment.AuthoringRecord := {
+    provenance := { id := `citation, moduleName := ← getMainModule, source := "citation fixture" }
+    project := policy.sourceOrigin
+    authored := { requirements := #[{ key := review, expected := .review `statement_correspondence `MockReviewer }] } }
+  let raw (target : AuthoredTarget) (sources : Array SourceData.SourceSelection)
+      (record : Environment.AuthoringRecord) : Capture.Raw := {
+    nodes := #[(root, {
+      sources := #[author rootKey (Context.prose rootKey.origin) "Prose"]
+      uses := #[{ source := rootKey, target }] }),
+      (reference, { sources })]
+    registered := ({} : NameSet).insert root |>.insert reference
+    facts := [], authored := #[record], initialIssues := #[], optionPolicies := some #[] }
+  let bare ← captureRaw (raw (.bare reference .complete) referenceSources record)
+  let .some binding := bare.registry.bindingFor review | throwError "Missing prose binding"
+  let approved := { record with
+    authored.reviews := #[{
+      id := `approved, requirement := review, binding
+      observation := { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .passed } }]
+    authored.reviewSelections := #[{ requirement := review, judgment := some `approved }] }
+  verify (bare.uses.any (fun edge => edge.targets == #[leanTarget] && edge.selected.toOption == some #[]))
+    "Bare prose resolves the same-origin target without demanding native completion"
+  let verso := prose reference `statement
+  let more := referenceSources.push (author verso (Context.prose verso.origin) "New preferred same-origin prose")
+  let preferred ← captureRaw (raw (.bare reference .complete) more approved)
+  verify (preferred.uses.any (·.targets == #[verso]) && preferred.registry.bindingFor review == some binding &&
+    (preferred.registry.resultForRequirement review).complete)
+    "Adding a preferred prose edition changes resolution while preserving the saved approval"
+  let initialExact ← captureRaw (raw (.exact verso) more record)
+  let .some exactBinding := initialExact.registry.bindingFor review | throwError "Missing exact prose binding"
+  let exactApproval := { approved with authored.reviews := approved.authored.reviews.map fun row =>
+    { row with binding := exactBinding } }
+  let same ← captureRaw (raw (.exact verso) more exactApproval)
+  let exact ← captureRaw (raw (.exact foreignKey) more exactApproval)
+  verify ((same.registry.resultForRequirement review).complete &&
+    (exact.registry.localResult review).diagnostics.any (·.code == DiagnosticCode.staleContent))
+    "Retargeting an exact source-owned selector stales the prior prose review"
+
+def stagedImplWitness : Nat := 7
+
+-- Production Capture + Authoring.stage regression: staging a materialized Lean
+-- implementation at an already-classified base must enter positive policy targets
+-- so a narrow statement-only override can no longer suppress the statement obligation.
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "policy-import-target"
+  let state := Environment.informalExt.getState (← getEnv)
+  let some targetNode := state.inventory.get? label | throwError "Missing policy-import-target fixture"
+  let proseStmt := prose label `statement
+  let leanStmt := native label `statement
+  let leanImpl := native label `implementation
+  let overrideKey : TranslationKey := ⟨policy.targetOrigin, `narrowStageOverride⟩
+  let overrideReview := Policies.reviewKey overrideKey `statement_correspondence `MockReviewer
+  let implObj : ObjectKey := ⟨Context.forSystem `lean policy.targetOrigin, ``stagedImplWitness |>.toString⟩
+  let implCheck : RequirementKey := ⟨.declaration leanImpl implObj, `stagedImplBody⟩
+  let proseSource : SourceData.SourceSelection := {
+    destination := ⟨proseStmt.base, some `statement⟩
+    document := ⟨Context.prose policy.sourceOrigin, "staged-override.md"⟩
+    source := .unavailable "Synthetic staged-override prose"
+    payload := .text "Prose statement for policy-import-target" }
+  let withProse : Capture.Raw := {
+    Capture.Raw.ofState state with
+    nodes := (Capture.Raw.ofState state).nodes.map fun (l, inv) =>
+      if l == label then (l, { inv with sources := inv.sources.push proseSource }) else (l, inv)
+    optionPolicies := some #[policy] }
+  let overrideRecord : Environment.AuthoringRecord := {
+    provenance := { id := `narrowOverrideStage, moduleName := ← getMainModule, source := "override stage" }
+    project := policy.targetOrigin
+    authored := {
+      translations := #[{
+        key := overrideKey, kind := .formalization
+        source := #[⟨proseStmt, .semantic⟩]
+        target := #[⟨leanStmt, .semantic⟩] }] } }
+  let beforeImpl ← captureRaw { withProse with authored := withProse.authored.push overrideRecord }
+  let generatedStmt := key label .statement
+  let some overrideBinding := beforeImpl.registry.bindingFor overrideReview
+    | throwError "Missing review binding on narrow override before implementation staging"
+  verify ((beforeImpl.registry.translation? generatedStmt).isNone &&
+      (beforeImpl.registry.translation? overrideKey).isSome)
+    "Before implementation joins, the statement-only override suppresses the generated statement obligation"
+  let approvedOverride : Environment.AuthoringRecord := { overrideRecord with
+    authored := { overrideRecord.authored with
+      reviews := #[{
+        id := `approvedNarrowOverride, requirement := overrideReview, binding := overrideBinding
+        observation := { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .passed } }]
+      reviewSelections := #[{ requirement := overrideReview, judgment := some `approvedNarrowOverride }] } }
+  let implRecord : Environment.AuthoringRecord := {
+    provenance := { id := `stagedImplStage, moduleName := ← getMainModule, source := "implementation stage" }
+    project := policy.targetOrigin
+    authored := {
+      realizations := #[{
+        key := leanImpl, context := Context.forSystem `lean policy.targetOrigin
+        body := .materialized #[{ object := implObj, projection := .implementation, required := #[implCheck] }] #[] }]
+      requirements := #[{ key := implCheck, expected := .check `mock_body_validator }] } }
+  let afterImpl ← captureRaw { withProse with authored := withProse.authored ++ #[approvedOverride, implRecord] }
+  verify ((afterImpl.registry.realization? leanImpl).isSome &&
+      !(afterImpl.registry.resultFor (.realization leanImpl)).complete &&
+      (afterImpl.registry.translation? generatedStmt).any (fun tr =>
+        tr.target == #[⟨leanStmt, .semantic⟩, ⟨leanImpl, .semantic⟩]) &&
+      (afterImpl.registry.coverageResult generatedStmt).any (fun res => !res.complete))
+    "Staging a materialized Lean implementation re-emits the generated statement obligation covering both statement and implementation"
+  let withoutOverride ← captureRaw { withProse with authored := withProse.authored.push implRecord }
+  verify ((withoutOverride.registry.translation? generatedStmt).any (fun tr =>
+      tr.target == #[⟨leanStmt, .semantic⟩, ⟨leanImpl, .semantic⟩]))
+    "Without an override, the generated statement obligation includes the staged materialized implementation"
+
+  -- Axiom + prose-context model staged at a `lean/proof` key MUST NOT fabricate
+  -- a positive Lean proof role or emit `.proofCoverage`.
+  let axiomLabel := `policyAxiomProseProof
+  let axiomProseKey := prose axiomLabel `statement
+  let axiomLeanProofKey := native axiomLabel `proof
+  let axiomDoc : DocumentKey := ⟨Context.prose policy.sourceOrigin, "axiom-prose.md"⟩
+  let fakeProofReview : RequirementKey := ⟨.realization axiomLeanProofKey, `proseProofReview⟩
+  let axiomInput : Input := {
+    nodes := #[node axiomLabel .theorem]
+    documents := #[contribution `axiomProseDoc { key := axiomDoc, format := `verso, text := "Prose statement for axiom" }]
+    realizations := #[
+      contribution `axiomProseModel {
+        key := axiomProseKey, context := Context.prose policy.sourceOrigin
+        body := .materialized #[] #[axiomDoc] },
+      contribution `axiomFakeLeanProof {
+        key := axiomLeanProofKey, context := Context.prose policy.sourceOrigin
+        body := .materialized #[] #[axiomDoc], required := #[fakeProofReview] }]
+    requirements := #[contribution `axiomFakeReq {
+      key := fakeProofReview, expected := .review `statement_correspondence `MockReviewer }]
+    baseClassifications := #[((native axiomLabel `statement).base, #[`statement])] }
+  let expandedAxiom ← expand axiomInput #[policy]
+  verify ((expandedAxiom.input.translations.find? (·.value.key == key axiomLabel .proofCoverage)).isNone &&
+      (expandedAxiom.input.translations.find? (·.value.key == key axiomLabel .proof)).isNone)
+    "A prose-context model staged at a lean/proof key must not establish a positive Lean proof role or emit proofCoverage"
+
+  let rejectedFormat (input : Input) : IO Unit := do
+    let .error issues := admit input | throw <| IO.userError "Admitted a realization with the wrong system"
+    expect "Known formal formats require their exact system" (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+  rejectedFormat expandedAxiom.input
+
+  -- Both generated obligations and explicit overrides reject the wrong context at admission.
+  let openThm := `policyPredictedProseThm
+  let openProseKey := prose openThm `statement
+  let openLeanStmt := native openThm `statement
+  let openLeanProof := native openThm `proof
+  let openDoc : DocumentKey := ⟨Context.prose policy.sourceOrigin, "predicted-prose-thm.md"⟩
+  let openProseSource : SourceData.SourceSelection := {
+    destination := ⟨openProseKey.base, some `statement⟩
+    document := openDoc
+    source := .unavailable "Synthetic predicted-theorem prose"
+    payload := .text "Informal theorem statement without Lean attachment" }
+  let selectedOpenDoc := openProseSource.selectedDocumentKey
+  let noReviewPolicy : TranslationPolicy := { policy with requireReview := none }
+  let rawBase : Capture.Raw := {
+    nodes := #[(openThm, { sources := #[openProseSource], kind := .theorem })]
+    registered := ({} : NameSet).insert openThm
+    facts := [], authored := #[], initialIssues := #[], optionPolicies := some #[noReviewPolicy] }
+  let stmtObl := key openThm .statement
+  let proofCovObl := key openThm .proofCoverage
+  -- State 1: Prose theorem alone → both obligations blocked.
+  let state1 ← captureRaw rawBase
+  verify ((state1.registry.coverageResult stmtObl).any (·.status == .blocked) &&
+      (state1.registry.coverageResult proofCovObl).any (·.status == .blocked))
+    "Prose theorem alone keeps generated statement and proof-coverage obligations blocked"
+  -- State 2: Prose-context models staged on predicted lean/statement and lean/proof keys → still blocked.
+  let fakeStmtReq : RequirementKey := ⟨.realization openLeanStmt, `proseStmtReview⟩
+  let fakeProofReq : RequirementKey := ⟨.realization openLeanProof, `proseProofReview⟩
+  let stageFakeRecord : Environment.AuthoringRecord := {
+    provenance := { id := `fakeProseLeanTargets, moduleName := ← getMainModule, source := "fake lean targets" }
+    project := policy.sourceOrigin
+    authored := {
+      realizations := #[
+        { key := openLeanStmt, context := Context.prose policy.sourceOrigin
+          body := .materialized #[] #[selectedOpenDoc], required := #[fakeStmtReq] },
+        { key := openLeanProof, context := Context.prose policy.sourceOrigin
+          body := .materialized #[] #[selectedOpenDoc], required := #[fakeProofReq] }]
+      requirements := #[
+        { key := fakeStmtReq, expected := .review `statement_correspondence `MockReviewer },
+        { key := fakeProofReq, expected := .review `statement_correspondence `MockReviewer }] } }
+  let rejectRaw (raw : Capture.Raw) : Lean.Elab.Term.TermElabM Unit := do
+    let plan := Capture.plan raw
+    let .ok observations ← Capture.observe plan | throwError "Could not observe the wrong-context control"
+    let .error issues := Capture.evaluate plan observations | throwError "Capture admitted a wrong-context target"
+    verify (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+      "Capture rejects prose supplied under a Lean key"
+  rejectRaw { rawBase with authored := #[stageFakeRecord] }
+  let fakeOverrideKey : TranslationKey := ⟨policy.targetOrigin, `fakeProseOverride⟩
+  let fakeOverrideRecord : Environment.AuthoringRecord := {
+    provenance := { id := `fakeOverrideStage, moduleName := ← getMainModule, source := "fake override" }
+    project := policy.targetOrigin
+    authored := {
+      translations := #[{
+        key := fakeOverrideKey, kind := .formalization
+        source := #[⟨openProseKey, .semantic⟩]
+        target := #[⟨openLeanStmt, .semantic⟩] }] } }
+  rejectRaw { rawBase with authored := #[stageFakeRecord, fakeOverrideRecord] }
+  let rocq := { axiomLeanProofKey with format := `rocq }
+  let (doc, model) := documentModel axiomLeanProofKey "Lean material"
+  rejectedFormat {
+    nodes := axiomInput.nodes, documents := #[doc]
+    realizations := #[{ model with value.key := rocq }]
+    vocab := ⟨#[⟨rocq.origin, rocq.format, #[rocq.role]⟩]⟩ }
+
+end VersoBlueprintTests.BlueprintTranslationPolicy

@@ -56,9 +56,6 @@ private def validateDeclKind (decl : Name) (info : ConstantInfo) : CoreM Unit :=
   | none =>
     throwError "invalid '[blueprint]' target '{decl}': expected a definition-like declaration or theorem, got {Informal.Data.ConstantInfo.blueprintKindText info}"
 
-private def manualUseRef (label : Data.Label) : Data.UseRef :=
-  { label }
-
 private def pushTargetUnique (targets : Array AutoDepTarget) (target : AutoDepTarget) :
     Array AutoDepTarget :=
   match target with
@@ -135,53 +132,55 @@ private def elabBlueprintConfig (decl : Name) : Syntax → CoreM BlueprintAttrCo
     elabBlueprintOptions { label := defaultLabelForDecl decl } opts
   | _ => throwError "invalid syntax for '[blueprint]' attribute"
 
-private def resolveManualTargets (base : Realizations.RealizationBase)
-    (currentDecl : Name) (targets : Array AutoDepTarget) : CoreM (Array Data.UseRef) := do
-  targets.foldlM (init := #[]) fun acc target => do
+private def resolveManualTargets (base : Realizations.RealizationBase) (currentDecl : Name)
+    (demand : Realizations.UseDemand) (targets : Array AutoDepTarget) :
+    CoreM (Array Realizations.AuthoredTarget) := do
+  let selected ← targets.flatMapM fun target => do
     match target with
-    | .label label => return pushUnique acc (manualUseRef label)
+    | .label label => pure #[.bare label demand]
     | .decl decl =>
       let decl := decl.eraseMacroScopes
       let bases ← if decl == currentDecl then pure #[base] else Environment.attachmentsForLeanDecl decl
       if bases.isEmpty then
         throwError "Blueprint dependency declaration '{decl}' has no registered Blueprint attachment; use a string label or tag it with '[blueprint]' first"
-      return bases.foldl (fun acc target => pushUnique acc {
-        label := target.node, targetOrigin := some target.origin }) acc
+      return bases.map fun target => .reachedBase target demand
+  return Realizations.canonical selected
 
-private def allowsDependency (origin : Name) (excluded : Array Data.UseRef) (ref : Data.UseRef) : Bool :=
-  !excluded.any fun exclusion =>
-    exclusion.label == ref.label && exclusion.targetOrigin.all (· == ref.targetOrigin.getD origin)
-
-private def collectAxisDeps (base : Realizations.RealizationBase) (currentDecl axis role : Name)
-    (inferred : Array SourceData.UseDeclaration) (manual : AutoDepEntries) :
-    CoreM (Array SourceData.UseDeclaration × Array Data.UseRef) := do
-  let explicit ← resolveManualTargets base currentDecl manual.add
-  let excluded ← resolveManualTargets base currentDecl manual.exclude
-  let excluded := excluded.push { label := base.node, targetOrigin := some base.origin }
-  let allows := allowsDependency base.origin excluded
-  let inferred := inferred.filter fun use => use.axis == axis && allows use.reference
-  let deferredOwner := !Validation.NativeLean.roleOwnsAxis role axis
-  let owner := Realizations.UseOwner.realization base.origin base.format
-    (some (if deferredOwner then axis else role))
-  let manualUses := (SourceData.usesFor base.node owner axis (explicit.filter allows)).map
-    fun use => { use with deferredOwner }
-  return (inferred ++ manualUses, excluded)
+private def allowsDependency (base : Realizations.RealizationBase)
+    (excluded : Array Realizations.AuthoredTarget) (target : Realizations.AuthoredTarget) : Bool :=
+  let reached := match target with
+    | .bare label _ => { base with node := label }
+    | .reachedBase target _ => target
+    | .exact key => key.base
+  reached != base && !excluded.any fun exclusion =>
+    match exclusion with
+    | .bare label _ => label == reached.node
+    | .reachedBase target _ => target == reached
+    | .exact key => key.base == reached
 
 private def resolveAutoDeps (decl : Name) (base : Realizations.RealizationBase)
-    (roles : Array Validation.NativeLean.NativeRole) (cfg : BlueprintAttrConfig) (docstring : Option (Name × Array Data.UseRef)) :
-    CoreM (Array SourceData.UseDeclaration) := do
+    (roles : Array Validation.NativeLean.NativeRole) (cfg : BlueprintAttrConfig)
+    (docstring : Option (Name × Array Data.UseRef)) : CoreM (Array Realizations.AuthoredUse) := do
   let inferred ←
     if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
       DependencyAnalysis.inferDeclUses base #[decl]
-    else
-      pure #[]
-  let (statement, excluded) ← collectAxisDeps base decl `statement `statement inferred cfg.uses
-  let role := Validation.NativeLean.roleForAxis roles `proof
-  let (proof, _) ← collectAxisDeps base decl `proof role.toName inferred cfg.proofUses
+    else pure #[]
+  let statementExclusions ← resolveManualTargets base decl .statement cfg.uses.exclude
+  let proofExclusions ← resolveManualTargets base decl .complete cfg.proofUses.exclude
+  let statement ← resolveManualTargets base decl .statement cfg.uses.add
+  let proof ← resolveManualTargets base decl .complete cfg.proofUses.add
+  let configured (role : Name) (targets excluded : Array Realizations.AuthoredTarget) :=
+    (targets.filter (allowsDependency base excluded)).map fun target =>
+      { source := base.keyFor role, target : Realizations.AuthoredUse }
+  let bodyRole := Validation.NativeLean.roleForAxis roles `proof
+  let proofRole := if bodyRole == .statement then `proof else bodyRole.toName
+  let inferred := inferred.filter fun use =>
+    allowsDependency base (if use.sourceAxis == `proof then proofExclusions else statementExclusions) use.target
   let docs := docstring.toArray.flatMap fun (format, references) =>
-    SourceData.usesFor base.node (.realization base.origin (Realizations.docstringFormat format)
-      (some `statement)) `statement (references.filter (allowsDependency base.origin excluded))
-  return statement ++ proof ++ docs
+    let source := ({ base with format := Realizations.docstringFormat format }).keyFor `statement
+    (SourceData.usesFor source .statement references).filter (allowsDependency base statementExclusions ·.target)
+  return inferred ++ configured `statement statement statementExclusions ++
+    configured proofRole proof proofExclusions ++ docs
 
 private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
   let decl := decl.eraseMacroScopes
@@ -226,6 +225,8 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   discard <| Environment.contributeAttribute fact {
     introduces := true
     sources
+    planning := if deps.any (fun use => use.source == base.keyFor `proof) && !roles.contains .proof then
+      #[⟨base.keyFor `proof, context⟩] else #[]
     uses := deps }
 
 open Lean in

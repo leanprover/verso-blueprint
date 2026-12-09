@@ -606,7 +606,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 24
+def manifestInternalSchemaVersion : Nat := 25
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -988,6 +988,8 @@ structure NodeRow where
 structure File where
   /-- Included Blueprint labels, independent of graph blocks and preview multiplicity. -/
   nodes : Array NodeRow := #[]
+  /-- Exact captured frontier, including helpers without a rendered row. -/
+  frontier : Informal.Frontier.Snapshot := {}
   /--
   Internal generated-data schema marker for VBP tooling; not part of the public
   interface.
@@ -1918,6 +1920,9 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
         ("type", Json.str "string"),
         ("enum", Json.arr (Informal.Data.DeclarationKind.all.map (Json.str ·.text)).toArray)
       ]
+  | .const ``Translations.EndpointRole _ =>
+      pure <| Json.mkObj [("type", Json.str "string"),
+        ("enum", toJson (#[Translations.EndpointRole.semantic, .context]))]
   | .const name _ =>
       let st ← get
       if st.seen.contains name then
@@ -1936,8 +1941,6 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
           -- Use Lean's JSON naming rule: a trailing '?' omits a `none` field
           -- and is stripped from its key, unlike an ordinary nullable Option.
           let (isOptional, keyTerm) ← Lean.Elab.Deriving.FromToJson.mkJsonField field
-          -- UseRef also omits its exact target origin from the concept projection.
-          let isOptional := isOptional || (name == ``Data.UseRef && field == `targetOrigin)
           let some key := keyTerm.raw.isStrLit?
             | throwError "Invalid JSON key for schema field {name}.{field}"
           let ty ← Meta.whnf (← fieldType projection)
@@ -1983,7 +1986,22 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
               ("type", Json.str "string"),
               ("enum", Json.arr enumVals)
             ]
-            let payloadSchema ← if name == ``Data.ProvedStatus then do
+            let payloadSchema ← if #[``Informal.Frontier.Action, ``Realizations.AuthoredTarget, ``Realizations.Subject].contains name then do
+              let variants ← info.ctors.toArray.mapM fun ctorName => do
+                let ctor ← getConstInfoCtor ctorName
+                let fields ← Meta.forallTelescopeReducing ctor.type fun binders _ =>
+                  binders.mapM fun binder => do
+                    let decl ← binder.fvarId!.getDecl
+                    pure (decl.userName.getString!, decl.type)
+                let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
+                let object := Json.mkObj [
+                  ("type", Json.str "object"), ("properties", Json.mkObj properties.toList),
+                  ("required", toJson (properties.map (·.1))), ("additionalProperties", Json.bool false)]
+                let tag := ctorName.getString!
+                return Json.mkObj [("type", Json.str "object"), ("properties", Json.mkObj [(tag, object)]),
+                  ("required", toJson #[tag]), ("additionalProperties", Json.bool false)]
+              pure <| Json.mkObj [("oneOf", Json.arr variants)]
+            else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively
               -- validate both observed evidence and verification-gap enums.
               let infoSchema ← schemaForType (mkConst ``Data.IncompletenessInfo)
@@ -2808,8 +2826,14 @@ def buildPreviewDataFiles
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
-  let manifest : File := { nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments
-                           groups := buildGroupRelations state siteNodes }
+  let frontier : Informal.Frontier.Snapshot ←
+    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "frontier").isNone then pure {}
+    else match TraversalIndex.RenderOverviews.required state `frontier with
+      | .ok frontier => pure frontier
+      | .error message => throw (IO.userError message)
+  let manifest : File := {
+    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier
+    groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
     | some key => keys.insert node.canonical.label key

@@ -59,7 +59,34 @@ import VersoBlueprint
 open Lean Elab Command Term Informal Realizations Validation
 open Verso Verso.Genre.Manual
 
+-- Imported PkgA registrations contain two logical project names. Neither
+-- may seed implicit policy in a fresh PkgB module.
+run_cmd liftTermElabM do
+  let env ← getEnv
+  let state := Environment.informalExt.getState env
+  unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
+    throwError "Foreign registration projects leaked into implicit policy selection"
+  let .ok snapshot ← Capture.capture | throwError "Imported projects made implicit policy ambiguous"
+  unless snapshot.policyOwners.isEmpty do throwError "A foreign project generated root policies"
+
+set_option verso.blueprint.project "OptionProject" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  try
+    let .ok _ ← Environment.configureAuthoringProject `LocalProject
+      | throwError "Could not configure the local policy project"
+    let some _ ← Environment.contribute `localProjectControl { introduces := true }
+      | throwError "Could not register the local policy project"
+    let env ← getEnv
+    let state := Environment.informalExt.getState env
+    unless (← Environment.sourceProject?) == some `LocalProject &&
+        state.rootProjects env == #[`LocalProject] do
+      throwError "Registration ignored the module-local project override"
+  finally
+    setEnv before
+
 set_option verso.blueprint.project "PkgB"
+set_option verso.blueprint.policies "[]"
 
 @[blueprint "edition" (docstring := false)]
 theorem editionB : True := trivial
@@ -115,11 +142,16 @@ run_cmd liftTermElabM do
   let key (origin : Name) : RealizationKey := ⟨label, origin, `lean, `statement⟩
   let contract (origin decl : Name) : RequirementKey :=
     ⟨.declaration (key origin) ⟨Context.forSystem `lean origin, decl.toString⟩, `statement⟩
-  unless edge.sourceOrigin == some `PkgA && edge.selected.isOk &&
-      !(snapshot.registry.resultForRequirement (contract `PkgA `editionA)).complete &&
+  let helper : RealizationKey := ⟨Name.mkSimple "edition-helper", `PkgA, `lean, `statement⟩
+  let helperContract : RequirementKey := ⟨.declaration helper
+    ⟨Context.forSystem `lean `PkgA, "editionHelper"⟩, `statement⟩
+  unless edge.use.source == ⟨label, `PkgA, `versodocstring, `statement⟩ &&
+      edge.selected.toOption == some #[] && edge.targets == #[helper] &&
+      !(snapshot.registry.resultForRequirement helperContract).complete &&
+      (snapshot.registry.resultForRequirement (contract `PkgA `editionA)).complete &&
       (snapshot.registry.resultForRequirement (contract `PkgB `editionB)).complete &&
       !snapshot.docstringBlocks.isEmpty do
-    throwError "Adoption failed to gate its own edition independently"
+    throwError "The adopted citation lost its source edition or blocked a native check"
 
   -- Replay the approval across builds of the same declaration and comment.
   let isVerso := DOC_VERSO

@@ -6,5 +6,5 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintImportedContributions.Statement
 
 run_cmd discard <| Informal.Environment.contribute `key_theorem {
-  uses := Informal.SourceData.usesFor `key_theorem (.realization `blueprintFixtures `lean none) `proof #[{ label := `proof_dep, origin := .manual, intent := .auxiliary }]
+  uses := Informal.SourceData.usesFor ⟨`key_theorem, `blueprintFixtures, `lean, `proof⟩ .complete #[{ label := `proof_dep, origin := .manual, intent := .auxiliary }]
 }

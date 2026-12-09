@@ -45,7 +45,7 @@ def expect (label : String) (condition : Bool) : IO Unit :=
   let .error issues := admit {
     nodes := #[contribution `node { label := key.node, title := "Role control" }]
     realizations := #[contribution `model {
-      key := { key with role := .anonymous }, context := ⟨none, `project⟩, body := .planned }]
+      key := { key with role := .anonymous }, context := Context.forSystem `lean `project, body := .planned }]
   } | throw <| IO.userError "An empty realization role was admitted"
   expect "empty roles use the role diagnostic" (issues.map (·.code) == #[DiagnosticCode.invalidRole])
 
@@ -179,7 +179,9 @@ def reverseInput (input : Input) : Input := { input with
   translations := input.translations.reverse, claims := input.claims.reverse
   requirements := input.requirements.reverse, evidence := input.evidence.reverse
   bindingInputs := input.bindingInputs.reverse, reviewSelections := input.reviewSelections.reverse
-  vocab := ⟨input.vocab.origins.reverse, input.vocab.formats.reverse, input.vocab.roles.reverse⟩
+  vocab := ⟨input.vocab.entries.reverse.map fun entry => { entry with roles := entry.roles.reverse }⟩
+  retiredPrerequisites := input.retiredPrerequisites.reverse
+  retiredSubjectRequirements := input.retiredSubjectRequirements.reverse
   baseClassifications := input.baseClassifications.reverse.map fun (base, roles) => (base, roles.reverse) }
 
 def replay (input : Input) : Input := { input with
