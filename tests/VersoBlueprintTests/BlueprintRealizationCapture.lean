@@ -405,6 +405,32 @@ run_cmd liftTermElabM do
     | throwError "Capture published colliding public realization keys"
   ensure (issues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
     s!"Capture lost the realization-key collision diagnostic: {repr issues}"
+  let sourceKey := docSource.destination.keyFor `statement
+  let missingEndpoints := #[displayLeft, displayRight].map fun format =>
+    { sourceKey with format }
+  let sources : Array DocumentRequest := #[
+    ⟨⟨docSource.document.context, "tests/fixtures/realizations/rocq/Flag.v"⟩, displayLeft⟩,
+    ⟨⟨docSource.document.context, "tests/fixtures/realizations/rocq/_RocqProject"⟩, displayRight⟩]
+  let pendingRaw : Capture.Raw := { docRaw with
+    nodes := #[(docLabel, { docNode with sources := #[docSource] })]
+    authored := #[{
+      provenance := {
+        id := `pendingEndpointFormats, moduleName := ← getMainModule, source := "pending endpoint formats" }
+      project := docSource.document.context.project
+      authored := {
+        sources
+        translations := #[{
+          key := ⟨docSource.document.context.project, `pendingFormatRelation⟩
+          source := #[sourceKey], target := missingEndpoints.map (fun key => ⟨key, .target⟩) }] } }] }
+  let pendingPlan := Capture.plan pendingRaw
+  let answers ← obtain (← Capture.observe pendingPlan (fun _ => pure "External format witness"))
+  ensure (answers.documents.size == 2 &&
+      answers.documents.all (fun answer => answer.result.1.text == "External format witness" && answer.result.2.isEmpty))
+    "Both pending formats must come from successful authored document observations"
+  let .error pendingIssues := Capture.evaluate pendingPlan answers
+    | throwError "Capture published colliding public keys for pending translation endpoints"
+  ensure (pendingIssues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
+    s!"Pending endpoint keys escaped wire validation: {repr pendingIssues}"
   let grouped := (⟨Name.mkSimple "capture.grouped", `blueprintFixtures, `lean, `proof⟩ : RealizationKey)
   let some groupedModel := registry.realization? grouped | throwError "Missing multi-declaration realization"
   ensure (groupedModel.declarations.size == 2 && !(registry.resultFor (.realization grouped)).complete &&

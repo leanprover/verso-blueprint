@@ -9,6 +9,7 @@ VBP_RUN_PDF_TESTS=0 ./scripts/lean-low-priority lake test
 if [ "${VBP_RUN_PDF_TESTS:-0}" = "1" ]; then
   ./scripts/lean-low-priority lake lean tests/VersoBlueprintTests/BlueprintTexMacros.lean
 fi
+./scripts/lean-low-priority lake lean tests/verification/N1cAxiomAudit.lean
 ./scripts/lean-low-priority lake build vbp
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_native_reattachment.py

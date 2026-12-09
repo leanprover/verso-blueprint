@@ -114,7 +114,7 @@ or is part of Blueprint's generated slide runtime.
 | Data-only browser or Node-like client | `-verso-data/api/data.mjs` | Manifest/cache URL helpers, loading, status readers, source-document lookup, source-metadata resolution, and graph-data loading without DOM rendering. | `createPreviewData()`, `loadManifest`, `loadSourceDocuments`, `resolveSourceMetadata`, `loadHtmlCache`, `loadGraphs`, or single-entry readers. |
 | Graph data or graph rendering | `-verso-data/api/graph.mjs` | Graph JSON discovery, manifest graph loading, graph-block construction, lazy graph runtime loading, and graph initialization. | `loadGraphs`, `getGraphData`, `getGraphVariants`, `renderGraphData(host, graph, { previewUtils })`, or `renderGraphs(root, { previewUtils })`. |
 | Blueprint-owned panels in generated pages | Renderer bundled helpers | Panel slots, content updates, trigger lifetime, dismissal, repositioning, diagnostics, and shared preview lookup. | Feature scripts use `createPreviewSurface`, `renderPreviewIntoSurface`, or `resolvePreviewHtml`; custom clients should not import these helpers directly. |
-| Summary and code-summary previews | Lean-emitted template descriptors plus `preview-runtime-template.mjs` | Selector configuration and binding for preview templates. | Emit descriptor attributes from Lean; no feature-specific startup script is needed. |
+| Summary and code-summary previews | Lean-emitted template descriptors plus `VersoBlueprintVir.PageUi.Template` (lazy-mounted via `Commands/page-ui-vir.mjs`) | Selector configuration and binding for preview templates. | Emit descriptor attributes from Lean; no feature-specific startup script is needed. |
 
 The current public data boundary is the generated manifest/cache pair. The
 public browser module boundary is `api/data.mjs`, `api/preview.mjs`, and
@@ -476,7 +476,7 @@ Each review obligation names its criterion and required reviewer. A
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
 older approval. Requirement bindings include the selected subject/content and
 its local contract, while evidence and review-selection state affect eligibility
-and completion rather than the binding. The `vbp-binding-sha256-v5` encoding
+and completion rather than the binding. The `vbp-binding-sha256-v6` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.
@@ -749,7 +749,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 21. Manifest readers check the
+The internal manifest schema is version 23. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -1839,9 +1839,9 @@ The current private source chunks are:
 | `preview-runtime-render.mjs` | Manifest/cache joins, rendered-fragment insertion, diagnostics, and canonical generated-node fetching. |
 | `preview-runtime-source-metadata.mjs` | Source-provenance lookup and source-document joins for structured metadata. |
 | `preview-runtime-hydration.mjs` | Math rendering, fragment hydration, and feature hydrator dispatch. |
-| `preview-runtime-lifecycle.mjs` | Trigger, dismissal, popover, resize/scroll, and keep-open lifetimes. |
-| `preview-runtime-surface.mjs` | Preview panel slots, behavior state, content updates, panel creation, and diagnostic message markup. |
-| `preview-runtime-template.mjs` | Descriptor-driven binding for Lean-emitted template preview roots. |
+| `preview-runtime-lifecycle.mjs` | Trigger, dismissal, popover, resize/scroll, and keep-open lifetimes (shared by graph panels and legacy surface helpers). |
+| `preview-runtime-surface.mjs` | Preview panel slots, behavior state, content updates, panel creation, and diagnostic message markup (dispatches to Lean VIR `PageUi` once mounted). |
+| `page-ui-vir.mjs` | Thin Option A lazy bootstrap that mounts Lean `VersoBlueprintVir.PageUi` (`DomM` inline previews, relation popups, template previews, and hash-target `<details>` opening) on first interaction with zero `/vir/` requests on static page load. |
 | `preview-runtime-api.mjs` | Public render API assembly and `createPreviewRuntimeApi`. |
 
 Two adjacent implementation files are shared by bundled pages and generated ESM
@@ -1910,7 +1910,7 @@ cache-resolution helpers.
 External clients should stay on the public custom-client API above.
 
 Inline-preview nesting is configured by private host policies in
-`inline-preview.mjs`. Today those policies recognize relation panels, graph
+`VersoBlueprintVir/PageUi/InlinePreview.lean`. Today those policies recognize relation panels, graph
 preview panels, and graph group-hover panels, then choose anchored hover
 behavior for nested previews inside those hosts. New bundled panel types should
 add an explicit host policy instead of adding more ad hoc ancestor checks.

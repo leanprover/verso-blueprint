@@ -308,6 +308,18 @@ def unknownDocument : String := "unknown-document"
 def unknownRealization : String := "unknown-realization"
 /-- An assessment references an absent validation contract. -/
 def unknownRequirement : String := "unknown-requirement"
+/-- A translation endpoint refers to an undeclared node. -/
+def missingNode : String := "missing-node"
+/-- An endpoint or vocabulary input has an unknown or empty identity component. -/
+def unknownVocabulary : String := "unknown-vocabulary"
+/-- Complete base classification excludes the role of a missing endpoint. -/
+def roleNotApplicable : String := "role-not-applicable"
+/-- A valid endpoint realization has yet to be materialized. -/
+def missingRealization : String := "missing-realization"
+/-- A registered planning stub has no content for assessment. -/
+def plannedRealization : String := "planned-realization"
+/-- A formalization target has content but no assessed contract. -/
+def unassessedTarget : String := "unassessed-target"
 /-- The requested assessment subject is absent. -/
 def unknownSubject : String := "unknown-subject"
 /-- The requested translation relation is absent. -/
@@ -377,6 +389,9 @@ structure Realization where
   documents : Array DocumentKey := #[]
   declarations : Array Declaration := #[]
   required : Array RequirementKey := #[]
+  /-- An explicit content-less planning stub. It has no documents or declarations
+  and cannot receive a content binding or complete. -/
+  stub : Bool := false
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 def Realization.requirements (r : Realization) : Array RequirementKey :=

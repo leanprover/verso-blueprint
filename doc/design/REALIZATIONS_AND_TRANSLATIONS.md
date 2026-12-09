@@ -121,8 +121,8 @@ new binding on rebuild. Unassessed prose does not block unrelated native proof.
 
 ## Bindings and prerequisites
 
-The `vbp-binding-sha256-v5` encoding binds each requirement's exact owner, selected
-content, interpretation and own contract. Declaration projections select the native
+The `vbp-binding-sha256-v6` encoding binds each requirement's exact owner, selected
+content, endpoint role, interpretation and own contract. Declaration projections select the native
 statement or implementation descriptor. Explicit prose/document selections bind
 bytes and their document identity. Composition order is significant; set-like
 prerequisite identifiers are canonicalized. A claim-local judgment binds its own

@@ -35,6 +35,13 @@ structure RealizationReport where
   ordinaryNative : Bool
   deriving Repr, Inhabited, BEq, ToJson
 
+structure TranslationReport where
+  value : Translation
+  result : Result
+  /-- Eligibility for correspondence reporting, computed before serialization. -/
+  hasCorrespondenceContract : Bool := false
+  deriving Repr, Inhabited, BEq, ToJson
+
 structure RequirementReport where
   value : Requirement
   localResult : Result
@@ -59,7 +66,7 @@ structure SnapshotReport where
   documents : Array DocumentRequest
   objects : Array ObjectObservation
   realizations : Array RealizationReport
-  translations : Array (Assessed Translation)
+  translations : Array TranslationReport
   claims : Array (Assessed Claim)
   requirements : Array RequirementReport
   reviewSelections : Array ReviewSelection
@@ -121,7 +128,9 @@ private def selectedReport (registry : Registry) (ordinaryNative : Std.HashSet R
     documents := registry.documents.filter (fun value => node.isNone || documents.contains value.key) |>.map reportedDocument
     objects
     realizations := models.map (realization registry ordinaryNative)
-    translations := translations.map fun value => { value, result := registry.resultFor (.translation value.key) }
+    translations := translations.map fun value => {
+      value, result := registry.resultFor (.translation value.key)
+      hasCorrespondenceContract := registry.hasCorrespondenceContract value }
     claims := registry.claims.filter (fun value => selected (.claim value.key)) |>.map fun value =>
       { value, result := registry.resultFor (.claim value.key) }
     requirements := requirements.map (requirement registry)

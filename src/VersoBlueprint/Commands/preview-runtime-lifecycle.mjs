@@ -1,3 +1,4 @@
+import { currentPageUi } from "./page-ui-vir.mjs";
 import { normalizePanelBehavior, readElementOption, readFunctionOption, readNumberOption, readObjectOption, readRootOption, readStringOption } from "./preview-runtime-base.mjs";
 
   // Bundled preview lifecycle helpers.
@@ -353,6 +354,10 @@ import { normalizePanelBehavior, readElementOption, readFunctionOption, readNumb
    */
   export function placeAnchoredPanel(panel, anchor, options) {
     if (!(panel instanceof HTMLElement)) return null;
+    const virUi = currentPageUi();
+    if (virUi && virUi.controller) {
+      return virUi.controller.placeAnchoredPanel(panel, anchor ?? null, options ?? null);
+    }
     if (!readAnchorRect(anchor)) {
       placedPanels.delete(panel);
       if (placedPanelObserver) placedPanelObserver.unobserve(panel);

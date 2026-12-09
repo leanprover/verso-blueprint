@@ -3,6 +3,7 @@ import VersoBlueprint.Informal.Code
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Vbp
 import VersoBlueprint.VbpMain
+import VersoBlueprintTests.BlueprintRealizations
 
 namespace Verso.VersoBlueprintTests.Vbp
 
@@ -4485,5 +4486,105 @@ run_cmd liftTermElabM do
       throwError "A hidden named-docstring use changed the visible off-site dependency"
   finally
     setEnv original
+
+open Informal.Realizations Informal.Translations
+    _root_.VersoBlueprintTests.BlueprintRealizations in
+#eval show IO Unit from do
+  let node := label "coverage_and_correspondence"
+  let prose : RealizationKey := ⟨node, `P, `verso, `statement⟩
+  let leanSource : RealizationKey := ⟨node, `P, `lean, `statement⟩
+  let leanTarget : RealizationKey := ⟨node, `P, `lean, `proof⟩
+  let relation : TranslationKey := ⟨`P, `formalize⟩
+  let check : RequirementKey := ⟨.realization leanTarget, `checked⟩
+  let review : RequirementKey := ⟨.translation relation, `review⟩
+  let proseDoc : DocumentKey := ⟨Context.prose `P, "statement.verso"⟩
+  let leanDoc : DocumentKey := ⟨Context.forSystem `lean `P, "proof.lean"⟩
+  let definition : Translation := {
+    key := relation, kind := `formalization, source := #[prose], target := #[leanTarget] }
+  let input : Input := {
+    nodes := #[contribution `wireNode { label := node, title := "Coverage and correspondence" }]
+    documents := #[
+      contribution `wireProse { key := proseDoc, format := `verso, text := "Statement of P" },
+      contribution `wireProof { key := leanDoc, format := `lean, text := "Proof of P" }]
+    realizations := #[
+      contribution `proseModel { key := prose, context := proseDoc.context, documents := #[proseDoc] },
+      contribution `leanSource { key := leanSource, context := leanDoc.context, documents := #[leanDoc] },
+      contribution `leanTarget { key := leanTarget, context := leanDoc.context, documents := #[leanDoc], required := #[check] }]
+    translations := #[contribution `relation definition]
+    requirements := #[contribution `check { key := check, expected := .check `mock_target }] }
+  let checked ← withMockEvidence input `targetPassed check
+    (.check { validator := `mock_target, outcome := .passed })
+  let addReview (input : Input) (key : RequirementKey) := { input with
+    requirements := input.requirements.push (contribution `review {
+      key, expected := .review `statement_correspondence `MockReviewer }) }
+  let optional := addReview checked review
+  let withReview (source : Array Endpoint) := { optional with
+    translations := #[contribution `relation { definition with source, required := #[review] }] }
+  let contextual ← withMockEvidence (withReview #[leanSource, ⟨prose, .context⟩])
+    `contextualReview review mockReview
+  let reviewed ← withMockEvidence (withReview #[prose]) `correspondenceReview review mockReview
+  let claim : ClaimKey := ⟨relation, `alignment⟩
+  let claimReview : RequirementKey := ⟨.claim claim, `review⟩
+  let claimed ← withMockEvidence { checked with
+    claims := #[contribution `claim { key := claim, interpretation := "Alignment of statements", required := #[claimReview] }]
+    requirements := checked.requirements.push (contribution `claimReview {
+      key := claimReview, expected := .review `statement_correspondence `MockReviewer }) }
+    `claimApproval claimReview mockReview
+  let coverageKey : TranslationKey := { relation with name := Name.mkSimple "foo.bar»" }
+  let contextKey : TranslationKey := { relation with name := Name.str (.mkSimple "foo") "bar»" }
+  expect "The typed translation keys collide only after public serialization"
+    (coverageKey != contextKey && toJson coverageKey == toJson contextKey)
+  let contextReview : RequirementKey := ⟨.translation contextKey, `review⟩
+  let colliding := { checked with translations := #[
+    contribution `coverageOnly { definition with key := coverageKey },
+    contribution `reviewedContext {
+      definition with key := contextKey, source := #[leanSource, ⟨prose, .context⟩], required := #[contextReview] }] }
+  let colliding ← withMockEvidence (addReview colliding contextReview) `contextApproval contextReview mockReview
+  let targetReview : RequirementKey := ⟨.realization leanTarget, `targetReview⟩
+  let targetReviewedInput := { addReview checked targetReview with
+    translations := #[contribution `relation { definition with required := #[targetReview] }] }
+  let targetReviewed ← withMockEvidence targetReviewedInput `targetReviewApproval targetReview mockReview
+  let editProse (candidate : Input) : Input := { candidate with
+    documents := candidate.documents.map fun record =>
+      if record.value.key == proseDoc then { record with value.text := "Updated statement of P" } else record }
+  let targetReviewedAfterEdit := editProse targetReviewed
+  let reviewedAfterEdit := editProse reviewed
+  for (candidate, contracted, verified) in #[
+      (checked, #[], false), (optional, #[], false), (contextual, #[relation], false),
+      (targetReviewed, #[], false), (targetReviewedAfterEdit, #[], false),
+      (reviewed, #[relation], true), (claimed, #[relation], true), (colliding, #[contextKey], false)] do
+    let report := Report.ofNode (← registry candidate) node
+    expect "Every formalization in the CLI control reports complete target coverage"
+      (report.translations.size == candidate.translations.size && report.translations.all (·.result.complete))
+    expect "Only the exact translation with a required review or attached claim has a contract"
+      ((report.translations.filter (·.hasCorrespondenceContract)).map (·.value.key) == contracted)
+    let occurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
+      label := node, title := "Coverage and correspondence" }
+    let row : Informal.PreviewManifest.NodeRow := {
+      label := node, bodyless := some occurrence
+      assessment := some { details := Json.mkObj [("assessment", toJson report)] } }
+    let manifest : ManifestFile := { nodes := #[row] }
+    let compact := VersoBlueprint.Vbp.Internal.nodeCompactJson manifest row occurrence none
+    let correspondence := jsonField? compact "status" >>= (jsonField? · "proseCorrespondence")
+    expect "Only semantic prose with an explicit contract counts as verified correspondence"
+      (let correspondenceCount := if verified then 1 else 0
+       (correspondence >>= (jsonBoolField? · "hasVerifiedCorrespondence")) == some verified &&
+         (correspondence >>= (jsonArrayField? · "translations")).any (·.size == correspondenceCount) &&
+         (correspondence >>= (jsonArrayField? · "otherTranslations")).any
+           (·.size == candidate.translations.size - correspondenceCount))
+  let editedReport := Report.ofNode (← registry reviewedAfterEdit) node
+  expect "Editing prose stales a relation-owned correspondence review"
+    ((editedReport.translations.filter (·.hasCorrespondenceContract)).map (·.value.key) == #[relation] &&
+      editedReport.translations.all (! ·.result.complete))
+  let editedOccurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
+    label := node, title := "Coverage and correspondence" }
+  let editedRow : Informal.PreviewManifest.NodeRow := {
+    label := node, bodyless := some editedOccurrence
+    assessment := some { details := Json.mkObj [("assessment", toJson editedReport)] } }
+  let editedCompact := VersoBlueprint.Vbp.Internal.nodeCompactJson { nodes := #[editedRow] } editedRow editedOccurrence none
+  let editedCorrespondence := jsonField? editedCompact "status" >>= (jsonField? · "proseCorrespondence")
+  expect "Edited prose drops verified correspondence on a relation-owned review"
+    ((editedCorrespondence >>= (jsonBoolField? · "hasVerifiedCorrespondence")) == some false &&
+      (editedCorrespondence >>= (jsonArrayField? · "translations")).any (·.size == 1))
 
 end Verso.VersoBlueprintTests.Vbp

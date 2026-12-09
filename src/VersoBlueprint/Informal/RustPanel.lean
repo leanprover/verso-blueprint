@@ -19,8 +19,9 @@ def fallbackCodePanelHeader : CodePanelHeader :=
 
 def renderRawCodePanel
     (header : CodePanelHeader) (summaryTitle raw : String)
-    (attrs : Array (String × String) := #[]) (folded : Bool := false) :
+    (attrs : Array (String × String) := #[]) (folded : Bool := false)
+    (partJoin : BlockPartJoin := {}) :
     Verso.Output.Html :=
-  mkCodePanel header summaryTitle .empty (highlightHtml raw) attrs (folded := folded)
+  mkCodePanel header summaryTitle .empty (highlightHtml raw) attrs (folded := folded) (partJoin := partJoin)
 
 end Informal.Rust

@@ -148,6 +148,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             (folded := data.foldInformalShell)
           content
           companionPanels := #[externalPanel]
+          partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id
         }
 
 /- Informal custom blocks -/
