@@ -21,6 +21,7 @@ import VersoBlueprint.Informal.Block.Assets
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Config
 import VersoBlueprint.Informal.Block.RelatedPanel
+import VersoBlueprint.Informal.Block.RealizationsSection
 import VersoBlueprint.Informal.Block.Render
 import VersoBlueprint.Informal.Block.Store
 import VersoBlueprint.Informal.Block.Splice
@@ -134,7 +135,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           group? := (RelatedPanel.renderGroupExtra s data renderPreview).map HeaderExtra.group
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
-          code? := some (HeaderExtra.code codeEntry)
+          code? := some (HeaderExtra.code (.seq #[codeEntry,
+            RealizationsSection.openClaims (Data.Label.publicString data.label) data.realizations]))
         }
         return renderInformalBlockModel {
           data

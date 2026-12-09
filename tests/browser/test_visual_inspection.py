@@ -386,4 +386,77 @@ def test_block_parts_join_into_one_card(named_site, page: Page):
     # The next node starts its own card.
     corollary = page.locator('.bp_kind_corollary_wrapper[data-bp-owner="anatomy_corollary"]').first
     expect(corollary).not_to_have_class(re.compile(r"\bbp_part_joined\b"))
+    # A node with only Lean code and prose has no open claims beside its mark.
+    expect(page.locator('[data-bp-owner="anatomy_theorem"] .bp_open_claims_chip')).to_have_count(0)
+    # Nor does prose without Lean code: its formalization is the mark's "no Lean code yet".
+    expect(page.locator(".bp_open_claims_chip")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_unfinished_lean_code_is_not_an_open_claim(named_site, page: Page):
+    """Unfinished Lean code is the mark's to say: its generated formalization links add no count."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    # sorry, axiom, missing declaration and open prerequisites all have prose and Lean only.
+    expect(page.locator('[data-bp-owner="status_sorry"] .bp_code_link').first).to_contain_text("⚠")
+    expect(page.locator(".bp_open_claims_chip")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_open_claims_count_beside_the_lean_mark(named_site, page: Page):
+    """Open claims beyond the Lean code are a count beside the mark, listed on hover."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    heading = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code').first
+    # The mark keeps meaning the Lean code's status.
+    expect(heading.locator(".bp_code_link")).to_contain_text("✓")
+    chip = heading.locator(".bp_open_claims_chip")
+    expect(chip).to_have_text("2 open")
+
+    chip.hover()
+    panel = page.locator(".bp_open_claims_panel").filter(visible=True)
+    # Placed beside its count, like the Lean mark's own preview.
+    chip_box, panel_box = chip.bounding_box(), panel.bounding_box()
+    assert panel_box["y"] - (chip_box["y"] + chip_box["height"]) < 40, (chip_box, panel_box)
+    claims = panel.locator(".bp_open_claim")
+    expect(claims).to_have_count(2)
+    expect(claims.filter(has_text="Prose statement → Lean statement")).to_contain_text("review out of date")
+    expect(claims.filter(has_text="Rocq statement → Lean statement")).to_contain_text(
+        "awaiting review by BobMock"
+    )
+    # A Lean proof proving its Lean statement is the mark's business, and Rocq code
+    # that nothing checks makes no claim: neither is listed.
+    expect(panel).not_to_contain_text("proves")
+
+    external = page.locator(
+        '.bp_wrapper[data-bp-owner="realization_external"] .bp_extra_slot_code .bp_open_claims_chip'
+    ).first
+    expect(external).to_have_text("1 open")
+    assert_no_runtime_errors(errors)
+
+
+def test_lean_mark_says_why_not_complete(named_site, page: Page):
+    """A Lean mark's preview names where to start and follows what it waits on."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Status-Matrix/")
+    card = page.locator('.bp_wrapper[data-bp-owner="status_proof_open"]').first
+    card.locator(".bp_extra_slot_code .bp_code_link").hover()
+    panel = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    why = panel.locator(".bp_explain")
+    expect(why).to_be_visible()
+    start = why.locator(".bp_explain_first")
+    expect(start).to_have_count(1)
+    expect(start).to_contain_text("check-not-passed Lean found sorry in its proof.")
+    expect(start.locator(".bp_evidence_axioms")).to_contain_text("Relies on sorryAx")
+    # A prose citation is the prose's dependency, so the Lean proof does not wait on it.
+    expect(why).not_to_contain_text("status_ready")
+
+    # A dependency the Lean code declares is followed to the node where it ends.
+    card = page.locator('.bp_wrapper[data-bp-owner="status_local_complete_prerequisite_open"]').first
+    card.locator(".bp_extra_slot_code .bp_code_link").hover()
+    why = page.locator(".bp_code_summary_preview_panel").filter(visible=True).locator(".bp_explain").first
+    expect(why).to_contain_text("Its own evidence passes; it waits on prerequisites.")
+    start = why.locator(".bp_explain_first")
+    expect(start).to_contain_text("missing-realization Dependency realization is absent")
+    expect(start).to_contain_text("status_statement_only")
     assert_no_runtime_errors(errors)
