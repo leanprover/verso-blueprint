@@ -78,6 +78,9 @@ private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Ele
       addClass mark s!"bp_code_link_status_{clsSuffix}"
       let symEl ← createEl doc "span" "bp_code_status_symbol" (some sym)
       let _ ← mark.appendChild symEl
+      if (← jsArrayLen statusVal) >= 3 then
+        let meaning ← jsAsString (← jsArrayGet statusVal 2)
+        if !meaning.isEmpty then setAttr mark "title" meaning
   return mark
 
 /-- Build one relation list `<li>` matching `RelatedPanel.panelEntryDataHtml`:
@@ -241,8 +244,11 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
       if let some val := Js.Nullable.toOption (← link.getAttribute attrNameJs) then
         label.setAttribute attrNameJs val
 
-private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) : DomM Unit := do
-  if row.current then return ()
+private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow)
+    (onSettled? : Option (DomM Unit) := none) : DomM Unit := do
+  if row.current then
+    if let some cb := onSettled? then cb
+    return ()
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginRowActivation row.index
     (t, next)
@@ -259,11 +265,15 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
-  if row.previewKey.isEmpty then return ()
+  if row.previewKey.isEmpty then
+    if let some cb := onSettled? then cb
+    return ()
   let emptyOpts ← Js.Object.empty
   let prom ← Js.Function.call2 ctx.bridge.resolvePreview (← jsStr row.previewKey) (toAny emptyOpts)
   let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-    if !(← ctx.stateRef.get).shouldRenderRow token then return ()
+    if !(← ctx.stateRef.get).shouldRenderRow token then
+      if let some cb := onSettled? then cb
+      return ()
     let ok ← jsBoolField res "ok"
     let resultTitle ← do
       let entry ← Js.Object.get res (← js#"manifestEntry")
@@ -284,11 +294,13 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
         else if !diag.isEmpty then diag
         else relationDiagnosticHtml ""
       v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
+    if let some cb := onSettled? then cb
   let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-    if !(← ctx.stateRef.get).shouldRenderRow token then return ()
-    v.surface.replaceBody row.title
-      (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
-      none (updateSource := false) (some (toAny noHydrateOpts))
+    if (← ctx.stateRef.get).shouldRenderRow token then
+      v.surface.replaceBody row.title
+        (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
+        none (updateSource := false) (some (toAny noHydrateOpts))
+    if let some cb := onSettled? then cb
   let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
@@ -297,7 +309,6 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let eyebrow ← getAttr ctx.wrap "data-bp-relation-eyebrow"
   let ownerTitle ← getAttr ctx.wrap "data-bp-relation-title"
   let ownerLabel ← getAttr ctx.wrap "data-bp-relation-label"
-  let ownerHref ← getAttr ctx.wrap "data-bp-relation-href"
   let note ← getAttr ctx.wrap "data-bp-relation-note"
   let roleClass :=
     "bp_relation_panel" ++
@@ -316,13 +327,8 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   setAttr panel "aria-label" ariaLabel
   setAttr ctx.chip "aria-controls" panelId
 
-  if let some titleEl ← querySel panel ".bp_preview_panel_title" then
-    setText titleEl ownerTitle
-  if let some labelEl ← querySel panel ".bp_preview_panel_label" then
-    if !ownerLabel.isEmpty then
-      setText labelEl ownerLabel
-      if !ownerHref.isEmpty then setAttr labelEl "href" ownerHref
-      setHidden labelEl false
+  if let some panelHeading ← querySel panel ".bp_preview_panel_heading" then
+    if !ownerLabel.isEmpty then setAttr panelHeading "title" ownerLabel
 
   let doc ← Document.current
   let some bodyEl ← querySel panel ".bp_preview_panel_body" | return none
@@ -388,6 +394,15 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
 private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
   (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
 
+private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
+  if !(← ctx.stateRef.get).isOpen then return ()
+  if let some htmlPanel ← HTMLElement.fromElement v.panel then
+    let style ← htmlPanel.getStyle
+    if !(← getStyleProp style "height").isEmpty then return ()
+    let rect ← readElementRect v.panel
+    setStyleProp style "height" (formatPx (rect.bottom - rect.top))
+    if !ctx.inSlide then v.surface.position (some ctx.chip)
+
 private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit := do
   ctx.cancelHide
   let v? ← match ← ctx.viewRef.get with
@@ -411,8 +426,12 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   ctx.openScope.on doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
       if (← JsValue.toString (← kb.getKey)) == "Escape" then ctx.closePopup
+  let shouldFit := v.rows.size >= 2
+  if shouldFit then
+    if let some htmlPanel ← HTMLElement.fromElement v.panel then
+      removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := selectedRow v.rows then
-    ctx.activateRow v row
+    ctx.activateRow v row (onSettled? := if shouldFit then some (ctx.fitHeight v) else none)
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
   let cur ← ctx.stateRef.get

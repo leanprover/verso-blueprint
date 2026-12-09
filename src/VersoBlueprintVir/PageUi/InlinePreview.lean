@@ -360,12 +360,10 @@ def mountInlinePreview
     "bp_inline_preview_panel bp_inline_preview_panel_child"
 
   let some mainSurface ← createPreviewSurface bridge tracker registry mainPanelEl
-      (footerHtmlAttr := "data-bp-preview-footer-html")
       (defaultBehavior := {})
       (onClose? := some ctx.hideMain)
     | return none
   let some childSurface ← createPreviewSurface bridge tracker registry childPanelEl
-      (footerHtmlAttr := "data-bp-preview-footer-html")
       (defaultBehavior := {})
       (onClose? := some ctx.hideChild)
     | return none

@@ -51,9 +51,6 @@ def createPreviewPanel
   let _ ← titleLine.appendChild status
   let title ← createEl doc "div" "bp_preview_panel_title"
   let _ ← titleLine.appendChild title
-  let label ← createEl doc "a" "bp_preview_panel_label"
-  setHidden label true
-  let _ ← titleLine.appendChild label
 
   let _ ← heading.appendChild eyebrow
   let _ ← heading.appendChild titleLine
@@ -80,10 +77,6 @@ def createPreviewPanel
 
   let body ← createEl doc "div" "bp_preview_panel_body"
   let _ ← panel.appendChild body
-
-  let footer ← createEl doc "div" "bp_preview_panel_footer"
-  setHidden footer true
-  let _ ← panel.appendChild footer
 
   if append then
     match parent? with
@@ -122,11 +115,12 @@ def setPreviewEyebrow (eyebrow? : Option Element)
 def setPreviewStatus (status? : Option Element)
     (source? : Option Element) : DomM Unit := do
   let some status := status? | return ()
-  let (symbol, suffix) ← match source? with
+  let (symbol, suffix, meaning) ← match source? with
     | some src =>
       pure (← getAttrTrimmed src "data-bp-preview-status-symbol",
-            ← getAttrTrimmed src "data-bp-preview-status-class")
-    | none => pure ("", "")
+            ← getAttrTrimmed src "data-bp-preview-status-class",
+            ← getAttrTrimmed src "data-bp-preview-status-title")
+    | none => pure ("", "", "")
   let cls :=
     if !symbol.isEmpty && !suffix.isEmpty then
       s!"bp_preview_panel_status bp_code_link_status_{suffix}"
@@ -138,7 +132,27 @@ def setPreviewStatus (status? : Option Element)
     let doc ← Document.current
     let mark ← createEl doc "span" "bp_code_status_symbol" (some symbol)
     let _ ← status.appendChild mark
+  if !meaning.isEmpty then setAttr status "title" meaning
+  else removeAttr status "title"
   setHidden status symbol.isEmpty
+
+def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : DomM Unit := do
+  let (label, href) ← match source? with
+    | some src =>
+      pure (← getAttrTrimmed src "data-bp-preview-header-label",
+            ← getAttrTrimmed src "data-bp-preview-header-href")
+    | none => pure ("", "")
+  if !label.isEmpty then setAttr titleEl "title" label
+  else removeAttr titleEl "title"
+  let text ← JsValue.toString (← titleEl.getTextContent)
+  if href.isEmpty || text.isEmpty then return ()
+  if (← querySel titleEl "a").isSome then return ()
+  let doc ← Document.current
+  let link ← doc.createElement (← js#"a")
+  setAttr link "href" href
+  setText link text
+  let children ← Js.Array.ofArray #[NodeOrText.ofNode link]
+  titleEl.replaceChildren children
 
 def setPreviewHeaderLink (label? : Option Element)
     (source? : Option Element) : DomM Unit := do
@@ -235,10 +249,8 @@ structure PreviewSurface where
   title : Element
   headerLabel? : Option Element
   body : Element
-  footer? : Option Element
   closeButton? : Option Element
   defaultEyebrow : String
-  footerHtmlAttr : String
   defaultBehavior : PanelBehavior
   placementOpts : PlacementOptions
   behaviorRef : RuntimeRef PanelBehavior
@@ -256,25 +268,13 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
   configureCloseButton s.closeButton? s.onClose normalized
   return normalized
 
-def PreviewSurface.setFooterSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
-  let some footer := s.footer? | return ()
-  if s.footerHtmlAttr.isEmpty then return ()
-  let footerHtml ← match source? with
-    | some src => getAttrTrimmed src s.footerHtmlAttr
-    | none => pure ""
-  if !footerHtml.isEmpty then
-    let emptyOpts ← Js.Object.empty
-    Js.Function.call3Void s.bridge.renderHtmlInto footer (← jsStr footerHtml) (toAny emptyOpts)
-    setHidden footer false
-  else
-    clearChildren footer
-    setHidden footer true
-
 def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : DomM Unit := do
   setPreviewEyebrow s.eyebrow? source? s.defaultEyebrow
   setPreviewStatus s.status? source?
-  setPreviewHeaderLink s.headerLabel? source?
-  s.setFooterSource source?
+  if s.headerLabel?.isSome then
+    setPreviewHeaderLink s.headerLabel? source?
+  else
+    setPreviewTitleLabel s.title source?
 
 def PreviewSurface.clearChrome (s : PreviewSurface) : DomM Unit :=
   s.setSource none
@@ -340,9 +340,8 @@ def createPreviewSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
     (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
-    (headerLabelSelector : String := ".bp_preview_panel_label")
+    (headerLabelSelector : String := "")
     (bodySelector : String := ".bp_preview_panel_body")
-    (footerHtmlAttr : String := "")
     (defaultBehavior : PanelBehavior := {})
     (placementOpts : PlacementOptions := { vertical := true, margin := (12 : Float), offset := (10 : Float) })
     (onClose? : Option (DomM Unit) := none) : DomM (Option PreviewSurface) := do
@@ -350,8 +349,9 @@ def createPreviewSurface
   let some body ← querySel panel bodySelector | return none
   let eyebrow? ← querySel panel ".bp_preview_panel_eyebrow"
   let status? ← querySel panel ".bp_preview_panel_status"
-  let headerLabel? ← querySel panel headerLabelSelector
-  let footer? ← querySel panel ".bp_preview_panel_footer"
+  let headerLabel? ←
+    if headerLabelSelector.isEmpty then pure none
+    else querySel panel headerLabelSelector
   let closeButton? ← querySel panel ".bp_preview_panel_close"
   let defaultEyebrow ← match eyebrow? with
     | some eb => getTextTrimmed eb
@@ -368,8 +368,8 @@ def createPreviewSurface
       if let some surf ← surfaceRef.get then
         surf.hideContent
   let surf : PreviewSurface := {
-    bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, footer?, closeButton?
-    defaultEyebrow, footerHtmlAttr, defaultBehavior, placementOpts, behaviorRef
+    bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
+    defaultEyebrow, defaultBehavior, placementOpts, behaviorRef
     onClose := dismissAction
   }
   surfaceRef.set (some surf)

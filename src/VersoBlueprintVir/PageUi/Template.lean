@@ -89,8 +89,10 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   if key.isEmpty then
     ctx.hidePanel
     return ()
-  let rawTitle ← getAttrTrimmed trigger ctx.titleAttr
-  let fallbackTitle := if rawTitle.isEmpty then key else rawTitle
+  let hasTitleAttr ← trigger.hasAttribute (← jsStr ctx.titleAttr)
+  let fallbackTitle ←
+    if !hasTitleAttr then pure key
+    else getAttrTrimmed trigger ctx.titleAttr
   let token ← ctx.reqTokenRef.modifyGet fun t => (t + 1, t + 1)
   if !ctx.allowHtmlCache then
     match lookupTemplate ctx.templates key with
@@ -180,7 +182,6 @@ def bindTemplatePreviewRoot
   }
 
   let some surface ← createPreviewSurface bridge tracker registry panel
-      (footerHtmlAttr := "data-bp-preview-footer-html")
       (defaultBehavior := defaultBehavior)
       (onClose? := some ctx.hidePanel)
     | return false
