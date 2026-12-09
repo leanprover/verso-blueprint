@@ -270,8 +270,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             "Manifest/cache status, loading, and diagnostics.",
             "Preview resolution joins semantic manifest entries with opaque body fragments.",
             "Canonical generated-node rendering.",
-            "Bundled preview lifecycle helpers.",
-            "Bundled preview surface, panel, and content helpers.",
             "Thin Option A lazy bootstrap for the Lean VIR Page UI engine",
             "API assembly and readiness synchronization.",
         ):
@@ -299,12 +297,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         hydration = (
             BLUEPRINT_SRC / "Commands" / "preview-runtime-hydration.mjs"
         ).read_text(encoding="utf-8")
-        lifecycle = (
-            BLUEPRINT_SRC / "Commands" / "preview-runtime-lifecycle.mjs"
-        ).read_text(encoding="utf-8")
-        surface = (BLUEPRINT_SRC / "Commands" / "preview-runtime-surface.mjs").read_text(
-            encoding="utf-8"
-        )
         page_ui_vir = (BLUEPRINT_SRC / "Commands" / "page-ui-vir.mjs").read_text(
             encoding="utf-8"
         )
@@ -364,19 +356,13 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
         self.assertIn("export const previewRuntimeHydration = {", hydration)
-        self.assertIn("function bindDismissHandlers(options)", lifecycle)
-        self.assertIn("function bindPreviewTriggers(options)", lifecycle)
-        self.assertIn("function bindAnchoredPopover(options)", lifecycle)
-        self.assertIn('from "./preview-runtime-base.mjs";', lifecycle)
-        self.assertNotIn('from "./preview-runtime-surface.mjs";', lifecycle)
-        self.assertIn("export const previewRuntimeLifecycle = {", lifecycle)
-        self.assertIn("function createPreviewSurface(options)", surface)
-        self.assertIn("async function renderPreviewIntoSurface(surface, previewKey, options)", surface)
-        self.assertIn("function previewMessageHtml(options)", surface)
-        self.assertIn("export const previewRuntimeSurface = {", surface)
+        self.assertIn("async function resolvePreviewHtml(previewKey, options)", render)
         self.assertIn("async function renderBlueprintNodeInto(target, request, options)", render)
         self.assertIn("function externalMarkupRendererPayload", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
+        self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
+        self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
+        self.assertIn("export function previewMessageHtmlViaVir(options)", page_ui_vir)
         self.assertIn("VersoBlueprint.PageUi.mountPage", page_ui_vir)
         self.assertIn(
             "setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);",
@@ -387,9 +373,11 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             BLUEPRINT_SRC / "Commands" / "open-target-details.mjs",
             BLUEPRINT_SRC / "Commands" / "inline-preview.mjs",
             BLUEPRINT_SRC / "Commands" / "preview-runtime-template.mjs",
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-lifecycle.mjs",
+            BLUEPRINT_SRC / "Commands" / "preview-runtime-surface.mjs",
             BLUEPRINT_SRC / "Informal" / "Block" / "relation-panel.mjs",
         ):
-            self.assertFalse(deleted_js.exists(), f"{deleted_js} should be retired by VIR-2a")
+            self.assertFalse(deleted_js.exists(), f"{deleted_js} should be retired by VIR PageUi")
         self.assertIn("const publicCustomClientApi = {", api)
         self.assertIn("export function createPreviewRuntimeApi(options)", api)
         self.assertNotIn("export function installPreviewRuntimeApi(options)", api)

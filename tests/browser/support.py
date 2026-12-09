@@ -63,11 +63,12 @@ def blueprint_render_api_script(body: str) -> str:
             ).href;
             const runtime = await import(moduleUrl);
             if (runtime && runtime.blueprintPageRuntime) {{
-                return runtime.blueprintPageRuntime;
+                return runtime;
             }}
             throw new Error("Blueprint page runtime did not expose a render API");
         }}
-        const api = await loadBlueprintRenderApi();
+        const runtime = await loadBlueprintRenderApi();
+        const api = runtime.blueprintPageRuntime;
         {body}
     }}
     """

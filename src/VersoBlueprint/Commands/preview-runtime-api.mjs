@@ -1,10 +1,16 @@
 import { collectPreviewTemplates, escapeHtml, previewDebug, previewDebugLabel } from "./preview-runtime-base.mjs";
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
-import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlueprintPreviewInto, resolveBlueprintPreview, resolveCanonicalBlueprintPreview } from "./preview-runtime-render.mjs";
+import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlueprintPreviewInto, resolveBlueprintPreview, resolveCanonicalBlueprintPreview, resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
-import { bindAnchoredPopover, placeAnchoredPanel } from "./preview-runtime-lifecycle.mjs";
-import { createPreviewPanel, createPreviewSurface, hidePreviewSurfaces, previewMessageHtml, renderPreviewIntoSurface, resolvePreviewHtml } from "./preview-runtime-surface.mjs";
-import { bindTemplatePreviewDescriptorsViaVir } from "./page-ui-vir.mjs";
+import {
+  bindAnchoredPopoverViaVir,
+  bindTemplatePreviewDescriptorsViaVir,
+  createPreviewPanelViaVir,
+  createPreviewSurfaceViaVir,
+  hidePreviewSurfacesViaVir,
+  placeAnchoredPanelViaVir,
+  previewMessageHtmlViaVir
+} from "./page-ui-vir.mjs";
 
 // API assembly and readiness synchronization.
 
@@ -163,17 +169,16 @@ export function createPreviewRuntimeApi(options) {
 
   const previewContentHelpers = {
     escapeHtml: escapeHtml,
-    previewMessageHtml: previewMessageHtml,
-    createPreviewPanel: createPreviewPanel,
-    createPreviewSurface: createPreviewSurface,
-    renderPreviewIntoSurface: renderPreviewIntoSurface,
+    previewMessageHtml: previewMessageHtmlViaVir,
+    createPreviewPanel: createPreviewPanelViaVir,
+    createPreviewSurface: createPreviewSurfaceViaVir,
     resolvePreviewHtml: resolvePreviewHtml
   };
 
   const previewLifecycleHelpers = {
-    bindAnchoredPopover: bindAnchoredPopover,
-    placeAnchoredPanel: placeAnchoredPanel,
-    hidePreviewSurfaces: hidePreviewSurfaces,
+    bindAnchoredPopover: bindAnchoredPopoverViaVir,
+    placeAnchoredPanel: placeAnchoredPanelViaVir,
+    hidePreviewSurfaces: hidePreviewSurfacesViaVir,
   };
 
   const previewHydrationHelpers = {
@@ -221,13 +226,6 @@ export function createPreviewRuntimeApi(options) {
     previewDebugLabel: previewHydrationHelpers.previewDebugLabel,
     previewMessageHtml: previewContentHelpers.previewMessageHtml,
     createPreviewPanel: previewContentHelpers.createPreviewPanel,
-    renderPreviewIntoSurface: function (surface, previewKey, options) {
-      return previewContentHelpers.renderPreviewIntoSurface(
-        surface,
-        previewKey,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
     resolvePreviewHtml: function (previewKey, options) {
       return previewContentHelpers.resolvePreviewHtml(
         previewKey,
