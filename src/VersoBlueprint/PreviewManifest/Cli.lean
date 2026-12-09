@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
-import VersoBlueprint.ForeignCode
+import VersoBlueprint.Rosetta.PackageTarget
 import VersoBlueprint.Informal.ExternalMarkupRender
 
 namespace Informal.PreviewManifest
@@ -170,13 +170,13 @@ private def parseRosettaPackageSrcDirArg (args : List String) :
       | _ => .error s!"expected '<package>=<dir>' after {rosettaPackageSrcDirFlag}, got '{raw}'"
 
 private def parseRosettaPackageTargetArg (args : List String) :
-    Except String (Informal.ForeignCode.PackageSourceTarget × List String) :=
+    Except String (Informal.RosettaReplay.PackageSourceTarget × List String) :=
   match args with
   | [] => .error s!"Missing package target JSON after {rosettaPackageTargetFlag}"
   | raw :: rest => do
       let json ← Lean.Json.parse raw |>.mapError fun err =>
         s!"invalid JSON after {rosettaPackageTargetFlag}: {err}"
-      let target ← Lean.fromJson? (α := Informal.ForeignCode.PackageSourceTarget) json |>.mapError fun err =>
+      let target ← Lean.fromJson? (α := Informal.RosettaReplay.PackageSourceTarget) json |>.mapError fun err =>
         s!"invalid package target after {rosettaPackageTargetFlag}: {err}"
       if target.packageId.trimAscii.isEmpty || target.dir.trimAscii.isEmpty then
         throw s!"empty packageId or dir in {rosettaPackageTargetFlag}"
@@ -186,7 +186,7 @@ structure RosettaReplayOptions where
   bundle? : Option System.FilePath := none
   sourceDirs : Array System.FilePath := #[]
   packageSrcDirs : Array (String × System.FilePath) := #[]
-  packageTargets : Array Informal.ForeignCode.PackageSourceTarget := #[]
+  packageTargets : Array Informal.RosettaReplay.PackageSourceTarget := #[]
 deriving Inhabited, Repr, BEq
 
 private partial def parseRosettaReplayOptionsCore :

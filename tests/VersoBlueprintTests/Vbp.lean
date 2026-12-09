@@ -1779,7 +1779,7 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
-    let target : Informal.ForeignCode.PackageSourceTarget := {
+    let target : Informal.RosettaReplay.PackageSourceTarget := {
       packageId := "MyPkg", dir := "/tmp/manual", modulePrefixes := #[`MyPkg]
     }
     match Informal.PreviewManifest.parseRosettaReplayOptions

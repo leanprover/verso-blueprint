@@ -482,16 +482,7 @@ private def generateSite (opts : BuildOptions) : IO UInt32 := do
               extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
             for target in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
                 context.workspace (activeExeFile? := some context.generatorFile) do
-              let payload : Informal.ForeignCode.PackageSourceTarget := {
-                packageId := target.packageId
-                dir := target.srcDir.toString
-                modulePrefixes := target.modulePrefixes
-                submodulePrefixes := target.submodulePrefixes
-                exactModules := target.exactModules
-                isActiveTarget := target.isActiveTarget
-                unrestricted := target.unrestricted
-              }
-              extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson payload).compress]
+              extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
             pure (args ++ extra)
         | none => pure args
       runGenerator context args
