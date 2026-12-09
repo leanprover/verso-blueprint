@@ -605,7 +605,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 23
+def manifestInternalSchemaVersion : Nat := 24
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -886,6 +886,9 @@ structure Entry extends Informal.BlockMetadata where
   defaultPreview : Bool := false
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
+  /-- Precomputed per-occurrence presentation for each external Lean declaration
+  attached to this facet (omitted when no external declarations are attached). -/
+  externalDeclOccurrences? : Option (Array (Name × Informal.ExternalDeclOccurrenceView)) := none
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
   The manifest builder populates it; `issueUrl` stays authoritative, and an entry
@@ -1051,18 +1054,88 @@ structure Entry where
   /-- Composite preview lookup key for this rendered fragment. -/
   key : String
   /--
-  Opaque already-rendered HTML fragment for this preview/cache entry.
-
-  Consumers may insert and hydrate this fragment, but should not parse it to
-  recover labels, relationships, code metadata, or status facts. Those belong
-  to the semantic manifest entry with the same key.
+  Opaque already-rendered HTML fragment for ordinary preview/cache entries.
+  Empty when this entry carries a structured `defaultOccurrence?` /
+  `externalDeclView?` payload instead.
   -/
-  html : String
-deriving Inhabited, Repr, ToJson, FromJson
+  html : String := ""
+  /-- Canonical structured external-declaration view (for `.leanDecl` entries,
+  with hover IDs already remapped into `HtmlCache.File.hoverDocs`). -/
+  externalDeclView? : Option Informal.CanonicalExternalDeclView := none
+  /-- Default occurrence presentation for standalone `.leanDecl` previews. -/
+  defaultOccurrence? : Option Informal.ExternalDeclOccurrenceView := none
+deriving Inhabited, Repr
 
-/-- Whether the browser cache decoder accepts this body's content as nonblank. -/
+instance : ToJson Entry where
+  toJson entry :=
+    let base : List (String × Json) := [("key", toJson entry.key)]
+    match entry.defaultOccurrence? with
+    | some occ =>
+      let fields := base ++ [("defaultOccurrence", toJson occ)]
+      let fields := match entry.externalDeclView? with
+        | some view => fields ++ [("externalDeclView", toJson view)]
+        | none => fields
+      Json.mkObj fields
+    | none =>
+      Json.mkObj (base ++ [("html", toJson entry.html)])
+
+private def rejectNullField (ctx : String) (json : Json) (field : String) : Except String Unit :=
+  match json.getObjVal? field with
+  | .ok val =>
+    if val.isNull then .error s!"{ctx} cannot use null for optional field `{field}`"
+    else pure ()
+  | .error _ => pure ()
+
+instance : FromJson Entry where
+  fromJson? json := do
+    let key ← json.getObjValAs? String "key"
+    let html? ←
+      match json.getObjVal? "html" with
+      | .ok val => some <$> fromJson? val
+      | .error _ => pure none
+    let defaultOccurrence? ←
+      match json.getObjVal? "defaultOccurrence" with
+      | .ok val =>
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "renderError"
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "openSourceHref"
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "origin"
+        if let .ok originVal := val.getObjVal? "origin" then
+          rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence.origin" originVal "href"
+        some <$> fromJson? val
+      | .error _ => pure none
+    let externalDeclView? ←
+      match json.getObjVal? "externalDeclView" with
+      | .ok val =>
+        rejectNullField s!"Blueprint HTML cache entry {key}.externalDeclView" val "docstring"
+        some <$> fromJson? val
+      | .error _ => pure none
+    if html?.isSome && (defaultOccurrence?.isSome || externalDeclView?.isSome) then
+      .error s!"Blueprint HTML cache entry {key} cannot combine `html` with structured external declaration fields"
+    if defaultOccurrence?.isNone && html?.isNone then
+      .error s!"Blueprint HTML cache entry {key} must provide either `html` or `defaultOccurrence`"
+    if let some html := html? then
+      if PreviewResources.textIsBlank html then
+        .error s!"Blueprint HTML cache entry {key} has empty `html`"
+    if defaultOccurrence?.any (fun occ => occ.kind == .ok) && externalDeclView?.isNone then
+      .error s!"Blueprint HTML cache entry {key} with kind `ok` requires `externalDeclView`"
+    pure { key, html := html?.getD "", externalDeclView?, defaultOccurrence? }
+
+/-- Render this cache entry to HTML, either returning its opaque `html` body or
+composing its structured `defaultOccurrence?` and `externalDeclView?`. -/
+def Entry.renderedHtml (entry : Entry) : String :=
+  match entry.defaultOccurrence? with
+  | some occ =>
+    VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
+      #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml occ entry.externalDeclView?]
+  | none => entry.html
+
+/-- Whether the browser cache decoder accepts this entry's content as nonblank. -/
 def Entry.hasBody (entry : Entry) : Bool :=
-  !PreviewResources.textIsBlank entry.html
+  match entry.defaultOccurrence? with
+  | some occ =>
+    entry.html.isEmpty && (occ.kind != .ok || entry.externalDeclView?.isSome)
+  | none =>
+    entry.externalDeclView?.isNone && !PreviewResources.textIsBlank entry.html
 
 structure File where
   /-- Opaque rendered fragments keyed by preview/cache entry key. -/
@@ -1088,7 +1161,7 @@ def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
 
 def Index.findHtml? (index : Index) (key : String) : Option String :=
-  (index.findEntry? key).map (·.html)
+  (index.findEntry? key).map (·.renderedHtml)
 
 def File.findHtml? (file : File) (key : String) : Option String :=
   file.index.findHtml? key
@@ -1123,17 +1196,26 @@ def File.hoverState (file : File) : Verso.Code.Hover.State Output.Html :=
     tokenHovers := {} }
 
 /--
+Rendered Lean-code cache entries, deduplicated by preview identity.
+Keep the full `HtmlCache.Entry` so cache-backed grafts can compose structured
+`externalDeclView?` payloads directly without HTML string surgery.
+-/
+def Index.codeCacheEntries (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
+    Array (String × Entry) :=
+  entry.leanCodePreviewKeys.foldl (init := #[]) fun bodies key =>
+    if bodies.any (·.1 == key) then bodies else
+      match index.findEntry? key with
+      | some cacheEntry =>
+        if cacheEntry.hasBody then bodies.push (key, cacheEntry) else bodies
+      | none => bodies
+
+/--
 Rendered Lean-code preview keys and bodies, deduplicated by preview identity.
 Keep the key with the body so a composite renderer can join its declaration facts.
 -/
 def Index.codeHtmlEntries (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
     Array (String × String) :=
-  entry.leanCodePreviewKeys.foldl (init := #[]) fun bodies key =>
-    if bodies.any (·.1 == key) then bodies else
-      match index.findHtml? key with
-      | some html =>
-        if PreviewResources.textIsBlank html then bodies else bodies.push (key, html)
-      | none => bodies
+  (index.codeCacheEntries entry).map fun (key, cacheEntry) => (key, cacheEntry.renderedHtml)
 
 def Index.codeHtmlBodies (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
     Array String :=
@@ -2302,6 +2384,17 @@ private def blockSemanticManifestEntry
   let reference := RenderingResolution.referenceOfData state resolved.data (some preview.facet)
   let headingParts? := blockHeadingParts? state blockData
   let codeData := blockCodeData? state preview blockData
+  let externalDeclOccurrences? : Option (Array (Name × Informal.ExternalDeclOccurrenceView)) :=
+    match codeData with
+    | none => none
+    | some code =>
+      let decls := code.displayExternalDecls
+      if decls.isEmpty then none
+      else
+        let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+        some <| decls.map fun decl =>
+          (decl.canonical, Informal.ExternalCode.occurrenceViewForDecl lookupHtml decl
+            (adoptedDocstring? := code.adoptedDocstring))
   {
     key := PreviewCache.key preview.label preview.facet
     targetKind := .block
@@ -2316,6 +2409,7 @@ private def blockSemanticManifestEntry
     parentTitle := blockParentTitle? state blockData
     leanCodePreviewKeys := codeKeys
     codeData
+    externalDeclOccurrences?
     issueNumber := blockData.issueUrl.bind fun url => (Informal.issueNumberSegment? url).bind String.toNat?
     foldProofBlock := preview.foldProofBlock
     foldCodeBlock := preview.foldCodeBlock
@@ -2335,7 +2429,9 @@ def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Fa
 can be resolved. Only the final HTML cache contains opaque serialized bodies. -/
 private structure RenderedResource where
   key : String
-  html : Output.Html
+  html : Output.Html := .empty
+  externalDeclView? : Option Informal.CanonicalExternalDeclView := none
+  defaultOccurrence? : Option Informal.ExternalDeclOccurrenceView := none
   hasProse : Bool := false
 
 /-- A metadata-only external statement has no rendered resource. Each label
@@ -2544,29 +2640,56 @@ private def buildLeanCodeEntries
           logError s!"Blueprint manifest: {error}"
           continue
       let start ← if verbose then IO.monoMsNow else pure 0
-      let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state
-        (logError := logError) (hoverState := hoverState)
-      let renderFinish ← if verbose then IO.monoMsNow else pure 0
-      hoverState := rendered.hoverState
-      let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
-      let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
-      let manifestEntry? := if htmlIsEmpty then none else
-        some (leanCodePreviewManifestEntry state sourceRefs key panel)
-      let metadataFinish ← if verbose then IO.monoMsNow else pure 0
-      if let some manifestEntry := manifestEntry? then
+      match panel.preview.source with
+      | .externalDecl decl =>
+        let (view?, defaultOcc, hoverState') :=
+          Informal.ExternalCode.renderCanonicalCacheEntry decl hoverState
+            (Informal.TraversalIndex.ExternalDeclHtml.lookup? state)
+        let renderFinish ← if verbose then IO.monoMsNow else pure 0
+        hoverState := hoverState'
+        let manifestEntry := leanCodePreviewManifestEntry state sourceRefs key panel
+        let metadataFinish ← if verbose then IO.monoMsNow else pure 0
         entries := entries.push manifestEntry
-        htmlEntries := htmlEntries.push { key := manifestEntry.key, html := rendered.html }
-      if verbose then
-        let storeFinish ← IO.monoMsNow
-        timings := timings.push {
-          key
-          kind := leanCodePreviewTimingKind entry
-          totalMs := storeFinish - start
-          renderMs := renderFinish - start
-          blankCheckMs := blankCheckFinish - renderFinish
-          metadataMs := if htmlIsEmpty then 0 else metadataFinish - blankCheckFinish
-          storeMs := if htmlIsEmpty then 0 else storeFinish - metadataFinish
+        htmlEntries := htmlEntries.push {
+          key := manifestEntry.key
+          externalDeclView? := view?
+          defaultOccurrence? := some defaultOcc
         }
+        if verbose then
+          let storeFinish ← IO.monoMsNow
+          timings := timings.push {
+            key
+            kind := leanCodePreviewTimingKind entry
+            totalMs := storeFinish - start
+            renderMs := renderFinish - start
+            blankCheckMs := 0
+            metadataMs := metadataFinish - renderFinish
+            storeMs := storeFinish - metadataFinish
+          }
+      | .inlineBlocks .. =>
+        let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state
+          (logError := logError) (hoverState := hoverState)
+        let renderFinish ← if verbose then IO.monoMsNow else pure 0
+        hoverState := rendered.hoverState
+        let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
+        let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
+        let manifestEntry? := if htmlIsEmpty then none else
+          some (leanCodePreviewManifestEntry state sourceRefs key panel)
+        let metadataFinish ← if verbose then IO.monoMsNow else pure 0
+        if let some manifestEntry := manifestEntry? then
+          entries := entries.push manifestEntry
+          htmlEntries := htmlEntries.push { key := manifestEntry.key, html := rendered.html }
+        if verbose then
+          let storeFinish ← IO.monoMsNow
+          timings := timings.push {
+            key
+            kind := leanCodePreviewTimingKind entry
+            totalMs := storeFinish - start
+            renderMs := renderFinish - start
+            blankCheckMs := blankCheckFinish - renderFinish
+            metadataMs := if htmlIsEmpty then 0 else metadataFinish - blankCheckFinish
+            storeMs := if htmlIsEmpty then 0 else storeFinish - metadataFinish
+          }
   if verbose then
     logBuildProgress true <|
       s!"Lean code preview emitted {entries.size} manifest entries"
@@ -2824,10 +2947,17 @@ def buildPreviewDataFiles
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
   let resolvedEntries ← htmlEntries.mapM fun entry => do
-    let html ← match resolve entry.html with
-      | .ok html => pure html
-      | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
-    pure ({ key := entry.key, html := html.render } : HtmlCache.Entry)
+    if entry.defaultOccurrence?.isSome then
+      pure ({
+        key := entry.key
+        externalDeclView? := entry.externalDeclView?
+        defaultOccurrence? := entry.defaultOccurrence?
+      } : HtmlCache.Entry)
+    else
+      let html ← match resolve entry.html with
+        | .ok html => pure html
+        | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
+      pure ({ key := entry.key, html := html.render } : HtmlCache.Entry)
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
     let html ← match resolve html with
       | .ok html => pure html

@@ -29,7 +29,7 @@ def main() -> int:
         )
         cache_path = output / "html-multi" / "-verso-data" / "blueprint-html-cache.json"
         cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        html = "\n".join(entry["html"] for entry in cache["entries"])
+        html = "\n".join(entry.get("html", "") for entry in cache["entries"])
         expected_fragments = (
             "bp_external_markdown_body",
             "<h1>Markdown witness</h1>",

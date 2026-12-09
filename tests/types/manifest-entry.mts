@@ -25,6 +25,25 @@ if (entry?.codeOnlyPreview) {
   // @ts-expect-error Lean preview keys are strings, not numbers.
   const invalidKeys: number[] = entry.leanCodePreviewKeys;
 }
+if (entry?.externalDeclOccurrences) {
+  for (const pair of entry.externalDeclOccurrences) {
+    const declName: string = pair[0];
+    const occ = pair[1];
+    const occKind: "ok" | "missing" | "renderError" = occ.kind;
+    const adopted: boolean = occ.adoptedDocstring;
+    const badgeTitle: string = occ.badge.title;
+    // @ts-expect-error Occurrence kind is a closed union matching Lean's OccurrenceKind.
+    const invalidKind: "unknown" = occ.kind;
+    void [declName, occKind, adopted, badgeTitle, invalidKind];
+  }
+}
+const declCacheEntry = await preview.loadHtmlCacheEntry("Informal.LeanCodePreview.Nat.add_assoc", undefined);
+if (declCacheEntry?.externalDeclView?.docstring) {
+  const docFormat: "markdown" | "verso" = declCacheEntry.externalDeclView.docstring.format;
+  // @ts-expect-error Docstring format is a closed union matching Lean's DocstringFormat.
+  const invalidFormat: "html" = declCacheEntry.externalDeclView.docstring.format;
+  void [docFormat, invalidFormat];
+}
 
 
 // Declaration evidence is typed independently of preview/loading status.

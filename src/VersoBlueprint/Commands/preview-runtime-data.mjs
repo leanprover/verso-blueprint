@@ -1,5 +1,5 @@
 import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
-import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
+import { escapeHtml, hasHtmlCacheEntryBody, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
 import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resolver.mjs";
@@ -900,12 +900,16 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       entryName: "Blueprint HTML cache entry",
       duplicateMessage: "Blueprint HTML cache contains duplicate key ",
       validateEntry: function (entry, index) {
-        if (typeof entry.html !== "string") {
-          throw new Error("Blueprint HTML cache entry " + index + " is missing html");
+        if (hasHtmlCacheEntryBody(entry)) {
+          return;
         }
-        if (!entry.html.trim()) {
+        if (typeof entry.html === "string" && !entry.html.trim()) {
           throw new Error("Blueprint HTML cache entry " + index + " has empty html");
         }
+        throw new Error(
+          "Blueprint HTML cache entry " + index +
+            " must provide either non-empty html or a valid structured external declaration entry"
+        );
       }
     });
   }

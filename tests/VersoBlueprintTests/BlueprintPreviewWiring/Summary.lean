@@ -131,7 +131,8 @@ private def sourceLocationOkWithPath
     let previewData? := previewEntries[0]?.bind fun
       | .ok stored => some (Lean.toJson stored.data).compress
       | .error _ => none
-    let storedHtml? := (Informal.TraversalIndex.ExternalDeclHtml.lookup? st declName).map (·.html)
+    let storedHtml? := (Informal.TraversalIndex.ExternalDeclHtml.lookup? st declName).map
+      (fun r => VersoBlueprint.Runtime.ExternalDeclView.renderDeclCardHtml r.view)
     pure (
       countSubstr out s!"data-bp-preview-key=\"{previewKey}\"" >= 2 &&
       previewEntries.size == 1 &&

@@ -10,8 +10,18 @@ import VersoManual
 import VersoBlueprint.Docstring
 import Verso.Output.Html.Markdown
 import VersoBlueprint.Lib.HtmlId
+import VersoBlueprintRuntime.ExternalDeclView
 
 open Lean Meta
+
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.HeaderBadge
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.HeaderSource
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.DocstringFormat
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.DocstringView
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.SectionView
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.CanonicalDeclView
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.OccurrenceKind
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.Runtime.ExternalDeclView.OccurrenceView
 
 namespace Informal
 
@@ -68,25 +78,31 @@ structure ExternalDeclHoverPayload where
   html : String
 deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson, Lean.Quote
 
+abbrev ExternalDeclHeaderBadge := VersoBlueprint.Runtime.ExternalDeclView.HeaderBadge
+abbrev ExternalDeclHeaderSource := VersoBlueprint.Runtime.ExternalDeclView.HeaderSource
+abbrev ExternalDeclDocstringFormat := VersoBlueprint.Runtime.ExternalDeclView.DocstringFormat
+abbrev ExternalDeclDocstringView := VersoBlueprint.Runtime.ExternalDeclView.DocstringView
+abbrev ExternalDeclSectionView := VersoBlueprint.Runtime.ExternalDeclView.SectionView
+abbrev CanonicalExternalDeclView := VersoBlueprint.Runtime.ExternalDeclView.CanonicalDeclView
+abbrev ExternalDeclOccurrenceKind := VersoBlueprint.Runtime.ExternalDeclView.OccurrenceKind
+abbrev ExternalDeclOccurrenceView := VersoBlueprint.Runtime.ExternalDeclView.OccurrenceView
+
 /--
-Rendered external declaration HTML in both forms needed by Blueprint.
+Rendered external declaration view paired with snippet-local hover payloads.
 
-`html` is a compact template: it uses Blueprint-local hover ids, carries hover
-bodies separately in `hoverPayloads`, and contains a tiny marker where the
-standalone hover body should be reinserted. The final page and generated-cache
-renderers rewrite the local ids into Verso hover ids and remove the markers;
-isolated preview paths inline the payloads at the markers to recover standalone
-HTML.
+`view` stores declaration-intrinsic presentation (canonical kind, wide/narrow
+signatures, main docstring separate from member sections) with Blueprint-local
+hover markers in its HTML leaves. Final page and generated-cache renderers
+remap the local hover ids into Verso's destination hover table; isolated preview
+paths inline the payloads at the markers to recover standalone leaves.
 
-The local ids in `html` are not stable semantic ids. They are only positions in
+The local ids in `view` are not stable semantic ids. They are only positions in
 the isolated highlighted-code hover table produced while rendering this snippet.
-The page renderer must therefore translate them before emitting normal
-`data-verso-hover` attributes.
 -/
 structure ExternalDeclRenderedHtml where
-  html : String
+  view : CanonicalExternalDeclView
   hoverPayloads : Array ExternalDeclHoverPayload
-deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson, Lean.Quote
+deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson
 
 /-- Canonical project-scoped store of rendered external declaration HTML keyed by
 scope-erased declaration `Name`. -/
@@ -239,19 +255,33 @@ private partial def rewriteExternalDeclHoverTemplateLoop
                 if replacement.isEmpty then parts else parts.push replacement
               rewriteExternalDeclHoverTemplateLoop html rewrites nextPos parts
 
-def ExternalDeclRenderedHtml.rewriteHovers
-    (rendered : ExternalDeclRenderedHtml)
+def rewriteExternalDeclHoverHtml
+    (html : String)
     (rewrites : Array ExternalDeclHoverRewrite) : String :=
   String.join <|
-    (rewriteExternalDeclHoverTemplateLoop rendered.html rewrites rendered.html.startPos #[]).toList
+    (rewriteExternalDeclHoverTemplateLoop html rewrites html.startPos #[]).toList
 
-def ExternalDeclRenderedHtml.selfContained (rendered : ExternalDeclRenderedHtml) : String :=
-  rendered.rewriteHovers <|
+def ExternalDeclRenderedHtml.rewriteHoversView
+    (rendered : ExternalDeclRenderedHtml)
+    (rewrites : Array ExternalDeclHoverRewrite) : CanonicalExternalDeclView :=
+  rendered.view.mapHtmlLeaves (rewriteExternalDeclHoverHtml · rewrites)
+
+def ExternalDeclRenderedHtml.selfContainedView
+    (rendered : ExternalDeclRenderedHtml) : CanonicalExternalDeclView :=
+  rendered.rewriteHoversView <|
     rendered.hoverPayloads.map fun payload => {
       localId := payload.localId
       attrReplacement := ""
       inlineReplacement := s!"<span class=\"hover-info\">{payload.html}</span>"
     }
+
+def ExternalDeclRenderedHtml.selfContained
+    (rendered : ExternalDeclRenderedHtml)
+    (badge? : Option ExternalDeclHeaderBadge := none)
+    (origin? : Option ExternalDeclHeaderSource := none)
+    (omitDocstring : Bool := false) : String :=
+  VersoBlueprint.Runtime.ExternalDeclView.renderDeclCardHtml
+    rendered.selfContainedView badge? origin? omitDocstring
 
 abbrev ExternalDeclRenderResult := Except ExternalDeclRenderError ExternalDeclRenderedHtml
 
@@ -307,27 +337,52 @@ private def hoverPayloads
     out.push { localId, html := html.render })
   |>.qsort (fun a b => a.localId < b.localId)
 
+private structure RawDeclSection where
+  id : String
+  label : String
+  body : ExternalDeclHtml
+
+private structure RawDeclView where
+  decl : Name
+  kindClass : String
+  kindMarker : String
+  signatureWide : ExternalDeclHtml
+  signatureNarrow : ExternalDeclHtml
+  docstring? : Option (ExternalDeclDocstringFormat × ExternalDeclHtml) := none
+  sections : Array RawDeclSection := #[]
+
 /--
-Run isolated highlighted-code rendering and preserve both useful outcomes.
+Run isolated highlighted-code rendering and produce a canonical declaration
+view paired with snippet-local hover payloads.
 
-The compact template is what normal pages should use: hover references are kept
-as local ids so repeated payloads can be registered once in the page hover
-table. The same template also reconstructs self-contained snippets for isolated
-previews, where there is no surrounding page table to consult. Keeping one template avoids
-holding both full HTML forms for every external declaration while a large
-blueprint page is generated.
-
-We do not assign final Verso hover ids here because there is no final page
-`Html.State` yet. Assigning stable ids would require a separate Blueprint hover
-lookup scheme for every highlighted token payload, duplicating Verso's page
-dedup table instead of using it.
+Hover references stay local to the declaration snippet so repeated payloads can
+be registered once in the destination page or generated-cache hover table while
+still supporting self-contained standalone previews.
 -/
 private def renderWithHoverPayloads
-    (html : ExternalDeclHighlightRender ExternalDeclHtml) : ExternalDeclRenderedHtml :=
-  let (html, hoverState) := html.run {}
+    (build : ExternalDeclHighlightRender RawDeclView) : ExternalDeclRenderedHtml :=
+  let (raw, hoverState) := build.run {}
+  let dedup := hoverState.dedup
+  let renderLeaf (h : ExternalDeclHtml) : String :=
+    (templateVersoHoverAttrs h dedup).render
   {
-    html := (templateVersoHoverAttrs html hoverState.dedup).render
-    hoverPayloads := hoverPayloads hoverState.dedup
+    view := {
+      decl := raw.decl.toString
+      kindClass := raw.kindClass
+      kindMarker := raw.kindMarker
+      signatureWideHtml := renderLeaf raw.signatureWide
+      signatureNarrowHtml := renderLeaf raw.signatureNarrow
+      docstring? := raw.docstring?.map fun (format, doc) => {
+        format
+        html := renderLeaf doc
+      }
+      sections := raw.sections.map fun sec => {
+        id := sec.id
+        label := sec.label
+        bodyHtml := renderLeaf sec.body
+      }
+    }
+    hoverPayloads := hoverPayloads dedup
   }
 
 private def highlightedToHtml (h : SubVerso.Highlighting.Highlighted) :
@@ -368,18 +423,6 @@ private def renderExternalDeclSignatureVariant (name : Name)
     </pre>
   }}
 
-private def signatureToHtml (name : Name) (keywordText : String)
-    (sig : Verso.Genre.Manual.Signature) : ExternalDeclHighlightRender ExternalDeclHtml :=
-  open Verso.Output.Html in do
-  let wide ← renderExternalDeclSignatureVariant name keywordText sig.wide
-  let narrow ← renderExternalDeclSignatureVariant name keywordText sig.narrow
-  pure {{
-    <div class="bp_external_decl_signature_wrap">
-      <div class="wide-only">{{wide}}</div>
-      <div class="narrow-only">{{narrow}}</div>
-    </div>
-  }}
-
 /--
 Render a Markdown docstring at build time, as Verso does for hovers. Since Verso v4.36 no page
 script converts `pre.docstring` elements, so raw Markdown would stay visible.
@@ -402,21 +445,30 @@ private def structuralDocstringHtml
   .element "div" #[("class", "docstring")]
     (Informal.Docstring.versoDocstringToHtml doc texPrelude)
 
-private def internalDocstringHtml
+private def internalDocstringWithFormat
     (doc? : Option (String ⊕ Lean.VersoDocString))
     (fallback? : Option String)
-    (texPrelude : String) : ExternalDeclHtml :=
+    (texPrelude : String) : Option (ExternalDeclDocstringFormat × ExternalDeclHtml) :=
   match doc? with
-  | some (.inl doc) => plainDocstringHtml (some doc) texPrelude
-  | some (.inr doc) => structuralDocstringHtml doc texPrelude
-  | none => plainDocstringHtml fallback? texPrelude
+  | some (.inl doc) => some (.markdown, plainDocstringHtml (some doc) texPrelude)
+  | some (.inr doc) => some (.verso, structuralDocstringHtml doc texPrelude)
+  | none => fallback?.map fun doc => (.markdown, plainDocstringHtml (some doc) texPrelude)
 
 private def docstringHtmlForDecl
     (env : Lean.Environment) (decl : Name)
     (fallback? : Option String) (texPrelude : String) :
     MetaM ExternalDeclHtml := do
   let doc? ← liftM <| findInternalDocString? env decl
-  pure <| internalDocstringHtml doc? fallback? texPrelude
+  pure <| match internalDocstringWithFormat doc? fallback? texPrelude with
+    | some (_, html) => html
+    | none => .empty
+
+private def docstringWithFormatForDecl
+    (env : Lean.Environment) (decl : Name)
+    (fallback? : Option String) (texPrelude : String) :
+    MetaM (Option (ExternalDeclDocstringFormat × ExternalDeclHtml)) := do
+  let doc? ← liftM <| findInternalDocString? env decl
+  pure <| internalDocstringWithFormat doc? fallback? texPrelude
 
 private def docsHtml (doc : ExternalDeclHtml) : ExternalDeclHtml :=
   open Verso.Output.Html in
@@ -425,19 +477,16 @@ private def docsHtml (doc : ExternalDeclHtml) : ExternalDeclHtml :=
 private def externalDeclSectionLabelId (decl : Name) (title : String) : String :=
   Informal.HtmlId.prefixed "bp-external-decl-section" s!"{decl.toString}:{title}"
 
-private def renderTitledSection? (decl : Name) (title : String) (rows : Array ExternalDeclHtml) :
-    Option ExternalDeclHtml :=
-  open Verso.Output.Html in
+private def rawTitledSection? (decl : Name) (title : String) (rows : Array ExternalDeclHtml) :
+    Option RawDeclSection :=
   if rows.isEmpty then
     none
   else
-    let labelId := externalDeclSectionLabelId decl title
-    some {{
-      <div class="bp_external_decl_section" role="group" aria-labelledby={{labelId}}>
-        <p class="bp_external_decl_section_label" id={{labelId}}>{{.text title}}</p>
-        {{rows}}
-      </div>
-    }}
+    some {
+      id := externalDeclSectionLabelId decl title
+      label := title
+      body := .seq rows
+    }
 
 private def kindMarkerOfDeclType : Verso.Genre.Manual.Block.Docstring.DeclType → String
   | .theorem => "theorem"
@@ -451,70 +500,6 @@ private def kindMarkerOfDeclType : Verso.Genre.Manual.Block.Docstring.DeclType �
   | .recursor _ => "recursor"
   | .quotPrim _ => "primitive"
   | .other => "def"
-
-/-- A declaration row's status: its mark, as headings and the Lean code popup show it,
-and a tooltip saying what the mark means. -/
-structure ExternalDeclHeaderBadge where
-  /-- The declaration status class, such as `bp_external_decl_sorry`. -/
-  className : String
-  /-- The mark's status class suffix, such as `warning`. -/
-  markSuffix : String
-  symbol : String
-  title : String
-
-private def externalDeclHeaderBadgeSlot := "<!--bp-external-declaration-status-->"
-
-def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : ExternalDeclHtml :=
-  open Verso.Output.Html in
-  {{<span class={{s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"}} title={{badge.title}}><span class="bp_code_status_symbol">{{.text badge.symbol}}</span></span>}}
-
-/-- Fill the declaration header owned by the snippet wrapper. The wrapper's
-slot precedes the signature and any rendered documentation. -/
-def ExternalDeclRenderedHtml.withHeaderBadge (rendered : ExternalDeclRenderedHtml)
-    (badge : ExternalDeclHeaderBadge) : ExternalDeclRenderedHtml :=
-  let html := rendered.html
-  match html.startPos.find? externalDeclHeaderBadgeSlot with
-  | none => rendered
-  | some slot =>
-    { rendered with html := html.extract html.startPos slot ++ badge.renderHtml.render ++
-        html.extract (slot.nextn externalDeclHeaderBadgeSlot.length) html.endPos }
-
-/-- Replace an already-filled header status badge inside cached external
-declaration HTML with a facet-specific badge while keeping the shared body. -/
-def replaceExternalDeclHeaderBadge (html : String) (badge : ExternalDeclHeaderBadge) : String :=
-  let startNeedle := "<span class=\"bp_external_status_badge bp_external_decl_header_status "
-  let innerSpan := "<span class=\"bp_code_status_symbol\">"
-  let closeSpan := "</span>"
-  match html.startPos.find? startNeedle with
-  | none => html
-  | some startPos =>
-    let searchInner := startPos.nextn startNeedle.length
-    match searchInner.find? innerSpan with
-    | none => html
-    | some innerPos =>
-      let searchClose1 := innerPos.nextn innerSpan.length
-      match searchClose1.find? closeSpan with
-      | none => html
-      | some close1Pos =>
-        let searchClose2 := close1Pos.nextn closeSpan.length
-        match searchClose2.find? closeSpan with
-        | none => html
-        | some close2Pos =>
-          let afterEnd := close2Pos.nextn closeSpan.length
-          html.extract html.startPos startPos ++ badge.renderHtml.render ++
-            html.extract afterEnd html.endPos
-
-/-- Where a declaration comes from: a short origin label, its source path and its link. -/
-structure ExternalDeclHeaderSource where
-  /-- "source" for this project's code, otherwise the package that defines it. -/
-  origin : String := "source"
-  /-- The source path, shown as the link's tooltip. -/
-  text : String
-  href? : Option String := none
-deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson
-
-def externalDeclHeaderOriginSlot : String :=
-  "<!--bp-external-decl-header-origin-->"
 
 private def keywordTextOfDefinitionSafety (safety : DefinitionSafety) (base : String) : String :=
   match safety with
@@ -559,52 +544,7 @@ private def externalDeclPresentation
 name or "Lean core", linked to the pinned lines when there is a link, with the path in the
 tooltip. Shared by environment declarations and code written in the blueprint. -/
 def codeOriginHtml (origin path : String) (href? : Option String) : ExternalDeclHtml :=
-  open Verso.Output.Html in
-  match href? with
-  | some href => {{<a class="bp_code_origin" href={{href}} title={{path}}>{{.text origin}}</a>}}
-  | none => {{<span class="bp_code_origin" title={{path}}>{{.text origin}}</span>}}
-
-/-- Splice a declaration's resolved origin link into the deferred header slot,
-or strip the slot when no origin is available. -/
-def ExternalDeclRenderedHtml.withHeaderOrigin (rendered : ExternalDeclRenderedHtml)
-    (origin? : Option ExternalDeclHeaderSource) : ExternalDeclRenderedHtml :=
-  let html := rendered.html
-  match html.startPos.find? externalDeclHeaderOriginSlot with
-  | none => rendered
-  | some slot =>
-    let replacement :=
-      match origin? with
-      | some source => (codeOriginHtml source.origin source.text source.href?).render
-      | none => ""
-    { rendered with html := html.extract html.startPos slot ++ replacement ++
-        html.extract (slot.nextn externalDeclHeaderOriginSlot.length) html.endPos }
-
-/-- One declaration: its signature line, ending in the declaration's origin and, when the
-panel calls for it, its status; then its documentation. The kind is the signature's own
-keyword, so it is not repeated; `data-kind` keeps it for tools. -/
-private def renderExternalDeclWrapper
-    (decl : Name) (kindClass : String) (kindMarker : String)
-    (signature : ExternalDeclHtml) (body : ExternalDeclHtml)
-    (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none)
-    (hasHeaderOriginSlot : Bool := false) : ExternalDeclHtml :=
-  open Verso.Output.Html in
-  let originHtml : ExternalDeclHtml :=
-    match headerSource? with
-    | some source => codeOriginHtml source.origin source.text source.href?
-    | none => if hasHeaderOriginSlot then .raw externalDeclHeaderOriginSlot else .empty
-  {{
-    <div class={{s!"declaration decl {kindClass}"}} data-decl={{decl.toString}} data-kind={{kindMarker}}>
-      <div class="bp_external_decl_line">
-        {{signature}}
-        <span class="bp_external_decl_end">
-          {{if hasHeaderBadge then .raw externalDeclHeaderBadgeSlot else .empty}}
-          {{originHtml}}
-        </span>
-      </div>
-      <div class="bp_external_decl_body">{{body}}</div>
-    </div>
-  }}
+  .raw <| VersoBlueprint.Runtime.ExternalDeclView.renderHeaderOriginHtml { origin, text := path, href? }
 
 private def visibilityHtml (v : Verso.Genre.Manual.Block.Docstring.Visibility) : ExternalDeclHtml :=
   open Verso.Output.Html in
@@ -691,7 +631,7 @@ private def nestedDocstrings
 private def renderParentsSection
     (decl : Name)
     (parents : Array Verso.Genre.Manual.Block.Docstring.ParentInfo) :
-    ExternalDeclHighlightRender (Option ExternalDeclHtml) :=
+    ExternalDeclHighlightRender (Option RawDeclSection) :=
   open Verso.Output.Html in do
   if parents.isEmpty then
     pure none
@@ -700,19 +640,14 @@ private def renderParentsSection
       let parentHtml ← highlightedToHtml parent.parent
       pure {{<li><code class="hl lean inline">{{parentHtml}}</code></li>}}
     let labelId := externalDeclSectionLabelId decl "Extends"
-    pure <| some {{
-      <div class="bp_external_decl_section" role="group" aria-labelledby={{labelId}}>
-        <p class="bp_external_decl_section_label" id={{labelId}}>"Extends"</p>
-        <ul class="extends">{{rows}}</ul>
-      </div>
-    }}
+    pure <| some {
+      id := labelId
+      label := "Extends"
+      body := {{<ul class="extends">{{rows}}</ul>}}
+    }
 
 private def renderDeclHtmlDocstringFromInfoE
-    (decl : Name) (cinfo : ConstantInfo)
-    (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none)
-    (hasHeaderOriginSlot : Bool := false) : MetaM ExternalDeclRenderResult :=
-  open Verso.Output.Html in do
+    (decl : Name) (cinfo : ConstantInfo) : MetaM ExternalDeclRenderResult := do
   let env ← getEnv
   let declType ←
     withOptions (verso.docstring.allowMissing.set · true) <|
@@ -721,11 +656,11 @@ private def renderDeclHtmlDocstringFromInfoE
   -- External declaration math selects the project-wide macro table via
   -- `data-bp-tex-prelude-id="default"`; do not bake chapter-local preludes.
   let texPrelude := ""
-  let docstring ← docstringHtmlForDecl env decl none texPrelude
+  let docstring? ← docstringWithFormatForDecl env decl none texPrelude
   let nestedDocstrings ← nestedDocstrings env declType texPrelude
 
   let rendered := renderWithHoverPayloads <| do
-    let ctorSection? : Option ExternalDeclHtml ←
+    let ctorSection? : Option RawDeclSection ←
       match declType with
       | .structure isClass ctor? _ _ _ _ =>
         match ctor? with
@@ -733,35 +668,35 @@ private def renderDeclHtmlDocstringFromInfoE
           let title := if isClass then "Instance Constructor" else "Constructor"
           let ctorHtml ← renderDocNameCtor decl ctor <|
             nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
-          pure <| renderTitledSection? decl title #[ctorHtml]
+          pure <| rawTitledSection? decl title #[ctorHtml]
         | none => pure none
       | _ => pure none
 
-    let methodsOrFieldsSection? : Option ExternalDeclHtml ←
+    let methodsOrFieldsSection? : Option RawDeclSection ←
       match declType with
       | .structure isClass _ _ fieldInfo _ _ =>
         let rows ←
           fieldInfo.filter (fun f => f.subobject?.isNone) |>.mapM fun field =>
             renderFieldSignature field <|
               nestedDocstrings.getD field.projFn (plainDocstringHtml field.docString? texPrelude)
-        pure <| renderTitledSection? decl (if isClass then "Methods" else "Fields") rows
+        pure <| rawTitledSection? decl (if isClass then "Methods" else "Fields") rows
       | _ => pure none
 
-    let parentsSection? : Option ExternalDeclHtml ←
+    let parentsSection? : Option RawDeclSection ←
       match declType with
       | .structure _ _ _ _ parents _ => renderParentsSection decl parents
       | _ => pure none
 
-    let inductiveCtorsSection? : Option ExternalDeclHtml ←
+    let inductiveCtorsSection? : Option RawDeclSection ←
       match declType with
       | .inductive ctors _ _ =>
         let rows ← ctors.mapM fun ctor =>
           renderDocNameCtor decl ctor <|
             nestedDocstrings.getD ctor.name (plainDocstringHtml ctor.docstring? texPrelude)
-        pure <| renderTitledSection? decl "Constructors" rows
+        pure <| rawTitledSection? decl "Constructors" rows
       | _ => pure none
 
-    let mut sections : Array ExternalDeclHtml := #[]
+    let mut sections : Array RawDeclSection := #[]
     if let some s := ctorSection? then
       sections := sections.push s
     if let some s := parentsSection? then
@@ -772,17 +707,18 @@ private def renderDeclHtmlDocstringFromInfoE
       sections := sections.push s
 
     let presentation := externalDeclPresentation env declType cinfo
-    let signatureHtml ← signatureToHtml decl presentation.keywordText signature
+    let signatureWide ← renderExternalDeclSignatureVariant decl presentation.keywordText signature.wide
+    let signatureNarrow ← renderExternalDeclSignatureVariant decl presentation.keywordText signature.narrow
 
-    let body : ExternalDeclHtml :=
-      if sections.isEmpty then
-        docstring
-      else
-        {{ {{docstring}} {{sections}} }}
-    pure <| renderExternalDeclWrapper
-      decl presentation.kindClass presentation.kindMarker signatureHtml body
-      (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
-      (hasHeaderOriginSlot := hasHeaderOriginSlot)
+    pure {
+      decl
+      kindClass := presentation.kindClass
+      kindMarker := presentation.kindMarker
+      signatureWide
+      signatureNarrow
+      docstring?
+      sections
+    }
   pure <| .ok rendered
 
 /--
@@ -791,15 +727,10 @@ pretty-printing and name-generation context.
 Errors represent rendering failures only; declaration lookup is handled by callers.
 -/
 def renderDeclHtmlDirectFromInfoE
-    (decl : Name) (cinfo : ConstantInfo)
-    (hasHeaderBadge : Bool := false)
-    (headerSource? : Option ExternalDeclHeaderSource := none)
-    (hasHeaderOriginSlot : Bool := false) : MetaM ExternalDeclRenderResult := do
+    (decl : Name) (cinfo : ConstantInfo) : MetaM ExternalDeclRenderResult := do
   try
     withCanonicalDeclRenderContext decl <|
       renderDeclHtmlDocstringFromInfoE decl cinfo
-        (hasHeaderBadge := hasHeaderBadge) (headerSource? := headerSource?)
-        (hasHeaderOriginSlot := hasHeaderOriginSlot)
   catch ex =>
     return .error (.exception decl (← ex.toMessageData.toString))
 

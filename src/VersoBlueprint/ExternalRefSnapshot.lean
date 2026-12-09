@@ -851,8 +851,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
       if (externalDeclHtmlLookup? env canonical).isSome then
         pure none
       else do
-        match ← (renderDeclHtmlDirectFromInfoE canonical cinfo
-            (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run' with
+        match ← (renderDeclHtmlDirectFromInfoE canonical cinfo).run' with
         | .ok rendered =>
           recordExternalDeclHtml canonical rendered
           pure none
