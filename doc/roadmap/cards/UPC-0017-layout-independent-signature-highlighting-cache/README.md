@@ -10,7 +10,7 @@ Issue: none linked
 PR: none linked
 Upstream timing: none
 Removal target: duplicate layout-independent classification during external declaration rendering
-Related cards: UPC-0014, UPC-0016, UPC-0018
+Related cards: UPC-0014, UPC-0016, UPC-0018, UPC-0036
 
 ## Summary
 
@@ -64,6 +64,9 @@ example from `_uniq.3599` to `_uniq.3597`.
 ## Scope Boundary
 
 This card owns reuse between the two layouts of one declaration signature.
+UPC-0036 owns deterministic snippet-local binder IDs in `SubVerso`/`Verso`
+(unblocking cache reuse here so cache hits do not shift serialized local
+identifiers).
 UPC-0014 owns portable hover-fragment transfer after highlighted rendering.
 UPC-0016 owns generic HTML escaping in the later serialization path, and
 UPC-0018 owns reuse of Blueprint directive-body elaboration during final

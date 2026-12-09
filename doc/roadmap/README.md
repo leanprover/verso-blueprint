@@ -1,6 +1,6 @@
 # Blueprint Roadmap Cards
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-09
 
 This directory tracks maintainer planning cards for scoped implementation and
 upstream follow-up work. Cards are not end-user setup docs, option references,
@@ -93,6 +93,7 @@ one exists.
 | Slides pipeline | [`UPC-0006 Verso Slides Pipeline Hooks`](./cards/UPC-0006-verso-slides-pipeline-hooks/README.md) | verso-slides | medium |
 | Highlighted code | [`UPC-0014 Portable Hover Fragment Transfer`](./cards/UPC-0014-portable-hover-fragment-transfer/README.md) | Verso | medium |
 | Highlighted code | [`UPC-0033 Structural Proof-Body Spans in Highlighted Lean Code`](./cards/UPC-0033-structural-proof-body-spans/README.md) | Verso | medium |
+| Highlighted code | [`UPC-0036 Deterministic Snippet-Local Binder IDs in Highlighted Signatures`](./cards/UPC-0036-deterministic-snippet-local-binder-ids/README.md) | Verso | high |
 | Declaration rendering | [`UPC-0029 Standalone Declaration and Docstring Rendering APIs`](./cards/UPC-0029-standalone-declaration-and-docstring-rendering/README.md) | Verso | high |
 | InlineLean blocks | [`UPC-0030 Composable InlineLean Block Elaboration and Highlight Serialization`](./cards/UPC-0030-composable-inline-lean-elaboration/README.md) | Verso | high |
 | Lake build graph | [`UPC-0019 Module-Level Lake Input Dependencies`](./cards/UPC-0019-module-level-lake-input-dependencies/README.md) | Lake | medium |
