@@ -92,6 +92,11 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("pathLabels", text)
         self.assertIn("unresolvedReferences", text)
         self.assertIn("unresolvedReferenceCount", text)
+        self.assertIn("failedSelectionCount", text)
+        self.assertIn("failedNativeSelectionCount", text)
+        self.assertIn("failedSelectionsByCode", text)
+        self.assertIn("resolve-failed-selection", text)
+        self.assertIn("failedSelectionCount", skill)
         self.assertIn("docstring", text)
 
     def test_vbp_reference_documents_adoption_boundary(self) -> None:

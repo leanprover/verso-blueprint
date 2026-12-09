@@ -822,6 +822,9 @@ structure SiteCensus where
   proseOnlyCount : Nat
   readyProseCount : Nat
   unresolvedReferenceCount : Nat
+  failedSelectionCount : Nat
+  failedNativeSelectionCount : Nat
+  failedSelectionsByCode : Std.HashMap String Nat
 
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
   let mut capturedNodeCount : Nat := 0
@@ -829,6 +832,9 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
   let mut byState : Std.HashMap String Nat := {}
   let mut proseOnlyCount : Nat := 0
   let mut readyProseCount : Nat := 0
+  let mut failedSelectionCount : Nat := 0
+  let mut failedNativeSelectionCount : Nat := 0
+  let mut failedSelectionsByCode : Std.HashMap String Nat := {}
   for row in manifest.nodes do
     let some node := index.nodeMetadata? row | continue
     byState := incrementCount byState (nodeAssessmentState row.assessment)
@@ -841,6 +847,15 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
           proseOnlyCount := proseOnlyCount + 1
           if (directOpenPrerequisites index row node).isEmpty then
             readyProseCount := readyProseCount + 1
+        let models := (jsonField? assessment.details "assessment").map
+          ordinaryNativeRealizationsFromReport |>.getD #[]
+        for use in (jsonArrayField? assessment.details "uses").getD #[] do
+          if let some err := jsonField? use "selection" >>= (jsonField? · "error") then
+            failedSelectionCount := failedSelectionCount + 1
+            let code := (jsonStringField? err "code").getD "unknown"
+            failedSelectionsByCode := incrementCount failedSelectionsByCode code
+            if assessment.selectedLeanUseCount > 0 && useSelectsNativeRealization use models then
+              failedNativeSelectionCount := failedNativeSelectionCount + 1
   let actionableCount :=
     (manifest.workQueueItems.filter fun item => (index.nodeMetadata? item.node).isSome).size
   let unresolvedReferenceCount := (collectUnresolvedReferences manifest index).size
@@ -852,6 +867,9 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
     proseOnlyCount
     readyProseCount
     unresolvedReferenceCount
+    failedSelectionCount
+    failedNativeSelectionCount
+    failedSelectionsByCode
   }
 
 def proseBacklogJson (manifest : ManifestFile) : Json := Id.run do
@@ -1184,6 +1202,51 @@ private def shortestSccCycle? (index : ManifestIndex) (compSet : NameSet) (entry
         queue := queue.push (edge.target, nextSteps)
   return none
 
+private def failedSelectionActionReason (targetLabel axis : String) (code? : Option String)
+    (isTarget : Bool) : String :=
+  let codeText := code?.getD "selection-error"
+  let scope := if isTarget then "target's" else "ancestor's"
+  s!"{scope} captured native {axis} selection for '{targetLabel}' failed with {codeText}; check target origin qualification or dependency contract"
+
+/-- Surface unexplained failed ordinary native dependency selections as actionable
+`resolve-failed-selection` steps. Skips off-site `missing-target` (already emitted
+as `resolve-missing-target`) and on-site prose-only `missing-native-contract`
+(already tracked via `openProsePrerequisites` / `formalize-prose`). -/
+private def failedSelectionActions (manifest : ManifestFile) (sourceLabel : Name)
+    (inheritedBlockers : Json) (pathSteps : Array Json) (isTarget : Bool)
+    (seen : Std.HashSet String) : Array Json × Std.HashSet String := Id.run do
+  let mut actions : Array Json := #[]
+  let mut seen := seen
+  for failedUse in (jsonArrayField? inheritedBlockers "failedUses").getD #[] do
+    let targetLabel := (jsonStringField? failedUse "targetLabel").getD ""
+    let axis := (jsonStringField? failedUse "axis").getD ""
+    let code? := jsonStringField? failedUse "code"
+    let targetRow? := manifest.findNodeRow? targetLabel
+    if targetRow?.isNone && code? == some "missing-target" then
+      continue
+    if code? == some "missing-native-contract" &&
+        targetRow?.any (fun tr => nodeAssessmentState tr.assessment == "prose-only") then
+      continue
+    let sourceStr := Informal.PreviewManifest.labelString sourceLabel
+    let srcOrigin := (jsonField? failedUse "sourceOrigin").getD .null
+    let effTargetOrigin := (jsonField? failedUse "effectiveTargetOrigin").getD .null
+    let dedupKey := s!"{sourceStr}\u0000{targetLabel}\u0000{axis}\u0000{code?.getD ""}\u0000{srcOrigin.compress}\u0000{effTargetOrigin.compress}"
+    if seen.contains dedupKey then
+      continue
+    seen := seen.insert dedupKey
+    actions := actions.push <| Json.mkObj [
+      ("kind", Json.str "resolve-failed-selection"),
+      ("label", nameJson sourceLabel),
+      ("targetLabel", Json.str targetLabel),
+      ("axis", Json.str axis),
+      ("diagnosticCode", optionStringJson code?),
+      ("sourceOrigin", srcOrigin),
+      ("effectiveTargetOrigin", effTargetOrigin),
+      ("reason", Json.str (failedSelectionActionReason targetLabel axis code? isTarget)),
+      ("path", Json.arr pathSteps)
+    ]
+  return (actions, seen)
+
 def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     (rootNode : NodeOccurrenceMetadata) (rootEntry : Option Entry) : Json := Id.run do
   let index := manifest.index
@@ -1299,6 +1362,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
   let mut completeNative : Array Json := #[]
   let mut uncapturedPrereqs : Array Json := #[]
   let mut nextActions : Array Json := #[]
+  let mut seenFailedSelectionActions : Std.HashSet String := {}
   for (row, pathNames, pathSteps) in ancestors do
     let some node := index.nodeMetadata? row | continue
     let entry := index.primaryEntry? row
@@ -1363,6 +1427,10 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
               ("failingRequirementCount", Json.num failingRequirementCount),
               ("blockedByCount", Json.num blockedByCount)
             ])
+          let (selActions, nextSeen) := failedSelectionActions manifest row.label
+            inheritedBlockers pathSteps false seenFailedSelectionActions
+          seenFailedSelectionActions := nextSeen
+          nextActions := nextActions ++ selActions
   for item in unresolved do
     if jsonStringField? item "reason" == some "missing-target" then
       nextActions := nextActions.push <| Json.mkObj [
@@ -1395,6 +1463,9 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       ("reason", Json.str "target is prose-only with all authored prerequisites natively complete"),
       ("path", Json.arr #[])
     ]
+  let (rootSelActions, _) := failedSelectionActions manifest rootLabel
+    rootInheritedBlockers #[] true seenFailedSelectionActions
+  nextActions := nextActions ++ rootSelActions
   let rootSourceLocation := match rootEntry with
     | some resource => toJson resource.sourceLocation
     | none => Json.null

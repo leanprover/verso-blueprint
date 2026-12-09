@@ -4293,6 +4293,9 @@ private def partialCoverageOriginManifest : ManifestFile :=
         jsonNatField? json "proseOnlyCount" == some 0 &&
         jsonNatField? json "readyProseCount" == some 0 &&
         jsonNatField? json "unresolvedReferenceCount" == some 0 &&
+        jsonNatField? json "failedSelectionCount" == some 0 &&
+        jsonNatField? json "failedNativeSelectionCount" == some 0 &&
+        (jsonField? json "failedSelectionsByCode") == some (Json.mkObj []) &&
         (jsonField? json "byState" >>= (jsonNatField? · "uncaptured")) == some 2
     | .error _ => false
   let partialOk :=
@@ -4305,6 +4308,9 @@ private def partialCoverageOriginManifest : ManifestFile :=
         jsonNatField? json "proseOnlyCount" == some 0 &&
         jsonNatField? json "readyProseCount" == some 0 &&
         jsonNatField? json "unresolvedReferenceCount" == some 0 &&
+        jsonNatField? json "failedSelectionCount" == some 0 &&
+        jsonNatField? json "failedNativeSelectionCount" == some 0 &&
+        (jsonField? json "failedSelectionsByCode") == some (Json.mkObj []) &&
         (jsonField? json "byState" >>= (jsonNatField? · "native-actionable")) == some 3
     | .error _ => false
   uncapturedOk && partialOk
@@ -4586,5 +4592,215 @@ open Informal.Realizations Informal.Translations
   expect "Edited prose drops verified correspondence on a relation-owned review"
     ((editedCorrespondence >>= (jsonBoolField? · "hasVerifiedCorrespondence")) == some false &&
       (editedCorrespondence >>= (jsonArrayField? · "translations")).any (·.size == 1))
+
+-- Regression for on-site cross-package and consumer-prose `missing-native-contract`
+-- selection failures (GRH `astra-033` silent-green hazard):
+-- (1) `one_lift_height` (origin `GRH`) selects on-site complete `height_le` (origin `TauCeti`)
+--     under `effectiveTargetOrigin = GRH` -> `missing-native-contract` on ordinary native selection.
+-- (2) `public_rh` depends on `one_lift_height` (transitively blocked).
+-- (3) `complete_with_prose_err` is Lean-complete (`byState = complete`) but carries a failing
+--     consumer-prose selection (`GRHBlueprint` -> `height_le` with `missing-native-contract`).
+-- (4) Control: `lean_uses_prose` depends on on-site `prose_prereq` (`prose-only`) with
+--     `missing-native-contract` -> keeps `formalize-prose`, must NOT emit `resolve-failed-selection`.
+private def failedSelectionVisibilityManifest : ManifestFile :=
+  let leanCtx (proj : Name) : Informal.Realizations.Context := { system := some `lean, project := proj }
+  let proseCtx (proj : Name) : Informal.Realizations.Context := { system := none, project := proj }
+  let mkLeanReal (node origin role : Name) (status : String) : Json :=
+    let model : Informal.Realizations.Realization := {
+      key := ⟨node, origin, `lean, role⟩, context := leanCtx origin
+    }
+    Json.mkObj [
+      ("value", toJson model),
+      ("result", Json.mkObj [("status", Json.str status), ("localComplete", Json.bool true)]),
+      ("declarations", Json.arr #[]),
+      ("ordinaryNative", Json.bool true)
+    ]
+  let mkProseReal (node origin : Name) : Json :=
+    let model : Informal.Realizations.Realization := {
+      key := ⟨node, origin, `verso, `statement⟩, context := proseCtx origin
+    }
+    Json.mkObj [
+      ("value", toJson model),
+      ("result", Json.mkObj [("status", Json.str "unassessed"), ("localComplete", Json.bool false)]),
+      ("declarations", Json.arr #[]),
+      ("ordinaryNative", Json.bool false),
+      ("documents", Json.arr #[reportedDocumentJson `verso])
+    ]
+  let mkFailedUse (src target : Name) (srcOrigin effTargetOrigin : Name)
+      (ctx : Informal.Realizations.Context) (axis : Name) (selectedNative : Bool)
+      (code : String) : Json :=
+    let owner : Informal.Realizations.UseOwner :=
+      if selectedNative then .realization srcOrigin `lean (some axis)
+      else .realization srcOrigin `verso (some `statement)
+    Json.mkObj [
+      ("source", toJson src),
+      ("sourceOrigin", toJson srcOrigin),
+      ("sourceContext", toJson ctx),
+      ("effectiveTargetOrigin", toJson effTargetOrigin),
+      ("owner", toJson owner),
+      ("axis", toJson axis),
+      ("reference", toJson ({ label := target } : Informal.Data.UseRef)),
+      ("selection", Json.mkObj [
+        ("error", Json.mkObj [
+          ("code", Json.str code),
+          ("subject", toJson target),
+          ("message", Json.str s!"{code} for {target}")
+        ])
+      ]),
+      ("defaultVisible", Json.bool true),
+      ("selectedByOrdinaryNative", Json.bool selectedNative),
+      ("selectionComplete", Json.null),
+      ("unfinishedRequirements", Json.arr #[])
+    ]
+  let mkAssessment (hasNative stmtOk bodyOk reqOk stmtDepsOk proofDepsOk : Bool)
+      (selectedLeanUseCount : Nat) (reals uses : Array Json) : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := hasNative
+    nativeStatementComplete := stmtOk
+    hasNativeBodyRequirement := hasNative
+    nativeBodyComplete := bodyOk
+    proofRoleComplete := if hasNative then some bodyOk else none
+    requiredComplete := reqOk
+    selectedLeanUseCount
+    statementDependenciesComplete := stmtDepsOk
+    proofDependenciesComplete := proofDepsOk
+    details := Json.mkObj [
+      ("assessment", Json.mkObj [
+        ("realizations", Json.arr reals),
+        ("translations", Json.arr #[]),
+        ("requirements", Json.arr #[]),
+        ("evidence", Json.arr #[])
+      ]),
+      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
+      ("uses", Json.arr uses),
+      ("sourceDiagnostics", Json.arr #[])
+    ]
+  }
+  let lHeight := label "height_le"
+  let lLift := label "one_lift_height"
+  let lPublic := label "public_rh"
+  let lCompleteProseErr := label "complete_with_prose_err"
+  let lProsePrereq := label "prose_prereq"
+  let lLeanUsesProse := label "lean_uses_prose"
+  let lDualOffsiteErr := label "dual_axis_offsite_err"
+  let lOffsiteDualTarget := label "offsite_dual_fail"
+  let assessmentFor (name : Name) : Option Informal.Realizations.NodeAssessment :=
+    if name == lHeight then
+      some <| mkAssessment true true true true true true 0
+        #[mkLeanReal lHeight `TauCeti `statement "complete", mkLeanReal lHeight `TauCeti `proof "complete"] #[]
+    else if name == lLift then
+      some <| mkAssessment true true true false false false 1
+        #[mkLeanReal lLift `GRH `statement "blocked", mkLeanReal lLift `GRH `proof "blocked"]
+        #[mkFailedUse lLift lHeight `GRH `GRH (leanCtx `GRH) `statement true "missing-native-contract",
+          mkFailedUse lLift lHeight `GRHBlueprint `GRHBlueprint (proseCtx `GRHBlueprint) `statement false "missing-native-contract"]
+    else if name == lPublic then
+      some <| mkAssessment true true true false false false 1
+        #[mkLeanReal lPublic `GRH `statement "blocked", mkLeanReal lPublic `GRH `proof "blocked"] #[]
+    else if name == lCompleteProseErr then
+      some <| mkAssessment true true true true true true 0
+        #[mkLeanReal lCompleteProseErr `GRH `statement "complete",
+          mkLeanReal lCompleteProseErr `GRH `proof "complete",
+          mkProseReal lCompleteProseErr `GRHBlueprint]
+        #[mkFailedUse lCompleteProseErr lHeight `GRHBlueprint `GRHBlueprint (proseCtx `GRHBlueprint) `statement false "missing-native-contract"]
+    else if name == lProsePrereq then
+      some <| mkAssessment false false false false true true 0
+        #[mkProseReal lProsePrereq `GRHBlueprint] #[]
+    else if name == lLeanUsesProse then
+      some <| mkAssessment true true true false false false 1
+        #[mkLeanReal lLeanUsesProse `GRH `statement "blocked", mkLeanReal lLeanUsesProse `GRH `proof "blocked"]
+        #[mkFailedUse lLeanUsesProse lProsePrereq `GRH `GRH (leanCtx `GRH) `statement true "missing-native-contract"]
+    else if name == lDualOffsiteErr then
+      some <| mkAssessment true true true false false false 2
+        #[mkLeanReal lDualOffsiteErr `GRH `statement "blocked", mkLeanReal lDualOffsiteErr `GRH `proof "blocked"]
+        #[mkFailedUse lDualOffsiteErr lOffsiteDualTarget `GRH `GRH (leanCtx `GRH) `statement true "missing-target",
+          mkFailedUse lDualOffsiteErr lOffsiteDualTarget `GRH `GRH (leanCtx `GRH) `proof true "missing-native-contract"]
+    else none
+  withNodeRows {
+    previews := #[
+      { key := "informal:height_le:statement", targetKind := .block, label := lHeight,
+        facet := .statement, kind := some .lemma, title := "Height bound in TauCeti" },
+      { key := "informal:one_lift_height:statement", targetKind := .block, label := lLift,
+        facet := .statement, kind := some .theorem, title := "Cross-package lift height",
+        statementUses := #[{ label := lHeight }] },
+      { key := "informal:public_rh:statement", targetKind := .block, label := lPublic,
+        facet := .statement, kind := some .theorem, title := "Public RH downstream",
+        statementUses := #[{ label := lLift }] },
+      { key := "informal:complete_with_prose_err:statement", targetKind := .block, label := lCompleteProseErr,
+        facet := .statement, kind := some .lemma, title := "Lean-complete with prose selection failure",
+        statementUses := #[{ label := lHeight }] },
+      { key := "informal:prose_prereq:statement", targetKind := .block, label := lProsePrereq,
+        facet := .statement, kind := some .lemma, title := "Prose-only prerequisite" },
+      { key := "informal:lean_uses_prose:statement", targetKind := .block, label := lLeanUsesProse,
+        facet := .statement, kind := some .theorem, title := "Lean node using prose-only prereq",
+        statementUses := #[{ label := lProsePrereq }] },
+      { key := "informal:dual_axis_offsite_err:statement", targetKind := .block, label := lDualOffsiteErr,
+        facet := .statement, kind := some .theorem, title := "Dual-axis off-site mixed selection failure",
+        statementUses := #[{ label := lOffsiteDualTarget }],
+        proofUses := #[{ label := lOffsiteDualTarget }] }
+    ]
+  } assessmentFor
+
+#eval show IO Unit from do
+  let .ok stats := executeQuery failedSelectionVisibilityManifest ["stats"]
+    | throw <| IO.userError "Failed to query stats on failedSelectionVisibilityManifest"
+  let .ok fLift := executeQuery failedSelectionVisibilityManifest ["frontier", "one_lift_height"]
+    | throw <| IO.userError "Failed to query frontier one_lift_height"
+  let .ok fPublic := executeQuery failedSelectionVisibilityManifest ["frontier", "public_rh"]
+    | throw <| IO.userError "Failed to query frontier public_rh"
+  let .ok fProseCtl := executeQuery failedSelectionVisibilityManifest ["frontier", "lean_uses_prose"]
+    | throw <| IO.userError "Failed to query frontier lean_uses_prose"
+  let .ok fDualOff := executeQuery failedSelectionVisibilityManifest ["frontier", "dual_axis_offsite_err"]
+    | throw <| IO.userError "Failed to query frontier dual_axis_offsite_err"
+  -- Stats must expose all 6 failed selections (4 native + 2 prose) by count and code,
+  -- even though `actionableCount == 0` and only the 1 off-site edge is in `unresolvedReferenceCount`.
+  unless jsonNatField? stats "actionableCount" == some 0 &&
+      jsonNatField? stats "unresolvedReferenceCount" == some 1 &&
+      jsonNatField? stats "failedSelectionCount" == some 6 &&
+      jsonNatField? stats "failedNativeSelectionCount" == some 4 &&
+      (jsonField? stats "failedSelectionsByCode" >>= (jsonNatField? · "missing-native-contract")) == some 5 &&
+      (jsonField? stats "failedSelectionsByCode" >>= (jsonNatField? · "missing-target")) == some 1 do
+    throw <| IO.userError s!"Stats failed to surface selection errors: {stats.compress}"
+  -- Direct frontier on `one_lift_height` emits `resolve-failed-selection` with origin context.
+  unless (jsonArrayField? fLift "nextActions").any (fun actions =>
+      actions.size == 1 &&
+      (actions[0]?).any (fun a =>
+        jsonStringField? a "kind" == some "resolve-failed-selection" &&
+        jsonStringField? a "label" == some "one_lift_height" &&
+        jsonStringField? a "targetLabel" == some "height_le" &&
+        jsonStringField? a "axis" == some "statement" &&
+        jsonStringField? a "diagnosticCode" == some "missing-native-contract" &&
+        jsonStringField? a "sourceOrigin" == some "GRH" &&
+        jsonStringField? a "effectiveTargetOrigin" == some "GRH" &&
+        (jsonArrayField? a "path").any (·.isEmpty))) do
+    throw <| IO.userError s!"Direct frontier missed resolve-failed-selection: {fLift.compress}"
+  -- Transitive frontier on `public_rh` surfaces `resolve-failed-selection` from blocked ancestor `one_lift_height`.
+  unless (jsonArrayField? fPublic "nextActions").any (fun actions =>
+      actions.size == 1 &&
+      (actions[0]?).any (fun a =>
+        jsonStringField? a "kind" == some "resolve-failed-selection" &&
+        jsonStringField? a "label" == some "one_lift_height" &&
+        jsonStringField? a "targetLabel" == some "height_le" &&
+        (jsonArrayField? a "path").any (·.size == 1))) do
+    throw <| IO.userError s!"Transitive frontier missed ancestor resolve-failed-selection: {fPublic.compress}"
+  -- Control: on-site prose-only prerequisite keeps `formalize-prose` without duplicate `resolve-failed-selection`.
+  unless (jsonArrayField? fProseCtl "nextActions").any (fun actions =>
+      actions.size == 1 &&
+      (actions[0]?).any (fun a =>
+        jsonStringField? a "kind" == some "formalize-prose" &&
+        jsonStringField? a "label" == some "prose_prereq")) do
+    throw <| IO.userError s!"Prose-only control emitted unexpected actions: {fProseCtl.compress}"
+  -- Dual-axis off-site failure on same target: `statement` (`missing-target`) is explained
+  -- by `resolve-missing-target`, while `proof` (`missing-native-contract`) still emits `resolve-failed-selection`.
+  unless (jsonArrayField? fDualOff "nextActions").any (fun actions =>
+      actions.size == 2 &&
+      actions.any (fun a =>
+        jsonStringField? a "kind" == some "resolve-missing-target" &&
+        jsonStringField? a "label" == some "offsite_dual_fail") &&
+      actions.any (fun a =>
+        jsonStringField? a "kind" == some "resolve-failed-selection" &&
+        jsonStringField? a "label" == some "dual_axis_offsite_err" &&
+        jsonStringField? a "targetLabel" == some "offsite_dual_fail" &&
+        jsonStringField? a "axis" == some "proof" &&
+        jsonStringField? a "diagnosticCode" == some "missing-native-contract")) do
+    throw <| IO.userError s!"Dual-axis off-site failure suppressed unexplained axis: {fDualOff.compress}"
 
 end Verso.VersoBlueprintTests.Vbp
