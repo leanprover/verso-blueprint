@@ -1069,8 +1069,8 @@ def graphDotHeader (options : GraphOptions := {}) (style : GraphDotStyle := {}) 
 Render a graph to DOT using the shared Blueprint graph header.
 
 Use `graphToDot` for the usual page-graph case where refs are href strings.
-`graphToDotWith` is for renderers such as widgets that need a different ref
-type or compact DOT styling.
+`graphToDotWith` is for renderers that need a different ref type or compact DOT
+styling.
 -/
 def graphToDotWith (g : Graph Ref) (options : GraphOptions := {}) (style : GraphDotStyle := {})
     (resolveGroupTitle : Name → Option String := fun _ => none)
@@ -1085,12 +1085,16 @@ def graphToDot (g : Graph String) (options : GraphOptions := {})
   graphToDotWith g options {} resolveGroupTitle
     (some fun href => some s!"URL=\"{href}\", target=\"_self\"")
 
-/-- Render a semantic graph model directly, for pre-traversal clients such as widgets. -/
+/-- Render a semantic graph model directly for standalone or editor DOT consumers. -/
 def GraphModel.toDotWith (model : GraphModel) (options : GraphOptions := {})
-    (style : GraphDotStyle := {}) : String :=
+    (style : GraphDotStyle := {}) (includeLinks : Bool := true) : String :=
   let model := model.canonicalize
-  graphToDotWith model.toGraph options style (fun group => model.groupTitleMap.get? group)
-    (some fun href => some s!"URL=\"{href}\", target=\"_self\"")
+  let refAttrs? :=
+    if includeLinks then
+      some fun href => some s!"URL=\"{href}\", target=\"_self\""
+    else
+      none
+  graphToDotWith model.toGraph options style (fun group => model.groupTitleMap.get? group) refAttrs?
 
 /-- Stable key for the synthetic group overview variant. -/
 def groupVariantKey : String := "group"

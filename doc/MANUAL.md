@@ -2386,7 +2386,8 @@ source in the editor, and the panel can be maximized to the full viewport.
 The panel uses live elaboration capture for the current module and its imports,
 preferring live source locations for navigation, then supplements the graph
 with generated data from `_out/site/html-multi/-verso-data/blueprint-manifest.json`
-for nodes outside the current import closure. Run `lake exe vbp build` to
+(falling back to `html-single` when present) for nodes outside the current
+import closure. Run `lake exe vbp build` to
 refresh the generated site data after changing the Blueprint. The generated
 site must contain exactly one `blueprint_graph` command: if generated data is
 missing, unreadable, or contains zero or multiple dependency graphs, the panel

@@ -87,6 +87,12 @@ private def ClickableGraphviz : Component ClickableGraphviz.Props where
 def defaultManifestPath : System.FilePath :=
   "_out" / "site" / "html-multi" / "-verso-data" / PreviewManifest.manifestFilename
 
+/-- Candidate manifest locations checked in preference order (`html-multi`, then `html-single`). -/
+def defaultManifestPaths : Array System.FilePath := #[
+  defaultManifestPath,
+  "_out" / "site" / "html-single" / "-verso-data" / PreviewManifest.manifestFilename
+]
+
 /-- All imported modules plus the current module. -/
 def currentAndImportedModules (env : Lean.Environment) : NameSet :=
   let imported := env.header.moduleNames.foldl (init := ({} : NameSet)) fun acc moduleName =>
@@ -144,38 +150,68 @@ def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Opti
     return none
   return some moduleName
 
+/-- Index earliest recorded fact source locations by label in a single pass. -/
+def factSourceLocations (state : Environment.State) : NameMap Informal.Data.SourceLocation :=
+  -- `factRecords` is stored newest-first; folding left leaves the earliest record per label.
+  state.factRecords.foldl (init := ({} : NameMap Informal.Data.SourceLocation)) fun acc record =>
+    match record.source with
+    | some loc => acc.insert record.label loc
+    | none => acc
+
+private def inventorySourceLocation? (state : Environment.State) (label : Name) :
+    Option Informal.Data.SourceLocation := do
+  let node ← state.inventory.get? label
+  (node.defaultCuratedSource? `statement).bind (·.source.location) <|>
+    (node.defaultCuratedSource? `proof).bind (·.source.location) <|>
+    (node.sources.findSome? fun source =>
+      if source.destination.role == some `statement then source.source.location else none) <|>
+    node.sources.findSome? (·.source.location)
+
 /-- Prefer live elaborated source locations from the current environment and imports. -/
 def liveSourceLocation? (state : Environment.State) (label : Name) :
     Option Informal.Data.SourceLocation :=
-  let fromInventory? := do
-    let node ← state.inventory.get? label
-    (node.defaultCuratedSource? `statement).bind (·.source.location) <|>
-      (node.defaultCuratedSource? `proof).bind (·.source.location) <|>
-      (node.sources.findSome? fun source =>
-        if source.destination.role == some `statement then source.source.location else none) <|>
-      node.sources.findSome? (·.source.location)
-  fromInventory? <|>
-    (state.factRecords.reverse.findSome? fun record =>
-      if record.label == label then record.source else none)
+  inventorySourceLocation? state label <|> (factSourceLocations state).get? label
 
-/-- Fallback source location from a generated manifest index. -/
-def manifestSourceLocation? (index : PreviewManifest.Index)
+/-- Minimal disk-manifest projection retained by the editor widget.
+
+Retaining only finalized graphs and source locations avoids keeping the full
+`PreviewManifest.File` (previews, code panels, groups, documents) pinned in
+every Lean file worker's heap. -/
+structure DiskGraphSnapshot where
+  graphs : Array Informal.Graph.GraphData := #[]
+  locationsByKey : Std.HashMap String Informal.Data.SourceLocation := {}
+  locationsByLabel : Std.HashMap Name Informal.Data.SourceLocation := {}
+deriving Inhabited
+
+def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :=
+  let index := file.index
+  let locationsByKey := file.previews.foldl (init := {}) fun acc entry =>
+    match entry.sourceLocation.location with
+    | some loc => acc.insert entry.key loc
+    | none => acc
+  let locationsByLabel := file.nodes.foldl (init := {}) fun acc row =>
+    match (index.primaryEntry? row).bind (·.sourceLocation.location) with
+    | some loc => acc.insert row.label loc
+    | none => acc
+  { graphs := file.graphs, locationsByKey, locationsByLabel }
+
+/-- Fallback source location from the projected disk manifest snapshot. -/
+def diskSourceLocation? (disk : DiskGraphSnapshot)
     (node : Informal.Graph.NodeData) : Option Informal.Data.SourceLocation :=
-  let entry? :=
-    (node.previewKey.bind fun key => index.findEntry? (toString key)) <|>
-      (index.nodesByLabel.get? node.label |>.bind index.primaryEntry?)
-  entry?.bind (·.sourceLocation.location)
+  (node.previewKey.bind fun key => disk.locationsByKey.get? (toString key)) <|>
+    disk.locationsByLabel.get? node.label
 
-/-- Collect click-navigation targets, preferring live source locations over manifest fallbacks. -/
+/-- Collect click-navigation targets, preferring live source locations over disk fallbacks. -/
 def collectNodeLocations (state : Environment.State)
-    (manifestIndex? : Option PreviewManifest.Index)
+    (disk? : Option DiskGraphSnapshot)
     (nodes : Array Informal.Graph.NodeData) :
     IO (Array (Name × (Lsp.DocumentUri × Lsp.Range))) := do
+  let factLocs := factSourceLocations state
   let mut locs := #[]
   for node in nodes do
     let some srcLoc :=
-      liveSourceLocation? state node.label <|>
-        manifestIndex?.bind (manifestSourceLocation? · node)
+      (inventorySourceLocation? state node.label <|> factLocs.get? node.label) <|>
+        disk?.bind (diskSourceLocation? · node)
       | continue
     let uri ← sourceLocationToUri srcLoc
     locs := locs.push (node.label, (uri, srcLoc.range))
@@ -222,9 +258,9 @@ def mergeGraphModel
     (disk : Informal.Graph.GraphData)
     (live : Informal.Graph.GraphModel)
     (importedMods : NameSet)
-    (index : PreviewManifest.Index) : IO Informal.Graph.GraphModel :=
+    (diskSnapshot : DiskGraphSnapshot) : IO Informal.Graph.GraphModel :=
   mergeGraphModelWith disk live importedMods fun node => do
-    let some srcLoc := manifestSourceLocation? index node | return none
+    let some srcLoc := diskSourceLocation? diskSnapshot node | return none
     moduleFromSourceLocation? srcLoc
 
 /-- File metadata stamp used to avoid re-parsing an unchanged manifest on every cursor move. -/
@@ -233,11 +269,10 @@ structure ManifestStamp where
   byteSize : UInt64
 deriving BEq
 
-private structure CachedManifest where
+private structure CachedDiskGraph where
   path : System.FilePath
   stamp : ManifestStamp
-  file : PreviewManifest.File
-  index : PreviewManifest.Index
+  snapshot : DiskGraphSnapshot
 
 private def manifestStamp? (path : System.FilePath) : IO (Option ManifestStamp) := do
   try
@@ -246,27 +281,53 @@ private def manifestStamp? (path : System.FilePath) : IO (Option ManifestStamp) 
   catch _ =>
     return none
 
-private initialize manifestCacheRef : IO.Ref (Option CachedManifest) ← IO.mkRef none
+/-- Select the first existing generated manifest path, defaulting to the `html-multi` path. -/
+def resolveManifestPath (candidates : Array System.FilePath := defaultManifestPaths) :
+    IO System.FilePath := do
+  for path in candidates do
+    if (← manifestStamp? path).isSome then
+      return path
+  return candidates[0]?.getD defaultManifestPath
 
-/-- Read and index a generated Blueprint manifest, reusing the cached parse when unchanged. -/
-def readManifestCached (path : System.FilePath) :
-    IO (Option ManifestStamp × Except IO.Error (PreviewManifest.File × PreviewManifest.Index)) := do
-  let stamp? ← manifestStamp? path
-  if let some stamp := stamp? then
-    if let some cached ← manifestCacheRef.get then
-      if cached.path == path && cached.stamp == stamp then
-        return (some stamp, .ok (cached.file, cached.index))
+private def withLazyMutex (mutexRef : IO.Ref (Option Std.BaseMutex)) (action : IO α) : IO α := do
+  -- Create lazily so module initializers remain safe in the Lean interpreter.
+  let mutex ←
+    match ← mutexRef.get with
+    | some mutex => pure mutex
+    | none =>
+      let fresh ← Std.BaseMutex.new
+      mutexRef.modifyGet fun
+        | some existing => (existing, some existing)
+        | none => (fresh, some fresh)
+  mutex.lock
   try
-    let file ← PreviewManifest.readFile path
-    let index := file.index
+    action
+  finally
+    mutex.unlock
+
+private initialize manifestCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
+private initialize manifestCacheRef : IO.Ref (Option CachedDiskGraph) ← IO.mkRef none
+
+/-- Read and project a generated Blueprint manifest, reusing the cached snapshot when unchanged. -/
+def readDiskGraphCached (path : System.FilePath) :
+    IO (Option ManifestStamp × Except IO.Error DiskGraphSnapshot) :=
+  withLazyMutex manifestCacheMutexRef do
+    let stamp? ← manifestStamp? path
     if let some stamp := stamp? then
-      manifestCacheRef.set (some { path, stamp, file, index })
-    return (stamp?, .ok (file, index))
-  catch err =>
-    if let some cached ← manifestCacheRef.get then
-      if cached.path == path then
-        manifestCacheRef.set none
-    return (stamp?, .error err)
+      if let some cached ← manifestCacheRef.get then
+        if cached.path == path && cached.stamp == stamp then
+          return (some stamp, .ok cached.snapshot)
+    try
+      let file ← PreviewManifest.readFile path
+      let snapshot := DiskGraphSnapshot.ofFile file
+      if let some stamp := stamp? then
+        manifestCacheRef.set (some { path, stamp, snapshot })
+      return (stamp?, .ok snapshot)
+    catch err =>
+      if let some cached ← manifestCacheRef.get then
+        if cached.path == path then
+          manifestCacheRef.set none
+      return (stamp?, .error err)
 
 /-- Computed graph output independent of cursor position. -/
 structure ComputedGraph where
@@ -283,6 +344,7 @@ private structure GraphCacheKey where
   manifestStamp : Option ManifestStamp
 deriving BEq
 
+private initialize graphCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
 private initialize graphCacheRef : IO.Ref (Option (GraphCacheKey × ComputedGraph)) ← IO.mkRef none
 
 /-- Combine live capture results and disk manifest state into a rendered graph payload. -/
@@ -291,8 +353,8 @@ def computeGraphPayload
     (importedMods : NameSet)
     (liveCapture? : Option (Except (Array Realizations.Diagnostic) Realizations.Capture.Snapshot))
     (manifestStamp? : Option ManifestStamp)
-    (manifest? : Except IO.Error (PreviewManifest.File × PreviewManifest.Index))
-    (modOfNode? : Option (PreviewManifest.Index → Informal.Graph.NodeData → IO (Option Name)) := none) :
+    (disk? : Except IO.Error DiskGraphSnapshot)
+    (modOfNode? : Option (DiskGraphSnapshot → Informal.Graph.NodeData → IO (Option Name)) := none) :
     IO ComputedGraph := do
   let liveRoots := state.inventory.toArray.map (·.1)
   let mut warnings : Array String := #[]
@@ -309,20 +371,20 @@ def computeGraphPayload
       s!"Live Blueprint validation capture failed; showing generated graph if available. {reasons}"
 
   let mut graphModel := liveGraphModel
-  let mut manifestIndex? : Option PreviewManifest.Index := none
+  let mut diskSnapshot? : Option DiskGraphSnapshot := none
 
-  match manifest? with
-  | .ok (manifest, index) =>
-    manifestIndex? := some index
-    match manifest.graphs with
+  match disk? with
+  | .ok disk =>
+    diskSnapshot? := some disk
+    match disk.graphs with
     | #[diskGraphData] =>
       if liveGraphModel.nodes.isEmpty then
         graphModel := diskGraphData.toModel
       else
-        let resolveMod := modOfNode?.getD fun idx node => do
-          let some srcLoc := manifestSourceLocation? idx node | return none
+        let resolveMod := modOfNode?.getD fun snap node => do
+          let some srcLoc := diskSourceLocation? snap node | return none
           moduleFromSourceLocation? srcLoc
-        graphModel ← mergeGraphModelWith diskGraphData liveGraphModel importedMods (resolveMod index)
+        graphModel ← mergeGraphModelWith diskGraphData liveGraphModel importedMods (resolveMod disk)
     | graphs =>
       warnings := warnings.push <|
         s!"Generated Blueprint data contains {graphs.size} dependency graphs; the editor widget requires exactly one. " ++
@@ -335,14 +397,8 @@ def computeGraphPayload
   if graphModel.nodes.isEmpty then
     return { warnings, hasNodes := false }
 
-  let locs ← collectNodeLocations state manifestIndex? graphModel.nodes
-  -- Strip web-page hrefs so Infoview clicks use `onClickNode` (`revealLocation`)
-  -- rather than emitting SVG `<a xlink:href=... target="_self">` links.
-  let widgetGraphModel : Informal.Graph.GraphModel := {
-    graphModel with
-    nodes := graphModel.nodes.map fun node => { node with href := none }
-  }
-  let dot := widgetGraphModel.toDotWith { direction := .TB }
+  let locs ← collectNodeLocations state diskSnapshot? graphModel.nodes
+  let dot := graphModel.toDotWith { direction := .TB } (includeLinks := false)
   return { dot, locs, warnings, hasNodes := true }
 
 structure BlueprintGraph.Props extends PanelWidgetProps where
@@ -362,27 +418,30 @@ def BlueprintGraph.mk (props : BlueprintGraph.Props) : RequestM (RequestTask Pro
   let pos := doc.meta.text.lspPosToUtf8Pos props.pos
   RequestM.bindWaitFindSnap doc (·.endPos ≥ pos)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {props.pos}"⟩) fun snapHere => do
-    let currLabel :=
-      (findCursorLabel snapHere.env snapHere.infoTree doc.meta.text props.pos).map toString |>.getD ""
+    let currLabel? : Option String :=
+      (findCursorLabel snapHere.env snapHere.infoTree doc.meta.text props.pos).map toString
     let importedMods := currentAndImportedModules snapHere.env
 
     RequestM.bindWaitFindSnap doc (·.isAtEnd)
         (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
-      let manifestTask ← ServerTask.IO.asTask (readManifestCached defaultManifestPath)
+      let manifestTask ← ServerTask.IO.asTask do
+        let path ← resolveManifestPath
+        let (stamp?, disk?) ← readDiskGraphCached path
+        return (path, stamp?, disk?)
       RequestM.mapTaskCostly manifestTask fun manifestTaskRes => do
         RequestM.checkCancelled
-        let (stamp?, manifest?) := match manifestTaskRes with
-          | .ok pair => pair
-          | .error err => (none, .error err)
+        let (manifestPath, stamp?, disk?) := match manifestTaskRes with
+          | .ok triple => triple
+          | .error err => (defaultManifestPath, none, .error err)
         let key : GraphCacheKey := {
           uri := doc.meta.uri
           version := doc.meta.version
           endPosByteIdx := snapEnd.endPos.byteIdx
-          manifestPath := defaultManifestPath
+          manifestPath
           manifestStamp := stamp?
         }
-        let cached? :=
-          (← graphCacheRef.get).bind fun (cachedKey, cachedGraph) =>
+        let cached? ← liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
+          return (← graphCacheRef.get).bind fun (cachedKey, cachedGraph) =>
             if cachedKey == key then some cachedGraph else none
         let computed ← match cached? with
           | some cachedGraph => pure cachedGraph
@@ -403,8 +462,9 @@ def BlueprintGraph.mk (props : BlueprintGraph.Props) : RequestM (RequestTask Pro
                       message := msg
                     }]))
             RequestM.checkCancelled
-            let payload ← computeGraphPayload state importedMods liveCapture? stamp? manifest?
-            graphCacheRef.set (some (key, payload))
+            let payload ← computeGraphPayload state importedMods liveCapture? stamp? disk?
+            liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
+              graphCacheRef.set (some (key, payload))
             pure payload
 
         if !computed.hasNodes then
@@ -413,7 +473,7 @@ def BlueprintGraph.mk (props : BlueprintGraph.Props) : RequestM (RequestTask Pro
           else
             return renderWarnings computed.warnings
         return jsx%{<Maximizable>
-            <ClickableGraphviz locs={computed.locs} dot={computed.dot} centerOnVertex?={currLabel} />
+            <ClickableGraphviz locs={computed.locs} dot={computed.dot} centerOnVertex?={currLabel?} />
             {renderWarnings computed.warnings}
           </Maximizable>}
 

@@ -48,7 +48,25 @@ Informal proof for widget testing.
 :::
 :::::::
 
--- Verify `InfoTree` records `Data.NodeInfo` for both `@[blueprint]` and informal blocks,
+private def withCapturedInfoTrees (action : CommandElabM α) : CommandElabM (α × Array InfoTree) := do
+  let prevTrees := (← getInfoState).trees
+  let prevEnabled := (← getInfoState).enabled
+  modifyInfoState fun st => { st with enabled := true, trees := PersistentArray.empty }
+  try
+    let value ← action
+    let trees := (← getInfoState).trees.toArray
+    return (value, trees)
+  finally
+    modifyInfoState fun st => { st with enabled := prevEnabled, trees := prevTrees }
+
+private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
+  trees.flatMap fun tree =>
+    (tree.deepestNodes fun _ctxt info _arr =>
+      match info with
+      | .ofCustomInfo ⟨_, data⟩ => data.get? Data.NodeInfo
+      | _ => none).toArray
+
+-- Verify `InfoTree` records `Data.NodeInfo` for both `@[blueprint]` and informal directives,
 -- and `findCursorLabel` resolves cursor positions inside both syntax ranges and formal declaration bodies.
 #eval show CommandElabM Unit from do
   let env ← getEnv
@@ -79,7 +97,8 @@ Informal proof for widget testing.
   unless foundDecl == some (Name.mkSimple "widget.test.formal") do
     throwError "Expected declaration-range cursor lookup to find widget.test.formal, got {foundDecl}"
 
-  -- Verify syntax-range matching picks the innermost NodeInfo containing the cursor.
+  -- Verify syntax-range matching picks the innermost NodeInfo containing the cursor,
+  -- and falls back to the enclosing NodeInfo outside the inner range.
   let outerStx := Syntax.atom (.synthetic ⟨0⟩ ⟨100⟩) "outer"
   let innerStx := Syntax.atom (.synthetic ⟨20⟩ ⟨40⟩) "inner"
   let nestedTree := wrapCtx <| InfoTree.node
@@ -101,28 +120,39 @@ Informal proof for widget testing.
   unless Widget.findCursorLabel env nestedTree synthMap outerPos == some (Name.mkSimple "widget.outer") do
     throwError "Expected outer NodeInfo to win outside inner syntax range"
 
-  -- Also verify real `@[blueprint]` attribute elaboration emits a `Data.NodeInfo` leaf with `decl?`.
-  let prevTrees := (← getInfoState).trees
-  let prevEnabled := (← getInfoState).enabled
-  modifyInfoState fun st => { st with enabled := true, trees := PersistentArray.empty }
-  try
+  -- Verify real `@[blueprint]` attribute elaboration emits a `Data.NodeInfo` leaf with `decl?`.
+  let (_, attrTrees) ← withCapturedInfoTrees do
     let cmd ← match Parser.runParserCategory (← getEnv) `command
         "@[blueprint \"widget.test.liveAttr\"] theorem liveAttrWidgetTest : True := trivial" with
       | .ok stx => pure stx
       | .error err => throwError "Failed to parse @[blueprint] test command: {err}"
     elabCommand cmd
-    let trees := (← getInfoState).trees.toArray
-    let infos := trees.flatMap fun tree =>
-      (tree.deepestNodes fun _ctxt info _arr =>
-        match info with
-        | .ofCustomInfo ⟨_, data⟩ => data.get? Data.NodeInfo
-        | _ => none).toArray
-    unless infos.any (fun info =>
-        info.label == Name.mkSimple "widget.test.liveAttr" &&
-        info.decl?.any (fun d => d.getString! == "liveAttrWidgetTest")) do
-      throwError "Expected @[blueprint] elaboration to record Data.NodeInfo with decl?; got {repr infos}"
-  finally
-    modifyInfoState fun st => { st with enabled := prevEnabled, trees := prevTrees }
+  let attrInfos := collectNodeInfos attrTrees
+  unless attrInfos.any (fun info =>
+      info.label == Name.mkSimple "widget.test.liveAttr" &&
+      info.decl?.any (fun d => d.getString! == "liveAttrWidgetTest")) do
+    throwError "Expected @[blueprint] elaboration to record Data.NodeInfo with decl?; got {repr attrInfos}"
+
+  -- Verify real Verso informal directive elaboration (`:::theorem` / `:::proof`) emits `Data.NodeInfo`.
+  let docSource :=
+    "#docs (Manual) liveDirectiveInfoDoc \"Directive InfoTree test\" :=\n" ++
+    ":::::::\n" ++
+    ":::theorem \"widget.test.liveDirective\"\n" ++
+    "Live theorem body.\n" ++
+    ":::\n" ++
+    ":::proof \"widget.test.liveDirective\"\n" ++
+    "Live proof body.\n" ++
+    ":::\n" ++
+    ":::::::\n"
+  let (_, docTrees) ← withCapturedInfoTrees do
+    let cmd ← match Parser.runParserCategory (← getEnv) `command docSource with
+      | .ok stx => pure stx
+      | .error err => throwError "Failed to parse #docs directive test command: {err}"
+    elabCommand cmd
+  let docInfos := collectNodeInfos docTrees
+  let liveDirLabel := Name.mkSimple "widget.test.liveDirective"
+  unless docInfos.countP (fun info => info.label == liveDirLabel && info.decl?.isNone) == 2 do
+    throwError "Expected :::theorem and :::proof elaboration to emit 2 Data.NodeInfo leaves; got {repr docInfos}"
 
 -- Verify live source locations exist in Environment.State for both `@[blueprint]` and informal directives.
 #eval show TermElabM Unit from do
@@ -135,7 +165,8 @@ Informal proof for widget testing.
     throwError "Expected live source location for informal block node {informalLabel}"
 
 -- Verify merge semantics, empty-state gating, capture-error fallback, multi-graph warnings,
--- live-preferred navigation locations, URI encoding, and manifest caching.
+-- live-preferred navigation locations, URI encoding, DiskGraphSnapshot projection, manifest
+-- path fallback, and manifest caching.
 #eval show IO Unit from do
   let liveLabel := Name.mkSimple "widget.live"
   let forwardLabel := Name.mkSimple "widget.forward"
@@ -192,28 +223,39 @@ Informal proof for widget testing.
     "Corrupt manifest on disk must surface an explicit warning"
 
   -- Failed live capture + valid single-graph disk manifest: degrades cleanly to disk graph + warning,
-  -- and strips web-page `URL=` hrefs from the Infoview DOT output.
+  -- and omits web-page `URL=` hrefs via `toDotWith (includeLinks := false)`.
   let linkedDiskGraph := mkDiskGraph #[{ mkNode diskOnlyLabel "Linked Disk" with href := some "chap.html#disk" }]
   let manifestFile : PreviewManifest.File := { graphs := #[linkedDiskGraph] }
   let degradedPayload ← Widget.computeGraphPayload {} importedMods
     (some (.error #[{ code := "capture-failed", subject := "widget.test", message := "broken source" }]))
-    (some dummyStamp) (.ok (manifestFile, manifestFile.index))
+    (some dummyStamp) (.ok (Widget.DiskGraphSnapshot.ofFile manifestFile))
   ensure (degradedPayload.hasNodes && !degradedPayload.dot.isEmpty &&
       !hasSubstr degradedPayload.dot "URL=" &&
       degradedPayload.warnings.any (hasSubstr · "capture-failed"))
     "Failed live capture must degrade to disk graph (without web URL= links) with capture diagnostic warning"
 
+  -- Verify `GraphModel.toDotWith` keeps links by default and omits them when `includeLinks := false`.
+  let linkedModel := linkedDiskGraph.toModel
+  ensure (hasSubstr (linkedModel.toDotWith { direction := .TB }) "URL=\"chap.html#disk\"")
+    "Expected GraphModel.toDotWith to emit URL= links by default"
+  ensure (!hasSubstr (linkedModel.toDotWith { direction := .TB } (includeLinks := false)) "URL=")
+    "Expected GraphModel.toDotWith (includeLinks := false) to omit URL= links"
+
   -- Manifest with 0 or 2 graphs: warns instead of picking arbitrarily.
   let twoGraphs : PreviewManifest.File := { graphs := #[diskGraph, diskGraph] }
   let multiPayload ← Widget.computeGraphPayload {} importedMods none (some dummyStamp)
-    (.ok (twoGraphs, twoGraphs.index))
+    (.ok (Widget.DiskGraphSnapshot.ofFile twoGraphs))
   ensure (multiPayload.warnings.any (hasSubstr · "contains 2 dependency graphs"))
     "Manifest with multiple graphs must warn explicitly"
 
-  -- Live source location takes precedence over stale manifest location; disk-only falls back to manifest.
+  -- Live source location takes precedence over stale manifest location; disk-only falls back to projected snapshot.
   let liveLoc : Data.SourceLocation := {
     path := "/tmp/dir with space/LiveFile.lean"
     range := { start := { line := 10, character := 2 }, «end» := { line := 10, character := 20 } }
+  }
+  let newerLiveLoc : Data.SourceLocation := {
+    path := "/tmp/NewerFile.lean"
+    range := { start := { line := 99, character := 0 }, «end» := { line := 99, character := 5 } }
   }
   let staleLoc : Data.SourceLocation := {
     path := "/tmp/StaleFile.lean"
@@ -223,13 +265,22 @@ Informal proof for widget testing.
     path := "/tmp/Disk File #1.lean"
     range := { start := { line := 7, character := 0 }, «end» := { line := 7, character := 12 } }
   }
+  -- `factRecords` is newest-first; earliest record (`liveLoc`) should win in O(N + M) index.
   let locState : Environment.State := {
-    factRecords := [{
-      id := { moduleName := `CurrentMod, producer := `blueprint.attribute, subject := `t, site := 0, slot := 0 }
-      label := liveLabel
-      priority := none
-      source := some liveLoc
-    }]
+    factRecords := [
+      {
+        id := { moduleName := `CurrentMod, producer := `blueprint.attribute, subject := `t2, site := 1, slot := 0 }
+        label := liveLabel
+        priority := none
+        source := some newerLiveLoc
+      },
+      {
+        id := { moduleName := `CurrentMod, producer := `blueprint.attribute, subject := `t1, site := 0, slot := 0 }
+        label := liveLabel
+        priority := none
+        source := some liveLoc
+      }
+    ]
   }
   let locManifest : PreviewManifest.File := {
     previews := #[
@@ -251,46 +302,56 @@ Informal proof for widget testing.
       }
     ]
   }
-  let locs ← Widget.collectNodeLocations locState (some locManifest.index) #[
+  let diskSnap := Widget.DiskGraphSnapshot.ofFile locManifest
+  let locs ← Widget.collectNodeLocations locState (some diskSnap) #[
     mkNode liveLabel "Live" (previewKey? := some "statement:widget.live"),
     mkNode diskOnlyLabel "Disk" (previewKey? := some "statement:widget.diskOnly")
   ]
   let locOf (label : Name) := (locs.find? (·.1 == label)).map (·.2)
   ensure (locOf liveLabel == some (System.Uri.pathToUri liveLoc.path, liveLoc.range))
-    s!"Expected live source location to beat stale manifest location; got {repr (locOf liveLabel)}"
+    s!"Expected earliest live source location to beat stale manifest location; got {repr (locOf liveLabel)}"
   ensure (locOf diskOnlyLabel == some (System.Uri.pathToUri diskLoc.path, diskLoc.range))
-    s!"Expected disk node to use manifest location; got {repr (locOf diskOnlyLabel)}"
+    s!"Expected disk node to use projected manifest location; got {repr (locOf diskOnlyLabel)}"
   let encodedUri ← Widget.sourceLocationToUri diskLoc
   ensure (hasSubstr encodedUri "%20" && hasSubstr encodedUri "%23")
     s!"Expected URI escaping for spaces and '#', got {encodedUri}"
 
-  -- Manifest cache reuse and invalidation on disk change / deletion.
+  -- Manifest path discovery (`html-single` fallback) and cache reuse / invalidation / deletion.
   let tmpDir : System.FilePath := "/tmp" / s!"vbp-widget-test-{← IO.monoNanosNow}"
   IO.FS.createDirAll tmpDir
-  let tmpManifest := tmpDir / PreviewManifest.manifestFilename
+  let multiManifest := tmpDir / "html-multi.json"
+  let singleManifest := tmpDir / "html-single.json"
   try
     let file1 : PreviewManifest.File := { graphs := #[mkDiskGraph #[mkNode liveLabel "First"]] }
-    IO.FS.writeFile tmpManifest (toJson file1).compress
-    let (stamp1, res1) ← Widget.readManifestCached tmpManifest
-    ensure (stamp1.isSome && res1.isOk) "Expected first cached manifest read to succeed"
-    let (stamp2, res2) ← Widget.readManifestCached tmpManifest
-    ensure (stamp2 == stamp1 && res2.isOk) "Expected second cached manifest read to hit cache"
+    IO.FS.writeFile singleManifest (toJson file1).compress
+    let chosen1 ← Widget.resolveManifestPath #[multiManifest, singleManifest]
+    ensure (chosen1 == singleManifest)
+      s!"Expected fallback to existing html-single manifest; got {chosen1}"
+
+    let (stamp1, res1) ← Widget.readDiskGraphCached singleManifest
+    ensure (stamp1.isSome && res1.isOk) "Expected first cached disk graph read to succeed"
+    let (stamp2, res2) ← Widget.readDiskGraphCached singleManifest
+    ensure (stamp2 == stamp1 && res2.isOk) "Expected second cached disk graph read to hit cache"
     let file2 : PreviewManifest.File := {
       graphs := #[mkDiskGraph #[mkNode liveLabel "Second", mkNode diskOnlyLabel "Added"]]
     }
-    IO.FS.writeFile tmpManifest (toJson file2).compress
-    let (stamp3, res3) ← Widget.readManifestCached tmpManifest
+    IO.FS.writeFile singleManifest (toJson file2).compress
+    let (stamp3, res3) ← Widget.readDiskGraphCached singleManifest
     match res3 with
-    | .ok (loaded, _) =>
+    | .ok loaded =>
       let nodeCount := (loaded.graphs[0]?.map (·.nodes.size)).getD 0
       ensure (stamp3 != stamp1 && loaded.graphs.size == 1 && nodeCount == 2)
         "Expected modified manifest to invalidate cache and reload"
     | .error err => throw (IO.userError s!"Expected reload after manifest update: {err}")
-    IO.FS.removeFile tmpManifest
-    let (stamp4, res4) ← Widget.readManifestCached tmpManifest
+    IO.FS.removeFile singleManifest
+    let (stamp4, res4) ← Widget.readDiskGraphCached singleManifest
     ensure (stamp4.isNone && !res4.isOk) "Expected deleted manifest to return error and clear cache"
+    let chosen2 ← Widget.resolveManifestPath #[multiManifest, singleManifest]
+    ensure (chosen2 == multiManifest)
+      s!"Expected first candidate as default when none exist; got {chosen2}"
   finally
-    try IO.FS.removeFile tmpManifest catch _ => pure ()
+    try IO.FS.removeFile multiManifest catch _ => pure ()
+    try IO.FS.removeFile singleManifest catch _ => pure ()
     try IO.FS.removeDir tmpDir catch _ => pure ()
 
 end Verso.VersoBlueprintTests.BlueprintWidget
