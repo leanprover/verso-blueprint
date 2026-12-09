@@ -893,6 +893,7 @@ private def queryExamples : List (String × List String) := [
   ("tags", ["tags"]),
   ("work-queue", ["work-queue"]),
   ("prose-backlog", ["prose-backlog"]),
+  ("diagnostics", ["diagnostics"]),
   ("metadata", ["metadata"]),
   ("search <text>", ["search", "addition"]),
   ("code <decl>", ["code", "Nat.add"]),
@@ -2243,6 +2244,7 @@ private def frontierRegressionManifest : ManifestFile :=
         proofUses := #[
           { label := label "admission_closure" },
           { label := label "external_spec" },
+          { label := label "nat_add_supported_lowering" },
           { label := label "missing_target_node" }
         ]
       },
@@ -4846,5 +4848,209 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
         jsonStringField? a "axis" == some "proof" &&
         jsonStringField? a "diagnosticCode" == some "missing-native-contract")) do
     throw <| IO.userError s!"Dual-axis off-site failure suppressed unexplained axis: {fDualOff.compress}"
+  -- `vbp query diagnostics` exposes the full site-wide inventory of failed selections and
+  -- source diagnostics in one call, agreeing with `stats` counters and `explainedBy` classifications.
+  let .ok cleanDiag := executeQuery sampleManifest ["diagnostics"]
+    | throw <| IO.userError "Failed to query diagnostics on sampleManifest"
+  unless jsonNatField? cleanDiag "failedSelectionCount" == some 0 &&
+      jsonNatField? cleanDiag "failedNativeSelectionCount" == some 0 &&
+      jsonNatField? cleanDiag "unexplainedFailedSelectionCount" == some 0 &&
+      jsonNatField? cleanDiag "sourceDiagnosticCount" == some 0 &&
+      (jsonArrayField? cleanDiag "failedSelections").any (·.isEmpty) &&
+      (jsonArrayField? cleanDiag "sourceDiagnostics").any (·.isEmpty) do
+    throw <| IO.userError s!"Clean manifest diagnostics should be empty: {cleanDiag.compress}"
+  let lSrcDiag := label "node_with_source_diags"
+  let lUncaptured := label "uncaptured_diag_node"
+  let lHiddenDocBodyless := label "bodyless_hidden_docstring_err"
+  let lHiddenMissingTarget := label "hidden_missing_offsite"
+  let hiddenDocUse : Json := Json.mkObj [
+    ("source", toJson lHiddenDocBodyless),
+    ("sourceOrigin", toJson `GRHBlueprint),
+    ("sourceContext", toJson ({ system := none, project := `GRHBlueprint } : Informal.Realizations.Context)),
+    ("effectiveTargetOrigin", toJson `GRHBlueprint),
+    ("owner", toJson (Informal.Realizations.UseOwner.realization `GRHBlueprint `docstring (some `statement))),
+    ("axis", toJson `statement),
+    ("reference", toJson ({ label := lHiddenMissingTarget } : Informal.Data.UseRef)),
+    ("selection", Json.mkObj [
+      ("error", Json.mkObj [
+        ("code", Json.str "missing-target"),
+        ("subject", toJson lHiddenMissingTarget),
+        ("message", Json.str "missing-target for hidden_missing_offsite")
+      ])
+    ]),
+    ("defaultVisible", Json.bool false),
+    ("selectedByOrdinaryNative", Json.bool false),
+    ("selectionComplete", Json.null),
+    ("unfinishedRequirements", Json.arr #[])
+  ]
+  let hiddenBodylessAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := false
+    nativeStatementComplete := false
+    hasNativeBodyRequirement := false
+    nativeBodyComplete := false
+    proofRoleComplete := none
+    requiredComplete := false
+    selectedLeanUseCount := 0
+    statementDependenciesComplete := true
+    proofDependenciesComplete := true
+    details := Json.mkObj [
+      ("assessment", Json.mkObj [
+        ("realizations", Json.arr #[]), ("translations", Json.arr #[]),
+        ("requirements", Json.arr #[]), ("evidence", Json.arr #[])
+      ]),
+      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
+      ("uses", Json.arr #[hiddenDocUse]),
+      ("sourceDiagnostics", Json.arr #[])
+    ]
+  }
+  let srcDiagAssessment : Informal.Realizations.NodeAssessment := {
+    hasNativeDeclarations := false
+    nativeStatementComplete := false
+    hasNativeBodyRequirement := false
+    nativeBodyComplete := false
+    proofRoleComplete := none
+    requiredComplete := false
+    selectedLeanUseCount := 0
+    statementDependenciesComplete := true
+    proofDependenciesComplete := true
+    details := Json.mkObj [
+      ("assessment", Json.mkObj [
+        ("realizations", Json.arr #[]), ("translations", Json.arr #[]),
+        ("requirements", Json.arr #[]), ("evidence", Json.arr #[])
+      ]),
+      ("nativeLocalSummary", Json.mkObj [("ordinaryNativeRequirements", Json.arr #[])]),
+      ("uses", Json.arr #[]),
+      ("sourceDiagnostics", Json.arr #[
+        Json.mkObj [
+          ("code", Json.str "source-association-unavailable"),
+          ("subject", Json.str "doc:missing"),
+          ("message", Json.str "source document missing")
+        ],
+        Json.mkObj [
+          ("code", Json.str "invalid-adoption"),
+          ("subject", Json.str "node_with_source_diags"),
+          ("message", Json.str "docstring adoption invalid")
+        ]
+      ])
+    ]
+  }
+  let diagManifest : ManifestFile := {
+    failedSelectionVisibilityManifest with
+    previews := failedSelectionVisibilityManifest.previews ++ #[
+      { key := "informal:node_with_source_diags:statement", targetKind := .block, label := lSrcDiag,
+        facet := .statement, kind := some .lemma, title := "Node with source diagnostics" },
+      { key := "informal:uncaptured_diag_node:statement", targetKind := .block, label := lUncaptured,
+        facet := .statement, kind := some .lemma, title := "Uncaptured node" }
+    ]
+    nodes := failedSelectionVisibilityManifest.nodes ++ #[
+      { label := lSrcDiag, primaryKey := some "informal:node_with_source_diags:statement",
+        assessment := some srcDiagAssessment },
+      { label := lHiddenDocBodyless,
+        bodyless := some {
+          label := lHiddenDocBodyless, kind := some .lemma, title := "Bodyless named-docstring failure"
+        },
+        assessment := some hiddenBodylessAssessment },
+      { label := lUncaptured, primaryKey := some "informal:uncaptured_diag_node:statement",
+        assessment := none }
+    ]
+  }
+  let .ok diagStats := executeQuery diagManifest ["stats"]
+    | throw <| IO.userError "Failed to query stats on diagManifest"
+  let .ok diag := executeQuery diagManifest ["diagnostics"]
+    | throw <| IO.userError "Failed to query diagnostics on diagManifest"
+  let .ok hiddenFrontier := executeQuery diagManifest ["frontier", "bodyless_hidden_docstring_err"]
+    | throw <| IO.userError "Failed to query frontier on bodyless_hidden_docstring_err"
+  let .ok diagBacklog := executeQuery diagManifest ["prose-backlog"]
+    | throw <| IO.userError "Failed to query prose-backlog on diagManifest"
+  unless jsonNatField? diagStats "sourceDiagnosticCount" == some 2 &&
+      jsonNatField? diagStats "failedSelectionCount" == some 7 &&
+      jsonNatField? diagStats "unresolvedReferenceCount" == some 1 &&
+      jsonNatField? diagBacklog "unresolvedReferenceCount" == some 1 &&
+      (jsonArrayField? hiddenFrontier "unresolvedPrerequisites").any (·.isEmpty) &&
+      jsonNatField? diag "capturedNodeCount" == jsonNatField? diagStats "capturedNodeCount" &&
+      jsonNatField? diag "uncapturedNodeCount" == some 1 &&
+      jsonNatField? diag "failedSelectionCount" == jsonNatField? diagStats "failedSelectionCount" &&
+      jsonNatField? diag "failedNativeSelectionCount" == jsonNatField? diagStats "failedNativeSelectionCount" &&
+      jsonNatField? diag "unexplainedFailedSelectionCount" == some 5 &&
+      jsonField? diag "failedSelectionsByCode" == jsonField? diagStats "failedSelectionsByCode" &&
+      jsonNatField? diag "sourceDiagnosticCount" == some 2 &&
+      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "source-association-unavailable")) == some 1 &&
+      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "invalid-adoption")) == some 1 do
+    throw <| IO.userError s!"Diagnostics summary mismatch: diag={diag.compress}\nstats={diagStats.compress}"
+  unless (jsonArrayField? diag "failedSelections").any (fun rows =>
+      rows.size == 7 &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "bodyless_hidden_docstring_err" &&
+        jsonStringField? r "targetLabel" == some "hidden_missing_offsite" &&
+        jsonStringField? r "code" == some "missing-target" &&
+        jsonField? r "sourceLocation" == some .null &&
+        jsonField? r "explainedBy" == some .null) &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "one_lift_height" &&
+        jsonStringField? r "targetLabel" == some "height_le" &&
+        jsonStringField? r "targetState" == some "complete" &&
+        jsonBoolField? r "selectedByOrdinaryNative" == some true &&
+        jsonField? r "explainedBy" == some .null) &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "complete_with_prose_err" &&
+        jsonStringField? r "sourceState" == some "complete" &&
+        jsonBoolField? r "selectedByOrdinaryNative" == some false &&
+        jsonField? r "explainedBy" == some .null) &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "lean_uses_prose" &&
+        jsonStringField? r "targetLabel" == some "prose_prereq" &&
+        jsonStringField? r "targetState" == some "prose-only" &&
+        jsonStringField? r "explainedBy" == some "prose-only-target") &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "dual_axis_offsite_err" &&
+        jsonStringField? r "axis" == some "statement" &&
+        jsonField? r "targetState" == some .null &&
+        jsonStringField? r "explainedBy" == some "off-site-missing-target") &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "dual_axis_offsite_err" &&
+        jsonStringField? r "axis" == some "proof" &&
+        jsonField? r "explainedBy" == some .null)) do
+    throw <| IO.userError s!"Diagnostics failedSelections rows unexpected: {diag.compress}"
+  unless (jsonArrayField? diag "sourceDiagnostics").any (fun rows =>
+      rows.size == 2 &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "node_with_source_diags" &&
+        jsonStringField? r "code" == some "source-association-unavailable" &&
+        jsonStringField? r "subject" == some "doc:missing" &&
+        jsonStringField? r "message" == some "source document missing") &&
+      rows.any (fun r =>
+        jsonStringField? r "label" == some "node_with_source_diags" &&
+        jsonStringField? r "code" == some "invalid-adoption")) do
+    throw <| IO.userError s!"Diagnostics sourceDiagnostics rows unexpected: {diag.compress}"
+  -- Regression: an on-site prose-only failed native selection WITHOUT a matching authored
+  -- edge is NOT visible in `frontier.openProsePrerequisites`, so it must stay `explainedBy: null`
+  -- in `diagnostics` and emit `resolve-failed-selection` in `frontier`.
+  let edgelessProseManifest : ManifestFile := {
+    diagManifest with
+    previews := diagManifest.previews.map fun entry =>
+      if entry.label == label "lean_uses_prose" then
+        { entry with statementUses := #[] }
+      else
+        entry
+  }
+  let .ok edgelessDiag := executeQuery edgelessProseManifest ["diagnostics"]
+    | throw <| IO.userError "Failed to query diagnostics on edgelessProseManifest"
+  let .ok edgelessFrontier := executeQuery edgelessProseManifest ["frontier", "lean_uses_prose"]
+    | throw <| IO.userError "Failed to query frontier on edgeless lean_uses_prose"
+  unless jsonNatField? edgelessDiag "unexplainedFailedSelectionCount" == some 6 &&
+      (jsonArrayField? edgelessDiag "failedSelections").any (fun rows =>
+        rows.any fun r =>
+          jsonStringField? r "label" == some "lean_uses_prose" &&
+          jsonStringField? r "targetLabel" == some "prose_prereq" &&
+          jsonField? r "explainedBy" == some .null) &&
+      (jsonArrayField? edgelessFrontier "openProsePrerequisites").any (·.isEmpty) &&
+      (jsonArrayField? edgelessFrontier "nextActions").any (fun actions =>
+        actions.any fun a =>
+          jsonStringField? a "kind" == some "resolve-failed-selection" &&
+          jsonStringField? a "label" == some "lean_uses_prose" &&
+          jsonStringField? a "targetLabel" == some "prose_prereq" &&
+          jsonStringField? a "diagnosticCode" == some "missing-native-contract") do
+    throw <| IO.userError
+      s!"Edgeless prose-target failed selection mismatch: diag={edgelessDiag.compress}\nfrontier={edgelessFrontier.compress}"
 
 end Verso.VersoBlueprintTests.Vbp

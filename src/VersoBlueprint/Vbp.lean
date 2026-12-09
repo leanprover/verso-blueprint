@@ -149,6 +149,7 @@ private def statsJson (manifest : ManifestFile) : Json :=
     ("failedSelectionCount", Json.num census.failedSelectionCount),
     ("failedNativeSelectionCount", Json.num census.failedNativeSelectionCount),
     ("failedSelectionsByCode", countsJson census.failedSelectionsByCode),
+    ("sourceDiagnosticCount", Json.num census.sourceDiagnosticCount),
     ("byState", countsJson census.byState),
     ("byKind", countsJson byKind),
     ("byOwner", countsJson byOwner),
@@ -165,7 +166,7 @@ private def withNode (manifest : ManifestFile) (label : String)
     (mkJson : NodeRow → NodeOccurrenceMetadata → Option Entry → Json) : Json :=
   let index := manifest.index
   (do
-    let row ← manifest.findNodeRow? label
+    let row ← index.findNodeRow? label
     let node ← index.nodeMetadata? row
     return mkJson row node (index.primaryEntry? row)).getD (missingLabelJson label)
 
@@ -266,6 +267,7 @@ private def querySelectors : List QuerySelector := [
       ("entries", Json.arr (manifest.workQueueItems.filterMap (workQueueItemJson manifest.index)))
     ],
   QuerySelector.noArg "prose-backlog" proseBacklogJson,
+  QuerySelector.noArg "diagnostics" diagnosticsJson,
   QuerySelector.noArg "metadata" fun manifest =>
     responseJson [
       ("entries", Json.arr (nodeSummaries manifest fun node _ => node.hasTriageMetadata))

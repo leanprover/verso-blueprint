@@ -43,6 +43,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("status <label>", text)
         self.assertIn("frontier <label>", text)
         self.assertIn("prose-backlog", text)
+        self.assertIn("diagnostics", text)
         self.assertNotIn("all <label>", text)
         self.assertIn("search <text>", text)
         self.assertIn("case-insensitively", text)
@@ -97,6 +98,10 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("failedSelectionsByCode", text)
         self.assertIn("resolve-failed-selection", text)
         self.assertIn("failedSelectionCount", skill)
+        self.assertIn("lake exe vbp query diagnostics", skill)
+        self.assertIn("sourceDiagnosticCount", skill)
+        self.assertIn("sourceDiagnosticCount", text)
+        self.assertIn("unexplainedFailedSelectionCount", text)
         self.assertIn("docstring", text)
 
     def test_vbp_reference_documents_adoption_boundary(self) -> None:
