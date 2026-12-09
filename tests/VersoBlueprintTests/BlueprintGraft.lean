@@ -863,6 +863,17 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   let rejectLeanEntry (label : String) (j : Lean.Json) : IO Unit := do
     if (Lean.fromJson? (α := PreviewManifest.HtmlCache.Entry) j).isOk then
       throw <| IO.userError s!"Lean HtmlCache.Entry decoder unexpectedly accepted invalid case: {label}"
+  let dropJsonField (j : Lean.Json) (field : String) : Lean.Json :=
+    match j with
+    | .obj kvs => .obj (kvs.erase field)
+    | other => other
+  let viewNoSectionsJson := dropJsonField validViewJson "sections"
+  let occNoPanelTextJson := dropJsonField validOkOccJson "panelText"
+  let occNoAdoptedJson := dropJsonField validOkOccJson "adoptedDocstring"
+  rejectLeanEntry "whitespace-only html" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.toJson "   ")]
+  rejectLeanEntry "null html" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", .null)]
   rejectLeanEntry "both html and defaultOccurrence" <|
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.toJson "<p>hi</p>"), ("defaultOccurrence", validMissingOccJson)]
   rejectLeanEntry "both html and externalDeclView" <|
@@ -873,8 +884,28 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", Lean.Json.arr #[])]
   rejectLeanEntry "ok without externalDeclView" <|
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson)]
+  rejectLeanEntry "ok with view missing sections" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", viewNoSectionsJson)]
+  rejectLeanEntry "ok with occurrence missing panelText" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", occNoPanelTextJson), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with occurrence missing adoptedDocstring" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", occNoAdoptedJson), ("externalDeclView", validViewJson)]
   rejectLeanEntry "externalDeclView without defaultOccurrence" <|
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "whitespace-only html" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.toJson " ")]
+  rejectLeanEntry "null html alongside structured entry" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.Json.null), ("defaultOccurrence", validOkOccJson), ("externalDeclView", validViewJson)]
+  let dropJsonField (j : Lean.Json) (field : String) : Lean.Json :=
+    match j with
+    | .obj kvs => .obj (kvs.erase field)
+    | other => other
+  rejectLeanEntry "ok with view missing sections" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", dropJsonField validViewJson "sections")]
+  rejectLeanEntry "ok with occurrence missing panelText" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", dropJsonField validOkOccJson "panelText"), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with occurrence missing adoptedDocstring" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", dropJsonField validOkOccJson "adoptedDocstring"), ("externalDeclView", validViewJson)]
   for (label, occJ) in #[("missing without view", validMissingOccJson), ("renderError without view", validExcOccJson)] do
     match Lean.fromJson? (α := PreviewManifest.HtmlCache.Entry)
         (Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", occJ)]) with
@@ -912,13 +943,34 @@ assert.equal(canonicalEntry.html, undefined);
 const decodedMap = decodeBlueprintHtmlCache({fullCacheJson});
 assert.ok(decodedMap.has(canonicalKey));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'bad' }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: '   ' }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: null }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: '<p>hi</p>', defaultOccurrence: {validMissingOccJson.compress} }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: '<p>hi</p>', externalDeclView: {validViewJson.compress} }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: \{ kind: 'ok' }, externalDeclView: \{} }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress}, externalDeclView: \{} }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress}, externalDeclView: [] }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress}, externalDeclView: {viewNoSectionsJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {occNoPanelTextJson.compress}, externalDeclView: {validViewJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {occNoAdoptedJson.compress}, externalDeclView: {validViewJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: \{ ...{validMissingOccJson.compress}, origin: null } }] }));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', externalDeclView: {validViewJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: ' ' }] }));
+const baseOkOcc = {validOkOccJson.compress};
+const baseView = {validViewJson.compress};
+const viewNoSections = \{ ...baseView }; delete viewNoSections.sections;
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: baseOkOcc, externalDeclView: viewNoSections }] }));
+const occNoPanelText = \{ ...baseOkOcc }; delete occNoPanelText.panelText;
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: occNoPanelText, externalDeclView: baseView }] }));
+const occNoAdopted = \{ ...baseOkOcc }; delete occNoAdopted.adoptedDocstring;
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: occNoAdopted, externalDeclView: baseView }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', html: null, defaultOccurrence: baseOkOcc, externalDeclView: baseView }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', defaultOccurrence: \{ ...{validMissingOccJson.compress}, origin: null } }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', defaultOccurrence: \{ ...baseOkOcc, renderError: null }, externalDeclView: baseView }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', defaultOccurrence: \{ ...baseOkOcc, openSourceHref: null }, externalDeclView: baseView }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', defaultOccurrence: \{ ...baseOkOcc, origin: \{ origin: 'source', text: 'a.lean', href: null } }, externalDeclView: baseView }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'n', defaultOccurrence: baseOkOcc, externalDeclView: \{ ...baseView, docstring: null } }] }));
 const missingOnlyMap = decodeBlueprintHtmlCache(\{ entries: [\{ key: 'm', defaultOccurrence: {validMissingOccJson.compress} }] });
 assert.ok(missingOnlyMap.has('m'));
 const errOnlyMap = decodeBlueprintHtmlCache(\{ entries: [\{ key: 'e', defaultOccurrence: {validExcOccJson.compress} }] });

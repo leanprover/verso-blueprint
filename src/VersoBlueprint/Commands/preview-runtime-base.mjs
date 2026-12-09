@@ -100,7 +100,7 @@
       isPlainObject(source) &&
       typeof source.origin === "string" &&
       typeof source.text === "string" &&
-      (source.href === undefined || source.href === null || typeof source.href === "string")
+      (source.href === undefined || typeof source.href === "string")
     );
   }
 
@@ -129,11 +129,9 @@
       typeof view.kindMarker === "string" &&
       typeof view.signatureWideHtml === "string" &&
       typeof view.signatureNarrowHtml === "string" &&
-      (view.docstring === undefined ||
-        view.docstring === null ||
-        isValidExternalDeclDocstringView(view.docstring)) &&
-      (view.sections === undefined ||
-        (Array.isArray(view.sections) && view.sections.every(isValidExternalDeclSectionView)))
+      (view.docstring === undefined || isValidExternalDeclDocstringView(view.docstring)) &&
+      Array.isArray(view.sections) &&
+      view.sections.every(isValidExternalDeclSectionView)
     );
   }
 
@@ -143,13 +141,11 @@
       typeof occ.written === "string" &&
       (occ.kind === "ok" || occ.kind === "missing" || occ.kind === "renderError") &&
       isValidExternalDeclHeaderBadge(occ.badge) &&
-      (occ.panelText === undefined || typeof occ.panelText === "string") &&
-      (occ.renderError === undefined || occ.renderError === null || typeof occ.renderError === "string") &&
-      (occ.origin === undefined || occ.origin === null || isValidExternalDeclHeaderSource(occ.origin)) &&
-      (occ.openSourceHref === undefined ||
-        occ.openSourceHref === null ||
-        typeof occ.openSourceHref === "string") &&
-      (occ.adoptedDocstring === undefined || typeof occ.adoptedDocstring === "boolean")
+      typeof occ.panelText === "string" &&
+      (occ.renderError === undefined || typeof occ.renderError === "string") &&
+      (occ.origin === undefined || isValidExternalDeclHeaderSource(occ.origin)) &&
+      (occ.openSourceHref === undefined || typeof occ.openSourceHref === "string") &&
+      typeof occ.adoptedDocstring === "boolean"
     );
   }
 
@@ -305,9 +301,9 @@
     if (!isPlainObject(entry)) {
       return false;
     }
-    const hasHtmlField = entry.html !== undefined && entry.html !== null;
-    const hasOccField = entry.defaultOccurrence !== undefined && entry.defaultOccurrence !== null;
-    const hasViewField = entry.externalDeclView !== undefined && entry.externalDeclView !== null;
+    const hasHtmlField = entry.html !== undefined;
+    const hasOccField = entry.defaultOccurrence !== undefined;
+    const hasViewField = entry.externalDeclView !== undefined;
     if (hasHtmlField) {
       if (hasOccField || hasViewField) {
         return false;

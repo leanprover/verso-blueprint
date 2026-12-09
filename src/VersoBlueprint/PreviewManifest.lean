@@ -1084,20 +1084,23 @@ instance : FromJson Entry where
     let key ← json.getObjValAs? String "key"
     let html? ←
       match json.getObjVal? "html" with
-      | .ok val => if val.isNull then pure none else some <$> fromJson? val
+      | .ok val => some <$> fromJson? val
       | .error _ => pure none
     let defaultOccurrence? ←
       match json.getObjVal? "defaultOccurrence" with
-      | .ok val => if val.isNull then pure none else some <$> fromJson? val
+      | .ok val => some <$> fromJson? val
       | .error _ => pure none
     let externalDeclView? ←
       match json.getObjVal? "externalDeclView" with
-      | .ok val => if val.isNull then pure none else some <$> fromJson? val
+      | .ok val => some <$> fromJson? val
       | .error _ => pure none
     if html?.isSome && (defaultOccurrence?.isSome || externalDeclView?.isSome) then
       .error s!"Blueprint HTML cache entry {key} cannot combine `html` with structured external declaration fields"
     if defaultOccurrence?.isNone && html?.isNone then
       .error s!"Blueprint HTML cache entry {key} must provide either `html` or `defaultOccurrence`"
+    if let some html := html? then
+      if PreviewResources.textIsBlank html then
+        .error s!"Blueprint HTML cache entry {key} has empty `html`"
     if defaultOccurrence?.any (fun occ => occ.kind == .ok) && externalDeclView?.isNone then
       .error s!"Blueprint HTML cache entry {key} with kind `ok` requires `externalDeclView`"
     pure { key, html := html?.getD "", externalDeclView?, defaultOccurrence? }
