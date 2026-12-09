@@ -24,7 +24,7 @@ import { createBlueprintDataApi } from "./Commands/preview-runtime-data.mjs";
  * @module blueprint-data-api
  */
 
-/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintDataApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
+/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintDataApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintManifestNode, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
 
 export { version };
 
@@ -238,6 +238,18 @@ export function loadManifestEntry(key, options) {
 }
 
 /**
+ * Load the manifest's node row for a Blueprint label: its captured assessment
+ * and its realizations, listed once per included node.
+ *
+ * @param {string} label Canonical Blueprint node label, as manifest node rows give it.
+ * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
+ * @returns {Promise<BlueprintManifestNode | null>}
+ */
+export function loadManifestNode(label, options) {
+  return callDefaultApi(defaultDataHandle.readDefaultApi, "data", "loadManifestNode", [label, options]);
+}
+
+/**
  * Load the shared group catalog from the Blueprint manifest.
  *
  * Manifest entries refer to this catalog through their `parent` label.
@@ -377,6 +389,7 @@ const dataApi = {
   loadManifest,
   readManifestStatus,
   loadManifestEntry,
+  loadManifestNode,
   loadGroups,
   loadGroup,
   loadSourceDocuments,

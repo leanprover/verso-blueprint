@@ -144,6 +144,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintRealizationDependencies,
     `VersoBlueprintTests.BlueprintRealizationAuthoring,
     `VersoBlueprintTests.BlueprintAssessmentSnapshot,
+    `VersoBlueprintTests.BlueprintRealizationDisplay,
     `VersoBlueprintTests.BlueprintRealizationSemantics,
     `VersoBlueprintTests.BlueprintCanonicalSources,
     `VersoBlueprintTests.BlueprintRealizationKernelGraph,

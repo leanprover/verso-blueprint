@@ -55,8 +55,9 @@ elab "blueprint_render_model%" : term => do
     | none => snapshot.assessmentFor label
   let projectOpts ← getOptions
   let root ← workspaceRoot
+  let realizations := RealizationDisplay.Index.build snapshot.registry
   let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
-    (fun label => some (assessmentFor label))).mapM fun node => do
+    (fun label => some (assessmentFor label)) realizations.node).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       pure { node with externalRefs, proofExternalRefs }

@@ -34,7 +34,7 @@ import { createPreviewRuntimeApi } from "./Commands/preview-runtime-api.mjs";
  * @module blueprint-preview-api
  */
 
-/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintPreviewOptions, BlueprintPreviewApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintPreviewResult, BlueprintCanonicalPreviewResult, BlueprintRenderNodeRequest, BlueprintRenderNodeResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
+/** @import { BlueprintDataApiOptions, BlueprintLabelResolveOptions, BlueprintPreviewOptions, BlueprintPreviewApi, BlueprintStoreStatus, BlueprintManifestEntry, BlueprintManifestNode, BlueprintGroupRelation, BlueprintSourceDocument, BlueprintHtmlCacheEntry, BlueprintResolveLabelResult, BlueprintResolveDeclarationResult, BlueprintPreviewResult, BlueprintCanonicalPreviewResult, BlueprintRenderNodeRequest, BlueprintRenderNodeResult, BlueprintSourceMetadataInput, BlueprintSourceMetadataResult } from "./blueprint-api-types.mjs" */
 
 export { version };
 
@@ -242,6 +242,18 @@ export function loadHtmlCache(options) {
  */
 export function loadManifestEntry(key, options) {
   return callDefaultApi(defaultRenderHandle.readDefaultApi, "render", "loadManifestEntry", [key, options]);
+}
+
+/**
+ * Load the manifest's node row for a Blueprint label: its captured assessment
+ * and its realizations, listed once per included node.
+ *
+ * @param {string} label Canonical Blueprint node label, as manifest node rows give it.
+ * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
+ * @returns {Promise<BlueprintManifestNode | null>}
+ */
+export function loadManifestNode(label, options) {
+  return callDefaultApi(defaultRenderHandle.readDefaultApi, "render", "loadManifestNode", [label, options]);
 }
 
 /**
@@ -504,6 +516,7 @@ const previewApi = {
   loadManifest,
   readManifestStatus,
   loadManifestEntry,
+  loadManifestNode,
   loadGroups,
   loadGroup,
   loadSourceDocuments,

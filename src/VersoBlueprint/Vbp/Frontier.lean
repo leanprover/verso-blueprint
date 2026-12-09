@@ -81,7 +81,7 @@ private def manifestRealizationClassifications (manifest : ManifestFile) : Reali
 private def isProseToLeanCorrespondence (classifications : RealizationClassifications)
     (hasCorrespondenceContract : Bool) (translationValue : Json) : Bool := Id.run do
   let kind := (jsonStringField? translationValue "kind").getD ""
-  if kind == "proves" || (kind == "formalization" && !hasCorrespondenceContract) then
+  unless Informal.Translations.attestsCorrespondence kind.toName hasCorrespondenceContract do
     return false
   let endpoints := (jsonArrayField? translationValue "source").getD #[] ++
     (jsonArrayField? translationValue "target").getD #[]

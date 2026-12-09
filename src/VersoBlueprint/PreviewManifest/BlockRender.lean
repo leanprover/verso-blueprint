@@ -77,6 +77,7 @@ path and then pass the result through this same assembly path.
 -/
 structure RenderedContent where
   assessment : Option Realizations.NodeAssessment := none
+  realizations : Informal.RealizationDisplay.Node := {}
   body : Html
   codeBodies : Array Html := #[]
   /-- Facts about the included code bodies; heading facts come from the project entry. -/
@@ -197,7 +198,7 @@ def renderWithRenderedContent
     (opts : RenderOptions := {})
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Html :=
-    let blockData := entry.blockData content.assessment
+    let blockData := entry.blockData content.assessment content.realizations
     let title := entry.heading opts.displayLabelOverride?
     let codePanel :=
       if opts.compact || (entry.facet == .proof &&

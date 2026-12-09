@@ -139,14 +139,20 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         let displayCaptionJson ← entryProps.get? "displayCaption"
         displayCaptionJson.getObjValAs? String "description" |>.toOption
       let entryKindText := (defs.get? "Informal.PreviewManifest.EntryKind").map (·.compress) |>.getD ""
+      let nodeRowProps? := do
+        let nodeRowSchema ← defs.get? "Informal.PreviewManifest.NodeRow"
+        let propsJson ← nodeRowSchema.getObjVal? "properties" |>.toOption
+        propsJson.getObj? |>.toOption
+      let nodeRowHasRealizations := nodeRowProps?.any (·.contains "realizations")
       rootRef == "#/$defs/Informal.PreviewManifest.File" &&
         !fileProps.contains "version" &&
         !fileProps.contains "schemaVersion" &&
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 23 &&
+        manifestInternalSchemaVersion == 24 &&
         fileProps.contains "nodes" &&
+        nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&

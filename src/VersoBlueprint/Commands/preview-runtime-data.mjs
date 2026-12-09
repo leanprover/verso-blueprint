@@ -429,6 +429,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       await loadBlueprintManifestForApi(options);
       return blueprintManifestStoreForApi.decodedFile || {
         previews: new Map(),
+        nodesByLabel: new Map(),
         defaultPreviewsByLabel: new Map(),
         virIndex: {
           defaultByLabel: Object.create(null),
@@ -487,6 +488,13 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         return entryMap.get(previewKey) || null;
       }
       return null;
+    }
+
+    async function loadBlueprintManifestNodeForApi(label, options) {
+      const key = typeof label === "string" ? label.trim() : "";
+      if (!key) return null;
+      const file = await loadBlueprintManifestFileForApi(options);
+      return file.nodesByLabel.get(key) || null;
     }
 
     async function loadBlueprintManifestEntryForApi(previewKey, options) {
@@ -599,6 +607,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
       loadDefaultPreviewEntry: loadBlueprintDefaultPreviewEntryForApi,
+      loadManifestNode: loadBlueprintManifestNodeForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
       setDataBaseUrl: setBlueprintDataBaseUrlForApi,
@@ -881,8 +890,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         defaultByLabel[entry.authoredLabel] = entry;
       }
     }
+    const nodesByLabel = new Map();
+    for (const row of data.nodes) {
+      if (!row || typeof row !== "object") continue;
+      const label = typeof row.label === "string" ? row.label.trim() : "";
+      if (label) nodesByLabel.set(label, row);
+    }
     return {
       previews: previewMap,
+      nodesByLabel,
       defaultPreviewsByLabel,
       virIndex: { defaultByLabel, entriesByKey, entriesByLabel, declsByLabel },
       groups: groupData.groups,

@@ -9,6 +9,7 @@ import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.Realizations.Projection
+import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
 
@@ -367,6 +368,9 @@ structure RenderNode extends BlockMetadata where
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
   assessment : Option Realizations.NodeAssessment := none
+  /-- The node's realizations and their links, shaped for display. Empty when
+  this rendering projection has no captured snapshot. -/
+  realizations : RealizationDisplay.Node := {}
   kind : Data.NodeKind := .lemma
   hasAuthoredStatement : Bool := false
   defaultStatement : StatementBlocksRef := .none
@@ -387,6 +391,9 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
   assessment : Option Realizations.NodeAssessment := none
+  /-- The node's realizations and their links, shaped for display. Empty when
+  this rendering projection has no captured snapshot. -/
+  realizations : RealizationDisplay.Node := {}
   /-- Mathematical kind, independent of the rendered facet. -/
   kind : Data.NodeKind := .lemma
   role : OccurrenceRole := .authoredStatement
@@ -490,7 +497,8 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
     (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false)
-    (usesOn : Name → Array Data.UseRef := node.usesOn) : RenderNode :=
+    (usesOn : Name → Array Data.UseRef := node.usesOn)
+    (realizations : RealizationDisplay.Node := {}) : RenderNode :=
   let adoption := node.adoptedStatement?
   {
     label
@@ -519,6 +527,7 @@ def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     prUrl := node.prUrl
     issueUrl := node.issueUrl
     assessment
+    realizations
   }
 
 def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
@@ -529,6 +538,7 @@ def BlockData.toOccurrence (data : BlockData) : BlockOccurrence := {
 
 def RenderNode.resolve (node : RenderNode) (occurrence : BlockOccurrence) : BlockData := {
   assessment := node.assessment
+  realizations := node.realizations
   toBlockMetadata := node.toBlockMetadata
   kind := node.kind
   role := occurrence.role
@@ -563,6 +573,7 @@ def BlockData.foldInformalShell (data : BlockData) : Bool :=
 /-- Build a synthetic rendering node explicitly, without requiring a Lean environment. -/
 def RenderNode.ofBlockData (data : BlockData) : RenderNode := {
   assessment := data.assessment
+  realizations := data.realizations
   toBlockMetadata := data.toBlockMetadata
   kind := data.kind
   hasAuthoredStatement := data.role == .authoredStatement

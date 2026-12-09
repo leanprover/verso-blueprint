@@ -346,6 +346,149 @@
  */
 
 /**
+ * A realization's address: its node's label and its slug within that node.
+ *
+ * @typedef {Object} BlueprintRealizationAddress
+ * @property {string} node Node label.
+ * @property {string} slug Realization slug, unique within the node.
+ * @property {"target"|"context"} role A link endpoint's role: `target` for a semantic endpoint, `context` for one that only contributes content to the link's review.
+ */
+
+/**
+ * A document a realization selects.
+ *
+ * @typedef {Object} BlueprintRealizationDocument
+ * @property {string} name File name, without its directories.
+ * @property {string} text Captured text, for languages other than Lean and prose; otherwise empty, since their content has its own previews.
+ */
+
+/**
+ * One realization of a node, as the registry evaluated it.
+ *
+ * @typedef {Object} BlueprintRealization
+ * @property {string} slug Provisional readable address within the node: `<language>.<role>`, then `-2`, `-3`… for repeats.
+ * @property {string} language Realization language, such as `lean` or `verso`.
+ * @property {string} project Logical project of the realization.
+ * @property {string} role Mathematical role, such as `statement` or `proof`.
+ * @property {string[]} declarations Native names of the selected declarations.
+ * @property {BlueprintRealizationDocument[]} documents The selected documents.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
+ * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
+ * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
+ * @property {string[]} checkedThrough When nothing checks it, the complete links tying it to a complete realization of its node; otherwise empty.
+ */
+
+/**
+ * A requirement's address: the subject it constrains and its name.
+ *
+ * @typedef {Object} BlueprintRequirementRef
+ * @property {string} node Label to look the subject up by: a realization's node, or a node at the source of a link.
+ * @property {"realization"|"declaration"|"link"|"claim"} kind Kind of subject.
+ * @property {string} subject The realization's slug, or the link's name.
+ * @property {string} declaration Declaration of a `declaration` requirement; otherwise empty.
+ * @property {string} claim Claim of a `claim` requirement; otherwise empty.
+ * @property {string} name Requirement name.
+ */
+
+/**
+ * Why something is not met, with the registry's stable diagnostic code.
+ *
+ * @typedef {Object} BlueprintRequirementReason
+ * @property {string} code Stable diagnostic code, such as `no-current-review`.
+ * @property {string} message Readable explanation.
+ * @property {string} node Node the reason concerns when it is another, such as a dependency without Lean code; otherwise empty.
+ */
+
+/**
+ * A result recorded for a requirement: a native check or proof, or a review.
+ *
+ * @typedef {Object} BlueprintRequirementEvidence
+ * @property {"check"|"proof"|"review"} kind What recorded it.
+ * @property {"passed"|"failed"|"unavailable"|"notApplicable"} outcome What it found.
+ * @property {string} reviewer Reviewer of a review; otherwise empty.
+ * @property {boolean} current Whether it was recorded for the requirement's current content and contract.
+ * @property {string} mismatch When not current, the registry's code for why, such as `stale-content`; otherwise empty.
+ * @property {boolean} selected Whether it is the review the project selected for its requirement.
+ * @property {string} note The reviewer's note on a review; otherwise empty.
+ * @property {string[]} assumptions Axioms the checked declaration relies on, as Lean reports them; listed, not judged.
+ */
+
+/**
+ * Something that must hold for a realization to count, with its current result.
+ * Fields that do not apply to its kind are empty strings.
+ *
+ * @typedef {Object} BlueprintRealizationRequirement
+ * @property {BlueprintRequirementRef} ref Its address.
+ * @property {string} name Requirement name.
+ * @property {"check"|"review"|"proof"|"proves"} kind What satisfies it.
+ * @property {string} declaration Native name of the declaration a requirement on one declaration concerns.
+ * @property {string} validator Checker of a `check`.
+ * @property {string} criterion Criterion of a `review`.
+ * @property {string} reviewer Reviewer of a `review`.
+ * @property {string} witness Declaration proving a `proof` or `proves` requirement.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result, with its prerequisites.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} localStatus Result on its own evidence, whatever its prerequisites' state.
+ * @property {boolean} reviewOutOfDate Whether the selected review was made for different content.
+ * @property {BlueprintRequirementReason[]} reasons Why its own evidence does not meet it.
+ * @property {BlueprintRequirementRef[]} waitsOn Unfinished prerequisites it waits on, and the other members of its cycle.
+ * @property {boolean} inCycle Whether it sits in a cycle of requirements that require one another.
+ * @property {BlueprintRequirementEvidence[]} evidence What was recorded for it: check and proof results, and every review, the selected one marked.
+ */
+
+/**
+ * A named claim of a link.
+ *
+ * @typedef {Object} BlueprintRealizationClaim
+ * @property {string} name Claim name within its link.
+ * @property {string} interpretation What the claim asserts.
+ * @property {string[]} assumptions Stated assumptions.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {string[]} reviewers Reviewers named by the claim's required reviews.
+ * @property {BlueprintRealizationRequirement[]} requirements The claim's requirements.
+ */
+
+/**
+ * A directed relation between realizations.
+ *
+ * @typedef {Object} BlueprintRealizationLink
+ * @property {string} name Link name.
+ * @property {string} kind Link kind, such as `proves` or `correspondence`.
+ * @property {BlueprintRealizationAddress[]} source Source realizations.
+ * @property {BlueprintRealizationAddress[]} target Target realizations.
+ * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} localComplete Whether local evidence passed, with only prerequisites open.
+ * @property {boolean} hasCorrespondenceContract Whether the link has a claim or a required review, so completing it means someone compared its endpoints' content; a coverage-only formalization has neither.
+ * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {string[]} reviewers Reviewers named by the link's own required reviews.
+ * @property {BlueprintRealizationClaim[]} claims The link's claims.
+ * @property {BlueprintRealizationRequirement[]} requirements The link's own requirements; its claims hold theirs.
+ * @property {BlueprintRequirementReason[]} reasons Reasons on the link itself, beyond its requirements' own.
+ */
+
+/**
+ * One way to read a node: its realizations in one language.
+ *
+ * @typedef {Object} BlueprintRealizationView
+ * @property {string} language Realization language, such as `lean` or `rocq`.
+ * @property {string[]} realizations Slugs of the node's realizations in this language, in key order.
+ * @property {"complete"|"unfinished"|"waiting"|"unassessed"|"linked"} status The least finished of these realizations; `waiting` means local evidence passed and prerequisites are open; `linked` means nothing checks them, but complete links tie them to checked content.
+ * @property {string} role Role of the realization `status` names, when the realizations disagree; otherwise empty.
+ * @property {string[]} through For a `linked` view, the links tying its realizations to checked content; otherwise empty.
+ */
+
+/**
+ * A node's realizations and the links that touch them.
+ *
+ * @typedef {Object} BlueprintRealizationDisplay
+ * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
+ * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
+ * @property {BlueprintRealizationView[]} views Views a reader can switch between, Lean first; empty when the node has nothing beyond its Lean code and informal text.
+ * @property {BlueprintRealizationRequirement[]} prerequisites Requirements elsewhere that the node's open requirements wait on, directly or through others.
+ */
+
+/**
  * Rendered-fragment cache entry.
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
@@ -432,6 +575,7 @@
  * @property {string} label Canonical label, listed once per included node.
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
+ * @property {BlueprintRealizationDisplay} realizations The node's realizations and their links, shaped for display; empty lists when nothing was captured.
  * @property {BlueprintNodeAssessment | null} assessment Captured assessment, independent of graph and preview occurrences.
  */
 
@@ -802,6 +946,7 @@
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintManifestEntry>>} loadManifest
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintHtmlCacheEntry>>} loadHtmlCache
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestEntry | null)>} loadManifestEntry
+ * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestNode | null)>} loadManifestNode
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintGroupRelation[]>} loadGroups
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintGroupRelation | null)>} loadGroup
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintSourceDocument[]>} loadSourceDocuments
@@ -829,6 +974,7 @@
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintManifestEntry>>} loadManifest
  * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintHtmlCacheEntry>>} loadHtmlCache
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestEntry | null)>} loadManifestEntry
+ * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestNode | null)>} loadManifestNode
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintGroupRelation[]>} loadGroups
  * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintGroupRelation | null)>} loadGroup
  * @property {function(BlueprintDataApiOptions=): Promise<BlueprintSourceDocument[]>} loadSourceDocuments
