@@ -121,9 +121,12 @@ private def renderUsesExtra (cfg : RelationPanelsConfig) (entry : Entry)
 
 private def renderCodeExtra (entry : Entry) (blockData : Informal.BlockData) :
     Informal.HeaderExtra :=
+  -- A graft renders no popups, so its names do not open any; its count matches the card's.
   let parts := Informal.CodeSummary.renderParts
-    blockData { source := entry.codeData } (fun _ => none)
-  Informal.HeaderExtra.code parts.codeEntry
+    blockData { source := entry.codeData } (fun _ => none) (cardPopups := false)
+  Informal.HeaderExtra.code <| .seq #[parts.codeEntry,
+    Informal.RealizationsSection.openClaims (Data.Label.publicString blockData.label) blockData.realizations
+      (popups := false)]
 
 private def renderUsedByExtra (cfg : RelationPanelsConfig) (entry : Entry)
     (statusOf : Informal.RelatedPanel.StatusLookup) : Informal.HeaderExtra :=

@@ -1,5 +1,5 @@
 import { getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { escapeHtml } from "./preview-runtime-base.mjs";
+import { escapeHtml, requireBlueprintDataApi } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 
@@ -28,6 +28,11 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
+  // A realization popup's address: the page UI opens it once mounted.
+  if (target.matches("button[data-bp-popup]")) {
+    if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
+    return;
+  }
   for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
     cur.open = true;
   }
@@ -61,6 +66,14 @@ function buildHostBridge(preview) {
       } else {
         hydrateRenderedPreview(root, opts);
       }
+    },
+    loadManifestNode(label) {
+      return Promise.resolve().then(() => {
+        if (preview && typeof preview.loadManifestNode === "function") {
+          return preview.loadManifestNode(label);
+        }
+        return requireBlueprintDataApi(resolveOpts).loadManifestNode(label, resolveOpts);
+      }).catch(() => null);
     }
   };
 }
@@ -197,7 +210,9 @@ function installLazyBootstrap(preview) {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
+    // Relation chips and realization popup openers act once the page UI mounts;
+    // links to popups change the hash, which mounts it too.
+    const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
     if (!chip) return;
     ev.preventDefault();
     const detail = ev.detail;

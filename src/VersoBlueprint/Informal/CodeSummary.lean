@@ -510,8 +510,8 @@ def blockStatusVisual (data : BlockData) : StatusVisual :=
 
 /-- Heading status and tooltip cover every association, independent of panel layout.
 The popup ends with the block's mark and what it means. -/
-def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String) :
-    RenderParts :=
+def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Option String)
+    (cardPopups : Bool := false) : RenderParts :=
   if data.isProof then {} else
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
@@ -522,7 +522,12 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   -- Why the Lean realizations are not complete: the records `vbp query
   -- why-not-complete` prints.
   let leanRows := data.realizations.realizations.filter (·.language == "lean")
-  let why := RealizationsSection.explanationsFor (Data.Label.publicString data.label) data.realizations leanRows
+  let owner := Data.Label.publicString data.label
+  -- Names open popups only where the card renders them (`RealizationsSection.popupAnchors`).
+  let popups := cardPopups && RealizationsSection.shows owner data.realizations
+  let why := RealizationsSection.explanationsFor owner data.realizations leanRows popups
+  -- Then every realization, each opening its popup.
+  let why := .seq #[why, RealizationsSection.inventory owner data.realizations popups]
   { statusMark := if source.isEmpty then none else some statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
       (.seq #[renderSummaryPreview cdata hrefOf lead?, why]) (statusVisual (!source.isEmpty) statusMark)

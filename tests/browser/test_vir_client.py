@@ -742,4 +742,5 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     assert info["totalIrBytes"] <= 700_000, info
     assert info["totalGzipBytes"] <= 235_000, info
     assert info["packBytes"] <= 720_000, info
-    assert info["packGzipBytes"] <= 220_000, info
+    # Headroom for `RealizationPopup` (realization and comparison popups).
+    assert info["packGzipBytes"] <= 235_000, info
