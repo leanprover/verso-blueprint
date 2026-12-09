@@ -1079,6 +1079,13 @@ instance : ToJson Entry where
     | none =>
       Json.mkObj (base ++ [("html", toJson entry.html)])
 
+private def rejectNullField (ctx : String) (json : Json) (field : String) : Except String Unit :=
+  match json.getObjVal? field with
+  | .ok val =>
+    if val.isNull then .error s!"{ctx} cannot use null for optional field `{field}`"
+    else pure ()
+  | .error _ => pure ()
+
 instance : FromJson Entry where
   fromJson? json := do
     let key ← json.getObjValAs? String "key"
@@ -1088,11 +1095,19 @@ instance : FromJson Entry where
       | .error _ => pure none
     let defaultOccurrence? ←
       match json.getObjVal? "defaultOccurrence" with
-      | .ok val => some <$> fromJson? val
+      | .ok val =>
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "renderError"
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "openSourceHref"
+        rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence" val "origin"
+        if let .ok originVal := val.getObjVal? "origin" then
+          rejectNullField s!"Blueprint HTML cache entry {key}.defaultOccurrence.origin" originVal "href"
+        some <$> fromJson? val
       | .error _ => pure none
     let externalDeclView? ←
       match json.getObjVal? "externalDeclView" with
-      | .ok val => some <$> fromJson? val
+      | .ok val =>
+        rejectNullField s!"Blueprint HTML cache entry {key}.externalDeclView" val "docstring"
+        some <$> fromJson? val
       | .error _ => pure none
     if html?.isSome && (defaultOccurrence?.isSome || externalDeclView?.isSome) then
       .error s!"Blueprint HTML cache entry {key} cannot combine `html` with structured external declaration fields"

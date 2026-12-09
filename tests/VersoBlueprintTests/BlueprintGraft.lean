@@ -906,6 +906,22 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", dropJsonField validOkOccJson "panelText"), ("externalDeclView", validViewJson)]
   rejectLeanEntry "ok with occurrence missing adoptedDocstring" <|
     Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", dropJsonField validOkOccJson "adoptedDocstring"), ("externalDeclView", validViewJson)]
+  let setJsonField (j : Lean.Json) (field : String) (v : Lean.Json) : Lean.Json :=
+    match j with
+    | .obj kvs => .obj (kvs.insert field v)
+    | other => other
+  rejectLeanEntry "missing with null origin" <|
+    Lean.Json.mkObj [("key", Lean.toJson "n"), ("defaultOccurrence", setJsonField validMissingOccJson "origin" Lean.Json.null)]
+  rejectLeanEntry "ok with null renderError" <|
+    Lean.Json.mkObj [("key", Lean.toJson "n"), ("defaultOccurrence", setJsonField validOkOccJson "renderError" Lean.Json.null), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with null openSourceHref" <|
+    Lean.Json.mkObj [("key", Lean.toJson "n"), ("defaultOccurrence", setJsonField validOkOccJson "openSourceHref" Lean.Json.null), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with null origin.href" <|
+    Lean.Json.mkObj [("key", Lean.toJson "n"),
+      ("defaultOccurrence", setJsonField validOkOccJson "origin" (Lean.Json.mkObj [("origin", Lean.toJson "source"), ("text", Lean.toJson "a.lean"), ("href", Lean.Json.null)])),
+      ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with null externalDeclView.docstring" <|
+    Lean.Json.mkObj [("key", Lean.toJson "n"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", setJsonField validViewJson "docstring" Lean.Json.null)]
   for (label, occJ) in #[("missing without view", validMissingOccJson), ("renderError without view", validExcOccJson)] do
     match Lean.fromJson? (α := PreviewManifest.HtmlCache.Entry)
         (Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", occJ)]) with
