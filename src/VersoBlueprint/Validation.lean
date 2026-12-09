@@ -338,8 +338,8 @@ structure Result where
   status : Status
   /-- Independent local evidence survives failure of prerequisite closure. -/
   localComplete : Bool := false
-  /-- Cycle members and immediate unfinished prerequisites (across the
-  component when cyclic) blocking closure. -/
+  /-- Cycle members, immediate unfinished prerequisites (across the component
+  when cyclic), and retired obligations blocking closure. -/
   blockedBy : Array RequirementKey := #[]
   diagnostics : Array Diagnostic := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson

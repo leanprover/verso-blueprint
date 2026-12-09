@@ -70,8 +70,7 @@ private def realizationClassification? (item : Json) : Option RealizationClassif
   let documents := (jsonArrayField? item "documents").getD #[]
   let formats := Informal.Realizations.canonical (#[key.format.toString] ++
     documents.filterMap (jsonStringField? · "format"))
-  let isProse := system.isNone && (key.format == `verso || key.format == `markdown ||
-    Informal.Realizations.isDocstringFormat key.format)
+  let isProse := system.isNone && Informal.Realizations.isProseFormat key.format
   return { system, isProse, formats }
 
 /-- Index rendered realizations so cross-node translations use the same classification. -/

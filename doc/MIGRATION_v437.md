@@ -277,3 +277,10 @@ custom `Translation.kind` should migrate to one of the four supported kinds
 (using `tags` for classification) and reassess saved review judgments if a
 relation's kind changes, since kind participates in content bindings. Existing
 `vbp-binding-sha256-v6` bindings and internal manifest schema 24 are unchanged.
+
+## Independent coverage and correspondence results
+
+Rebuild generated manifests for internal schema 25. `RealizationDisplay.Link` now
+carries `correspondenceComplete`, and `Report.TranslationReport` exports
+`coverageResult` and `correspondenceResult` independently. Existing schema 24
+sites receive the standard rebuild instruction from `lake exe vbp`.

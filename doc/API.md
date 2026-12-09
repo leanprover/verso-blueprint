@@ -478,6 +478,20 @@ as a completion prerequisite remains a separate gate and is not implicitly added
 to the reviewed content. Native completeness is still checked against the
 current source.
 
+Planning vocabulary is scoped by `(origin, format)`. Built-in roles apply to
+known scopes, and explicitly registered realization keys can use a custom role
+without authorizing that role for absent keys. A node report includes translations
+incident to the node through either semantic or context endpoints.
+
+Translation report rows expose optional `coverageResult` and
+`correspondenceResult` projections. Formalization coverage checks semantic target
+completion, and informalization coverage checks delivery of target content.
+Correspondence requires an attached claim or a translation-owned review listed in
+`required`. When correspondence is contracted, its own obligations are evaluated
+independently of target coverage. The aggregate `result` requires all applicable
+projections to complete. A completed correspondence can link a realization to an
+independently complete semantic peer on the opposite side at the same node.
+
 Each review obligation names its criterion and required reviewer. A
 `ReviewSelection` explicitly selects its current judgment, or selects none;
 stale, missing, rejected or unsuitable selected judgments do not fall back to an
@@ -762,7 +776,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 24. Manifest readers check the
+The internal manifest schema is version 25. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -2076,10 +2090,10 @@ text. A view names its realizations' slugs and one `status` among `complete`,
 `unfinished`, `waiting` (local evidence passed, prerequisites open),
 `unassessed` and `linked`: the least finished of its realizations, with that
 realization's `role` when they disagree. A realization nothing checks, such as a
-reader's plain-text statement, lists in `checkedThrough` the complete links that
-tie it to a complete realization of its node, such as a reviewed correspondence
-to the checked Lean statement; its view is then `linked`, names those links in
-`through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
+reader's plain-text statement, lists in `checkedThrough` the links with
+`correspondenceComplete` that tie it to a complete opposite-side realization
+on the same node. Target coverage can still be open. Its view is then `linked`,
+names those links in `through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
 realization. To read a node as a page does in, say, its Rocq view, take the view
 whose `language` is `rocq`, its realizations by slug, and the links touching
 them; a node with no such view has no Rocq realization.

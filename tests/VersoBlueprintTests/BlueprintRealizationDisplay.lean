@@ -102,7 +102,8 @@ run_cmd liftTermElabM do
   let lean := realization "lean.statement" "lean" "statement" "complete" true
   let reader := realization "reader.statement" "reader" "statement" "unassessed"
   let link (status : String) : RealizationDisplay.Link :=
-    { name := "readerCorrespondence", kind := "correspondence", status
+    { name := "readerCorrespondence", kind := "correspondence", status, hasCorrespondenceContract := true
+      correspondenceComplete := status == "complete"
       source := #[{ node := "n", slug := "reader.statement" }]
       target := #[{ node := "n", slug := "lean.statement" }] }
   let through (status : String) :=
@@ -127,7 +128,8 @@ run_cmd liftTermElabM do
     "A realization with its own requirements answers for itself"
   -- Only a link that attests correspondence vouches, and only for its target endpoints.
   let formalization (contract : Bool) : RealizationDisplay.Link :=
-    { link "complete" with kind := "formalization", hasCorrespondenceContract := contract }
+    { link "complete" with
+      kind := "formalization", hasCorrespondenceContract := contract, correspondenceComplete := contract }
   let vouches (l : RealizationDisplay.Link) :=
     !(RealizationDisplay.checkedThrough #[lean, reader] #[l] "n" reader).isEmpty
   ensure (!vouches (formalization false) && vouches (formalization true))
@@ -137,7 +139,7 @@ run_cmd liftTermElabM do
   let coverage := RealizationDisplay.views #[lean, covered] #[formalization false] "n"
   ensure (coverage.all (·.status != "linked"))
     s!"Text covered only by a formalization is not linked: {repr coverage}"
-  ensure (!vouches { link "complete" with kind := "proves" })
+  ensure (!vouches { link "complete" with kind := "proves", correspondenceComplete := false })
     "A proves link does not vouch for prose"
   let context : RealizationDisplay.Link :=
     { link "complete" with source := #[{ node := "n", slug := "reader.statement", role := "context" }] }
@@ -162,7 +164,6 @@ run_cmd liftTermElabM do
   let contrib {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
     { provenance := { id := name, moduleName := `BlueprintRealizationDisplay }, value }
   let baseCo : Translations.Input := {
-    vocab := { origins := #[`proj], formats := #[`lean, `verso, `rocq], roles := #[`statement] }
     nodes := #[contrib `cn { label := `co_node, title := "Co-Source Node" }]
     documents := #[
       contrib `cd1 { key := leanDoc, format := `lean, text := "Lean stmt" },
@@ -214,6 +215,30 @@ run_cmd liftTermElabM do
         reg.standingFor (.realization versoKey) == .unassessed)
       "Registry standing must agree with display projection on co-source vs opposite target"
 
+  let rocqReq : Realizations.RequirementKey := ⟨.realization rocqKey, `pendingTarget⟩
+  let mixed : Translations.Input := { baseCo with
+    realizations := baseCo.realizations.map fun record =>
+      if record.value.key == rocqKey then { record with value.required := #[rocqReq] } else record
+    translations := baseCo.translations.map fun record =>
+      { record with value.kind := .formalization, value.source := #[versoKey], value.target := #[leanKey, rocqKey] }
+    requirements := baseCo.requirements.push (contrib `pendingTarget {
+      key := rocqReq, expected := .check `v1 }) }
+  let .ok mixedBase := Translations.admit mixed | throwError "Mixed-target fixture rejected"
+  let some mixedReview := mixedBase.bindingFor revReq | throwError "Missing mixed-target review binding"
+  let .ok mixedReg := Translations.admit { mixed with evidence := fullCo.evidence.map fun record =>
+    if record.value.requirement == revReq then { record with value.binding := mixedReview } else record }
+    | throwError "Reviewed mixed-target fixture rejected"
+  let mixedNode := (RealizationDisplay.Index.build mixedReg).node `co_node
+  let mixedLink ← linkNamed mixedNode "co_corr"
+  let some mixedVerso := mixedNode.realizations.find? (·.language == "verso") | throwError "Missing mixed-target prose"
+  ensure (mixedLink.status == "pending" && mixedLink.correspondenceComplete &&
+      mixedVerso.checkedThrough == #["co_corr"] &&
+      RealizationDisplay.checkedThrough mixedNode.realizations mixedNode.links "co_node" mixedVerso ==
+        mixedVerso.checkedThrough)
+    "The public helper and indexed display must agree when only one target is checked and correspondence is complete"
+  ensure ((fromJson? (α := RealizationDisplay.Link) (toJson mixedLink)).toOption == some mixedLink)
+    "The link wire row must preserve correspondence completion independently of aggregate status"
+
   -- Slug collision regression: two `statement` editions plus an unrelated `statement'2`
   -- realization must get unique display slugs, and only the exact linked endpoint
   -- receives `checkedThrough` (the unrelated row keeps its explanation).
@@ -232,7 +257,6 @@ run_cmd liftTermElabM do
   let slugClaimKey : Realizations.ClaimKey := ⟨slugRelKey, `corr⟩
   let slugRevReq : Realizations.RequirementKey := ⟨.claim slugClaimKey, `rev1⟩
   let baseSlug : Translations.Input := {
-    vocab := { origins := #[`informal, `variant, `proj], formats := #[`verso, `lean], roles := #[`statement, `statement'2, `proof] }
     nodes := #[contrib `sn { label := `slug_node, title := "Slug Node" }]
     documents := #[
       contrib `sd1 { key := ed1Doc, format := `verso, text := "Edition 1" },

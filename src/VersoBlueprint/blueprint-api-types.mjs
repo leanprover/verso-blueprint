@@ -376,7 +376,7 @@
  * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
- * @property {string[]} checkedThrough When nothing checks it, the complete links tying it to a complete realization of its node; otherwise empty.
+ * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
  */
 
 /**
@@ -459,7 +459,8 @@
  * @property {BlueprintRealizationAddress[]} target Target realizations.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
  * @property {boolean} localComplete Whether local evidence passed, with only prerequisites open.
- * @property {boolean} hasCorrespondenceContract Whether the link has a claim or a required review, so completing it means someone compared its endpoints' content; a coverage-only formalization has neither.
+ * @property {boolean} hasCorrespondenceContract Whether the link has an attached claim or a required correspondence review.
+ * @property {boolean} correspondenceComplete Whether correspondence is complete, independently of target coverage.
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
  * @property {string[]} reviewers Reviewers named by the link's own required reviews.
  * @property {BlueprintRealizationClaim[]} claims The link's claims.

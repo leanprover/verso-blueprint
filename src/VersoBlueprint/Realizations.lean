@@ -101,6 +101,10 @@ def UseOwner.valid : UseOwner → Bool
 def isDocstringFormat (format : Name) : Bool :=
   format == `docstring || format == `versodocstring
 
+/-- Supported prose formats (authored prose and compiled docstrings). -/
+def isProseFormat (format : Name) : Bool :=
+  format == `verso || format == `markdown || isDocstringFormat format
+
 def docstringFormat? (format : Name) : Option Name :=
   if format == `verso then some `versodocstring
   else if format == `markdown then some `docstring
@@ -171,6 +175,12 @@ structure Diagnostic where
 
 /-! Shared identifiers for validation, source and capture diagnostics. -/
 namespace DiagnosticCode
+
+/-- A validation obligation was retired while a surviving contract still names it. -/
+def retiredObligation : String := "retired-obligation"
+
+/-- A coverage-only proof obligation cannot carry mathematical correspondence. -/
+def proofCoverageCorrespondenceDisallowed : String := "proof-coverage-correspondence-disallowed"
 
 /-- Multiple occupied authored prose bases compete for the same default role. -/
 def ambiguousDefaultProse : String := "ambiguous-default-prose"
@@ -415,8 +425,19 @@ instance : ToJson Realization where
     ("key", toJson r.key), ("context", toJson r.context), ("documents", toJson r.documents),
     ("declarations", toJson r.declarations), ("required", toJson r.required), ("stub", toJson r.isPlanned)]
 
-def Realization.requirements (r : Realization) : Array RequirementKey :=
-  (r.required ++ r.declarations.flatMap (·.required)).toList.eraseDups.toArray
+def Realization.requirements (r : Realization) : Array RequirementKey := Id.run do
+  let mut seen : Std.HashSet RequirementKey := {}
+  let mut out : Array RequirementKey := #[]
+  for key in r.required do
+    unless seen.contains key do
+      seen := seen.insert key
+      out := out.push key
+  for decl in r.declarations do
+    for key in decl.required do
+      unless seen.contains key do
+        seen := seen.insert key
+        out := out.push key
+  return out
 
 inductive Resolution where
   | resolved

@@ -2624,6 +2624,7 @@ private def astraEdgeCaseManifest : ManifestFile :=
             ("kind", Json.str "correspondence"),
             ("source", Json.arr #[Json.mkObj [("realization", versoKey "verified_prose_node")]]),
             ("target", Json.arr #[Json.mkObj [("realization", leanKey "verified_prose_node")]])]),
+          ("hasCorrespondenceContract", Json.bool true),
           ("result", Json.mkObj [("status", Json.str "complete"), ("localComplete", Json.bool true), ("blockedBy", Json.arr #[])])],
         Json.mkObj [
           ("value", Json.mkObj [
@@ -2631,6 +2632,7 @@ private def astraEdgeCaseManifest : ManifestFile :=
             ("kind", Json.str "correspondence"),
             ("source", Json.arr #[Json.mkObj [("realization", rocqKey "verified_prose_node")]]),
             ("target", Json.arr #[Json.mkObj [("realization", leanKey "verified_prose_node")]])]),
+          ("hasCorrespondenceContract", Json.bool true),
           ("result", Json.mkObj [("status", Json.str "blocked"), ("localComplete", Json.bool false), ("blockedBy", Json.arr #[])])]
       ]),
       ("requirements", Json.arr #[])]),
@@ -2925,6 +2927,7 @@ private def astraRound2Manifest : ManifestFile :=
     }
     Json.mkObj [
       ("value", toJson trans),
+      ("hasCorrespondenceContract", Json.bool (kind == .correspondence)),
       ("result", Json.mkObj [
         ("status", Json.str status),
         ("localComplete", Json.bool localComplete),
@@ -4487,7 +4490,11 @@ private def partialCoverageOriginManifest : ManifestFile :=
       key := ⟨`P, `correspondence⟩, kind := .correspondence, source := #[key], target := #[leanKey] }
     let report := { report with
       realizations := report.realizations.push leanModel
-      translations := #[{ value := translation, result := { status := .complete } }] }
+      translations := #[{
+        value := translation
+        result := { status := .complete }
+        hasCorrespondenceContract := true
+        correspondenceResult := some { status := .complete } }] }
     let details := Json.mkObj [("assessment", toJson report)]
     let result ← IO.ofExcept <| executeQuery (withNodeRows fixture (fun _ => some { details }))
       ["node-compact", "public_wire"]

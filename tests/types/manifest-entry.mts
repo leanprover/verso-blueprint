@@ -72,7 +72,7 @@ const realizedRow: BlueprintManifestNode = {
       name: "readerCorrespondence", kind: "correspondence",
       source: [{ node: "thm", slug: "verso.statement", role: "target" }],
       target: [{ node: "thm", slug: "lean.statement", role: "context" }],
-      status: "complete", localComplete: true, hasCorrespondenceContract: true,
+      status: "complete", localComplete: true, hasCorrespondenceContract: true, correspondenceComplete: true,
       reviewOutOfDate: false, reviewers: [], claims: [], requirements: [], reasons: [],
     }],
     views: [{ language: "verso", realizations: ["verso.statement"], status: "linked", role: "",
