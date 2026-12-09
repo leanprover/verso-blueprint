@@ -63,6 +63,7 @@ block_extension Block.informalRustCode (data : Informal.Rust.InlineCodeData) whe
         | none => Informal.Rust.fallbackCodePanelHeader
       pure <| Informal.Rust.renderRawCodePanel panelHeader s!"Rust code for {cdata.label}" cdata.raw
         attrs (folded := cdata.foldCodeBlock)
+        (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
 
 private def rustImpl : CodeBlockExpanderOf Informal.CodeConfig
   | cfg, contents => do

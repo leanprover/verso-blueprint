@@ -421,9 +421,21 @@ class TestPreviewRuntimeRegressions:
         assert status["state"] == "idle"
 
         used_by_wrap.locator(".bp_relation_chip").first.click()
-        page.wait_for_function(
+        page.locator(".bp_preview_panel.bp_relation_panel:not([hidden])").wait_for()
+        page.evaluate(
             blueprint_render_api_script(
-                'return api.readHtmlCacheStatus().state === "ready";'
+                """
+                const deadline = Date.now() + 10000;
+                while (api.readHtmlCacheStatus().state !== "ready") {
+                    if (Date.now() > deadline) {
+                        throw new Error(
+                            "Timed out waiting for HTML cache ready: " +
+                            JSON.stringify(api.readHtmlCacheStatus())
+                        );
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                }
+                """
             )
         )
         assert attempts["count"] == 1
@@ -3112,4 +3124,84 @@ class TestPreviewRuntimeRegressions:
             "Outer theorem refers to"
         )
 
+        assert_no_runtime_errors(errors)
+
+    def test_page_ui_hash_opens_closed_details_on_load_and_hashchange(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        # 1. Dynamic hashchange via Option A lazy bootstrap opens a closed <details>
+        #    even when the target ID contains percent-encoded Unicode characters.
+        page.goto(f"{server}/Preview-Relationships/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        page.evaluate("""() => {
+            const details = document.createElement('details');
+            details.id = 'bp-hash-test-details';
+            const summary = document.createElement('summary');
+            summary.textContent = 'Folded section';
+            const target = document.createElement('span');
+            target.id = '«hash-test»--target';
+            target.textContent = 'Encoded anchor target';
+            details.append(summary, target);
+            document.body.appendChild(details);
+        }""")
+        details = page.locator("#bp-hash-test-details")
+        assert details.evaluate("el => el.open") is False
+        page.evaluate("() => { window.location.hash = '#' + encodeURIComponent('«hash-test»--target'); }")
+        expect(details).to_have_attribute("open", "")
+
+        # 2. Initial page load with a percent-encoded fragment targeting a closed
+        #    <details> descendant mounts VIR PageUi and opens it automatically.
+        def inject_closed_details(route):
+            resp = route.fetch()
+            body = resp.text().replace(
+                "</body>",
+                '<details id="bp-initial-hash-details"><summary>Folded</summary>'
+                '<span id="«initial-hash»--target">Initial target</span></details></body>',
+            )
+            route.fulfill(response=resp, body=body)
+
+        page.route("**/Preview-Relationships/", inject_closed_details)
+        try:
+            page.goto("about:blank")
+            page.goto(f"{server}/Preview-Relationships/#%C2%ABinitial-hash%C2%BB--target")
+            expect(page.locator("#bp-initial-hash-details")).to_have_attribute("open", "")
+        finally:
+            page.unroute("**/Preview-Relationships/", inject_closed_details)
+        assert_no_runtime_errors(errors)
+
+    def test_page_ui_dispose_detaches_listeners_and_remounts_cleanly(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.goto(f"{server}/Preview-Relationships/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        chip = page.locator(
+            '.bp_wrapper[title="used_target"] .bp_extra_slot_used_by .bp_relation_chip'
+        ).first
+        panel = open_relation_popup(page, chip)
+        expect(panel).to_be_visible()
+        expect(chip).to_have_attribute("aria-expanded", "true")
+
+        # Disposing closes active popups, removes built relation panels, and detaches listeners.
+        page.evaluate("""async () => {
+            const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            mod.disposePageUi();
+        }""")
+        expect(page.locator(".bp_preview_panel.bp_relation_panel")).to_have_count(0)
+        expect(chip).to_have_attribute("aria-expanded", "false")
+
+        # Clicking after dispose must NOT reopen a popup (all listeners detached).
+        second_chip = page.locator(
+            '.bp_wrapper[title="used_statement"] .bp_extra_slot_uses .bp_relation_chip'
+        ).first
+        second_chip.click()
+        page.wait_for_timeout(200)
+        expect(page.locator(".bp_preview_panel.bp_relation_panel:not([hidden])")).to_have_count(0)
+
+        # Remounting re-binds cleanly and relation popups work again.
+        page.evaluate("""async () => {
+            const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            await mod.ensurePageUiMounted();
+        }""")
+        reopened = open_relation_popup(page, second_chip)
+        expect(reopened).to_be_visible()
+        expect(second_chip).to_have_attribute("aria-expanded", "true")
         assert_no_runtime_errors(errors)

@@ -90,7 +90,10 @@ Command modules are split by concern:
 - `VersoBlueprint/Commands/Bibliography.lean`
 - generic command CSS and lightweight asset-bundle plumbing in
   `VersoBlueprint/Commands/Common.lean`
-- the target-details opener in `VersoBlueprint/Commands/open-target-details.mjs`
+- the Lean `DomM` page UI engine in `VersoBlueprintVir/PageUi/` (`Dom`,
+  `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `Template`, and
+  `PageUi.lean`), lazily booted on first interaction by
+  `VersoBlueprint/Commands/page-ui-vir.mjs`
 - shared graph-data browser helpers in `VersoBlueprint/blueprint-graph-core.mjs`
 - shared preview URL/key browser helpers in
   `VersoBlueprint/blueprint-preview-core.mjs`
@@ -112,16 +115,13 @@ Command modules are split by concern:
   `VersoBlueprint/Commands/preview-runtime-lifecycle.mjs`
 - the private preview surface helpers in
   `VersoBlueprint/Commands/preview-runtime-surface.mjs`
-- the private template-preview descriptor binder in
-  `VersoBlueprint/Commands/preview-runtime-template.mjs`
 - the shared browser API/bootstrap body in
   `VersoBlueprint/Commands/preview-runtime-api.mjs`
 - the private graph runtime helpers in
   `VersoBlueprint/Commands/graph-runtime-core.mjs`
 - the graph rendering client in `VersoBlueprint/Commands/graph.mjs`
-- the inline-hover preview client in `VersoBlueprint/Commands/inline-preview.mjs`
-- descriptor-driven summary and code-summary preview binding in the shared
-  preview runtime
+- descriptor-driven summary and code-summary preview binding in
+  `VersoBlueprintVir/PageUi/Template.lean`
 
 Informal-block support is now split across smaller modules instead of one large
 `Block.lean` bucket:
@@ -130,8 +130,8 @@ Informal-block support is now split across smaller modules instead of one large
   statement/proof block elaboration plus the top-level HTML block renderer
 - `Informal/Block/Assets.lean`:
   block-specific CSS
-- `Informal/Block/relation-panel.mjs`:
-  relation-panel preview binding (`uses`, `used by`, and group panels)
+- `VersoBlueprintVir/PageUi/RelationPanel.lean`:
+  Lean `DomM` relation-panel preview binding (`uses`, `used by`, and group panels)
 - `Informal/Block/Store.lean`:
   stored-block lookup, merge, and numbering-resolution helpers used during
   traversal/rendering
@@ -161,15 +161,12 @@ The private source modules are:
 - `Commands/preview-runtime-hydration.mjs`
 - `Commands/preview-runtime-lifecycle.mjs`
 - `Commands/preview-runtime-surface.mjs`
-- `Commands/preview-runtime-template.mjs`
+- `Commands/page-ui-vir.mjs`
 - `Commands/preview-runtime-api.mjs`
-- `Commands/inline-preview.mjs`
-- `Commands/open-target-details.mjs`
 - `Commands/graph-runtime-core.mjs`
 - `Commands/graph.mjs`
 - `blueprint-graph-core.mjs`
 - `blueprint-preview-core.mjs`
-- `Informal/Block/relation-panel.mjs`
 
 Per-command CSS overlays stay with their commands:
 
@@ -682,7 +679,7 @@ runtime hook or moving code between feature modules.
 | Data-only clients | `api/data.mjs` and caller-created `createPreviewData()` data API | Manifest/cache, source metadata, and manifest graph records | No DOM rendering; callers own all UI and use the data API for URL construction, loading, status, source-metadata resolution, and single-entry lookup. |
 | Graph clients | `api/graph.mjs` | Finalized graph records from the manifest or graph data embedded beside a graph block | Data helpers stay graph-only; render helpers can construct a standard graph block from manifest data or initialize existing graph markup, lazy-load `Commands/graph.mjs`, and require an explicit preview renderer for graph preview panels. |
 | Blueprint-owned panel features | `blueprint-page-runtime.mjs` or `blueprint-slide-runtime.mjs` passes a renderer into feature startup | Manifest/cache entries and feature-owned Lean-emitted attributes | Feature scripts adapt `createPreviewSurface`, `renderPreviewIntoSurface`, `resolvePreviewHtml`, and lifecycle helpers to concrete panel UIs. |
-| Summary and code-summary previews | Lean emits descriptor attributes; `preview-runtime-template.mjs` binds them at page load and after hydration | Summary descriptors use manifest/cache lookup keys; code-summary descriptors use local templates | The shared template binder creates surfaces and triggers; no feature-specific startup module owns this path. |
+| Summary and code-summary previews | Lean emits descriptor attributes; `VersoBlueprintVir.PageUi.Template` binds them on first interaction and after hydration via `Commands/page-ui-vir.mjs` | Summary descriptors use manifest/cache lookup keys; code-summary descriptors use local templates | The shared Lean template binder creates surfaces and triggers; no feature-specific startup module owns this path. |
 | Generated Blueprint slide decks | `blueprint-slide-runtime.mjs` imported as a module script | Same manifest/cache and generated node markup as other consumers | One `createPreview()` renderer starts inline previews, relation panels, graph blocks, and slide-node hydration. |
 
 Two invariants keep these paths from drifting apart:
@@ -707,8 +704,8 @@ hydration.
 | Statement metadata panel for owner, effort, priority, tags, PR link, and issue link | `Informal.Block.Render.renderStatementMetadataPanel` fed by `MetadataPresentation` | normal Manual blocks and manifest/cache-backed nodes | single node owner; summary renders separate badge views from the same metadata model |
 | Header-extra slot ordering and wrapper classes | `Informal.Block.Render.renderHeaderExtras` | group, uses, used-by, code, and custom extras in normal and manifest-backed nodes | single layout owner |
 | Relation chip, popup header data, and compact row payloads | `Informal.RelatedPanel.renderPanel` | normal Manual nodes and manifest/cache-backed nodes through `PreviewManifest.BlockRender` | Lean owns semantic entry selection, the popup's one-line header (its eyebrow), the owner's title and label for the accessible name and tooltip, open mode (`relationPanelOpenMode`), compact badge codes, and row status marks from `CodeSummary.blockStatusVisual`, which manifest-backed nodes apply to each related block's own manifest entry (`Index.statusOf`) rather than storing a copy on relation rows; one or many rows open the same popup |
-| Relation-row DOM and badge presentation | `Informal/Block/relation-panel.mjs` | compact relation payloads emitted by normal, grafted, Slides, and custom generated nodes | one browser hydration owner; its positional row schema and badge-code vocabulary must stay aligned with `Informal.RelatedPanel` |
-| Relation popup opening, selection state, and loading/error messages | `Informal/Block/relation-panel.mjs` building its popup with `Commands/preview-runtime-surface.mjs` `createPreviewPanel` and `createPreviewSurface` on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single module-shaped owner for click/hover opening, pinning, and dismissal; the shared shell owns the panel's markup, and manifest/cache lookup plus stale-request replacement go through `renderPreviewIntoSurface` |
+| Relation-row DOM and badge presentation | `VersoBlueprintVir.PageUi.RelationPanel` | compact relation payloads emitted by normal, grafted, Slides, and custom generated nodes | one Lean `DomM` hydration owner; its positional row schema and badge-code vocabulary stay aligned with `Informal.RelatedPanel` |
+| Relation popup opening, selection state, and loading/error messages | `VersoBlueprintVir.PageUi.RelationPanel` building its popup with `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` / `createPreviewSurface`) on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single Lean `DomM` owner for click/hover opening, pinning, keyboard focus, and dismissal; pure placement/state transitions live in `VersoBlueprintRuntime.{PopupPlacement,PopupState}` |
 | Code-summary trigger and template | `Informal.HoverRender.templatePreviewRoot`, configured by `Informal.CodeSummary.renderCodeSummaryPreview` | heading code badges and code-panel indicators | shared wrapper helper; the descriptor names the panel role and eyebrow, and the runtime builds the panel from the shared shell |
 | Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |
@@ -722,9 +719,9 @@ hydration.
 | Browser canonical generated-node insertion | `Commands/preview-runtime-render.mjs` `resolveCanonicalPreview` and `renderCanonicalPreviewInto` | standalone/custom browser clients that want regular Blueprint node visuals | single ESM canonical-preview owner; source-page loading accepts renderer-local `fetchText`, `loadDocument`, `canonicalBaseUrl`, and cache options |
 | Browser preview panel behavior | `Commands/preview-runtime-surface.mjs` `createPreviewSurface`, `hidePreviewSurfaces`, and panel helpers plus `Commands/preview-runtime-lifecycle.mjs` trigger/dismiss/reposition helpers | summary, code-summary, inline-preview, relation-panel, Slides, and graph feature scripts | single ESM behavior helper; feature scripts pass selectors/defaults through rendered descriptors or feature-specific callbacks instead of owning panel slots, trigger lifetimes, dismissal binding, or close-button wiring |
 | Browser preview-panel DOM creation and runtime diagnostic message markup | `Commands/preview-runtime-surface.mjs` `createPreviewPanel` (the shared shell: a one-line header of eyebrow and title, whose label goes in the title's tooltip, a close button, and a body), `createPreviewSurface`, and `previewMessageHtml` | every popup: code-summary, summary, inline, relation, graph, and graph-group previews | single ESM shell owner; features pass only a role class for size and placement, and Lean emits no panel markup |
-| Browser inline-preview panel behavior, child panel, and nested hover behavior | `Commands/inline-preview.mjs` configured with explicit host policies plus `Commands/preview-runtime-surface.mjs` `createPreviewSurface` and lifecycle helpers | inline Lean links, bibliography links, nested previews | feature-owned preview lookup and nested-panel rules; graph/relation host behavior is data in the inline script, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding use surfaces |
+| Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
 | Browser graph preview, group-hover, popover, dismiss, and reposition behavior | `Commands/graph-runtime-core.mjs` for graph runtime utilities plus `Commands/graph.mjs` configured with runtime surfaces and popover helpers | graph command output, generated graph ESM render helpers, manifest-data graph rendering, and Slides graph refresh hooks | feature-owned graph state; canvas sizing, script loading, state slots, graph-block construction from finalized public graph data, and graph-specific positioning are shared by the graph runtime, while graph rendering and UI event orchestration stay in the graph feature script and are surfaced to custom clients through `api/graph.mjs` rather than direct support-file imports |
-| Browser summary and code-summary preview binders | `Informal.HoverRender.templatePreviewDescriptorAttrs` emitted by Lean and auto-bound by `Commands/preview-runtime-template.mjs` | summary page labels and code-summary triggers in Manual pages, grafted nodes, and Slides | selector configuration is data on the rendered root; no per-feature JS binder owns this path |
+| Browser summary and code-summary preview binders | `Informal.HoverRender.templatePreviewDescriptorAttrs` emitted by Lean and bound by `VersoBlueprintVir.PageUi.Template` via `Commands/page-ui-vir.mjs` | summary page labels and code-summary triggers in Manual pages, grafted nodes, and Slides | selector configuration is data on the rendered root; no per-feature JS binder owns this path |
 
 When adding node UI, use this checklist before introducing a renderer or
 browser helper:
@@ -842,9 +839,11 @@ The workflow implies a few constraints for renderers:
   rendering, and feature hydrator dispatch; `preview-runtime-lifecycle.mjs` owns
   trigger, dismissal, popover, and reposition lifetimes;
   `preview-runtime-surface.mjs` owns panel slots, content updates, and
-  diagnostic markup; `preview-runtime-template.mjs` owns rendered descriptor
-  binding; `preview-runtime-base.mjs` owns tiny shared utilities and debug
-  hooks; and `preview-runtime-api.mjs` owns API assembly. These
+  diagnostic markup for graph/legacy surface callers; `page-ui-vir.mjs` lazily
+  boots Lean `VersoBlueprintVir.PageUi` (inline previews, relation popups,
+  template previews, and hash-target `<details>`); `preview-runtime-base.mjs`
+  owns tiny shared utilities and debug hooks; and `preview-runtime-api.mjs`
+  owns API assembly. These
   groups are deliberately close to future component boundaries. A split source
   file may load files, join entries by preview key, insert opaque fragments, own a
   preview surface's local UI state, or call hydrators; it should not infer
@@ -866,7 +865,7 @@ The workflow implies a few constraints for renderers:
   | Fragment rendering | Resolve manifest/cache pairs through an injected data API, produce diagnostics, insert rendered fragments, and fetch canonical node wrappers through injectable page loaders. | `Commands/preview-runtime-render.mjs` emitted as an ESM support module |
   | Source metadata lookup | Join `entry.sources` with source-document metadata and return structured data without owning presentation. | `Commands/preview-runtime-source-metadata.mjs` emitted as an ESM support module |
   | Hydration registry and explicit hydrator options | Run math rendering plus generated-page feature hydrators after insertion, while allowing custom clients to pass renderer-local or call-local hydrators. | `Commands/preview-runtime-hydration.mjs` emitted as an ESM support module |
-  | Template binding | Convert rendered descriptor attributes into runtime preview triggers. | `Commands/preview-runtime-template.mjs` emitted as an ESM support module |
+  | Page UI & template binding | Inline previews, relation popups, template-preview descriptor binding, placement tracking, and hash-target `<details>` opening. | `VersoBlueprintVir/PageUi/` (`DomM`) lazily booted by `Commands/page-ui-vir.mjs` |
   | Preview surfaces | Own panel slots, body updates, local state, and surface-level callbacks. | `Commands/preview-runtime-surface.mjs` emitted as an ESM support module |
   | Lifecycle binding | Handle trigger events, dismissal, resize/scroll repositioning, pointer checks, and keep-open checks. | `Commands/preview-runtime-lifecycle.mjs` emitted as an ESM support module |
   | Debug hooks | Expose diagnostics needed by browser tests and local inspection without becoming a public data path. | `Commands/preview-runtime-base.mjs` emitted as an ESM support module |

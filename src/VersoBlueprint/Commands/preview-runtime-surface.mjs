@@ -1,3 +1,4 @@
+import { currentPageUi } from "./page-ui-vir.mjs";
 import { escapeHtml, normalizePanelBehavior, normalizePreviewMode, normalizePreviewPlacement, readElementOption, readFunctionOption, readNumberOption, readObjectOption, readStringOption } from "./preview-runtime-base.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewTriggers, placeAnchoredPanel, readAnchorRect, shouldKeepOpen } from "./preview-runtime-lifecycle.mjs";
@@ -76,6 +77,10 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
    * hidden or not, so content its owner is still waiting for is cancelled too.
    */
   export function hidePreviewSurfaces(root) {
+    const virUi = currentPageUi();
+    if (virUi && virUi.controller) {
+      virUi.controller.hideAll(root instanceof Element ? root : null);
+    }
     const scope = root instanceof Element || root instanceof Document ? root : document;
     const selector = ".bp_preview_panel";
     const hidePanel = function (panel) {
@@ -561,6 +566,20 @@ import { bindCloseOnce, bindDismissHandlers, bindPanelRepositioner, bindPreviewT
    */
   export function createPreviewPanel(options) {
     const opts = options && typeof options === "object" ? options : {};
+    const virUi = currentPageUi();
+    if (virUi && virUi.program && (!opts.document || opts.document === document)) {
+      return virUi.program.call(
+        "VersoBlueprint.PageUi.createPreviewPanel",
+        readStringOption(opts, "id", ""),
+        readStringOption(opts, "roleClass", ""),
+        readStringOption(opts, "eyebrow", ""),
+        readStringOption(opts, "closeLabel", "Close preview"),
+        normalizePreviewMode(opts.mode, "hover"),
+        normalizePreviewPlacement(opts.placement, "anchored"),
+        opts.parent instanceof Element ? opts.parent : null,
+        opts.append !== false
+      );
+    }
     const doc = opts.document && typeof opts.document.createElement === "function"
       ? opts.document
       : document;

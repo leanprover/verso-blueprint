@@ -752,14 +752,15 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
         });
         try {
             shared.prewarmBlueprintProgram();
-            // Wait for the real idle callback to fire and fail on the 503.
-            await new Promise(resolve => {
-                if (typeof requestIdleCallback === 'function') {
-                    requestIdleCallback(() => setTimeout(resolve, 100), {timeout: 2000});
-                } else {
-                    setTimeout(resolve, 1700);
-                }
-            });
+            // Wait for the real idle callback to fire, fetch bundle.json, and settle on the 503.
+            const deadline = performance.now() + 5000;
+            while (
+                performance.now() < deadline &&
+                !performance.getEntriesByType('resource').some(e => e.name.endsWith('/bundle.json'))
+            ) {
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
             const resolved = await data.resolveLabel('alpha');
             shared.disposeBlueprintProgram();
             let disposedRejected = false;

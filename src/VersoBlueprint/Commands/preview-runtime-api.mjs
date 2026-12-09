@@ -4,7 +4,7 @@ import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlu
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
 import { bindAnchoredPopover, placeAnchoredPanel } from "./preview-runtime-lifecycle.mjs";
 import { createPreviewPanel, createPreviewSurface, hidePreviewSurfaces, previewMessageHtml, renderPreviewIntoSurface, resolvePreviewHtml } from "./preview-runtime-surface.mjs";
-import { bindTemplatePreviewDescriptors } from "./preview-runtime-template.mjs";
+import { bindTemplatePreviewDescriptorsViaVir } from "./page-ui-vir.mjs";
 
 // API assembly and readiness synchronization.
 
@@ -20,7 +20,7 @@ function templatePreviewDescriptorBinder(options) {
   const opts = options && typeof options === "object" ? options : {};
   return typeof opts.templateBinder === "function"
     ? opts.templateBinder
-    : bindTemplatePreviewDescriptors;
+    : bindTemplatePreviewDescriptorsViaVir;
 }
 
 function bindInitialTemplatePreviewDescriptors(options) {

@@ -6,7 +6,7 @@ require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc1"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc1"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc1"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.121"
-require lean_vir from git "https://github.com/ejgallego/lean-vir"@"v4.37.0-rc1"
+require lean_vir from git "https://github.com/leanprover/lean-vir"@"main"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]
@@ -55,7 +55,16 @@ lean_lib VersoBlueprintVir where
 -- Declare after the facade library so this overlapping root has its own owner.
 lean_lib VersoBlueprintVirProgram where
   srcDir := "src"
-  roots := #[`VersoBlueprintVir.Program]
+  roots := #[
+    `VersoBlueprintVir.PageUi.Dom,
+    `VersoBlueprintVir.PageUi.Placement,
+    `VersoBlueprintVir.PageUi.Surface,
+    `VersoBlueprintVir.PageUi.InlinePreview,
+    `VersoBlueprintVir.PageUi.RelationPanel,
+    `VersoBlueprintVir.PageUi.Template,
+    `VersoBlueprintVir.PageUi,
+    `VersoBlueprintVir.Program
+  ]
 
 lean_lib VersoBlueprintVirResources where
   srcDir := "src"
@@ -94,7 +103,13 @@ lean_lib VersoBlueprintHtmlId where
 -- inherit the generator's precompiled shared-library dependency.
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
-  roots := #[`VersoBlueprintRuntime.ManifestPolicy, `VersoBlueprintRuntime.ManifestResolver, `VersoBlueprint.Lib.BrowserString]
+  roots := #[
+    `VersoBlueprintRuntime.ManifestPolicy,
+    `VersoBlueprintRuntime.ManifestResolver,
+    `VersoBlueprintRuntime.PopupPlacement,
+    `VersoBlueprintRuntime.PopupState,
+    `VersoBlueprint.Lib.BrowserString
+  ]
 
 @[default_target]
 lean_exe «vbp» where
@@ -176,6 +191,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintIssueUrl,
     `VersoBlueprintTests.BlueprintNumbering,
     `VersoBlueprintTests.BlueprintSlides,
+    `VersoBlueprintTests.BlueprintPageUiCore,
     `VersoBlueprintTests.BlueprintPreviewPanels,
     `VersoBlueprintTests.BlueprintPreviewSchema,
     `VersoBlueprintTests.BlueprintPreviewSource,

@@ -590,4 +590,16 @@ def NodeDisplay.proofTitle (display : NodeDisplay) : String :=
 def BlockData.statementDeps (data : BlockData) : Array Data.Label :=
   Data.UseRef.labels data.statementUses
 
+/-- Adjacency card-join flags for `.bp_wrapper[data-bp-owner]` siblings with the same owner. -/
+structure BlockPartJoin where
+  continues : Bool := false
+  joined : Bool := false
+deriving Repr, Inhabited, BEq, FromJson, ToJson
+
+def BlockPartJoin.isEmpty (join : BlockPartJoin) : Bool :=
+  !join.continues && !join.joined
+
+def BlockPartJoin.merge (a b : BlockPartJoin) : BlockPartJoin :=
+  { continues := a.continues || b.continues, joined := a.joined || b.joined }
+
 end Informal

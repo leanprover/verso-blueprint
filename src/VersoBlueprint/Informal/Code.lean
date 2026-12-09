@@ -141,7 +141,7 @@ block_extension Block.informalCode (data : InlineCodeData) where
         </div>
       }}
       pure <| mkCodePanel panelHeader panelSummary.summaryTitle panelSummary.indicator panelBody panelAttrs
-        (folded := foldCodeBlock)
+        (folded := foldCodeBlock) (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
 
 structure CodeConfig where
   label : Data.Label
