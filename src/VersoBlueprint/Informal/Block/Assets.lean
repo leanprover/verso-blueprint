@@ -375,7 +375,8 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   box-shadow: 0 0 0 0.16rem var(--bp-color-focus-ring);
 }
 
-.bp_preview_panel.bp_code_summary_preview_panel {
+.bp_preview_panel.bp_code_summary_preview_panel,
+.bp_preview_panel.bp_open_claims_panel {
   position: fixed;
   z-index: 36;
   width: max-content;
@@ -606,6 +607,207 @@ details.bp_code_panel[open] > summary .bp_code_panel_decls {
 
 details.bp_code_panel[open] > summary .bp_code_panel_count {
   display: inline;
+}
+
+/* Beside the heading's Lean mark: how many claims elsewhere are still open, such
+   as a pending review or an unfinished realization in another language. The mark
+   keeps meaning the Lean code's status; hovering the count lists the claims. */
+.bp_open_claims_chip {
+  margin-left: 0.4rem;
+  color: var(--bp-color-status-warning-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bp_open_claims {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+  list-style: none;
+}
+
+.bp_open_claim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
+.bp_open_claim_name {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_realization_status {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bp_realization_status_complete {
+  color: var(--bp-color-status-success-text);
+}
+
+/* Checked through a complete link, not by itself: same colour, lighter weight,
+   so a review never reads as a kernel check. */
+.bp_realization_status_linked {
+  color: var(--bp-color-status-success-text);
+  font-weight: 500;
+}
+
+.bp_realization_status_open,
+.bp_realization_status_unfinished,
+.bp_realization_status_stale {
+  color: var(--bp-color-status-warning-text);
+}
+
+.bp_realization_status_unassessed {
+  color: var(--bp-color-text-faint);
+  font-weight: 500;
+}
+
+.bp_realization_claim {
+  flex-basis: 100%;
+  color: var(--bp-color-text-muted);
+  font-style: italic;
+}
+
+/* "Why not complete?": the requirements still open, the one to act on first at
+   the top, each with its reasons in the registry's codes and what it waits on. */
+.bp_explain {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bp_explain_lead,
+.bp_explain_note,
+.bp_explain_cycle {
+  margin: 0;
+  color: var(--bp-color-text-muted);
+}
+
+.bp_explain_steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_explain_step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: var(--bp-radius-sm);
+}
+
+.bp_explain_first {
+  border-color: var(--bp-color-status-warning-border);
+  background: var(--bp-color-status-warning-surface);
+}
+
+.bp_explain_first_label {
+  color: var(--bp-color-status-warning-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp_explain_step_head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+.bp_explain_where {
+  color: var(--bp-color-text-faint);
+  font-size: 0.8125rem;
+}
+
+.bp_explain_reasons,
+.bp_explain_waits ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+}
+
+.bp_explain_reasons code,
+.bp_explain_note code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_explain_waits {
+  font-size: 0.85rem;
+}
+
+/* What was recorded for a requirement: reviews and the axioms a proof relies on. */
+.bp_evidence_list {
+  flex-basis: 100%;
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+  list-style: "– ";
+}
+
+.bp_evidence code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_evidence_selected {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_evidence_note {
+  display: block;
+  font-style: italic;
+}
+
+.bp_explain_waits > span {
+  color: var(--bp-color-text-muted);
+  font-weight: 600;
+}
+
+.bp_explain_group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bp_explain_group_label {
+  color: var(--bp-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bp_explain_of {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bp_explain_of_name {
+  font-weight: 600;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_comparison_label {
+  color: var(--bp-color-text-faint);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .bp_code_panel_status {

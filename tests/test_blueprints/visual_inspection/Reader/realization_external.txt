@@ -1,0 +1,1 @@
+For all lists l and m of natural numbers, the length of the list obtained by appending m to l equals the length of l plus the length of m; this line is deliberately long so that it must wrap in a narrow comparison pane rather than being cut off at its right edge.
