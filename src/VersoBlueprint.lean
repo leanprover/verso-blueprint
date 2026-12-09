@@ -62,5 +62,6 @@ import VersoBlueprint.Rosetta
 import VersoBlueprint.TraversalIndex
 import VersoBlueprint.PageBehavior
 import VersoBlueprint.Profiling
+import VersoBlueprint.Widget
 
 set_option doc.verso true

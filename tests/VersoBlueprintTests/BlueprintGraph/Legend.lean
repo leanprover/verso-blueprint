@@ -6,7 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprintTests.BlueprintGraph.Shared
 import VersoBlueprint
-import VersoBlueprint.Widget
+import VersoBlueprint.Graph
+import VersoBlueprint.Realizations.Capture
 
 namespace Verso.VersoBlueprintTests.BlueprintGraph.Legend
 
@@ -85,11 +86,17 @@ The other member uses the first.
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let root ← buildFor (Name.mkSimple "widget.legend.root")
-    let leaf ← buildFor (Name.mkSimple "widget.legend.leaf")
+    let .ok snapshot ← Informal.Realizations.Capture.capture | return false
+    let state := Informal.Environment.informalExt.getState (← getEnv)
+    let rootModel := Informal.Graph.buildModel snapshot #[Name.mkSimple "widget.legend.root"]
+      (groupTitles := state.groups.toArray)
+    let leafModel := Informal.Graph.buildModel snapshot #[Name.mkSimple "widget.legend.leaf"]
+      (groupTitles := state.groups.toArray)
+    let rootDot := rootModel.toDotWith { direction := .LR } Informal.Graph.GraphDotStyle.compact
+    let leafDot := leafModel.toDotWith { direction := .LR } Informal.Graph.GraphDotStyle.compact
     let full : Legend := { kind := "full", note := graphLegendFullViewNote, groups := defaultLegend }
     let group : Legend := { kind := "group", note := graphLegendGroupViewNote, groups := groupLegend }
-    pure (!root.dot.isEmpty && root.legends == toJson #[full, group] &&
-      !leaf.dot.isEmpty && leaf.legends == toJson #[full])
+    pure (!rootDot.isEmpty && toJson rootModel.legends == toJson #[full, group] &&
+      !leafDot.isEmpty && toJson leafModel.legends == toJson #[full])
 
 end Verso.VersoBlueprintTests.BlueprintGraph.Legend

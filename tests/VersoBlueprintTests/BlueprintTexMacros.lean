@@ -6,7 +6,8 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprintTests.BlueprintTexMacros.Root
 import VersoBlueprintTests.Blueprint.Support
-import VersoBlueprint.Widget
+import VersoBlueprint.Lib.PreviewSource
+import VersoBlueprint.Realizations.Capture
 import VersoBlueprint.HtmlDocument
 
 namespace Verso.VersoBlueprintTests.BlueprintTexMacros
@@ -112,18 +113,19 @@ def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPre
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let out ← buildFor (Name.mkSimple "widget_preview")
-    let some selection := out.previewSelection?
+    let .ok snapshot ← Informal.Realizations.Capture.capture | return false
+    let label := Name.mkSimple "widget_preview"
+    let some selection := PreviewSource.capturedSelection? (← getEnv) label snapshot
       | return false
-    let previewHtml := (← out.renderPreviewHtml).render
+    let previewHtml := (← PreviewSource.renderSelectionHtml (some selection) (some snapshot)).render
+    let assessment := snapshot.assessmentFor label
     pure (
       selection.facet == .statement &&
-      out.validationMessage? == some "Native Lean requirements: unassessed" &&
-      selection.key == PreviewCache.statementKey (Name.mkSimple "widget_preview") &&
+      assessment.nativeStatusMessage == "Native Lean requirements: unassessed" &&
+      selection.key == PreviewCache.statementKey label &&
       !selection.blocks.isEmpty &&
       hasSubstr previewHtml "data-bp-tex-prelude-id=\"default\"" &&
-      !hasSubstr previewHtml "data-bp-tex-prelude=\"" &&
-      !hasSubstr blueprintWidget.javascript "texPrelude"
+      !hasSubstr previewHtml "data-bp-tex-prelude=\""
     )
 
 #docs (Genre.Manual) compiledMacroRoot "Compiled macro prelude" :=
@@ -229,65 +231,10 @@ assert.ok(fixture.markdownHtml.includes('<p>audit:x.svg</p>') &&
   !fixture.markdownHtml.includes('src="audit:x.svg"'), fixture.markdownHtml);
 assert.match(fixture.markdownHtml, /— <a\b[^>]*href="https:\/\/example\.com"[^>]*>Link<\/a>/);
 
-const widgetSource = fixture.widgetJs.replace(/^\s*import .+$/gm, '').replace('export default', 'return');
-const runWidgetPreview = (previewHtml, formulas, renderer, projectMacros = fixture.projectMacros) => {
-  const effects = [];
-  const preview = {
-    querySelectorAll(selector) {
-      assert.equal(this.innerHTML, previewHtml || '');
-      return formulas[selector] ?? [];
-    }
-  };
-  const React = {
-    useRef(current) { return { current }; },
-    useEffect(effect, dependencies) { effects.push({ effect, dependencies }); },
-    createElement(_tag, props, ...children) {
-      if (props?.key === 'rv') {
-        assert.deepEqual(children, []);
-        props.ref.current = preview;
-      }
-    }
-  };
-  const widget = Function('React', 'katex', 'window', widgetSource)(React, renderer, window);
-  widget({ previewHtml, projectMacros, legends: [] });
-  const effect = effects.find(({ dependencies }) =>
-    dependencies.length === 2 &&
-    dependencies[0] === previewHtml && dependencies[1] === projectMacros);
-  assert.ok(effect, 'Widget must install a preview effect keyed by HTML and macros');
-  effect.effect();
-  assert.equal(preview.innerHTML, previewHtml || '');
-};
-const formula = (attrs = {}) => ({
-  textContent: '\\widgetmacro',
-  getAttribute(name) { return attrs[name] ?? null; }
-});
 for (const html of [fixture.imageHtml, fixture.rowHtml, fixture.markdownHtml]) {
   const match = html.match(/<code class="bp_math inline" data-bp-tex-prelude-id="default">([^<]+)<\/code>/);
   assert.ok(match, html);
-  const inline = { ...formula({ 'data-bp-tex-prelude-id': 'default' }), textContent: match[1] };
-  const display = formula({ 'data-bp-tex-prelude': '\\def\\widgetmacro{Detached}' });
-  const calls = [];
-  runWidgetPreview(html, { '.bp_math.inline': [inline], '.bp_math.display': [display] }, {
-    render(source, element, options) {
-      calls.push([source, options.displayMode]);
-      element.rendered = katex.renderToString(source, options);
-    }
-  });
-  assert.deepEqual(calls, [
-    [fixture.projectMacros + '\n\\widgetmacro', false],
-    ['\\def\\widgetmacro{Detached}\n\\widgetmacro', true]
-  ]);
-  assert.ok(inline.rendered.includes('katex-mathml') && display.rendered.includes('katex-display'));
 }
-runWidgetPreview(fixture.rawHtml, {}, undefined);
-const surviving = formula();
-runWidgetPreview(fixture.imageHtml, { '.bp_math.inline': [formula(), surviving] }, {
-  render(_source, element) {
-    if (element !== surviving) throw Error('A failed formula must not stop rendering');
-    element.rendered = true;
-  }
-});
-assert.equal(surviving.rendered, true);
 
 // The chapter's statement and raw external panel come from the same rendered page.
 // Neither bakes chapter-local `data-bp-tex-prelude`; both select the project table
@@ -326,13 +273,6 @@ const pageMath = root => Function('document', 'window', 'katex', fixture.mathJs)
   querySelectorAll: root.querySelectorAll
 }, window, renderer);
 for (const render of [pageMath, renderBlueprintMath]) checkPage(render, math, 'Second');
-const checkWidgetPanel = (projectMacros, expected) => {
-  const node = new Element(panel, '\\chapterconflict');
-  runWidgetPreview(fixture.chapterHtml, { '.bp_math.inline': [node] }, renderer, projectMacros);
-  assert.equal(node.html, renderToHtml(expected));
-};
-checkWidgetPanel('\\def\\chapterconflict{Widget}', 'Widget');
-checkWidgetPanel('', 'Second');
 // Detached consumers (slide grafts, standalone cache clients) supply the source
 // project's prelude via `htmlCache.texPrelude`, even when `window.bpTexPreludeTable`
 // is absent or holds another site's table.
@@ -369,12 +309,15 @@ checkRawMathInput(root => renderBlueprintMath(root, {
 "#
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let image ← buildFor (Name.mkSimple "widget_image")
-  let row ← buildFor (Name.mkSimple "widget_row")
-  let markdown ← buildFor (Name.mkSimple "widget_markdown")
-  let imageHtml := (← image.renderPreviewHtml).render
-  let rowHtml := (← row.renderPreviewHtml).render
-  let markdownHtml := (← markdown.renderPreviewHtml).render
+  let .ok snapshot ← Informal.Realizations.Capture.capture
+    | throwError "Capture failed for TeX macro preview tests"
+  let env ← getEnv
+  let renderLabel (name : String) := do
+    let sel? := PreviewSource.capturedSelection? env (Name.mkSimple name) snapshot
+    return (← PreviewSource.renderSelectionHtml sel? (some snapshot)).render
+  let imageHtml ← renderLabel "widget_image"
+  let rowHtml ← renderLabel "widget_row"
+  let markdownHtml ← renderLabel "widget_markdown"
   let model := widgetPreviewDocBlueprint.model
   let (chapterHtml, state) ← renderManualDocHtmlStringAndState extension_impls% chapterA (model := model)
   let previewFiles ← PreviewManifest.buildPreviewDataFiles extension_impls%
@@ -394,7 +337,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
       ("projectMacros", toJson model.projectTexPrelude),
       ("htmlCacheTexPrelude", toJson previewFiles.htmlCache.texPrelude),
       ("tableJs", toJson tableJs),
-      ("widgetJs", toJson blueprintWidget.javascript), ("mathJs", toJson Macros.blueprintMathJs),
+      ("mathJs", toJson Macros.blueprintMathJs),
       ("katexSource", toJson Output.Html.katex.js)]).compress)
   unless response.exitCode == 0 do
     throwError "Blueprint math rendering failed: {response.stderr}"

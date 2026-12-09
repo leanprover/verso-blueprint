@@ -1045,7 +1045,8 @@ explicitly requesting that facet.
 | Reference title, target, and preview candidate from finished traversal | `RenderingResolution.reference` |
 | Only a preview candidate key from finished traversal | `PreviewSource.traversalPreviewCandidateKey?` |
 | Selected prose with its target and provenance | `PreviewSource.traversalEntry?` (complete `PreviewCache.Entry`) |
-| Environment-time widget preview | `PreviewSource.environmentSelection?` (`Selection`) |
+| Captured environment preview selection | `PreviewSource.capturedSelection?` (`Selection`) |
+| Fallback environment preview selection (failed capture) | `PreviewSource.environmentSelection?` (`Selection`) |
 | Manifest/cache-backed preview key in generated data | Finalized relation or graph node `previewKey` |
 | Explicit statement facet identity | `PreviewCache.statementKey label` |
 | Explicit proof facet identity | `PreviewCache.proofKey label` |

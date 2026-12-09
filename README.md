@@ -426,10 +426,14 @@ await preview.renderNode(container, {
 });
 ```
 
-### Widget
+### Editor Infoview Graph Widget
 
-The widget surface is experimental. Import `VersoBlueprint.Widget` explicitly if
-you want to enable it.
+Importing `VersoBlueprint` registers the `BlueprintGraph` ProofWidgets panel in
+the Lean Infoview. Moving the cursor into an informal Blueprint directive or a
+`@[blueprint]`-marked declaration centers the graph on that node, and clicking a
+node with a known source location reveals it in the editor. See
+[`doc/MANUAL.md#editor-infoview-graph`](./doc/MANUAL.md#editor-infoview-graph)
+for details.
 
 ## Reference Blueprints
 
