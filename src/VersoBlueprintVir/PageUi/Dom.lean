@@ -353,30 +353,4 @@ def DomScope.on (scope : DomScope) (target : EventTarget) (eventType : String)
   EventTarget.addEventListener target evName listener capture
   scope.addDisposer (EventTarget.removeEventListener target evName listener capture)
 
-def openTargetDetails (targetId : String) : DomM Bool := do
-  let id ←
-    if !targetId.isEmpty then
-      pure targetId
-    else do
-      let win ← Window.current
-      let loc ← win.getLocation
-      let hash ← JsValue.toString (← loc.getHash)
-      pure (Informal.BrowserString.decodeHashFragment hash)
-  if id.isEmpty then
-    return false
-  let doc ← Document.current
-  let some target := Js.Nullable.toOption (← doc.getElementById (← jsStr id))
-    | return false
-  let details? ←
-    if ← matchesSel target "details" then pure (some target)
-    else closestEl target "details"
-  match details? with
-  | none => return false
-  | some detailsEl =>
-    if let some details ← HTMLDetailsElement.fromElement detailsEl then
-      details.setOpen true
-    else
-      setAttr detailsEl "open" ""
-    return true
-
 end VersoBlueprint.Vir.PageUi

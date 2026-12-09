@@ -118,12 +118,6 @@ public def VersoBlueprint.Manifest.inspectSource
     (input : SourceInspectInput) : SourceInspectResult :=
   inspectSourceMeta input
 
-/-- Open the enclosing `<details>` for a hash target directly in `DomM`. -/
-@[vir_export]
-public def VersoBlueprint.PageUi.openTargetDetails (targetId : String) :
-    Lean.Vir.Browser.DomM Bool :=
-  VersoBlueprint.Vir.PageUi.openTargetDetails targetId
-
 /-- Build the shared preview panel DOM shell directly in `DomM`. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.createPreviewPanel
@@ -162,7 +156,7 @@ public def VersoBlueprint.PageUi.clearPlacement
     Lean.Vir.Browser.DomM Unit :=
   VersoBlueprint.Vir.PageUi.clearPlacement panel
 
-/-- Mount the complete Blueprint Page UI controller (`openTargetDetails`, delegated inline previews,
+/-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
 @[vir_export]
 public def VersoBlueprint.PageUi.mountPage

@@ -1,18 +1,47 @@
-import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
+import { getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
 import { escapeHtml } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 
 // Thin Option A lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
-// Zero `/vir/` network requests are fired on initial static page load; the Lean `DomM`
-// controller mounts on first popup/relation/hash/template interaction (or explicit ready call).
+// Zero `/vir/` network requests are fired on initial static page load or `#fragment`
+// navigation; the Lean `DomM` controller mounts only on first popup/relation/template
+// interaction (or explicit ready call), and delegates `pagehide` teardown to
+// `blueprint-vir-client.mjs` so controllers always dispose before `program.dispose()`.
 
 let activePreview = null;
 let mountPromise = null;
+let mountGeneration = 0;
 let mountedController = null;
 let mountedProgram = null;
 let bootstrapBound = false;
 let cleanupBootstrap = null;
+let hashListenerBound = false;
+let unregisterBeforeDispose = null;
+
+function openHashDetails() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const raw = window.location?.hash || "";
+  const stripped = raw.startsWith("#") ? raw.slice(1) : raw;
+  if (!stripped) return;
+  let id = stripped;
+  try { id = decodeURIComponent(stripped); } catch (_err) {}
+  const target = document.getElementById(id);
+  if (!(target instanceof Element)) return;
+  for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
+    cur.open = true;
+  }
+}
+
+function bindPageLifecycle() {
+  if (!unregisterBeforeDispose) {
+    unregisterBeforeDispose = registerBeforeProgramDispose(disposePageUi);
+  }
+  if (!hashListenerBound && typeof window !== "undefined") {
+    window.addEventListener("hashchange", openHashDetails);
+    hashListenerBound = true;
+  }
+}
 
 function buildHostBridge(preview) {
   const resolveOpts = preview && preview.dataApi ? { dataApi: preview.dataApi } : {};
@@ -53,21 +82,23 @@ export async function ensurePageUiMounted(preview) {
   if (preview) activePreview = preview;
   if (mountedController) return mountedController;
   if (!mountPromise) {
+    const gen = mountGeneration;
+    bindPageLifecycle();
     mountPromise = (async () => {
       const ready = await getBlueprintProgram();
+      if (gen !== mountGeneration) return null;
       if (cleanupBootstrap) {
         cleanupBootstrap();
         cleanupBootstrap = null;
       }
-      const ctrl = ready.program.call(
+      mountedProgram = ready.program;
+      mountedController = ready.program.call(
         "VersoBlueprint.PageUi.mountPage",
         buildHostBridge(activePreview)
       );
-      mountedProgram = ready.program;
-      mountedController = ctrl;
-      return ctrl;
+      return mountedController;
     })().catch(error => {
-      mountPromise = null;
+      if (gen === mountGeneration) mountPromise = null;
       throw error;
     });
   }
@@ -108,6 +139,8 @@ setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);
 function installLazyBootstrap(preview) {
   if (typeof document === "undefined" || !(document.body instanceof Element)) return;
   document.body.setAttribute("data-bp-inline-preview-bound", "1");
+  bindPageLifecycle();
+  openHashDetails();
   if (bootstrapBound || mountedController) return;
   bootstrapBound = true;
 
@@ -115,7 +148,6 @@ function installLazyBootstrap(preview) {
     document.removeEventListener("mouseover", onPointerOrFocus);
     document.removeEventListener("focusin", onPointerOrFocus);
     document.removeEventListener("click", onClick);
-    window.removeEventListener("hashchange", onHashChange);
   };
   cleanupBootstrap = cleanup;
 
@@ -183,23 +215,9 @@ function installLazyBootstrap(preview) {
     });
   };
 
-  const onHashChange = () => {
-    if (mountedController) return;
-    wakeAnd(() => {
-      if (mountedProgram) {
-        mountedProgram.call("VersoBlueprint.PageUi.openTargetDetails", "");
-      }
-    });
-  };
-
   document.addEventListener("mouseover", onPointerOrFocus);
   document.addEventListener("focusin", onPointerOrFocus);
   document.addEventListener("click", onClick);
-  window.addEventListener("hashchange", onHashChange);
-
-  if (window.location && window.location.hash && window.location.hash.length > 1) {
-    wakeAnd(() => {});
-  }
 }
 
 export function startPageUi(preview) {
@@ -213,25 +231,28 @@ export function startPageUi(preview) {
 }
 
 export function disposePageUi() {
+  mountGeneration += 1;
+  mountPromise = null;
+  if (unregisterBeforeDispose) {
+    const unregister = unregisterBeforeDispose;
+    unregisterBeforeDispose = null;
+    unregister();
+  }
   if (cleanupBootstrap) {
     cleanupBootstrap();
     cleanupBootstrap = null;
   }
+  if (hashListenerBound && typeof window !== "undefined") {
+    window.removeEventListener("hashchange", openHashDetails);
+    hashListenerBound = false;
+  }
   bootstrapBound = false;
   if (mountedController) {
-    try { mountedController.dispose(); } catch (_err) {}
+    const ctrl = mountedController;
     mountedController = null;
     mountedProgram = null;
-    mountPromise = null;
+    try { ctrl.dispose(); } catch (_err) {}
   }
-}
-
-if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", event => {
-    if (!event.persisted) {
-      disposePageUi();
-    }
-  });
 }
 
 export function previewMessageHtmlViaVir(options) {

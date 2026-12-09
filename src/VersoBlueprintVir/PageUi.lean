@@ -17,10 +17,11 @@ public section
 /-!
 Top-level Page UI controller for Blueprint pages (`VersoBlueprintVir.PageUi`).
 
-Owns the single per-page `PlacementTracker`, `DismissRegistry`, hash-target
-`<details>` opener, delegated `InlinePreviewController`, delegated
-`RelationPanelController`, and `[data-bp-template-preview-root]` binder,
-with unified `MonadFinally`-safe `dispose`.
+Owns the single per-page `PlacementTracker`, `DismissRegistry`, delegated
+`InlinePreviewController`, delegated `RelationPanelController`, and
+`[data-bp-template-preview-root]` binder, with unified `MonadFinally`-safe
+`dispose`. Hash-target `<details>` opening runs synchronously in inline
+bootstrap JS so deep links require zero VIR requests.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -43,10 +44,6 @@ def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let tracker ← PlacementTracker.create
   let registry ← RuntimeRef.new (#[] : Array (Element × DomM Unit))
   let scope ← DomScope.create
-  let _ ← openTargetDetails ""
-  let win ← Window.current
-  scope.on win "hashchange" fun _ => do
-    let _ ← openTargetDetails ""
   let inline? ← mountInlinePreview bridge tracker registry
   let relations ← mountRelationPanels bridge tracker registry
   let _ ← bindTemplatePreviewDescriptors bridge tracker registry scope none
