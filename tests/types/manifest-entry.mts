@@ -59,6 +59,35 @@ const row: BlueprintManifestNode = {
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null,
   realizations: { realizations: [], links: [], views: [], prerequisites: [] },
 };
+// A populated realization record checks the closed string unions end to end.
+const realizedRow: BlueprintManifestNode = {
+  label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null,
+  realizations: {
+    realizations: [{
+      slug: "verso.statement", language: "verso", project: "P", role: "statement",
+      declarations: [], documents: [], status: "unassessed", localComplete: false,
+      requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
+    }],
+    links: [{
+      name: "readerCorrespondence", kind: "correspondence",
+      source: [{ node: "thm", slug: "verso.statement", role: "target" }],
+      target: [{ node: "thm", slug: "lean.statement", role: "context" }],
+      status: "complete", localComplete: true, hasCorrespondenceContract: true,
+      reviewOutOfDate: false, reviewers: [], claims: [], requirements: [], reasons: [],
+    }],
+    views: [{ language: "verso", realizations: ["verso.statement"], status: "linked", role: "",
+      through: ["readerCorrespondence"] }],
+    prerequisites: [],
+  },
+};
+const realizedLink = realizedRow.realizations.links[0];
+if (realizedLink) {
+  // @ts-expect-error Endpoint roles are `target` or `context`.
+  const invalidRole: "source" = realizedLink.source[0]!.role;
+  // @ts-expect-error Link status is the registry's closed result vocabulary.
+  const invalidStatus: "done" = realizedLink.status;
+  void [invalidRole, invalidStatus];
+}
 const manifestFile: BlueprintManifestFile = {
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],
 };
@@ -81,4 +110,4 @@ if (fullRowAssessment) {
   const invalidGraphSummary: BlueprintAssessmentSummary = fullRowAssessment;
   void [details, invalidGraphSummary];
 }
-void [visual, row, manifestFile, fullRowAssessment];
+void [visual, row, realizedRow, manifestFile, fullRowAssessment];

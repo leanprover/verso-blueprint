@@ -351,6 +351,7 @@
  * @typedef {Object} BlueprintRealizationAddress
  * @property {string} node Node label.
  * @property {string} slug Realization slug, unique within the node.
+ * @property {"target"|"context"} role A link endpoint's role: `target` for a semantic endpoint, `context` for one that only contributes content to the link's review.
  */
 
 /**
@@ -457,6 +458,8 @@
  * @property {BlueprintRealizationAddress[]} source Source realizations.
  * @property {BlueprintRealizationAddress[]} target Target realizations.
  * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
+ * @property {boolean} localComplete Whether local evidence passed, with only prerequisites open.
+ * @property {boolean} hasCorrespondenceContract Whether the link has a claim or a required review, so completing it means someone compared its endpoints' content; a coverage-only formalization has neither.
  * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
  * @property {string[]} reviewers Reviewers named by the link's own required reviews.
  * @property {BlueprintRealizationClaim[]} claims The link's claims.

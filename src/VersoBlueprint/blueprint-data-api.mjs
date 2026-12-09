@@ -241,7 +241,7 @@ export function loadManifestEntry(key, options) {
  * Load the manifest's node row for a Blueprint label: its captured assessment
  * and its realizations, listed once per included node.
  *
- * @param {string} label Blueprint label.
+ * @param {string} label Canonical Blueprint node label, as manifest node rows give it.
  * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
  * @returns {Promise<BlueprintManifestNode | null>}
  */

@@ -491,9 +491,10 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     async function loadBlueprintManifestNodeForApi(label, options) {
-      if (typeof label !== "string" || label.length === 0) return null;
+      const key = typeof label === "string" ? label.trim() : "";
+      if (!key) return null;
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.nodesByLabel.get(label) || null;
+      return file.nodesByLabel.get(key) || null;
     }
 
     async function loadBlueprintManifestEntryForApi(previewKey, options) {
@@ -890,7 +891,11 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       }
     }
     const nodesByLabel = new Map();
-    for (const row of data.nodes) nodesByLabel.set(row.label, row);
+    for (const row of data.nodes) {
+      if (!row || typeof row !== "object") continue;
+      const label = typeof row.label === "string" ? row.label.trim() : "";
+      if (label) nodesByLabel.set(label, row);
+    }
     return {
       previews: previewMap,
       nodesByLabel,

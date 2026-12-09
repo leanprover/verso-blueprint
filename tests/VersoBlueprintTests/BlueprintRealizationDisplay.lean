@@ -125,6 +125,24 @@ run_cmd liftTermElabM do
   let selfChecked := { reader with requirements := #[own] }
   ensure (RealizationDisplay.checkedThrough #[lean, selfChecked] #[link "complete"] "n" selfChecked).isEmpty
     "A realization with its own requirements answers for itself"
+  -- Only a link that attests correspondence vouches, and only for its target endpoints.
+  let formalization (contract : Bool) : RealizationDisplay.Link :=
+    { link "complete" with kind := "formalization", hasCorrespondenceContract := contract }
+  let vouches (l : RealizationDisplay.Link) :=
+    !(RealizationDisplay.checkedThrough #[lean, reader] #[l] "n" reader).isEmpty
+  ensure (!vouches (formalization false) && vouches (formalization true))
+    "A coverage-only formalization does not vouch for the text it covers"
+  let covered := { reader with
+    checkedThrough := RealizationDisplay.checkedThrough #[lean, reader] #[formalization false] "n" reader }
+  let coverage := RealizationDisplay.views #[lean, covered] #[formalization false] "n"
+  ensure (coverage.all (·.status != "linked"))
+    s!"Text covered only by a formalization is not linked: {repr coverage}"
+  ensure (!vouches { link "complete" with kind := "proves" })
+    "A proves link does not vouch for prose"
+  let context : RealizationDisplay.Link :=
+    { link "complete" with source := #[{ node := "n", slug := "reader.statement", role := "context" }] }
+  ensure (!vouches context)
+    "A context endpoint is not vouched for"
 
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/

@@ -44,6 +44,10 @@ result does not establish prose correspondence or an axiom-free theorem.
 evidence. A preview can be uncaptured. `work-queue` lists only actionable
 captured Lean checks; use `prose-backlog` for prose-only nodes and
 `frontier <label>` for target-scoped blockers and open plan prerequisites.
+For one node's realizations (Lean, prose, other systems) and the links between
+them, use `realizations <label>`; to learn why one of them or a link is not
+complete and where to act first, use `why-not-complete <label>` instead of
+reading `validation.details` by hand.
 Inspect known holes separately from unavailable coverage; do not infer a local
 proof-writing task from a missing body, an inherited blocker, or a clean graph
 color. Read `references/vbp.md` for the current query shape and trust boundary.

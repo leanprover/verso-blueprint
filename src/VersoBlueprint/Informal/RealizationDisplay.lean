@@ -25,6 +25,9 @@ open Lean
 structure Address where
   node : String
   slug : String
+  /-- A link endpoint's role: `target` for a semantic endpoint, `context` for one
+  that only contributes content to the link's review. -/
+  role : String := "target"
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A document a realization selects. -/
@@ -51,7 +54,7 @@ structure RequirementRef where
   /-- The claim of a `claim` requirement. -/
   claim : String := ""
   name : String
-deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+deriving Inhabited, Repr, BEq, Hashable, ToJson, FromJson, Quote
 
 /-- Why something is not met, with the registry's stable diagnostic code. -/
 structure Reason where
@@ -160,6 +163,11 @@ structure Link where
   source : Array Address := #[]
   target : Array Address := #[]
   status : String
+  /-- Local evidence passed; only prerequisites are open. -/
+  localComplete : Bool := false
+  /-- The link has a claim or a required review, so completing it means someone
+  compared its endpoints' content; a coverage-only formalization has neither. -/
+  hasCorrespondenceContract : Bool := false
   reviewOutOfDate : Bool := false
   /-- Reviewers named by the link's own required reviews. -/
   reviewers : Array String := #[]
@@ -220,17 +228,19 @@ private def viewRank : String → Nat
   | "linked" => 1
   | _ => 0
 
-/-- The complete links that tie `realization`, which nothing checks, to a complete
-realization of `owner`. -/
+/-- The complete links attesting that `realization`, which nothing checks, says the
+same as a complete realization of `owner`: both are target endpoints of a link whose
+kind attests correspondence (`Translations.attestsCorrespondence`). -/
 def checkedThrough (realizations : Array Realization) (links : Array Link) (owner : String)
     (realization : Realization) : Array String :=
   if realization.status != "unassessed" || !realization.requirements.isEmpty then #[] else
   links.filterMap fun link =>
-    let ends := link.source ++ link.target
+    let ends := (link.source ++ link.target).filter (·.role == "target")
     let here := ends.any fun a => a.node == owner && a.slug == realization.slug
     let checked := ends.any fun a => a.node == owner && a.slug != realization.slug &&
       realizations.any fun r => r.slug == a.slug && r.status == "complete"
-    if link.status == "complete" && here && checked then some link.name else none
+    let attests := Translations.attestsCorrespondence link.kind.toName link.hasCorrespondenceContract
+    if link.status == "complete" && attests && here && checked then some link.name else none
 
 /-- The views of a node with these realizations and links, Lean first, then in
 realization order. -/
@@ -286,6 +296,13 @@ structure Index where
   linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
   /-- Evidence recorded for each requirement. -/
   evidence : Std.HashMap Realizations.RequirementKey (Array Realizations.Report.EvidenceReport) := {}
+  /-- Each node's realizations, in key order. -/
+  realizationsByNode : Std.HashMap Name (Array Realizations.Report.RealizationReport) := {}
+  /-- The links with an endpoint on each node, in report order. -/
+  linksByNode : Std.HashMap Name (Array Realizations.Report.TranslationReport) := {}
+  /-- Each link's claims, in report order. -/
+  claimsByLink : Std.HashMap Realizations.TranslationKey
+    (Array (Realizations.Report.Assessed Translations.Claim)) := {}
 
 /-- The language the display names a realization by: its formal system, or for prose
 the format of its documents. -/
@@ -315,10 +332,21 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     | none => nodes
   let evidence := report.evidence.foldl (init := {}) fun map evidence =>
     map.alter evidence.requirement fun found => some ((found.getD #[]).push evidence)
-  return { registry, report, slugs, requirements, staleReviews, linkNodes, evidence }
+  let realizationsByNode := sorted.foldl (init := {}) fun map report =>
+    map.alter report.value.key.node fun found => some ((found.getD #[]).push report)
+  let linksByNode := report.translations.foldl (init := {}) fun map translation =>
+    let nodes := ((translation.value.source ++ translation.value.target).map (·.realization.node)).toList.eraseDups
+    nodes.foldl (init := map) fun map node =>
+      map.alter node fun found => some ((found.getD #[]).push translation)
+  let claimsByLink := report.claims.foldl (init := {}) fun map claim =>
+    map.alter claim.value.key.translation fun found => some ((found.getD #[]).push claim)
+  return { registry, report, slugs, requirements, staleReviews, linkNodes, evidence
+           realizationsByNode, linksByNode, claimsByLink }
 
-private def Index.address (index : Index) (key : Realizations.RealizationKey) : Address :=
-  { node := key.node.toString (escape := false), slug := index.slugs.getD key "" }
+private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
+  { node := endpoint.realization.node.toString (escape := false)
+    slug := index.slugs.getD endpoint.realization ""
+    role := endpoint.role.tag }
 
 private def Index.reviewOutOfDate (index : Index) (required : Array Realizations.RequirementKey) : Bool :=
   required.any index.staleReviews.contains
@@ -494,7 +522,8 @@ private def Index.realization (index : Index) (report : Realizations.Report.Real
 private def Index.link (index : Index) (assessed : Realizations.Report.TranslationReport) :
     Link :=
   let value := assessed.value
-  let claims := index.report.claims.filter (·.value.key.translation == value.key) |>.map fun claim =>
+  let assessedClaims := index.claimsByLink.getD value.key #[]
+  let claims := assessedClaims.map fun claim =>
     {
       name := (claim.value.key.name.toString (escape := false))
       interpretation := claim.value.interpretation
@@ -507,16 +536,17 @@ private def Index.link (index : Index) (assessed : Realizations.Report.Translati
   {
     name := (value.key.name.toString (escape := false))
     kind := (value.kind.toString (escape := false))
-    source := value.source.map (index.address ·.realization)
-    target := value.target.map (index.address ·.realization)
+    source := value.source.map index.address
+    target := value.target.map index.address
     status := statusText assessed.result.status
+    localComplete := assessed.result.localComplete
+    hasCorrespondenceContract := assessed.hasCorrespondenceContract
     reviewOutOfDate := index.reviewOutOfDate value.required
     reviewers := index.reviewers value.required
     claims
     requirements := value.required.map index.requirement
     reasons := index.subjectReasons assessed.result
-      (value.required ++ (index.report.claims.filter (·.value.key.translation == value.key)
-        |>.flatMap (·.value.required)))
+      (value.required ++ assessedClaims.flatMap (·.value.required))
   }
 
 /-- Requirements outside `own` reached from them through unfinished prerequisites. -/
@@ -541,13 +571,10 @@ private def Index.prerequisites (index : Index) (own : Array Realizations.Requir
 
 /-- The display projection for one node label. -/
 def Index.node (index : Index) (label : Name) : Node :=
-  let own := index.report.realizations.filter (·.value.key.node == label)
-    |>.qsort (fun a b => compare a.value.key b.value.key == .lt)
-  let links := index.report.translations.filter fun translation =>
-    (translation.value.source ++ translation.value.target).any (·.realization.node == label)
+  let own := index.realizationsByNode.getD label #[]
+  let links := index.linksByNode.getD label #[]
   let ownKeys := own.flatMap (·.value.requirements) ++ links.flatMap (·.value.required) ++
-    (index.report.claims.filter (fun claim => links.any (·.value.key == claim.value.key.translation))
-      |>.flatMap (·.value.required))
+    links.flatMap fun link => (index.claimsByLink.getD link.value.key #[]).flatMap (·.value.required)
   let realizations := own.map index.realization
   let links := links.map index.link
   let owner := label.toString (escape := false)
@@ -609,20 +636,21 @@ private def endsChain (requirement : Requirement) : Bool :=
 /-- Follow what `blocking` waits on through `known` requirements to where each chain
 ends, in the order reached. -/
 private def causes (known : Array Requirement) (blocking : Array Requirement) : Array Requirement := Id.run do
-  let mut seen : Array RequirementRef := blocking.map (·.ref)
-  let mut pending := (blocking.flatMap (·.waitsOn)).toList
+  let byRef := known.foldl (init := ({} : Std.HashMap RequirementRef Requirement)) fun map r =>
+    if map.contains r.ref then map else map.insert r.ref r
+  let mut seen : Std.HashSet RequirementRef := blocking.foldl (·.insert ·.ref) {}
+  let mut queue := blocking.flatMap (·.waitsOn)
+  let mut next := 0
   let mut found : Array Requirement := #[]
-  while true do
-    match pending with
-    | [] => break
-    | ref :: rest =>
-      pending := rest
-      if seen.contains ref then continue
-      seen := seen.push ref
-      let some requirement := known.find? (·.ref == ref) | continue
-      if requirement.status == "complete" then continue
-      if endsChain requirement then found := found.push requirement
-      pending := pending ++ requirement.waitsOn.toList
+  while h : next < queue.size do
+    let ref := queue[next]
+    next := next + 1
+    if seen.contains ref then continue
+    seen := seen.insert ref
+    let some requirement := byRef[ref]? | continue
+    if requirement.status == "complete" then continue
+    if endsChain requirement then found := found.push requirement
+    queue := queue ++ requirement.waitsOn
   return found
 
 private def explanation (node : Node) (kind name status : String) (localComplete : Bool)
@@ -647,7 +675,7 @@ def Node.explainRealization? (node : Node) (realization : Realization) : Option 
     realization.reasons realization.requirements
 
 def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
-  explanation node "link" link.name link.status false link.reasons
+  explanation node "link" link.name link.status link.localComplete link.reasons
     (link.requirements ++ link.claims.flatMap (·.requirements))
 
 /-- Why each of the node's realizations and links that is not complete is not. -/

@@ -165,6 +165,13 @@ def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) :
           | .review .. => true
           | _ => false
 
+/-- Whether a complete translation of `kind` attests that its target endpoints say
+the same thing. `proves` relates a proof to its statement, and a coverage-only
+formalization completes without anyone comparing content; context endpoints never
+take part. -/
+def attestsCorrespondence (kind : Name) (hasCorrespondenceContract : Bool) : Bool :=
+  kind != `proves && (kind != `formalization || hasCorrespondenceContract)
+
 private def issue [ToJson α] (code : String) (subject : α) (message : String)
     (provenance : Array Provenance := #[]) : Diagnostic :=
   { code, subject := (toJson subject).compress, message, provenance := canonical provenance }
