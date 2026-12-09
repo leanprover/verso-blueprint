@@ -385,11 +385,12 @@ bodyless statements. Proof and metadata extensions can leave it false. Prose, te
 state their role, such as `statement`, `proof` or `implementation`; Rust code
 blocks are `implementation`. Compiled Lean payloads state no role
 (`role := none`): capture derives each declaration's roles from its checked
-classification. Each use carries a dependency `axis`, such as `statement` or
-`proof`, and a `UseOwner`. The owner selects the concept as a whole or a
-realization by origin and format, with an optional specific role. An inferred
-use also records `targetOrigin`. A concept-level dependency can omit it and use
-the consuming realization's origin.
+classification. Each `AuthoredUse` names its exact source realization and an
+`AuthoredTarget`. A bare label uses the source origin, a reached base retains
+the target base discovered through a Lean declaration, and an exact target
+names all four fields. Lean statement and completion demands select different
+contracts. A prose citation records the authored selector in its review binding
+and can be resolved without depending on native completion.
 
 A `SourceData.NativeAssociation` attaches a compiled declaration to a node. Its
 `placement`, such as `statement` or `proof`, only says where the declaration is
@@ -776,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 25. Manifest readers check the
+The internal manifest schema is version 26. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.

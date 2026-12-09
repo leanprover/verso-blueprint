@@ -10,4 +10,4 @@ import VersoBlueprintTests.BlueprintImportedContributions.Statement
 theorem manualAttachment : True := trivial
 
 run_cmd discard <| Informal.Environment.contribute `key_theorem {
-  uses := Informal.SourceData.usesFor `key_theorem .concept `proof #[{ label := `proof_dep }] }
+  uses := Informal.SourceData.usesFor ⟨`key_theorem, `blueprintFixtures, `verso, `proof⟩ .complete #[{ label := `proof_dep }] }

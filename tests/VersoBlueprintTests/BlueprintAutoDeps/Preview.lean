@@ -199,10 +199,6 @@ def autoDepsPreviewDocBlueprint : Informal.BlueprintDocument := .capture autoDep
   show CoreM Bool from do
     let some node ← Environment.getNodeInventory? (label "auto.demo.external_target")
       | return false
-    let some _statement := node.proseView `blueprintFixtures `verso `statement
-      | return false
-    let some _proof := node.proseView `blueprintFixtures `verso `proof
-      | return false
     let statementUses := node.usesOn `statement
     let proofUses := node.usesOn `proof
     pure <|
@@ -214,10 +210,6 @@ def autoDepsPreviewDocBlueprint : Informal.BlueprintDocument := .capture autoDep
 #eval
   show CoreM Bool from do
     let some node ← Environment.getNodeInventory? (label "auto.demo.inline_target")
-      | return false
-    let some _statement := node.proseView `blueprintFixtures `verso `statement
-      | return false
-    let some _proof := node.proseView `blueprintFixtures `verso `proof
       | return false
     let statementUses := node.usesOn `statement
     let proofUses := node.usesOn `proof

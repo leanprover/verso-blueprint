@@ -45,13 +45,13 @@ run_cmd Lean.Elab.Command.liftCoreM do
       | _ => false)) do
     throwError "Imported Rocq source bytes or their named destination were lost"
   unless uses.any (fun use => use.reference.label == Name.mkSimple "storage.forward" &&
-      use.axis == `statement && use.owner == .concept && use.reference.origin == .manual) &&
+      use.sourceAxis == `statement && use.source.format == `verso && use.reference.origin == .manual) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
-      use.axis == `proof && use.owner == .realization `blueprintFixtures `lean (some `implementation) && use.reference.origin == .automatic) &&
+      use.sourceAxis == `proof && use.source.role == `implementation && use.source.format == `lean && use.reference.origin == .automatic) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
-      use.axis == `proof && use.owner == .concept && use.reference.intent == .technical) &&
+      use.sourceAxis == `proof && use.source.format == `verso && use.reference.intent == .technical) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.tagged" &&
-      use.owner == .concept && use.reference.origin == .automatic && use.reference.intent == .auxiliary) do
+      use.source.format == `verso && use.reference.origin == .automatic && use.reference.intent == .auxiliary) do
     throwError "Shared forward references, scoped inference or proof intent were lost"
   let inline := nativeNames #[] sources
   unless inline == #[`storedInline] && (← Environment.attachmentsForLeanDecl `storedInline).map (·.node) == #[label] do
@@ -95,9 +95,10 @@ run_cmd Lean.Elab.Command.liftCoreM do
         document := ⟨rocqContext, "theories/Flag.v"⟩
         source := .unavailable "Foreign fixture bytes are present without a provider range"
         payload := .text "Theorem flag_involutive : forall x, flag (flag x) = x." }
-      let scopedUse : SourceData.UseDeclaration := {
-        node := label, owner := .realization `rustTranslation `rust (some `implementation), axis := `proof
-        reference := { label := `storage.native, origin := .automatic, intent := .technical } }
+      let scopedUse : Realizations.AuthoredUse := {
+        source := rustKey.keyFor `implementation
+        target := .exact ⟨`storage.native, `blueprintFixtures, `lean, `statement⟩
+        origin := .automatic, intent := .technical }
       let some foreignNode ← Environment.contribute label {
         sources := #[rustSource, rocqSource]
         uses := #[scopedUse] }
@@ -128,7 +129,7 @@ run_cmd Lean.Elab.Command.liftCoreM do
         payload := .prose default }] }
     CanonicalNativePersistence.rejected "invalid-use-destination" <|
       Environment.contribute label { uses := #[{
-        node := `sibling, axis := `proof, reference := { label := `target } }] }
+        source := ⟨`sibling, `blueprintFixtures, `verso, `proof⟩, target := .bare `target .complete }] }
     -- Public registration rejects docstrings targeting a proof role.
     let freshLabel := Name.mkSimple "storage.docstring.destination.control"
     CanonicalNativePersistence.rejected "invalid-docstring-adoption" <|

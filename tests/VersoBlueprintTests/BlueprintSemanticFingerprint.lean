@@ -49,8 +49,8 @@ run_cmd liftCoreM do
     bindingInputs := #[producer `context {
       subject := check.subject, name := statementContext, content := "fixed compiled statement descriptor" }] }
   let .ok registry := Translations.admit input | throwError "Binding golden model was rejected"
-  let reference : Data.UseRef := { label := node, targetOrigin := some `nativeStatement, origin := .automatic, intent := .technical }
-  let encode := BindingEncoding.selectedUse `dependent (some `customBase) (some leanContext) (.realization `customBase `lean none) `statement reference
+  let encode := BindingEncoding.selectedUse ⟨`dependent, `customBase, `lean⟩ none leanContext `statement
+    (.reachedBase native.base .statement) .automatic .technical
   let selected := (encode (.ok #[check])).compress
   let unresolved := (encode (.error {
     code := "unavailable-native-contract", subject := "display subject", message := "display message"

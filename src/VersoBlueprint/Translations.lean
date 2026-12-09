@@ -354,20 +354,24 @@ def Registry.ownTypeEndpoints (r : Registry) (relation : Translation) (witness :
     proof.declarations[0]!.object == witness && statement.declarations[0]!.object == witness &&
     proof.declarations[0]!.projection == .implementation && statement.declarations[0]!.projection == .statement
 
-/-- Reject structurally invalid endpoint keys. A registered stub takes precedence
-over classification. Relation-specific materialization checks follow this ladder. -/
-def Registry.endpointAdmissionIssue? (r : Registry) (endpoint : Endpoint) : Option Diagnostic :=
+/-- The structural ladder shared by registry admission and authored use resolution. -/
+def endpointIssue? (endpoint : Endpoint) (hasNode hasRealization allowed : Bool)
+    (classified : Option (Array Name)) : Option Diagnostic :=
   let key := endpoint.realization
   let unknown := some (issue DiagnosticCode.unknownVocabulary endpoint
     "Endpoint origin, format, or role is outside scoped registry vocabulary")
-  if !r.nodeIndex.contains key.node then
-    some (issue DiagnosticCode.missingNode endpoint "Endpoint node does not exist")
+  if !hasNode then some (issue DiagnosticCode.missingNode endpoint "Endpoint node does not exist")
   else if key.origin.isAnonymous || key.format.isAnonymous || key.role.isAnonymous then unknown
-  else if (r.realization? key).isSome then none
-  else if !(r.vocabIndex[(key.origin, key.format)]?.any (·.contains key.role)) then unknown
-  else if (r.baseClassificationIndex[key.base]?).any (! ·.contains key.role) then
+  else if hasRealization then none
+  else if !allowed then unknown
+  else if classified.any (! ·.contains key.role) then
     some (issue DiagnosticCode.roleNotApplicable endpoint "Endpoint role is not applicable to the classified realization base")
   else none
+
+def Registry.endpointAdmissionIssue? (r : Registry) (endpoint : Endpoint) : Option Diagnostic :=
+  let key := endpoint.realization
+  endpointIssue? endpoint (r.nodeIndex.contains key.node) (r.realizationIndex.contains key)
+    (r.vocabIndex[(key.origin, key.format)]?.any (·.contains key.role)) r.baseClassificationIndex[key.base]?
 
 def Registry.nodeReferenceIssues (r : Registry) : Array Diagnostic :=
   r.nodes.filterMap fun node =>
@@ -542,11 +546,23 @@ private def Registry.retiredReferenceIssues (r : Registry) : Array Diagnostic :=
       diagnostics := diagnostics.push (issue DiagnosticCode.invalidRequirement key "A retired obligation cannot be admitted as a live requirement")
   return diagnostics
 
+def Input.policyIdentityIssues (input : Input) : Array Diagnostic :=
+  (input.translations.filterMap fun record =>
+    if !record.provenance.generated && policyObligationNamespace.isPrefixOf record.value.key.name then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored translation uses the reserved obligation namespace"
+        #[record.provenance])
+    else none) ++
+  (input.requirements.filterMap fun record =>
+    if !record.provenance.generated && policyReviewNamespace.isPrefixOf record.value.key.name then
+      some (issue DiagnosticCode.reservedPolicyIdentity record.value.key "Authored requirement uses the reserved review namespace"
+        #[record.provenance])
+    else none)
+
 def Registry.referenceIssues (r : Registry) : Array Diagnostic :=
   r.nodeReferenceIssues ++ r.documentReferenceIssues ++ r.objectReferenceIssues ++
     r.realizationReferenceIssues ++ r.translationReferenceIssues ++ r.claimReferenceIssues ++
     r.requirementReferenceIssues ++ r.requiredReferenceIssues ++ r.reviewSelectionReferenceIssues ++
-    r.bindingInputReferenceIssues ++ r.retiredReferenceIssues
+    r.bindingInputReferenceIssues ++ r.retiredReferenceIssues ++ r.input.policyIdentityIssues
 
 private def Registry.evidenceIssues (r : Registry) (records : Array (Contribution Evidence))
     (evidence : Array Evidence) : Array Diagnostic :=
@@ -957,7 +973,7 @@ def Registry.resultForRequirement (r : Registry) (key : RequirementKey) : Result
   r.resultValues[key]?.getD {
     status := .blocked, diagnostics := #[issue DiagnosticCode.unknownRequirement key "Missing requirement"] }
 
-private def Vocab.index (vocab : Vocab) : Std.HashMap (Name × Name) (Array Name) :=
+def Vocab.index (vocab : Vocab) : Std.HashMap (Name × Name) (Array Name) :=
   vocab.entries.foldl (init := {}) fun out entry =>
     out.alter (entry.origin, entry.format) fun roles => some (roles.getD #[] ++ entry.roles)
 
@@ -976,7 +992,7 @@ private def builtInRoles (format : Name) : Array Name :=
   else if format == `verso || format == `markdown || isDocstringFormat format then #[`statement, `proof]
   else #[]
 
-private def Vocab.withBuiltIns (vocab : Vocab) (realizations : Array Realization) : Vocab :=
+def Vocab.withBuiltIns (vocab : Vocab) (realizations : Array Realization) : Vocab :=
   let scopes := ((vocab.entries.map fun entry => (entry.origin, entry.format)) ++
     realizations.map (fun model => (model.key.origin, model.key.format))).foldl
       (init := ({} : Std.HashSet (Name × Name))) (·.insert ·)
@@ -1098,8 +1114,17 @@ private def Registry.translationProjections (r : Registry)
     | .formalization =>
       let targets := relation.target.filterMap fun (endpoint : Endpoint) => do
         if endpoint.role != EndpointRole.semantic then none else
+        let model ← r.realization? endpoint.realization
         let result ← r.subjectResults[Subject.realization endpoint.realization]?
-        if result.status == Status.unassessed then
+        let wrongFormalContext :=
+          !model.isPlanned &&
+            (model.context.system.isNone ||
+              (model.key.format == `lean && model.context.system != some `lean))
+        if wrongFormalContext then
+          some { result with status := .blocked, localComplete := false, diagnostics := canonical (result.diagnostics.push
+            (issue DiagnosticCode.wrongProject endpoint.realization
+              "Formalization target requires a matching formal system context")) }
+        else if result.status == Status.unassessed then
           some { result with status := .blocked, diagnostics := canonical (result.diagnostics.push
             (issue DiagnosticCode.unassessedTarget endpoint.realization "Formalization target has no assessed contract")) }
         else some result

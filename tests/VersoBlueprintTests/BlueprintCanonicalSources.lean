@@ -123,23 +123,11 @@ private def proofModel : Realization := {
     "Raw native identity must not be normalized by source construction; name admission remains separate"
 
 #eval show IO Unit from do
-  let shared : UseDeclaration := {
-    node, axis := `proof, reference := { label := `unfinishedTarget, origin := .manual, intent := .technical } }
-  ensure ((shared.issues node #[]).isEmpty) "Shared constraints do not invent a realization selection"
-  let inferred := { shared with owner := .realization key.origin key.format none, reference := { shared.reference with origin := .automatic } }
-  ensure ((inferred.issues node #[proofModel]).isEmpty && inferred.reference.intent == .technical)
-    "Realization scope is explicit and independent of manual/automatic metadata"
-  let manualScoped := { inferred with reference := { inferred.reference with origin := .manual } }
-  ensure ((manualScoped.issues node #[proofModel, proofModel]).isEmpty) "Exact model replay creates no selection ambiguity"
-  ensure (has (inferred.issues node #[]) "missing-use-realization") "Missing source realization remains diagnostic"
-  ensure (has (inferred.issues node #[proofModel, { proofModel with context := ⟨some `lean, `otherProject⟩ }]) "ambiguous-use-realization")
-    "Competing realization contexts cannot select a winner"
-  ensure (has (({ inferred with owner := .realization key.origin key.format (some `missing) } : UseDeclaration).issues node #[proofModel]) "missing-use-realization")
-    "A scoped edge must name an existing realization for its role"
-  ensure (has (({ shared with node := `sibling } : UseDeclaration).issues node #[proofModel]) "use-destination-mismatch")
-    "Use scope cannot leak across concepts"
-  ensure (shared.reference.label == inferred.reference.label && shared.axis == inferred.axis)
-    "Source validation preserves the original unresolved target and axis"
+  let use : AuthoredUse := {
+    source := key.keyFor `proof, target := .bare `unfinishedTarget .complete, intent := .technical }
+  ensure (validUse node use && !validUse `anotherNode use &&
+    !validUse node { use with target := .bare .anonymous })
+    "Authored uses retain their exact source and require a nonempty target"
 
 -- Raw node storage keeps producer-selected source slots distinct. Display
 -- accessors may select a view, but never rewrite the authored destination or
@@ -173,12 +161,11 @@ private def proofModel : Realization := {
   let wrongOwner := { customStatement with key := (⟨node, alternative, `verso, `statement⟩ : RealizationKey) }
   ensure (has (first.issues node wrongOwner) "source-role-mismatch")
     "A same-file prose source cannot be reassigned to another direct realization"
-  let sharedUse : UseDeclaration := {
-    node, axis := `statement,
-    reference := { label := `sharedTarget, origin := .manual, intent := .technical } }
-  let scopedUse : UseDeclaration := {
-    node, owner := .realization custom `verso none, axis := `statement,
-    reference := { label := `nativeTarget, origin := .automatic, intent := .auxiliary } }
+  let sharedUse : AuthoredUse := {
+    source := customKey.keyFor `statement, target := .bare `sharedTarget, intent := .technical }
+  let scopedUse : AuthoredUse := {
+    source := second.destination.keyFor `commentary, target := .bare `nativeTarget,
+    origin := .automatic, intent := .auxiliary }
   let registrations : Array Registration := #[{
     sources := #[first, second]
     uses := #[sharedUse, scopedUse] }]
@@ -190,9 +177,7 @@ private def proofModel : Realization := {
   ensure (((stored.proseView custom `verso `statement).any (·.hasBody)) &&
     ((stored.proseView alternative `verso `commentary).any (·.hasBody)))
     "Keyed prose is available only through its exact source realization and slot"
-  ensure (stored.uses == #[sharedUse, scopedUse] &&
-    stored.uses[0]!.owner == .concept && stored.uses[1]!.owner == .realization custom `verso none)
-    "Shared and scoped dependencies retain their explicit scope"
+  ensure (stored.uses == #[sharedUse, scopedUse]) "The two exact dependency sources survive registration"
   match ({} : Data.NodeInventory).applyRegistrations node #[{ sources := #[first, prose custom `statement "Conflicting duplicate"] }] with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "Two occupied prose payloads at one exact destination were accepted"
@@ -200,13 +185,13 @@ private def proofModel : Realization := {
   let register (a b : SourceSelection) :=
     NodeAssembly.assemble node #[{ sources := #[a] }, { sources := #[b] }] []
   let alt := prose alternative `statement "Alternative statement"
-  let .error forward := register first alt
-    | throw <| IO.userError "Two noncanonical default bodies were accepted"
-  let .error reverse := register alt first
-    | throw <| IO.userError "Reversing two noncanonical bodies bypassed ambiguity"
-  ensure (forward == reverse && forward.any (·.contains "ambiguous-default-prose"))
-    "Default prose ambiguity must have the same diagnostic in both orders"
-  let ambiguous : Data.NodeInventory := { sources := #[first, alt] }
+  let .ok forward := register first alt | throw <| IO.userError "Two exact prose editions should coexist"
+  let .ok reverse := register alt first | throw <| IO.userError "Prose editions must compose in reverse order"
+  let issues := NodeAssembly.defaultProseIssues node forward.node
+  ensure (issues == NodeAssembly.defaultProseIssues node reverse.node &&
+    issues.any (·.code == DiagnosticCode.ambiguousDefaultProse))
+    "Default prose ambiguity is a presentation finding in either order"
+  let ambiguous := forward.node
   ensure ((ambiguous.authoredProseView `statement).isNone &&
     (ambiguous.proseView custom `verso `statement).any (·.hasBody) &&
     (ambiguous.proseView alternative `verso `statement).any (·.hasBody))
@@ -238,6 +223,8 @@ private def proofModel : Realization := {
       order.all fun source => (snapshot.registry.realization? (source.destination.keyFor `statement)).isSome)
       "A sequential registration order lost a realization or selected the wrong default"
 
+  let inventoryDefault? (state : Environment.State) :=
+    (state.inventory.get? node).bind (·.authoredProseView `statement)
   let mut errors := #[]
   for order in #[#[first, alt], #[alt, first]] do
     let state ← IO.ofExcept ((registerSequentially order).mapError reprStr)
@@ -245,9 +232,9 @@ private def proofModel : Realization := {
       | throw <| IO.userError "An occupied destination should fail immediately during registration"
     ensure (duplicate.any (·.contains "duplicate-source"))
       "Ambiguity deferral must preserve the immediate duplicate-source diagnostic"
-    let .error issues := capture state
-      | throw <| IO.userError "Capture accepted an ambiguous composed default"
-    ensure (issues.any (·.code == DiagnosticCode.ambiguousDefaultProse))
+    let snapshot ← IO.ofExcept ((capture state).mapError reprStr)
+    let issues := snapshot.diagnostics
+    ensure ((inventoryDefault? state).isNone && issues.any (·.code == DiagnosticCode.ambiguousDefaultProse))
       s!"Wrong composed-default diagnostic: {repr issues}"
     errors := errors.push issues
   ensure (errors[0]? == errors[1]?) "Composed ambiguity diagnostics must be independent of order"
@@ -271,7 +258,7 @@ private def proofModel : Realization := {
       | .ok stored => pure stored
       | .error issues => throw <| IO.userError s!"An empty prose placeholder conflicted with text: {repr issues}"
     ensure (mixed.sources.size == 2 &&
-        (mixed.proseView custom `verso `statement).any (fun body => !body.hasBody) &&
+        (mixed.proseView custom `verso `statement).isNone &&
         mixed.sources.any (fun source => source.destination == sameFacetText.destination &&
           (match source.payload with | .text raw _ => raw == "Independent statement source" | _ => false)))
       "Missing prose placeholders coexist with text without acquiring body or losing bytes"
@@ -335,18 +322,17 @@ private def proofModel : Realization := {
   | .ok _ => throw <| IO.userError "The same markup key at one destination was accepted from two documents"
 
   -- Intent disagreement conflicts only for one exact scope/source-slot/target/origin.
-  let scopedIntentUse : UseDeclaration := {
-    node, owner := .realization custom `verso none, axis := `statement,
-    reference := { label := `sharedTarget, origin := .manual, intent := .technical } }
+  let scopedIntentUse : AuthoredUse := {
+    source := customKey.keyFor `statement, target := .bare `sharedTarget, intent := .technical }
   let sharedIntentUse := { scopedIntentUse with
-    owner := .concept
-    reference := { scopedIntentUse.reference with intent := .regular } }
+    source := alternativeStatement.destination.keyFor `statement
+    intent := .regular }
   let scopedStored ← match ({} : Data.NodeInventory).applyRegistrations node #[{ uses := #[scopedIntentUse, sharedIntentUse] }] with
     | .ok stored => pure stored
     | .error issues => throw <| IO.userError s!"Distinct dependency scopes were merged: {repr issues}"
   ensure (scopedStored.uses == #[scopedIntentUse, sharedIntentUse])
     "Raw dependency scope and intent survive even for the same target/slot/origin"
-  let conflictingIntent := { scopedIntentUse with reference := { scopedIntentUse.reference with intent := .regular } }
+  let conflictingIntent := { scopedIntentUse with intent := .regular }
   match ({} : Data.NodeInventory).applyRegistrations node #[{ uses := #[scopedIntentUse, conflictingIntent] }] with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "Conflicting intent for one exact scoped use was accepted"

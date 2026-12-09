@@ -173,40 +173,20 @@ def SourceSelection.selectedDocumentKey (source : SourceSelection) : DocumentKey
     Vir.nameKey (source.destination.role.getD .anonymous),
     identity)).compress }
 
-/-- Dependency axis and scope are independent of reference metadata. -/
-structure UseDeclaration where
-  node : Name
-  owner : UseOwner := .concept
-  axis : Name
-  reference : Data.UseRef
-  /-- An attribute with no compiled body role can wait for a proof in its own origin. -/
-  deferredOwner : Bool := false
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+/-- Resolve raw directive or docstring references into selectors owned by one exact source. -/
+def usesFor (source : RealizationKey) (demand : UseDemand) (references : Array Data.UseRef) :
+    Array AuthoredUse :=
+  references.map fun ref => { source, target := .bare ref.label demand, origin := ref.origin, intent := ref.intent }
 
-private def ownerSelectsAxis (owner : UseOwner) (axis : Name) (key : RealizationKey) : Bool :=
-  owner.selects key && Validation.NativeLean.roleOwnsAxis key.role axis
+def SourceSelection.roleKey? (source : SourceSelection) : Option RealizationKey :=
+  source.destination.role.map source.destination.realization.keyFor
 
-def useSelectsRealization (node : Name) (owner : UseOwner) (axis : Name) (model : Realization) : Bool :=
-  model.key.node == node && ownerSelectsAxis owner axis model.key
-
-/-- Only uses exclusively owned by named docstrings are omitted from the concept view.
-Unresolved ownership stays visible. -/
-def isDefaultVisibleUse (owner : UseOwner) (axis : Name)
-    (owners : Array (RealizationKey × Bool)) : Bool :=
-  match owner with
-  | .concept => true
-  | .realization .. =>
-    let matching := owners.filter fun (key, _) => ownerSelectsAxis owner axis key
-    matching.isEmpty || matching.any (! ·.2)
-
-/-- Explicit and base-wide scopes overlap where they can select the same role.
-Concept-wide declarations retain their own authority. -/
-def UseDeclaration.scopesOverlap (left right : UseDeclaration) : Bool :=
-  left.node == right.node && left.axis == right.axis && match left.owner, right.owner with
-  | .concept, .concept => true
-  | .realization a f x, .realization b g y =>
-    a == b && f == g && (x.isNone || y.isNone || x == y)
-  | _, _ => false
+/-- Attached and named docstrings contribute dependencies to their own editions,
+including when a different edition supplies the default prose. -/
+def SourceSelection.adoptedUses (source : SourceSelection) : Array AuthoredUse :=
+  match source.roleKey?, source.adoption with
+  | some key, some adoption => usesFor key .statement adoption.directUses
+  | _, _ => #[]
 
 /-- One registration in the existing Blueprint entry/transaction. Metadata is
 language independent; sources and dependencies retain their exact destinations.
@@ -214,15 +194,13 @@ This is raw authoring input, not a partial admitted model or validation result. 
 structure Registration extends Data.NodeContribution where
   /-- This producer introduces the concept, even when it supplies no source body. -/
   introduces : Bool := false
+  /-- The configured project at this producer, independent of foreign attachment origins. -/
+  configuredProject : Option Name := none
   sources : Array SourceSelection := #[]
-  uses : Array UseDeclaration := #[]
+  uses : Array AuthoredUse := #[]
+  /-- Explicit planning slots, with their producer's context. -/
+  planning : Array (RealizationKey × Context) := #[]
   deriving Repr, Inhabited
-
-/-- Attach an explicit producer-chosen scope. Origin and intent are preserved
-metadata: an authored `origin := automatic` does not imply native inference. -/
-def usesFor (node : Name) (owner : UseOwner) (axis : Name)
-    (references : Array Data.UseRef) : Array UseDeclaration :=
-  references.map fun reference => { node, owner, axis, reference }
 
 def hasConceptEvidence (registrations : Array Registration) (hasSelectedFacts : Bool) : Bool :=
   hasSelectedFacts || registrations.any (·.introduces)
@@ -445,26 +423,10 @@ def nativeMembershipIssues (node : Name) (model : Realization)
       "Composed realization declarations must equal its selected native and inline declarations")
   return canonical issues
 
-/-- Preserve concept-level statement/proof axes and explicit realization scope.
-This does not resolve the target label or turn a selection error into a status. -/
-def UseDeclaration.issues (use : UseDeclaration) (node : Name)
-    (models : Array Realization) : Array Diagnostic := Id.run do
-  let diagnostic (code message : String) : Diagnostic := {
-    code, subject := use.node.toString, message }
-  let mut issues := #[]
-  if node.isAnonymous || use.node != node || (use.reference.label : Name).isAnonymous then
-    issues := issues.push (diagnostic "use-destination-mismatch" "Use must preserve its enclosing concept and target label")
-  let axis := use.axis
-  if axis != `statement && axis != `proof then
-    issues := issues.push (diagnostic "unknown-shared-use-axis" "Uses require a statement or proof axis")
-  if !use.reference.targetOrigin.all (! ·.isAnonymous) then
-    issues := issues.push (diagnostic "invalid-use-target-origin" "Explicit target origins must be nonempty")
-  if let .realization .. := use.owner then
-    let candidates := (canonical models).filter (useSelectsRealization node use.owner axis)
-    if !use.owner.valid || (candidates.isEmpty && !use.deferredOwner) then
-      issues := issues.push (diagnostic "missing-use-realization" "Use selects no declared realization")
-    else if (canonical (candidates.map (·.key))).size != candidates.size then
-      issues := issues.push (diagnostic "ambiguous-use-realization" "Use selects competing realization definitions")
-  return issues
+def validUse (node : Name) (use : AuthoredUse) : Bool :=
+  use.source.valid && use.source.node == node && match use.target with
+  | .bare label _ => !label.isAnonymous
+  | .reachedBase base _ => base.valid
+  | .exact key => key.valid
 
 end Informal.SourceData

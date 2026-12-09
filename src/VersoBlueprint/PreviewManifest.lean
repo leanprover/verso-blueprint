@@ -606,7 +606,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 25
+def manifestInternalSchemaVersion : Nat := 26
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1936,8 +1936,6 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
           -- Use Lean's JSON naming rule: a trailing '?' omits a `none` field
           -- and is stripped from its key, unlike an ordinary nullable Option.
           let (isOptional, keyTerm) ← Lean.Elab.Deriving.FromToJson.mkJsonField field
-          -- UseRef also omits its exact target origin from the concept projection.
-          let isOptional := isOptional || (name == ``Data.UseRef && field == `targetOrigin)
           let some key := keyTerm.raw.isStrLit?
             | throwError "Invalid JSON key for schema field {name}.{field}"
           let ty ← Meta.whnf (← fieldType projection)

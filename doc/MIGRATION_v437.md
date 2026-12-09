@@ -284,3 +284,26 @@ Rebuild generated manifests for internal schema 25. `RealizationDisplay.Link` no
 carries `correspondenceComplete`, and `Report.TranslationReport` exports
 `coverageResult` and `correspondenceResult` independently. Existing schema 24
 sites receive the standard rebuild instruction from `lake exe vbp`.
+
+### Translation policies and source-owned dependencies
+
+Rebuild generated manifests for internal schema 26. Captured use rows now carry
+the exact source realization, authored selector, and selected destinations.
+
+Set `weak.verso.blueprint.policies` to a JSON array in the package's Lean options.
+For example, a project named `MyBook` can set
+`[{"kind":"formalization","sourceOrigin":"MyBook","sourceFormat":"verso","targetOrigin":"MyBook","targetFormat":"lean"}]`.
+An unset option uses the default Verso-to-Lean policy for a uniquely configured
+project and emits a warning. Set `[]` to disable that fallback. Imported policies
+from authoring batches still apply. A node can opt out with `policyOptOuts`,
+a JSON array of records with `kind` and optional `targetOrigin` and `targetFormat`.
+Misspelled fields are rejected. An explicit translation overrides a generated
+obligation only when it covers every current semantic target. Authored binding
+inputs must use a namespace outside the provider-reserved `source`, `lean`, and
+`blueprint` namespaces.
+
+Dependencies now belong to exact source realizations. A prose citation works
+within its source origin, and automatic Lean inference retains the exact base
+reached through a declaration. A bodyless proof with an explicit project owns
+a planning slot. Lean and Verso proof slots remain distinct, and a later
+implementation cannot acquire a dependency authored on the Lean proof slot.

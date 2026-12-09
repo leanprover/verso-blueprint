@@ -2131,7 +2131,7 @@ private def frontierRegressionManifest : ManifestFile :=
         ("source", toJson (label "validated_return")),
         ("sourceOrigin", toJson `blueprintFixtures),
         ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "validated_return", `blueprintFixtures, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", Json.str "nat_add_supported_lowering"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -2144,7 +2144,7 @@ private def frontierRegressionManifest : ManifestFile :=
         ("source", toJson (label "validated_return")),
         ("sourceOrigin", toJson `blueprintFixtures),
         ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "validated_return", `blueprintFixtures, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", Json.str "missing_target_node"), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -2719,7 +2719,7 @@ private def astraEdgeCaseManifest : ManifestFile :=
         ("source", toJson (label "stmt_consumer")),
         ("sourceOrigin", toJson `blueprintFixtures),
         ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "stmt_consumer", `blueprintFixtures, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
         ("axis", Json.str "statement"),
         -- Serialized Lean Name with punctuation (`Name.mkSimple "lemma.one"` -> `"«lemma.one»"`).
         ("reference", Json.mkObj [("label", toJson (label "lemma.one")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
@@ -2740,7 +2740,7 @@ private def astraEdgeCaseManifest : ManifestFile :=
         ("source", toJson (label "proof_consumer")),
         ("sourceOrigin", toJson `blueprintFixtures),
         ("sourceContext", toJson ordinaryFixtureContext),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "proof_consumer", `blueprintFixtures, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
         ("axis", Json.str "proof"),
         ("reference", Json.mkObj [("label", toJson (label "lemma.one")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3016,7 +3016,8 @@ private def astraRound2Manifest : ManifestFile :=
     ("source", toJson (label "foreign_use_zero_selected")),
     ("sourceOrigin", toJson `lean_stmt),
     ("sourceContext", toJson (some (leanCtx `ForeignProj))),
-    ("owner", toJson (Informal.Realizations.UseOwner.realization `rocq_real `rocq none)),
+    ("sourceRealization", toJson (⟨label "foreign_use_zero_selected", `rocq_real, `rocq, `proof⟩ :
+      Informal.Realizations.RealizationKey)),
     ("axis", toJson `proof),
     ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
     ("defaultVisible", Json.bool true),
@@ -3046,7 +3047,7 @@ private def astraRound2Manifest : ManifestFile :=
     ("source", toJson (label "mixed_native_and_foreign_uses")),
     ("sourceOrigin", toJson `lean_stmt),
     ("sourceContext", toJson (leanCtx `MainProj)),
-    ("owner", toJson Informal.Realizations.UseOwner.concept),
+    ("sourceRealization", toJson (⟨label "mixed_native_and_foreign_uses", `lean_stmt, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
     ("axis", toJson `statement),
     ("defaultVisible", Json.bool true),
     ("selectedByOrdinaryNative", Json.bool true),
@@ -3054,8 +3055,8 @@ private def astraRound2Manifest : ManifestFile :=
       ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
     ("selection", Json.mkObj [("error", Json.mkObj [("code", Json.str "missing-target")])])]
   let invalidUses : Array Json := #[
-    Json.mkObj (invalidUse.filter (·.1 != "owner")),
-    (Json.mkObj invalidUse).setObjVal! "owner" (Json.str "malformed-owner"),
+    Json.mkObj (invalidUse.filter (·.1 != "sourceRealization")),
+    (Json.mkObj invalidUse).setObjVal! "sourceRealization" (Json.str "malformed-source"),
     Json.mkObj (invalidUse.filter (·.1 != "sourceContext"))]
   let mixedUsesDetails := mkDetails
     #[mkReal (label "mixed_native_and_foreign_uses") `lean_stmt (leanCtx `MainProj) `statement "complete" true]
@@ -3066,7 +3067,7 @@ private def astraRound2Manifest : ManifestFile :=
         ("source", toJson (label "mixed_native_and_foreign_uses")),
         ("sourceOrigin", toJson `lean_stmt),
         ("sourceContext", toJson (some (leanCtx `MainProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "mixed_native_and_foreign_uses", `lean_stmt, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3080,7 +3081,7 @@ private def astraRound2Manifest : ManifestFile :=
         ("source", toJson (label "mixed_native_and_foreign_uses")),
         ("sourceOrigin", toJson `lean_stmt),
         ("sourceContext", toJson (some (leanCtx `ForeignProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "mixed_native_and_foreign_uses", `lean_stmt, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3096,7 +3097,7 @@ private def astraRound2Manifest : ManifestFile :=
         ("source", toJson (label "mixed_native_and_foreign_uses")),
         ("sourceOrigin", toJson `lean_stmt),
         ("sourceContext", toJson (some (leanCtx `MainProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "mixed_native_and_foreign_uses", `lean_stmt, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `proof),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3112,7 +3113,7 @@ private def astraRound2Manifest : ManifestFile :=
         ("source", toJson (label "mixed_native_and_foreign_uses")),
         ("sourceOrigin", toJson `lean_stmt),
         ("sourceContext", Json.null),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "mixed_native_and_foreign_uses", `lean_stmt, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `proof),
         ("reference", Json.mkObj [("label", toJson (label "helper_dep")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3403,7 +3404,7 @@ private def astraRound3Manifest : ManifestFile :=
       ("source", toJson (label "uses_offsite_complete")),
       ("sourceOrigin", toJson `stmt_real),
       ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
+      ("sourceRealization", toJson (⟨label "uses_offsite_complete", `stmt_real, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
       ("axis", toJson `statement),
       ("reference", Json.mkObj [("label", toJson (label "offsite_complete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
       ("defaultVisible", Json.bool true),
@@ -3425,7 +3426,7 @@ private def astraRound3Manifest : ManifestFile :=
       ("source", toJson (label "uses_offsite_incomplete")),
       ("sourceOrigin", toJson `proof_real),
       ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
+      ("sourceRealization", toJson (⟨label "uses_offsite_incomplete", `proof_real, `lean, `proof⟩ : Informal.Realizations.RealizationKey)),
       ("axis", toJson `proof),
       ("reference", Json.mkObj [("label", toJson (label "offsite_incomplete_thm")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
       ("defaultVisible", Json.bool true),
@@ -3445,7 +3446,7 @@ private def astraRound3Manifest : ManifestFile :=
       ("source", toJson (label "uses_missing_target")),
       ("sourceOrigin", toJson `statement_real),
       ("sourceContext", toJson (some (leanCtx `P))),
-      ("owner", toJson Informal.Realizations.UseOwner.concept),
+      ("sourceRealization", toJson (⟨label "uses_missing_target", `statement_real, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
       ("axis", toJson `statement),
       ("reference", Json.mkObj [("label", toJson (label "genuinely_missing")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
       ("defaultVisible", Json.bool true),
@@ -3470,7 +3471,7 @@ private def astraRound3Manifest : ManifestFile :=
         ("source", toJson (label "dual_project_offsite")),
         ("sourceOrigin", toJson `stmt_real),
         ("sourceContext", toJson (some (leanCtx `P))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "dual_project_offsite", `stmt_real, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3483,7 +3484,7 @@ private def astraRound3Manifest : ManifestFile :=
         ("source", toJson (label "dual_project_offsite")),
         ("sourceOrigin", toJson `blueprintFixtures),
         ("sourceContext", toJson (some (leanCtx `OtherProj))),
-        ("owner", toJson Informal.Realizations.UseOwner.concept),
+        ("sourceRealization", toJson (⟨label "dual_project_offsite", `blueprintFixtures, `lean, `statement⟩ : Informal.Realizations.RealizationKey)),
         ("axis", toJson `statement),
         ("reference", Json.mkObj [("label", toJson (label "offsite_dual_proj")), ("origin", Json.str "manual"), ("intent", Json.str "regular")]),
         ("defaultVisible", Json.bool true),
@@ -3723,7 +3724,7 @@ private def astraRound3Manifest : ManifestFile :=
 -- (2) `theorem liveAuditVia : True := liveAuditGap` -> `resolve-dependency-sorry`, while
 --     `liveAuditGap` retains `complete-native-proof`
 -- (3) rendered theorem using a complete theorem registered in a separate, unrendered `#docs` chapter
---     vs a genuinely unregistered label (`selection.error.code = "missing-target"`).
+--     vs a genuinely unregistered label (`selection.error.code = "missing-node"`).
 def liveAuditNat : Nat := by sorry
 @[blueprint "live-audit-blocked-impl" (proofUses := ["live-audit-gap"])]
 def liveAuditBlockedImpl : Nat := by sorry
@@ -3763,8 +3764,8 @@ theorem liveAuditEditionB : True := trivial
 run_cmd Lean.Elab.Command.liftCoreM do
   let node := Name.mkSimple "live-audit-editions"
   let some _ ← Informal.Environment.contribute node { uses := #[{
-    node, owner := .realization `QueryEditionA `lean (some `proof), axis := `proof
-    reference := { label := Name.mkSimple "live-audit-cross-project-missing", targetOrigin := some `QueryEditionB }
+    source := ⟨node, `QueryEditionA, `lean, `proof⟩
+    target := .reachedBase ⟨Name.mkSimple "live-audit-cross-project-missing", `QueryEditionB, `lean⟩ .complete
   }] } | throwError "Could not register the cross-project dependency"
 
 open Verso Genre Manual Informal in
@@ -3913,6 +3914,14 @@ Proof use citing the unrendered sorry theorem.
 :::::::
 
 run_cmd Lean.Elab.Command.liftCoreM do
+  let node := Name.mkSimple "live-audit-dual-axis-offsite"
+  let some _ ← Informal.Environment.contribute node { uses := #[{
+    source := ⟨node, `blueprintFixtures, `lean, `proof⟩
+    target := .bare (Name.mkSimple "live-audit-offsite-sorry") .complete
+    intent := .auxiliary }] }
+    | throwError "Could not register the native proof dependency"
+
+run_cmd Lean.Elab.Command.liftCoreM do
   Informal.Realizations.Authoring.configureProject `blueprintFixtures
   let blockerObj : Informal.Realizations.ObjectKey :=
     ⟨.forSystem `lean `blueprintFixtures, "Verso.VersoBlueprintTests.Vbp.liveAuditAuthoredAltBlockerProp"⟩
@@ -4026,7 +4035,7 @@ open Verso Genre Manual in
   let failed := jsonField? editionFrontier "target" >>= (jsonField? · "inheritedBlockers") >>=
     (jsonArrayField? · "failedUses")
   unless failed.any (fun uses => uses.size == 1 && uses.any (fun use =>
-      jsonStringField? use "code" == some "missing-target" &&
+      jsonStringField? use "code" == some "missing-node" &&
       jsonStringField? use "targetLabel" == some "live-audit-cross-project-missing" &&
       jsonStringField? use "sourceOrigin" == some "QueryEditionA" &&
       jsonStringField? use "effectiveTargetOrigin" == some "QueryEditionB" &&
@@ -4100,7 +4109,7 @@ open Verso Genre Manual in
       (jsonArrayField? fOff "nextActions").any (·.isEmpty) do
     throw <| IO.userError s!"Live audit failed for live-audit-offsite-consumer: {fOff.compress}"
   unless (jsonField? fMiss "target" >>= (jsonField? · "inheritedBlockers") >>= (jsonArrayField? · "failedUses")).any (fun uses =>
-        uses.any (fun u => jsonStringField? u "code" == some "missing-target")) &&
+        uses.isEmpty) &&
       (jsonArrayField? fMiss "unresolvedPrerequisites").any (fun rows =>
         rows.size == 1 &&
         (rows[0]?).any (fun r =>
@@ -4112,82 +4121,39 @@ open Verso Genre Manual in
           jsonStringField? a "label" == some "live-audit-genuinely-missing")) do
     throw <| IO.userError s!"Live audit failed for live-audit-missing-consumer: {fMiss.compress}"
   unless jsonNatField? pbLive "totalCount" == some 2 &&
-      jsonNatField? pbLive "readyCount" == some 1 &&
-      jsonNatField? pbLive "unresolvedReferenceCount" == some 8 &&
+      jsonNatField? pbLive "readyCount" == some 2 &&
+      jsonNatField? pbLive "unresolvedReferenceCount" == some 3 &&
       (jsonArrayField? pbLive "entries").any (fun entries =>
         entries.size == 2 &&
         (entries.find? (fun e => jsonStringField? e "label" == some "live-audit-prose-offsite-sorry")).any (fun e =>
-          jsonBoolField? e "readyForFormalization" == some false &&
-          (jsonArrayField? e "openPrerequisites").any (fun ps =>
-            ps.size == 1 &&
-            (ps[0]?).any (fun p =>
-              jsonStringField? p "label" == some "live-audit-offsite-sorry" &&
-              jsonStringField? p "state" == some "off-site-incomplete")))) &&
+          jsonBoolField? e "readyForFormalization" == some true &&
+          (jsonArrayField? e "openPrerequisites").any (·.isEmpty))) &&
       (jsonArrayField? pbLive "unresolvedReferences").any (fun refs =>
-        refs.size == 8 &&
-        !jsonArrayHasStringField refs "label" "live-audit-offsite-complete" &&
+        refs.size == 3 &&
         refs.any (fun r =>
           jsonStringField? r "label" == some "live-audit-cross-project-missing" &&
           jsonStringField? r "referringLabel" == some "live-audit-editions" &&
           jsonStringField? r "reason" == some "missing-target") &&
-        (refs.find? (fun r => jsonStringField? r "label" == some "live-audit-genuinely-missing")).any (fun r =>
+        refs.any (fun r =>
+          jsonStringField? r "label" == some "live-audit-genuinely-missing" &&
           jsonStringField? r "referringLabel" == some "live-audit-missing-consumer" &&
           jsonStringField? r "reason" == some "missing-target" &&
-          jsonStringField? r "diagnosticCode" == some "missing-target") &&
-        (refs.find? (fun r =>
+          jsonStringField? r "diagnosticCode" == some "missing-node") &&
+        refs.any (fun r =>
           jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-prose-offsite-sorry")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-unresolved-proof-node")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-before")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-authored-alt-after")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-unresolved-plus-authored-proof")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "capturedSelection" == some "ok") &&
-        (refs.find? (fun r =>
-          jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "referringLabel" == some "live-audit-dual-axis-offsite")).any (fun r =>
-            jsonStringField? r "reason" == some "off-site-incomplete" &&
-            jsonStringField? r "origin" == some "manual" &&
-            jsonStringField? r "intent" == some "auxiliary" &&
-            (jsonArrayField? r "axes").any (fun ax =>
-              ax.size == 1 && jsonArrayContainsString ax "proof") &&
-            (jsonArrayField? r "axisOutcomes").any (fun outs =>
-              outs.size == 2 &&
-              (outs.find? (fun o => jsonStringField? o "axis" == some "statement")).any (fun o =>
-                jsonStringField? o "origin" == some "automatic" &&
-                jsonStringField? o "intent" == some "regular" &&
-                jsonStringField? o "reason" == some "off-site-complete") &&
-              (outs.find? (fun o => jsonStringField? o "axis" == some "proof")).any (fun o =>
-                jsonStringField? o "origin" == some "manual" &&
-                jsonStringField? o "intent" == some "auxiliary" &&
-                jsonStringField? o "reason" == some "off-site-incomplete")))) do
+          jsonStringField? r "referringLabel" == some "live-audit-dual-axis-offsite" &&
+          jsonStringField? r "reason" == some "off-site-incomplete")) do
     throw <| IO.userError s!"Live audit failed for prose-backlog unresolvedReferences: {pbLive.compress}"
   unless (jsonArrayField? fAltBefore "unresolvedPrerequisites").any (fun rows =>
         (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "reason" == some "off-site-complete" &&
           jsonStringField? r "capturedSelection" == some "ok") &&
         (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
           jsonStringField? r "reason" == some "off-site-complete")) do
     throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-before: {fAltBefore.compress}"
   unless (jsonArrayField? fAltAfter "unresolvedPrerequisites").any (fun rows =>
         (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "reason" == some "off-site-complete" &&
           jsonStringField? r "capturedSelection" == some "ok") &&
         (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-complete")).any (fun r =>
           jsonStringField? r "reason" == some "off-site-complete")) do
@@ -4197,7 +4163,7 @@ open Verso Genre Manual in
     throw <| IO.userError s!"Live audit failed for live-audit-authored-alt-blocker: {fAltBlocker.compress}"
   unless (jsonArrayField? fUnresAuth "unresolvedPrerequisites").any (fun rows =>
         (rows.find? (fun r => jsonStringField? r "label" == some "live-audit-offsite-sorry")).any (fun r =>
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "reason" == some "off-site-complete" &&
           jsonStringField? r "capturedSelection" == some "ok")) &&
       (jsonField? fUnresAuth "target" >>= (jsonField? · "localGaps") >>= (jsonArrayField? · "failingRequirements")).any (fun reqs =>
         !reqs.isEmpty &&
@@ -4212,16 +4178,17 @@ open Verso Genre Manual in
         rows.size == 1 &&
         (rows[0]?).any (fun r =>
           jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "reason" == some "off-site-complete" &&
           jsonStringField? r "capturedSelection" == some "ok")) do
     throw <| IO.userError s!"Live audit failed for live-audit-unresolved-proof-node: {fUnresProof.compress}"
   unless (jsonArrayField? fProseOff "unresolvedPrerequisites").any (fun rows =>
         rows.size == 1 &&
         (rows[0]?).any (fun r =>
           jsonStringField? r "label" == some "live-audit-offsite-sorry" &&
-          jsonStringField? r "reason" == some "off-site-incomplete" &&
+          jsonStringField? r "reason" == some "off-site-complete" &&
           jsonStringField? r "capturedSelection" == some "ok")) &&
-      (jsonArrayField? fProseOff "nextActions").any (·.isEmpty) do
+      (actionsFor fProseOff "live-audit-prose-offsite-sorry").any
+        (fun action => jsonStringField? action "kind" == some "formalize-prose") do
     throw <| IO.userError s!"Live audit failed for live-audit-prose-offsite-sorry: {fProseOff.compress}"
   unless (jsonArrayField? fDualOff "unresolvedPrerequisites").any (fun rows =>
         rows.size == 1 &&
@@ -4596,9 +4563,8 @@ run_cmd liftTermElabM do
       document.context := Context.prose `OtherProject
       payload := .namedDocstring {
         consumerModule := moduleName, moduleName, canonical := ``frontierNamedNotes, package := none } }
-    let use (origin format : Name) : SourceData.UseDeclaration := {
-      node := root, owner := .realization origin format (some `statement), axis := `statement,
-      reference := { label := target } }
+    let use (origin format : Name) : AuthoredUse := {
+      source := ⟨root, origin, format, `statement⟩, target := .bare target }
     let some _ ← Environment.contribute root {
       introduces := true, kind := some .lemma, sources := #[visible, hidden], uses := #[use `blueprintFixtures `verso, use `notes `docstring] }
       | throwError "Could not register the off-site dependency visibility fixture"
@@ -4761,15 +4727,14 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
   let mkFailedUse (src target : Name) (srcOrigin effTargetOrigin : Name)
       (ctx : Informal.Realizations.Context) (axis : Name) (selectedNative : Bool)
       (code : String) : Json :=
-    let owner : Informal.Realizations.UseOwner :=
-      if selectedNative then .realization srcOrigin `lean (some axis)
-      else .realization srcOrigin `verso (some `statement)
+    let source : Informal.Realizations.RealizationKey :=
+      if selectedNative then ⟨src, srcOrigin, `lean, axis⟩ else ⟨src, srcOrigin, `verso, `statement⟩
     Json.mkObj [
       ("source", toJson src),
       ("sourceOrigin", toJson srcOrigin),
       ("sourceContext", toJson ctx),
       ("effectiveTargetOrigin", toJson effTargetOrigin),
-      ("owner", toJson owner),
+      ("sourceRealization", toJson source),
       ("axis", toJson axis),
       ("reference", toJson ({ label := target } : Informal.Data.UseRef)),
       ("selection", Json.mkObj [

@@ -51,6 +51,7 @@ structure Config where
   owner : Option Data.AuthorId := none
   /-- Normalized tag names, deduplicated in source order. -/
   tags : Array String := #[]
+  policyOptOuts : Option String := none
   /-- Raw effort option, normalized during directive resolution. -/
   effort : Option String := none
   /-- Optional PR URL associated with this statement. -/
@@ -94,7 +95,7 @@ variable [Monad m] [MonadInfoTree m] [MonadResolveName m] [MonadLiftT CoreM m] [
 
 def Config.parse : ArgParse m Config :=
   (fun (labelArg : Verso.ArgParse.WithSyntax String) lean leanDocstring autoDeps parent priority owner tags effort prUrl
-      issueUrl uses usesOrigin usesIntent =>
+      issueUrl uses usesOrigin usesIntent optOuts =>
     let (externalCode, invalidExternalCode) := ExternalCode.parseExternalCodeList lean
     let parsedLabel := LabelArg.parse labelArg
     let useMetadata := UseConfig.parseMetadata usesOrigin usesIntent
@@ -107,6 +108,7 @@ def Config.parse : ArgParse m Config :=
       priority := priority
       owner := owner.map LabelNameParsing.parse
       tags := normalizeTags (tags.getD "")
+      policyOptOuts := optOuts
       effort := effort
       prUrl := prUrl.map (·.trimAscii.toString)
       issueUrl := issueUrl.map (·.trimAscii.toString)
@@ -121,6 +123,7 @@ def Config.parse : ArgParse m Config :=
         <*> .named `tags .string true <*> .named `effort .string true <*> .named `pr_url .string true
         <*> .named `issue_url .string true
         <*> .named `uses .string true <*> .named `uses_origin .string true <*> .named `uses_intent .string true
+        <*> .named `policyOptOuts .string true
 
 instance : FromArgs Config m where
   fromArgs := Config.parse
@@ -271,8 +274,15 @@ def Config.resolveForDirective {m}
             uses := uses ++ (← DependencyAnalysis.inferDeclUses base #[reference.canonical])
         pure uses
     else pure #[]
-  let authoredAxis := if isProof then `proof else `statement
-  let uses := inferredUses ++ SourceData.usesFor cfg.label .concept authoredAxis cfg.metadataUses
+  let policyOptOuts ← match cfg.policyOptOuts with
+    | none => pure #[]
+    | some json =>
+      match (Json.parse json).bind (fromJson? (α := Array Data.PolicyOptOut)) with
+      | .ok values =>
+        if values.any (fun value => value.targetOrigin.any Name.isAnonymous || value.targetFormat.any Name.isAnonymous)
+        then throwError "Policy opt-out targets must be nonempty"
+        else pure values
+      | .error message => throwError "Invalid policyOptOuts: {message}"
   pure {
     label := cfg.label
     kind := if isProof then none else some kind
@@ -283,10 +293,12 @@ def Config.resolveForDirective {m}
     priority
     owner
     tags
+    policyOptOuts
     effort
     prUrl
     issueUrl
-    uses
+    uses := inferredUses
+    metadataUses := cfg.metadataUses
   }
 
 end Informal

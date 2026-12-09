@@ -393,14 +393,10 @@ private def ordinaryNativeRealizationsFromReport (report : Json) : Array NativeR
 
 private def useSelectsNativeRealization (use : Json) (models : Array NativeRealizationInfo) : Bool := Id.run do
   unless jsonBoolField? use "selectedByOrdinaryNative" == some true do return false
-  let .ok axis := use.getObjValAs? Name "axis" | return false
-  let .ok owner := use.getObjValAs? Informal.Realizations.UseOwner "owner" | return false
+  let .ok source := use.getObjValAs? Informal.Realizations.RealizationKey "sourceRealization" | return false
   let some context := jsonField? use "sourceContext" | return false
-  let .ok sourceOrigin := use.getObjValAs? Name "sourceOrigin" | return false
   return jsonStringField? context "system" == some "lean" &&
-    models.any fun model =>
-      context == model.context && sourceOrigin == model.key.origin &&
-      Informal.Validation.NativeLean.roleOwnsAxis model.key.role axis && owner.selects model.key
+    models.any fun model => context == model.context && source == model.key
 
 private structure OffSiteUseInfo where
   priority : Nat
@@ -423,8 +419,8 @@ private def serializedLabelMatches (rawLabel? : Option Json) (target : Name) : B
 
 /-- Classify one authored axis (`statement` or `proof`) of an edge whose target
 is absent from `manifest.nodes` using Capture's published per-use selection
-outcomes (`selection`, `selectionComplete`, `unfinishedRequirements`). Only
-`selection.error.code == "missing-target"` produces `reason = "missing-target"`. -/
+outcomes (`selection`, `selectionComplete`, `unfinishedRequirements`). A missing
+concept produces `reason = "missing-target"`. -/
 private def classifyOffSiteUseForAxis (sourceRow : NodeRow) (targetLabel : Name)
     (axis : String) : OffSiteUseInfo := Id.run do
   let some assessment := sourceRow.assessment
@@ -435,7 +431,7 @@ private def classifyOffSiteUseForAxis (sourceRow : NodeRow) (targetLabel : Name)
     jsonBoolField? use "defaultVisible" == some true &&
       serializedLabelMatches (ref?.bind (jsonField? · "label")) targetLabel &&
       jsonStringField? use "axis" == some axis
-  let mut hasMissingTarget := false
+  let mut missingTargetCode : Option String := none
   let mut hasMissingUseOwner := false
   let mut otherErrCode? : Option String := none
   let mut okCount : Nat := 0
@@ -447,8 +443,8 @@ private def classifyOffSiteUseForAxis (sourceRow : NodeRow) (targetLabel : Name)
     let some selection := jsonField? use "selection" | continue
     if let some err := jsonField? selection "error" then
       let code? := jsonStringField? err "code"
-      if code? == some "missing-target" then
-        hasMissingTarget := true
+      if code? == some Informal.Realizations.DiagnosticCode.missingNode || code? == some "missing-target" then
+        missingTargetCode := code?
       else if code? == some "missing-use-owner" then
         hasMissingUseOwner := true
       else
@@ -463,12 +459,12 @@ private def classifyOffSiteUseForAxis (sourceRow : NodeRow) (targetLabel : Name)
           unfinishedKeys := unfinishedKeys ++ (jsonArrayField? use "unfinishedRequirements").getD #[]
       | none =>
           anyOkUnverified := true
-  if hasMissingTarget then
+  if let some code := missingTargetCode then
     return {
       priority := 3
       reason := "missing-target"
       capturedSelection := "error"
-      diagnosticCode? := some "missing-target"
+      diagnosticCode? := some code
     }
   else if anyOkUnfinished then
     return {

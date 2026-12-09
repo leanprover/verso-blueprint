@@ -66,22 +66,37 @@ private def useIntentTag : Data.UseIntent → String
   | .auxiliary => "auxiliary"
   | .technical => "technical"
 
-def useOwner : UseOwner → Json
-  | .concept => tagged "concept" #[]
-  | .realization origin format role =>
-    tagged "realization" #[name origin, name format, (role.map name).getD .null]
+def authoredTarget : AuthoredTarget → Json
+  | .bare label demand => tagged "bare" #[name label, name demand.axis]
+  | .reachedBase base demand =>
+    tagged "reached-base" #[name base.node, name base.origin, name base.format, name demand.axis]
+  | .exact key => tagged "exact" #[realizationKey key]
 
-/-- Bind exact use targets and resolved contracts. Unresolved selections retain
-their diagnostic code and producer identities independently of display text. -/
-def selectedUse (source : Name) (sourceOrigin : Option Name) (sourceContext : Option Context) (owner : UseOwner)
-    (axis : Name) (reference : Data.UseRef) (selected : Except Diagnostic (Array RequirementKey)) : Json :=
+def authoredUse (use : AuthoredUse) : Json :=
+  tagged "authored-use" #[realizationKey use.source, authoredTarget use.target,
+    .str (useOriginTag use.origin), .str (useIntentTag use.intent)]
+
+/-- Preserve the v6 native selection fields for a Lean label or reached Lean
+base. Exact selectors also bind their full destination. -/
+def selectedUse (base : RealizationBase) (role : Option Name) (sourceContext : Context)
+    (axis : Name) (target : AuthoredTarget) (origin : Data.UseOrigin) (intent : Data.UseIntent)
+    (selected : Except Diagnostic (Array RequirementKey)) : Json :=
   let selection := match selected with
     | .ok keys => tagged "selected" #[.arr (keys.map requirementKey)]
     | .error diagnostic => tagged "unresolved" #[.str diagnostic.code, .arr (diagnostic.provenance.map provenance)]
-  tagged "selected-use" #[
-    name source, (sourceOrigin.map name).getD .null, (sourceContext.map context).getD .null, useOwner owner,
-    name axis, name reference.label, ((reference.effectiveTargetOrigin sourceOrigin).map name).getD .null, .str (useOriginTag reference.origin),
-    .str (useIntentTag reference.intent), selection]
+  let targetOrigin := match target with
+    | .bare .. => base.origin
+    | .reachedBase reached _ => reached.origin
+    | .exact key => key.origin
+  let exact := match target with
+    | .exact _ => #[authoredTarget target]
+    | .reachedBase reached _ => if reached.format == `lean then #[] else #[authoredTarget target]
+    | .bare .. => #[]
+  tagged "selected-use" (#[
+    name base.node, name base.origin, context sourceContext,
+    tagged "realization" #[name base.origin, name base.format, (role.map name).getD .null],
+    name axis, name target.node, name targetOrigin,
+    .str (useOriginTag origin), .str (useIntentTag intent), selection] ++ exact)
 
 def document (value : Document) : Json :=
   tagged "document" #[documentKey value.key, name value.format, Json.str value.text]

@@ -130,12 +130,9 @@ private def isBlueprintAttrRef (expectedDecl : Name) (expectedKind : Informal.Da
       | some statement => statement.hasBody
       | none => false
     let lateDocstringDidNotFill :=
-      match lateDocstringNode.proseView `blueprintFixtures `verso `statement with
-      | some statement =>
-        !statement.hasBody &&
-          (lateDocstringNode.usesOn `statement).map (·.label) ==
-            #[Name.mkSimple "attr.hybrid.verso_docstring"]
-      | none => false
+      (lateDocstringNode.proseView `blueprintFixtures `verso `statement).isNone &&
+        (lateDocstringNode.usesOn `statement).map (·.label) ==
+          #[Name.mkSimple "attr.hybrid.verso_docstring"]
     pure <|
       bodyWasPersisted &&
       (match versoDoc? with | some (.inr _) => true | _ => false) &&

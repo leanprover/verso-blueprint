@@ -19,7 +19,8 @@ This is not an admitted validation registry: source facts and rendered snapshots
 cannot establish proof completion. Destinations and scopes remain explicit. -/
 structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
-  uses : Array SourceData.UseDeclaration := #[]
+  uses : Array Realizations.AuthoredUse := #[]
+  planning : Array (Realizations.RealizationKey × Realizations.Context) := #[]
   nativeAssociations : Array SourceData.NativeAssociation := #[]
   /-- The module that introduced the label. An authored introduction takes precedence. -/
   ownerModule : Name := .anonymous
@@ -30,25 +31,6 @@ deriving Repr, Inhabited
 /-- Shared metadata for the validation model; source inventory is collected separately. -/
 def NodeInventory.toConcept (node : NodeInventory) (label : Name) (title : String) : Realizations.Node :=
   { toNodeMetadata := node.toNodeMetadata, label, title }
-
-/-- Before capture, a native association or inline source may own any role on its base.
-Hide a use only when every possible matching source is a named docstring. -/
-def NodeInventory.defaultVisibleUses (node : NodeInventory) : Array SourceData.UseDeclaration :=
-  node.uses.filter fun use =>
-    match use.owner with
-    | .concept => true
-    | .realization origin format role =>
-      let matchesBase (base : Realizations.RealizationBase) :=
-        base.origin == origin && base.format == format
-      let matchesSource (source : SourceData.SourceSelection) :=
-        matchesBase source.destination.realization &&
-          match source.destination.role with
-          | some sourceRole => role.all (· == sourceRole) &&
-              Validation.NativeLean.roleOwnsAxis sourceRole use.axis
-          | none => source.payload matches .leanInline _
-      let matching := node.sources.filter matchesSource
-      matching.isEmpty || matching.any (! ·.isNamedDocstring) ||
-        node.nativeAssociations.any (fun association => matchesBase association.realization)
 
 /-- Prefer the producing project's source on a default facet. Otherwise a sole
 candidate can provide the default, with competing choices left ambiguous. -/
@@ -82,20 +64,20 @@ private def uniqueSource (sources : Array SourceData.SourceSelection) :
   | #[source] => some source
   | _ => none
 
-/-- A named authored prose view, with an empty placeholder for dependency-only roles. -/
+/-- A named authored prose view. Empty planning sources supply no body. -/
 def NodeInventory.proseView (node : NodeInventory) (origin format role : Name) : Option InformalBody :=
-  let bodies := (node.proseSources role).filterMap fun source => do
+  (node.proseSources role).findSome? fun source => do
     guard (source.destination.realization.origin == origin && source.format == format)
-    proseBody? source
-  bodies.find? (·.hasBody) <|> bodies[0]? <|>
-    (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
+    let body ← proseBody? source
+    guard body.hasBody
+    return body
 
 def NodeInventory.authoredProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
   (uniqueSource (node.defaultProseCandidates role)).bind proseBody?
 
-/-- The default authored prose or dependency placeholder for a role. -/
+/-- The selected authored prose for this role. -/
 def NodeInventory.defaultProseView (node : NodeInventory) (role : Name) : Option InformalBody :=
-  node.authoredProseView role <|> (if node.defaultVisibleUses.any (·.axis == role) then some default else none)
+  node.authoredProseView role
 
 private def NodeInventory.docstringCandidates (node : NodeInventory)
     (accept : SourceData.ProviderPayload → Bool) : Array SourceData.SourceSelection :=
@@ -130,23 +112,39 @@ def NodeInventory.hasAuthoredStatementBody (node : NodeInventory) : Bool :=
 no authored statement body takes precedence. -/
 def NodeInventory.defaultAdoptedStatement? (node : NodeInventory) :
     Option SourceData.SourceSelection :=
-  if node.hasAuthoredStatementBody then none
+  if !(node.defaultProseCandidates `statement).isEmpty then none
   else node.adoptedStatement?
 
 /-- Effective default curated prose source for a role, matching the statement
 and proof renderers. -/
 def NodeInventory.defaultCuratedSource? (node : NodeInventory) (role : Name) :
     Option SourceData.SourceSelection :=
-  uniqueSource (node.defaultProseCandidates role) <|>
-    if role == `statement then node.defaultAdoptedStatement? <|> node.ownDocstringStatement?
-    else none
+  let candidates := node.defaultProseCandidates role
+  if !candidates.isEmpty then uniqueSource candidates
+  else if role == `statement then
+    let attached := node.attachedDocstringCandidates
+    uniqueSource (if attached.isEmpty then node.ownDocstringCandidates else attached)
+  else none
+
+/-- Projection for the concept graph. Exact authored uses remain available even
+when their edition is excluded from the default presentation. -/
+def NodeInventory.hiddenSourceKeys (node : NodeInventory) : Std.HashSet Realizations.RealizationKey :=
+  let defaultAdoption := (node.defaultAdoptedStatement?).bind SourceData.SourceSelection.roleKey?
+  node.sources.foldl (init := {}) fun out source =>
+    match source.roleKey? with
+    | some key =>
+      if source.isNamedDocstring || ((source.payload matches .attachedDocstring _) && defaultAdoption != some key)
+      then out.insert key else out
+    | none => out
+
+def NodeInventory.defaultVisibleUses (node : NodeInventory) : Array Realizations.AuthoredUse :=
+  let hidden := node.hiddenSourceKeys
+  (node.uses ++ node.sources.flatMap SourceData.SourceSelection.adoptedUses).filter fun use =>
+    !hidden.contains use.source
 
 /-- Effective edge metadata for presentation, merged by target label. -/
 def NodeInventory.usesOn (node : NodeInventory) (role : Name) : Array UseRef :=
-  let explicitUses := (node.defaultVisibleUses.filter (·.axis == role)).map (·.reference)
-  let adopted := if role == `statement then node.defaultAdoptedStatement?.bind (·.adoption) else none
-  let adoptedUses := (adopted.map (·.directUses)).getD #[]
-  UseRef.mergeByLabel #[] (explicitUses ++ adoptedUses)
+  UseRef.mergeByLabel #[] ((node.defaultVisibleUses.filter (·.sourceAxis == role)).map (·.reference))
 
 /-- Native source snapshots at one presentation placement, across all realizations.
 The original association inventory retains the realization and context. -/

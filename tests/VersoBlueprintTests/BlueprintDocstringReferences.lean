@@ -23,16 +23,15 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let state := Informal.Environment.informalExt.getState (← getEnv)
   let some node := state.inventory.get? (Name.mkSimple "attr.doc.source") | return false
   let some statement := node.ownDocstringStatement? | return false
-  let some proof := node.proseView `blueprintFixtures `verso `proof | return false
   let some late := state.inventory.get? (Name.mkSimple "attr.doc.late") | return false
   pure <|
-    statement.ownDocstring.isSome && !proof.hasBody &&
+    statement.ownDocstring.isSome && (node.proseView `blueprintFixtures `verso `proof).isNone &&
     node.usesOn `statement == #[
       { label := Name.mkSimple "attr.doc.target", intent := .technical },
       { label := Name.mkSimple "attr.doc.automatic", origin := .automatic, intent := .auxiliary }
     ] &&
       node.usesOn `proof == #[{ label := Name.mkSimple "attr.doc.proof" }] &&
-    (late.proseView `blueprintFixtures `verso `statement).any (fun body => !body.hasBody) &&
+    (late.proseView `blueprintFixtures `verso `statement).isNone &&
     (late.usesOn `statement).map (·.label) == #[Name.mkSimple "attr.doc.target"] &&
     (state.nodeRegistrations.getD (Name.mkSimple "attr.doc.source") {}).localRegistrations.isEmpty && state.activeDirective.isNone
 
@@ -189,7 +188,8 @@ run_cmd liftTermElabM do
   let graph := (Informal.Graph.buildModel snapshot #[adopted]).finish "adopted-docstring" {}
   unless !(adoptedNode.uses.any (·.reference.label == target)) &&
       adoptedNode.usesOn `statement == #[expected] && use.axis == `statement &&
-      use.reference == expected && use.selected.isOk &&
+      use.reference == expected && use.use.source == (adoptedNode.adoptedStatement?.bind
+        SourceData.SourceSelection.roleKey?).getD default &&
       graph.edges.any (fun edge => edge.source == target && edge.target == adopted &&
         edge.axes == #[Informal.Graph.EdgeAxis.statement]) &&
       !(graph.nodes.any (·.label == Name.mkSimple "attr.doc.link")) do
@@ -325,10 +325,10 @@ The authored override is the visible statement.
 
 #docs (Genre.Manual) splitAuthoredOverAdoptedUses "Split authored statement and adoption" :=
 :::::::
-:::definition "attr.doc.splitOverride" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (uses := "attr.doc.automatic")
+:::definition "attr.doc.splitOverride" (lean := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged") (leanDocstring := "Verso.VersoBlueprintTests.BlueprintAttribute.DocstringProvider.untagged")
 :::
 
-:::definition "attr.doc.splitOverride"
+:::definition "attr.doc.splitOverride" (uses := "attr.doc.automatic")
 The authored override is the visible statement.
 :::
 :::::::
@@ -347,7 +347,8 @@ run_cmd liftTermElabM do
     let uses := snapshot.uses.filter (·.source == label)
     unless node.hasAuthoredStatementBody && node.defaultAdoptedStatement?.isNone &&
         adoption.directUses.any (·.label == docstringTarget) && node.usesOn `statement == expected &&
-        uses.map (fun use => (use.axis, use.reference)) == #[(`statement, expected[0]!)] do
+        (snapshot.defaultVisibleUses label).map (fun use => (use.axis, use.reference)) == #[(`statement, expected[0]!)] &&
+        uses.any (fun use => use.reference.label == docstringTarget) do
       throwError "The composed authored statement {label} must keep only the explicit dependency"
     let widget ← buildFromCapture label (.ok snapshot)
     let html := (← widget.renderPreviewHtml).render
@@ -377,7 +378,7 @@ run_cmd liftTermElabM do
     let some node ← Informal.Environment.getNodeInventory? label
       | throwError "Missing the dependency control {label}"
     let expected : Data.UseRef := { label := target, intent }
-    let edges := snapshot.uses.filter (·.source == label)
+    let edges := snapshot.defaultVisibleUses label
     unless node.adoptedStatement?.isSome && node.defaultAdoptedStatement?.isSome == adopted &&
         node.usesOn `statement == #[expected] && edges.map (·.reference) == #[expected] do
       throwError "Unexpected selected dependency intent on {label}"

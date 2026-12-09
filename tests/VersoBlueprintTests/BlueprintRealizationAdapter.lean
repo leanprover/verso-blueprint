@@ -541,9 +541,16 @@ A locally checked proof with an authored prerequisite.
 :::
 
 :::proof "hidden.dependent" (uses := "hidden.admitted")
-The Blueprint proof requires the admitted theorem.
+The Blueprint proof cites the admitted theorem.
 :::
 :::::::
+
+run_cmd do
+  let dependent := Name.mkSimple "hidden.dependent"
+  discard <| Informal.Environment.contribute dependent {
+    uses := #[{
+      source := ⟨dependent, `blueprintFixtures, `lean, `proof⟩
+      target := .bare (Name.mkSimple "hidden.admitted") .complete }] }
 
 private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let observations ← obtain (← Capture.observe plan)
@@ -602,7 +609,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
     result.status == .blocked && result.diagnostics.any (·.code == "unfinished-prerequisite") &&
     assessment.nativeStatementComplete && assessment.nativeBodyComplete &&
     assessment.statementDependenciesComplete && !assessment.proofDependenciesComplete && !assessment.requiredComplete)
-    "The authored proof use must select the hidden theorem's unfinished proof requirement"
+    "The native proof use must select the hidden theorem's unfinished proof requirement"
 
 -- A legacy import exposes bodies. Retain the actual authored source plan, then
 -- observe against the same declarations at module-system server visibility.

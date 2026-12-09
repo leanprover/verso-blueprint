@@ -143,7 +143,7 @@ run_cmd liftTermElabM do
       { key := adoptedReview label, expected := .review `correspondence `MockReviewer } }
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let raw := Capture.Raw.ofState state
+  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let plan := Capture.plan raw
   let capture (plan : Capture.Plan) (readFile : System.FilePath → IO String := IO.FS.readFile) := do
     let observations ← obtain (← Capture.observe plan readFile)
@@ -305,7 +305,7 @@ run_cmd liftTermElabM do
       (node.proseView project `verso `statement).any (·.hasBody) &&
       node.adoptedStatement?.isSome)
     "Coexisting directive must retain both verso and docstring realizations with verso owning default display"
-  let raw := Capture.Raw.ofState state
+  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let plan := Capture.plan { raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }
   let observations ← obtain (← Capture.observe plan)
   let valid ← obtain (Capture.evaluate plan observations)
@@ -561,9 +561,8 @@ run_cmd liftTermElabM do
       | throwError "A standalone named docstring created a public concept"
     ensure (standalone.any (·.code == DiagnosticCode.namedDocstringMissingConcept))
       s!"Wrong standalone named-docstring rejection: {repr standalone}"
-    let scopedUse : SourceData.UseDeclaration := {
-      node := proofLabel, owner := .realization notes `docstring (some `proof), axis := `proof,
-      reference := { label := one } }
+    let scopedUse : AuthoredUse := {
+      source := proof.destination.keyFor `proof, target := .bare one .complete }
     for extension in #[({} : SourceData.Registration), { uses := #[scopedUse] }] do
       let some _ ← Environment.contribute proofLabel extension
         | throwError "An extension must be allowed to wait for concept evidence"
@@ -581,7 +580,7 @@ run_cmd liftTermElabM do
       | throwError "Independent concept registration did not compose with the named proof docstring"
     let completed ← obtain (← Capture.capture)
     ensure ((completed.registry.realization? (proof.destination.keyFor `proof)).any
-        (fun model => model.key.origin == notes && completed.namedDocstrings.contains model.key) &&
+        (fun model => model.key.origin == notes && completed.hiddenUseSources.contains model.key) &&
       (completed.verifiedDocstringBlocks? proof.selectedDocumentKey).isSome)
       s!"The forward proof docstring was not verified: {repr completed.diagnostics}"
 
@@ -614,7 +613,7 @@ run_cmd liftTermElabM do
       | throwError "An explicitly wrong source project was accepted"
     ensure (mismatch.any (·.contains DiagnosticCode.docstringSourceProjectMismatch))
       s!"Wrong source-project registration rejection: {repr mismatch}"
-    let raw := Capture.Raw.ofState state
+    let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
     let plan := Capture.plan { raw with nodes := raw.nodes.map fun (name, node) =>
       if name == one then (name, { node with sources := #[badProject] }) else (name, node) }
     let .error mismatch ← Capture.observe plan
@@ -625,9 +624,8 @@ run_cmd liftTermElabM do
     let root := `namedUseRoot
     let target := `namedUseTarget
     let rootSource := named root `statement
-    let use : SourceData.UseDeclaration := {
-      node := root, owner := .realization notes `docstring (some `statement), axis := `statement
-      reference := { label := target } }
+    let use : AuthoredUse := {
+      source := rootSource.destination.keyFor `statement, target := .bare target }
     for label in #[root, target] do
       let some _ ← Environment.contribute label { introduces := true, kind := some .theorem }
         | throwError "Could not register the independent concept {label}"
@@ -637,7 +635,7 @@ run_cmd liftTermElabM do
     let graph := (Graph.buildModel snapshot #[root]).finish "named-uses" {}
     let rendered := RenderNode.ofNode root rootInventory (assessment := some (snapshot.assessmentFor root))
     ensure (snapshot.uses.any (fun edge => edge.source == root && edge.reference.label == target &&
-        edge.owner == use.owner) && (Graph.capturedUses snapshot root `statement).isEmpty &&
+        edge.use.source == use.source) && (Graph.capturedUses snapshot root `statement).isEmpty &&
       graph.nodes.size == 1 && graph.edges.isEmpty &&
       (rootInventory.usesOn `statement).isEmpty && rendered.statementUses.isEmpty &&
       (rootInventory.defaultProseView `statement).isNone)
@@ -648,24 +646,23 @@ run_cmd liftTermElabM do
       destination.role := some `proof
       destination.realization.format := `verso
       payload := .prose { blocks := #[.para #[.text "A proof."]], sourceText := some "A proof." } }
-    let baseWide := { use with node := mixedRoles, owner := .realization notes `docstring none }
+    let namedUse := { use with source := namedStatement.destination.keyFor `statement }
     let some mixedInventory ← Environment.contribute mixedRoles {
-      introduces := true, kind := some .theorem, sources := #[namedStatement, authoredProof], uses := #[baseWide] }
+      introduces := true, kind := some .theorem, sources := #[namedStatement, authoredProof], uses := #[namedUse] }
       | throwError "Could not register the mixed prose roles"
     let mixedSnapshot ← obtain (← Capture.capture)
     let mixedGraph := (Graph.buildModel mixedSnapshot #[mixedRoles]).finish "mixed-prose-roles" {}
     ensure ((RenderNode.ofNode mixedRoles mixedInventory).statementUses.isEmpty &&
       (Graph.capturedUses mixedSnapshot mixedRoles `statement).isEmpty &&
       mixedGraph.edges.isEmpty &&
-      mixedSnapshot.uses.any (fun edge => edge.source == mixedRoles && edge.owner == baseWide.owner))
+      mixedSnapshot.uses.any (fun edge => edge.source == mixedRoles && edge.use.source == namedUse.source))
       "An authored proof must not expose a statement use owned only by a named docstring"
     let some native := state.inventory.get? (Name.mkSimple "mixedNativeControl") >>=
         fun inventory => inventory.nativeAssociations[0]?
       | throwError "Missing the compiled native implementation control"
     for (mixed, format, role, axis, visible) in #[
-        (`mixedBaseWideUse, `lean, none, `statement, true),
-        (`mixedImplementationUse, `lean, some `implementation, `proof, true),
-        (`mixedNamedStatementUse, `docstring, some `statement, `statement, false)] do
+        (`mixedImplementationUse, `lean, `implementation, `proof, true),
+        (`mixedNamedStatementUse, `docstring, `statement, `statement, false)] do
       let source := named mixed `statement
       let freshAssociation : SourceData.NativeAssociation := {
         realization := { source.destination.realization with format := `lean }
@@ -676,8 +673,9 @@ run_cmd liftTermElabM do
         id := { moduleName := ← getMainModule, producer := `mixedOwnerFixture, subject := mixed, site := 0, slot := 0 }
         label := mixed, priority := none, source := none
         nativeAssociations := #[freshAssociation] }
-      let use : SourceData.UseDeclaration := {
-        node := mixed, owner := .realization notes format role, axis, reference := { label := target } }
+      let use : AuthoredUse := {
+        source := ⟨mixed, notes, format, role⟩
+        target := .bare target (if axis == `proof then .complete else .statement) }
       let some inventory ← Environment.contributeRecord fact { sources := #[source], uses := #[use] }
         | throwError "Could not register mixed native and named-docstring owners"
       let preCaptureRendered := RenderNode.ofNode mixed inventory (assessment := none)
@@ -688,7 +686,7 @@ run_cmd liftTermElabM do
       let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == mixed)
         | throwError "Missing mixed-owner panel"
       ensure ((snapshot.nativeRealizationsFor mixed).any (·.key.role == `implementation) &&
-        snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.owner == use.owner) &&
+        snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.use.source == use.source) &&
         assessment.selectedLeanUseCount == (if visible then 1 else 0) &&
         assessment.statementDependenciesComplete == !(visible && axis == `statement) &&
         (Graph.capturedUses snapshot mixed axis).any (·.label == target) == visible &&
@@ -696,8 +694,8 @@ run_cmd liftTermElabM do
         (inventory.usesOn axis).any (·.label == target) == visible &&
         (if axis == `statement then preCaptureRendered.statementUses else preCaptureRendered.proofUses).any (·.label == target) == visible &&
         (if axis == `statement then rendered.statementUses else rendered.proofUses).any (·.label == target) == visible &&
-        (inventory.defaultProseView axis).isSome == visible)
-        s!"Incorrect named-docstring visibility for owner {repr use.owner}"
+        (inventory.defaultProseView axis).isNone)
+        s!"Incorrect named-docstring visibility for owner {repr use.source}"
   finally
     setEnv original
 
@@ -892,7 +890,7 @@ run_cmd liftTermElabM do
         let some node := state.inventory.get? label | throwError "Missing the composed docstring fixture"
         let choose (node : Data.NodeInventory) :=
           if first.ownDocstring.isSome then node.ownDocstringStatement? else node.adoptedStatement?
-        let plan := Capture.plan (Capture.Raw.ofState state)
+        let plan := Capture.plan ({ Capture.Raw.ofState state with optionPolicies := some #[] })
         if canonical then
           let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
           ensure ((choose node).any (·.selectedDocumentKey == first.selectedDocumentKey) &&

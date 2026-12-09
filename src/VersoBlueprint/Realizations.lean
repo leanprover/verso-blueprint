@@ -76,26 +76,39 @@ def RealizationKey.address (key : RealizationKey) : String :=
 
 instance : ToString RealizationKey := ⟨RealizationKey.address⟩
 
-/-- The source of a dependency within its concept. -/
-inductive UseOwner where
-  | concept
-  | realization (origin : Name) (format : Name) (role : Option Name := none)
+inductive UseDemand where
+  | statement
+  | complete
   deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
 
-def UseOwner.selects (owner : UseOwner) (key : RealizationKey) : Bool :=
-  match owner with
-  | .concept => true
-  | .realization origin format role =>
-    key.origin == origin && key.format == format && role.all (· == key.role)
+def UseDemand.axis : UseDemand → Name
+  | .statement => `statement
+  | .complete => `proof
 
-def UseOwner.origin? : UseOwner → Option Name
-  | .concept => none
-  | .realization origin .. => some origin
+/-- An authored selector, prior to resolving the destination in the assembled project. -/
+inductive AuthoredTarget where
+  | bare (label : Name) (demand : UseDemand := .statement)
+  | reachedBase (base : RealizationBase) (demand : UseDemand)
+  | exact (key : RealizationKey)
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
 
-def UseOwner.valid : UseOwner → Bool
-  | .concept => true
-  | .realization origin format role =>
-    !origin.isAnonymous && !format.isAnonymous && role.all (! ·.isAnonymous)
+def AuthoredTarget.node : AuthoredTarget → Name
+  | .bare node _ => node
+  | .reachedBase base _ => base.node
+  | .exact key => key.node
+
+structure AuthoredUse where
+  source : RealizationKey
+  target : AuthoredTarget
+  origin : Data.UseOrigin := .manual
+  intent : Data.UseIntent := .regular
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq, ToJson, FromJson
+
+def AuthoredUse.reference (use : AuthoredUse) : Data.UseRef :=
+  { label := use.target.node, origin := use.origin, intent := use.intent }
+
+def AuthoredUse.sourceAxis (use : AuthoredUse) : Name :=
+  if use.source.role == `implementation then `proof else use.source.role
 
 /-- Formats of direct compiled docstrings, distinguished from authored prose. -/
 def isDocstringFormat (format : Name) : Bool :=
@@ -118,6 +131,12 @@ structure TranslationKey where
   project : Name
   name : Name
   deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+
+/-- A policy-owned relation identity. Authored references may name reserved identities. -/
+def policyObligationNamespace : Name := `blueprint.policy.obligation
+
+/-- A policy-owned review requirement identity. -/
+def policyReviewNamespace : Name := `blueprint.policy.review
 
 structure ClaimKey where
   translation : TranslationKey
@@ -175,6 +194,19 @@ structure Diagnostic where
 
 /-! Shared identifiers for validation, source and capture diagnostics. -/
 namespace DiagnosticCode
+
+/-- Persisted authoring attempted to supply a provider-owned binding input. -/
+def reservedBindingInputName : String := "reserved-binding-input-name"
+
+/-- Invalid policy configuration or imported policy declaration. -/
+def invalidTranslationPolicy : String := "invalid-translation-policy"
+
+/-- More than one explicit translation can override this generated obligation. -/
+def ambiguousPolicyOverride : String := "ambiguous-policy-override"
+
+/-- An authored definition attempts to occupy a generated identity. -/
+def reservedPolicyIdentity : String := "reserved-policy-identity"
+
 
 /-- A validation obligation was retired while a surviving contract still names it. -/
 def retiredObligation : String := "retired-obligation"

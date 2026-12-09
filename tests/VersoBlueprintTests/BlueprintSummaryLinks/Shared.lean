@@ -168,6 +168,7 @@ and {uses "def:triage.12"}[].
 :::
 
 ```lean "thm:triage.main"
+@[blueprint "thm:triage.main" (docstring := false) (proofUses := ["def:triage.01"])]
 theorem summaryTriageMain : True := by
   sorry
 ```

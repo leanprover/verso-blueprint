@@ -487,7 +487,7 @@ private def selectDefaultStatement (node : Data.NodeInventory)
     ((node.authoredProseView `statement).map fun body =>
       StatementBlocksRef.authored (.ofBlocks body.blocks)).getD .none
   else
-    let key := (node.defaultAdoptedStatement? <|> node.ownDocstringStatement?).bind (docstringKey? verified)
+    let key := (node.defaultCuratedSource? `statement).bind (docstringKey? verified)
     (key.map StatementBlocksRef.docstring).getD .none
 
 /-- Project a node using native statuses accepted by each association's realization. -/

@@ -93,7 +93,7 @@ run_cmd liftTermElabM do
     Authoring.configureProject project
     Authoring.expectNative `flagExpectation label ``flagSpecification
     let state := Informal.Environment.informalExt.getState (← getEnv)
-    let raw := Capture.Raw.ofState state
+    let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
     let plan := Capture.plan { raw with nodes := #[(label, node)] }
     let observations ← obtain (← Capture.observe plan)
     let snapshot ← obtain (Capture.evaluate plan observations)

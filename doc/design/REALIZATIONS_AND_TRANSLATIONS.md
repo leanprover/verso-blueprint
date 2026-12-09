@@ -46,12 +46,10 @@ Grouped endpoints assert the authored joint connection; they imply no pairwise
 correspondences or automatic composition. Tags classify and do not supply policy.
 
 Semantic facets and `Requirement.scope` are removed. Raw `SourceSelection`s use
-`SourceDestination` roles. Authored uses carry an `axis` and a `UseOwner`
-selecting the concept or an origin and format with an optional role. Native
-associations carry presentation placements, which cannot override a checked
-declaration's semantic role. Capture projects sources to directly owned realizations. Preview
-facets, such as `PreviewCache.Facet`, remain presentation concepts; they are not
-independently assessed subobjects of a realization.
+`SourceDestination` roles. An authored use names an exact source realization
+and a bare label, reached base, or exact realization as its target. Capture
+resolves the selector within the source's formal system or prose origin and
+records the selected validation contracts for native dependency checks.
 
 ## Requirements, native support, and local judgments
 

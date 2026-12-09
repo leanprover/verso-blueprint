@@ -136,7 +136,7 @@ private def defaultUseSelectionDetails (snapshot : Realizations.Capture.Snapshot
   let registry := snapshot.registry
   let selectedUses := snapshot.uses.filter fun use =>
     use.source == mainDependentLabel && use.reference.label == label
-  let selectedSummary := selectedUses.map fun use => (use.context, use.owner, use.axis, use.selected)
+  let selectedSummary := selectedUses.map fun use => (use.context, use.use.source, use.axis, use.selected)
   let alternativeSummary := match registry.realization? unfinishedAlternativeProof with
     | some alternative => s!"role={alternative.key.role}, required={reprStr alternative.required}, documents={reprStr alternative.documents}"
     | none => "missing"

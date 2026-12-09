@@ -140,8 +140,9 @@ theorem customWitness : True := True.intro
 theorem customDependent : True := True.intro
 
 run_cmd discard <| Environment.contribute customDependentLabel {
-  uses := SourceData.usesFor customDependentLabel (.realization `assessmentSnapshot `lean (some `proof)) `proof
-    #[{ label := customNativeLabel, targetOrigin := some customBase.origin }] }
+  uses := #[{
+    source := ⟨customDependentLabel, `assessmentSnapshot, `lean, `proof⟩
+    target := .reachedBase customBase .complete }] }
 
 @[blueprint "assessment.mainDependent" (uses := ["assessment.statementProof"])
   (proofUses := ["assessment.statementProof"])]

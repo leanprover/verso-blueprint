@@ -9,7 +9,7 @@ import Lean.EnvExtension
 import VersoManual
 import VersoBlueprint.Data
 import VersoBlueprint.NodeAssembly
-import VersoBlueprint.Translations
+import VersoBlueprint.Realizations.Policy
 import VersoBlueprint.Validation.Lean
 
 namespace Informal.Environment
@@ -22,6 +22,18 @@ register_option verso.blueprint.project : String := {
   defValue := ""
   descr := "Explicit logical project for ordinary Blueprint sources and native associations"
 }
+
+register_option verso.blueprint.policies : String := {
+  defValue := ""
+  descr := "Project-wide Blueprint translation policies as a JSON array, with [] disabling the implicit policy"
+}
+
+def configuredProject (options : Options) : Option Name :=
+  let value := (verso.blueprint.project.get options).trimAscii.toString
+  let project := value.toName
+  if !project.isAnonymous && project.toString == value then some project else none
+
+initialize policyWarnings : EnvExtension NameSet ← registerEnvExtension (pure {})
 
 /--
 Elaboration-time builder for the single currently open directive.
@@ -37,7 +49,8 @@ structure DirectiveDraft extends Data.NodeContribution where
   /-- Whether this directive supplies an authored Verso body rather than only metadata or an adoption. -/
   hasAuthoredBody : Bool := true
   priority : Option String := none
-  uses : Array SourceData.UseDeclaration := #[]
+  uses : Array Realizations.AuthoredUse := #[]
+  metadataUses : Array Data.UseRef := #[]
 deriving Inhabited, Repr
 
 /-- Pure elaborated outputs returned by a directive body inside `withDirective`. -/
@@ -83,6 +96,9 @@ structure AuthoredBatch where
   requirements : Array Validation.Requirement := #[]
   reviews : Array Validation.ReviewJudgment := #[]
   reviewSelections : Array Validation.ReviewSelection := #[]
+  bindingInputs : Array Realizations.BindingInput := #[]
+  uses : Array Realizations.AuthoredUse := #[]
+  policies : Array Realizations.TranslationPolicy := #[]
 deriving Inhabited, Repr, DecidableEq
 
 /-- Persisted source recipe, never an admitted or checked model. -/
@@ -105,19 +121,33 @@ private def authoringIssue (code message : String) (provenance : Array Realizati
     Realizations.Diagnostic :=
   { code, subject := "authoring", message, provenance := Realizations.canonical provenance }
 
+/-- Observed source descriptors and mechanical contract inputs belong to their
+providers. Supplemental authoring inputs use their own namespaces. -/
+def AuthoringRecord.bindingInputIssues (record : AuthoringRecord) : Array Realizations.Diagnostic :=
+  record.authored.bindingInputs.filterMap fun input =>
+    if #[`source, `lean, `blueprint].any (·.isPrefixOf input.name) then
+      some (authoringIssue Realizations.DiagnosticCode.reservedBindingInputName
+        s!"Binding input '{input.name}' is reserved for a Blueprint provider" #[record.provenance])
+    else none
+
 /-- Check complete raw producer envelopes before any materialization. -/
 def authoringRecordIssues (records : Array AuthoringRecord) : Array Realizations.Diagnostic := Id.run do
   let mut issues := #[]
+  let mut byId : Std.HashMap Name (Array AuthoringRecord) := {}
   for record in records do
+    byId := byId.alter record.provenance.id fun bucket => some ((bucket.getD #[]).push record)
+    issues := issues ++ record.bindingInputIssues
     if record.provenance.generated || record.provenance.id.isAnonymous ||
         record.provenance.moduleName.isAnonymous || record.project.isAnonymous ||
         Realizations.blank record.provenance.source || record.authored.sources.any (! ·.valid) ||
         record.authored.references.any (fun (key, doc) => !key.valid || doc.any (! ·.valid)) ||
         record.nativeGoals.any (fun (node, expected) => node.isAnonymous || expected.isAnonymous) then
       issues := issues.push (authoringIssue "invalid-authoring" "Invalid source authoring envelope" #[record.provenance])
-    let bucket := records.filter (·.provenance.id == record.provenance.id)
-    if bucket.any (fun other => decide (other ≠ record)) then
-      issues := issues.push (authoringIssue Realizations.DiagnosticCode.producerCollision "Conflicting raw authoring envelopes" (bucket.map (·.provenance)))
+  for (_, bucket) in byId do
+    if let some first := bucket[0]? then
+      if bucket.any (fun other => decide (other ≠ first)) then
+        issues := issues.push (authoringIssue Realizations.DiagnosticCode.producerCollision
+          "Conflicting raw authoring envelopes" (bucket.map (·.provenance)))
   return Realizations.canonical issues
 
 /-- Every registration of one Blueprint label and its provenance. These are the
@@ -396,18 +426,17 @@ def configureAuthoringProject (project : Name) : CoreM (Except (Array Realizatio
   modify fun state => { state with authoringProject? := some (moduleName, project) }
   return .ok ()
 
-/-- Resolve context at the producing site, never from an importing query's
-options. The authoring configuration is explicit and module-local; projects may
-configure the package/module option instead. The chosen context is retained in every raw association. -/
-def sourceProject : CoreM Name := do
+private def sourceProject? : CoreM (Option Name) := do
   let moduleName ← getMainModule
   let state := informalExt.getState (← getEnv)
   if let some (owner, project) := state.authoringProject? then
-    if owner == moduleName then return project
-  let value := (verso.blueprint.project.get (← getOptions)).trimAscii.toString
-  let project := value.toName
-  unless !project.isAnonymous && project.toString == value do
-    throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
+    if owner == moduleName then return some project
+  return configuredProject (← getOptions)
+
+/-- Resolve context at the producing site, never from an importing query. -/
+def sourceProject : CoreM Name := do
+  let some project ← sourceProject?
+    | throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
   return project
 
 /-- Use the producer's logical namespace for local declarations and the owning
@@ -514,6 +543,8 @@ private def hasErrorsSince [MonadLiftT CoreM m] (messageCount : Nat) : m Bool :=
 attribute. An attribute cannot publish after reporting a newly found import conflict. -/
 private def commitContribution (label : Label) (contribution : SourceData.Registration) (facts : List Record)
     (attributeGuard : Option (m Bool) := none) : m (Option NodeInventory) := do
+  let contribution := { contribution with
+    configuredProject := contribution.configuredProject <|> configuredProject (← getOptions) }
   reportImportedConflicts
   let mainModule ← getMainModule
   let state := informalExt.getState (← getEnv)
@@ -581,19 +612,32 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
-  if !blocks.isEmpty then
-    sources := sources.push <| ← sourceAt current.label (← sourceProject) (some current.role) none `verso
+  let mut planning := #[]
+  let authored ← if !blocks.isEmpty then do
+    let source ← sourceAt current.label (← sourceProject) (some current.role) none `verso
       (.prose { sourceText, blocks }) ref
-  if let some (selection, format) := current.adoption then
+    sources := sources.push source
+    pure source.roleKey?
+  else pure none
+  let adopted ← if let some (selection, format) := current.adoption then do
     let origin := (selection.package.map String.toName).getD (← sourceProject)
-    sources := sources.push <| ← sourceAt current.label origin (some current.role) none
-      (Realizations.docstringFormat format)
+    let source ← sourceAt current.label origin (some current.role) none (Realizations.docstringFormat format)
       (.attachedDocstring selection) ref
+    sources := sources.push source
+    pure source.roleKey?
+  else pure none
+  let mut owner := authored <|> adopted
+  if owner.isNone && (current.role == `proof || !current.metadataUses.isEmpty) then
+    let project ← sourceProject
+    let key : Realizations.RealizationKey := ⟨current.label, project, `verso, current.role⟩
+    planning := planning.push (key, Realizations.Context.prose project)
+    owner := some key
+  let demand := if current.role == `proof then Realizations.UseDemand.complete else .statement
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     introduces := current.kind.isSome
-    sources
-    uses := current.uses }
+    sources, planning
+    uses := current.uses ++ owner.toArray.flatMap (fun key => SourceData.usesFor key demand current.metadataUses) }
 
 private def DirectiveDraft.selectedFact? (current : DirectiveDraft) (ref : Syntax) : CoreM (Option Record) := do
   let externalRefs := current.externalRefs
@@ -675,10 +719,7 @@ def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
   | none => logErrorAt stx m!"uses declaration outside an informal environment"
   | some current =>
     modify fun state =>
-      { state with activeDirective := some { current with uses := current.uses.push {
-        node := current.label
-        axis := current.role
-        reference := useRef } } }
+      { state with activeDirective := some { current with metadataUses := current.metadataUses.push useRef } }
 
 def getNodeInventory? (label : Label) : m (Option NodeInventory) := do
   return (informalExt.getState (← getEnv)).inventory.get? label

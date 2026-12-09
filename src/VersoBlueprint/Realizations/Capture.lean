@@ -43,23 +43,39 @@ private def authoredContribution (provenance : Provenance) (family : Name) (inde
       id := Name.mkSimple (toJson (Vir.nameKey provenance.id, Vir.nameKey family, index)).compress
       generated := false }, value }
 
-/-- Resolution failure stays an edge diagnostic, never a manufactured theorem status. -/
+/-- The exact authored source, resolved destinations, and any scoped failure. -/
 structure SelectedUse where
-  source : Name
-  sourceOrigin : Option Name := none
-  /-- Consuming project namespace. Selected requirements retain their target contexts. -/
-  context : Option Context
-  owner : UseOwner
-  axis : Name
-  reference : Data.UseRef
-  selected : Except Diagnostic (Array RequirementKey)
-  deriving Repr
+  use : AuthoredUse
+  sourceContext : Context
+  targets : Array RealizationKey := #[]
+  requirements : Array RequirementKey := #[]
+  diagnostic : Option Diagnostic := none
+  deriving Repr, Inhabited
+
+def SelectedUse.source (edge : SelectedUse) : Name := edge.use.source.node
+
+def SelectedUse.sourceOrigin (edge : SelectedUse) : Option Name := some edge.use.source.origin
+
+def SelectedUse.context (edge : SelectedUse) : Option Context := some edge.sourceContext
+
+def SelectedUse.axis (edge : SelectedUse) : Name := edge.use.sourceAxis
+
+def SelectedUse.reference (edge : SelectedUse) : Data.UseRef := edge.use.reference
+
+def SelectedUse.selected (edge : SelectedUse) : Except Diagnostic (Array RequirementKey) :=
+  match edge.diagnostic with
+  | none => .ok edge.requirements
+  | some issue => .error issue
 
 def SelectedUse.effectiveTargetOrigin (edge : SelectedUse) : Option Name :=
-  edge.reference.effectiveTargetOrigin edge.sourceOrigin
+  some (match edge.use.target with
+    | .bare .. => edge.use.source.origin
+    | .reachedBase base _ => base.origin
+    | .exact key => key.origin)
 
 def SelectedUse.bindingData (edge : SelectedUse) : Json :=
-  BindingEncoding.selectedUse edge.source edge.sourceOrigin edge.context edge.owner edge.axis edge.reference edge.selected
+  BindingEncoding.selectedUse edge.use.source.base (some edge.use.source.role) edge.sourceContext
+    edge.axis edge.use.target edge.use.origin edge.use.intent edge.selected
 
 /-- Provider errors retain their request's identity independently of the
 human-readable diagnostic subject, which may name a transitive dependency.
@@ -81,13 +97,23 @@ private def canonicalDiagnostics [Ord α] [BEq α] (issues : Array (α × Diagno
 structure Snapshot where
   registry : Registry
   uses : Array SelectedUse
-  namedDocstrings : Std.HashSet RealizationKey := {}
+  private usesByNode : Std.HashMap Name (Array SelectedUse) := {}
+  private ordinaryByNode : Std.HashMap Name (Array Realization) := {}
+  private checkedByObject : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
+  hiddenUseSources : Std.HashSet RealizationKey := {}
   /-- Verified own docstring selections, including those without canonical review content. -/
   docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
   /-- Source/provider diagnostics are distinct from native proof outcomes. -/
   sourceDiagnostics : SourceDiagnostics := {}
   /-- Fresh native classification for inventory only; Registry remains completion authority. -/
   nativeChecks : Array NativeLean.CheckedDeclaration := #[]
+
+/-- Index the exact edges for both node-local queries and batched projections. -/
+def Snapshot.withUses (snapshot : Snapshot) (uses : Array SelectedUse) : Snapshot :=
+  { snapshot with
+    uses
+    usesByNode := uses.foldl (init := {}) fun out edge =>
+      out.alter edge.source fun found => some ((found.getD #[]).push edge) }
 
 /-- Display requires verification of this exact selection in the current capture. -/
 def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks :=
@@ -99,29 +125,24 @@ def Snapshot.renderDocstringBlocks (snapshot : Snapshot) : RenderDocstrings :=
   RenderDocstrings.ofSelections <| keys.filterMap fun key =>
     snapshot.docstringBlocks[key]?.map (docstringBlockKey key, ·)
 
-private def Snapshot.defaultUseVisibility (snapshot : Snapshot) (models : Array Realization) :
-    SelectedUse → Bool :=
-  let owners := models.map fun model => (model.key, snapshot.namedDocstrings.contains model.key)
-  fun use => isDefaultVisibleUse use.owner use.axis owners
-
-/-- The concept graph omits dependencies owned exclusively by named docstring extensions. -/
+/-- The concept graph omits dependencies owned by a non-default docstring. -/
 def Snapshot.defaultVisibleUses (snapshot : Snapshot) (label : Name) : Array SelectedUse :=
-  let visible := snapshot.defaultUseVisibility (snapshot.registry.realizations.filter (·.key.node == label))
-  snapshot.uses.filter fun use => use.source == label && visible use
+  (snapshot.usesByNode[label]?.getD #[]).filter fun use => !snapshot.hiddenUseSources.contains use.use.source
 
 def Snapshot.defaultGraphUses (snapshot : Snapshot) (label axis : Name) : Array Data.UseRef :=
   ((snapshot.defaultVisibleUses label).filter fun use =>
-    use.axis == axis && !(use.reference.label == label &&
-      use.reference.targetOrigin.any (fun origin => some origin != use.sourceOrigin))).map (·.reference)
+    use.axis == axis && use.use.target.node != label).map (·.reference)
 
 /-- Aggregate provider errors, including authored documents not used by a node.
 This is a view of the scoped errors, not a separately maintained inventory. -/
 def Snapshot.diagnostics (snapshot : Snapshot) : Array Diagnostic :=
   canonical (snapshot.sourceDiagnostics.nodes.map (·.2) ++ snapshot.sourceDiagnostics.documents.map (·.2))
 
-private def ordinaryNativeRealizations (input : Input) (label : Name) : Array Realization :=
-  canonical ((input.realizations.filter fun record =>
-    record.value.key.node == label && record.isOrdinaryNativeRealization).map (·.value))
+private def ordinaryNativeByNode (input : Input) : Std.HashMap Name (Array Realization) :=
+  input.realizations.foldl (init := {}) fun out record =>
+    if record.isOrdinaryNativeRealization && !record.value.isPlanned then
+      out.alter record.value.key.node fun found => some ((found.getD #[]).push record.value)
+    else out
 
 /-- Look up a declaration in the selected ordinary models. A node-level request
 without an object must select a singleton realization. An exact dependency can
@@ -141,7 +162,7 @@ private def exactNativeOwners (models : Array Realization) (context : Context) (
 /-- The ordinary source producer's native models, derived from the admitted
 contributions. Full authored alternatives remain available in `registry`. -/
 def Snapshot.nativeRealizationsFor (snapshot : Snapshot) (label : Name) : Array Realization :=
-  ordinaryNativeRealizations snapshot.registry.contributions label
+  snapshot.ordinaryByNode[label]?.getD #[]
 
 /-- One declaration's ordinary native check slot, including unclassified
 fallback declarations that have no matching required contract. -/
@@ -187,7 +208,9 @@ private structure SelectedUseReport where
   sourceOrigin : Option Name
   sourceContext : Option Context
   effectiveTargetOrigin : Option Name
-  owner : UseOwner
+  sourceRealization : RealizationKey
+  authoredTarget : AuthoredTarget
+  selectedTargets : Array RealizationKey
   axis : Name
   reference : Data.UseRef
   selection : Except Diagnostic (Array RequirementKey)
@@ -204,9 +227,20 @@ private structure NodeAssessmentDetails where
   sourceDiagnostics : Array Diagnostic
   deriving ToJson
 
+private structure SourceDiagnostics.Index where
+  nodes : Std.HashMap Name (Array Diagnostic)
+  documents : Std.HashMap DocumentKey (Array Diagnostic)
+
+private def SourceDiagnostics.index (diagnostics : SourceDiagnostics) : SourceDiagnostics.Index :=
+  let group {α : Type} [BEq α] [Hashable α] (entries : Array (α × Diagnostic)) :
+      Std.HashMap α (Array Diagnostic) :=
+    entries.foldl (init := {}) fun out (key, issue) =>
+      out.alter key fun bucket => some ((bucket.getD #[]).push issue)
+  ⟨group diagnostics.nodes, group diagnostics.documents⟩
+
 /-- Derive a consumer view from the same admitted snapshot. No source/status
 fallbacks, new checker invocation or second dependency evaluator occur here. -/
-private def Snapshot.assessmentForWith (snapshot : Snapshot)
+private def Snapshot.assessmentForWith (snapshot : Snapshot) (diagnosticIndex : SourceDiagnostics.Index)
     (label : Name) (report : Report.SnapshotReport) : NodeAssessment := Id.run do
   let registry := snapshot.registry
   let nativeModels := (report.realizations.filter (·.ordinaryNative)).map (·.value)
@@ -228,14 +262,11 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
   let proofRoleComplete := if proofChecks.isEmpty then none else some (locallyComplete proofChecks)
   let requiredComplete := coversDeclarations &&
     checks.all fun check => check.required.any fun (key, _) => (registry.resultForRequirement key).complete
-  let uses := snapshot.uses.filter (·.source == label)
+  let uses := snapshot.usesByNode[label]?.getD #[]
   let models := report.realizations.map (·.value)
-  let defaultVisible := snapshot.defaultUseVisibility models
-  let selects (use : SelectedUse) (model : Realization) :=
-    use.sourceOrigin == some model.key.origin && use.context == some model.context &&
-      useSelectsRealization use.source use.owner use.axis model
-  let selected := uses.filter fun use => nativeModels.any (selects use)
-  let statementOwners := nativeModels.filter (·.key.role == `statement)
+  let nativeContexts := Std.HashMap.ofArray (nativeModels.map fun model => (model.key, model.context))
+  let selectsNative (use : SelectedUse) := nativeContexts[use.use.source]? == some use.sourceContext
+  let selected := uses.filter selectsNative
   let typeIncomplete := checks.any fun check =>
     check.role == `statement && !check.required.any (fun (key, _) => (registry.localResult key).complete)
   -- Complete a failing type before considering the implementation that requires it.
@@ -247,12 +278,9 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
       match use.selected with
       | .error _ => false
       | .ok keys => !keys.isEmpty && keys.all (fun key => (registry.resultForRequirement key).complete)
-  let documentDiagnostics := if snapshot.sourceDiagnostics.documents.isEmpty then #[] else Id.run do
-    let sourceDocuments := models.flatMap (·.documents) ++ report.objects.filterMap (·.document)
-    return (snapshot.sourceDiagnostics.documents.filter (fun (document, _) => sourceDocuments.contains document)).map (·.2)
-  let diagnostics := canonical (
-    (snapshot.sourceDiagnostics.nodes.filter (·.1 == label)).map (·.2) ++
-    documentDiagnostics)
+  let sourceDocuments := models.flatMap (·.documents) ++ report.objects.filterMap (·.document)
+  let diagnostics := canonical (diagnosticIndex.nodes[label]?.getD #[] ++
+    sourceDocuments.flatMap (fun document => diagnosticIndex.documents[document]?.getD #[]))
   return {
     hasNativeDeclarations := !objects.isEmpty
     -- Native checks share object identities across labels. Only an attachment
@@ -260,8 +288,9 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
     -- its axiom-like status; a failed source range does not withdraw an
     -- accepted check, while a rejected role-disagreement check cannot borrow a
     -- sibling's accepted check.
-    hasAxiomLike := snapshot.nativeChecks.any fun checked =>
-      checked.status.isAxiomLike && checks.any (snapshot.acceptsNativeCheck · checked)
+    hasAxiomLike := checks.any fun check =>
+      snapshot.checkedByObject[check.object]?.any fun checked =>
+        checked.status.isAxiomLike && snapshot.acceptsNativeCheck check checked
     nativeStatementComplete := statementComplete
     hasNativeBodyRequirement := !bodyChecks.isEmpty
     nativeBodyComplete := bodyComplete
@@ -269,7 +298,7 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
     requiredComplete
     selectedLeanUseCount := selected.size
     statementDependenciesComplete := implementationsReady &&
-      dependenciesComplete (selected.filter fun use => statementOwners.any (selects use))
+      dependenciesComplete (selected.filter fun use => use.use.source.role == `statement)
     proofDependenciesComplete := dependenciesComplete selected
     details := toJson ({
       assessment := report
@@ -281,22 +310,24 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
         requiredComplete
       }
       uses := uses.map fun use =>
-        let selectedByOrdinaryNative := nativeModels.any (selects use)
+        let selectedByOrdinaryNative := selectsNative use
         let (selectionComplete, unfinishedRequirements) := match use.selected with
           | .error _ => (none, #[])
           | .ok keys =>
               let unfinished := keys.filter fun key => !(registry.resultForRequirement key).complete
-              (some (!keys.isEmpty && unfinished.isEmpty), unfinished)
+              (some (if use.sourceContext.system == some `lean then !keys.isEmpty && unfinished.isEmpty else true), unfinished)
         {
           source := use.source
           sourceOrigin := use.sourceOrigin
           sourceContext := use.context
           effectiveTargetOrigin := use.effectiveTargetOrigin
-          owner := use.owner
+          sourceRealization := use.use.source
+          authoredTarget := use.use.target
+          selectedTargets := use.targets
           axis := use.axis
           reference := use.reference
           selection := use.selected
-          defaultVisible := defaultVisible use
+          defaultVisible := !snapshot.hiddenUseSources.contains use.use.source
           selectedByOrdinaryNative
           selectionComplete
           unfinishedRequirements
@@ -305,22 +336,24 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
 
 /-- Derive the display assessment of a single admitted concept. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment :=
-  snapshot.assessmentForWith label (Report.ofNode snapshot.registry label)
+  snapshot.assessmentForWith snapshot.sourceDiagnostics.index label (Report.ofNode snapshot.registry label)
 
 /-- Compute the display assessment once for each label in this capture. -/
 def Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
     Lean.NameMap Realizations.NodeAssessment :=
   let reports := Report.ReportIndex.build snapshot.registry
+  let diagnostics := snapshot.sourceDiagnostics.index
   snapshot.registry.nodes.foldl (fun map node =>
-    map.insert node.label (snapshot.assessmentForWith node.label (reports.ofNode node.label))) {}
+    map.insert node.label (snapshot.assessmentForWith diagnostics node.label (reports.ofNode node.label))) {}
 
 private structure Collected where
   input : Input := {}
   observations : Array (Provenance × RequirementKey × Observation) := #[]
   docstringBlocks : Std.HashMap DocumentKey PreparedBlocks := {}
-  namedDocstrings : Std.HashSet RealizationKey := {}
+  hiddenUseSources : Std.HashSet RealizationKey := {}
   sourceDiagnostics : SourceDiagnostics := {}
-  uses : Array UseDeclaration := #[]
+  uses : Array AuthoredUse := #[]
+  observedRoles : Std.HashMap RealizationBase (Array Name) := {}
   nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
 
 private def recordObservation (collected : Collected) (key : RequirementKey) (observation : Observation) : Collected :=
@@ -333,6 +366,8 @@ structure Raw where
   facts : List Contributions.Record
   authored : Array Environment.AuthoringRecord
   initialIssues : Array Diagnostic
+  projects : Array Name := #[]
+  optionPolicies : Option (Array TranslationPolicy) := none
 
 def Raw.ofState (state : Environment.State) : Raw := {
   nodes := state.inventory.toArray
@@ -343,6 +378,8 @@ def Raw.ofState (state : Environment.State) : Raw := {
     else names
   facts := state.factRecords
   authored := state.authoringRecords
+  projects := state.nodeRegistrations.toArray.flatMap fun (_, pending) =>
+    pending.registrations.filterMap (·.configuredProject)
   initialIssues := Environment.authoringRecordIssues state.authoringRecords ++ state.importedConflicts.map fun conflict =>
     { code := DiagnosticCode.importedConflict, subject := conflict.label.toString, message := conflict.message } }
 
@@ -406,7 +443,6 @@ structure ExpectedKey where
 structure SourceStep where
   source : SourceSelection
   documented : Option (Except Diagnostic NativeRequest) := none
-  attachedOwner : Option RealizationBase := none
   deriving Inhabited
 
 structure DeclarationStep where
@@ -435,6 +471,7 @@ structure NodeStep where
   label : Name
   accepted : Data.NodeInventory
   realizations : Array RealizationStep
+  records : List Contributions.Record
 
 structure AuthoredStep where
   record : Environment.AuthoringRecord
@@ -474,19 +511,29 @@ def Plan.expected (p : Plan) : Array ExpectedRequest :=
 
 def plan (raw : Raw) : Plan := Id.run do
   let mut ordinary := #[]
+  let facts := raw.facts.foldl (init := ({} : Std.HashMap Name (List Contributions.Record)))
+    fun out record => out.alter record.label fun found => some (record :: found.getD [])
   for (label, accepted) in raw.nodes do
-    let records := raw.facts.reverse.toArray.filter (·.label == label)
+    let nodeRecords := facts[label]?.getD []
+    let records := nodeRecords.toArray
     let mut realizations := #[]
-    for key in canonical (accepted.sources.map (·.destination.realization) ++ accepted.nativeAssociations.map (·.realization)) do
-      let sources := accepted.sources.filter (·.destination.realization == key)
-      let associations := accepted.nativeAssociations.filter (·.realization == key)
+    let mut groups : Std.HashMap RealizationBase (Array SourceSelection × Array NativeAssociation) := {}
+    for source in accepted.sources do
+      groups := groups.alter source.destination.realization fun found =>
+        let (sources, associations) := found.getD (#[], #[])
+        some (sources.push source, associations)
+    for association in accepted.nativeAssociations do
+      groups := groups.alter association.realization fun found =>
+        let (sources, associations) := found.getD (#[], #[])
+        some (sources, associations.push association)
+    for key in canonical (groups.toArray.map (·.1)) do
+      let (sources, associations) := groups[key]?.getD (#[], #[])
       -- Invalid contexts are rejected before any of these jobs execute.
       let context := (canonical ((sources.filter (·.destination.role.isNone)).map (·.context) ++
         associations.map (·.context)))[0]?.getD default
       let mut sourceSteps := #[]
       for source in sources do
         let mut documented : Option (Except Diagnostic NativeRequest) := none
-        let mut attachedOwner := none
         let selectedStatementAssociations (producer moduleName canonical : Name)
             (subject : Option Name := none) : Array NativeAssociation :=
           let owners := records.filter fun record =>
@@ -504,7 +551,6 @@ def plan (raw : Raw) : Plan := Id.run do
               moduleName? := some adoption.moduleName, package? := adoption.package })
           else match selectedStatementAssociations `blueprint.directive adoption.consumerModule adoption.canonical with
           | #[association] =>
-            attachedOwner := some association.realization
             if association.reference.provenance.moduleName? != some adoption.moduleName then
               documented := some (.error {
                 code := DiagnosticCode.sourceAssociationUnavailable, subject := label.toString
@@ -523,7 +569,7 @@ def plan (raw : Raw) : Plan := Id.run do
             documented := some (.error {
               code := DiagnosticCode.ambiguousDocstring, subject := label.toString,
               message := "Attribute prose requires one exact owning native association" })
-        sourceSteps := sourceSteps.push { source, documented, attachedOwner }
+        sourceSteps := sourceSteps.push { source, documented }
       let mut declarations := #[]
       for name in nativeNames associations sources do
         let native := (associations.filter (·.reference.canonical == name)).map
@@ -535,9 +581,10 @@ def plan (raw : Raw) : Plan := Id.run do
         declarations := declarations.push {
           name, native := native ++ inline, check := { witness := ⟨context, name.toString⟩ } }
       realizations := realizations.push { key, sources := sourceSteps, associations, declarations }
-    ordinary := ordinary.push { label, accepted, realizations }
-  let records := raw.authored.foldl (fun out record =>
-    if out.any (fun previous => decide (previous = record)) then out else out.push record) #[]
+    ordinary := ordinary.push { label, accepted, realizations, records := nodeRecords.reverse }
+  let (records, _) := raw.authored.foldl (init := (#[], ({} : NameSet))) fun (out, seen) record =>
+    if seen.contains record.provenance.id then (out, seen)
+    else (out.push record, seen.insert record.provenance.id)
   let authored := records.map fun record => {
     record
     goals := record.nativeGoals.map fun (node, expected) => {
@@ -644,15 +691,6 @@ private def prepareNative [Monad m] (providers : Providers m) (step : Declaratio
     return .error #[{ code := DiagnosticCode.ambiguousSource, subject := name.toString, message := "Competing owning sources for the same declaration" }]
   return .ok first
 
-private def adoptedStatementUses (node : NodeStep) : Array UseDeclaration := Id.run do
-  let some source := node.accepted.defaultAdoptedStatement? | return #[]
-  let some adoption := source.adoption | return #[]
-  let step := (node.realizations.find? (·.key == source.destination.realization)).bind fun base =>
-    base.sources.find? (fun step => step.source.selectedDocumentKey == source.selectedDocumentKey)
-  let base := (step.bind (·.attachedOwner)).getD source.destination.realization
-  return SourceData.usesFor node.label (.realization base.origin base.format (some `statement))
-    `statement adoption.directUses
-
 private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic :=
   if !raw.registered.contains node.label then
     if node.accepted.sources.any (·.isNamedDocstring) then
@@ -661,7 +699,7 @@ private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic 
     else
       some { code := DiagnosticCode.missingSourceEnvelope, subject := node.label.toString
              message := "Accepted concept has no retained source registrations" }
-  else match Contributions.resolve node.label raw.facts with
+  else match Contributions.resolve node.label node.records with
   | .error diagnostics =>
     some { code := DiagnosticCode.producerCollision, subject := node.label.toString, message := reprStr diagnostics }
   | .ok view => Id.run do
@@ -672,24 +710,15 @@ private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic 
       (·.rawIssues node.label)
     return (nativeIssues ++ inlineIssues)[0]?
 
-private def ordinaryUses (node : NodeStep) : Except Diagnostic (Array UseDeclaration) := do
-  let explicit := node.accepted.uses
-  if let some use := explicit.find? (·.node != node.label) then
-    throw { code := "use-destination-mismatch", subject := use.node.toString
-            message := "Use must preserve its enclosing concept and target label" }
-  let adopted := adoptedStatementUses node
-  let some use := adopted[0]? | return explicit
-  -- The directive's concept-scoped uses also apply to this edition. Compare
-  -- their intents within the adopted owner's scope before merging the edges.
-  let concept := explicit.filter fun other => other.owner == .concept && other.axis == use.axis
-  let scopedConcept := concept.map fun other => { other with owner := use.owner }
-  let (_, conflicts) := (NodeAssembly.mergeUses node.label (explicit ++ scopedConcept) adopted).run #[]
+private def ordinaryUses (node : NodeStep) : Except Diagnostic (Array AuthoredUse) := do
+  let uses := node.accepted.uses ++ node.accepted.sources.flatMap SourceData.SourceSelection.adoptedUses
+  if let some use := uses.find? (!SourceData.validUse node.label ·) then
+    throw { code := "use-destination-mismatch", subject := use.source.address
+            message := "Use must preserve an exact source and valid target" }
+  let (_, conflicts) := (NodeAssembly.mergeUses node.label #[] uses).run #[]
   if let some message := conflicts[0]? then
     throw { code := DiagnosticCode.conflictingDependencyIntents, subject := node.label.toString, message }
-  let added := adopted.filter fun other => !concept.any fun general =>
-    general.reference.sameTarget other.reference other.owner.origin? &&
-      general.reference.mergeSameLabel other.reference == general.reference
-  return explicit ++ added
+  return uses
 
 private def agreedContext (key : String) (contexts : Array Context) : Except Diagnostic Context :=
   match canonical contexts with
@@ -725,10 +754,17 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
       full (.error #[issue])
     let uses ← one (ordinaryUses node)
     collected := { collected with
-      sourceDiagnostics := collected.sourceDiagnostics.addNode label (NodeAssembly.defaultDocstringIssues label accepted)
+      sourceDiagnostics := collected.sourceDiagnostics.addNode label (NodeAssembly.defaultProseIssues label accepted)
+      hiddenUseSources := accepted.hiddenSourceKeys.fold (·.insert ·) collected.hiddenUseSources
       input.nodes := collected.input.nodes.push (contribution `node (toJson (Vir.nameKey label))
         (accepted.toConcept label label.toString))
       uses := collected.uses ++ uses }
+    let plannedBases := accepted.planning.foldl (init := ({} : Std.HashSet RealizationBase))
+      (fun out (key, _) => out.insert key.base)
+    for (key, context) in accepted.planning do
+      let record := contribution `planning (toJson (BindingEncoding.realizationKey key, BindingEncoding.context context))
+        ({ key, context, body := .planned } : Realization)
+      collected := { collected with input.realizations := collected.input.realizations.push record }
     for step in node.realizations do
       let base := step.key
       let sources := step.sources.map (·.source)
@@ -759,8 +795,14 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
         declarationResults := declarationResults.push { result with roles }
 
       let checkedRoles := declarationResults.map fun result => (result.name, result.roles)
-      let rolesForName (name : Name) : Array Name :=
-        (checkedRoles.find? (·.1 == name)).map (·.2) |>.getD #[]
+      let roleIndex := Std.HashMap.ofArray checkedRoles
+      let rolesForName (name : Name) : Array Name := roleIndex[name]?.getD #[]
+      let observed := canonical (declarationResults.flatMap (·.roles))
+      unless declarationResults.isEmpty do
+        collected := { collected with observedRoles := collected.observedRoles.insert base observed }
+        if !plannedBases.contains base && declarationResults.all (fun result =>
+            result.prepared.isOk && result.checked.toOption.any (·.classification.isSome) && !result.roles.isEmpty) then
+          collected := { collected with input.baseClassifications := collected.input.baseClassifications.push (base, observed) }
       let declarationRoles (name : Name) : Array Name :=
         SourceData.declarationRoles associations sources (rolesForName name) name
       let sourceRoleNames := sources.filterMap (·.destination.role)
@@ -818,8 +860,6 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
         let explicitSources := sources.filter (·.destination.role == some role)
         let nativeNamesHere := declarationResults.filter fun declaration =>
           (declarationRoles declaration.name).contains role
-        if explicitSources.any (·.isNamedDocstring) then
-          collected := { collected with namedDocstrings := collected.namedDocstrings.insert key }
         let roleContext ← one (agreedContext key.address (explicitSources.map (·.context) ++
           if nativeNamesHere.isEmpty then #[] else #[context]))
         let nativeRole := NativeLean.NativeRole.ofName? role
@@ -922,11 +962,15 @@ private def ownedDefinition (name : Name) (provenance : Provenance) : CaptureM U
 private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
     (collected : Collected) : ExceptT (Array Diagnostic) m Collected := do
   let mut collected := collected
+  let ordinary := ordinaryNativeByNode collected.input
+  let mut updatedModels : Std.HashMap RealizationKey Realization := {}
   for step in p.authored do
     let record := step.record
+    let issues := record.bindingInputIssues
+    unless issues.isEmpty do full (.error issues)
     for (goalRequest, index) in step.goals.zipIdx do
       let node := goalRequest.node
-      let models := ordinaryNativeRealizations collected.input node
+      let models := (ordinary[node]?.getD #[]).map fun model => updatedModels[model.key]?.getD model
       let noOwner : ExceptT (Array Diagnostic) m Unit :=
         reject DiagnosticCode.ambiguousNativeExpectation node.toString
           "Expected proposition requires one exact ordinary proof realization in its stored context" #[record.provenance]
@@ -939,11 +983,8 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
       full (← providers.specification goalRequest.specification)
       let checked ← one (← providers.expected {
         project := goalRequest.project, expected := goalRequest.expected, witness })
+      updatedModels := updatedModels.insert key updated
       let input := { collected.input with
-        realizations := collected.input.realizations.map fun contribution =>
-          if contribution.value == model && contribution.isOrdinaryNativeRealization then
-            { contribution with value := updated }
-          else contribution
         requirements := collected.input.requirements.push (authoredContribution record.provenance `expectedRequirement index {
           key := expectedKey, expected := .proof checked.goal witness, coverage := .dependencyClosure })
         bindingInputs := collected.input.bindingInputs ++ (checked.semanticContext.toArray.map fun content =>
@@ -962,7 +1003,10 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
         input.documents := collected.input.documents.push (authoredContribution record.provenance `document index document)
         sourceDiagnostics := { collected.sourceDiagnostics with
           documents := collected.sourceDiagnostics.documents ++ issues.map (document.key, ·) } }
-    collected := { collected with input := { collected.input with
+    collected := { collected with
+      uses := collected.uses ++ batch.uses
+      input := { collected.input with
+      bindingInputs := collected.input.bindingInputs ++ batch.bindingInputs.mapIdx (authoredContribution record.provenance `bindingInput)
       objects := collected.input.objects ++ batch.references.mapIdx (fun index (key, document) =>
         authoredContribution record.provenance `reference index {
           key, document, resolution := .unsupported, explanation := "Authored reference: source-native resolver/checker is not connected" })
@@ -976,118 +1020,210 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
           observation := .review judgment.observation })
       reviewSelections := collected.input.reviewSelections ++
         batch.reviewSelections.mapIdx (authoredContribution record.provenance `reviewSelection) } }
-  return collected
+  return { collected with input.realizations := collected.input.realizations.map fun record =>
+    if record.isOrdinaryNativeRealization then
+      { record with value := updatedModels[record.value.key]?.getD record.value }
+    else record }
 
-/-- Select the native contracts a use requires of its target, independently of
-their outcomes. A use requires all ordinary Lean declarations at its selected
-label and origin. The use's authored axis decides which contract of each
-declaration it requires: a data definition's implementation and a proposition
-definition's statement on either axis; a theorem's proof on the proof axis, and
-only its statement on the statement axis, since a statement mentioning a theorem
-is meaningful once that theorem is stated. Alternatives are explicit
-realizations and cannot rescue the default. -/
+private structure UseIndex where
+  nodes : Std.HashMap Name Data.NodeKind
+  models : Std.HashMap RealizationKey Realization
+  native : Std.HashMap RealizationBase (Std.HashMap ObjectKey (Array (RealizationKey × Declaration)))
+  requirements : Std.HashMap RequirementKey Requirement
+  vocab : Std.HashMap (Name × Name) (Array Name)
+  classifications : Std.HashMap RealizationBase (Array Name)
+  checked : Std.HashMap ObjectKey NativeLean.CheckedDeclaration
+
+private def UseIndex.build (input : Input) (checked : Std.HashMap ObjectKey NativeLean.CheckedDeclaration)
+    (models : Array Realization) : UseIndex := Id.run do
+  let mut native : Std.HashMap RealizationBase (Std.HashMap ObjectKey (Array (RealizationKey × Declaration))) := {}
+  for record in input.realizations do
+    let model := record.value
+    unless record.isOrdinaryNativeRealization do continue
+    let mut objects := native[model.key.base]?.getD {}
+    for decl in model.declarations do
+      objects := objects.alter decl.object fun found => some ((found.getD #[]).push (model.key, decl))
+    unless objects.isEmpty do native := native.insert model.key.base objects
+  return {
+    nodes := Std.HashMap.ofArray (input.nodes.map fun record => (record.value.label, record.value.kind))
+    models := Std.HashMap.ofArray (models.map fun model => (model.key, model))
+    native, checked
+    requirements := Std.HashMap.ofArray <| input.requirements.filterMap fun record =>
+      if record.provenance.generated then some (record.value.key, record.value) else none
+    vocab := (input.vocab.withBuiltIns models).index
+    classifications := Std.HashMap.ofArray input.baseClassifications }
+
+private def endpointFailure (code : String) (key : RealizationKey) (message : String) : Diagnostic :=
+  { code, subject := key.address, message }
+
+private def UseIndex.resolveExact (index : UseIndex) (key : RealizationKey)
+    (proseFallback : Bool := false) : Except Diagnostic Realization := do
+  let node := index.nodes.contains key.node
+  let model := index.models[key]?
+  let allowed := proseFallback || index.vocab[(key.origin, key.format)]?.any (·.contains key.role)
+  if let some issue := endpointIssue? ⟨key, .semantic⟩ node model.isSome allowed index.classifications[key.base]? then
+    throw issue
+  let some model := model | throw (endpointFailure DiagnosticCode.missingRealization key "Dependency realization is absent")
+  if model.isPlanned then
+    throw (endpointFailure DiagnosticCode.plannedRealization key "Dependency realization is a planning stub")
+  return model
+
+private def UseIndex.nativeContract (index : UseIndex) (key : RealizationKey) (decl : Declaration) :
+    Except Diagnostic RequirementKey := do
+  let fail code message := endpointFailure code key message
+  if let some issue := decl.sourceIssues.find? (·.code == DiagnosticCode.nativeRoleDisagreement) then
+    throw issue
+  let some checked := index.checked[decl.object]?
+    | throw (fail DiagnosticCode.unavailableNativeContract s!"No current native classification for '{decl.object.native}'")
+  let some role := NativeLean.NativeRole.ofName? key.role
+    | throw (fail DiagnosticCode.invalidNativeContract "Invalid native dependency role")
+  let requirement : RequirementKey := ⟨.declaration key decl.object, key.role⟩
+  let some contract := index.requirements[requirement]?
+    | throw (fail DiagnosticCode.unavailableNativeContract "Dependency has no exact checked native contract")
+  unless checked.roles.contains role && decl.projection == role.projection &&
+      contract.expected == .check role.validator && contract.coverage == .dependencyClosure &&
+      decl.required.contains requirement do
+    throw (fail DiagnosticCode.invalidNativeContract "Dependency has no exact contract for its selected native role")
+  if role != .statement then
+    let statement : RequirementKey := ⟨.declaration (key.base.keyFor `statement) decl.object, `statement⟩
+    unless contract.prerequisites.contains statement && index.requirements.contains statement do
+      throw (fail DiagnosticCode.invalidNativeContract "A body role must depend on its own selected statement")
+  return requirement
+
+private def UseIndex.resolveNative (index : UseIndex) (base : RealizationBase) (demand : UseDemand)
+    (edge : SelectedUse) : SelectedUse := Id.run do
+  let kind := (index.nodes[base.node]?).getD .lemma
+  let predicted := if demand == .statement then `statement else
+    if kind.isTheoremLike then `proof else `implementation
+  let predicted := base.keyFor predicted
+  let objects := index.native[base]?.getD {}
+  if objects.isEmpty then
+    let diagnostic := match index.resolveExact predicted with
+      | .error issue => issue
+      | .ok _ => endpointFailure DiagnosticCode.unavailableNativeContract predicted "Dependency has no ordinary native declarations"
+    return { edge with targets := #[predicted], diagnostic := some diagnostic }
+  let mut targets := #[]
+  let mut requirements := #[]
+  let mut diagnostics := #[]
+  for (object, owners) in objects do
+    let sourceIssue := owners.findSome? fun (_, decl) =>
+      decl.sourceIssues.find? (fun diagnostic => diagnostic.code == DiagnosticCode.nativeRoleDisagreement ||
+        diagnostic.code == DiagnosticCode.missingDeclaration)
+    let selection : Except Diagnostic RequirementKey := do
+      if let some issue := sourceIssue then throw issue
+      let some checked := index.checked[object]?
+        | throw (endpointFailure DiagnosticCode.unavailableNativeContract predicted
+            s!"No current native classification for '{object.native}'")
+      if checked.roles.isEmpty || checked.status.isMissing then
+        throw (endpointFailure DiagnosticCode.unavailableNativeContract predicted
+          s!"No checked native role for '{object.native}'")
+      let role := NativeLean.roleForAxis checked.roles demand.axis
+      let exact := base.keyFor role.toName
+      letI : Ord (RealizationKey × Declaration) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
+      let candidates := canonical (owners.filter (·.1 == exact))
+      match candidates with
+      | #[(key, declaration)] => index.nativeContract key declaration
+      | #[] => throw (endpointFailure DiagnosticCode.unavailableNativeContract exact "Missing exact native role")
+      | _ => throw (endpointFailure DiagnosticCode.ambiguousNativeContract exact "Several ordinary owners provide the exact native role")
+    match selection with
+    | .error issue =>
+      targets := targets ++ owners.map (·.1)
+      diagnostics := diagnostics.push issue
+    | .ok key =>
+      if let some model := key.subject.realization? then targets := targets.push model
+      requirements := requirements.push key
+  return { edge with
+    targets := canonical targets, requirements := canonical requirements
+    diagnostic := (canonical diagnostics)[0]? }
+
+/-- Resolve a persisted native base against every current declaration at that base. -/
 def selectNativeTarget (input : Input)
     (nativeChecks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration)
-    (origin axis target : Name) :
-    Except Diagnostic (Array RequirementKey) := do
-  let fail (code message : String) : Except Diagnostic (Array RequirementKey) := .error {
-    code, subject := target.toString, message }
-  unless input.nodes.any (·.value.label == target) do
-    return ← fail DiagnosticCode.missingTarget "No accepted dependency target"
-  let candidates := (ordinaryNativeRealizations input target).filter fun model =>
-    model.key.origin == origin && (NativeLean.NativeRole.ofName? model.key.role).isSome
-  let statements := candidates.filter (·.key.role == `statement)
-  let objects := canonical (candidates.flatMap (·.declarations.map (·.object)))
-  if objects.isEmpty then
-    return ← fail DiagnosticCode.missingNativeContract "Dependency has no ordinary native declarations"
-  let owners (role : NativeLean.NativeRole) (object : ObjectKey) : Array (Realization × Declaration) :=
-    exactNativeOwners candidates object.context role (some object)
-  let mut required := #[]
-  for object in objects do
-    let some checked := nativeChecks[object]?
-      | return ← fail DiagnosticCode.unavailableNativeContract s!"No current checked classification for '{object.native}'"
-    if checked.status.isMissing then
-      return ← fail DiagnosticCode.missingDeclaration s!"'{object.native}' is absent from the current checked environment"
-    let availableRoles := NativeLean.NativeRole.all.filter fun role =>
-      !(owners role object).isEmpty
-    let role := NativeLean.roleForAxis availableRoles axis
-    let selectedOwners := owners role object
-    if selectedOwners.size > 1 then
-      return ← fail DiagnosticCode.ambiguousNativeContract
-        "Dependency declaration belongs to several ordinary native realizations of the selected role"
-    let some (model, declaration) := selectedOwners[0]?
-      | return ← fail DiagnosticCode.invalidNativeContract "Dependency declaration has no contract for its selected role"
-    let key : RequirementKey := ⟨.declaration model.key object, role.toName⟩
-    let contracts := canonical ((input.requirements.filter fun record =>
-      record.provenance.generated && record.value.key == key).map (·.value))
-    let #[contract] := contracts
-      | return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
-    unless checked.roles.contains role &&
-        contract.expected == .check role.validator && contract.coverage == .dependencyClosure &&
-        declaration.required.contains key do
-      return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
-    if role != .statement then
-      let hasStatement := contract.prerequisites.any fun prerequisite =>
-        statements.any fun statementModel =>
-          prerequisite == ⟨.declaration statementModel.key object, `statement⟩ &&
-          statementModel.declarations.any (·.object == object)
-      unless hasStatement do
-        return ← fail DiagnosticCode.invalidNativeContract "A body role must depend on its selected declaration type"
-    required := required.push key
-  return canonical required
+    (base : RealizationBase) (demand : UseDemand) : Except Diagnostic (Array RequirementKey) :=
+  let models := (normalizeRealizations input.realizations).1
+  let index := UseIndex.build input nativeChecks models
+  (index.resolveNative base demand {
+    use := { source := base.keyFor demand.axis, target := .reachedBase base demand }
+    sourceContext := Context.forSystem `lean base.origin }).selected
 
-private def selectUses (collected : Collected) : Array SelectedUse := Id.run do
-  let _ : Ord (Name × Context) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
-  let mut selected := #[]
-  let scopes := (collected.uses.map fun use => (use.node, use.owner, use.axis, use.deferredOwner)).foldl
-    pushUnique #[]
-  for (source, owner, axis, deferredOwner) in scopes do
-    let uses := (collected.uses.filter fun use =>
-      use.node == source && use.owner == owner && use.axis == axis && use.deferredOwner == deferredOwner).map
-      (·.reference)
-    let models := collected.input.realizations.filter fun contribution =>
-      !deferredOwner && useSelectsRealization source owner axis contribution.value &&
-        (owner != .concept || contribution.value.context.system != some `lean ||
-          contribution.isOrdinaryNativeRealization)
-    let nativeProjects := models.filterMap fun record =>
-      if record.value.context.system == some `lean then some record.value.context.project else none
-    let owners := canonical (models.filterMap fun contribution =>
-      let model := contribution.value
-      let context := model.context
-      if context.system == some `lean ||
-          (context.system.isNone && (owner != .concept || !nativeProjects.contains context.project)) then
-        let origin := if owner == .concept && context.system.isNone then context.project else model.key.origin
-        some (origin, Context.forSystem `lean context.project)
-      else none)
-    if owners.isEmpty then
-      for reference in Data.UseRef.mergeByTarget #[] uses owner.origin? do
-        selected := selected.push {
-          source, sourceOrigin := owner.origin?, owner, axis, reference, context := none
-          selected := .error {
-            code := DiagnosticCode.missingUseOwner, subject := Data.Label.publicString source
-            message := if axis == `proof then
-              s!"'{Data.Label.publicString source}' has no proof or implementation to own the proof dependency on '{Data.Label.publicString reference.label}'. Attach a proof or use the statement axis for a dependency of the statement."
-            else s!"'{Data.Label.publicString source}' has no {axis} or implementation to own the dependency on '{Data.Label.publicString reference.label}'." } }
+private def UseIndex.resolve (index : UseIndex) (edge : SelectedUse) : SelectedUse := Id.run do
+  let use := edge.use
+  let system := edge.sourceContext.system
+  let exact (key : RealizationKey) (proseFallback : Bool := false) : SelectedUse := Id.run do
+    let edge := { edge with targets := #[key] }
+    let model := index.resolveExact key proseFallback
+    match model with
+    | .error issue => return { edge with diagnostic := some issue }
+    | .ok target =>
+      if system != some `lean then return edge
+      if target.context.system != system || target.declarations.isEmpty then
+        return { edge with diagnostic := some (endpointFailure DiagnosticCode.unavailableNativeContract key
+          "Exact native dependency has no Lean declaration to check") }
+      let mut requirements := #[]
+      let mut diagnostics := #[]
+      for decl in target.declarations do
+        match index.nativeContract key decl with
+        | .ok requirement => requirements := requirements.push requirement
+        | .error issue => diagnostics := diagnostics.push issue
+      return { edge with requirements := canonical requirements, diagnostic := (canonical diagnostics)[0]? }
+  let foreign (node : Name) : SelectedUse :=
+    { edge with diagnostic := some {
+      code := DiagnosticCode.unavailableNativeContract, subject := node.toString
+      message := "This formal system requires an exact authored dependency target" } }
+  let selfDependency := { edge with diagnostic := some (endpointFailure DiagnosticCode.invalidNativeContract
+    use.source "A Lean base cannot depend on itself") }
+  match use.target with
+  | .exact key => return exact key
+  | .reachedBase base demand =>
+    if system == some `lean && base.format == `lean then
+      if use.source.base == base then return selfDependency
+      return index.resolveNative base demand edge
+    return foreign base.node
+  | .bare node demand =>
+    if system == some `lean then
+      let base : RealizationBase := ⟨node, use.source.origin, `lean⟩
+      if use.source.base == base then return selfDependency
+      return index.resolveNative base demand edge
+    if system.isSome then return foreign node
+    let key (format : Name) : RealizationKey := ⟨node, use.source.origin, format, `statement⟩
+    let candidates := #[`verso, `versodocstring, `docstring, `markdown, `lean].map key
+    let selected := candidates.find? fun key => (index.models[key]?).any (! ·.isPlanned)
+    return exact (selected.getD (key `verso)) (proseFallback := selected.isNone)
+
+private def selectUses (collected : Collected) : Except (Array Diagnostic) (Array SelectedUse) := do
+  let (models, issues) := normalizeRealizations collected.input.realizations
+  unless issues.isEmpty do throw issues
+  let index := UseIndex.build collected.input collected.nativeChecks models
+  let mut resolved : Array SelectedUse := #[]
+  let mut byDestination : Std.HashMap (RealizationKey × Option AuthoredTarget × List RealizationKey) Nat := {}
+  let mut intents : Std.HashMap (RealizationKey × RealizationKey × Bool) Data.UseIntent := {}
+  for use in collected.uses do
+    let some source := index.models[use.source]? | throw #[endpointFailure "missing-use-realization"
+      use.source "An authored use requires its exact source realization"]
+    let edge := index.resolve { use, sourceContext := source.context }
+    for target in edge.targets do
+      let key := (use.source, target, use.origin == .manual)
+      if (intents[key]?).any (· != use.intent) then
+        throw #[endpointFailure DiagnosticCode.conflictingDependencyIntents use.source
+          s!"Conflicting equal-authority dependency intents for {target.address}"]
+      intents := intents.insert key use.intent
+    let unresolved := if edge.targets.isEmpty then some use.target else none
+    let pair := (use.source, unresolved, edge.targets.toList)
+    if let some previous := byDestination[pair]? then
+      let prior := resolved[previous]!
+      -- Preserve manual authority and choose the same selector for equivalent
+      -- equal-authority edges regardless of registration order.
+      let wins := if use.origin == prior.use.origin then compare use prior.use == .lt
+        else use.origin == .manual
+      let chosen := if wins then edge else prior
+      let result := { chosen with
+        requirements := canonical (prior.requirements ++ edge.requirements)
+        diagnostic := (canonical (prior.diagnostic.toArray ++ edge.diagnostic.toArray))[0]? }
+      resolved := resolved.set! previous result
     else
-      for (origin, context) in owners do
-        let references := uses.map fun ref =>
-          if ref.targetOrigin == some origin then { ref with targetOrigin := none } else ref
-        let conflicts := references.filter fun ref => references.any (ref.conflictsWith ·)
-        for ref in Data.UseRef.mergeByTarget #[] references do
-          let (reference, selection) := if conflicts.any (ref.sameTarget ·) then
-            -- Keep stable display metadata on the failed edge as well as a stable diagnostic.
-            let reference := conflicts.foldl (init := ref) fun first other =>
-              if first.sameTarget other && first.origin == other.origin &&
-                  compare (toString other.intent) (toString first.intent) == .lt then other else first
-            (reference, .error {
-              code := DiagnosticCode.conflictingDependencyIntents, subject := Data.Label.publicString source
-              message := s!"Label {source} has conflicting {axis} dependency intents for '{ref.label}' in origin '{origin}'" })
-          else (ref, selectNativeTarget collected.input collected.nativeChecks
-            ((ref.effectiveTargetOrigin (some origin)).getD origin) axis ref.label)
-          selected := selected.push {
-            source, sourceOrigin := some origin, owner, axis, reference, context := some context
-            selected := selection }
-  return selected
+      byDestination := byDestination.insert pair resolved.size
+      resolved := resolved.push edge
+  return resolved
 
 /-- A mechanical check of contract selection, not a proof checker. Only this
 actual selection computation can produce its observation. Target failures remain
@@ -1106,15 +1242,24 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
         | .check validator => out.insert record.value.key validator
         | _ => out
       else out
+  let usesBySource := uses.foldl (init := ({} : Std.HashMap RealizationKey (Array SelectedUse))) fun out edge =>
+    out.alter edge.use.source fun found => some ((found.getD #[]).push edge)
+  let authoredBySource := (canonical collected.uses).foldl (init := ({} : Std.HashMap RealizationKey (Array AuthoredUse)))
+    fun out use => out.alter use.source fun found => some ((found.getD #[]).push use)
   let mut collected := collected
   let mut additions : Std.HashMap RequirementKey (Array RequirementKey) := {}
   for model in collected.input.realizations.map (·.value) do
+    let relevant := usesBySource[model.key]?.getD #[]
+    if relevant.isEmpty || model.isPlanned then continue
+    if model.context.system.isNone then
+      let content := (Json.arr ((authoredBySource[model.key]?.getD #[]).map BindingEncoding.authoredUse)).compress
+      let subject := Subject.realization model.key
+      let record := contribution `authoredUses (BindingEncoding.realizationKey model.key)
+        ({ subject, name := `blueprint.authoredUses, content } : BindingInput)
+      collected := { collected with input.bindingInputs := collected.input.bindingInputs.push record }
+      continue
     if model.context.system != some `lean then continue
     let some role := NativeLean.NativeRole.ofName? model.key.role | continue
-    let relevant := uses.filter fun use =>
-      use.sourceOrigin == some model.key.origin && use.context == some model.context &&
-      useSelectsRealization use.source use.owner use.axis model
-    if relevant.isEmpty then continue
     for declaration in model.declarations do
       let subject := Subject.declaration model.key declaration.object
       let name := model.key.role
@@ -1128,8 +1273,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
       let bindings := (bindings.qsort fun left right => left.1 < right.1).map (·.2)
       let failures := relevant.filterMap fun edge => match edge.selected with
         | .error diagnostic => some diagnostic | .ok _ => none
-      additions := additions.insert key (#[selectionKey] ++ relevant.flatMap fun edge =>
-        match edge.selected with | .ok keys => keys | .error _ => #[])
+      additions := additions.insert key (#[selectionKey] ++ relevant.flatMap (·.requirements))
       collected := { collected with input := { collected.input with
         requirements := collected.input.requirements.push (contribution `requirement (BindingEncoding.requirementKey selectionKey) {
           key := selectionKey, expected := .check dependencySelectionValidator })
@@ -1169,29 +1313,7 @@ private def attachOwnTypeObservations (collected : Collected) : Collected := Id.
 
 private def assemble [Monad m] (providers : Providers m) (p : Plan) : ExceptT (Array Diagnostic) m Collected := do
   unless p.raw.initialIssues.isEmpty do full (.error (canonical p.raw.initialIssues))
-  let proseIssues := p.ordinary.flatMap fun node => NodeAssembly.defaultAuthoredProseIssues node.label node.accepted
-  unless proseIssues.isEmpty do full (.error (canonical proseIssues))
-  let collected ← collectOrdinary providers p >>= collectAuthored providers p
-  let modelsByNode := collected.input.realizations.foldl
-    (init := ({} : Std.HashMap Name (Array (Contribution Realization)))) fun index record =>
-      let label := record.value.key.node
-      index.insert label ((index[label]?.getD #[]).push record)
-  let uses := collected.uses.flatMap fun use => Id.run do
-    let .realization origin _ _ := use.owner | return #[use]
-    unless use.deferredOwner do return #[use]
-    let owners := (modelsByNode[use.node]?.getD #[]).filterMap fun record =>
-      let model := record.value
-      let key := model.key
-      if key.origin == origin && NativeLean.roleOwnsAxis key.role use.axis &&
-          (record.isOrdinaryNativeRealization || (key.format == `verso && model.context.system.isNone)) then
-        some (UseOwner.realization origin key.format (some key.role))
-      else none
-    if owners.isEmpty then return #[use]
-    return (canonical owners).map fun owner => { use with owner, deferredOwner := false }
-  let issues := uses.flatMap fun use =>
-    use.issues use.node ((modelsByNode[use.node]?.getD #[]).map (·.value))
-  unless issues.isEmpty do full (.error (canonical issues))
-  return { collected with uses }
+  collectOrdinary providers p >>= collectAuthored providers p
 
 /-- Ordinary captures feed graph JSON and readable CLI selectors. Validate the
 complete public label set once; pure registries may still use arbitrary Names. -/
@@ -1216,15 +1338,26 @@ private def publicLabelIssues (labels : Array Name) : Array Diagnostic := Id.run
 
 /-- Bind captured observations to the checked structural input and admit the
 whole evidence batch atomically. -/
-private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot := do
-  let labels := collected.input.nodes.map (·.value.label) ++ collected.uses.map (fun use => (show Name from use.reference.label))
+private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic) Snapshot := do
+  let labels := collected.input.nodes.map (·.value.label) ++ collected.uses.map (fun use => use.target.node)
   let groups := collected.input.nodes.filterMap fun record =>
     record.value.parent.map (fun label => (show Name from label))
   let labelIssues := publicLabelIssues labels ++ publicLabelIssues groups
   unless labelIssues.isEmpty do throw labelIssues
-  let keyIssues := publicRealizationKeyIssues collected.input.allReferencedRealizationKeys
+  let useKeys := (collected.uses.map (·.source)) ++ collected.uses.filterMap (fun use =>
+    match use.target with
+    | .exact key => some key
+    | .reachedBase base demand => some (base.keyFor demand.axis)
+    | .bare .. => none)
+  let (policies, _) ← (Policies.effective p.raw.optionPolicies
+    (p.raw.authored.flatMap (·.authored.policies)) p.raw.projects).mapError (#[·])
+  let expanded ← Policies.expand collected.input policies collected.observedRoles
+  let keyIssues := publicRealizationKeyIssues (expanded.input.allReferencedRealizationKeys ++ useKeys)
   unless keyIssues.isEmpty do throw keyIssues
-  let uses := selectUses collected
+  let collected := { collected with
+    input := expanded.input
+    sourceDiagnostics := collected.sourceDiagnostics.addNode .anonymous expanded.diagnostics }
+  let uses ← selectUses collected
   let collected := connectUses collected uses
   let collected := attachOwnTypeObservations collected
   let registry ← admitWithEvidence collected.input fun bindingFor =>
@@ -1234,14 +1367,16 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
             code := DiagnosticCode.missingBinding, subject := key.name.toString,
             message := "Complete candidate has no contract binding", provenance := canonical #[provenance] }]
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
-  return {
+  return ({
     registry, uses
-    namedDocstrings := collected.namedDocstrings
+    ordinaryByNode := ordinaryNativeByNode registry.contributions
+    checkedByObject := collected.nativeChecks
+    hiddenUseSources := collected.hiddenUseSources
     docstringBlocks := collected.docstringBlocks
     sourceDiagnostics := {
       nodes := canonicalDiagnostics collected.sourceDiagnostics.nodes
       documents := canonicalDiagnostics collected.sourceDiagnostics.documents }
-    nativeChecks := (collected.nativeChecks.toArray.qsort fun a b => compare a.1 b.1 == .lt).map (·.2) }
+    nativeChecks := (collected.nativeChecks.toArray.qsort fun a b => compare a.1 b.1 == .lt).map (·.2) } : Snapshot).withUses uses
 
 private def batchIssue (code family subject : String) : Array Diagnostic := #[{
   code, subject := s!"{family}:{subject}", message := "Malformed capture observation batch" }]
@@ -1307,7 +1442,7 @@ def evaluate (p : Plan) (observations : Observations) : Except (Array Diagnostic
         checked.observation.witness == request.witness && checked.goal.documents.isEmpty &&
           checked.goal.context == request.witness.context) }
   let collected ← (assemble providers p).run
-  finish collected
+  finish p collected
 
 /-- Execute the observation phase, converting ordinary exceptions to diagnostics.
 Lean runtime resource exceptions and interrupts propagate; they cannot produce
@@ -1405,7 +1540,21 @@ initialize registerTraceClass `blueprint.capture
 /-- Fresh observation followed by pure, atomic evaluation. Timings include the
 shared ordered recipe in observe; they are not provider-only microbenchmarks. -/
 def capture : TermElabM (Except (Array Diagnostic) Snapshot) := do
-  let p := plan (Raw.ofState (Environment.informalExt.getState (← getEnv)))
+  let options ← getOptions
+  let raw := Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let option := if options.contains `verso.blueprint.policies then some (Environment.verso.blueprint.policies.get options) else none
+  let optionPolicies ← match Policies.parseOption option with
+    | .ok policies => pure policies
+    | .error issue => return .error #[issue]
+  let projects := raw.projects ++ (Environment.configuredProject options).toArray
+  match Policies.effective optionPolicies (raw.authored.flatMap (·.authored.policies)) projects with
+  | .error issue => return .error #[issue]
+  | .ok (_, fallback) =>
+    if let some project := fallback then
+      unless (Environment.policyWarnings.getState (← getEnv)).contains project do
+        modifyEnv fun env => Environment.policyWarnings.modifyState env (·.insert project)
+        logWarning m!"Blueprint selected the implicit Verso-to-Lean policy for '{project}'. Set 'verso.blueprint.policies' explicitly to configure it."
+  let p := plan { raw with projects, optionPolicies }
   let started ← IO.monoMsNow
   let observed ← observe p
   let observedAt ← IO.monoMsNow
