@@ -2,31 +2,59 @@ import json
 import subprocess
 import hashlib
 import os
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
-from support import PACKAGE_ROOT
+from conftest import _shared_session_root
+from support import PACKAGE_ROOT, lake_build_lock
 from scripts.blueprint_harness_paths import detect_harness_layout
 from test_vir_client import vir_client_output_dir, vir_client_site
 
 
-pytestmark = pytest.mark.xdist_group("vir")
+@pytest.fixture(scope="session")
+def manifest_resolver_oracle_bin(tmp_path_factory) -> Path:
+    session_root = _shared_session_root(tmp_path_factory)
+    built_marker = session_root / "session-manifest-resolver-oracle.built"
+    oracle = PACKAGE_ROOT / ".lake" / "build" / "bin" / "manifest-resolver-oracle"
+    with lake_build_lock():
+        if not (built_marker.is_file() and oracle.is_file()):
+            wrapper = str(PACKAGE_ROOT / "scripts/lean-low-priority")
+            subprocess.run(
+                [wrapper, "lake", "build", "manifest-resolver-oracle"],
+                cwd=PACKAGE_ROOT, check=True,
+            )
+            if not oracle.is_file():
+                raise RuntimeError(f"Expected manifest-resolver-oracle binary at {oracle}")
+            built_marker.write_text("ok\n", encoding="utf-8")
+    return oracle
 
 
 @pytest.fixture(scope="session")
-def vir_manifest_resolver_campaign():
-    wrapper = str(PACKAGE_ROOT / "scripts/lean-low-priority")
-    subprocess.run(
-        [wrapper, "lake", "build", "manifest-resolver-oracle"],
-        cwd=PACKAGE_ROOT, check=True,
-    )
-    native = subprocess.run(
-        ["node", "tests/runtime_manifest_resolver_conformance.mjs",
-         ".lake/build/bin/manifest-resolver-oracle", "--emit-campaign"],
-        cwd=PACKAGE_ROOT, check=True, capture_output=True, text=True,
-    )
-    return json.loads(native.stdout)
+def vir_manifest_resolver_campaign(tmp_path_factory, manifest_resolver_oracle_bin):
+    session_root = _shared_session_root(tmp_path_factory)
+    cache_file = session_root / "session-manifest-resolver-campaign.json"
+    with lake_build_lock():
+        if cache_file.is_file():
+            return json.loads(cache_file.read_text(encoding="utf-8"))
+        native = subprocess.run(
+            ["node", "tests/runtime_manifest_resolver_conformance.mjs",
+             str(manifest_resolver_oracle_bin), "--emit-campaign"],
+            cwd=PACKAGE_ROOT, check=True, capture_output=True, text=True,
+        )
+        campaign = json.loads(native.stdout)
+        fd, staging_name = tempfile.mkstemp(prefix=".staging-campaign-", suffix=".json", dir=session_root)
+        staging_path = Path(staging_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(native.stdout)
+            os.replace(staging_path, cache_file)
+        finally:
+            if staging_path.exists():
+                staging_path.unlink(missing_ok=True)
+        return campaign
 
 
 def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client_site, vir_manifest_resolver_campaign):
@@ -895,7 +923,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
 
 
 @pytest.mark.skipif(not os.environ.get("VBP_RESOLVER_BENCH_INPUT"), reason="opt-in full manifest measurement")
-def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client_output_dir):
+def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client_output_dir, manifest_resolver_oracle_bin):
     input_path = os.environ["VBP_RESOLVER_BENCH_INPUT"]
     with open(input_path, "rb") as source:
         raw = source.read()
@@ -907,7 +935,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
     requests = [{"id": "present", "kind": "label", "value": label},
                 {"id": "missing", "kind": "label", "value": missing}]
     native = subprocess.run(
-        [str(PACKAGE_ROOT / "scripts/lean-low-priority"), str(PACKAGE_ROOT / ".lake/build/bin/manifest-resolver-oracle")],
+        [str(PACKAGE_ROOT / "scripts/lean-low-priority"), str(manifest_resolver_oracle_bin)],
         cwd=PACKAGE_ROOT, input=json.dumps({"abiVersion": 1, "manifest": manifest, "requests": requests}) + "\n",
         capture_output=True, text=True, check=True, timeout=60,
     )

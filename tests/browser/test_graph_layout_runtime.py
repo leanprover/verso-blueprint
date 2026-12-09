@@ -10,13 +10,13 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
-from conftest import _shared_session_root, prebuilt_site_is_current
+from conftest import _shared_session_root, prebuilt_site_is_current, resolve_prebuilt_showcase_dir
 from scripts.blueprint_harness_utils import lean_low_priority_command
 from support import (
     PACKAGE_ROOT,
     blueprint_render_api_script,
     find_free_port,
-    project_generation_lock,
+    lake_build_lock,
     wait_for_server,
 )
 
@@ -30,16 +30,9 @@ SHOWCASE_SINGLE_REQUIRED_FILES = (
 
 
 def _resolve_prebuilt_showcase_output(site_dir_opt: str | None) -> Path | None:
-    if site_dir_opt is None:
+    candidate = resolve_prebuilt_showcase_dir(site_dir_opt)
+    if candidate is None:
         return None
-    resolved = Path(site_dir_opt)
-    if not resolved.is_absolute():
-        resolved = (Path(__file__).parent / resolved).resolve()
-    if resolved.name != "html-multi":
-        return None
-    candidate = resolved.parent
-    if candidate.name != "preview_runtime_showcase":
-        candidate = candidate.parent / "preview_runtime_showcase"
     single = candidate / "html-single"
     if prebuilt_site_is_current(single, SHOWCASE_SINGLE_REQUIRED_FILES):
         return candidate
@@ -51,7 +44,7 @@ def resolve_or_build_showcase_single_output(site_dir_opt: str | None, session_ro
     if prebuilt is not None:
         return prebuilt
     destination = session_root / "session-single-preview_runtime_showcase"
-    with project_generation_lock("preview_runtime_showcase"):
+    with lake_build_lock():
         if destination.is_dir() and all(
             (destination / "html-single" / rel).is_file() for rel in SHOWCASE_SINGLE_REQUIRED_FILES
         ):

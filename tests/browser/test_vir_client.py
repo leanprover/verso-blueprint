@@ -1,6 +1,9 @@
-from pathlib import Path
-import subprocess
 import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
@@ -10,24 +13,34 @@ from conftest import (
     _shared_session_root,
     build_test_blueprint_site,
     prebuilt_site_is_current,
+    resolve_prebuilt_showcase_dir,
     serve_site,
 )
-from support import PACKAGE_ROOT
-
-
-pytestmark = pytest.mark.xdist_group("vir")
+from support import PACKAGE_ROOT, lake_build_lock
 
 
 @pytest.fixture(scope="session")
 def vir_client_output_dir(tmp_path_factory):
-    output = tmp_path_factory.mktemp("vir-client-example")
-    subprocess.run(
-        [str(PACKAGE_ROOT / "scripts/lean-low-priority"), "lake", "exe",
-         "vir-client-example", str(output)],
-        cwd=PACKAGE_ROOT,
-        check=True,
-    )
-    return output
+    session_root = _shared_session_root(tmp_path_factory)
+    destination = session_root / "session-vir-client-example"
+    with lake_build_lock():
+        if (destination / "client.json").is_file():
+            return destination
+        staging_dir = Path(tempfile.mkdtemp(prefix=".staging-vir-client-", dir=session_root))
+        try:
+            subprocess.run(
+                [str(PACKAGE_ROOT / "scripts/lean-low-priority"), "lake", "exe",
+                 "vir-client-example", str(staging_dir)],
+                cwd=PACKAGE_ROOT,
+                check=True,
+            )
+            if not (staging_dir / "client.json").is_file():
+                raise RuntimeError(f"Incomplete staged vir-client-example output at {staging_dir}")
+            os.replace(staging_dir, destination)
+        finally:
+            if staging_dir.exists():
+                shutil.rmtree(staging_dir, ignore_errors=True)
+    return destination
 
 
 @pytest.fixture(scope="session")
@@ -38,19 +51,11 @@ def vir_client_site(vir_client_output_dir):
 
 @pytest.fixture(scope="session")
 def external_markup_manifest(request, tmp_path_factory):
-    site_dir = request.config.getoption("--site-dir")
-    if site_dir is not None:
-        resolved = Path(site_dir)
-        if not resolved.is_absolute():
-            resolved = (Path(__file__).parent / resolved).resolve()
-        if resolved.name == "html-multi":
-            candidate = (
-                resolved
-                if resolved.parent.name == "preview_runtime_showcase"
-                else resolved.parent.parent / "preview_runtime_showcase" / "html-multi"
-            )
-            if prebuilt_site_is_current(candidate, MULTI_SITE_REQUIRED_FILES):
-                return candidate / "-verso-data" / "blueprint-manifest.json"
+    showcase_dir = resolve_prebuilt_showcase_dir(request.config.getoption("--site-dir"))
+    if showcase_dir is not None:
+        candidate = showcase_dir / "html-multi"
+        if prebuilt_site_is_current(candidate, MULTI_SITE_REQUIRED_FILES):
+            return candidate / "-verso-data" / "blueprint-manifest.json"
     site = build_test_blueprint_site(
         "preview_runtime_showcase",
         session_root=_shared_session_root(tmp_path_factory),

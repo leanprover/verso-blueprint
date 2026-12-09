@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 from support import (
     PACKAGE_ROOT,
     find_free_port,
-    project_generation_lock,
+    lake_build_lock,
     wait_for_server,
 )
 
@@ -63,17 +63,30 @@ def _shared_session_root(tmp_path_factory) -> Path:
     return base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
 
 
-def build_test_blueprint_site(name: str, session_root: Path | None = None) -> Path:
+def resolve_prebuilt_showcase_dir(site_dir_opt: str | None) -> Path | None:
+    """Return `<test-blueprints-root>/preview_runtime_showcase` when `--site-dir` points into a test-blueprints root."""
+    if site_dir_opt is None:
+        return None
+    resolved = Path(site_dir_opt)
+    if not resolved.is_absolute():
+        resolved = (Path(__file__).parent / resolved).resolve()
+    if resolved.name != "html-multi":
+        return None
+    candidate = resolved.parent
+    if candidate.name != DEFAULT_TEST_BLUEPRINT:
+        candidate = candidate.parent / DEFAULT_TEST_BLUEPRINT
+    return candidate
+
+
+def build_test_blueprint_site(name: str, session_root: Path) -> Path:
     """Generate a test blueprint site into an immutable per-session directory.
 
-    When `session_root` is provided, all workers in the same pytest invocation share
-    one generated immutable directory (never mutating a canonical directory that another
-    live HTTP server may be serving).
+    All workers in the same pytest invocation share one generated immutable directory
+    under `session_root` (never mutating a canonical directory that another live HTTP
+    server may be serving).
     """
-    if session_root is None:
-        session_root = Path(tempfile.mkdtemp(prefix=f"vbp-site-{name}-"))
     destination = session_root / f"session-multi-{name}"
-    with project_generation_lock(name):
+    with lake_build_lock():
         if destination.is_dir() and all((destination / rel).is_file() for rel in MULTI_SITE_REQUIRED_FILES):
             return destination
         staging_root = Path(tempfile.mkdtemp(prefix=f".staging-{name}-", dir=session_root))
@@ -197,7 +210,7 @@ def serve_site(site_dir: Path, port: int | None = None):
 
 
 SITE_SOURCE_ROOTS = ("src", "static-web", "tests/VersoBlueprintTests", "tests/test_blueprints")
-SITE_SOURCE_FILES = ("lakefile.lean", "lean-toolchain")
+SITE_SOURCE_FILES = ("lakefile.lean", "lake-manifest.json", "lean-toolchain")
 SITE_SOURCE_SUFFIXES = {".lean", ".mjs", ".js", ".css"}
 SKIPPED_SOURCE_DIRS = {".lake", "_out", ".venv", "node_modules"}
 _newest_site_source_mtime: float | None = None
@@ -286,11 +299,8 @@ def playwright_instance():
 
 
 @pytest.fixture(scope="session")
-def browser(request, playwright_instance, browser_name):
+def browser(playwright_instance, browser_name):
     browser_type = browser_name
-    selected_browsers = selected_browser_types(request.config.getoption("browser"))
-    if browser_type not in selected_browsers:
-        pytest.skip(f"browser {browser_type} not selected")
     launcher = getattr(playwright_instance, browser_type)
     try:
         browser = launcher.launch()

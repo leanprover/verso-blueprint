@@ -192,9 +192,10 @@ def project_lake_update_command(package_root: Path, project_dir: Path) -> list[s
 def seed_lake_packages_from_root(package_root: Path, project_dir: Path) -> list[str]:
     """Seed missing nested `.lake/packages` entries from committed Git objects in the root checkout.
 
-    Uses `git clone --local` into a staging directory and publishes atomically via `os.replace`,
-    guaranteeing that dirty working-tree edits or untracked files in root `.lake/packages` are
-    never copied and concurrent workers never observe a partial seed.
+    Uses `git clone --quiet` from the local path (which hardlinks on the same filesystem and
+    falls back to copying across filesystems) into a staging directory and publishes atomically
+    via `os.replace`, guaranteeing that dirty working-tree edits or untracked files in root
+    `.lake/packages` are never copied and concurrent workers never observe a partial seed.
     """
     source_root = package_root.resolve() / ".lake" / "packages"
     target_root = project_dir.resolve() / ".lake" / "packages"
@@ -224,40 +225,33 @@ def seed_lake_packages_from_root(package_root: Path, project_dir: Path) -> list[
         staging_dir = staging_parent / entry.name
         try:
             clone_result = subprocess.run(
-                ["git", "clone", "--local", "--no-hardlinks", "--quiet", str(entry), str(staging_dir)],
+                ["git", "clone", "--quiet", str(entry), str(staging_dir)],
                 capture_output=True,
                 text=True,
                 check=False,
             )
             if clone_result.returncode != 0:
                 continue
+            config_commands: list[list[str]] = []
             if origin_url:
-                subprocess.run(
-                    ["git", "-C", str(staging_dir), "remote", "set-url", "origin", origin_url],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
+                config_commands.append(["git", "-C", str(staging_dir), "remote", "set-url", "origin", origin_url])
             if origin_promisor:
-                subprocess.run(
-                    ["git", "-C", str(staging_dir), "config", "extensions.partialclone", "origin"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                subprocess.run(
-                    ["git", "-C", str(staging_dir), "config", "remote.origin.promisor", origin_promisor],
-                    capture_output=True,
-                    text=True,
-                    check=True,
+                config_commands.append(["git", "-C", str(staging_dir), "config", "extensions.partialclone", "origin"])
+                config_commands.append(
+                    ["git", "-C", str(staging_dir), "config", "remote.origin.promisor", origin_promisor]
                 )
             if origin_partial_filter:
-                subprocess.run(
-                    ["git", "-C", str(staging_dir), "config", "remote.origin.partialclonefilter", origin_partial_filter],
-                    capture_output=True,
-                    text=True,
-                    check=True,
+                config_commands.append(
+                    ["git", "-C", str(staging_dir), "config", "remote.origin.partialclonefilter", origin_partial_filter]
                 )
+            config_failed = False
+            for command in config_commands:
+                result = subprocess.run(command, capture_output=True, text=True, check=False)
+                if result.returncode != 0:
+                    config_failed = True
+                    break
+            if config_failed:
+                continue
             try:
                 os.replace(staging_dir, destination)
                 seeded.append(entry.name)

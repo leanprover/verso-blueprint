@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -55,8 +56,8 @@ def _explicit_worker_count(pytest_args: Sequence[str]) -> str | None:
     return None
 
 
-def _has_dist_arg(pytest_args: Sequence[str]) -> bool:
-    return any(arg == "--dist" or arg.startswith("--dist=") for arg in pytest_args)
+def _xdist_available() -> bool:
+    return importlib.util.find_spec("xdist") is not None
 
 
 def _has_fixed_port_arg(pytest_args: Sequence[str]) -> bool:
@@ -74,7 +75,8 @@ def browser_test_command(
     pytest_args: Sequence[str],
 ) -> list[str]:
     tests_path = resolve_package_relative_path(package_root, tests_path_text)
-    if shutil.which("uv") is not None:
+    using_uv = shutil.which("uv") is not None
+    if using_uv:
         command = [
             "env",
             f"UV_CACHE_DIR={UV_CACHE_DIR}",
@@ -95,20 +97,16 @@ def browser_test_command(
     explicit_workers = _explicit_worker_count(pytest_args)
     fixed_local_port = _has_fixed_port_arg(pytest_args) and not _has_server_url_arg(pytest_args)
     if explicit_workers is None:
-        if not fixed_local_port:
+        if not fixed_local_port and (using_uv or _xdist_available()):
             workers = default_browser_workers()
             if workers not in ("0", "1", "off"):
                 parallel_args.extend(["-n", workers])
-                if not _has_dist_arg(pytest_args):
-                    parallel_args.extend(["--dist", "loadgroup"])
     elif explicit_workers not in ("0", "1", "off"):
         if fixed_local_port:
             raise ValueError(
                 "Cannot combine a fixed --port with multiple pytest-xdist workers (-n); "
                 "omit --port, pass --server-url, or pass -n 0"
             )
-        if not _has_dist_arg(pytest_args):
-            parallel_args.extend(["--dist", "loadgroup"])
     return [
         *command,
         str(tests_path),

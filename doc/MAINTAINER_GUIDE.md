@@ -233,8 +233,16 @@ and retain raw observations; timings are evidence, not CI thresholds. The
 ordinary test suite also exercises 200 actual registrations and compiled import
 replay with concrete membership/index checks.
 
-Bare `lake build` continues to build all configured default targets, including
-the test driver, and is useful when that broader local check is intended.
+Bare `lake build` builds the package library and CLI default targets without
+rebuilding the test suite; use `scripts/lean-low-priority lake test` (or
+`./scripts/run-lean-tests.sh`) to build and run `VersoBlueprintTests`.
+
+The `BlueprintTexMacros` real `lualatex` rendering checks are opt-in during
+`lake test` / `./scripts/run-lean-tests.sh` so default Lean test runs stay fast:
+
+```bash
+VBP_RUN_PDF_TESTS=1 ./scripts/run-lean-tests.sh
+```
 
 The full `./scripts/run-lean-tests.sh` suite also runs Python integration checks,
 including validation of Lean-serialized provenance fixtures against the generated
@@ -261,6 +269,10 @@ interaction behavior:
 ```bash
 uv run --project tests/browser --extra test python -m pytest tests/browser -q --browser chromium
 ```
+
+Harnessed browser validation runs pytest-xdist in parallel by default (up to 4
+workers). Override the worker count with `VBP_BROWSER_WORKERS` (for example
+`VBP_BROWSER_WORKERS=1` to run serially) or pass `-n <count>` directly.
 
 ### Cover Feature Intersections
 

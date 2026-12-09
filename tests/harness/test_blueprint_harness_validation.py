@@ -47,9 +47,11 @@ class HarnessValidationCommandTests(unittest.TestCase):
         site_dir = Path("/tmp/out/test-blueprints/runtime-showcase/html-multi")
         original_which = validation_mod.shutil.which
         original_workers = validation_mod.default_browser_workers
+        original_xdist = validation_mod._xdist_available
         try:
             validation_mod.shutil.which = lambda _name: None
             validation_mod.default_browser_workers = lambda: "4"
+            validation_mod._xdist_available = lambda: True
 
             self.assertEqual(
                 browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-k", "preview"]),
@@ -65,12 +67,28 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     str(site_dir),
                     "-n",
                     "4",
-                    "--dist",
-                    "loadgroup",
                     "-k",
                     "preview",
                 ],
             )
+            validation_mod._xdist_available = lambda: False
+            self.assertEqual(
+                browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-k", "preview"]),
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    str(PACKAGE_ROOT / "tests/browser"),
+                    "-q",
+                    "--browser",
+                    "chromium",
+                    "--site-dir",
+                    str(site_dir),
+                    "-k",
+                    "preview",
+                ],
+            )
+            validation_mod._xdist_available = lambda: True
             self.assertEqual(
                 browser_test_command(PACKAGE_ROOT, "tests/browser", site_dir, ["-n", "0", "-k", "preview"]),
                 [
@@ -101,8 +119,6 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     "chromium",
                     "--site-dir",
                     str(site_dir),
-                    "--dist",
-                    "loadgroup",
                     "-n",
                     "2",
                 ],
@@ -142,8 +158,6 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     "chromium",
                     "--site-dir",
                     str(site_dir),
-                    "--dist",
-                    "loadgroup",
                     "-n",
                     "2",
                     "--port",
@@ -155,6 +169,7 @@ class HarnessValidationCommandTests(unittest.TestCase):
         finally:
             validation_mod.shutil.which = original_which
             validation_mod.default_browser_workers = original_workers
+            validation_mod._xdist_available = original_xdist
 
     def test_browser_test_command_uses_uv_project_when_available(self) -> None:
         site_dir = Path("/tmp/out/test-blueprints/runtime-showcase/html-multi")
@@ -187,8 +202,6 @@ class HarnessValidationCommandTests(unittest.TestCase):
                     str(site_dir),
                     "-n",
                     "4",
-                    "--dist",
-                    "loadgroup",
                 ],
             )
         finally:

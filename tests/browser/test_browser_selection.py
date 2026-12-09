@@ -44,6 +44,30 @@ def test_static_web_asset_edit_invalidates_prebuilt_site_freshness(tmp_path, mon
     assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is False
 
 
+def test_lake_manifest_edit_invalidates_prebuilt_site_freshness(tmp_path, monkeypatch):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    manifest = pkg / "lake-manifest.json"
+    manifest.write_text('{"version": "1.1.0"}\n', encoding="utf-8")
+    os.utime(manifest, (1000.0, 1000.0))
+
+    site = tmp_path / "site"
+    (site / "-verso-data").mkdir(parents=True)
+    for rel in MULTI_SITE_REQUIRED_FILES:
+        target = site / rel
+        target.write_text("ok\n", encoding="utf-8")
+        os.utime(target, (1500.0, 1500.0))
+
+    monkeypatch.setattr(conftest, "PACKAGE_ROOT", pkg)
+    monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
+    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is True
+
+    manifest.write_text('{"version": "1.2.0"}\n', encoding="utf-8")
+    os.utime(manifest, (2000.0, 2000.0))
+    monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
+    assert prebuilt_site_is_current(site, MULTI_SITE_REQUIRED_FILES) is False
+
+
 def test_fallback_generation_leaves_existing_served_directory_untouched(tmp_path, monkeypatch):
     existing_site = tmp_path / "canonical" / "html-multi"
     (existing_site / "-verso-data").mkdir(parents=True)
@@ -76,13 +100,33 @@ def test_fallback_generation_leaves_existing_served_directory_untouched(tmp_path
 def test_default_single_page_fixture_ignores_canonical_dir_and_propagates_failure(tmp_path, monkeypatch):
     import subprocess
     import pytest
+    import support
     import test_graph_layout_runtime as graph_mod
+    from scripts.blueprint_harness_paths import canonical_test_blueprint_output_dir
 
-    # Populate a fresh canonical directory that would previously have bypassed generation.
-    canonical_single = tmp_path / "canonical" / "html-single"
+    # Create a synthetic package root and populate its exact canonical single-page output dir
+    # with fresh files so reverting to canonical lookup would bypass generation and fail this test.
+    pkg = tmp_path / "pkg"
+    (pkg / "src" / "VersoBlueprint").mkdir(parents=True)
+    (pkg / "tests" / "browser").mkdir(parents=True)
+    (pkg / "lakefile.lean").write_text("", encoding="utf-8")
+    (pkg / "AGENTS.md").write_text("", encoding="utf-8")
+    os.utime(pkg / "lakefile.lean", (1000.0, 1000.0))
+
+    canonical_single = canonical_test_blueprint_output_dir("preview_runtime_showcase", pkg) / "html-single"
     (canonical_single / "-verso-data").mkdir(parents=True)
     for rel in graph_mod.SHOWCASE_SINGLE_REQUIRED_FILES:
-        (canonical_single / rel).write_text("stale-canonical", encoding="utf-8")
+        target = canonical_single / rel
+        target.write_text("stale-canonical", encoding="utf-8")
+        os.utime(target, (2000.0, 2000.0))
+
+    monkeypatch.setattr(conftest, "PACKAGE_ROOT", pkg)
+    monkeypatch.setattr(support, "PACKAGE_ROOT", pkg)
+    monkeypatch.setattr(graph_mod, "PACKAGE_ROOT", pkg)
+    monkeypatch.setattr(graph_mod, "__file__", str(pkg / "tests" / "browser" / "test_graph_layout_runtime.py"))
+    monkeypatch.setattr(conftest, "_newest_site_source_mtime", None)
+    monkeypatch.chdir(pkg)
+    assert prebuilt_site_is_current(canonical_single, graph_mod.SHOWCASE_SINGLE_REQUIRED_FILES) is True
 
     session_root = tmp_path / "session"
     session_root.mkdir()
