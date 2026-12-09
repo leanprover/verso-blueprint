@@ -53,7 +53,7 @@ private def hasExactMutualAssociations (snapshot : Realizations.Capture.Snapshot
     sibling.declarations[0]!.object == mutualSiblingObject &&
     sibling.declarations[0]!.projection == .statement &&
     selectedChecks.size == 1 && siblingChecks.size == 1 &&
-    selectedChecks.all (·.roles.contains `statement) && siblingChecks.all (·.roles.contains `statement) &&
+    selectedChecks.all (·.roles.contains .statement) && siblingChecks.all (·.roles.contains .statement) &&
     selectedSource.resolution == .resolved && siblingSource.resolution == .resolved &&
     selectedSource.document.isNone && siblingSource.document.isNone
 
@@ -67,7 +67,7 @@ private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snaps
     statement.declarations[0]!.projection == .statement &&
     proof.declarations.size == 1 && proof.declarations[0]!.object == proofValueObject &&
     proof.declarations[0]!.projection == .implementation && checks.size == 1 &&
-    checks.all (fun checked => checked.roles.contains `statement && checked.roles.contains `proof) &&
+    checks.all (fun checked => checked.roles.contains .statement && checked.roles.contains .proof) &&
     (registry.resultForRequirement proofValueStatementCheck).complete &&
     (registry.resultForRequirement proofValueProofCheck).complete
 
@@ -94,7 +94,7 @@ private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Boo
     customProof.declarations.size == 1 && customProof.declarations[0]!.object == customWitnessObject &&
     customProof.declarations[0]!.projection == .implementation &&
     witnessChecks.size == 1 && witnessChecks.all (fun checked =>
-      checked.roles.contains `statement && checked.roles.contains `proof && checked.body.outcome == .passed) &&
+      checked.roles.contains .statement && checked.roles.contains .proof && checked.body.outcome == .passed) &&
     customProofRequirement.prerequisites == #[customWitnessStatementCheck] &&
     dependentProofRequirement.prerequisites.contains customWitnessProofCheck &&
     selectedUses.size == 1 && selectedExactly &&

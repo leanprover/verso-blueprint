@@ -196,21 +196,12 @@ run_cmd liftTermElabM do
   rejects "mismatched-observation" { observations with checks := observations.checks.modify 0 fun entry =>
     { entry with result := .ok { checked with declaration := { checked.declaration with native := "wrong.witness" } } } }
   let some proofAnswer := observations.checks.find? (·.request.witness.native == (``complete).toString)
-    | throwError "Missing checked theorem for malformed role controls"
+    | throwError "Missing checked theorem"
   let .ok proofValue := proofAnswer.result | throwError "Expected a real theorem observation"
-  let some classification := proofValue.classification | throwError "Expected a classified theorem"
-  let rejectCheck (value : NativeLean.CheckedDeclaration) := rejects "mismatched-observation"
-    { observations with checks := observations.checks.map fun entry =>
-        if entry.request == proofAnswer.request then { entry with result := .ok value } else entry }
-  ensure (proofValue.body.proposition && proofValue.roles == #[`statement, `proof] &&
+  ensure (proofValue.classification == some .proofValued && proofValue.body.proposition &&
+    proofValue.roles == #[.statement, .proof] &&
     proofValue.statement.outcome == .passed && proofValue.body.outcome == .passed)
     "The role controls must start from a genuinely checked proof"
-  let rejectRoles (roles : Array Name) :=
-    rejectCheck { proofValue with classification := some { classification with roles } }
-  rejectRoles (proofValue.roles.push `unexpected)
-  rejectRoles (proofValue.roles.push `implementation)
-  rejectRoles #[`proof]
-  rejectCheck { proofValue with classification := some { classification with statementKind := .definition } }
   let unknown := NativeLean.CheckedDeclaration.ofClassification proofValue.declaration none
     proofValue.status proofValue.assumptions
   ensure (unknown.roles.isEmpty && unknown.statement.outcome == .unavailable &&
@@ -239,13 +230,10 @@ run_cmd liftTermElabM do
   let some admittedAnswer := observations.checks.find? (·.request.witness.native == (toString ``groupedAdmitted))
     | throwError "Missing the genuinely admitted sibling's check"
   let .ok admittedCheck := admittedAnswer.result | throwError "Missing classified admitted sibling"
-  let some admittedClassification := admittedCheck.classification
-    | throwError "The admitted sibling must have a known classification"
-  let weakenedCheck := { admittedCheck with
-    classification := some { admittedClassification with roles := #[`statement] } }
-  ensure (admittedCheck.roles == #[`statement, `proof] && admittedCheck.body.outcome == .failed &&
-      weakenedCheck.rolesAgree)
-    "Disagreement control must retain genuinely failed proof evidence and a legal replay shape"
+  let weakenedCheck := { admittedCheck with classification := some .axiomStatement }
+  ensure (admittedCheck.roles == #[.statement, .proof] && admittedCheck.body.outcome == .failed &&
+      weakenedCheck.roles == #[.statement])
+    "Disagreement control must retain failed proof evidence and an axiom statement replay"
   let disagreement ← obtain (Capture.evaluate plan { observations with checks := observations.checks.map fun answer =>
     if answer.request == admittedAnswer.request then { answer with result := .ok weakenedCheck } else answer })
   let groupedLabel := Name.mkSimple "capture.grouped"
@@ -421,7 +409,7 @@ run_cmd liftTermElabM do
         sources
         translations := #[{
           key := ⟨docSource.document.context.project, `pendingFormatRelation⟩
-          source := #[sourceKey], target := missingEndpoints.map (fun key => ⟨key, .target⟩) }] } }] }
+          source := #[sourceKey], target := missingEndpoints.map (fun key => ⟨key, .semantic⟩) }] } }] }
   let pendingPlan := Capture.plan pendingRaw
   let answers ← obtain (← Capture.observe pendingPlan (fun _ => pure "External format witness"))
   ensure (answers.documents.size == 2 &&
@@ -1197,7 +1185,7 @@ run_cmd liftTermElabM do
     for role in #[`account, `proof] do
       setEnv env
       Authoring.stage `borrowedProofOwner {
-        realizations := #[{ key := { realization with role }, context, declarations := #[{ object := witness }] }] }
+        realizations := #[{ key := { realization with role }, context, body := .materialized #[{ object := witness }] #[] }] }
       Authoring.expectNative `borrowedExpectedProof node `RealizationCaptureFixture.expectedTrue
       match ← Capture.capture with
       | .ok _ => throwError "An authored realization supplied another node's native expected proof"
@@ -1684,14 +1672,14 @@ run_cmd liftTermElabM do
     nodes := #[⟨generated, { label := target, title := "Wrong projection fixture" }⟩]
     realizations := #[⟨generated, {
       key := realization, context
-      declarations := #[{ object, projection, required := #[implKey] }] }⟩,
-      ⟨generated, { key := statement, context, declarations := #[{ object, projection := .statement }] }⟩]
+      body := .materialized #[{ object, projection, required := #[implKey] }] #[] }⟩,
+      ⟨generated, { key := statement, context, body := .materialized #[{ object, projection := .statement }] #[] }⟩]
     requirements := #[⟨generated, {
       key := implKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure
       prerequisites := #[statementKey] }⟩] }
   let checked : NativeLean.CheckedDeclaration := {
     declaration := object
-    classification := some ⟨.definition, #[`statement, `implementation]⟩
+    classification := some .implementation
     status := .proved, assumptions := #[] }
   let checks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration :=
     ({} : Std.HashMap ObjectKey NativeLean.CheckedDeclaration).insert object checked
@@ -1768,7 +1756,7 @@ run_cmd liftTermElabM do
     payload := .leanInline { moduleName := `Fixture } }
   let model : Realization := {
     key := base.keyFor `implementation, context
-    documents := #[source.selectedDocumentKey] }
+    body := .materialized #[] #[source.selectedDocumentKey] }
   ensure ((source.issues label model).isEmpty)
     "An inline registration without a role must accept the composed native role"
   let wrongBase := { model with key.origin := `different }

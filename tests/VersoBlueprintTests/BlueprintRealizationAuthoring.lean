@@ -100,7 +100,7 @@ run_cmd liftTermElabM do
       provenance := { id := `nativeAlternative, moduleName }
       value := {
         key := alternative, context := witness.context
-        declarations := #[{ object := witness, required := #[alternativeKey] }] } }
+        body := .materialized #[{ object := witness, required := #[alternativeKey] }] #[] } }
     requirements := r.contributions.requirements.push {
       provenance := { id := `nativeAlternativeRequirement, moduleName }
       value := { key := alternativeKey, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure } } }
@@ -321,7 +321,9 @@ run_cmd liftTermElabM do
     Realizations.Authoring.stage `sameProducer {}
     let before := Environment.informalExt.getState (← getEnv)
     discard <| rejected "producer-collision" (← Environment.stageAuthored `sameProducer {
-      realizations := #[{ key := ⟨Owner.node, `newFacet, `lean, `account⟩, context := ⟨some `lean, Owner.projectName⟩ }] })
+      realizations := #[{
+        key := ⟨Owner.node, `newFacet, `lean, `account⟩
+        context := ⟨some `lean, Owner.projectName⟩, body := .planned }] })
     unchanged before (Environment.informalExt.getState (← getEnv))
   isolated do
     Realizations.Authoring.expectNative `competing Owner.node
@@ -359,9 +361,13 @@ run_cmd liftTermElabM do
       issue.subject == Owner.node.toString)) "Wrong native expectation subject"
   let conflict (reverse : Bool) := isolated do
     let a : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict, `lean, `account⟩, context := ⟨some `lean, Owner.projectName⟩ }] }
+      realizations := #[{
+        key := ⟨Owner.node, `conflict, `lean, `account⟩
+        context := ⟨some `lean, Owner.projectName⟩, body := .planned }] }
     let b : Environment.AuthoredBatch := {
-      realizations := #[{ key := ⟨Owner.node, `conflict, `lean, `account⟩, context := ⟨some `rocq, Owner.projectName⟩ }] }
+      realizations := #[{
+        key := ⟨Owner.node, `conflict, `lean, `account⟩
+        context := ⟨some `rocq, Owner.projectName⟩, body := .planned }] }
     if reverse then
       Realizations.Authoring.stage `variantB b
       Realizations.Authoring.stage `variantA a
@@ -548,7 +554,7 @@ run_cmd liftTermElabM do
       let key : RequirementKey := ⟨.declaration alternative Owner.native, contractName⟩
       let model : Realization := {
         key := alternative, context := Owner.native.context
-        declarations := #[{ object := Owner.native, projection := .implementation, required := #[key] }] }
+        body := .materialized #[{ object := Owner.native, projection := .implementation, required := #[key] }] #[] }
       let requirement : Requirement := {
         key, expected := expectation, coverage := .dependencyClosure }
       let pureInput := { base with

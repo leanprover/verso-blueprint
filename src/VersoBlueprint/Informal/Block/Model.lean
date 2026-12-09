@@ -469,8 +469,8 @@ private def externalChecksOn (node : Data.NodeInventory) (placement : Name)
   return selected.toArray.map fun (name, association) =>
     let object : Realizations.ObjectKey := ⟨association.context, name.toString⟩
     let status := if association.reference.present then
-      Validation.NativeLean.roleSpecs.findSome? fun (role, _) =>
-        acceptedStatuses.get? (association.keyFor role, object)
+      Validation.NativeLean.NativeRole.all.findSome? fun role =>
+        acceptedStatuses.get? (association.keyFor role.toName, object)
       else some .missing
     (name, status)
 

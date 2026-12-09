@@ -126,17 +126,16 @@ private def ordinaryNativeRealizations (input : Input) (label : Name) : Array Re
 /-- Look up a declaration in the selected ordinary models. A node-level request
 without an object must select a singleton realization. An exact dependency can
 select a member of an ordinary realization with multiple declarations. -/
-private def exactNativeOwners (models : Array Realization) (context : Context) (role : Name)
+private def exactNativeOwners (models : Array Realization) (context : Context) (role : NativeLean.NativeRole)
     (object : Option ObjectKey) : Array (Realization × Declaration) :=
   models.filterMap fun model => do
-    guard (model.context == context && model.key.role == role)
+    guard (model.context == context && model.key.role == role.toName)
     let declaration ← match object with
       | some object => model.declaration? object
       | none => match model.declarations with
         | #[declaration] => some declaration
         | _ => none
-    let some spec := NativeLean.roleSpec? role | failure
-    guard (declaration.object.context == context && declaration.projection == spec.projection)
+    guard (declaration.object.context == context && declaration.projection == role.projection)
     return (model, declaration)
 
 /-- The ordinary source producer's native models, derived from the admitted
@@ -150,7 +149,7 @@ structure NativeCheckContract where
   realization : RealizationKey
   role : Name
   object : ObjectKey
-  required : Option (RequirementKey × NativeLean.RoleSpec)
+  required : Option (RequirementKey × NativeLean.NativeRole)
 
 /-- Find the required native check for each declaration in the selected ordinary
 native realizations of a label. -/
@@ -159,11 +158,11 @@ def Snapshot.nativeCheckContracts (snapshot : Snapshot) (models : Array Realizat
   models.flatMap fun model => model.declarations.map fun declaration =>
     let key : RequirementKey := ⟨.declaration model.key declaration.object, model.key.role⟩
     let required := do
-      let spec ← NativeLean.roleSpec? model.key.role
+      let role ← NativeLean.NativeRole.ofName? model.key.role
       let requirement ← snapshot.registry.requirement? key
-      guard (declaration.required.contains key && requirement.expected == .check spec.validator &&
+      guard (declaration.required.contains key && requirement.expected == .check role.validator &&
         requirement.coverage == .dependencyClosure)
-      return (key, spec)
+      return (key, role)
     { realization := model.key, role := model.key.role, object := declaration.object, required }
 
 /-- A fresh check may be shared across labels. Only the exact observation
@@ -171,8 +170,8 @@ recorded for this declaration's own contract can supply its displayed status.
 The observation may itself report an incomplete proof. -/
 def Snapshot.acceptsNativeCheck (snapshot : Snapshot) (contract : NativeCheckContract)
     (checked : NativeLean.CheckedDeclaration) : Bool :=
-  contract.object == checked.declaration && contract.required.any fun (key, spec) =>
-    let observation := checked.observationFor spec
+  contract.object == checked.declaration && contract.required.any fun (key, role) =>
+    let observation := checked.observationFor role
     (snapshot.registry.evidenceForRequirement key).any (·.observation == .check observation)
 
 private structure NativeLocalSummary where
@@ -746,8 +745,9 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
           code := DiagnosticCode.missingDeclaration, subject := declarationStep.name.toString
           message := "No resolved native attachment to check" })
         let result : NativeDeclarationResult := { name := declarationStep.name, prepared, checked }
-        if let (.ok source, .ok check) := (prepared, checked) then
-          if source.roles != check.roles then
+        let checkedRoleNames := checked.toOption.map fun check => check.roles.map NativeLean.NativeRole.toName
+        if let (.ok source, some roleNames) := (prepared, checkedRoleNames) then
+          if source.roles != roleNames then
             let issue : Diagnostic := {
               code := DiagnosticCode.nativeRoleDisagreement, subject := declarationStep.name.toString
               message := "Owning-source and native-check classifications disagree" }
@@ -758,8 +758,8 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
             continue
         if let .ok check := checked then
           collected := { collected with nativeChecks := collected.nativeChecks.insert check.declaration check }
-        declarationResults := declarationResults.push { result with roles :=
-          (checked.toOption.map (·.roles) <|> prepared.toOption.map (·.roles)).getD #[] }
+        let roles := (checkedRoleNames <|> prepared.toOption.map (·.roles)).getD #[]
+        declarationResults := declarationResults.push { result with roles }
 
       let checkedRoles := declarationResults.map fun result => (result.name, result.roles)
       let rolesForName (name : Name) : Array Name :=
@@ -825,10 +825,11 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
           collected := { collected with namedDocstrings := collected.namedDocstrings.insert key }
         let roleContext ← one (agreedContext key.address (explicitSources.map (·.context) ++
           if nativeNamesHere.isEmpty then #[] else #[context]))
+        let nativeRole := NativeLean.NativeRole.ofName? role
         let declarations := declarationResults.filterMap fun result => Id.run do
           let roles := declarationRoles result.name
           unless roles.contains role do return none
-          let some spec := NativeLean.roleSpec? role | return none
+          let some nativeRole := nativeRole | return none
           let witness := object result.name
           let nativeRoles := rolesForName result.name
           let requirement : RequirementKey := ⟨.declaration (base.keyFor role) witness, role⟩
@@ -836,14 +837,14 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
           let required := if selected then #[requirement] else #[]
           return some {
             object := witness,
-            projection := spec.projection,
+            projection := nativeRole.projection,
             required, sourceIssues := match result.prepared with
               | .error issues => issues
               | .ok _ => #[] }
         let documents := canonical (sourceDocs.filterMap fun (sourceRole, document) =>
           if sourceRole == role then some document else none)
         roleModels := roleModels.push {
-          key, context := roleContext, documents, declarations }
+          key, context := roleContext, body := .materialized declarations documents }
       let issues := roleModels.flatMap fun model =>
         let explicitIssues := (sources.filter (·.destination.role == some model.key.role)).flatMap (·.issues label model)
         if !associations.isEmpty || sources.any (·.payload matches .leanInline _) then
@@ -861,16 +862,16 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
             collected := { collected with
               sourceDiagnostics := collected.sourceDiagnostics.addNode label prepared.semanticDiagnostics
               input.bindingInputs := collected.input.bindingInputs ++ nativeRoles.flatMap fun role =>
-                match NativeLean.roleSpec? role with
+                match NativeLean.NativeRole.ofName? role with
                 | none => #[]
-                | some spec =>
-                  let (slot, content?) := match spec.projection with
+                | some nativeRole =>
+                  let (slot, content?) := match nativeRole.projection with
                     | .statement => (`nativeStatementContext, prepared.statementContext)
                     | .implementation => (`nativeContext, prepared.semanticContext)
                   content?.toArray.map fun content => contribution slot
                     (BindingEncoding.subject (Subject.declaration (base.keyFor role) witness)) {
                       subject := .declaration (base.keyFor role) witness,
-                      name := spec.contextName, content } }
+                      name := nativeRole.contextName, content } }
             pure (.ok ())
         -- Any successful association resolves the shared object. The owned
         -- selection keeps its own failure even if a sibling succeeds.
@@ -881,10 +882,10 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
         associationsByObject := associationsByObject.insert witness combined
         for role in nativeRoles do
           unless (rolesForName declaration.name).contains role do continue
-          let some spec := NativeLean.roleSpec? role | continue
+          let some nativeRole := NativeLean.NativeRole.ofName? role | continue
           let key : RequirementKey := ⟨.declaration (base.keyFor role) witness, role⟩
-          let validator := spec.validator
-          let prerequisites := if role == `proof || role == `implementation then
+          let validator := nativeRole.validator
+          let prerequisites := if nativeRole != .statement then
             #[⟨.declaration (base.keyFor `statement) witness, `statement⟩] else #[]
           collected := { collected with
             input.requirements := collected.input.requirements.push
@@ -892,7 +893,7 @@ private def collectOrdinary [Monad m] (providers : Providers m) (p : Plan) : Exc
                 key, expected := .check validator, coverage := .dependencyClosure, prerequisites }) }
           match declaration.checked with
           | .ok checked =>
-            collected := recordObservation collected key (.check (checked.observationFor spec))
+            collected := recordObservation collected key (.check (checked.observationFor nativeRole))
           | .error diagnostic =>
             collected := recordObservation collected key (.check {
               validator, declaration := some witness, outcome := .unavailable,
@@ -932,7 +933,7 @@ private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
       let noOwner : ExceptT (Array Diagnostic) m Unit :=
         reject DiagnosticCode.ambiguousNativeExpectation node.toString
           "Expected proposition requires one exact ordinary proof realization in its stored context" #[record.provenance]
-      let #[(model, declaration)] := exactNativeOwners models ⟨some `lean, record.project⟩ `proof none
+      let #[(model, declaration)] := exactNativeOwners models ⟨some `lean, record.project⟩ .proof none
         | noOwner
       let witness := declaration.object
       let key := model.key
@@ -997,12 +998,12 @@ def selectNativeTarget (input : Input)
   unless input.nodes.any (·.value.label == target) do
     return ← fail DiagnosticCode.missingTarget "No accepted dependency target"
   let candidates := (ordinaryNativeRealizations input target).filter fun model =>
-    model.key.origin == origin && NativeLean.isNativeRole model.key.role
+    model.key.origin == origin && (NativeLean.NativeRole.ofName? model.key.role).isSome
   let statements := candidates.filter (·.key.role == `statement)
   let objects := canonical (candidates.flatMap (·.declarations.map (·.object)))
   if objects.isEmpty then
     return ← fail DiagnosticCode.missingNativeContract "Dependency has no ordinary native declarations"
-  let owners (role : Name) (object : ObjectKey) : Array (Realization × Declaration) :=
+  let owners (role : NativeLean.NativeRole) (object : ObjectKey) : Array (Realization × Declaration) :=
     exactNativeOwners candidates object.context role (some object)
   let mut required := #[]
   for object in objects do
@@ -1010,7 +1011,7 @@ def selectNativeTarget (input : Input)
       | return ← fail DiagnosticCode.unavailableNativeContract s!"No current checked classification for '{object.native}'"
     if checked.status.isMissing then
       return ← fail DiagnosticCode.missingDeclaration s!"'{object.native}' is absent from the current checked environment"
-    let availableRoles := (NativeLean.roleSpecs.map (·.1)).toArray.filter fun role =>
+    let availableRoles := NativeLean.NativeRole.all.filter fun role =>
       !(owners role object).isEmpty
     let role := NativeLean.roleForAxis availableRoles axis
     let selectedOwners := owners role object
@@ -1019,19 +1020,16 @@ def selectNativeTarget (input : Input)
         "Dependency declaration belongs to several ordinary native realizations of the selected role"
     let some (model, declaration) := selectedOwners[0]?
       | return ← fail DiagnosticCode.invalidNativeContract "Dependency declaration has no contract for its selected role"
-    let some spec := NativeLean.roleSpec? role
-      | return ← fail DiagnosticCode.invalidNativeContract "Dependency declaration has no contract for its selected role"
-    let validator := spec.validator
-    let key : RequirementKey := ⟨.declaration model.key object, role⟩
+    let key : RequirementKey := ⟨.declaration model.key object, role.toName⟩
     let contracts := canonical ((input.requirements.filter fun record =>
       record.provenance.generated && record.value.key == key).map (·.value))
     let #[contract] := contracts
       | return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
     unless checked.roles.contains role &&
-        contract.expected == .check validator && contract.coverage == .dependencyClosure &&
+        contract.expected == .check role.validator && contract.coverage == .dependencyClosure &&
         declaration.required.contains key do
       return ← fail DiagnosticCode.invalidNativeContract "Dependency requires its exact selected native role and completeness contract"
-    if role == `proof || role == `implementation then
+    if role != .statement then
       let hasStatement := contract.prerequisites.any fun prerequisite =>
         statements.any fun statementModel =>
           prerequisite == ⟨.declaration statementModel.key object, `statement⟩ &&
@@ -1115,7 +1113,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
   let mut additions : Std.HashMap RequirementKey (Array RequirementKey) := {}
   for model in collected.input.realizations.map (·.value) do
     if model.context.system != some `lean then continue
-    let some spec := NativeLean.roleSpec? model.key.role | continue
+    let some role := NativeLean.NativeRole.ofName? model.key.role | continue
     let relevant := uses.filter fun use =>
       use.sourceOrigin == some model.key.origin && use.context == some model.context &&
       useSelectsRealization use.source use.owner use.axis model
@@ -1123,7 +1121,7 @@ private def connectUses (collected : Collected) (uses : Array SelectedUse) : Col
     for declaration in model.declarations do
       let subject := Subject.declaration model.key declaration.object
       let name := model.key.role
-      let validator := spec.validator
+      let validator := role.validator
       let key : RequirementKey := ⟨subject, name⟩
       unless nativeContracts[key]? == some validator do continue
       let selectionKey : RequirementKey := ⟨subject, name ++ `dependencySelection⟩
@@ -1227,9 +1225,7 @@ private def finish (collected : Collected) : Except (Array Diagnostic) Snapshot 
     record.value.parent.map (fun label => (show Name from label))
   let labelIssues := publicLabelIssues labels ++ publicLabelIssues groups
   unless labelIssues.isEmpty do throw labelIssues
-  let endpointKeys := collected.input.translations.flatMap fun record =>
-    (record.value.source ++ record.value.target).map (·.realization)
-  let keyIssues := publicRealizationKeyIssues (collected.input.realizations.map (·.value.key) ++ endpointKeys)
+  let keyIssues := publicRealizationKeyIssues collected.input.allReferencedRealizationKeys
   unless keyIssues.isEmpty do throw keyIssues
   let uses := selectUses collected
   let collected := connectUses collected uses
@@ -1306,7 +1302,7 @@ def evaluate (p : Plan) (observations : Observations) : Except (Array Diagnostic
         (whenOk (fun value => associatedMatches request value.toPrepared))
     check := fun request =>
       answerFor "check" request.witness.native checks request (whenOk fun value =>
-        value.declaration == request.witness && value.rolesAgree)
+        value.declaration == request.witness)
     specification := fun request =>
       answerFor "specification" request.expected.toString specifications request
     expected := fun request =>

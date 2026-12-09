@@ -422,12 +422,12 @@ def nativeMembershipIssues (node : Name) (model : Realization)
   if model.context.system != some `lean then
     issues := issues.push (issue DiagnosticCode.wrongNativeContext subject
       "Native membership checking requires an ordinary Lean realization")
-  match Validation.NativeLean.roleSpec? model.key.role with
+  match Validation.NativeLean.NativeRole.ofName? model.key.role with
   | none =>
     return canonical (issues.push (issue "unknown-native-role" subject
       "Lean declarations require a statement, proof, or implementation role"))
-  | some spec =>
-    if model.declarations.any (·.projection != spec.projection) then
+  | some role =>
+    if model.declarations.any (·.projection != role.projection) then
       issues := issues.push (issue "native-role-projection" subject
         "Each native declaration projection must agree with its direct realization role")
   -- Keep the typed Name through collection; only a lossless supported spelling

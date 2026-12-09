@@ -42,9 +42,9 @@ private def statementKey : RealizationKey := key.keyFor `statement
 private def proofKey : RealizationKey := key.keyFor `proof
 private def document : DocumentKey := ⟨context, "Canonical.lean"⟩
 private def model : Realization := {
-  key := statementKey, context, documents := #[document] }
+  key := statementKey, context, body := .materialized #[] #[document] }
 private def proofModel : Realization := {
-  key := proofKey, context, documents := #[document] }
+  key := proofKey, context, body := .materialized #[] #[document] }
 
 #eval show IO Unit from do
   let metadata : Data.NodeMetadata := {
@@ -62,7 +62,7 @@ private def proofModel : Realization := {
     destination := ⟨key, some `statement⟩, document
     source := Data.SourceLocationResult.unavailable "Structural fixture has no source lookup"
     payload := .text "Structural source fixture" }
-  let model := { model with documents := #[source.selectedDocumentKey] }
+  let model := { model with body := .materialized model.declarations #[source.selectedDocumentKey] }
   ensure ((source.issues node model).isEmpty) "An explicitly unavailable location is retained, not fabricated"
   ensure (has (({ source with document := { document with context := ⟨some `lean, `otherProject⟩ } } : SourceSelection).issues node model)
     "source-context-mismatch") "A same-spelled declaration from another project is not this source"
@@ -72,7 +72,7 @@ private def proofModel : Realization := {
     "source-destination-mismatch") "Source selections cannot leak across concept identity"
   ensure (has (({ source with destination := ⟨key, some `missing⟩ } : SourceSelection).issues node model)
     "source-role-mismatch") "A raw source slot without a direct realization role remains unavailable"
-  ensure (has (source.issues node { model with documents := #[] })
+  ensure (has (source.issues node { model with body := .materialized model.declarations #[] })
     "source-document-membership") "Composed definitions cannot discard a source document"
   ensure (has (({ source with source := { ok := true } } : SourceSelection).issues node model)
     "invalid-source-location") "Source presence without a location is not a valid source result"
@@ -84,7 +84,7 @@ private def proofModel : Realization := {
   let foreignModel : Realization := {
     key := foreign.destination.keyFor `statement
     context := rocq
-    documents := #[foreign.selectedDocumentKey]
+    body := .materialized #[] #[foreign.selectedDocumentKey]
   }
   ensure ((foreign.issues node foreignModel).isEmpty) "Foreign spelling requires no Lean name interpretation"
   let .text raw := foreign.payload | throw <| IO.userError "Foreign payload changed kind"
@@ -167,7 +167,7 @@ private def proofModel : Realization := {
     "Statement and proof source selections stay distinct when they share one document"
   let customStatement : Realization := {
     key := customKey.keyFor `statement, context := proseContext,
-    documents := #[first.selectedDocumentKey] }
+    body := .materialized #[] #[first.selectedDocumentKey] }
   ensure ((first.issues node customStatement).isEmpty)
     "A prose source belongs to its direct statement realization and selected document"
   let wrongOwner := { customStatement with key := (⟨node, alternative, `verso, `statement⟩ : RealizationKey) }
@@ -377,12 +377,12 @@ private def proofModel : Realization := {
     (inlineDef, #[`proof]), (inlineTheorem, #[`proof])]
   let declaration (name : Name) (projection : ContentScope) : Realizations.Declaration :=
     { object := object name, projection }
-  let statementModel : Realization := { model with
-    declarations := #[declaration a .statement, declaration missing .statement] }
-  let complete : Realization := { proofModel with
-    declarations := #[declaration a .implementation, declaration b .implementation,
-      declaration missing .implementation, declaration inlineDef .implementation,
-      declaration inlineTheorem .implementation] }
+  let withDeclarations (model : Realization) (declarations : Array Realizations.Declaration) :=
+    { model with body := .materialized declarations model.documents }
+  let statementModel := withDeclarations model #[declaration a .statement, declaration missing .statement]
+  let complete := withDeclarations proofModel #[
+    declaration a .implementation, declaration b .implementation, declaration missing .implementation,
+    declaration inlineDef .implementation, declaration inlineTheorem .implementation]
   ensure (nativeNames associations #[source] == expected)
     "Full native collection preserves registration order and unions external/inline identities once"
   ensure (statementModel.declarations.all (·.projection == .statement) &&
@@ -394,46 +394,43 @@ private def proofModel : Realization := {
   ensure ((nativeMembershipIssues node statementModel (associations ++ associations) #[source, source] checkedRoles).isEmpty &&
       (nativeMembershipIssues node complete (associations ++ associations) #[source, source] checkedRoles).isEmpty)
     "Raw replay does not duplicate semantic membership"
-  let reorderedStatement := { statementModel with declarations := statementModel.declarations.reverse }
-  let reorderedProof := { complete with declarations := complete.declarations.reverse }
+  let reorderedStatement := withDeclarations statementModel statementModel.declarations.reverse
+  let reorderedProof := withDeclarations complete complete.declarations.reverse
   ensure ((nativeMembershipIssues node reorderedStatement associations #[source] checkedRoles).isEmpty &&
       (nativeMembershipIssues node reorderedProof associations #[source] checkedRoles).isEmpty)
     "Membership equality is independent of model declaration presentation order"
-  let explicitContract := { complete with
-    declarations := (complete.declarations.map fun decl =>
-      if decl.object == object b then
-        { decl with required := #[⟨.declaration proofKey (object b), `selectedCheck⟩] }
-      else decl)
-  }
+  let explicitContract := withDeclarations complete (complete.declarations.map fun decl =>
+    if decl.object == object b then
+      { decl with required := #[⟨.declaration proofKey (object b), `selectedCheck⟩] }
+    else decl)
   ensure ((nativeMembershipIssues node explicitContract associations #[source] checkedRoles).isEmpty)
     "Exact native membership does not restrict an independently explicit declaration requirement"
   ensure (has (nativeMembershipIssues node
-    { statementModel with declarations := statementModel.declarations.filter (·.object != object missing) }
+    (withDeclarations statementModel (statementModel.declarations.filter (·.object != object missing)))
     associations #[source] checkedRoles) "native-role-membership")
     "Unavailable native references cannot disappear from the direct statement realization"
   ensure (has (nativeMembershipIssues node
-    { complete with declarations := complete.declarations.filter (·.object != object inlineDef) }
+    (withDeclarations complete (complete.declarations.filter (·.object != object inlineDef)))
     associations #[source] checkedRoles) "native-role-membership")
     "Inline definitions participate independently of inline theorems"
   ensure (has (nativeMembershipIssues node
-    { complete with declarations := complete.declarations.push (declaration `uncollectedSibling .implementation) }
+    (withDeclarations complete (complete.declarations.push (declaration `uncollectedSibling .implementation)))
     associations #[source] checkedRoles) "native-role-membership")
     "An uncollected sibling cannot appear in a direct realization"
-  let wrongRole := { statementModel with declarations := statementModel.declarations.push (declaration b .statement) }
+  let wrongRole := withDeclarations statementModel (statementModel.declarations.push (declaration b .statement))
   ensure (has (nativeMembershipIssues node wrongRole associations #[source] checkedRoles) "native-role-membership")
     "A declaration checked only for proof cannot be assigned to the statement realization"
-  let wrongStatementProjection := { statementModel with declarations :=
-    (statementModel.declarations.map fun decl => { decl with projection := .implementation }) }
+  let wrongStatementProjection := withDeclarations statementModel
+    (statementModel.declarations.map fun decl => { decl with projection := .implementation })
   ensure (has (nativeMembershipIssues node wrongStatementProjection associations #[source] checkedRoles)
       "native-role-projection")
     "A statement realization must select the checked declaration type projection"
-  let wrongProofProjection := { complete with declarations :=
-    (complete.declarations.map fun decl => { decl with projection := .statement }) }
+  let wrongProofProjection := withDeclarations complete
+    (complete.declarations.map fun decl => { decl with projection := .statement })
   ensure (has (nativeMembershipIssues node wrongProofProjection associations #[source] checkedRoles)
       "native-role-projection")
     "A proof realization must select the checked declaration value projection"
-  let omittedInline := { complete with
-    declarations := complete.declarations.filter (·.object != object inlineTheorem) }
+  let omittedInline := withDeclarations complete (complete.declarations.filter (·.object != object inlineTheorem))
   ensure (has (nativeMembershipIssues node omittedInline associations #[source] checkedRoles) "native-role-membership")
     "Inline theorem membership must survive in its exact proof realization"
   let otherProject := { associations[0]! with context := ⟨some `lean, `anotherProject⟩ }
@@ -447,13 +444,13 @@ private def proofModel : Realization := {
   let raw := #[association unsupported `statement]
   ensure (nativeNames raw #[] == #[unsupported]) "Collection retains the exact typed unsupported native name"
   let unsupportedRoles := checkedRoles.push (unsupported, #[`statement])
-  let unsupportedModel := { statementModel with declarations := #[declaration unsupported .statement] }
+  let unsupportedModel := withDeclarations statementModel #[declaration unsupported .statement]
   ensure (has (nativeMembershipIssues node unsupportedModel raw #[] unsupportedRoles) "unsupported-native-identity")
     "The ObjectKey boundary rejects lossy names rather than comparing an incorrectly parsed declaration"
   let escaped := Name.str `SyntheticNative "with.dot"
   let escapedModel : Realization := {
     key := statementKey, context
-    declarations := #[declaration escaped .statement] }
+    body := .materialized #[declaration escaped .statement] #[] }
   let escapedRoles := checkedRoles.push (escaped, #[`statement])
   ensure ((nativeMembershipIssues node escapedModel #[association escaped `statement] #[] escapedRoles).isEmpty)
     "A losslessly escaped dot remains a supported native identity"
@@ -476,16 +473,16 @@ run_cmd Lean.Elab.Command.liftTermElabM do
     throwError "Prepared native theorem lost a checked declaration role"
   let models : Array Realization := #[
     { key := key.keyFor `statement, context
-      declarations := #[{ object := prepared.declaration, projection := .statement }] },
+      body := .materialized #[{ object := prepared.declaration, projection := .statement }] #[] },
     { key := key.keyFor `proof, context
-      declarations := #[{ object := prepared.declaration, projection := .implementation }] }]
+      body := .materialized #[{ object := prepared.declaration, projection := .implementation }] #[] }]
   let checkedRoles : Array (Name × Array Name) := #[(prepared.canonical, prepared.roles)]
   let association : NativeAssociation := {
     realization := key, context, placement := `statement
     reference := Data.ExternalRef.ofName prepared.canonical }
   unless models.all (fun model => (nativeMembershipIssues node model #[association] #[] checkedRoles).isEmpty) do
     throwError "Real native source membership must preserve exact source identity"
-  let omittedProof := { models[1]! with declarations := #[] }
+  let omittedProof := { models[1]! with body := .materialized #[] #[] }
   unless (nativeMembershipIssues node omittedProof #[association] #[] checkedRoles).any
       (·.code == "native-role-membership") do
     throwError "Real native proof-role source membership cannot be silently dropped"

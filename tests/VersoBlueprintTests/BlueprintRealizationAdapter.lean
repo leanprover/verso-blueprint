@@ -27,13 +27,27 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 
 private def witness (name : Name) : ObjectKey := ⟨⟨some `lean, `adapterFixture⟩, name.toString⟩
 
--- Exhaust the checked classifier's inputs, including the unknown-kind case.
-example (kind : Option ConstantKind) (proofValued propositionValued : Bool) :
-    (NativeLean.CheckedDeclaration.ofClassification (witness `classificationFixture)
-      (NativeLean.classifyDeclarationKind kind proofValued propositionValued) .proved #[]).rolesAgree = true := by
-  cases kind with
-  | none => rfl
-  | some kind => cases kind <;> cases proofValued <;> cases propositionValued <;> decide
+-- Pin the v4.37 classifier, including both axiom policies and proof precedence.
+example : ([
+    (some .thm, true, true),
+    (some .axiom, true, false), (some .axiom, false, true), (some .axiom, false, false),
+    (some .defn, false, true), (some .opaque, false, false),
+    (none, true, true)] : List (Option ConstantKind × Bool × Bool)).map
+      (fun (kind, proof, prop) => NativeLean.classifyDeclarationKind kind proof prop) ==
+    [some .proofValued, some .axiomStatement, some .axiomStatement, some .statementDefinition,
+      some .statementDefinition, some .implementation, none] := by decide
+
+example : NativeLean.DeclarationClassification.implementation.roles ==
+    #[.statement, .implementation] := by decide
+
+run_cmd liftTermElabM do
+  ensure (NativeLean.NativeRole.all.map (NativeLean.NativeRole.ofName? ∘ NativeLean.NativeRole.toName) ==
+    #[some .statement, some .proof, some .implementation] &&
+    (NativeLean.NativeRole.ofName? `body).isNone &&
+    NativeLean.roleForAxis #[.statement, .proof, .implementation] `statement == .implementation &&
+    NativeLean.roleForAxis #[.statement, .proof] `proof == .proof &&
+    NativeLean.roleForAxis #[.statement, .proof] `extension == .statement)
+    "The native role codec and axis precedence must retain their exact policy"
 
 private def rejected : Except ε α → Bool
   | .error _ => true
@@ -137,13 +151,13 @@ run_cmd liftTermElabM do
     realizations := #[
       record `firstStatement {
         key := firstKey.keyFor `statement, context := first.declaration.context
-        declarations := #[{ object := first.declaration, projection := .statement }] },
+        body := .materialized #[{ object := first.declaration, projection := .statement }] #[] },
       record `firstProof {
         key := firstProof, context := first.declaration.context
-        declarations := #[{ object := first.declaration, required := #[q] }] },
+        body := .materialized #[{ object := first.declaration, required := #[q] }] #[] },
       record `siblingProof {
         key := siblingProof, context := sibling.declaration.context
-        declarations := #[{ object := sibling.declaration, required := #[q] }] }]
+        body := .materialized #[{ object := sibling.declaration, required := #[q] }] #[] }]
     requirements := #[
       record `nativeRequirement {
         key := q, expected := .check NativeLean.bodyValidator, coverage := .dependencyClosure },
@@ -167,7 +181,8 @@ run_cmd liftTermElabM do
         { entry with value := {
           entry.value with
           required := #[realizationCheck]
-          declarations := entry.value.declarations.map fun decl => { decl with required := #[] }
+          body := .materialized (entry.value.declarations.map fun decl =>
+            { decl with required := #[] }) entry.value.documents
         } } }
   match admit broadOnly with
   | .error issues => ensure (issues.any (·.code == "wrong-native-subject")) "Native checks need declaration subjects"
@@ -175,8 +190,8 @@ run_cmd liftTermElabM do
   let validInput := { input with
     realizations := input.realizations.map fun entry =>
       if entry.value.key == siblingProof then
-        { entry with value := { entry.value with declarations := entry.value.declarations.map fun decl =>
-          { decl with required := #[siblingCheck] } } }
+        { entry with value.body := .materialized (entry.value.declarations.map fun decl =>
+          { decl with required := #[siblingCheck] }) entry.value.documents }
       else entry }
   let jointKey : RequirementKey := ⟨.realization firstProof, `jointReview⟩
   let joint := { validInput with
@@ -550,7 +565,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
     let some proofRequirement := registry.requirement? proof
       | throwError "Hidden theorem lost its proof requirement: {name}"
     let assessment := snapshot.assessmentFor (Name.mkSimple label)
-    ensure (native.kind == some .theorem && native.roles == #[`statement, `proof] &&
+    ensure (native.kind == some .theorem && native.roles == #[.statement, .proof] &&
       native.statement.outcome == .passed && native.body.outcome == outcome && native.body.coverage == .subject &&
       proofRequirement.expected == .check NativeLean.bodyValidator &&
       proofRequirement.prerequisites == #[statement] && (registry.resultForRequirement statement).complete &&
@@ -562,7 +577,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
       ("hidden.admittedSpec", `sorryImportAdmittedSpec, Outcome.failed, Status.pending)] do
     let native ← checked name
     let assessment := snapshot.assessmentFor (Name.mkSimple label)
-    ensure (native.kind == some .definition && native.roles == #[`statement] &&
+    ensure (native.kind == some .definition && native.roles == #[.statement] &&
       native.statement.outcome == outcome && native.statement.coverage == .subject &&
       (registry.requirement? (key label name `statement)).isSome &&
       (registry.resultForRequirement (key label name `statement)).status == status &&
@@ -570,7 +585,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
       s!"Hidden proposition definition must require its value for statement completion: {name}"
   let axiomCheck ← checked `sorryImportAxiom
   let axiomAssessment := snapshot.assessmentFor (Name.mkSimple "hidden.axiom")
-  ensure (axiomCheck.status.isAxiomLike && axiomCheck.roles == #[`statement] && axiomCheck.body.outcome == .failed &&
+  ensure (axiomCheck.status.isAxiomLike && axiomCheck.roles == #[.statement] && axiomCheck.body.outcome == .failed &&
     (registry.resultForRequirement (key "hidden.axiom" `sorryImportAxiom `statement)).status == .pending &&
     axiomAssessment.hasAxiomLike && !axiomAssessment.hasNativeBodyRequirement && !axiomAssessment.requiredComplete)
     "A genuine axiom must remain incomplete without a fabricated proof role"
@@ -626,7 +641,7 @@ private unsafe def hiddenChecks : CoreM Bool := do
     -- original kind is unavailable. Exercise the same constructor as the provider.
     let classification := NativeLean.classifyDeclarationKind none true false
     let unclassified := NativeLean.CheckedDeclaration.ofClassification (witness unknown.name) classification .proved #[]
-    ensure (unclassified.kind.isNone && unclassified.roles.isEmpty && unclassified.rolesAgree &&
+    ensure (unclassified.kind.isNone && unclassified.roles.isEmpty &&
       unclassified.statement.outcome == .unavailable && unclassified.body.outcome == .unavailable &&
       unclassified.statement.coverage == .subject && unclassified.body.coverage == .subject)
       "Unavailable original kind must withhold both native checks"

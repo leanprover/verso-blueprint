@@ -39,10 +39,10 @@ run_cmd liftCoreM do
     realizations := #[
       producer `native {
         key := native, context := leanContext
-        declarations := #[{ object, projection := .statement, required := #[check] }] },
+        body := .materialized #[{ object, projection := .statement, required := #[check] }] #[] },
       producer `prose {
         key := prose, context := proseContext
-        documents := #[document], required := #[review] }]
+        body := .materialized #[] #[document], required := #[review] }]
     requirements := #[
       producer `check { key := check, expected := .check statementValidator, coverage := .dependencyClosure },
       producer `review { key := review, expected := .review `statementAgreement `mockReviewer, prerequisites := #[check] }]
@@ -68,13 +68,16 @@ run_cmd liftCoreM do
 
   let relation : TranslationKey := ⟨`goldenProject, `alignment⟩
   let relationReview : RequirementKey := ⟨.translation relation, `review⟩
+  let additionalSource := { prose with origin := `additionalProse }
   let inputWithRole (role : Translations.EndpointRole) : Translations.Input := { input with
+    realizations := input.realizations.push (producer `extraProse {
+      key := additionalSource, context := proseContext, body := .materialized #[] #[document] })
     translations := #[producer `alignment {
-      key := relation, source := #[{ realization := prose, role }, native], target := #[native]
+      key := relation, source := #[{ realization := prose, role }, additionalSource], target := #[native]
       required := #[relationReview] }]
     requirements := input.requirements.push (producer `alignmentReview {
       key := relationReview, expected := .review `statementAgreement `mockReviewer }) }
-  let .ok targetBinding := Translations.admit (inputWithRole .target)
+  let .ok targetBinding := Translations.admit (inputWithRole .semantic)
     | throwError "Target endpoint failed golden admission"
   let .ok contextBinding := Translations.admit (inputWithRole .context)
     | throwError "Context endpoint failed golden admission"
@@ -94,7 +97,7 @@ run_cmd liftCoreM do
     let .ok registry := Translations.admit {
       nodes := #[⟨{ site with id := `node }, { label := key.node, title := "Origin contract" }⟩]
       documents := #[⟨{ site with id := `doc }, { key := doc, format := documentFormat, text := "Same prose." }⟩]
-      realizations := #[⟨{ site with id := `model }, { key, context, documents := #[doc] }⟩]
+      realizations := #[⟨{ site with id := `model }, { key, context, body := .materialized #[] #[doc] }⟩]
       requirements := #[⟨{ site with id := `review }, { key := requirement, expected := .review `accuracy `reviewer }⟩]
     } | throwError "Origin binding fixture was rejected"
     let some digest := registry.bindingFor requirement | throwError "Origin contract has no binding"
@@ -192,7 +195,7 @@ run_cmd liftCoreM do
     nodes := #[⟨{ id := `node, moduleName := `MOCK_NAME_TEST }, { label := `node, title := "Mock name test" }⟩]
     documents := #[⟨{ id := `doc, moduleName := `MOCK_NAME_TEST }, { key := document, format := `verso, text := "MOCK prose" }⟩]
     realizations := #[⟨{ id := `realization, moduleName := `MOCK_NAME_TEST }, {
-      key, context, documents := #[document], required := #[requirement] }⟩]
+      key, context, body := .materialized #[] #[document], required := #[requirement] }⟩]
     requirements := #[⟨{ id := `requirement, moduleName := `MOCK_NAME_TEST }, {
       key := requirement, expected := .review `MOCK_REVIEW `MOCK_REVIEWER }⟩] }
   let .ok firstRegistry := Informal.Translations.admit (makeInput keyA requirementA)

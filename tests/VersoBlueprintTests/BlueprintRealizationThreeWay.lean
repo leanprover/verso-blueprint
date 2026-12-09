@@ -142,8 +142,7 @@ run_cmd liftTermElabM do
       explanation := "Authored Rocq reference only: source-native resolver/checker is not connected" })
     realizations := native.realizations.push (authored `rocqRealization {
       key := rocqKey, context := rocqContext
-      documents := #[sourceDoc, configDoc]
-      declarations := #[{ object := rocqObject, projection := .statement }] })
+      body := .materialized #[{ object := rocqObject, projection := .statement }] #[sourceDoc, configDoc] })
     translations := #[
       authored `versoTranslation {
         key := versoTranslation, source := #[{ realization := informalKey }]
@@ -343,7 +342,7 @@ run_cmd liftTermElabM do
   let alternative := (⟨label, `alternativeSource, `verso, `statement⟩ : RealizationKey)
   let withAlternative := { input with realizations := input.realizations.push (authored `alternative {
     key := alternative, context := rocqContext,
-    documents := #[sourceDoc, configDoc] }) }
+    body := .materialized #[] #[sourceDoc, configDoc] }) }
   let alternativeRegistry ← obtain (admit withAlternative)
   let _ ← checkReport alternativeRegistry
   ensure ((alternativeRegistry.resultFor (.realization alternative)).status == .unassessed &&

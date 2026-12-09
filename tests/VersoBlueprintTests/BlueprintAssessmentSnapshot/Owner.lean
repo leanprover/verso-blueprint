@@ -83,7 +83,7 @@ def unfinishedAlternative : Realization := {
   key := unfinishedAlternativeProof
   context := unfinishedAlternativeDocument.context
 
-  documents := #[unfinishedAlternativeDocument]
+  body := .materialized #[] #[unfinishedAlternativeDocument]
   required := #[unfinishedAlternativeCheck] }
 def unfinishedAlternativeRequirement : Requirement := {
   key := unfinishedAlternativeCheck
@@ -204,16 +204,16 @@ The last paragraph completes the authored body.
 
 run_cmd liftCoreM <| Realizations.Authoring.stage `claims {
   translations := #[
-    { key := proofRelation, kind := `proves,
+    { key := proofRelation, kind := .proves,
       source := #[{ realization := nativeProof }], target := #[{ realization := statement }],
       required := #[nativeSupport] },
-    { key := sameFactRelation, kind := `proves,
+    { key := sameFactRelation, kind := .proves,
       source := #[{ realization := nativeProof }], target := #[{ realization := statement }],
       required := #[sameFactSupport] },
-    { key := alternativeRelation, kind := `proves,
+    { key := alternativeRelation, kind := .proves,
       source := #[{ realization := versoProof }], target := #[{ realization := statement }],
       required := #[alternativeProofReview] },
-    { key := correspondence, kind := `correspondence,
+    { key := correspondence, kind := .correspondence,
       source := #[{ realization := prose }], target := #[{ realization := statement }] }]
   claims := #[{
     key := correspondenceClaim,

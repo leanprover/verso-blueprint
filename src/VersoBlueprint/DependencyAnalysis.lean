@@ -130,7 +130,7 @@ private def inferUses (base : RealizationBase) (decl : Name) (info : ConstantInf
     SourceData.usesFor base.node (.realization base.origin base.format (some owner)) axis
       ((targets.filter (· != base)).map automaticUseRef)
   let typeUses := uses `statement `statement refs.type
-  let bodyUses := uses bodyOwner (if bodyOwner == `statement then `statement else `proof) refs.body
+  let bodyUses := uses bodyOwner.toName (if bodyOwner == .statement then `statement else `proof) refs.body
   return typeUses ++ bodyUses
 
 def inferDeclUses (base : RealizationBase) (decls : Array Name) : CoreM (Array SourceData.UseDeclaration) := do

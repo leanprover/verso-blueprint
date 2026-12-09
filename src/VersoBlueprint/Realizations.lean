@@ -383,16 +383,37 @@ structure Declaration where
   sourceIssues : Array Diagnostic := #[]
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
+/-- Planned realizations have an exact identity and obligations but no content. -/
+inductive RealizationBody where
+  | planned
+  | materialized (declarations : Array Declaration := #[]) (documents : Array DocumentKey := #[])
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+
 structure Realization where
   key : RealizationKey
   context : Context
-  documents : Array DocumentKey := #[]
-  declarations : Array Declaration := #[]
+  body : RealizationBody := .materialized #[] #[]
   required : Array RequirementKey := #[]
-  /-- An explicit content-less planning stub. It has no documents or declarations
-  and cannot receive a content binding or complete. -/
-  stub : Bool := false
-  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq
+
+def Realization.isPlanned (r : Realization) : Bool :=
+  r.body matches .planned
+
+def Realization.declarations (r : Realization) : Array Declaration :=
+  match r.body with
+  | .planned => #[]
+  | .materialized declarations _ => declarations
+
+def Realization.documents (r : Realization) : Array DocumentKey :=
+  match r.body with
+  | .planned => #[]
+  | .materialized _ documents => documents
+
+/-- Reports publish the original flat realization fields. -/
+instance : ToJson Realization where
+  toJson r := Json.mkObj [
+    ("key", toJson r.key), ("context", toJson r.context), ("documents", toJson r.documents),
+    ("declarations", toJson r.declarations), ("required", toJson r.required), ("stub", toJson r.isPlanned)]
 
 def Realization.requirements (r : Realization) : Array RequirementKey :=
   (r.required ++ r.declarations.flatMap (·.required)).toList.eraseDups.toArray
@@ -456,8 +477,9 @@ def Realization.attachDeclarationRequirement? (model : Realization) (key : Requi
   guard (owner == model.key)
   let declaration ← model.declaration? object
   let updated := { declaration with required := canonical (declaration.required.push key) }
-  return { model with declarations := model.declarations.map fun entry =>
-    if entry.object == object then updated else entry }
+  let declarations := model.declarations.map fun entry =>
+    if entry.object == object then updated else entry
+  return { model with body := .materialized declarations model.documents }
 
 def blank (s : String) : Bool := s.trimAscii.isEmpty
 

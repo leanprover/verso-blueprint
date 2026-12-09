@@ -17,27 +17,67 @@ namespace Informal.Translations
 
 open Lean Realizations Validation
 
+/-- The kinds of relation with a defined validation policy. -/
+inductive TranslationKind where
+  | correspondence
+  | proves
+  | formalization
+  | informalization
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq
+
+def TranslationKind.wireName : TranslationKind → String
+  | .correspondence => "correspondence"
+  | .proves => "proves"
+  | .formalization => "formalization"
+  | .informalization => "informalization"
+
+def TranslationKind.ofWireName? : String → Option TranslationKind
+  | "correspondence" => some .correspondence
+  | "proves" => some .proves
+  | "formalization" => some .formalization
+  | "informalization" => some .informalization
+  | _ => none
+
+instance : ToJson TranslationKind where
+  toJson kind := .str kind.wireName
+
+instance : FromJson TranslationKind where
+  fromJson? json := do
+    let name ← json.getStr?
+    let some kind := TranslationKind.ofWireName? name | throw s!"Unknown translation kind '{name}'"
+    return kind
+
 /-- Contextual endpoints bind review content without gating target completion. -/
 inductive EndpointRole where
-  | target
+  | semantic
   | context
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq
 
 def EndpointRole.tag : EndpointRole → String
-  | .target => "target"
+  | .semantic => "target"
   | .context => "context"
+
+instance : ToJson EndpointRole where
+  toJson role := .str role.tag
+
+instance : FromJson EndpointRole where
+  fromJson? json := do
+    match ← json.getStr? with
+    | "target" => pure .semantic
+    | "context" => pure .context
+    | name => throw s!"Unknown endpoint role '{name}'"
 
 /-- An exact realization selected as a semantic endpoint or contextual input. -/
 structure Endpoint where
   realization : RealizationKey
-  role : EndpointRole := .target
+  role : EndpointRole := .semantic
   deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, ToJson, FromJson
 
-instance : Coe RealizationKey Endpoint := ⟨fun key => { realization := key, role := .target }⟩
+instance : Coe RealizationKey Endpoint := ⟨fun key => { realization := key }⟩
 
 structure Translation where
   key : TranslationKey
-  kind : Name := `correspondence
+  kind : TranslationKind := .correspondence
   /-- Classification only; tags never select validation policy or enter bindings. -/
   tags : Array Name := #[]
   source : Array Endpoint
@@ -79,6 +119,17 @@ structure Input where
   registered realization, including a planning stub, takes precedence. -/
   baseClassifications : Array (RealizationBase × Array Name) := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+
+/-- Exact keys referenced by definitions, relation endpoints, requirement subjects,
+and binding-input subjects. Keys appearing only inside a requirement's `prerequisites`
+are covered once that prerequisite requirement is itself declared (otherwise admission
+rejects the input with `unknown-requirement`). -/
+def Input.allReferencedRealizationKeys (input : Input) : Array RealizationKey :=
+  canonical <| input.realizations.map (·.value.key) ++
+    input.translations.flatMap (fun record =>
+      (record.value.source ++ record.value.target).map (·.realization)) ++
+    input.requirements.filterMap (·.value.key.subject.realization?) ++
+    input.bindingInputs.filterMap (·.value.subject.realization?)
 
 /-- Availability of the same selection whose parts enter a content binding.
 Native checks can use fresh observations without the semantic descriptors that
@@ -165,12 +216,15 @@ def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) :
           | .review .. => true
           | _ => false
 
-/-- Whether a complete translation of `kind` attests that its target endpoints say
+/-- Whether a complete translation of `kind` attests that its semantic endpoints say
 the same thing. `proves` relates a proof to its statement, and a coverage-only
 formalization completes without anyone comparing content; context endpoints never
 take part. -/
-def attestsCorrespondence (kind : Name) (hasCorrespondenceContract : Bool) : Bool :=
-  kind != `proves && (kind != `formalization || hasCorrespondenceContract)
+def attestsCorrespondence (kind : TranslationKind) (hasCorrespondenceContract : Bool) : Bool :=
+  match kind with
+  | .proves => false
+  | .formalization => hasCorrespondenceContract
+  | .correspondence | .informalization => true
 
 private def issue [ToJson α] (code : String) (subject : α) (message : String)
     (provenance : Array Provenance := #[]) : Diagnostic :=
@@ -202,13 +256,7 @@ def normalizeRealizations (records : Array (Contribution Realization)) :
   let mut diagnostics := #[]
   for (key, bucket) in buckets do
     let some first := bucket[0]? | continue
-    let (stubs, content) := bucket.partition (·.value.stub)
-    let invalid := stubs.filter fun record =>
-      !record.value.documents.isEmpty || !record.value.declarations.isEmpty
-    if !invalid.isEmpty then
-      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization key
-        "A planning stub cannot carry documents or declarations" (invalid.map (·.provenance))
-      continue
+    let (stubs, content) := bucket.partition (·.value.isPlanned)
     let bodies := values content
     if bucket.any (·.value.context != first.value.context) || bodies.size > 1 then
       diagnostics := diagnostics.push <| issue DiagnosticCode.semanticConflict key
@@ -216,9 +264,7 @@ def normalizeRealizations (records : Array (Contribution Realization)) :
       continue
     let model := bodies[0]?.getD first.value
     let model := if stubs.isEmpty then model else
-      { model with
-        stub := model.documents.isEmpty && model.declarations.isEmpty
-        required := canonical (model.required ++ stubs.flatMap (·.value.required)) }
+      { model with required := canonical (model.required ++ stubs.flatMap (·.value.required)) }
     realizations := realizations.push model
   return (canonical realizations, canonical diagnostics)
 
@@ -276,7 +322,7 @@ def Registry.ownTypeEndpoints (r : Registry) (relation : Translation) (witness :
   let #[target] := relation.target | return false
   let some proof := r.realization? source.realization | return false
   let some statement := r.realization? target.realization | return false
-  return source.role == .target && target.role == .target && !proof.stub && !statement.stub &&
+  return source.role == .semantic && target.role == .semantic && !proof.isPlanned && !statement.isPlanned &&
     proof.key.role == `proof && statement.key.role == `statement &&
     proof.key.origin == statement.key.origin && proof.key.format == `lean && statement.key.format == `lean &&
     proof.context == witness.context && statement.context == witness.context &&
@@ -328,6 +374,9 @@ def Registry.realizationReferenceIssues (r : Registry) : Array Diagnostic := Id.
     if !realization.key.base.valid || !realization.context.valid ||
         !r.nodeIndex.contains realization.key.node then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key "Missing node/context"
+    if realization.body matches .materialized #[] #[] then
+      diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key
+        "A materialized realization requires a document or declaration selection"
     if realization.key.role.isAnonymous then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRole realization.key "Missing mathematical role"
     if (canonical (realization.declarations.map (·.object))).size != realization.declarations.size then
@@ -358,21 +407,21 @@ def Registry.realizationReferenceIssues (r : Registry) : Array Diagnostic := Id.
 def Registry.translationReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
   let mut diagnostics := #[]
   for translation in r.translations do
-    if translation.kind.isAnonymous || !translation.key.valid ||
-        !translation.source.any (·.role == .target) ||
-        !translation.target.any (·.role == .target) ||
-        (canonical (translation.source.map (·.realization))).size != translation.source.size ||
-        (canonical (translation.target.map (·.realization))).size != translation.target.size then
+    let endpoints := translation.source ++ translation.target
+    if !translation.key.valid ||
+        !translation.source.any (·.role == .semantic) ||
+        !translation.target.any (·.role == .semantic) ||
+        (canonical (endpoints.map (·.realization))).size != endpoints.size then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidEndpoints translation.key
         "Translation needs distinct endpoints and a semantic endpoint on each side"
-    let proves := translation.kind == `proves
+    let proves := translation.kind == .proves
     let mut wrongProofEndpoints := false
-    for endpoint in translation.source ++ translation.target do
+    for endpoint in endpoints do
       let admissionIssue := r.endpointAdmissionIssue? endpoint
       if let some diagnostic := admissionIssue then
         diagnostics := diagnostics.push diagnostic
       if proves && (endpoint.role == .context ||
-          (admissionIssue.isNone && !(r.realization? endpoint.realization).any (! ·.stub))) then
+          (admissionIssue.isNone && !(r.realization? endpoint.realization).any (! ·.isPlanned))) then
         wrongProofEndpoints := true
     if wrongProofEndpoints then
       diagnostics := diagnostics.push <| issue DiagnosticCode.wrongProofEndpoints translation.key
@@ -399,7 +448,7 @@ def Registry.requirementReferenceIssues (r : Registry) : Array Diagnostic := Id.
     if let .proves witness := requirement.expected then
       let valid : Bool := match requirement.key.subject with
         | .translation key => (r.translation? key).any fun relation =>
-            relation.kind == `proves && r.ownTypeEndpoints relation witness
+            relation.kind == .proves && r.ownTypeEndpoints relation witness
         | _ => false
       unless valid do
         diagnostics := diagnostics.push <| issue DiagnosticCode.wrongProofEndpoints requirement.key
@@ -558,7 +607,7 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
   let mut content : Std.HashMap Subject SelectedContent := {}
   for model in r.realizations do
     let subject := Subject.realization model.key
-    if model.stub then
+    if model.isPlanned then
       content := content.insert subject {
         availability.sourceIssues := #[issue DiagnosticCode.plannedRealization model.key
           "Realization is a planning stub without content"]
@@ -619,7 +668,9 @@ private def Registry.selectContent (r : Registry) (documents : Std.HashMap Docum
     let selections := (source ++ target).map (·.2)
     let availability := combineAvailability selections
     let unmaterialized := selections.any (·.unmaterialized)
-    let endpoints := #[(BindingEncoding.translationKey relation.key).compress, Vir.nameKey relation.kind,
+    -- Keep the v6 identity of the former simple Lean name.
+    let endpoints := #[(BindingEncoding.translationKey relation.key).compress,
+      Vir.nameKey (.mkSimple relation.kind.wireName),
       SHA256.tagged "vbp.source-endpoints.v6" (endpointParts source),
       SHA256.tagged "vbp.target-endpoints.v6" (endpointParts target)]
     let claims := claimsByRelation[relation.key]?.getD #[]
@@ -948,7 +999,8 @@ def Registry.assessSubject (r : Registry) (subject : Subject)
       return unassessed
   if let .translation key := subject then
     let relation := (r.translation? key).get!
-    if relation.kind == `proves then
+    match relation.kind with
+    | .proves =>
       let supported := keys.any fun key =>
         (r.requirement? key).any fun req => match req.expected with
           | .proves witness => req.key.subject == subject && r.ownTypeEndpoints relation witness
@@ -958,11 +1010,11 @@ def Registry.assessSubject (r : Registry) (subject : Subject)
       unless supported do
         return { unassessed with diagnostics := canonical (diagnostics.push (issue
           DiagnosticCode.missingMathematicalSupport key "A proves contract requires exact formal or mathematical review support")) }
-    else if relation.kind == `formalization then
+    | .formalization =>
       if targets.any (·.status == .blocked) then
         return { status := .blocked, blockedBy, diagnostics }
-    else if !(r.claims.any (·.key.translation == key)) then
-      return unassessed
+    | .correspondence | .informalization =>
+      unless r.claims.any (·.key.translation == key) do return unassessed
     -- Native support establishes the P/S connection, not additional authored
     -- claims. Every attached claim needs its own assessment contract.
     if r.claims.any (fun c => c.key.translation == key && c.required.isEmpty) then
@@ -983,9 +1035,9 @@ def Registry.resultFor (r : Registry) (subject : Subject) : Result :=
   let targets := match subject with
     | .translation key =>
       if let some relation := r.translation? key then
-        if relation.kind == `formalization then
+        if relation.kind == .formalization then
           (relation.target.filter fun endpoint =>
-            endpoint.role == .target && r.realizationIndex.contains endpoint.realization).map fun endpoint =>
+            endpoint.role == .semantic && r.realizationIndex.contains endpoint.realization).map fun endpoint =>
             let result := r.assessSubject (.realization endpoint.realization) #[]
             if result.status == .unassessed then
               { result with status := .blocked, diagnostics := canonical (result.diagnostics.push

@@ -168,7 +168,7 @@ private def collectAxisDeps (base : Realizations.RealizationBase) (currentDecl a
   return (inferred ++ manualUses, excluded)
 
 private def resolveAutoDeps (decl : Name) (base : Realizations.RealizationBase)
-    (roles : Array Name) (cfg : BlueprintAttrConfig) (docstring : Option (Name × Array Data.UseRef)) :
+    (roles : Array Validation.NativeLean.NativeRole) (cfg : BlueprintAttrConfig) (docstring : Option (Name × Array Data.UseRef)) :
     CoreM (Array SourceData.UseDeclaration) := do
   let inferred ←
     if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
@@ -177,7 +177,7 @@ private def resolveAutoDeps (decl : Name) (base : Realizations.RealizationBase)
       pure #[]
   let (statement, excluded) ← collectAxisDeps base decl `statement `statement inferred cfg.uses
   let role := Validation.NativeLean.roleForAxis roles `proof
-  let (proof, _) ← collectAxisDeps base decl `proof role inferred cfg.proofUses
+  let (proof, _) ← collectAxisDeps base decl `proof role.toName inferred cfg.proofUses
   let docs := docstring.toArray.flatMap fun (format, references) =>
     SourceData.usesFor base.node (.realization base.origin (Realizations.docstringFormat format)
       (some `statement)) `statement (references.filter (allowsDependency base.origin excluded))
