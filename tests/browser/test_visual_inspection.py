@@ -390,6 +390,8 @@ def test_block_parts_join_into_one_card(named_site, page: Page):
     expect(page.locator('[data-bp-owner="anatomy_theorem"] .bp_open_claims_chip')).to_have_count(0)
     # Nor does prose without Lean code: its formalization is the mark's "no Lean code yet".
     expect(page.locator(".bp_open_claims_chip")).to_have_count(0)
+    # Such cards carry no realization popups either.
+    expect(page.locator(".bp_realization_popups")).to_have_count(0)
     assert_no_runtime_errors(errors)
 
 
@@ -459,4 +461,206 @@ def test_lean_mark_says_why_not_complete(named_site, page: Page):
     start = why.locator(".bp_explain_first")
     expect(start).to_contain_text("missing-realization Dependency realization is absent")
     expect(start).to_contain_text("status_statement_only")
+    assert_no_runtime_errors(errors)
+
+
+def lean_mark_preview(page: Page, owner: str):
+    """Hover `owner`'s Lean mark and return its preview panel."""
+    card = page.locator(f'.bp_wrapper[data-bp-owner="{owner}"]').first
+    card.locator(".bp_extra_slot_code .bp_code_link").hover()
+    return page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["Realizations/", "Status-Matrix/", "Grafted-Blocks/Compact-Grafts/", "Grafted-Blocks/Full-Grafts/"],
+)
+def test_every_popup_opener_has_its_popup(named_site, page: Page, path: str):
+    """A name is a popup button only where its card renders the popup; grafts and plain Lean cards have none."""
+    page.goto(f"{named_site('visual_inspection')}/{path}")
+    dead = page.evaluate(
+        """() => [...document.querySelectorAll('[data-bp-popup-opens]')]
+            .map((opener) => opener.getAttribute('data-bp-popup-opens'))
+            .filter((address) => !document.getElementById(address)?.matches('button[data-bp-popup]'))"""
+    )
+    assert dead == [], f"openers without a popup on {path}: {sorted(set(dead))}"
+
+
+def test_lean_mark_lists_every_realization_with_its_links(named_site, page: Page):
+    """The Lean mark's preview lists each realization, Lean first, with its links."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    panel = lean_mark_preview(page, "realization_sort_perm")
+    rows = panel.locator(".bp_inventory_row")
+    expect(rows.first.locator(".bp_inventory_name")).to_have_text("Lean statement")
+    rocq = rows.filter(has=page.locator(".bp_inventory_name", has_text="Rocq statement"))
+    expect(rocq.locator(".bp_inventory_links")).to_contain_text("Rocq statement → Lean statement")
+
+    # A link opens its comparison beside itself.
+    opener = rocq.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    opener.click()
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup).to_be_visible()
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    expect(popup.locator(".bp_preview_panel_eyebrow")).to_have_text("Compare · Correspondence")
+    expect(popup.locator(".bp_comparison_assumptions li")).to_contain_text("Nat, which also contains 0")
+    expect(popup.locator(".bp_comparison_review")).to_contain_text("Needs a review by BobMock")
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides.locator(".bp_comparison_side_name")).to_have_text(["Rocq statement", "Lean statement"])
+    # Rocq shows its captured file; Lean the rendered code block defining its declarations.
+    expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insertion_sort")
+    expect(sides.nth(1).locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    page.keyboard.press("Escape")
+    expect(popup).to_be_hidden()
+    assert_no_runtime_errors(errors)
+
+
+def test_lean_mark_opens_a_realization(named_site, page: Page):
+    """A realization in the Lean mark's preview opens its content and requirements."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    panel = lean_mark_preview(page, "realization_sort_perm")
+    panel.locator("button.bp_inventory_name", has_text="Lean statement").click()
+    popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    expect(popup.locator(".bp_preview_panel_title")).to_have_text("Lean statement")
+    expect(popup.locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    requirements = popup.locator(".bp_realization_requirement")
+    expect(requirements.first).to_contain_text("Lean checks the statement of orderedInsert_perm")
+    for index in range(requirements.count()):
+        expect(requirements.nth(index).locator(".bp_realization_status")).to_have_text("✓ met")
+    assert_no_runtime_errors(errors)
+
+
+def test_open_claim_opens_its_comparison(named_site, page: Page):
+    """An open claim opens its comparison; prose shows its rendered statement."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    chip = page.locator(
+        '.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code .bp_open_claims_chip'
+    ).first
+    chip.hover()
+    claims = page.locator(".bp_open_claims_panel").filter(visible=True)
+    claims.locator("button.bp_open_claim_name", has_text="Prose statement → Lean statement").click()
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
+    expect(popup.locator(".bp_comparison_side").first.locator(".bp_comparison_preview")).to_contain_text(
+        "insertion sort returns a permutation"
+    )
+    assert_no_runtime_errors(errors)
+
+
+def test_realization_popup_toggles_closes_outside_and_takes_keyboard_focus(named_site, page: Page):
+    """An opener toggles its popup, a click elsewhere closes it, and the keyboard moves into it."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
+    realization = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    opener = realization.locator(".bp_realization_popup_links button", has_text="Rocq statement → Lean statement")
+    popup = page.locator(".bp_realization_popup_compare")
+    # One popup at a time: the comparison replaces the realization.
+    opener.click()
+    expect(popup).to_be_visible()
+    expect(realization).to_be_hidden()
+
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    panel = lean_mark_preview(page, "realization_sort_perm")
+    opener = panel.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    opener.click()
+    expect(popup).to_be_visible()
+    opener.click()
+    expect(popup).to_be_hidden()
+    expect(opener).to_have_attribute("aria-expanded", "false")
+
+    opener.click()
+    expect(popup).to_be_visible()
+    page.locator('.bp_wrapper[data-bp-owner="realization_external"] p').first.click()
+    expect(popup).to_be_hidden()
+
+    panel = lean_mark_preview(page, "realization_sort_perm")
+    opener = panel.locator("button.bp_realization_compare", has_text="Rocq statement → Lean statement")
+    opener.focus()
+    page.keyboard.press("Enter")
+    expect(popup).to_be_visible()
+    expect(popup.locator(".bp_preview_panel_close")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(popup).to_be_hidden()
+    assert_no_runtime_errors(errors)
+
+
+def test_realization_address_opens_it_with_its_links(named_site, page: Page):
+    """A realization's address opens it; nothing checks Rocq, and its links open comparisons."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
+    popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    expect(popup.locator(".bp_preview_panel_title")).to_have_text("Rocq statement")
+    expect(popup.locator(".bp_explain_note")).to_contain_text("no-requirements Nothing checks this yet")
+    expect(popup.locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insert")
+    links = popup.locator(".bp_realization_popup_links button")
+    expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement → Lean statement"])
+    # Opened by address, it sits beside its card.
+    card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
+    card_box, popup_box = card.bounding_box(), popup.bounding_box()
+    assert popup_box["y"] < card_box["y"] + card_box["height"], (card_box, popup_box)
+    assert_no_runtime_errors(errors)
+
+
+def test_comparison_sides_share_content(named_site, page: Page):
+    """A statement and proof in one file share a side."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FrocqProof")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup.locator(".bp_comparison_side_name")).to_have_text(["Rocq proof and Rocq statement"])
+    assert_no_runtime_errors(errors)
+
+
+def test_attached_declaration_compares_with_wrapped_reader_text(named_site, page: Page):
+    """An attached declaration shows its signature; plain prose wraps in the text font."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_external%2FreaderCorrespondence")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides.nth(1).locator(".bp_comparison_preview")).to_contain_text("lengthAppendMock (l m")
+    prose = sides.nth(0).locator(".bp_comparison_document_prose pre")
+    expect(prose).to_contain_text("must wrap in a narrow comparison pane")
+    assert prose.evaluate("e => e.scrollWidth <= e.clientWidth")
+    assert "monospace" not in prose.locator("code").evaluate("e => getComputedStyle(e).fontFamily")
+    assert_no_runtime_errors(errors)
+
+
+def test_link_comparison_says_why_not_complete(named_site, page: Page):
+    """A link's comparison starts its explanation at the review it is missing."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FrocqStatement")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    start = popup.locator(".bp_explain .bp_explain_first")
+    expect(start).to_contain_text("Mathematical correspondence review by BobMock")
+    expect(start).to_contain_text("no-current-review No current approval selected")
+    # The popup does not open itself.
+    expect(start.locator(".bp_explain_where [data-bp-popup-opens]")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_link_page_shows_its_reviews(named_site, page: Page):
+    """A link's popup says who reviewed what, which review counts, and why it does not."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FproseStatement")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    start = popup.locator(".bp_explain .bp_explain_first")
+    expect(start).to_contain_text("stale-content The selected review was recorded for other content.")
+    review = start.locator(".bp_evidence_review")
+    expect(review).to_have_count(1)
+    expect(review).to_contain_text("AliceMock approves · selected, recorded for other content")
+    expect(review.locator(".bp_evidence_note")).to_have_text("MOCK judgment; not a human review")
+    # What "Why not complete?" explains is not listed again as the contract.
+    expect(popup.locator(".bp_contract")).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
+def test_lean_proof_lists_the_axioms_it_relies_on(named_site, page: Page):
+    """A checked Lean proof's requirements say which axioms it relies on."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Flean.proof")
+    popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    requirements = popup.locator(".bp_realization_requirement")
+    expect(requirements).to_have_count(2)
+    expect(requirements.locator(".bp_evidence_axioms")).to_have_text(["Relies on no axioms"] * 2)
     assert_no_runtime_errors(errors)
