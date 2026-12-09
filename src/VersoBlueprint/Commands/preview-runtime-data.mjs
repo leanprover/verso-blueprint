@@ -900,17 +900,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       entryName: "Blueprint HTML cache entry",
       duplicateMessage: "Blueprint HTML cache contains duplicate key ",
       validateEntry: function (entry, index) {
-        if (typeof entry.html === "string") {
-          if (!entry.html.trim()) {
-            throw new Error("Blueprint HTML cache entry " + index + " has empty html");
-          }
-          return;
-        }
         if (hasHtmlCacheEntryBody(entry)) {
           return;
         }
+        if (typeof entry.html === "string" && !entry.html.trim()) {
+          throw new Error("Blueprint HTML cache entry " + index + " has empty html");
+        }
         throw new Error(
-          "Blueprint HTML cache entry " + index + " is missing html or valid externalDeclView"
+          "Blueprint HTML cache entry " + index +
+            " must provide either non-empty html or a valid structured external declaration entry"
         );
       }
     });

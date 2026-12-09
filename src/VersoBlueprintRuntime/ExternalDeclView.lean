@@ -118,41 +118,106 @@ def escapeHtmlText (s : String) : String :=
     | '>' => acc ++ "&gt;"
     | _ => acc.push c
 
+/-- Escape a double-quoted HTML attribute value, matching `Lean.Html.render`. -/
 def escapeHtmlAttr (s : String) : String :=
   s.foldl (init := "") fun acc c =>
     match c with
     | '&' => acc ++ "&amp;"
-    | '<' => acc ++ "&lt;"
-    | '>' => acc ++ "&gt;"
     | '"' => acc ++ "&quot;"
-    | '\'' => acc ++ "&#39;"
     | _ => acc.push c
 
-def renderHeaderBadgeHtml (badge : HeaderBadge) : String :=
-  "<span class=\"bp_external_status_badge bp_external_decl_header_status " ++
-    escapeHtmlAttr badge.className ++
-    " bp_code_link_status_" ++ escapeHtmlAttr badge.markSuffix ++
-    "\" title=\"" ++ escapeHtmlAttr badge.title ++
-    "\"><span class=\"bp_code_status_symbol\">" ++
-    escapeHtmlText badge.symbol ++
-    "</span></span>"
+/-- Pure, dependency-free HTML tree parameterized by an optional embedded node
+type (`Empty` for string rendering, `Verso.Output.Html` for static Verso pages
+so `VersoManual.Html.relativize` rewrites every `<a>` href cleanly). -/
+inductive HtmlNode (α : Type := Empty) where
+  | raw (html : String)
+  | text (value : String)
+  | elem (tag : String) (attrs : Array (String × String)) (children : Array (HtmlNode α))
+  | seq (items : Array (HtmlNode α))
+  | embed (value : α)
+deriving Repr, Inhabited
 
-def renderHeaderOriginHtml (source : HeaderSource) : String :=
+private def renderAttrs (attrs : Array (String × String)) : String :=
+  attrs.foldl (init := "") fun acc (k, v) =>
+    acc ++ " " ++ k ++ "=\"" ++ escapeHtmlAttr v ++ "\""
+
+partial def HtmlNode.toHtmlStringWith (renderEmbed : α → String) : HtmlNode α → String
+  | .raw html => html
+  | .text value => escapeHtmlText value
+  | .elem tag attrs children =>
+    "<" ++ tag ++ renderAttrs attrs ++ ">" ++
+      String.join (children.toList.map (toHtmlStringWith renderEmbed)) ++
+      "</" ++ tag ++ ">"
+  | .seq items =>
+    String.join (items.toList.map (toHtmlStringWith renderEmbed))
+  | .embed value => renderEmbed value
+
+def HtmlNode.toHtmlString (node : HtmlNode Empty) : String :=
+  node.toHtmlStringWith (fun e => nomatch e)
+
+def renderHeaderBadgeNode (badge : HeaderBadge) : HtmlNode α :=
+  .elem "span" #[
+    ("class", s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"),
+    ("title", badge.title)
+  ] #[
+    .elem "span" #[("class", "bp_code_status_symbol")] #[.text badge.symbol]
+  ]
+
+def renderHeaderBadgeHtml (badge : HeaderBadge) : String :=
+  (renderHeaderBadgeNode (α := Empty) badge).toHtmlString
+
+def renderHeaderOriginNode (source : HeaderSource) : HtmlNode α :=
   match source.href? with
   | some href =>
-    "<a class=\"bp_code_origin\" href=\"" ++ escapeHtmlAttr href ++
-      "\" title=\"" ++ escapeHtmlAttr source.text ++ "\">" ++
-      escapeHtmlText source.origin ++ "</a>"
+    .elem "a" #[("class", "bp_code_origin"), ("href", href), ("title", source.text)] #[
+      .text source.origin
+    ]
   | none =>
-    "<span class=\"bp_code_origin\" title=\"" ++ escapeHtmlAttr source.text ++ "\">" ++
-      escapeHtmlText source.origin ++ "</span>"
+    .elem "span" #[("class", "bp_code_origin"), ("title", source.text)] #[
+      .text source.origin
+    ]
+
+def renderHeaderOriginHtml (source : HeaderSource) : String :=
+  (renderHeaderOriginNode (α := Empty) source).toHtmlString
+
+def renderSectionNode (sec : SectionView) : HtmlNode α :=
+  .elem "div" #[
+    ("class", "bp_external_decl_section"),
+    ("role", "group"),
+    ("aria-labelledby", sec.id)
+  ] #[
+    .elem "p" #[("class", "bp_external_decl_section_label"), ("id", sec.id)] #[.text sec.label],
+    .raw sec.bodyHtml
+  ]
 
 def renderSectionHtml (sec : SectionView) : String :=
-  "<div class=\"bp_external_decl_section\" role=\"group\" aria-labelledby=\"" ++
-    escapeHtmlAttr sec.id ++
-    "\"><p class=\"bp_external_decl_section_label\" id=\"" ++
-    escapeHtmlAttr sec.id ++ "\">" ++
-    escapeHtmlText sec.label ++ "</p>" ++ sec.bodyHtml ++ "</div>"
+  (renderSectionNode (α := Empty) sec).toHtmlString
+
+/-- Render one canonical declaration card as a structured `HtmlNode`. -/
+def renderDeclCardNode (view : CanonicalDeclView)
+    (badge? : Option HeaderBadge := none)
+    (origin? : Option HeaderSource := none)
+    (omitDocstring : Bool := false) : HtmlNode α :=
+  let endChildren : Array (HtmlNode α) :=
+    (badge?.map renderHeaderBadgeNode).toArray ++
+      (origin?.map renderHeaderOriginNode).toArray
+  let bodyChildren : Array (HtmlNode α) :=
+    (if omitDocstring then #[] else (view.docstring?.map (fun doc => HtmlNode.raw doc.html)).toArray) ++
+      view.sections.map renderSectionNode
+  .elem "div" #[
+    ("class", s!"declaration decl {view.kindClass}"),
+    ("data-decl", view.decl),
+    ("data-kind", view.kindMarker)
+  ] #[
+    .elem "div" #[("class", "bp_external_decl_line")] #[
+      .elem "div" #[("class", "bp_external_decl_signature_wrap")] #[
+        .elem "div" #[("class", "wide-only")] #[.raw view.signatureWideHtml],
+        .elem "div" #[("class", "narrow-only")] #[.raw view.signatureNarrowHtml]
+      ],
+      .elem "span" #[("class", "bp_external_decl_end")] endChildren
+    ],
+    .elem "div" #[("class", "bp_external_decl_body")] bodyChildren
+  ]
 
 /-- Render one canonical declaration card with optional occurrence header badge,
 optional resolved header origin, and optional main-docstring omission when the
@@ -161,93 +226,91 @@ def renderDeclCardHtml (view : CanonicalDeclView)
     (badge? : Option HeaderBadge := none)
     (origin? : Option HeaderSource := none)
     (omitDocstring : Bool := false) : String :=
-  let badgeHtml := match badge? with
-    | some badge => renderHeaderBadgeHtml badge
-    | none => ""
-  let originHtml := match origin? with
-    | some source => renderHeaderOriginHtml source
-    | none => ""
-  let docHtml :=
-    if omitDocstring then ""
-    else (view.docstring?.map (·.html)).getD ""
-  let sectionsHtml := String.join (view.sections.toList.map renderSectionHtml)
-  "<div class=\"declaration decl " ++ escapeHtmlAttr view.kindClass ++
-    "\" data-decl=\"" ++ escapeHtmlAttr view.decl ++
-    "\" data-kind=\"" ++ escapeHtmlAttr view.kindMarker ++
-    "\"><div class=\"bp_external_decl_line\">" ++
-    "<div class=\"bp_external_decl_signature_wrap\">" ++
-    "<div class=\"wide-only\">" ++ view.signatureWideHtml ++ "</div>" ++
-    "<div class=\"narrow-only\">" ++ view.signatureNarrowHtml ++ "</div>" ++
-    "</div><span class=\"bp_external_decl_end\">" ++
-    badgeHtml ++ originHtml ++
-    "</span></div><div class=\"bp_external_decl_body\">" ++
-    docHtml ++ sectionsHtml ++ "</div></div>"
+  (renderDeclCardNode (α := Empty) view badge? origin? omitDocstring).toHtmlString
 
-private def renderAttrs (attrs : Array (String × String)) : String :=
-  attrs.foldl (init := "") fun acc (k, v) =>
-    acc ++ " " ++ k ++ "=\"" ++ escapeHtmlAttr v ++ "\""
-
-private def renderFailedRowHtml (occ : OccurrenceView) (message : String)
-    (declNodeHtml : String) (anchorAttrs : Array (String × String)) : String :=
+private def renderFailedRowNode (occ : OccurrenceView) (message : String)
+    (declNode : HtmlNode α) (anchorAttrs : Array (String × String)) : HtmlNode α :=
   let liAttrs := #[("class", "bp_external_decl_item")] ++ anchorAttrs
-  let openSourceHtml := match occ.openSourceHref? with
-    | some href =>
-      "<span class=\"bp_external_decl_rendered_source\"><a class=\"bp_code_link\" href=\"" ++
-        escapeHtmlAttr href ++ "\">open source</a></span>"
-    | none => ""
-  "<li" ++ renderAttrs liAttrs ++ ">" ++
-    "<div class=\"bp_external_decl_head\">" ++ declNodeHtml ++
-    "<span class=\"bp_external_decl_error\">render failed</span></div>" ++
-    "<pre class=\"bp_external_decl_stmt bp_external_decl_render_error\">Render failed: " ++
-    escapeHtmlText message ++ "</pre>" ++
-    "<div class=\"bp_external_decl_meta bp_external_decl_rendered_meta\">" ++
-    "<span class=\"bp_external_status_badge bp_external_decl_footer_status bp_external_decl_error\">render failed</span>" ++
-    openSourceHtml ++ "</div></li>"
+  let openSourceNodes : Array (HtmlNode α) := match occ.openSourceHref? with
+    | some href => #[
+        .elem "span" #[("class", "bp_external_decl_rendered_source")] #[
+          .elem "a" #[("class", "bp_code_link"), ("href", href)] #[.text "open source"]
+        ]
+      ]
+    | none => #[]
+  .elem "li" liAttrs #[
+    .elem "div" #[("class", "bp_external_decl_head")] #[
+      declNode,
+      .elem "span" #[("class", "bp_external_decl_error")] #[.text "render failed"]
+    ],
+    .elem "pre" #[("class", "bp_external_decl_stmt bp_external_decl_render_error")] #[
+      .text ("Render failed: " ++ message)
+    ],
+    .elem "div" #[("class", "bp_external_decl_meta bp_external_decl_rendered_meta")] (#[
+      .elem "span" #[("class", "bp_external_status_badge bp_external_decl_footer_status bp_external_decl_error")] #[
+        .text "render failed"
+      ]
+    ] ++ openSourceNodes)
+  ]
 
-/-- Render one external declaration list item (`<li>...</li>`) from a precomputed
-occurrence record and optional canonical declaration view. Missing and explicit
-render-error occurrences always take precedence over any stored canonical view. -/
-def renderDeclRowHtml (occ : OccurrenceView) (view? : Option CanonicalDeclView)
-    (declNodeHtml? : Option String := none)
-    (anchorAttrs : Array (String × String) := #[]) : String :=
-  let declNodeHtml := declNodeHtml?.getD ("<code>" ++ escapeHtmlText occ.written ++ "</code>")
+/-- Render one external declaration list item (`<li>...</li>`) as a structured
+`HtmlNode` from a precomputed occurrence record and optional canonical view.
+Missing and explicit render-error occurrences always take precedence over any
+stored canonical view. -/
+def renderDeclRowNode (occ : OccurrenceView) (view? : Option CanonicalDeclView)
+    (declNode? : Option (HtmlNode α) := none)
+    (anchorAttrs : Array (String × String) := #[]) : HtmlNode α :=
+  let declNode := declNode?.getD (.elem "code" #[] #[.text occ.written])
   match occ.kind with
   | .missing =>
     let liAttrs := #[("class", "bp_external_decl_item")] ++ anchorAttrs
     let panelText := if occ.panelText.isEmpty then "missing declaration" else occ.panelText
-    "<li" ++ renderAttrs liAttrs ++ ">" ++
-      "<div class=\"bp_external_decl_head\">" ++ declNodeHtml ++
-      "<span class=\"" ++ escapeHtmlAttr occ.badge.className ++ "\">" ++
-      escapeHtmlText panelText ++ "</span></div>" ++
-      "<pre class=\"bp_external_decl_stmt bp_code_hover_none\">" ++
-      "declaration not found (not present in Lean environment at registration)</pre></li>"
+    .elem "li" liAttrs #[
+      .elem "div" #[("class", "bp_external_decl_head")] #[
+        declNode,
+        .elem "span" #[("class", occ.badge.className)] #[.text panelText]
+      ],
+      .elem "pre" #[("class", "bp_external_decl_stmt bp_code_hover_none")] #[
+        .text "declaration not found (not present in Lean environment at registration)"
+      ]
+    ]
   | .renderError =>
     let msg := occ.renderError?.getD "render failed"
-    renderFailedRowHtml occ msg declNodeHtml anchorAttrs
+    renderFailedRowNode occ msg declNode anchorAttrs
   | .ok =>
     match view? with
     | none =>
       let msg := occ.renderError?.getD s!"module unavailable for {occ.written}"
-      renderFailedRowHtml occ msg declNodeHtml anchorAttrs
+      renderFailedRowNode occ msg declNode anchorAttrs
     | some view =>
-      let cardHtml := renderDeclCardHtml view (some occ.badge) occ.origin?
+      let cardNode := renderDeclCardNode view (some occ.badge) occ.origin?
         (omitDocstring := occ.adoptedDocstring)
       if occ.adoptedDocstring then
         let liAttrs :=
           #[("class", "bp_external_decl_item bp_external_decl_item_rendered bp_external_decl_docstring_adopted")] ++
             anchorAttrs
-        "<li" ++ renderAttrs liAttrs ++ ">" ++
-          "<div class=\"bp_external_decl_rendered\">" ++ cardHtml ++ "</div>" ++
-          "<p class=\"bp_external_decl_adopted_note\">Its docstring is the statement above.</p></li>"
+        .elem "li" liAttrs #[
+          .elem "div" #[("class", "bp_external_decl_rendered")] #[cardNode],
+          .elem "p" #[("class", "bp_external_decl_adopted_note")] #[
+            .text "Its docstring is the statement above."
+          ]
+        ]
       else
         let liAttrs := #[("class", "bp_external_decl_item bp_external_decl_item_rendered")] ++ anchorAttrs
-        "<li" ++ renderAttrs liAttrs ++ ">" ++
-          "<div class=\"bp_external_decl_rendered\">" ++ cardHtml ++ "</div></li>"
+        .elem "li" liAttrs #[
+          .elem "div" #[("class", "bp_external_decl_rendered")] #[cardNode]
+        ]
+
+def renderDeclRowHtml (occ : OccurrenceView) (view? : Option CanonicalDeclView)
+    (declNodeHtml? : Option String := none)
+    (anchorAttrs : Array (String × String) := #[]) : String :=
+  (renderDeclRowNode (α := Empty) occ view? (declNodeHtml?.map HtmlNode.raw) anchorAttrs).toHtmlString
+
+def renderDeclListNode (rows : Array (HtmlNode α)) : HtmlNode α :=
+  if rows.isEmpty then .seq #[]
+  else .elem "ul" #[("class", "bp_code_hover_list bp_external_decl_list")] rows
 
 def renderDeclListHtml (rows : Array String) : String :=
-  if rows.isEmpty then ""
-  else
-    "<ul class=\"bp_code_hover_list bp_external_decl_list\">" ++
-      String.join rows.toList ++ "</ul>"
+  (renderDeclListNode (α := Empty) (rows.map HtmlNode.raw)).toHtmlString
 
 end VersoBlueprint.Runtime.ExternalDeclView

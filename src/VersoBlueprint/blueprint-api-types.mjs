@@ -341,6 +341,7 @@
  * @property {boolean} sourceBackedPreview Whether the preview body was rendered from external source markup rather than native Verso prose.
  * @property {boolean} defaultPreview Whether the generated output selected this entry for default label previews.
  * @property {string[]} leanCodePreviewKeys Associated Lean-code manifest/cache keys, in display order.
+ * @property {Array<{0: string, 1: BlueprintExternalDeclOccurrenceView, length: number}>} [externalDeclOccurrences] Precomputed per-occurrence presentation for each external Lean declaration attached to this facet.
  * @property {BlueprintRelatedEntry[]} uses Related nodes used by this entry.
  * @property {BlueprintRelatedEntry[]} usedBy Related nodes that use this entry.
  */
@@ -368,7 +369,7 @@
  * Rendered main docstring leaf for a canonical external Lean declaration view.
  *
  * @typedef {Object} BlueprintExternalDeclDocstringView
- * @property {"markdown" | "verso" | string} format Source docstring format.
+ * @property {"markdown" | "verso"} format Source docstring format.
  * @property {string} html Rendered docstring HTML leaf.
  */
 
@@ -399,7 +400,7 @@
  *
  * @typedef {Object} BlueprintExternalDeclOccurrenceView
  * @property {string} written Authored declaration spelling.
- * @property {"ok" | "missing" | "renderError" | string} kind Occurrence outcome.
+ * @property {"ok" | "missing" | "renderError"} kind Occurrence outcome.
  * @property {string} panelText Compact status text for missing/failed rows.
  * @property {string} [renderError] Render error message when `kind === "renderError"`.
  * @property {BlueprintExternalDeclHeaderBadge} badge Header status badge.

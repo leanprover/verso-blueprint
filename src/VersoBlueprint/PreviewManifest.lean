@@ -1094,27 +1094,30 @@ instance : FromJson Entry where
       match json.getObjVal? "externalDeclView" with
       | .ok val => if val.isNull then pure none else some <$> fromJson? val
       | .error _ => pure none
+    if html?.isSome && (defaultOccurrence?.isSome || externalDeclView?.isSome) then
+      .error s!"Blueprint HTML cache entry {key} cannot combine `html` with structured external declaration fields"
     if defaultOccurrence?.isNone && html?.isNone then
       .error s!"Blueprint HTML cache entry {key} must provide either `html` or `defaultOccurrence`"
+    if defaultOccurrence?.any (fun occ => occ.kind == .ok) && externalDeclView?.isNone then
+      .error s!"Blueprint HTML cache entry {key} with kind `ok` requires `externalDeclView`"
     pure { key, html := html?.getD "", externalDeclView?, defaultOccurrence? }
 
 /-- Render this cache entry to HTML, either returning its opaque `html` body or
 composing its structured `defaultOccurrence?` and `externalDeclView?`. -/
 def Entry.renderedHtml (entry : Entry) : String :=
-  if !entry.html.isEmpty then
-    entry.html
-  else
-    match entry.defaultOccurrence? with
-    | some occ =>
-      VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
-        #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml occ entry.externalDeclView?]
-    | none => ""
+  match entry.defaultOccurrence? with
+  | some occ =>
+    VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
+      #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml occ entry.externalDeclView?]
+  | none => entry.html
 
 /-- Whether the browser cache decoder accepts this entry's content as nonblank. -/
 def Entry.hasBody (entry : Entry) : Bool :=
-  !PreviewResources.textIsBlank entry.html ||
-    entry.defaultOccurrence?.any fun occ =>
-      occ.kind != .ok || entry.externalDeclView?.isSome
+  match entry.defaultOccurrence? with
+  | some occ =>
+    entry.html.isEmpty && (occ.kind != .ok || entry.externalDeclView?.isSome)
+  | none =>
+    entry.externalDeclView?.isNone && !PreviewResources.textIsBlank entry.html
 
 structure File where
   /-- Opaque rendered fragments keyed by preview/cache entry key. -/

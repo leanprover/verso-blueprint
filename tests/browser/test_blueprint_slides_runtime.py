@@ -154,7 +154,22 @@ class TestBlueprintSlidesRuntime:
             html_cache = json.load(response)
         with urllib.request.urlopen(f"{slides_server}/-verso-docs.json") as response:
             verso_docs = json.load(response)
-        html_by_key = {entry["key"]: entry["html"] for entry in html_cache["entries"]}
+        cache_by_key = {entry["key"]: entry for entry in html_cache["entries"]}
+        html_by_key = {
+            entry["key"]: entry["html"]
+            for entry in html_cache["entries"]
+            if "html" in entry
+        }
+        lean_decl_cache_entries = [
+            entry for entry in html_cache["entries"] if "externalDeclView" in entry
+        ]
+        assert lean_decl_cache_entries
+        sample_decl_entry = lean_decl_cache_entries[0]
+        assert "html" not in sample_decl_entry
+        assert sample_decl_entry["defaultOccurrence"]["kind"] == "ok"
+        assert sample_decl_entry["externalDeclView"]["decl"]
+        assert sample_decl_entry["externalDeclView"]["signatureWideHtml"]
+        assert cache_by_key[sample_decl_entry["key"]] == sample_decl_entry
         hover_docs = html_cache["hoverDocs"]
         assert "traverseState" not in manifest
         assert hover_docs

@@ -833,16 +833,96 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       !hasSubstr viewB.signatureWideHtml "data-bp-external-hover-local" do
     throw <| IO.userError s!"Hover ID transfer aliased local ID 0: A={viewA.signatureWideHtml}, B={viewB.signatureWideHtml}"
   let fullCacheJson := (Lean.toJson files.htmlCache).compress
+  -- Verify static link relativization through Verso's page finalizer on BOTH
+  -- failed-row `openSourceHref?` and rendered card `origin?.href?` links.
+  let failedRootLinkDecl := {
+    excDecl with sourceHref? := some "/src/Nat.lean"
+  }
+  let okRootLinkDecl := {
+    checkedDecl with sourceHref? := some "/src/Nat.lean"
+  }
+  let failedStaticHtml := Informal.ExternalCode.renderCachedOccurrenceHtml failedRootLinkDecl none
+  let okStaticHtml := Informal.ExternalCode.renderCachedOccurrenceHtml okRootLinkDecl canonicalCacheEntry.externalDeclView?
+  let failedRelRoot := (Verso.Genre.Manual.Html.relativize #[] failedStaticHtml).render
+  let failedRelSub := (Verso.Genre.Manual.Html.relativize #["ch1"] failedStaticHtml).render
+  let okRelRoot := (Verso.Genre.Manual.Html.relativize #[] okStaticHtml).render
+  let okRelSub := (Verso.Genre.Manual.Html.relativize #["ch1"] okStaticHtml).render
+  unless hasSubstr failedRelRoot "href=\"src/Nat.lean\"" &&
+      !hasSubstr failedRelRoot "href=\"/src/Nat.lean\"" &&
+      hasSubstr failedRelSub "href=\"../src/Nat.lean\"" &&
+      hasSubstr okRelRoot "href=\"src/Nat.lean\"" &&
+      !hasSubstr okRelRoot "href=\"/src/Nat.lean\"" &&
+      hasSubstr okRelSub "href=\"../src/Nat.lean\"" do
+    throw <| IO.userError s!"Verso relativize did not rewrite external-decl links:\nfailedRoot={failedRelRoot}\nfailedSub={failedRelSub}\nokRoot={okRelRoot}\nokSub={okRelSub}"
+  -- Verify Lean `FromJson` enforces mutually exclusive cache entry shapes and
+  -- accepts missing/renderError occurrences without an `externalDeclView`.
+  let validOkOccJson := Lean.toJson checkedOcc
+  let validMissingOccJson := Lean.toJson missingOcc
+  let validExcOccJson := Lean.toJson excOcc
+  let validViewJson := Lean.toJson sectionView
+  let rejectLeanEntry (label : String) (j : Lean.Json) : IO Unit := do
+    if (Lean.fromJson? (α := PreviewManifest.HtmlCache.Entry) j).isOk then
+      throw <| IO.userError s!"Lean HtmlCache.Entry decoder unexpectedly accepted invalid case: {label}"
+  rejectLeanEntry "both html and defaultOccurrence" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.toJson "<p>hi</p>"), ("defaultOccurrence", validMissingOccJson)]
+  rejectLeanEntry "both html and externalDeclView" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("html", Lean.toJson "<p>hi</p>"), ("externalDeclView", validViewJson)]
+  rejectLeanEntry "ok with empty externalDeclView" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", Lean.Json.mkObj [])]
+  rejectLeanEntry "ok with array externalDeclView" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson), ("externalDeclView", Lean.Json.arr #[])]
+  rejectLeanEntry "ok without externalDeclView" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", validOkOccJson)]
+  rejectLeanEntry "externalDeclView without defaultOccurrence" <|
+    Lean.Json.mkObj [("key", Lean.toJson "x"), ("externalDeclView", validViewJson)]
+  for (label, occJ) in #[("missing without view", validMissingOccJson), ("renderError without view", validExcOccJson)] do
+    match Lean.fromJson? (α := PreviewManifest.HtmlCache.Entry)
+        (Lean.Json.mkObj [("key", Lean.toJson "x"), ("defaultOccurrence", occJ)]) with
+    | .ok decoded =>
+      unless decoded.hasBody && !decoded.renderedHtml.isEmpty do
+        throw <| IO.userError s!"Lean decoded {label} but hasBody/renderedHtml failed"
+    | .error err =>
+      throw <| IO.userError s!"Lean rejected valid {label}: {err}"
+  -- Verify present-but-empty optional strings (`origin.href? := some ""`, `renderError? := some ""`,
+  -- `openSourceHref? := some ""`) and quote/angle escaping produce byte-for-byte Lean/Node parity.
+  let emptyOriginHrefOcc : Informal.ExternalDeclOccurrenceView := {
+    checkedOcc with
+    badge := { checkedOcc.badge with title := "it's \"ok\" & <fine>" }
+    origin? := some { origin := "source", text := "a'b\"c.lean", href? := some "" }
+  }
+  let emptyErrOcc : Informal.ExternalDeclOccurrenceView := {
+    excOcc with
+    renderError? := some ""
+    openSourceHref? := some ""
+  }
+  let leanEmptyOriginHrefHtml :=
+    VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
+      #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml emptyOriginHrefOcc canonicalCacheEntry.externalDeclView?]
+  let leanEmptyErrHtml :=
+    VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
+      #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml emptyErrOcc none]
   let jsCheck := s!"
 import assert from 'node:assert/strict';
 import \{ resolveBlueprintPreview } from './src/VersoBlueprint/Commands/preview-runtime-render.mjs';
 import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
+import \{ renderExternalDeclListHtml, renderExternalDeclRowHtml } from './src/VersoBlueprint/Commands/preview-runtime-base.mjs';
 const canonicalKey = {(Lean.toJson codeKey).compress};
 const canonicalEntry = {canonicalCacheEntryJson};
 assert.equal(canonicalEntry.html, undefined);
 const decodedMap = decodeBlueprintHtmlCache({fullCacheJson});
 assert.ok(decodedMap.has(canonicalKey));
 assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'bad' }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: '<p>hi</p>', defaultOccurrence: {validMissingOccJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', html: '<p>hi</p>', externalDeclView: {validViewJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: \{ kind: 'ok' }, externalDeclView: \{} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress}, externalDeclView: \{} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress}, externalDeclView: [] }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', defaultOccurrence: {validOkOccJson.compress} }] }));
+assert.throws(() => decodeBlueprintHtmlCache(\{ entries: [\{ key: 'x', externalDeclView: {validViewJson.compress} }] }));
+const missingOnlyMap = decodeBlueprintHtmlCache(\{ entries: [\{ key: 'm', defaultOccurrence: {validMissingOccJson.compress} }] });
+assert.ok(missingOnlyMap.has('m'));
+const errOnlyMap = decodeBlueprintHtmlCache(\{ entries: [\{ key: 'e', defaultOccurrence: {validExcOccJson.compress} }] });
+assert.ok(errOnlyMap.has('e'));
 const runCase = async (occObj, cacheEntry = canonicalEntry, declLabel = 'List.map', includeCodeCache = true) => \{
   const facetEntry = \{
     key: 'facet--statement',
@@ -883,6 +963,13 @@ assert.equal(stagePlainRes.html, {(Lean.toJson leanStagePlain).compress});
 const stageAdoptedRes = await runCase({(Lean.toJson stageAdoptedOcc).compress}, stageCacheEntry, 'Parity.Stage');
 assert.equal(stageAdoptedRes.ok, true);
 assert.equal(stageAdoptedRes.html, {(Lean.toJson leanStageAdopted).compress});
+const emptyOriginHrefRes = await runCase({(Lean.toJson emptyOriginHrefOcc).compress});
+assert.equal(emptyOriginHrefRes.ok, true);
+assert.equal(emptyOriginHrefRes.html, {(Lean.toJson leanEmptyOriginHrefHtml).compress});
+assert.equal(
+  renderExternalDeclListHtml([renderExternalDeclRowHtml({(Lean.toJson emptyErrOcc).compress}, null)]),
+  {(Lean.toJson leanEmptyErrHtml).compress}
+);
 const incompleteCacheRes = await runCase({(Lean.toJson missingOcc).compress}, canonicalEntry, 'List.map', false);
 assert.equal(incompleteCacheRes.ok, false);
 assert.equal(incompleteCacheRes.reason, 'html-cache-entry-missing');

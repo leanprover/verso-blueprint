@@ -160,17 +160,24 @@ private def externalDeclStatusView (item : LinkedExternalDecl) : ExternalDeclSta
     { className := statusView.externalDeclClass, panelText := statusView.externalPanelText,
       headerText := statusView.externalHeaderText }
 
-private def externalDeclNodeHtml (item : LinkedExternalDecl) : String :=
+private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
   open Verso.Output.Html in
   let declTxt := {{<code>{{.text s!"{item.decl.written}"}}</code>}}
-  let node :=
-    if let some href := item.href then
-      Informal.LeanCodeLink.renderResolved
-        item.decl.canonical declTxt "" (some href)
-        (previewTitle := s!"{item.decl.canonical}")
-    else
-      declTxt
-  node.render
+  if let some href := item.href then
+    Informal.LeanCodeLink.renderResolved
+      item.decl.canonical declTxt "" (some href)
+      (previewTitle := s!"{item.decl.canonical}")
+  else
+    declTxt
+
+private partial def htmlNodeToVersoHtml :
+    VersoBlueprint.Runtime.ExternalDeclView.HtmlNode Output.Html → Output.Html
+  | .raw html => .raw html
+  | .text value => .text value
+  | .elem tag attrs children =>
+    .element tag attrs (.seq (children.map htmlNodeToVersoHtml))
+  | .seq items => .seq (items.map htmlNodeToVersoHtml)
+  | .embed html => html
 
 /-- Resolve whether a present external declaration has a stored canonical view.
 If missing and no explicit render error is already recorded, attach
@@ -290,13 +297,15 @@ private def renderedViewWithCacheHovers
 /--
 Render external declaration rows while leaving only the hover-table transfer
 strategy abstract. All paths share `occurrenceViewForDecl` and
-`VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml`.
+`VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowNode`, keeping links as
+structured `Output.Html` elements so Verso's page finalizer can relativize them.
 -/
 private def renderExternalDeclRowsWith [Monad m]
     (lookupHtml : Name → Option ExternalDeclRenderedHtml)
     (transferView : ExternalDeclRenderedHtml → m CanonicalExternalDeclView)
     (linkedDecls : Array LinkedExternalDecl)
-    (adoptedDocstring? : Option Name := none) : m (Array String) :=
+    (adoptedDocstring? : Option Name := none) :
+    m (Array (VersoBlueprint.Runtime.ExternalDeclView.HtmlNode Output.Html)) :=
   linkedDecls.mapM fun item => do
     let occ := occurrenceViewForDecl lookupHtml item.decl adoptedDocstring?
     let view? ←
@@ -306,13 +315,14 @@ private def renderExternalDeclRowsWith [Monad m]
         | none => pure none
       else
         pure none
-    pure <| VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml occ view?
-      (declNodeHtml? := some (externalDeclNodeHtml item))
+    pure <| VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowNode occ view?
+      (declNode? := some (.embed (externalDeclNode item)))
       (anchorAttrs := item.anchorAttrs)
 
-private def renderExternalDeclListHtml (rows : Array String) : Output.Html :=
+private def renderExternalDeclListHtml
+    (rows : Array (VersoBlueprint.Runtime.ExternalDeclView.HtmlNode Output.Html)) : Output.Html :=
   if rows.isEmpty then .empty
-  else .raw <| VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml rows
+  else htmlNodeToVersoHtml (VersoBlueprint.Runtime.ExternalDeclView.renderDeclListNode rows)
 
 /--
 Render the canonical hover-preview body for external Lean code references.
@@ -366,8 +376,8 @@ def renderCachedOccurrenceHtml (decl : Data.ExternalRef)
     (view? : Option CanonicalExternalDeclView)
     (adoptedDocstring? : Option Name := none) : Output.Html :=
   let occ := occurrenceViewForCachedDecl decl view? adoptedDocstring?
-  .raw <| VersoBlueprint.Runtime.ExternalDeclView.renderDeclListHtml
-    #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowHtml occ view?]
+  htmlNodeToVersoHtml <| VersoBlueprint.Runtime.ExternalDeclView.renderDeclListNode
+    #[VersoBlueprint.Runtime.ExternalDeclView.renderDeclRowNode (α := Output.Html) occ view?]
 
 /--
 Render the canonical hover-preview body for external Lean code references into
