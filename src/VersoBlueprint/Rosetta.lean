@@ -10,6 +10,7 @@ import VersoBlueprint.Attribute.Placement
 import VersoBlueprint.ForeignCode
 import VersoBlueprint.Informal.ForeignCodeBlock
 import VersoBlueprint.RenderModel
+import VersoBlueprint.Rosetta.PackageTarget
 
 open Lean
 open Verso.Doc
@@ -34,99 +35,8 @@ def declaredLanguageMatchesLspId (declared : Name) (languageId : String) : Bool 
   let lsp := canonicalLanguageId languageId
   !decl.isEmpty && !lsp.isEmpty && decl == lsp
 
-/-- Bottom-up monadic rewrite of every `Inline.other` and `Block.other` node
-across a `Manual` part hierarchy. -/
-private partial def mapPartM [Monad m]
-    (onInline : Verso.Genre.Manual.Inline → Array (Verso.Doc.Inline Manual) →
-      m (Verso.Doc.Inline Manual))
-    (onBlock : Verso.Genre.Manual.Block → Array (Verso.Doc.Block Manual) →
-      m (Verso.Doc.Block Manual))
-    (part : Part Manual) : m (Part Manual) := do
-  let inlineStep (recurse : Verso.Doc.Inline Manual → m (Verso.Doc.Inline Manual))
-      (container : Verso.Genre.Manual.Inline) (children : Array (Verso.Doc.Inline Manual)) := do
-    onInline container (← children.mapM recurse)
-  let blockStep (_ : Verso.Doc.Inline Manual → m (Verso.Doc.Inline Manual))
-      (recurse : Verso.Doc.Block Manual → m (Verso.Doc.Block Manual))
-      (container : Verso.Genre.Manual.Block) (children : Array (Verso.Doc.Block Manual)) := do
-    onBlock container (← children.mapM recurse)
-  return { part with
-    title := ← part.title.mapM (·.rewriteOtherM inlineStep)
-    content := ← part.content.mapM (·.rewriteOtherM inlineStep blockStep)
-    subParts := ← part.subParts.mapM (mapPartM onInline onBlock) }
-
-private def keepInline [Pure m] (container : Verso.Genre.Manual.Inline)
-    (children : Array (Verso.Doc.Inline Manual)) : m (Verso.Doc.Inline Manual) :=
-  pure (Verso.Doc.Inline.other container children)
-
-/-- Materialize (or reset) pending `VersoRosetta` children inside every
-Rosetta-tagged Blueprint foreign code block so `VersoRosetta.resolveModuleSources`,
-`VersoRosetta.collect`, and `VersoRosetta.enrich` handle standalone
-`lspCode`/`lspRef` and inline foreign code panels uniformly and idempotently. -/
-def materializePendingForeignBlocks (part : Part Manual) : Except String (Part Manual) :=
-  mapPartM keepInline (fun container children => do
-    if container.name == ``Informal.Block.informalForeignCode then
-      let cdata ← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data
-      if let some pending := cdata.rosetta? then
-        return Verso.Doc.Block.other container #[.other (VersoRosetta.Block.lspCode pending) #[]]
-    return Verso.Doc.Block.other container children) part
-
-/-- Decode a `Block.other` node that traversal splices from `RenderModel`
-(`Block.blueprintGraftNode` with `.defaultPlacement`, or `Block.informal` with
-`.adoptedStatement`). Returns `none` for ordinary containers; returns
-`some (nextAncestors, target?, selectedBlocks)` for spliced containers, where
-`target?` identifies the `RenderModel` slot (`Sum.inl label` for an authored
-`defaultStatement`, `Sum.inr docKey` for a `docstringBlocks` entry, or `none`
-when cyclic or cleared). -/
-private def resolveModelPlacement? (model : Informal.RenderModel)
-    (ancestors : Array (Informal.Data.Label × String)) (container : Verso.Genre.Manual.Block) :
-    Option (Array (Informal.Data.Label × String) × Option (Sum Informal.Data.Label String) ×
-      Array (Verso.Doc.Block Manual)) :=
-  if container.name == `Informal.Graft.Block.blueprintGraftNode then
-    match fromJson? (α := Informal.Graft.Placement) container.data with
-    | .ok placement =>
-      match placement.statement with
-      | some occurrence =>
-        if occurrence.role == Informal.OccurrenceRole.defaultPlacement then
-          let activeAncestors := ancestors ++ placement.expandingAncestors
-          let key := (Informal.LabelNameParsing.parse placement.config.label, placement.config.toNode.facet)
-          if activeAncestors.contains key then
-            some (activeAncestors, none, #[])
-          else
-            let nextAncestors := activeAncestors.push (occurrence.label, placement.config.toNode.facet)
-            let (target?, blocks) :=
-              match model.nodes.find? (fun n => n.label == occurrence.label) with
-              | some renderNode =>
-                match renderNode.defaultStatement with
-                | .authored prepared => (some (.inl renderNode.label), prepared.blocks)
-                | .docstring docKey =>
-                  (some (.inr docKey),
-                    ((model.docstringBlocks.lookup? docKey).map
-                      Informal.Realizations.Capture.PreparedBlocks.blocks).getD #[])
-                | .none => (none, #[])
-              | none => (none, #[])
-            some (nextAncestors, target?, blocks)
-        else none
-      | none => none
-    | .error _ => none
-  else if container.name == `Informal.Block.informal then
-    match fromJson? (α := Informal.BlockOccurrence) container.data with
-    | .ok occurrence =>
-      if occurrence.role == Informal.OccurrenceRole.adoptedStatement then
-        let nextAncestors := ancestors.push (occurrence.label, "statement")
-        let (target?, blocks) :=
-          match model.nodes.find? (fun n => n.label == occurrence.label) with
-          | some renderNode =>
-            match renderNode.adoptedStatement with
-            | some adopted =>
-              (some (.inr adopted.key),
-                ((model.docstringBlocks.lookup? adopted.key).map
-                  Informal.Realizations.Capture.PreparedBlocks.blocks).getD #[])
-            | none => (none, #[])
-          | none => (none, #[])
-        some (nextAncestors, target?, blocks)
-      else none
-    | .error _ => none
-  else none
+private def pushUnique [BEq α] (xs : Array α) (x : α) : Array α :=
+  if xs.contains x then xs else xs.push x
 
 private partial def mapBlocksM [Monad m]
     (onOther : Array (Informal.Data.Label × String) → Verso.Genre.Manual.Block →
@@ -158,6 +68,88 @@ private partial def mapPartBlocksM [Monad m]
   return { part with
     content := ← part.content.mapM (mapBlocksM onOther #[])
     subParts := ← part.subParts.mapM (mapPartBlocksM onOther) }
+
+private def decodeForeignBlock? (container : Verso.Genre.Manual.Block) :
+    Except String (Option (Informal.ForeignCode.InlineCodeData × VersoRosetta.PendingRequest)) := do
+  if container.name != ``Informal.Block.informalForeignCode then
+    return none
+  let cdata ← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data
+  return cdata.rosetta?.map (cdata, ·)
+
+private def mapForeignBlocksM [Monad m] [MonadExcept String m]
+    (onForeign : Informal.ForeignCode.InlineCodeData → VersoRosetta.PendingRequest →
+      Array (Verso.Doc.Block Manual) → m (Array (Verso.Doc.Block Manual)))
+    (part : Part Manual) : m (Part Manual) :=
+  mapPartBlocksM (fun ancestors container children recurse => do
+    let children ← recurse ancestors children
+    match ← MonadExcept.ofExcept (decodeForeignBlock? container) with
+    | some (cdata, pending) => .other container <$> onForeign cdata pending children
+    | none => return .other container children) part
+
+/-- Materialize (or reset) pending `VersoRosetta` children inside every
+Rosetta-tagged Blueprint foreign code block so `VersoRosetta.resolveModuleSourcesWith`,
+`VersoRosetta.collect`, and `VersoRosetta.enrich` handle standalone
+`lspCode`/`lspRef` and inline foreign code panels uniformly and idempotently. -/
+def materializePendingForeignBlocks (part : Part Manual) : Except String (Part Manual) :=
+  mapForeignBlocksM (fun _ pending _ =>
+    pure #[.other (VersoRosetta.Block.lspCode pending) #[]]) part
+
+private def lookupDocstringBlocks (model : Informal.RenderModel) (docKey : String) :
+    Array (Verso.Doc.Block Manual) :=
+  ((model.docstringBlocks.lookup? docKey).map
+    Informal.Realizations.Capture.PreparedBlocks.blocks).getD #[]
+
+/-- Decode a `Block.other` node that traversal splices from `RenderModel`
+(`Block.blueprintGraftNode` with `.defaultPlacement`, or `Block.informal` with
+`.adoptedStatement`). Returns `none` for ordinary containers; returns
+`some (nextAncestors, target?, selectedBlocks)` for spliced containers, where
+`target?` identifies the `RenderModel` slot (`Sum.inl label` for an authored
+`defaultStatement`, `Sum.inr docKey` for a `docstringBlocks` entry, or `none`
+when cyclic or cleared). -/
+private def resolveModelPlacement? (model : Informal.RenderModel)
+    (ancestors : Array (Informal.Data.Label × String)) (container : Verso.Genre.Manual.Block) :
+    Option (Array (Informal.Data.Label × String) × Option (Sum Informal.Data.Label String) ×
+      Array (Verso.Doc.Block Manual)) :=
+  if container.name == `Informal.Graft.Block.blueprintGraftNode then
+    match fromJson? (α := Informal.Graft.Placement) container.data with
+    | .ok placement =>
+      match placement.statement with
+      | some occurrence =>
+        if occurrence.role == Informal.OccurrenceRole.defaultPlacement then
+          let activeAncestors := ancestors ++ placement.expandingAncestors
+          let key := (Informal.LabelNameParsing.parse placement.config.label, placement.config.toNode.facet)
+          if activeAncestors.contains key then
+            some (activeAncestors, none, #[])
+          else
+            let nextAncestors := activeAncestors.push (occurrence.label, placement.config.toNode.facet)
+            let (target?, blocks) :=
+              match model.nodes.find? (·.label == occurrence.label) with
+              | some renderNode =>
+                match renderNode.defaultStatement with
+                | .authored prepared => (some (.inl renderNode.label), prepared.blocks)
+                | .docstring docKey => (some (.inr docKey), lookupDocstringBlocks model docKey)
+                | .none => (none, #[])
+              | none => (none, #[])
+            some (nextAncestors, target?, blocks)
+        else none
+      | none => none
+    | .error _ => none
+  else if container.name == `Informal.Block.informal then
+    match fromJson? (α := Informal.BlockOccurrence) container.data with
+    | .ok occurrence =>
+      if occurrence.role == Informal.OccurrenceRole.adoptedStatement then
+        let nextAncestors := ancestors.push (occurrence.label, "statement")
+        let (target?, blocks) :=
+          match model.nodes.find? (·.label == occurrence.label) with
+          | some renderNode =>
+            match renderNode.adoptedStatement with
+            | some adopted => (some (.inr adopted.key), lookupDocstringBlocks model adopted.key)
+            | none => (none, #[])
+          | none => (none, #[])
+        some (nextAncestors, target?, blocks)
+      else none
+    | .error _ => none
+  else none
 
 private def expandModelStatementsPart (model : Informal.RenderModel) (part : Part Manual) :
     Part Manual := Id.run do
@@ -204,12 +196,9 @@ def validateForeignBlocks
     (part : Part Manual)
     (model? : Option Informal.RenderModel := none) : Except String Unit := do
   let expanded := partWithModelStatements part model?
-  discard <| mapPartM keepInline (fun container children => do
-    if container.name == ``Informal.Block.informalForeignCode then
-      let cdata ← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data
-      if let some pending := cdata.rosetta? then
-        check cdata.label cdata.language pending
-    return Verso.Doc.Block.other container children) expanded
+  discard <| mapForeignBlocksM (fun cdata pending children => do
+    check cdata.label cdata.language pending
+    return children) expanded
 
 private def validateForeignLanguageAgainstBundle (bundle : Rosetta.Bundle)
     (label : Informal.Data.Label) (language : Name) (snapshot : Rosetta.RequestSnapshot) :
@@ -227,16 +216,22 @@ private def isWithinDir (root file : System.FilePath) : Bool :=
 
 private def collectForeignPanelModules (part : Part Manual) :
     Except String (Std.HashSet Name) := do
-  let (_, mods) ← (mapPartM (m := StateT (Std.HashSet Name) (Except String))
-    keepInline
-    (fun container children => do
-      if container.name == ``Informal.Block.informalForeignCode then
-        let cdata ← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data
-        if let some pending := cdata.rosetta? then
-          if let some src := pending.source? then
-            modify (·.insert src.module)
-      return Verso.Doc.Block.other container children) part).run {}
+  let (_, mods) ← (mapForeignBlocksM (m := StateT (Std.HashSet Name) (Except String))
+    (fun _ pending children => do
+      if let some src := pending.source? then
+        modify (·.insert src.module)
+      return children) part).run {}
   return mods
+
+private def canonicalizeExistingDir (cwd dir : System.FilePath) (errPrefix notDirDesc : String) :
+    ExceptT String IO System.FilePath := do
+  let abs := if dir.isAbsolute then dir else cwd / dir
+  let canonical ← match ← (IO.FS.realPath abs).toBaseIO with
+    | .ok p => pure p
+    | .error err => throw s!"cannot resolve {errPrefix} {abs}: {err}"
+  unless ← canonical.isDir do
+    throw s!"{notDirDesc} is not a directory: {abs}"
+  return canonical
 
 private def findModuleSourceInDirs (dirs : Array System.FilePath) (mod : Name) :
     ExceptT String IO System.FilePath := do
@@ -251,16 +246,13 @@ private def findModuleSourceInDirs (dirs : Array System.FilePath) (mod : Name) :
         | .error err => throw s!"cannot resolve authored source path {candidate}: {err}"
       unless isWithinDir dir resolved do
         throw s!"authored source for {mod} escapes source directory {dir}: {resolved}"
-      let dirLakeRoot? ← Informal.ForeignCode.nearestLakeConfigDirSelf? dir
-      let fileLakeRoot? ← Informal.ForeignCode.nearestLakeConfigDir? resolved
+      let dirLakeRoot? ← nearestLakeConfigDirSelf? dir
+      let fileLakeRoot? ← nearestLakeConfigDir? resolved
       unless fileLakeRoot? == dirLakeRoot? do
-        let actualDesc := match fileLakeRoot? with
+        let describe (root? : Option System.FilePath) := match root? with
           | some root => s!"'{root}'"
           | none => "none"
-        let expectedDesc := match dirLakeRoot? with
-          | some root => s!"'{root}'"
-          | none => "none"
-        throw s!"authored source for {mod} belongs to Lake package {actualDesc}, not {expectedDesc}"
+        throw s!"authored source for {mod} belongs to Lake package {describe fileLakeRoot?}, not {describe dirLakeRoot?}"
       if let some previous := match? then
         unless previous == resolved do
           throw s!"ambiguous authored source for {mod}: {previous} and {resolved}"
@@ -282,44 +274,28 @@ consistency and `sourceContentHash` verification to
 `VersoRosetta.resolveModuleSourcesWith`. -/
 def resolveBlueprintModuleSources (srcDirs : Array System.FilePath) (part : Part Manual)
     (packageSrcDirs : Array (String × System.FilePath) := #[])
-    (packageTargets : Array Informal.ForeignCode.PackageSourceTarget := #[])
+    (packageTargets : Array PackageSourceTarget := #[])
     (model? : Option Informal.RenderModel := none) :
     ExceptT String IO VersoRosetta.SourceResolver := do
   let expanded := partWithModelStatements part model?
   let foreignPanelModules ← ExceptT.mk (pure <| collectForeignPanelModules expanded)
   let attached ← ExceptT.mk (pure <| materializePendingForeignBlocks expanded)
   let cwd ← IO.currentDir
-  let absPath (dir : System.FilePath) : System.FilePath :=
-    if dir.isAbsolute then dir else cwd / dir
   let mut canonicalSrcDirs : Array System.FilePath := #[]
   for dir in srcDirs do
-    let abs := absPath dir
-    let canonical ← match ← (IO.FS.realPath abs).toBaseIO with
-      | .ok p => pure p
-      | .error err => throw s!"cannot resolve authored source path {abs}: {err}"
-    unless ← canonical.isDir do
-      throw s!"authored source path is not a directory: {abs}"
-    unless canonicalSrcDirs.contains canonical do
-      canonicalSrcDirs := canonicalSrcDirs.push canonical
+    let canonical ← canonicalizeExistingDir cwd dir "authored source path" "authored source path"
+    canonicalSrcDirs := pushUnique canonicalSrcDirs canonical
   let rawTargets := packageTargets ++ packageSrcDirs.map fun (pkgId, dir) =>
-    Informal.ForeignCode.PackageSourceTarget.ofDir pkgId dir
-  let mut canonicalTargets : Array (Informal.ForeignCode.PackageSourceTarget × System.FilePath) := #[]
+    PackageSourceTarget.ofDir pkgId dir
+  let mut canonicalTargets : Array (PackageSourceTarget × System.FilePath) := #[]
   for target in rawTargets do
     if target.packageId.trimAscii.isEmpty || target.packageId.contains '\x00' then
       throw s!"invalid package source directory id: {repr target.packageId}"
-    let abs := absPath (System.FilePath.mk target.dir)
-    let canonical ← match ← (IO.FS.realPath abs).toBaseIO with
-      | .ok p => pure p
-      | .error err => throw s!"cannot resolve package source directory path {abs}: {err}"
-    unless ← canonical.isDir do
-      throw s!"package source path for '{target.packageId}' is not a directory: {abs}"
-    let normalized := { target with dir := canonical.toString }
-    unless canonicalTargets.contains (normalized, canonical) do
-      canonicalTargets := canonicalTargets.push (normalized, canonical)
-  let selectDirs (targets : Array (Informal.ForeignCode.PackageSourceTarget × System.FilePath)) :
-      Array System.FilePath :=
-    targets.foldl (init := #[]) fun dirs (_, dir) =>
-      if dirs.contains dir then dirs else dirs.push dir
+    let canonical ← canonicalizeExistingDir cwd (System.FilePath.mk target.dir)
+      "package source directory path" s!"package source path for '{target.packageId}'"
+    canonicalTargets := pushUnique canonicalTargets ({ target with dir := canonical.toString }, canonical)
+  let selectDirs (targets : Array (PackageSourceTarget × System.FilePath)) : Array System.FilePath :=
+    targets.foldl (init := #[]) fun dirs (_, dir) => pushUnique dirs dir
   VersoRosetta.resolveModuleSourcesWith (fun src => do
     let isForeignPanel := foreignPanelModules.contains src.module
     match src.packageId? with
@@ -356,17 +332,11 @@ def defaultReplaySourceDirs (explicit : Array System.FilePath := #[]) : IO (Arra
   let rawDirs ← if !explicit.isEmpty then
       pure <| explicit.map fun dir => if dir.isAbsolute then dir else cwd / dir
     else
-      let candidates := #[cwd, cwd / "src", cwd / "tests"]
-      let mut existing := #[]
-      for dir in candidates do
-        if ← dir.isDir then
-          existing := existing.push dir
-      pure existing
+      #[cwd, cwd / "src", cwd / "tests"].filterM (·.isDir)
   let mut out := #[]
   for dir in rawDirs do
     let resolved ← try IO.FS.realPath dir catch _ => pure dir.normalize
-    unless out.contains resolved do
-      out := out.push resolved
+    out := pushUnique out resolved
   return out
 
 /-- Collect all Rosetta analysis requests from a Manual or Blueprint part

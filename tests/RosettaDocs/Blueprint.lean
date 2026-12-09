@@ -40,7 +40,7 @@ Foreign-language lookup does not alter Blueprint proof progress.
 
 def blueprintDocument : Informal.BlueprintDocument := .capture blueprint.toPart
 
-/-- The same Blueprint document with a grafted copy of `"lsp.shared"` on the same page. -/
+/-- The same Blueprint document with a grafted copy of {lit}`"lsp.shared"` on the same page. -/
 def graftedBlueprintDocument : Informal.BlueprintDocument :=
   let graft : Doc.Block Verso.Genre.Manual :=
     .other (Informal.Graft.Block.blueprintGraftNode { config := { label := "lsp.shared" } }) #[]

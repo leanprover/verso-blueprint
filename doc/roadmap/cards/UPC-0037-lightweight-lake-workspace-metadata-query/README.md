@@ -9,7 +9,7 @@ Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: `src/VersoBlueprint/LakeWorkspace.lean` (`findLakeInstallForLean`, `loadWorkspace`, `sourceDirsOfWorkspace`, `packageTargetsOfWorkspace`, `workspaceSourceTargets`) and `supportInterpreter := true` where needed solely for workspace discovery
+Removal target: `src/VersoBlueprint/LakeWorkspace.lean` (`findLakeInstallForLean`, `loadWorkspace`, `sourceDirsOfWorkspace`, `packageTargetsOfWorkspace`, `workspaceSourceTargets`), `src/VersoBlueprint/Rosetta/PackageTarget.lean`, and `supportInterpreter := true` where needed solely for workspace discovery
 Related cards: UPC-0025
 
 ## Summary

@@ -5,10 +5,12 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lake.Load.Workspace
+import VersoBlueprint.Rosetta.PackageTarget
 
 namespace VersoBlueprint.LakeWorkspace
 
 open System
+open Informal.RosettaReplay
 
 /--
 Resolve Lake relative to the Lean installation selected for the project.
@@ -37,6 +39,9 @@ def isDirectoryPath (path : FilePath) : IO Bool := do
   catch _ =>
     return false
 
+private def canonicalizePath (path : FilePath) : IO FilePath := do
+  try IO.FS.realPath path catch _ => pure path.normalize
+
 /-- Load the Lake workspace rooted at `workspaceRoot?` (defaulting to
 `IO.currentDir`) without triggering toolchain updates. -/
 def loadWorkspace (workspaceRoot? : Option FilePath := none) :
@@ -46,7 +51,7 @@ def loadWorkspace (workspaceRoot? : Option FilePath := none) :
     | none => IO.currentDir
   unless ← workspaceRoot.pathExists do
     return .error s!"cannot load Lake workspace '{workspaceRoot}': directory does not exist"
-  let root ← try IO.FS.realPath workspaceRoot catch _ => pure workspaceRoot.normalize
+  let root ← canonicalizePath workspaceRoot
   let elanInstall? ← Lake.findElanInstall?
   let some leanInstall ← Lake.findLeanInstall?
     | return .error "could not detect a Lean installation"
@@ -64,18 +69,6 @@ def loadWorkspace (workspaceRoot? : Option FilePath := none) :
       | some workspace => return .ok workspace
       | none => return .error s!"could not load Lake workspace at '{root}'"
 
-/-- Lake target module-ownership metadata extracted from a loaded workspace
-without leaking `Lake` types into core `VersoBlueprint`. -/
-structure WorkspacePackageTarget where
-  packageId : String
-  srcDir : FilePath
-  modulePrefixes : Array Lean.Name := #[]
-  submodulePrefixes : Array Lean.Name := #[]
-  exactModules : Array Lean.Name := #[]
-  isActiveTarget : Bool := false
-  unrestricted : Bool := false
-deriving Inhabited, Repr, BEq
-
 /-- Collect unique existing absolute source directories for all Lake library and
 executable targets in `workspace` (falling back to `pkg.srcDir` only when a
 package declares neither libraries nor executables). -/
@@ -83,7 +76,7 @@ def sourceDirsOfWorkspace (workspace : Lake.Workspace) : IO (Array FilePath) := 
   let mut dirs : Array FilePath := #[]
   let pushDir (dirs : Array FilePath) (dir : FilePath) : IO (Array FilePath) := do
     if ← isDirectoryPath dir then
-      let resolved ← try IO.FS.realPath dir catch _ => pure dir.normalize
+      let resolved ← canonicalizePath dir
       if dirs.contains resolved then pure dirs else pure (dirs.push resolved)
     else
       pure dirs
@@ -104,26 +97,25 @@ and root ownership for `lean_exe` targets. When `activeExeFile?` is given (e.g.
 the generator file executed by `vbp build`), only the matching `lean_exe` target
 is included alongside libraries so unrelated executables cannot collide. -/
 def packageTargetsOfWorkspace (workspace : Lake.Workspace)
-    (activeExeFile? : Option FilePath := none) : IO (Array WorkspacePackageTarget) := do
+    (activeExeFile? : Option FilePath := none) : IO (Array PackageSourceTarget) := do
   let activeExePath? ← match activeExeFile? with
     | some path =>
       let abs ← if path.isAbsolute then pure path else pure ((← IO.currentDir) / path)
-      let canonical ← try IO.FS.realPath abs catch _ => pure abs.normalize
-      pure (some canonical)
+      pure (some (← canonicalizePath abs))
     | none => pure none
-  let mut out : Array WorkspacePackageTarget := #[]
-  let pushTarget (out : Array WorkspacePackageTarget) (target : WorkspacePackageTarget) :
-      IO (Array WorkspacePackageTarget) := do
-    if ← isDirectoryPath target.srcDir then
-      let resolved ← try IO.FS.realPath target.srcDir catch _ => pure target.srcDir.normalize
-      let entry := { target with srcDir := resolved }
+  let mut out : Array PackageSourceTarget := #[]
+  let pushTarget (out : Array PackageSourceTarget) (srcDir : FilePath)
+      (target : PackageSourceTarget) : IO (Array PackageSourceTarget) := do
+    if ← isDirectoryPath srcDir then
+      let resolved ← canonicalizePath srcDir
+      let entry := { target with dir := resolved.toString }
       if out.contains entry then pure out else pure (out.push entry)
     else
       pure out
   for pkg in workspace.packages do
     if let some pkgId := pkg.id? then
       if pkg.leanLibs.isEmpty && pkg.leanExes.isEmpty then
-        out ← pushTarget out { packageId := pkgId, srcDir := pkg.srcDir, unrestricted := true }
+        out ← pushTarget out pkg.srcDir { packageId := pkgId, dir := "", unrestricted := true }
       else
         for lib in pkg.leanLibs do
           let mut modulePrefixes := lib.config.roots.filter fun root =>
@@ -138,29 +130,25 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
               unless submodulePrefixes.contains n do submodulePrefixes := submodulePrefixes.push n
             | .andSubmodules n =>
               unless modulePrefixes.contains n do modulePrefixes := modulePrefixes.push n
-          out ← pushTarget out {
+          out ← pushTarget out lib.srcDir {
             packageId := pkgId
-            srcDir := lib.srcDir
+            dir := ""
             modulePrefixes
             submodulePrefixes
             exactModules
-            unrestricted := false
           }
         for exe in pkg.leanExes do
           let (includeExe, isActiveTarget) ← match activeExePath? with
             | none => pure (true, false)
             | some activePath =>
-              let exePath ← try IO.FS.realPath exe.root.leanFile
-                catch _ => pure exe.root.leanFile.normalize
-              let hit := exePath == activePath
+              let hit := (← canonicalizePath exe.root.leanFile) == activePath
               pure (hit, hit)
           if includeExe then
-            out ← pushTarget out {
+            out ← pushTarget out exe.toLeanLib.srcDir {
               packageId := pkgId
-              srcDir := exe.toLeanLib.srcDir
+              dir := ""
               exactModules := #[exe.config.root]
               isActiveTarget
-              unrestricted := false
             }
   return out
 
@@ -168,7 +156,7 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
 and return all unique existing absolute source directories and target-scoped
 package ownership entries. -/
 def workspaceSourceTargets (workspaceRoot? : Option FilePath := none) :
-    IO (Except String (Array FilePath × Array WorkspacePackageTarget)) := do
+    IO (Except String (Array FilePath × Array PackageSourceTarget)) := do
   match ← loadWorkspace workspaceRoot? with
   | .ok workspace =>
       return .ok (← sourceDirsOfWorkspace workspace, ← packageTargetsOfWorkspace workspace)

@@ -100,65 +100,8 @@ private def assertTrue (label : String) (cond : Bool) : IO Unit := do
     throw <| IO.userError s!"assertion failed: {label}"
 
 private def runChecks : IO Unit := do
-  -- 0. Publication-safe diagnostic path sanitization smoke checks (full
-  -- sanitizer matrix is covered upstream in `verso-rosetta`).
-  assertTrue "unix path with line:col preserves suffix"
-    (sanitizeDiagnosticText "Error in /home/alice/work/HOL.thy:1149:3: bad proof" ==
-      "Error in HOL.thy:1149:3: bad proof")
-  assertTrue "forward-slash UNC path sanitized"
-    (sanitizeDiagnosticText "at //buildserver/teamshare/private/FwdUnc.thy:42" ==
-      "at FwdUnc.thy:42")
-  assertTrue "URLs and math ratios preserved untouched"
-    (sanitizeDiagnosticText "see https://example.com/a/b and 1/2 or x / y" ==
-      "see https://example.com/a/b and 1/2 or x / y")
-
-  -- 1. Context validation.
-  let defaultCfg : Rosetta.ProverProfiles.IsabelleSessionConfig := {}
-  assertTrue "default contexts validate"
-    (match defaultCfg.validateContexts with
-      | .ok ("isabelle", some "isabelle-terms") => true
-      | _ => false)
-  assertTrue "empty fact context rejected"
-    (!({ defaultCfg with context := "   " }.validateContexts.isOk))
-  assertTrue "empty term context rejected"
-    (!({ defaultCfg with termContext? := some "" }.validateContexts.isOk))
-  assertTrue "colliding fact and term context rejected"
-    (!({ defaultCfg with termContext? := some "isabelle" }.validateContexts.isOk))
-  assertTrue "termContext? = none validates"
-    (match ({ defaultCfg with termContext? := none }).validateContexts with
-      | .ok ("isabelle", none) => true
-      | _ => false)
-
-  -- 2. Executable, logic, and root validation + composable profile generation.
-  assertTrue "empty explicit executable rejected"
-    (!(← ({ defaultCfg with executable? := some "  " }).resolveExecutable.toBaseIO).isOk)
-  assertTrue "explicit executable preserved"
-    (match ← ({ defaultCfg with executable? := some "/opt/isabelle/bin/isabelle" }).resolveExecutable.toBaseIO with
-      | .ok path => path == System.FilePath.mk "/opt/isabelle/bin/isabelle"
-      | .error _ => false)
-  assertTrue "missing root rejected"
-    (!(← ({ defaultCfg with root? := some "/nonexistent/isabelle-root-check" }).toProverConfig.toBaseIO).isOk)
-  assertTrue "file root rejected"
-    (!(← ({ defaultCfg with root? := some "lakefile.lean" }).toProverConfig.toBaseIO).isOk)
-  assertTrue "empty logic rejected"
-    (!(← ({ defaultCfg with logic := "  " }).toProverConfig.toBaseIO).isOk)
-
-  let profiles ← IO.ofExcept ((← defaultCfg.toProfiles.toBaseIO).mapError toString)
-  let #[factProfile, termProfile] := profiles
-    | throw <| IO.userError s!"expected 2 default profiles, got {profiles.size}"
-  assertTrue "fact profile key and envelope"
-    (factProfile.key == "isabelle" && factProfile.languageId == "isabelle" &&
-      (factProfile.referenceEnvelope 0).1 == "thm ")
-  assertTrue "term profile key and envelope"
-    (termProfile.key == "isabelle-terms" && termProfile.languageId == "isabelle" &&
-      (termProfile.referenceEnvelope 0).1 == "term \\<open>")
-  assertTrue "fact and term profiles share client config"
-    (factProfile.client == termProfile.client)
-
-  let factOnlyProfiles ← IO.ofExcept ((← ({ defaultCfg with termContext? := none }).toProfiles.toBaseIO).mapError toString)
-  assertTrue "fact-only toProfiles yields 1 context" (factOnlyProfiles.size == 1)
-
-  -- 3. Collect requests from the locally elaborated Isabelle fixture using verified package srcDir.
+  -- 1. Collect requests from the locally elaborated Isabelle fixture using verified package srcDir.
+  -- (Upstream `sanitizeDiagnosticText` and `IsabelleSessionConfig` unit matrices live in `rosetta`.)
   let srcDirs ← defaultReplaySourceDirs #["tests"]
   let resolveSource ← IO.ofExcept (← (resolveBlueprintModuleSources srcDirs localIsabelleDoc.toPart
     (packageSrcDirs := #[("VersoBlueprint", "tests")])).run)
@@ -340,7 +283,7 @@ private def runChecks : IO Unit := do
     -- ambiguous even with a byte-identical copy in `other/`, while an executable
     -- root target resolves when no conflicting copy exists and reports ambiguity
     -- if both library and executable targets contain the module.
-    let libTargets : Array Informal.ForeignCode.PackageSourceTarget := #[
+    let libTargets : Array PackageSourceTarget := #[
       { packageId := "VersoBlueprint", dir := (staleWs / "tests").toString,
         modulePrefixes := #[`VersoBlueprintTests] },
       { packageId := "VersoBlueprint", dir := (staleWs / "other").toString,
@@ -351,7 +294,7 @@ private def runChecks : IO Unit := do
     let targetUri ← IO.ofExcept (targetResolve `VersoBlueprintTests.BlueprintIsabelleRosetta)
     assertTrue s!"unrelated Aux library ignored by target ownership (got: {targetUri})"
       (targetUri.endsWith "/tests/VersoBlueprintTests/BlueprintIsabelleRosetta.lean")
-    let exeTargets : Array Informal.ForeignCode.PackageSourceTarget := #[
+    let exeTargets : Array PackageSourceTarget := #[
       { packageId := "VersoBlueprint", dir := (staleWs / "other").toString,
         modulePrefixes := #[`Aux] },
       { packageId := "VersoBlueprint", dir := (staleWs / "tests").toString,
@@ -362,7 +305,7 @@ private def runChecks : IO Unit := do
     let exeUri ← IO.ofExcept (exeResolve `VersoBlueprintTests.BlueprintIsabelleRosetta)
     assertTrue s!"executable root target resolved when no conflicting copy exists (got: {exeUri})"
       (exeUri.endsWith "/tests/VersoBlueprintTests/BlueprintIsabelleRosetta.lean")
-    let collidingTargets : Array Informal.ForeignCode.PackageSourceTarget := #[
+    let collidingTargets : Array PackageSourceTarget := #[
       { packageId := "VersoBlueprint", dir := (staleWs / "other").toString,
         modulePrefixes := #[`VersoBlueprintTests] },
       { packageId := "VersoBlueprint", dir := (staleWs / "tests").toString,
@@ -374,7 +317,7 @@ private def runChecks : IO Unit := do
     | .error err =>
       assertTrue s!"colliding library/executable ambiguity reported (got: {err})"
         (err.contains "ambiguous authored source")
-    let activeOverrideTargets : Array Informal.ForeignCode.PackageSourceTarget := #[
+    let activeOverrideTargets : Array PackageSourceTarget := #[
       { packageId := "VersoBlueprint", dir := (staleWs / "other").toString,
         modulePrefixes := #[`VersoBlueprintTests] },
       { packageId := "VersoBlueprint", dir := (staleWs / "tests").toString,
