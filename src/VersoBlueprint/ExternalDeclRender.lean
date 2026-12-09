@@ -123,7 +123,7 @@ chapter-local `pp.*` options, `open` directives, or earlier elaboration state.
 Setting `currNamespace` to the declaration's own defining namespace keeps sibling
 and self-references (such as inductive constructor return types) concise while
 remaining purely a function of `decl`. -/
-private def withCanonicalDeclRenderContext (decl : Name) (k : MetaM α) : MetaM α := do
+def withCanonicalDeclRenderContext (decl : Name) (k : MetaM α) : MetaM α := do
   let currentOpts ← getOptions
   let mut canonicalOpts : Options := {}
   if let some maxHb := currentOpts.find? `maxHeartbeats then
@@ -615,7 +615,7 @@ private def visibilityHtml (v : Verso.Genre.Manual.Block.Docstring.Visibility) :
 
 /-- `name` written relative to `parent` wherever a token spells it out in full. The token
 keeps its hover, so the full name is one hover away. -/
-private partial def relativeConstName (parent name : Name) :
+partial def relativeConstName (parent name : Name) :
     SubVerso.Highlighting.Highlighted → SubVerso.Highlighting.Highlighted
   | .token tok =>
     if tok.content == name.toString then

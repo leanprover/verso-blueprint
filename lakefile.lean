@@ -75,7 +75,11 @@ lean_lib VersoBlueprintVirResources where
 
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
-  roots := #[`VersoBlueprintVirClientTests.Program, `VersoBlueprintVirClientTests.Site]
+  roots := #[
+    `VersoBlueprintVirClientTests.Program,
+    `VersoBlueprintVirClientTests.Site,
+    `VersoBlueprintVirClientTests.DeclSnippet
+  ]
 
 lean_lib VersoBlueprintVirClientResources where
   srcDir := "tests"
@@ -106,6 +110,7 @@ lean_lib VersoBlueprintHtmlId where
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintRuntime.DeclSnippet,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
@@ -230,6 +235,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintTexMacros,
     `VersoBlueprintTests.BlueprintExternalMarkup,
     `VersoBlueprintTests.ExternalDeclRender,
+    `VersoBlueprintTests.DeclSnippet,
     `VersoBlueprintTests.RuntimeCache,
     `VersoBlueprintTests.SerializedExtension,
     `VersoBlueprintTests.TestBlueprintRegistryMeta,
