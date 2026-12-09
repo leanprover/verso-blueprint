@@ -127,6 +127,8 @@ structure GraphDotStyle where
   edgePenwidth : String := "1"
   /-- Whether to emit the Graphviz `pack` attribute. -/
   includePack : Bool := true
+  /-- Canvas background color emitted as Graphviz `bgcolor`. -/
+  bgcolor : String := "white"
 deriving Inhabited, BEq
 
 /-- Smaller DOT styling for embedded graph panels. -/
@@ -771,6 +773,86 @@ def GraphModel.mergePreferLeft (preferred fallback : GraphModel) : GraphModel :=
     groupMetadata := preferred.groupMetadata ++ fallback.groupMetadata
   } : GraphModel).canonicalize
 
+/--
+Induce a submodel keeping only nodes in `keep` and group metadata referenced by
+those nodes' parents.
+
+Node dependency lists stay intact; derived edges (`edgesForGraph`, `Graph.toDot`)
+automatically drop endpoints outside the induced node set.
+-/
+def GraphModel.induce (model : GraphModel) (keep : NameSet) : GraphModel :=
+  let model := model.canonicalize
+  let nodes := model.nodes.filter fun node => keep.contains node.label
+  let retainedParents : NameSet :=
+    nodes.foldl (init := ({} : NameSet)) fun acc node =>
+      match node.parent with
+      | some parent => acc.insert parent
+      | none => acc
+  let groupMetadata := model.groupMetadata.filter fun group => retainedParents.contains group.label
+  { nodes, groupMetadata }
+
+private def collectKHopCone (adj : NameMap (Array Name)) (seeds : Array Name) (hops : Nat) :
+    NameSet :=
+  let initial : NameSet := seeds.foldl (init := ({} : NameSet)) fun acc seed => acc.insert seed
+  go hops initial seeds
+where
+  go : Nat → NameSet → Array Name → NameSet
+    | 0, visited, _ => visited
+    | hops + 1, visited, frontier =>
+      if frontier.isEmpty then
+        visited
+      else
+        let (visited, nextFrontier) :=
+          frontier.foldl (init := (visited, (#[] : Array Name))) fun (visited, next) node =>
+            (adj.getD node #[]).foldl (init := (visited, next)) fun (visited, next) neighbor =>
+              if visited.contains neighbor then
+                (visited, next)
+              else
+                (visited.insert neighbor, next.push neighbor)
+        go hops visited nextFrontier
+
+/--
+Select the directed k-hop neighborhood around `seeds`.
+
+Follows prerequisite edges (`statementUses` and `proofUses`) up to
+`upstreamHops` steps and dependent edges (reverse dependencies) up to
+`downstreamHops` steps, avoiding hub expansion across unrelated siblings.
+Seeds absent from `model` are ignored.
+-/
+def GraphModel.neighborhoodOf (model : GraphModel) (seeds : Array Name)
+    (upstreamHops : Nat) (downstreamHops : Nat := upstreamHops) : GraphModel :=
+  let model := model.canonicalize
+  let known : NameSet := model.nodes.foldl (init := ({} : NameSet)) fun acc node =>
+    acc.insert node.label
+  let validSeeds := seeds.filter known.contains
+  if validSeeds.isEmpty then
+    {}
+  else
+    let (upstream, downstream) :=
+      model.nodes.foldl
+        (init := (({} : NameMap (Array Name)), ({} : NameMap (Array Name))))
+        fun (up, down) node =>
+          let pushUnique (m : NameMap (Array Name)) (k v : Name) : NameMap (Array Name) :=
+            let arr := m.getD k #[]
+            if arr.contains v then m else m.insert k (arr.push v)
+          let addDep (up : NameMap (Array Name)) (down : NameMap (Array Name)) (dep : Name) :=
+            if known.contains dep && dep != node.label then
+              (pushUnique up node.label dep, pushUnique down dep node.label)
+            else
+              (up, down)
+          let (up, down) := node.statementUses.foldl (init := (up, down)) fun (up, down) useRef =>
+            addDep up down useRef.label
+          node.proofUses.foldl (init := (up, down)) fun (up, down) useRef =>
+            addDep up down useRef.label
+    let upSet := collectKHopCone upstream validSeeds upstreamHops
+    let downSet := collectKHopCone downstream validSeeds downstreamHops
+    let selected := downSet.foldl (init := upSet) fun acc label => acc.insert label
+    model.induce selected
+
+/-- Select the symmetric directed `hops`-hop neighborhood around a single `focus` node. -/
+def GraphModel.neighborhood (model : GraphModel) (focus : Name) (hops : Nat) : GraphModel :=
+  model.neighborhoodOf #[focus] hops hops
+
 private def GraphModel.groupTitleMap (model : GraphModel) : Lean.NameMap String :=
   (groupMetadataMap model.groupMetadata).foldl (init := ({} : Lean.NameMap String))
     fun acc label metadata => acc.insert label metadata.title
@@ -1055,7 +1137,7 @@ placed far from the top of the viewport after variant or direction switches.
 def graphDotHeader (options : GraphOptions := {}) (style : GraphDotStyle := {}) : String :=
   "strict digraph \"\" {\n" ++
   s!"    rankdir={options.direction.rankdir};\n" ++
-  "    bgcolor=\"white\";\n" ++
+  s!"    bgcolor=\"{escapeDotString style.bgcolor}\";\n" ++
   (if style.includePack then s!"    pack={graphPackAttr options.pack};\n" else "") ++
   "    splines=true;\n" ++
   "    nodesep=0.35;\n" ++

@@ -2377,23 +2377,34 @@ prefixes with document-order block counts.
 
 ## Editor Infoview Graph
 
-Importing `VersoBlueprint` registers the `BlueprintGraph` Infoview panel
-(`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint block
-or a declaration marked with `@[blueprint]` centers the corresponding node.
-Nodes with live or generated source locations are clickable and reveal their
-source in the editor, and the panel can be maximized to the full viewport.
+Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
+panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
+block or a declaration marked with `@[blueprint]` focuses and centers the
+corresponding node. Nodes with live or generated source locations are clickable
+and reveal their source in the editor, the graph adapts to the active VS Code
+theme, and the panel can be maximized to the full viewport.
+
+By default the panel renders the directed 2-hop neighborhood around the focused
+node (or the current file's nodes before a focus is selected), combining
+upstream prerequisites and downstream dependents without expanding across
+unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
+the hop radius or inspect the full graph, and use `↻` to reload generated site
+data after running `lake exe vbp build`. Cursor movement queries only a
+lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the
+document-level graph RPC (`BlueprintGraph.graphView`) caches the merged
+`GraphModel` and re-runs only when the document version, hop scope, focused
+neighborhood, or manifest changes.
 
 The panel uses live elaboration capture for the current module and its imports,
 preferring live source locations for navigation, then supplements the graph
 with generated data from `_out/site/html-multi/-verso-data/blueprint-manifest.json`
 (falling back to `html-single` when present) for nodes outside the current
-import closure. Run `lake exe vbp build` to
-refresh the generated site data after changing the Blueprint. The generated
-site must contain exactly one `blueprint_graph` command: if generated data is
-missing, unreadable, or contains zero or multiple dependency graphs, the panel
-retains the live graph and displays a warning instead of choosing a generated
-graph arbitrarily. Files with no Blueprint nodes and no generated data render a
-lightweight empty state without running capture.
+import closure. Run `lake exe vbp build` to refresh the generated site data
+after changing the Blueprint. The generated site must contain exactly one
+`blueprint_graph` command: if generated data is missing, unreadable, or
+contains zero or multiple dependency graphs, the panel retains the live graph
+and displays a warning instead of choosing a generated graph arbitrarily. Files with no Blueprint nodes, no generated data, and no
+warnings hide the panel completely without running capture.
 
 ## Current Limits
 

@@ -933,7 +933,11 @@ inferred from the projections being discarded.
 
 `GraphModel.canonicalize` is safe before caching: it retains the first complete
 node record for each label, canonicalizes repeated dependency refs, and merges
-group metadata. `GraphModel.finish` is the lower-level finalization operation.
+group metadata. For scoped projections on the semantic model, `GraphModel.induce`
+retains only nodes in a `NameSet` plus their referenced group metadata, while
+`GraphModel.neighborhood` and `GraphModel.neighborhoodOf` select directed
+upstream/downstream k-hop cones around one or more seed labels without hub
+expansion across unrelated siblings. `GraphModel.finish` is the lower-level finalization operation.
 It derives one edge per retained source/target pair with combined
 statement/proof axes, omits dependencies with a missing source endpoint,
 derives group membership from node parents, preserves metadata for retained
