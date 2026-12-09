@@ -144,6 +144,150 @@ run_cmd liftTermElabM do
   ensure (!vouches context)
     "A context endpoint is not vouched for"
 
+  -- End-to-end registry check: a checked co-source vouches only for opposite-side
+  -- semantic peers, never for an unchecked co-source on the same side (in either input order).
+  let leanCtx : Realizations.Context := { project := `proj, system := some `lean }
+  let versoCtx : Realizations.Context := { project := `proj, system := none }
+  let rocqCtx : Realizations.Context := { project := `proj, system := some `rocq }
+  let leanDoc : Realizations.DocumentKey := { context := leanCtx, path := "Co.lean" }
+  let versoDoc : Realizations.DocumentKey := { context := versoCtx, path := "Co.md" }
+  let rocqDoc : Realizations.DocumentKey := { context := rocqCtx, path := "Co.v" }
+  let leanKey : Realizations.RealizationKey := ⟨`co_node, `proj, `lean, `statement⟩
+  let versoKey : Realizations.RealizationKey := ⟨`co_node, `proj, `verso, `statement⟩
+  let rocqKey : Realizations.RealizationKey := ⟨`co_node, `proj, `rocq, `statement⟩
+  let leanReq : Realizations.RequirementKey := ⟨.realization leanKey, `check1⟩
+  let relKey : Realizations.TranslationKey := ⟨`proj, `co_corr⟩
+  let claimKey : Realizations.ClaimKey := ⟨relKey, `corr⟩
+  let revReq : Realizations.RequirementKey := ⟨.claim claimKey, `rev1⟩
+  let contrib {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
+    { provenance := { id := name, moduleName := `BlueprintRealizationDisplay }, value }
+  let baseCo : Translations.Input := {
+    vocab := { origins := #[`proj], formats := #[`lean, `verso, `rocq], roles := #[`statement] }
+    nodes := #[contrib `cn { label := `co_node, title := "Co-Source Node" }]
+    documents := #[
+      contrib `cd1 { key := leanDoc, format := `lean, text := "Lean stmt" },
+      contrib `cd2 { key := versoDoc, format := `verso, text := "Verso stmt" },
+      contrib `cd3 { key := rocqDoc, format := `rocq, text := "Rocq stmt" }]
+    realizations := #[
+      contrib `cr1 { key := leanKey, context := leanCtx, body := .materialized #[] #[leanDoc], required := #[leanReq] },
+      contrib `cr2 { key := versoKey, context := versoCtx, body := .materialized #[] #[versoDoc] },
+      contrib `cr3 { key := rocqKey, context := rocqCtx, body := .materialized #[] #[rocqDoc] }]
+    translations := #[contrib `ct {
+      key := relKey, kind := .correspondence
+      source := #[⟨leanKey, .semantic⟩, ⟨versoKey, .semantic⟩]
+      target := #[⟨rocqKey, .semantic⟩] }]
+    claims := #[contrib `cc { key := claimKey, interpretation := "MOCK alignment", required := #[revReq] }]
+    requirements := #[
+      contrib `cq1 { key := leanReq, expected := .check `v1, coverage := .dependencyClosure },
+      contrib `cq2 { key := revReq, expected := .review `corr `Alice, coverage := .dependencyClosure }]
+    reviewSelections := #[contrib `cs { requirement := revReq, judgment := some `ceRev }] }
+  let .ok baseReg := Translations.admit baseCo | throwError "Co-source base fixture rejected"
+  let some bLean := baseReg.bindingFor leanReq | throwError "Missing lean binding"
+  let some bRev := baseReg.bindingFor revReq | throwError "Missing review binding"
+  let fullCo : Translations.Input := { baseCo with
+    evidence := #[
+      contrib `ceLean {
+        id := `ceLean, requirement := leanReq, binding := bLean
+        observation := .check { validator := `v1, outcome := .passed, coverage := .dependencyClosure } },
+      contrib `ceRev {
+        id := `ceRev, requirement := revReq, binding := bRev
+        observation := .review { criterion := `corr, reviewer := `Alice, outcome := .passed, coverage := .dependencyClosure } }] }
+  let revCo : Translations.Input := { fullCo with
+    documents := fullCo.documents.reverse
+    realizations := fullCo.realizations.reverse
+    requirements := fullCo.requirements.reverse
+    evidence := fullCo.evidence.reverse }
+  for candidate in #[fullCo, revCo] do
+    let .ok reg := Translations.admit candidate | throwError "Co-source fixture rejected"
+    let dispNode := (RealizationDisplay.Index.build reg).node `co_node
+    let some dispVerso := dispNode.realizations.find? (·.language == "verso") | throwError "Missing verso display row"
+    let some dispRocq := dispNode.realizations.find? (·.language == "rocq") | throwError "Missing rocq display row"
+    ensure (dispRocq.checkedThrough == #["co_corr"] && dispVerso.checkedThrough.isEmpty)
+      s!"Only opposite-side target is checkedThrough: rocq={repr dispRocq.checkedThrough} verso={repr dispVerso.checkedThrough}"
+    ensure ((dispNode.views.find? (·.language == "rocq")).any (·.status == "linked") &&
+        (dispNode.views.find? (·.language == "verso")).all (·.status != "linked"))
+      s!"Display views must match opposite-side linked rule: {repr dispNode.views}"
+    ensure (dispNode.explanations.any (·.name == dispVerso.slug) &&
+        !dispNode.explanations.any (·.name == dispRocq.slug))
+      s!"Unchecked co-source must keep its explanation while linked opposite target is explained away: {repr dispNode.explanations}"
+    ensure (reg.standingFor (.realization rocqKey) == .linked &&
+        reg.standingFor (.realization versoKey) == .unassessed)
+      "Registry standing must agree with display projection on co-source vs opposite target"
+
+  -- Slug collision regression: two `statement` editions plus an unrelated `statement'2`
+  -- realization must get unique display slugs, and only the exact linked endpoint
+  -- receives `checkedThrough` (the unrelated row keeps its explanation).
+  let ed1Ctx : Realizations.Context := { project := `informal, system := none }
+  let ed2Ctx : Realizations.Context := { project := `variant, system := none }
+  let ed1Doc : Realizations.DocumentKey := { context := ed1Ctx, path := "Ed1.md" }
+  let ed2Doc : Realizations.DocumentKey := { context := ed2Ctx, path := "Ed2.md" }
+  let primeDoc : Realizations.DocumentKey := { context := ed1Ctx, path := "Prime.md" }
+  let ed1Key : Realizations.RealizationKey := ⟨`slug_node, `informal, `verso, `statement⟩
+  let ed2Key : Realizations.RealizationKey := ⟨`slug_node, `variant, `verso, `statement⟩
+  let primeKey : Realizations.RealizationKey := ⟨`slug_node, `informal, `verso, `statement'2⟩
+  let slugLeanKey : Realizations.RealizationKey := ⟨`slug_node, `proj, `lean, `proof⟩
+  let slugLeanDoc : Realizations.DocumentKey := { context := leanCtx, path := "Slug.lean" }
+  let slugLeanReq : Realizations.RequirementKey := ⟨.realization slugLeanKey, `check1⟩
+  let slugRelKey : Realizations.TranslationKey := ⟨`proj, `slug_corr⟩
+  let slugClaimKey : Realizations.ClaimKey := ⟨slugRelKey, `corr⟩
+  let slugRevReq : Realizations.RequirementKey := ⟨.claim slugClaimKey, `rev1⟩
+  let baseSlug : Translations.Input := {
+    vocab := { origins := #[`informal, `variant, `proj], formats := #[`verso, `lean], roles := #[`statement, `statement'2, `proof] }
+    nodes := #[contrib `sn { label := `slug_node, title := "Slug Node" }]
+    documents := #[
+      contrib `sd1 { key := ed1Doc, format := `verso, text := "Edition 1" },
+      contrib `sd2 { key := ed2Doc, format := `verso, text := "Edition 2" },
+      contrib `sd3 { key := primeDoc, format := `verso, text := "Unrelated prime" },
+      contrib `sd4 { key := slugLeanDoc, format := `lean, text := "Lean proof" }]
+    realizations := #[
+      contrib `sr1 { key := ed1Key, context := ed1Ctx, body := .materialized #[] #[ed1Doc] },
+      contrib `sr2 { key := ed2Key, context := ed2Ctx, body := .materialized #[] #[ed2Doc] },
+      contrib `sr3 { key := primeKey, context := ed1Ctx, body := .materialized #[] #[primeDoc] },
+      contrib `sr4 { key := slugLeanKey, context := leanCtx, body := .materialized #[] #[slugLeanDoc], required := #[slugLeanReq] }]
+    translations := #[contrib `st {
+      key := slugRelKey, kind := .correspondence
+      source := #[⟨ed2Key, .semantic⟩]
+      target := #[⟨slugLeanKey, .semantic⟩] }]
+    claims := #[contrib `sc { key := slugClaimKey, interpretation := "MOCK ed2 corr", required := #[slugRevReq] }]
+    requirements := #[
+      contrib `sq1 { key := slugLeanReq, expected := .check `v1, coverage := .dependencyClosure },
+      contrib `sq2 { key := slugRevReq, expected := .review `corr `Alice, coverage := .dependencyClosure }]
+    reviewSelections := #[contrib `ss { requirement := slugRevReq, judgment := some `seRev }] }
+  let .ok baseSlugReg := Translations.admit baseSlug | throwError "Slug collision base fixture rejected"
+  let some bSlugLean := baseSlugReg.bindingFor slugLeanReq | throwError "Missing slug lean binding"
+  let some bSlugRev := baseSlugReg.bindingFor slugRevReq | throwError "Missing slug rev binding"
+  let fullSlug : Translations.Input := { baseSlug with
+    evidence := #[
+      contrib `seLean {
+        id := `seLean, requirement := slugLeanReq, binding := bSlugLean
+        observation := .check { validator := `v1, outcome := .passed, coverage := .dependencyClosure } },
+      contrib `seRev {
+        id := `seRev, requirement := slugRevReq, binding := bSlugRev
+        observation := .review { criterion := `corr, reviewer := `Alice, outcome := .passed, coverage := .dependencyClosure } }] }
+  let revSlug : Translations.Input := { fullSlug with
+    documents := fullSlug.documents.reverse
+    realizations := fullSlug.realizations.reverse
+    requirements := fullSlug.requirements.reverse
+    evidence := fullSlug.evidence.reverse }
+  for candidate in #[fullSlug, revSlug] do
+    let .ok reg := Translations.admit candidate | throwError "Slug collision fixture rejected"
+    let dispNode := (RealizationDisplay.Index.build reg).node `slug_node
+    let allSlugs := dispNode.realizations.map (·.slug)
+    ensure (allSlugs.toList.eraseDups.length == allSlugs.size)
+      s!"All display slugs on a node must be unique: {repr allSlugs}"
+    let some linkedRow := dispNode.realizations.find? (fun r => r.project == "variant" && r.role == "statement")
+      | throwError "Missing variant statement row"
+    let some primeRow := dispNode.realizations.find? (fun r => r.role == "statement'2")
+      | throwError "Missing statement'2 row"
+    ensure (linkedRow.checkedThrough == #["slug_corr"] && primeRow.checkedThrough.isEmpty)
+      s!"Only exact linked key gets checkedThrough: linked={repr linkedRow} prime={repr primeRow}"
+    ensure (dispNode.explanations.any (·.name == primeRow.slug) &&
+        !dispNode.explanations.any (·.name == linkedRow.slug))
+      s!"Unrelated statement'2 row must keep its explanation: {repr dispNode.explanations}"
+    ensure (reg.standingFor (.realization ed2Key) == .linked &&
+        reg.standingFor (.realization primeKey) == .unassessed)
+      "Registry standing must agree on linked edition vs unrelated statement'2"
+
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=

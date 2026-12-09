@@ -248,12 +248,91 @@ def Evidence.mismatch? (evidence : Evidence) (requirement : Requirement)
     none
   | _, _ => return DiagnosticCode.wrongEvidenceKind
 
+/-- Whether `evidence` is a current, applicable negative finding for `requirement`
+(as opposed to stale, unrelated-validator, unavailable, or passing partial-coverage
+evidence). -/
+def Evidence.isApplicableNegative (evidence : Evidence) (requirement : Requirement)
+    (currentBinding : ContentBinding) : Bool :=
+  if evidence.requirement != requirement.key || blank evidence.binding ||
+      evidence.binding != currentBinding then
+    false
+  else
+    match requirement.expected, evidence.observation with
+    | .proof goal witness, .proof obs =>
+      obs.witness == witness &&
+        (obs.outcome == .failed || obs.outcome == .notApplicable ||
+          (obs.outcome == .passed && obs.actualType.any (fun actual => !actual.sameProposition goal)))
+    | .proves witness, .check obs =>
+      obs.validator == NativeLean.ownTypeValidator && obs.declaration == some witness &&
+        (obs.outcome == .failed || obs.outcome == .notApplicable ||
+          (obs.outcome == .passed && !obs.proposition))
+    | .review criterion reviewer, .review obs =>
+      obs.criterion == criterion && obs.reviewer == reviewer &&
+        (obs.outcome == .failed || obs.outcome == .notApplicable)
+    | .check validator, .check obs =>
+      let declMatches :=
+        if requirement.expected.isNativeDeclarationCheck then
+          match requirement.key.subject with
+          | .declaration _ object => obs.declaration == some object
+          | _ => false
+        else true
+      obs.validator == validator && declMatches &&
+        (obs.outcome == .failed || obs.outcome == .notApplicable)
+    | _, _ => false
+
 inductive Status where
   | unassessed
   | pending
   | blocked
   | complete
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+
+/-- Derived reader/CLI classification for an assessed subject, computed purely
+from the admitted registry outside content bindings. -/
+inductive Standing where
+  | missing
+  | stub
+  | unfinished
+  | unassessed
+  | reviewOutOfDate
+  | awaitingReview
+  | waiting
+  | linked
+  | complete
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq
+
+def Standing.wireName : Standing → String
+  | .missing => "missing"
+  | .stub => "stub"
+  | .unfinished => "unfinished"
+  | .unassessed => "unassessed"
+  | .reviewOutOfDate => "review-out-of-date"
+  | .awaitingReview => "awaiting-review"
+  | .waiting => "waiting"
+  | .linked => "linked"
+  | .complete => "complete"
+
+def Standing.ofWireName? : String → Option Standing
+  | "missing" => some .missing
+  | "stub" => some .stub
+  | "unfinished" => some .unfinished
+  | "unassessed" => some .unassessed
+  | "review-out-of-date" => some .reviewOutOfDate
+  | "awaiting-review" => some .awaitingReview
+  | "waiting" => some .waiting
+  | "linked" => some .linked
+  | "complete" => some .complete
+  | _ => none
+
+instance : ToJson Standing where
+  toJson s := Json.str s.wireName
+
+instance : FromJson Standing where
+  fromJson? j := do
+    let text ← j.getStr?
+    match Standing.ofWireName? text with
+    | some s => pure s
+    | none => throw s!"unknown Validation.Standing: {text}"
 
 structure Result where
   status : Status

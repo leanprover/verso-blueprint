@@ -207,7 +207,8 @@ private structure NodeAssessmentDetails where
 /-- Derive a consumer view from the same admitted snapshot. No source/status
 fallbacks, new checker invocation or second dependency evaluator occur here. -/
 private def Snapshot.assessmentForWith (snapshot : Snapshot)
-    (ordinaryNative : Std.HashSet RealizationKey) (label : Name) : NodeAssessment := Id.run do
+    (ordinaryNative : Std.HashSet RealizationKey) (linked : Std.HashSet RealizationKey)
+    (label : Name) : NodeAssessment := Id.run do
   let registry := snapshot.registry
   let nativeModels := snapshot.nativeRealizationsFor label
   let declarations := nativeModels.flatMap (·.declarations)
@@ -229,7 +230,7 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
   let requiredComplete := coversDeclarations &&
     checks.all fun check => check.required.any fun (key, _) => (registry.resultForRequirement key).complete
   let uses := snapshot.uses.filter (·.source == label)
-  let report := Report.ofNodeWith registry ordinaryNative label
+  let report := Report.ofNodeWith registry ordinaryNative label linked
   let models := report.realizations.map (·.value)
   let defaultVisible := snapshot.defaultUseVisibility models
   let selects (use : SelectedUse) (model : Realization) :=
@@ -308,14 +309,16 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
 
 /-- Derive the display assessment of a single admitted concept. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment :=
-  snapshot.assessmentForWith (Report.ordinaryNativeKeys snapshot.registry) label
+  snapshot.assessmentForWith (Report.ordinaryNativeKeys snapshot.registry)
+    snapshot.registry.linkedRealizations label
 
 /-- Compute the display assessment once for each label in this capture. -/
 def Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
     Lean.NameMap Realizations.NodeAssessment :=
   let ordinaryNative := Report.ordinaryNativeKeys snapshot.registry
+  let linked := snapshot.registry.linkedRealizations
   snapshot.registry.nodes.foldl (fun map node =>
-    map.insert node.label (snapshot.assessmentForWith ordinaryNative node.label)) {}
+    map.insert node.label (snapshot.assessmentForWith ordinaryNative linked node.label)) {}
 
 private structure Collected where
   input : Input := {}

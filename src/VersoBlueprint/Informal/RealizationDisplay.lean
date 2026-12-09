@@ -229,19 +229,25 @@ private def viewRank : String → Nat
   | _ => 0
 
 /-- The complete links attesting that `realization`, which nothing checks, says the
-same as a complete realization of `owner`: both are target endpoints of a link whose
-kind attests correspondence (`Translations.attestsCorrespondence`). -/
+same as a complete realization of `owner`: both are semantic endpoints on opposite
+sides of a link whose kind attests correspondence (`Translations.attestsCorrespondence`). -/
 def checkedThrough (realizations : Array Realization) (links : Array Link) (owner : String)
     (realization : Realization) : Array String :=
   if realization.status != "unassessed" || !realization.requirements.isEmpty then #[] else
   links.filterMap fun link =>
-    let ends := (link.source ++ link.target).filter (·.role == "target")
-    let here := ends.any fun a => a.node == owner && a.slug == realization.slug
-    let checked := ends.any fun a => a.node == owner && a.slug != realization.slug &&
-      realizations.any fun r => r.slug == a.slug && r.status == "complete"
+    let oppositeChecked (sameSide otherSide : Array Address) : Bool :=
+      let sameEnds := sameSide.filter (·.role == "target")
+      let otherEnds := otherSide.filter (·.role == "target")
+      sameEnds.any (fun a => a.node == owner && a.slug == realization.slug) &&
+      otherEnds.any fun a =>
+        a.node == owner && a.slug != realization.slug &&
+          realizations.any fun r => r.slug == a.slug && r.status == "complete"
     let attests := (Translations.TranslationKind.ofWireName? link.kind).any
       (Translations.attestsCorrespondence · link.hasCorrespondenceContract)
-    if link.status == "complete" && attests && here && checked then some link.name else none
+    if link.status == "complete" && attests &&
+        (oppositeChecked link.source link.target || oppositeChecked link.target link.source) then
+      some link.name
+    else none
 
 /-- The views of a node with these realizations and links, Lean first, then in
 realization order. -/
@@ -314,13 +320,19 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
   let report := Realizations.Report.ofRegistry registry
   let sorted := report.realizations.qsort (fun a b => compare a.value.key b.value.key == .lt)
   let mut slugs : Std.HashMap Realizations.RealizationKey String := {}
-  let mut used : Std.HashMap (Name × String) Nat := {}
+  let mut baseCounts : Std.HashMap (Name × String) Nat := {}
+  let mut assignedSlugs : Std.HashSet (Name × String) := {}
   for report in sorted do
     let realization := report.value
     let base := s!"{slugPart ((realizationLanguage report).toString (escape := false))}.{slugPart (realization.key.role.toString (escape := false))}"
-    let count := used.getD (realization.key.node, base) 0 + 1
-    used := used.insert (realization.key.node, base) count
-    slugs := slugs.insert realization.key (if count == 1 then base else s!"{base}-{count}")
+    let mut count := baseCounts.getD (realization.key.node, base) 0 + 1
+    let mut slug := if count == 1 then base else s!"{base}-{count}"
+    while assignedSlugs.contains (realization.key.node, slug) do
+      count := count + 1
+      slug := s!"{base}-{count}"
+    baseCounts := baseCounts.insert (realization.key.node, base) count
+    assignedSlugs := assignedSlugs.insert (realization.key.node, slug)
+    slugs := slugs.insert realization.key slug
   let requirements := report.requirements.foldl (fun map value => map.insert value.value.key value) {}
   let staleReviews := report.evidence.foldl (init := {}) fun stale evidence =>
     let mismatch := evidence.suitability.bind (·.mismatch)
@@ -570,17 +582,37 @@ private def Index.prerequisites (index : Index) (own : Array Realizations.Requir
           pending := dependency :: pending
   return found.map index.requirement
 
+/-- Compute per-link witnesses using exact `RealizationKey` identity before
+projecting to display slugs, using the same opposite-side semantic peer rule as
+`Registry.linkedRealizations`. -/
+private def checkedThroughKeys (own : Array Realizations.Report.RealizationReport)
+    (links : Array Realizations.Report.TranslationReport) (owner : Name)
+    (target : Realizations.Report.RealizationReport) : Array String :=
+  if target.result.status != .unassessed || !target.value.requirements.isEmpty then #[] else
+  let completeKeys := own.foldl (init := ({} : Std.HashSet Realizations.RealizationKey)) fun set r =>
+    if r.result.complete then set.insert r.value.key else set
+  links.filterMap fun link =>
+    let tr := link.value
+    let oppositeChecked (sameSide otherSide : Array Translations.Endpoint) : Bool :=
+      sameSide.any (fun ep => ep.role == .semantic && ep.realization == target.value.key) &&
+      otherSide.any fun ep =>
+        ep.role == .semantic && ep.realization.node == owner &&
+          ep.realization != target.value.key && completeKeys.contains ep.realization
+    if link.result.complete &&
+        Translations.attestsCorrespondence tr.kind link.hasCorrespondenceContract &&
+        (oppositeChecked tr.source tr.target || oppositeChecked tr.target tr.source) then
+      some (tr.key.name.toString (escape := false))
+    else none
+
 /-- The display projection for one node label. -/
 def Index.node (index : Index) (label : Name) : Node :=
   let own := index.realizationsByNode.getD label #[]
-  let links := index.linksByNode.getD label #[]
-  let ownKeys := own.flatMap (·.value.requirements) ++ links.flatMap (·.value.required) ++
-    links.flatMap fun link => (index.claimsByLink.getD link.value.key #[]).flatMap (·.value.required)
-  let realizations := own.map index.realization
-  let links := links.map index.link
-  let owner := label.toString (escape := false)
-  let realizations := realizations.map fun r =>
-    { r with checkedThrough := checkedThrough realizations links owner r }
+  let linkReports := index.linksByNode.getD label #[]
+  let ownKeys := own.flatMap (·.value.requirements) ++ linkReports.flatMap (·.value.required) ++
+    linkReports.flatMap fun link => (index.claimsByLink.getD link.value.key #[]).flatMap (·.value.required)
+  let realizations := own.map fun report =>
+    { index.realization report with checkedThrough := checkedThroughKeys own linkReports label report }
+  let links := linkReports.map index.link
   { realizations, links, views := views realizations links (label.toString (escape := false))
     prerequisites := index.prerequisites ownKeys }
 

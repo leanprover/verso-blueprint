@@ -162,6 +162,7 @@ structure Registry where
   private baseClassificationIndex : Std.HashMap RealizationBase (Array Name)
   private translationIndex : Std.HashMap TranslationKey Translation
   private claimIndex : Std.HashMap ClaimKey Claim
+  private claimsByTranslationIndex : Std.HashMap TranslationKey (Array Claim) := {}
   private requirementIndex : Std.HashMap RequirementKey Requirement
   private reviewSelectionIndex : Std.HashMap RequirementKey (Array ReviewSelection)
   private evidenceIndex : Std.HashMap RequirementKey (Array Evidence)
@@ -205,10 +206,13 @@ def Registry.translation? (r : Registry) (key : TranslationKey) : Option Transla
 def Registry.requirement? (r : Registry) (key : RequirementKey) : Option Requirement := r.requirementIndex[key]?
 def Registry.claim? (r : Registry) (key : ClaimKey) : Option Claim := r.claimIndex[key]?
 
+def Registry.claimsForTranslation (r : Registry) (key : TranslationKey) : Array Claim :=
+  r.claimsByTranslationIndex[key]?.getD #[]
+
 /-- Whether a translation has an attached claim or an explicitly required
 review contract. A coverage-only formalization can complete without either. -/
 def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) : Bool :=
-  r.claims.any (·.key.translation == relation.key) ||
+  !(r.claimsForTranslation relation.key).isEmpty ||
     relation.required.any fun key =>
       key.subject == .translation relation.key &&
         (r.requirement? key).any fun requirement =>
@@ -217,14 +221,14 @@ def Registry.hasCorrespondenceContract (r : Registry) (relation : Translation) :
           | _ => false
 
 /-- Whether a complete translation of `kind` attests that its semantic endpoints say
-the same thing. `proves` relates a proof to its statement, and a coverage-only
-formalization completes without anyone comparing content; context endpoints never
-take part. -/
+the same thing. `proves` relates a proof to its statement, and coverage-only
+`formalization` or `informalization` relations without a correspondence contract
+never vouch for cross-realization correspondence; context endpoints never take part. -/
 def attestsCorrespondence (kind : TranslationKind) (hasCorrespondenceContract : Bool) : Bool :=
   match kind with
   | .proves => false
-  | .formalization => hasCorrespondenceContract
-  | .correspondence | .informalization => true
+  | .correspondence => true
+  | .formalization | .informalization => hasCorrespondenceContract
 
 private def issue [ToJson α] (code : String) (subject : α) (message : String)
     (provenance : Array Provenance := #[]) : Diagnostic :=
@@ -527,7 +531,7 @@ private def Registry.computeRequiredFor (r : Registry) : Subject → Array Requi
         (·.required) |>.getD #[]
   | .translation key =>
       ((r.translation? key).map (·.required) |>.getD #[]) ++
-        (r.claims.filter (·.key.translation == key)).flatMap (·.required)
+        (r.claimsForTranslation key).flatMap (·.required)
   | .claim key => (r.claim? key).map (·.required) |>.getD #[]
 
 def Registry.requiredFor (r : Registry) (subject : Subject) : Array RequirementKey :=
@@ -931,6 +935,8 @@ def admitWithEvidence (input : Input)
     nodeIndex := indexBy (·.label) nodes, documentIndex := indexBy (·.key) documents
     objectIndex := indexBy (·.key) objects, realizationIndex := indexBy (·.key) realizations
     translationIndex := indexBy (·.key) translations, claimIndex := indexBy (·.key) claims
+    claimsByTranslationIndex := claims.foldl (fun out claim =>
+      out.insert claim.key.translation ((out[claim.key.translation]?.getD #[]).push claim)) {}
     requirementIndex := indexBy (·.key) requirements, evidenceIndex := {} }
   let structureProducers := producerBuckets input.structuralProducers
   let evidenceProducers := producerBuckets (producerRecords "evidence" input.evidence) structureProducers
@@ -1014,10 +1020,10 @@ def Registry.assessSubject (r : Registry) (subject : Subject)
       if targets.any (·.status == .blocked) then
         return { status := .blocked, blockedBy, diagnostics }
     | .correspondence | .informalization =>
-      unless r.claims.any (·.key.translation == key) do return unassessed
+      if (r.claimsForTranslation key).isEmpty then return unassessed
     -- Native support establishes the P/S connection, not additional authored
     -- claims. Every attached claim needs its own assessment contract.
-    if r.claims.any (fun c => c.key.translation == key && c.required.isEmpty) then
+    if (r.claimsForTranslation key).any (·.required.isEmpty) then
       return unassessed
   if results.isEmpty then return unassessed
   return {
@@ -1047,6 +1053,243 @@ def Registry.resultFor (r : Registry) (subject : Subject) : Result :=
       else #[]
     | _ => #[]
   r.assessSubject subject targets
+
+private def isMissingDiagnosticCode (code : String) : Bool :=
+  code == DiagnosticCode.missingDeclaration ||
+  code == DiagnosticCode.missingRealization ||
+  code == DiagnosticCode.unknownRealization ||
+  code == DiagnosticCode.unknownDeclaration ||
+  code == DiagnosticCode.unknownSubject
+
+private def Registry.isReviewRequirement (r : Registry) (key : RequirementKey) : Bool :=
+  (r.requirement? key).any fun req =>
+    match req.expected with
+    | .review .. => true
+    | _ => false
+
+/-- Whether a translation is eligible to establish cross-realization
+correspondence (excluding native `proves` relations and unreviewed/coverage-only
+`formalization` or `informalization` links without a correspondence contract). -/
+def Registry.isCorrespondenceEligible (r : Registry) (relation : Translation) : Bool :=
+  attestsCorrespondence relation.kind (r.hasCorrespondenceContract relation)
+
+private def hasDistinctCompletePeer (byNode : Std.HashMap Name (Nat × Option RealizationKey))
+    (key : RealizationKey) : Bool :=
+  match byNode[key.node]? with
+  | some (n, single?) => n >= 2 || single?.any (· != key)
+  | none => false
+
+/-- Realizations tied by at least one complete correspondence-eligible translation
+(never `proves` or a coverage-only `formalization`/`informalization`) to a complete
+semantic peer on the **opposite side** of the same node. Memoizes realization
+assessments across the batch so total cost is `O(endpoint visits + distinct
+subject assessments)` rather than re-assessing shared endpoints per incident
+translation. -/
+def Registry.linkedRealizations (r : Registry) : Std.HashSet RealizationKey := Id.run do
+  let mut linked : Std.HashSet RealizationKey := {}
+  let mut realizationResults : Std.HashMap RealizationKey Result := {}
+  for relation in r.translations do
+    if !r.isCorrespondenceEligible relation then
+      continue
+    let mut targets : Array Result := #[]
+    let mut allTargetsComplete := true
+    if relation.kind == .formalization then
+      for endpoint in relation.target do
+        if endpoint.role == .semantic && r.realizationIndex.contains endpoint.realization then
+          let base ← match realizationResults[endpoint.realization]? with
+            | some cached => pure cached
+            | none => do
+              let computed := r.assessSubject (.realization endpoint.realization) #[]
+              realizationResults := realizationResults.insert endpoint.realization computed
+              pure computed
+          if !base.complete then
+            allTargetsComplete := false
+            break
+          targets := targets.push { status := .complete, localComplete := true }
+    if !allTargetsComplete then
+      continue
+    if !(r.assessSubject (.translation relation.key) targets).complete then
+      continue
+    let mut completeSources : Std.HashMap Name (Nat × Option RealizationKey) := {}
+    let mut completeTargets : Std.HashMap Name (Nat × Option RealizationKey) := {}
+    for endpoint in relation.source do
+      if endpoint.role == .semantic then
+        let res ← match realizationResults[endpoint.realization]? with
+          | some cached => pure cached
+          | none => do
+            let computed := r.assessSubject (.realization endpoint.realization) #[]
+            realizationResults := realizationResults.insert endpoint.realization computed
+            pure computed
+        if res.complete then
+          let node := endpoint.realization.node
+          completeSources := match completeSources[node]? with
+            | none => completeSources.insert node (1, some endpoint.realization)
+            | some (1, some first) =>
+              if first == endpoint.realization then completeSources
+              else completeSources.insert node (2, none)
+            | some _ => completeSources
+    for endpoint in relation.target do
+      if endpoint.role == .semantic then
+        let res ← match realizationResults[endpoint.realization]? with
+          | some cached => pure cached
+          | none => do
+            let computed := r.assessSubject (.realization endpoint.realization) #[]
+            realizationResults := realizationResults.insert endpoint.realization computed
+            pure computed
+        if res.complete then
+          let node := endpoint.realization.node
+          completeTargets := match completeTargets[node]? with
+            | none => completeTargets.insert node (1, some endpoint.realization)
+            | some (1, some first) =>
+              if first == endpoint.realization then completeTargets
+              else completeTargets.insert node (2, none)
+            | some _ => completeTargets
+    for endpoint in relation.source do
+      if endpoint.role == .semantic && hasDistinctCompletePeer completeTargets endpoint.realization then
+        linked := linked.insert endpoint.realization
+    for endpoint in relation.target do
+      if endpoint.role == .semantic && hasDistinctCompletePeer completeSources endpoint.realization then
+        linked := linked.insert endpoint.realization
+  return linked
+
+/-- Whether `key` is tied to a complete semantic peer on the opposite side of the
+same node by a complete correspondence-eligible translation. -/
+def Registry.isLinkedRealization (r : Registry) (key : RealizationKey) : Bool :=
+  r.translations.any fun relation =>
+    r.isCorrespondenceEligible relation &&
+    (r.resultFor (.translation relation.key)).complete &&
+    let oppositeComplete (sameSide otherSide : Array Endpoint) : Bool :=
+      sameSide.any (fun ep => ep.role == .semantic && ep.realization == key) &&
+      otherSide.any fun peer =>
+        peer.role == .semantic &&
+        peer.realization.node == key.node &&
+        peer.realization != key &&
+        (r.resultFor (.realization peer.realization)).complete
+    oppositeComplete relation.source relation.target ||
+      oppositeComplete relation.target relation.source
+
+/-- Pure derived standing for a subject using a precomputed `linked` predicate.
+Never stored in content bindings. Precedence (highest → lowest):
+1. `missing`  2. `stub`  3. `unfinished` (current applicable negative finding,
+rejected review, or requirement cycle)  4. `unassessed` (unavailable, absent,
+stale-only, or partial non-review evidence, or unavailable review inputs)
+5. `reviewOutOfDate`  6. `awaitingReview`  7. `waiting` (when no local contract
+is missing)  8. `linked` (zero own requirements + complete correspondence to an
+opposite-side checked peer on the same node)  9. `unassessed` (unchecked or
+missing local contract)  10. `complete`. -/
+def Registry.standingForWith (r : Registry) (isLinked : RealizationKey → Bool) (subject : Subject) : Standing := Id.run do
+  -- 1. Missing subject, endpoint, or provider-confirmed missing declaration.
+  if !r.hasSubject subject then return .missing
+  let relation? : Option Translation := subject.translation?.bind r.translation?
+  if let some relation := relation? then
+    if (relation.source ++ relation.target).any (fun ep => !r.realizationIndex.contains ep.realization) then
+      return .missing
+  let hasMissingObject : Bool := match subject with
+    | .declaration _ obj => (r.objectIndex[obj]?).any (·.resolution == .missing)
+    | .realization key => (r.realization? key).any fun model =>
+        model.declarations.any fun decl => (r.objectIndex[decl.object]?).any (·.resolution == .missing)
+    | _ => false
+  if hasMissingObject then return .missing
+  let unavailable := if subject.translation?.isSome then r.availabilityIssues subject (includeSemantics := false)
+    else r.subjectContentIssues subject
+  let keys := canonical (r.requiredFor subject)
+  if unavailable.any (fun d => isMissingDiagnosticCode d.code) ||
+      keys.any (fun key => (r.localResult key).diagnostics.any (fun d => isMissingDiagnosticCode d.code)) then
+    return .missing
+  -- 2. Planning stub (or translation/claim touching any stub endpoint).
+  match subject with
+  | .realization key | .declaration key _ =>
+    if (r.realization? key).any (·.isPlanned) then return .stub
+  | .translation _ | .claim _ =>
+    if let some relation := relation? then
+      if (relation.source ++ relation.target).any (fun ep => (r.realization? ep.realization).any (·.isPlanned)) then
+        return .stub
+  -- Inspect own requirements for Priorities 3–6.
+  let mut hasUnfinished := false
+  let mut hasUnavailable := !unavailable.isEmpty
+  let mut hasStaleReview := false
+  let mut hasAwaitingReview := false
+  for key in keys do
+    let loc := r.localResult key
+    let res := r.resultForRequirement key
+    let isReview := r.isReviewRequirement key
+    if res.blockedBy.contains key then
+      hasUnfinished := true
+    else if !loc.complete then
+      let reqUnavailable :=
+        !(r.requirementAvailability[key]?.getD #[]).isEmpty || (r.bindingFor key).isNone
+      if isReview then
+        if reqUnavailable then
+          hasUnavailable := true
+        else
+          let selectedNegative := match r.requirement? key, r.bindingFor key, r.selectedReview key with
+            | some req, some binding, .ok (some id) =>
+              (r.evidenceForRequirement key).any fun ev =>
+                ev.id == id && ev.isApplicableNegative req binding
+            | _, _, _ => false
+          if selectedNegative || loc.diagnostics.any (·.code == DiagnosticCode.reviewNotAccepted) then
+            hasUnfinished := true
+          else if loc.diagnostics.any (·.code == DiagnosticCode.validationUnavailable) then
+            hasUnavailable := true
+          else if loc.diagnostics.any (·.code == DiagnosticCode.staleContent) then
+            hasStaleReview := true
+          else
+            hasAwaitingReview := true
+      else
+        let hasApplicableFailure := match r.requirement? key, r.bindingFor key with
+          | some req, some binding =>
+            !reqUnavailable &&
+              (r.evidenceForRequirement key).any (·.isApplicableNegative req binding)
+          | _, _ => false
+        if hasApplicableFailure then
+          hasUnfinished := true
+        else
+          hasUnavailable := true
+  -- 3. Active failure (applicable negative finding, rejected review, or cycle).
+  if hasUnfinished then return .unfinished
+  -- 4. Unavailable, absent, stale-only, or partial non-review evidence, or unavailable review inputs.
+  if hasUnavailable then return .unassessed
+  -- 5. Stale review.
+  if hasStaleReview then return .reviewOutOfDate
+  -- 6. Awaiting review.
+  if hasAwaitingReview then return .awaitingReview
+  let result := r.resultFor subject
+  -- 10. Complete (checked before waiting/unassessed so completed relations never demote).
+  if result.complete then return .complete
+  -- Structural local contract gaps must report unassessed rather than waiting.
+  let hasMissingLocalContract : Bool := match subject with
+    | .realization key => (r.realization? key).any (·.declarations.any (·.required.isEmpty))
+    | .translation key =>
+      if let some relation := r.translation? key then
+        let claims := r.claimsForTranslation key
+        let uncontractedClaim := claims.any (·.required.isEmpty)
+        let unsupportedGeneric := match relation.kind with
+          | .correspondence | .informalization => claims.isEmpty
+          | .proves | .formalization => false
+        uncontractedClaim || unsupportedGeneric || result.status == .unassessed
+      else false
+    | .claim key => (r.claim? key).any (·.required.isEmpty)
+    | .declaration _ _ => keys.isEmpty
+  -- 7. Waiting on upstream prerequisites or incomplete formalization semantic targets.
+  let hasOpenFormalizationTarget := match subject with
+    | .translation key =>
+      (r.translation? key).any fun rel =>
+        rel.kind == .formalization &&
+        rel.target.any fun ep =>
+          ep.role == .semantic && !(r.resultFor (.realization ep.realization)).complete
+    | _ => false
+  if !hasMissingLocalContract && (!result.blockedBy.isEmpty || hasOpenFormalizationTarget) then
+    return .waiting
+  -- 8. Linked (zero own requirements + complete correspondence to opposite-side checked peer).
+  if let .realization key := subject then
+    if result.status == .unassessed && keys.isEmpty && isLinked key then
+      return .linked
+  -- 9. Unchecked / unassessed.
+  return .unassessed
+
+/-- Pure derived standing for a subject in the admitted registry. -/
+def Registry.standingFor (r : Registry) (subject : Subject) : Standing :=
+  r.standingForWith r.isLinkedRealization subject
 
 /-- Select by identity and validation name, never by which alternative is complete.
 Selectors can restrict the origin, format, role, or compilation namespace. -/

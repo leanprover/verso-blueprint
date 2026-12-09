@@ -1531,4 +1531,454 @@ private def assessedTarget (input : Input) : Input :=
 
 end PendingEndpoints
 
+section Standing
+
+private def allStandings : Array Standing :=
+  #[.missing, .stub, .unfinished, .unassessed, .reviewOutOfDate,
+    .awaitingReview, .waiting, .linked, .complete]
+
+-- Wire round-trip and kebab-case JSON encoding for Validation.Standing.
+#eval show IO Unit from do
+  for s in allStandings do
+    expect s!"standing: wire round-trip for {repr s}"
+      (Standing.ofWireName? s.wireName == some s &&
+        (fromJson? (toJson s) : Except String Standing).toOption == some s)
+  expect "standing: kebab-case wire strings match contract"
+    (Standing.reviewOutOfDate.wireName == "review-out-of-date" &&
+      Standing.awaitingReview.wireName == "awaiting-review" &&
+      Standing.ofWireName? "bogus" == none)
+
+-- 10-step Standing precedence, Report export, and soundness gates.
+#eval show IO Unit from do
+  let proseKey : RealizationKey := ⟨`standing_node, `proj, `verso, `statement⟩
+  let leanKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
+  let ctxKey : RealizationKey := ⟨`standing_node, `proj, `lean, `context⟩
+  let depKey : RealizationKey := ⟨`standing_dep, `proj, `lean, `statement⟩
+  let proseCtx : Context := { project := `proj, system := none }
+  let leanCtx : Context := { project := `proj, system := some `lean }
+  let proseDoc : DocumentKey := { context := proseCtx, path := "Standing.md" }
+  let leanDoc : DocumentKey := { context := leanCtx, path := "Standing.lean" }
+  let ctxDoc : DocumentKey := { context := leanCtx, path := "StandingCtx.lean" }
+  let depDoc : DocumentKey := { context := leanCtx, path := "StandingDep.lean" }
+  let leanCheck : RequirementKey := ⟨.realization leanKey, `check1⟩
+  let leanCheck2 : RequirementKey := ⟨.realization leanKey, `check2⟩
+  let ctxCheck : RequirementKey := ⟨.realization ctxKey, `ctxCheck⟩
+  let depCheck : RequirementKey := ⟨.realization depKey, `depCheck⟩
+  let formKey : TranslationKey := ⟨`proj, `standing_form⟩
+  let formClaim : ClaimKey := ⟨formKey, `correspondence⟩
+  let claimReview : RequirementKey := ⟨.claim formClaim, `claimReview⟩
+  let passCheck : Observation := .check { validator := `v1, outcome := .passed, coverage := .dependencyClosure }
+  let failCheck : Observation := .check { validator := `v1, outcome := .failed, coverage := .dependencyClosure, explanation := "MOCK sorry" }
+  let unavailCheck : Observation := .check { validator := `v2, outcome := .unavailable, coverage := .dependencyClosure, explanation := "MOCK offline" }
+  let passReview : Observation := .review { criterion := `corr, reviewer := `Alice, outcome := .passed, coverage := .dependencyClosure }
+  let rejectReview : Observation := .review { criterion := `corr, reviewer := `Alice, outcome := .failed, coverage := .dependencyClosure, explanation := "MOCK mismatch" }
+
+  let baseInput : Input := {
+    vocab := { origins := #[`proj], formats := #[`verso, `lean], roles := #[`statement, `context] }
+    nodes := #[contribution `n1 { label := `standing_node, title := "Standing Node" },
+      contribution `n2 { label := `standing_dep, title := "Standing Dep" }]
+    documents := #[
+      contribution `d1 { key := proseDoc, format := `verso, text := "Prose statement" },
+      contribution `d2 { key := leanDoc, format := `lean, text := "Lean statement" },
+      contribution `d3 { key := ctxDoc, format := `lean, text := "Lean context" },
+      contribution `d4 { key := depDoc, format := `lean, text := "Lean dep" }]
+    realizations := #[
+      contribution `rProse { key := proseKey, context := proseCtx, body := .materialized #[] #[proseDoc] },
+      contribution `rLean { key := leanKey, context := leanCtx, body := .materialized #[] #[leanDoc], required := #[leanCheck] },
+      contribution `rCtx { key := ctxKey, context := leanCtx, body := .materialized #[] #[ctxDoc], required := #[ctxCheck] },
+      contribution `rDep { key := depKey, context := leanCtx, body := .materialized #[] #[depDoc], required := #[depCheck] }]
+    translations := #[contribution `tForm {
+      key := formKey, kind := .formalization
+      source := #[⟨proseKey, .semantic⟩]
+      target := #[⟨leanKey, .semantic⟩, ⟨ctxKey, .context⟩] }]
+    requirements := #[
+      contribution `qLean { key := leanCheck, expected := .check `v1, coverage := .dependencyClosure },
+      contribution `qCtx { key := ctxCheck, expected := .check `v1, coverage := .dependencyClosure },
+      contribution `qDep { key := depCheck, expected := .check `v1, coverage := .dependencyClosure }] }
+
+  -- 1. Missing subject and missing endpoint.
+  let missingTargetInput := { baseInput with
+    realizations := baseInput.realizations.filter (·.value.key != leanKey)
+    requirements := baseInput.requirements.filter (·.value.key != leanCheck) }
+  let rMissing ← registry missingTargetInput
+  expect "standing: absent subject reports missing"
+    (rMissing.standingFor (.realization leanKey) == .missing)
+  expect "standing: translation with missing target reports missing"
+    (rMissing.standingFor (.translation formKey) == .missing)
+
+  -- 2. Stub realization and translation touching stub (missing beats stub).
+  let stubTargetInput := { baseInput with
+    realizations := baseInput.realizations.map fun c =>
+      if c.value.key == leanKey then { c with value := { c.value with body := .planned } } else c }
+  let rStub ← registry stubTargetInput
+  expect "standing: stub realization and incident translation report stub"
+    (rStub.standingFor (.realization leanKey) == .stub &&
+      rStub.standingFor (.translation formKey) == .stub)
+  let missingAndStub := { stubTargetInput with
+    realizations := stubTargetInput.realizations.filter (·.value.key != ctxKey)
+    requirements := stubTargetInput.requirements.filter (·.value.key != ctxCheck) }
+  let rMissingStub ← registry missingAndStub
+  expect "standing: missing endpoint takes precedence over stub endpoint"
+    (rMissingStub.standingFor (.translation formKey) == .missing)
+
+  -- 3 & 4. Known failure (unfinished) beats unavailable provider (unassessed),
+  -- both across separate requirements AND on the same requirement in either order;
+  -- absent, stale-only, wrong-validator, or passing subject-only non-review evidence
+  -- reports unassessed (never unfinished), while failing subject-only reports unfinished.
+  let twoChecks := { baseInput with
+    realizations := baseInput.realizations.map fun c =>
+      if c.value.key == leanKey then { c with value.required := #[leanCheck, leanCheck2] } else c
+    requirements := baseInput.requirements.push (contribution `qLean2 { key := leanCheck2, expected := .check `v2 }) }
+  let bothBad ← withMockEvidence twoChecks `eFail leanCheck failCheck
+  let bothBad ← withMockEvidence bothBad `eUnavail leanCheck2 unavailCheck
+  let rBothBad ← registry bothBad
+  expect "standing: active failure beats unavailable check across requirements"
+    (rBothBad.standingFor (.realization leanKey) == .unfinished)
+  let unavailSame : Observation := .check { validator := `v1, outcome := .unavailable, coverage := .dependencyClosure, explanation := "MOCK offline same" }
+  let sameReqFailFirst ← withMockEvidence baseInput `eSameFail leanCheck failCheck
+  let sameReqFailFirst ← withMockEvidence sameReqFailFirst `eSameUnavail leanCheck unavailSame
+  let sameReqUnavailFirst ← withMockEvidence baseInput `eSameUnavail leanCheck unavailSame
+  let sameReqUnavailFirst ← withMockEvidence sameReqUnavailFirst `eSameFail leanCheck failCheck
+  for candidate in #[sameReqFailFirst, sameReqUnavailFirst] do
+    let rSame ← registry candidate
+    expect "standing: failed + unavailable observations on the same requirement report unfinished in either order"
+      (rSame.standingFor (.realization leanKey) == .unfinished)
+  let onlyUnavail ← withMockEvidence twoChecks `ePass leanCheck passCheck
+  let onlyUnavail ← withMockEvidence onlyUnavail `eUnavail leanCheck2 unavailCheck
+  let rUnavail ← registry onlyUnavail
+  expect "standing: unavailable check without active failure reports unassessed"
+    (rUnavail.standingFor (.realization leanKey) == .unassessed)
+  let rAbsent ← registry baseInput
+  expect "standing: absent non-review evidence reports unassessed (not unfinished)"
+    (rAbsent.standingFor (.realization leanKey) == .unassessed &&
+      rAbsent.standingFor (.realization ctxKey) == .unassessed)
+  let staleNonReviewBase ← withMockEvidence baseInput `ePassBeforeEdit leanCheck passCheck
+  let staleNonReview := { staleNonReviewBase with documents := staleNonReviewBase.documents.map fun c =>
+    if c.value.key == leanDoc then { c with value.text := "Edited lean statement" } else c }
+  let rStaleNonReview ← registry staleNonReview
+  expect "standing: stale-only non-review evidence reports unassessed (not unfinished)"
+    (rStaleNonReview.standingFor (.realization leanKey) == .unassessed)
+  let passSubjectOnly : Observation := .check { validator := `v1, outcome := .passed, coverage := .subject }
+  let failSubjectOnly : Observation := .check { validator := `v1, outcome := .failed, coverage := .subject, explanation := "MOCK local fail" }
+  let wrongValidatorObs : Observation := .check { validator := `other_validator, outcome := .failed, coverage := .dependencyClosure, explanation := "MOCK other" }
+  let rPassSubjectOnly ← registry (← withMockEvidence baseInput `ePassSubj leanCheck passSubjectOnly)
+  let rFailSubjectOnly ← registry (← withMockEvidence baseInput `eFailSubj leanCheck failSubjectOnly)
+  let rWrongValidator ← registry (← withMockEvidence baseInput `eWrongVal leanCheck wrongValidatorObs)
+  expect "standing: passing subject-only check and unrelated validator stay unassessed, while failing subject-only reports unfinished"
+    (rPassSubjectOnly.standingFor (.realization leanKey) == .unassessed &&
+      rWrongValidator.standingFor (.realization leanKey) == .unassessed &&
+      rFailSubjectOnly.standingFor (.realization leanKey) == .unfinished)
+
+  -- Passing proof observation with omitted actualType stays unassessed,
+  -- mismatched actualType reports unfinished, matching actualType completes.
+  let proofObj : ObjectKey := { context := leanCtx, native := "Standing.proofDecl" }
+  let proofRealKey : RealizationKey := ⟨`standing_node, `proj, `lean, `proof⟩
+  let proofReq : RequirementKey := ⟨.declaration proofRealKey proofObj, `proofGoal⟩
+  let expectedGoal : Goal := { context := leanCtx, fingerprint := "goal:P" }
+  let wrongGoal : Goal := { context := leanCtx, fingerprint := "goal:Q" }
+  let proofBase : Input := {
+    vocab := { origins := #[`proj], formats := #[`lean], roles := #[`proof] }
+    nodes := #[contribution `pgn { label := `standing_node, title := "Proof Goal Node" }]
+    objects := #[contribution `pgo { key := proofObj, resolution := .resolved }]
+    realizations := #[contribution `pgr {
+      key := proofRealKey, context := leanCtx
+      body := .materialized #[{ object := proofObj, projection := .implementation, required := #[proofReq] }] #[] }]
+    requirements := #[contribution `pgq {
+      key := proofReq, expected := .proof expectedGoal proofObj, coverage := .dependencyClosure }]
+    bindingInputs := #[
+      contribution `pgb1 { subject := .declaration proofRealKey proofObj, name := NativeLean.sourceContext, content := "body" },
+      contribution `pgb2 { subject := .declaration proofRealKey proofObj, requirement := some proofReq, name := NativeLean.expectedContext, content := "goal:P" }] }
+  let mkProofObs (actualType : Option Goal) : Observation :=
+    .proof { witness := proofObj, actualType, outcome := .passed, coverage := .dependencyClosure }
+  let rProofNone ← registry (← withMockEvidence proofBase `pgeNone proofReq (mkProofObs none))
+  let rProofWrong ← registry (← withMockEvidence proofBase `pgeWrong proofReq (mkProofObs (some wrongGoal)))
+  let rProofMatch ← registry (← withMockEvidence proofBase `pgeMatch proofReq (mkProofObs (some expectedGoal)))
+  expect "standing: passing proof with omitted actualType is unassessed, wrong actualType is unfinished, matching actualType completes"
+    (!(rProofNone.resultFor (.declaration proofRealKey proofObj)).complete &&
+      rProofNone.standingFor (.declaration proofRealKey proofObj) == .unassessed &&
+      rProofNone.standingFor (.realization proofRealKey) == .unassessed &&
+      !(rProofWrong.resultFor (.declaration proofRealKey proofObj)).complete &&
+      rProofWrong.standingFor (.declaration proofRealKey proofObj) == .unfinished &&
+      rProofWrong.standingFor (.realization proofRealKey) == .unfinished &&
+      (rProofMatch.resultFor (.declaration proofRealKey proofObj)).complete &&
+      rProofMatch.standingFor (.declaration proofRealKey proofObj) == .complete &&
+      rProofMatch.standingFor (.realization proofRealKey) == .complete)
+
+  -- 5, 6, 7, 8, 9, 10. Coverage-only formalization vs review-backed correspondence.
+  let covOnly ← withMockEvidence baseInput `ePass leanCheck passCheck
+  let covWithFailingCtx ← withMockEvidence covOnly `eCtxFail ctxCheck failCheck
+  let rCov ← registry covWithFailingCtx
+  expect "standing: coverage-only formalization completes even when context endpoint is unfinished"
+    (rCov.standingFor (.realization leanKey) == .complete &&
+      rCov.standingFor (.realization ctxKey) == .unfinished &&
+      rCov.standingFor (.translation formKey) == .complete)
+  expect "standing: coverage-only formalization NEVER marks unchecked prose as linked"
+    (rCov.standingFor (.realization proseKey) == .unassessed)
+  let rCovWaiting ← registry baseInput
+  expect "standing: coverage-only formalization with incomplete target reports waiting"
+    (rCovWaiting.standingFor (.translation formKey) == .waiting)
+
+  -- Structural local contract gap (uncontracted claim on formalization with open target)
+  -- reports unassessed rather than waiting.
+  let uncontractedClaimKey : ClaimKey := ⟨formKey, `uncontracted⟩
+  let uncontractedClaimInput := { baseInput with
+    claims := #[contribution `cEmpty { key := uncontractedClaimKey, interpretation := "MOCK bare claim", required := #[] }] }
+  let rUncontracted ← registry uncontractedClaimInput
+  expect "standing: uncontracted claim on formalization with open target reports unassessed (not waiting)"
+    (rUncontracted.standingFor (.translation formKey) == .unassessed &&
+      rUncontracted.standingFor (.claim uncontractedClaimKey) == .unassessed)
+
+  -- Add explicit correspondence claim + review requirement.
+  let reviewedBase := { covOnly with
+    claims := #[contribution `cForm { key := formClaim, interpretation := "MOCK alignment", required := #[claimReview] }]
+    requirements := covOnly.requirements.push (contribution `qReview {
+      key := claimReview, expected := .review `corr `Alice, coverage := .dependencyClosure }) }
+  let rAwaiting ← registry reviewedBase
+  expect "standing: missing review reports awaitingReview"
+    (rAwaiting.standingFor (.claim formClaim) == .awaitingReview &&
+      rAwaiting.standingFor (.translation formKey) == .awaitingReview &&
+      rAwaiting.standingFor (.realization proseKey) == .unassessed)
+  let rejected ← withMockEvidence reviewedBase `eReject claimReview rejectReview
+  let rRejected ← registry rejected
+  expect "standing: rejected review reports unfinished (not awaitingReview)"
+    (rRejected.standingFor (.claim formClaim) == .unfinished &&
+      rRejected.standingFor (.translation formKey) == .unfinished)
+  let rejectSubj : Observation := .review { criterion := `corr, reviewer := `Alice, outcome := .failed, coverage := .subject, explanation := "MOCK partial reject" }
+  let rRejectSubj ← registry (← withMockEvidence reviewedBase `eRejectSubj claimReview rejectSubj)
+  let unavailReview : Observation := .review { criterion := `corr, reviewer := `Alice, outcome := .unavailable, coverage := .dependencyClosure, explanation := "MOCK offline reviewer" }
+  let rUnavailReview ← registry (← withMockEvidence reviewedBase `eUnavailRev claimReview unavailReview)
+  expect "standing: rejected partial-coverage review reports unfinished while unavailable review reports unassessed"
+    (rRejectSubj.standingFor (.claim formClaim) == .unfinished &&
+      rUnavailReview.standingFor (.claim formClaim) == .unassessed)
+  let approved ← withMockEvidence reviewedBase `eApprove claimReview passReview
+  let rApproved ← registry approved
+  expect "standing: complete correspondence marks unchecked prose as linked and completes translation"
+    (rApproved.standingFor (.claim formClaim) == .complete &&
+      rApproved.standingFor (.translation formKey) == .complete &&
+      rApproved.standingFor (.realization proseKey) == .linked &&
+      rApproved.claimsForTranslation formKey == rApproved.claims.filter (·.key.translation == formKey))
+  let stale := { approved with documents := approved.documents.map fun c =>
+    if c.value.key == proseDoc then { c with value.text := "Edited prose statement" } else c }
+  let rStale ← registry stale
+  expect "standing: edited content turns selected review into reviewOutOfDate and drops linked"
+    (rStale.standingFor (.claim formClaim) == .reviewOutOfDate &&
+      rStale.standingFor (.translation formKey) == .reviewOutOfDate &&
+      rStale.standingFor (.realization proseKey) == .unassessed)
+
+  -- Review whose Lean semantic descriptor is missing (semantic-context-unavailable)
+  -- reports unassessed, NOT awaitingReview, even with a selected passing judgment.
+  let semObj : ObjectKey := { context := leanCtx, native := "Standing.semDecl" }
+  let semLeanKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
+  let semCheck : RequirementKey := ⟨.declaration semLeanKey semObj, `semDeclCheck⟩
+  let semRelKey : TranslationKey := ⟨`proj, `standing_sem_form⟩
+  let semClaimKey : ClaimKey := ⟨semRelKey, `corr⟩
+  let semReviewReq : RequirementKey := ⟨.claim semClaimKey, `semReview⟩
+  let semInput : Input := {
+    vocab := { origins := #[`proj], formats := #[`verso, `lean], roles := #[`statement] }
+    nodes := #[contribution `sn { label := `standing_node, title := "Semantic Review Node" }]
+    documents := #[contribution `sd { key := proseDoc, format := `verso, text := "Prose" }]
+    objects := #[contribution `so { key := semObj, resolution := .resolved }]
+    realizations := #[
+      contribution `srProse { key := proseKey, context := proseCtx, body := .materialized #[] #[proseDoc] },
+      contribution `srLean {
+        key := semLeanKey, context := leanCtx
+        body := .materialized #[{ object := semObj, projection := .statement, required := #[semCheck] }] #[] }]
+    translations := #[contribution `st {
+      key := semRelKey, kind := .formalization
+      source := #[⟨proseKey, .semantic⟩], target := #[⟨semLeanKey, .semantic⟩] }]
+    claims := #[contribution `sc { key := semClaimKey, interpretation := "MOCK alignment", required := #[semReviewReq] }]
+    requirements := #[
+      contribution `sqCheck { key := semCheck, expected := .check `v1 },
+      contribution `sqRev { key := semReviewReq, expected := .review `corr `Alice }]
+    bindingInputs := #[
+      contribution `sb { subject := .declaration semLeanKey semObj, name := NativeLean.statementContext, content := "stmt" }] }
+  let semChecked ← withMockEvidence semInput `seCheck semCheck passCheck
+  let semApproved ← withMockEvidence semChecked `seRev semReviewReq passReview
+  let semMissingDescriptor := { semApproved with bindingInputs := #[] }
+  let rSemMissing ← registry semMissingDescriptor
+  expect "standing: unavailable semantic descriptor on reviewed claim reports unassessed (not awaitingReview)"
+    (rSemMissing.standingFor (.claim semClaimKey) == .unassessed &&
+      rSemMissing.standingFor (.translation semRelKey) == .unassessed &&
+      rSemMissing.standingFor (.realization proseKey) == .unassessed)
+
+  -- Opposite-side peer rule for `linked`: a complete co-source beside an unchecked
+  -- co-source and unchecked target MUST NOT mark the unchecked co-source as linked.
+  let coSourceChecked : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
+  let coSourceUnchecked : RealizationKey := ⟨`standing_node, `proj, `verso, `statement⟩
+  let targetUnchecked : RealizationKey := ⟨`standing_node, `proj, `verso, `context⟩
+  let coTargetDoc : DocumentKey := { context := proseCtx, path := "StandingTarget.md" }
+  let coRelKey : TranslationKey := ⟨`proj, `standing_cosource⟩
+  let coClaimKey : ClaimKey := ⟨coRelKey, `corr⟩
+  let coRevReq : RequirementKey := ⟨.claim coClaimKey, `coReview⟩
+  let coInput : Input := {
+    vocab := { origins := #[`proj], formats := #[`verso, `lean], roles := #[`statement, `context] }
+    nodes := #[contribution `cn { label := `standing_node, title := "CoSource Node" }]
+    documents := #[
+      contribution `cd1 { key := proseDoc, format := `verso, text := "Prose A" },
+      contribution `cd2 { key := leanDoc, format := `lean, text := "Lean A" },
+      contribution `cd3 { key := coTargetDoc, format := `verso, text := "Prose Target" }]
+    realizations := #[
+      contribution `cr1 { key := coSourceChecked, context := leanCtx, body := .materialized #[] #[leanDoc], required := #[leanCheck] },
+      contribution `cr2 { key := coSourceUnchecked, context := proseCtx, body := .materialized #[] #[proseDoc] },
+      contribution `cr3 { key := targetUnchecked, context := proseCtx, body := .materialized #[] #[coTargetDoc] }]
+    translations := #[contribution `ct {
+      key := coRelKey, kind := .correspondence
+      source := #[⟨coSourceChecked, .semantic⟩, ⟨coSourceUnchecked, .semantic⟩]
+      target := #[⟨targetUnchecked, .semantic⟩] }]
+    claims := #[contribution `cc { key := coClaimKey, interpretation := "MOCK multi-source corr", required := #[coRevReq] }]
+    requirements := #[
+      contribution `cq1 { key := leanCheck, expected := .check `v1 },
+      contribution `cq2 { key := coRevReq, expected := .review `corr `Alice }] }
+  let coEv ← withMockEvidence coInput `ce1 leanCheck passCheck
+  let coEv ← withMockEvidence coEv `ce2 coRevReq passReview
+  let rCo ← registry coEv
+  expect "standing: linked requires a complete opposite-side semantic peer (co-source cannot vouch for co-source)"
+    (rCo.standingFor (.translation coRelKey) == .complete &&
+      rCo.standingFor (.realization coSourceChecked) == .complete &&
+      rCo.standingFor (.realization targetUnchecked) == .linked &&
+      rCo.standingFor (.realization coSourceUnchecked) == .unassessed &&
+      rCo.linkedRealizations.contains targetUnchecked &&
+      !rCo.linkedRealizations.contains coSourceUnchecked &&
+      rCo.isLinkedRealization targetUnchecked &&
+      !rCo.isLinkedRealization coSourceUnchecked)
+
+  -- Unreviewed informalization (0 claims and 0 translation-owned reviews) is NOT
+  -- correspondence-eligible and MUST NOT mark an unchecked peer as linked.
+  let infRelKey : TranslationKey := ⟨`proj, `standing_inf⟩
+  let infCheckReq : RequirementKey := ⟨.translation infRelKey, `infCheck⟩
+  let infInput : Input := {
+    vocab := { origins := #[`proj], formats := #[`verso, `lean], roles := #[`statement] }
+    nodes := #[contribution `in1 { label := `standing_node, title := "Inf Node" }]
+    documents := #[
+      contribution `id1 { key := proseDoc, format := `verso, text := "Prose" },
+      contribution `id2 { key := leanDoc, format := `lean, text := "Lean" }]
+    realizations := #[
+      contribution `irLean { key := leanKey, context := leanCtx, body := .materialized #[] #[leanDoc], required := #[leanCheck] },
+      contribution `irProse { key := proseKey, context := proseCtx, body := .materialized #[] #[proseDoc] }]
+    translations := #[contribution `it {
+      key := infRelKey, kind := .informalization
+      source := #[⟨leanKey, .semantic⟩], target := #[⟨proseKey, .semantic⟩]
+      required := #[infCheckReq] }]
+    requirements := #[
+      contribution `iq1 { key := leanCheck, expected := .check `v1, coverage := .dependencyClosure },
+      contribution `iq2 { key := infCheckReq, expected := .check `v1, coverage := .dependencyClosure }] }
+  let infEv ← withMockEvidence infInput `ie1 leanCheck passCheck
+  let infEv ← withMockEvidence infEv `ie2 infCheckReq passCheck
+  let rInf ← registry infEv
+  expect "standing: unreviewed informalization is not correspondence-eligible and never marks unchecked prose as linked"
+    (!attestsCorrespondence .informalization false &&
+      (rInf.translation? infRelKey).any (!rInf.isCorrespondenceEligible ·) &&
+      rInf.standingFor (.realization proseKey) == .unassessed &&
+      !rInf.linkedRealizations.contains proseKey)
+
+  -- Completed proves relation NEVER marks an unchecked statement realization as linked.
+  let provesProofKey : RealizationKey := ⟨`standing_node, `proj, `lean, `proof⟩
+  let provesStmtKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
+  let provesObj : ObjectKey := { context := leanCtx, native := "Standing.thm" }
+  let provesRelKey : TranslationKey := ⟨`proj, `standing_proves⟩
+  let provesProofReq : RequirementKey := ⟨.declaration provesProofKey provesObj, `proofCheck⟩
+  let provesRelReq : RequirementKey := ⟨.translation provesRelKey, `ownType⟩
+  let provesInput : Input := {
+    vocab := { origins := #[`proj], formats := #[`lean], roles := #[`statement, `proof] }
+    nodes := #[contribution `pn { label := `standing_node, title := "Proves Node" }]
+    objects := #[contribution `po { key := provesObj, resolution := .resolved }]
+    realizations := #[
+      contribution `prProof {
+        key := provesProofKey, context := leanCtx
+        body := .materialized #[{ object := provesObj, projection := .implementation, required := #[provesProofReq] }] #[] },
+      contribution `prStmt {
+        key := provesStmtKey, context := leanCtx
+        body := .materialized #[{ object := provesObj, projection := .statement, required := #[] }] #[] }]
+    translations := #[contribution `pt {
+      key := provesRelKey, kind := .proves
+      source := #[⟨provesProofKey, .semantic⟩], target := #[⟨provesStmtKey, .semantic⟩]
+      required := #[provesRelReq] }]
+    requirements := #[
+      contribution `pq1 { key := provesProofReq, expected := .check `v1 },
+      contribution `pq2 { key := provesRelReq, expected := .proves provesObj }]
+    bindingInputs := #[
+      contribution `pb1 { subject := .declaration provesProofKey provesObj, name := NativeLean.sourceContext, content := "body" },
+      contribution `pb2 { subject := .declaration provesStmtKey provesObj, name := NativeLean.statementContext, content := "stmt" }] }
+  let provesEv ← withMockEvidence provesInput `pe1 provesProofReq passCheck
+  let provesEv ← withMockEvidence provesEv `pe2 provesRelReq
+    (.check { validator := NativeLean.ownTypeValidator, declaration := some provesObj,
+              outcome := .passed, proposition := true, coverage := .dependencyClosure })
+  let rProves ← registry provesEv
+  expect "standing: completed proves relation stays complete and NEVER marks unchecked statement as linked"
+    (rProves.standingFor (.translation provesRelKey) == .complete &&
+      rProves.standingFor (.realization provesProofKey) == .complete &&
+      rProves.standingFor (.realization provesStmtKey) == .unassessed &&
+      !rProves.linkedRealizations.contains provesStmtKey)
+
+  -- Provider-confirmed missing declaration reports missing, while ambiguous/unsupported stay unassessed.
+  let declObj : ObjectKey := { context := leanCtx, native := "Standing.decl" }
+  let declRealKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
+  let declReq : RequirementKey := ⟨.declaration declRealKey declObj, `declCheck⟩
+  let mkDeclInput (resolution : Resolution) : Input := {
+    nodes := #[contribution `dn { label := `standing_node, title := "Decl Node" }]
+    objects := #[contribution `do1 { key := declObj, resolution, explanation := "MOCK resolution" }]
+    realizations := #[contribution `dr {
+      key := declRealKey, context := leanCtx
+      body := .materialized #[{ object := declObj, projection := .statement, required := #[declReq] }] #[] }]
+    requirements := #[contribution `dq { key := declReq, expected := .check `v1 }]
+    bindingInputs := #[
+      contribution `db { subject := .declaration declRealKey declObj, name := NativeLean.statementContext, content := "stmt" }] }
+  let rMissingObj ← registry (mkDeclInput .missing)
+  let rAmbigObj ← registry (mkDeclInput .ambiguous)
+  let rUnsuppObj ← registry (mkDeclInput .unsupported)
+  expect "standing: provider-confirmed missing object reports missing on declaration and realization"
+    (rMissingObj.standingFor (.declaration declRealKey declObj) == .missing &&
+      rMissingObj.standingFor (.realization declRealKey) == .missing)
+  expect "standing: ambiguous and unsupported objects stay unassessed (distinct from missing)"
+    (rAmbigObj.standingFor (.declaration declRealKey declObj) == .unassessed &&
+      rAmbigObj.standingFor (.realization declRealKey) == .unassessed &&
+      rUnsuppObj.standingFor (.declaration declRealKey declObj) == .unassessed &&
+      rUnsuppObj.standingFor (.realization declRealKey) == .unassessed)
+
+  -- Local pass + unfinished prerequisite → waiting; cycle → unfinished.
+  let prereqBase := { baseInput with
+    requirements := baseInput.requirements.map fun c =>
+      if c.value.key == leanCheck then { c with value.prerequisites := #[depCheck] } else c }
+  let prereqInput ← withMockEvidence prereqBase `ePassPrereq leanCheck passCheck
+  let rWaiting ← registry prereqInput
+  expect "standing: locally complete realization waiting on unfinished prerequisite reports waiting"
+    (rWaiting.standingFor (.realization leanKey) == .waiting &&
+      rWaiting.standingFor (.translation formKey) == .waiting)
+  let cycleBase := { prereqBase with
+    requirements := prereqBase.requirements.map fun c =>
+      if c.value.key == depCheck then { c with value.prerequisites := #[leanCheck] } else c }
+  let cycleInput ← withMockEvidence cycleBase `ePassCycle leanCheck passCheck
+  let rCycle ← registry cycleInput
+  expect "standing: requirement cycle reports unfinished"
+    (rCycle.standingFor (.realization leanKey) == .unfinished)
+
+  -- SnapshotReport exports standing matching Registry.standingFor, and batch linkedRealizations agrees.
+  let snap := Report.ofRegistry rApproved
+  let nodeSnap := Report.ofNodeWith rApproved (Report.ordinaryNativeKeys rApproved) `standing_node rApproved.linkedRealizations
+  expect "standing: SnapshotReport and ofNodeWith export standing matching Registry.standingFor"
+    ((snap.realizations.find? (·.value.key == proseKey)).any (·.standing == .linked) &&
+      (snap.realizations.find? (·.value.key == leanKey)).any (·.standing == .complete) &&
+      (snap.translations.find? (·.value.key == formKey)).any (·.standing == .complete) &&
+      (snap.claims.find? (·.value.key == formClaim)).any (·.standing == .complete) &&
+      (nodeSnap.realizations.find? (·.value.key == proseKey)).any (·.standing == .linked) &&
+      rApproved.linkedRealizations.contains proseKey == rApproved.isLinkedRealization proseKey &&
+      rApproved.linkedRealizations.contains leanKey == rApproved.isLinkedRealization leanKey)
+
+  -- Shared failing formalization target: batch linkedRealizations and single-key
+  -- isLinkedRealization agree (empty) without crediting any prose endpoint.
+  let failingReviewedBase := { baseInput with
+    claims := #[contribution `cForm { key := formClaim, interpretation := "MOCK alignment", required := #[claimReview] }]
+    requirements := baseInput.requirements.push (contribution `qReview {
+      key := claimReview, expected := .review `corr `Alice, coverage := .dependencyClosure }) }
+  let failingTarget ← withMockEvidence failingReviewedBase `eFailShared leanCheck failCheck
+  let failingTarget ← withMockEvidence failingTarget `eApproveShared claimReview passReview
+  let rSharedFail ← registry failingTarget
+  expect "standing: formalization with passing review but failing target is never linked (batch/single parity)"
+    (rSharedFail.standingFor (.realization leanKey) == .unfinished &&
+      !rSharedFail.linkedRealizations.contains proseKey &&
+      !rSharedFail.isLinkedRealization proseKey &&
+      rSharedFail.standingFor (.realization proseKey) == .unassessed)
+
+end Standing
+
 end VersoBlueprintTests.BlueprintTranslations
