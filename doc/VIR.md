@@ -124,7 +124,11 @@ through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
 `Commands/blueprint-vir-client.mjs` owns the single lazy program, opt-in idle
-pre-warming (`prewarmBlueprintProgram`), and disposal.
+pre-warming (`prewarmBlueprintProgram`), and disposal. It is the sole
+`pagehide` owner: UI layers (such as `Commands/page-ui-vir.mjs` and future
+React portals) register cleanup callbacks via `registerBeforeProgramDispose`,
+which drain in strict LIFO order while the VIR program is still open before
+`program.dispose()` runs.
 Application bridges own argument encoding, result checks and JS object identity;
 they use VIR's existing `program.call`, not a separate invocation framework.
 The program is shared by concurrent calls and separate preview API instances on

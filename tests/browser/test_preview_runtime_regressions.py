@@ -3128,44 +3128,125 @@ class TestPreviewRuntimeRegressions:
 
     def test_page_ui_hash_opens_closed_details_on_load_and_hashchange(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        # 1. Dynamic hashchange via Option A lazy bootstrap opens a closed <details>
-        #    even when the target ID contains percent-encoded Unicode characters.
+        vir_requests: list[str] = []
+
+        def track_vir(req):
+            if "/-verso-data/vir/" in req.url:
+                vir_requests.append(req.url)
+
+        page.on("request", track_vir)
+        try:
+            # 1. Dynamic hashchange opens nested closed <details> synchronously in plain JS
+            #    (including percent-encoded Unicode IDs) with ZERO `/vir/` requests.
+            page.goto(f"{server}/Preview-Relationships/")
+            page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+            page.evaluate("""() => {
+                const outer = document.createElement('details');
+                outer.id = 'bp-hash-test-outer';
+                const outerSummary = document.createElement('summary');
+                outerSummary.textContent = 'Outer folded section';
+                const details = document.createElement('details');
+                details.id = 'bp-hash-test-details';
+                const summary = document.createElement('summary');
+                summary.textContent = 'Folded section';
+                const target = document.createElement('span');
+                target.id = '«hash-test»--target';
+                target.textContent = 'Encoded anchor target';
+                details.append(summary, target);
+                outer.append(outerSummary, details);
+                document.body.appendChild(outer);
+            }""")
+            outer = page.locator("#bp-hash-test-outer")
+            details = page.locator("#bp-hash-test-details")
+            assert outer.evaluate("el => el.open") is False
+            assert details.evaluate("el => el.open") is False
+            page.evaluate("() => { window.location.hash = '#' + encodeURIComponent('«hash-test»--target'); }")
+            expect(outer).to_have_js_property("open", True)
+            expect(details).to_have_js_property("open", True)
+            assert vir_requests == [], f"hashchange must not wake VIR, got: {vir_requests}"
+
+            # 2. Initial page load with a percent-encoded fragment targeting a nested closed
+            #    <details> opens both automatically with ZERO `/vir/` requests.
+            def inject_closed_details(route):
+                resp = route.fetch()
+                body = resp.text().replace(
+                    "</body>",
+                    '<details id="bp-initial-hash-outer"><summary>Outer</summary>'
+                    '<details id="bp-initial-hash-details"><summary>Folded</summary>'
+                    '<span id="«initial-hash»--target">Initial target</span></details></details></body>',
+                )
+                route.fulfill(response=resp, body=body)
+
+            page.route("**/Preview-Relationships/", inject_closed_details)
+            try:
+                page.goto("about:blank")
+                page.goto(f"{server}/Preview-Relationships/#%C2%ABinitial-hash%C2%BB--target")
+                page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+                expect(page.locator("#bp-initial-hash-outer")).to_have_js_property("open", True)
+                expect(page.locator("#bp-initial-hash-details")).to_have_js_property("open", True)
+                assert vir_requests == [], f"initial #fragment load must not wake VIR, got: {vir_requests}"
+            finally:
+                page.unroute("**/Preview-Relationships/", inject_closed_details)
+        finally:
+            page.remove_listener("request", track_vir)
+        assert_no_runtime_errors(errors)
+
+    def test_page_ui_pagehide_runs_before_dispose_in_lifo_order_before_program_dispose(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
-        page.evaluate("""() => {
-            const details = document.createElement('details');
-            details.id = 'bp-hash-test-details';
-            const summary = document.createElement('summary');
-            summary.textContent = 'Folded section';
-            const target = document.createElement('span');
-            target.id = '«hash-test»--target';
-            target.textContent = 'Encoded anchor target';
-            details.append(summary, target);
-            document.body.appendChild(details);
+
+        chip = page.locator(
+            '.bp_wrapper[title="used_target"] .bp_extra_slot_used_by .bp_relation_chip'
+        ).first
+        panel = open_relation_popup(page, chip)
+        expect(panel).to_be_visible()
+        expect(chip).to_have_attribute("aria-expanded", "true")
+
+        # Register a React-portal-like hook after PageUi mounted; it must run BEFORE
+        # PageUi's controller dispose and BEFORE program.dispose() on non-persisted pagehide.
+        result = page.evaluate("""async () => {
+            const client = await import('/-verso-data/Commands/blueprint-vir-client.mjs');
+            const pageUi = await import('/-verso-data/Commands/page-ui-vir.mjs');
+            const events = [];
+            const unregisterIgnored = client.registerBeforeProgramDispose(() => {
+                events.push('should-not-run');
+            });
+            unregisterIgnored();
+            client.registerBeforeProgramDispose(() => {
+                // While this LIFO hook runs, PageUi and the VIR program are still alive.
+                const cur = pageUi.currentPageUi();
+                const stillAlive = Boolean(cur && cur.controller && cur.program);
+                let canCallVir = false;
+                if (stillAlive) {
+                    const html = pageUi.previewMessageHtmlViaVir({ title: 'ok' });
+                    canCallVir = typeof html === 'string' && html.includes('ok');
+                }
+                events.push({ step: 'inner-hook', stillAlive, canCallVir });
+            });
+
+            // Persisted pagehide (bfcache) must NOT tear down PageUi or the VIR program.
+            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+            const aliveAfterPersisted = Boolean(pageUi.currentPageUi());
+
+            // Non-persisted pagehide triggers single-owner LIFO teardown.
+            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+            const aliveAfterDispose = Boolean(pageUi.currentPageUi());
+
+            let postDisposeRejected = false;
+            try {
+                await client.getBlueprintProgram();
+            } catch (_err) {
+                postDisposeRejected = true;
+            }
+            return { events, aliveAfterPersisted, aliveAfterDispose, postDisposeRejected };
         }""")
-        details = page.locator("#bp-hash-test-details")
-        assert details.evaluate("el => el.open") is False
-        page.evaluate("() => { window.location.hash = '#' + encodeURIComponent('«hash-test»--target'); }")
-        expect(details).to_have_attribute("open", "")
-
-        # 2. Initial page load with a percent-encoded fragment targeting a closed
-        #    <details> descendant mounts VIR PageUi and opens it automatically.
-        def inject_closed_details(route):
-            resp = route.fetch()
-            body = resp.text().replace(
-                "</body>",
-                '<details id="bp-initial-hash-details"><summary>Folded</summary>'
-                '<span id="«initial-hash»--target">Initial target</span></details></body>',
-            )
-            route.fulfill(response=resp, body=body)
-
-        page.route("**/Preview-Relationships/", inject_closed_details)
-        try:
-            page.goto("about:blank")
-            page.goto(f"{server}/Preview-Relationships/#%C2%ABinitial-hash%C2%BB--target")
-            expect(page.locator("#bp-initial-hash-details")).to_have_attribute("open", "")
-        finally:
-            page.unroute("**/Preview-Relationships/", inject_closed_details)
+        assert result["aliveAfterPersisted"] is True
+        assert result["aliveAfterDispose"] is False
+        assert result["postDisposeRejected"] is True
+        assert result["events"] == [{"step": "inner-hook", "stillAlive": True, "canCallVir": True}]
+        expect(page.locator(".bp_preview_panel.bp_relation_panel")).to_have_count(0)
+        expect(chip).to_have_attribute("aria-expanded", "false")
         assert_no_runtime_errors(errors)
 
     def test_page_ui_dispose_detaches_listeners_and_remounts_cleanly(self, server: str, page: Page):

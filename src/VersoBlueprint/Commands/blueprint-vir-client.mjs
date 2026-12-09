@@ -1,9 +1,18 @@
 // One lazy Blueprint program per page, shared by the application bridges.
 // Invocation and resource semantics remain VIR's; encoding stays with callers.
+// Sole `pagehide` teardown owner: registered hooks drain in LIFO order before `program.dispose()`.
 let readyPromise;
 let program;
 let disposed = false;
 let prewarmCancel = null;
+const beforeDisposeHooks = new Set();
+
+/** @param {() => void} fn */
+export function registerBeforeProgramDispose(fn) {
+  if (typeof fn !== "function" || disposed) return () => {};
+  beforeDisposeHooks.add(fn);
+  return () => { beforeDisposeHooks.delete(fn); };
+}
 
 export async function getBlueprintProgram() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");
@@ -57,6 +66,7 @@ const handlePageHide = event => {
 };
 
 export function disposeBlueprintProgram() {
+  if (disposed) return;
   disposed = true;
   if (typeof window !== "undefined") {
     window.removeEventListener("pagehide", handlePageHide);
@@ -64,6 +74,11 @@ export function disposeBlueprintProgram() {
   if (prewarmCancel) {
     prewarmCancel();
     prewarmCancel = null;
+  }
+  const hooks = [...beforeDisposeHooks].reverse();
+  beforeDisposeHooks.clear();
+  for (const fn of hooks) {
+    try { fn(); } catch (_err) {}
   }
   program?.dispose();
   program = undefined;
