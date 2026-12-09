@@ -45,7 +45,7 @@ def expect (label : String) (condition : Bool) : IO Unit :=
   let .error issues := admit {
     nodes := #[contribution `node { label := key.node, title := "Role control" }]
     realizations := #[contribution `model {
-      key := { key with role := .anonymous }, context := ⟨none, `project⟩ }]
+      key := { key with role := .anonymous }, context := ⟨none, `project⟩, body := .planned }]
   } | throw <| IO.userError "An empty realization role was admitted"
   expect "empty roles use the role diagnostic" (issues.map (·.code) == #[DiagnosticCode.invalidRole])
 
@@ -90,15 +90,15 @@ def fixture : Input := {
   realizations := #[
     contribution `leanStatementRealization {
       key := leanKey, context := leanContext
-      declarations := #[{ object := leanObject, projection := .statement }] },
+      body := .materialized #[{ object := leanObject, projection := .statement }] #[] },
     contribution `leanProofRealization {
       key := leanProofKey, context := leanContext
-      declarations := #[{ object := leanObject, projection := .implementation, required := #[proofKey] }] },
+      body := .materialized #[{ object := leanObject, projection := .implementation, required := #[proofKey] }] #[] },
     contribution `rocqStatementRealization {
-      key := rocqKey, context := rocqContext, documents := #[rocqDoc],
-      declarations := #[{ object := rocqObject, projection := .statement }] },
+      key := rocqKey, context := rocqContext
+      body := .materialized #[{ object := rocqObject, projection := .statement }] #[rocqDoc] },
     contribution `proseRealization {
-      key := informalKey, context := informalContext, documents := #[proseDoc] }]
+      key := informalKey, context := informalContext, body := .materialized #[] #[proseDoc] }]
   translations := #[contribution `translation {
     key := translationKey
     source := #[{ realization := rocqKey }]
@@ -351,7 +351,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   let first := fixture.realizations[0]!
   let conflicting : Input := { fixture with
     realizations := fixture.realizations.push <|
-    contribution `otherProducer { first.value with declarations := #[] } }
+    contribution `otherProducer { first.value with body := .materialized #[] #[leanDoc] } }
   expect "P18: semantic key conflict across producers" (rejectsWith conflicting "semantic-conflict")
   match admit conflicting, admit (reverseInput conflicting) with
   | .error a, .error b =>
@@ -361,7 +361,8 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   let duplicateProjection : Input := { fixture with
     realizations := fixture.realizations.map fun c =>
       if c.value.key == leanKey then { c with value := { c.value with
-        declarations := c.value.declarations.push { object := leanObject, projection := .implementation } } }
+        body := .materialized (c.value.declarations.push {
+          object := leanObject, projection := .implementation }) c.value.documents } }
       else c }
   expect "P18: one owner cannot assign two projections to the same object"
     (rejectsWith duplicateProjection "duplicate-declaration")
@@ -400,7 +401,7 @@ def hasIssue (result : Result) (code : String) : Bool := result.diagnostics.any 
   let input : Input := { fixture with
     documents := fixture.documents.push <| contribution `rustDoc { key := rustDoc, format := `rust, text := "MOCK Rust source" }
     realizations := fixture.realizations.push <| contribution `rustRealization {
-      key := rustKey, context := rustContext, documents := #[rustDoc], required := #[testsKey] }
+      key := rustKey, context := rustContext, body := .materialized #[] #[rustDoc], required := #[testsKey] }
     requirements := fixture.requirements.push <| contribution `rustTests {
       key := testsKey, expected := .check `rust.flag_tests } }
   let wrong ← withMockEvidence input `wrongValidator testsKey

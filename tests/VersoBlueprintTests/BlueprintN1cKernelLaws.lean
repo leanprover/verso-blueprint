@@ -159,13 +159,13 @@ def Kernel.translationBlockers (kernel : Kernel) (fuel : Nat) (relation : Transl
     missingContents := keys.filter fun key => kernel.present key && (kernel.content key).isNone
     unfinishedTargets := relation.target.toList.filterMap fun endpoint =>
       let status := kernel.nativeResult fuel endpoint.realization
-      if endpoint.role == .target && status != .complete then some (endpoint.realization, status) else none
+      if endpoint.role == .semantic && status != .complete then some (endpoint.realization, status) else none
     incompleteReview := requireReview && !reviewPassed (kernel.bindingFor relation) saved }
 
 def Kernel.formalizationResult (kernel : Kernel) (fuel : Nat) (relation : Translation)
     (requireReview : Bool) (saved : Option Binding) : Status :=
   let blockers := kernel.translationBlockers fuel relation requireReview saved
-  if !relation.source.any (·.role == .target) || !relation.target.any (·.role == .target) ||
+  if !relation.source.any (·.role == .semantic) || !relation.target.any (·.role == .semantic) ||
       (kernel.bindingFor relation).isNone ||
       blockers.unfinishedTargets.any (fun (_, status) => status == .blocked || status == .unassessed) then
     .blocked

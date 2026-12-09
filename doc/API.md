@@ -464,8 +464,15 @@ Realizations use the key `(node, origin, format, role)`. Markdown and Verso
 docstrings use `docstring` and `versodocstring` respectively. A Lean theorem can
 supply separate statement and proof realizations from one declaration: the
 statement selects its proposition, while the proof selects its implementation.
-Translation endpoints name realizations directly; they do not select semantic
-facets. Rewriting proof content does not change a statement binding when the
+In Lean, `Realization.body` is either `.planned` or `.materialized` with
+declaration and document selections. Admission requires at least one selection
+for a materialized body. Reports retain the flat `stub`, `declarations`, and
+`documents` fields.
+
+Translations use the closed `TranslationKind` cases `.correspondence`,
+`.proves`, `.formalization`, and `.informalization`. Endpoints name exact
+realizations, with disjoint keys on each side. Lean's `EndpointRole.semantic`
+serializes as `"target"`, and `.context` serializes as `"context"`. Rewriting proof content does not change a statement binding when the
 selected statement and its interpretation stay unchanged. A proof required only
 as a completion prerequisite remains a separate gate and is not implicitly added
 to the reviewed content. Native completeness is still checked against the
@@ -480,6 +487,12 @@ and completion rather than the binding. The `vbp-binding-sha256-v6` encoding
 makes older bindings stale; recapture and reassess affected judgments. See the
 [bindings and prerequisites](design/REALIZATIONS_AND_TRANSLATIONS.md#bindings-and-prerequisites)
 for source identity and migration limits.
+
+`NativeLean.CheckedDeclaration.classification` carries a closed declaration
+classification when the checked environment supplies the original declaration
+kind. Its roles are an ordered array of `NativeLean.NativeRole`. Convert with
+`NativeRole.toName` at generic realization and source boundaries. The
+`NativeSource.Prepared.roles` replay field continues to use Lean names.
 
 `NativeLean.SemanticContext` takes `ContentScope`, project and roots. Create it
 with `NativeLean.newSemanticContext` within one immutable checked environment;

@@ -36,7 +36,7 @@ private def input (edges : Array (Array Nat)) : Input := {
   -- Independently owned mock content keeps these graph controls focused on
   -- prerequisite evaluation without bypassing source availability.
   realizations := edges.mapIdx fun n _ => contribution (.num `realization n) {
-    key := realizationKey n, context, documents := #[document],
+    key := realizationKey n, context, body := .materialized #[] #[document],
     required := #[requirement n] }
   requirements := edges.mapIdx fun n prerequisites => contribution (.num `requirement n) {
     key := requirement n, expected := .check `MOCK_CHECK
@@ -204,10 +204,10 @@ private instance : ToJson CollidingJson where
     realizations := #[
       contribution `statementOwner {
         key := statementOwner, context,
-        declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
+        body := .materialized #[{ object := a, projection := .statement, required := #[qa] }] #[] },
       contribution `proofOwner {
         key := proofOwner, context,
-        declarations := #[{ object := b, projection := .implementation, required := #[qb] }] }]
+        body := .materialized #[{ object := b, projection := .implementation, required := #[qb] }] #[] }]
     requirements := #[contribution `requirementA {
       key := qa, expected := .check `MOCK_CHECK, coverage := .dependencyClosure },
       contribution `requirementB { key := qb, expected := .check `MOCK_CHECK, coverage := .dependencyClosure }] }
@@ -217,10 +217,10 @@ private instance : ToJson CollidingJson where
   let borrowed : Input := { raw with realizations := #[
     contribution `statementOwner {
       key := statementOwner, context,
-      declarations := #[{ object := a, projection := .statement, required := #[qa] }] },
+      body := .materialized #[{ object := a, projection := .statement, required := #[qa] }] #[] },
     contribution `proofOwner {
       key := proofOwner, context,
-      declarations := #[{ object := b, projection := .implementation, required := #[qa, qb] }] }] }
+      body := .materialized #[{ object := b, projection := .implementation, required := #[qa, qb] }] #[] }] }
   match admit borrowed with
   | .ok _ => throw <| IO.userError "A's requirement was borrowed by B's realization"
   | .error issues =>

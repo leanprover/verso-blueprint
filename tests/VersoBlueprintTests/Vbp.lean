@@ -2917,7 +2917,8 @@ private def astraRound2Manifest : ManifestFile :=
       ("ordinaryNative", Json.bool (ctx.system == some `lean)),
       ("documents", Json.arr (if ctx.system.isNone then #[reportedDocumentJson `verso] else #[]))
     ]
-  let mkTrans (proj name kind : Name) (src tgt : Informal.Realizations.RealizationKey)
+  let mkTrans (proj name : Name) (kind : Informal.Translations.TranslationKind)
+      (src tgt : Informal.Realizations.RealizationKey)
       (status : String) (localComplete : Bool) : Json :=
     let trans : Informal.Translations.Translation := {
       key := ⟨proj, name⟩, kind := kind, source := #[src], target := #[tgt]
@@ -2965,7 +2966,7 @@ private def astraRound2Manifest : ManifestFile :=
       mkReal (label "verso_rocq_only") `rocq (rocqCtx `P) `proof "complete" true
     ]
     #[
-      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_rocq_only", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_rocq_only", `blueprintFixtures, `rocq, `proof⟩ "complete" true
+      mkTrans `P `verso_to_rocq .correspondence ⟨label "verso_rocq_only", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_rocq_only", `blueprintFixtures, `rocq, `proof⟩ "complete" true
     ]
     #[] #[]
   let versoLeanPlusRocqPendingDetails := mkDetails
@@ -2975,8 +2976,8 @@ private def astraRound2Manifest : ManifestFile :=
       mkReal (label "verso_lean_rocq_mixed") `rocq (rocqCtx `P) `proof "pending" false
     ]
     #[
-      mkTrans `P `verso_to_lean `correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `lean, `proof⟩ "complete" true,
-      mkTrans `P `verso_to_rocq `correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `rocq, `proof⟩ "pending" false
+      mkTrans `P `verso_to_lean .correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `lean, `proof⟩ "complete" true,
+      mkTrans `P `verso_to_rocq .correspondence ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `verso, `statement⟩ ⟨label "verso_lean_rocq_mixed", `blueprintFixtures, `rocq, `proof⟩ "pending" false
     ]
     #[] #[]
   let hiddenBodyRealKey : Informal.Realizations.RealizationKey := ⟨label "hidden_body_with_review", `proof_real, `lean, `proof⟩
@@ -3120,7 +3121,7 @@ private def astraRound2Manifest : ManifestFile :=
         ])])
       ]
     ] ++ invalidUses)
-  let crossNodeTrans := mkTrans `P `cross_prose_to_lean `correspondence
+  let crossNodeTrans := mkTrans `P `cross_prose_to_lean .correspondence
     ⟨label "cross_node_prose", `prose, `verso, `statement⟩ ⟨label "cross_node_lean", `blueprintFixtures, `lean, `proof⟩ "complete" true
   let crossNodeProseDetails := mkDetails
     #[mkReal (label "cross_node_prose") `prose (versoCtx `P) `statement "unassessed" false]
@@ -3925,19 +3926,19 @@ run_cmd Lean.Elab.Command.liftCoreM do
       {
         key := ⟨Name.mkSimple "live-audit-authored-alt-after", `authoredProofAlt, `lean, `proof⟩
         context := .forSystem `lean `blueprintFixtures
-
+        body := .planned
       },
       {
         key := blockerRealKey
         context := .forSystem `lean `blueprintFixtures
 
-        declarations := #[{ object := blockerObj, projection := .implementation }]
+        body := .materialized #[{ object := blockerObj, projection := .implementation }] #[]
       },
       {
         key := unresolvedRealKey
         context := .forSystem `lean `blueprintFixtures
 
-        declarations := #[{ object := unresolvedObj, projection := .implementation, required := #[unresolvedReqKey] }]
+        body := .materialized #[{ object := unresolvedObj, projection := .implementation, required := #[unresolvedReqKey] }] #[]
       }
     ]
     requirements := #[
@@ -4483,7 +4484,7 @@ private def partialCoverageOriginManifest : ManifestFile :=
       result := { status := .complete }, declarations := #[], documents := #[], ordinaryNative := true }
     let key : Informal.Realizations.RealizationKey := { key with format }
     let translation : Informal.Translations.Translation := {
-      key := ⟨`P, `correspondence⟩, kind := `correspondence, source := #[key], target := #[leanKey] }
+      key := ⟨`P, `correspondence⟩, kind := .correspondence, source := #[key], target := #[leanKey] }
     let report := { report with
       realizations := report.realizations.push leanModel
       translations := #[{ value := translation, result := { status := .complete } }] }
@@ -4545,7 +4546,7 @@ private def partialCoverageOriginManifest : ManifestFile :=
     expected := .check Informal.Validation.NativeLean.bodyValidator }
   let model : Informal.Realizations.Realization := {
     key, context
-    declarations := #[{ object, required := #[req.key] }] }
+    body := .materialized #[{ object, required := #[req.key] }] #[] }
   let raw : Informal.Realizations.Capture.Raw := {
     nodes := #[(node, {})], registered := ({} : NameSet).insert node, facts := [], initialIssues := #[]
     authored := #[{
@@ -4630,16 +4631,16 @@ open Informal.Realizations Informal.Translations
   let proseDoc : DocumentKey := ⟨Context.prose `P, "statement.verso"⟩
   let leanDoc : DocumentKey := ⟨Context.forSystem `lean `P, "proof.lean"⟩
   let definition : Translation := {
-    key := relation, kind := `formalization, source := #[prose], target := #[leanTarget] }
+    key := relation, kind := .formalization, source := #[prose], target := #[leanTarget] }
   let input : Input := {
     nodes := #[contribution `wireNode { label := node, title := "Coverage and correspondence" }]
     documents := #[
       contribution `wireProse { key := proseDoc, format := `verso, text := "Statement of P" },
       contribution `wireProof { key := leanDoc, format := `lean, text := "Proof of P" }]
     realizations := #[
-      contribution `proseModel { key := prose, context := proseDoc.context, documents := #[proseDoc] },
-      contribution `leanSource { key := leanSource, context := leanDoc.context, documents := #[leanDoc] },
-      contribution `leanTarget { key := leanTarget, context := leanDoc.context, documents := #[leanDoc], required := #[check] }]
+      contribution `proseModel { key := prose, context := proseDoc.context, body := .materialized #[] #[proseDoc] },
+      contribution `leanSource { key := leanSource, context := leanDoc.context, body := .materialized #[] #[leanDoc] },
+      contribution `leanTarget { key := leanTarget, context := leanDoc.context, body := .materialized #[] #[leanDoc], required := #[check] }]
     translations := #[contribution `relation definition]
     requirements := #[contribution `check { key := check, expected := .check `mock_target }] }
   let checked ← withMockEvidence input `targetPassed check

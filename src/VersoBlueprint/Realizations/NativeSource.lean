@@ -124,7 +124,7 @@ private def preparedAt (request : Request) (ranges : DeclarationRanges) (info : 
   let semantics ← semantics .implementation request.project #[request.canonical]
   return {
     canonical := request.canonical, declaration := ⟨context, request.canonical.toString⟩
-    roles, moduleName := request.moduleName, ranges
+    roles := roles.map NativeLean.NativeRole.toName, moduleName := request.moduleName, ranges
     semanticContext := semantics.toOption, statementContext := statement.toOption
     semanticDiagnostics := canonical ((match semantics with | .ok _ => #[] | .error issue => #[issue]) ++
       (match statement with | .ok _ => #[] | .error issue => #[issue])) }

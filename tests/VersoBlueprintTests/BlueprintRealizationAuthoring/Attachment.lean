@@ -20,8 +20,7 @@ def batch : Environment.AuthoredBatch := {
   realizations := #[{
     key := Owner.rocqKey, context
 
-    documents := #[source, config]
-    declarations := #[{ object := reference, projection := .statement }] }] }
+    body := .materialized #[{ object := reference, projection := .statement }] #[source, config] }] }
 
 run_cmd liftCoreM do
   let before ← Environment.stagedAuthoring

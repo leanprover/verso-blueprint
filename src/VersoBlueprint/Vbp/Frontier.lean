@@ -89,8 +89,9 @@ private def manifestRealizationClassifications (manifest : ManifestFile) : Reali
 /-- Only semantic endpoints establish a prose-to-Lean correspondence. -/
 private def isProseToLeanCorrespondence (classifications : RealizationClassifications)
     (hasCorrespondenceContract : Bool) (translationValue : Json) : Bool := Id.run do
-  let kind := (jsonStringField? translationValue "kind").getD ""
-  unless Informal.Translations.attestsCorrespondence kind.toName hasCorrespondenceContract do
+  let some kind := jsonStringField? translationValue "kind" >>= Informal.Translations.TranslationKind.ofWireName?
+    | return false
+  unless Informal.Translations.attestsCorrespondence kind hasCorrespondenceContract do
     return false
   let endpoints := (jsonArrayField? translationValue "source").getD #[] ++
     (jsonArrayField? translationValue "target").getD #[]
@@ -386,7 +387,7 @@ private def ordinaryNativeRealizationsFromReport (report : Json) : Array NativeR
     let some context := jsonField? value "context" | continue
     if jsonStringField? context "system" != some "lean" then continue
     let some key := jsonField? value "key" >>= realizationKeyId? | continue
-    unless Informal.Validation.NativeLean.isNativeRole key.role do continue
+    unless (Informal.Validation.NativeLean.NativeRole.ofName? key.role).isSome do continue
     if key.format != `lean || jsonBoolField? item "ordinaryNative" != some true then continue
     models := models.push { key, context }
   return models

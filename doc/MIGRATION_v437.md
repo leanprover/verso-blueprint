@@ -241,7 +241,8 @@ Each side of a translation needs at least one semantic endpoint with role
 gating formal target completion. A `proves` relation requires materialized,
 non-stub semantic endpoints.
 
-Declare vocabulary for intended endpoints that have yet to be materialized.
+Declare vocabulary on `Translations.Input` for intended endpoints that have yet
+to be materialized (capture-level policy authoring follows in the next N1c step).
 They block assessment and have no binding. An explicit planning stub has the
 same restrictions and retains its exact key even when classification excludes
 that role. A compatible contribution with documents or declarations at the
@@ -261,3 +262,18 @@ them, and what open requirements wait on. Read them with
 `loadManifestNode(label)` instead of parsing `assessment.details`, or query them
 with `lake exe vbp query realizations <label>` and
 `lake exe vbp query why-not-complete <label>`.
+
+## Typed realization bodies, translation kinds, and native classifications
+
+In Lean APIs, `Realization` now uses `body : RealizationBody` (`.planned` or
+`.materialized declarations documents`, rejecting empty materialized bodies at
+admission), `Translation.kind` is the closed `TranslationKind` enum
+(`.correspondence`, `.proves`, `.formalization`, `.informalization`),
+`EndpointRole.target` is renamed to `EndpointRole.semantic` (retaining the
+`"target"` JSON and `vbp-binding-sha256-v6` wire tag), and native checking uses
+the 4-constructor `DeclarationClassification` and closed `NativeRole`
+(`.statement`, `.proof`, `.implementation`). Callers previously authoring a
+custom `Translation.kind` should migrate to one of the four supported kinds
+(using `tags` for classification) and reassess saved review judgments if a
+relation's kind changes, since kind participates in content bindings. Existing
+`vbp-binding-sha256-v6` bindings and internal manifest schema 24 are unchanged.

@@ -49,38 +49,50 @@ def sourceContext : Name := `source.semanticContext
 def statementContext : Name := `source.statementContext
 def expectedContext : Name := `lean.expectedContext
 
-/-- Single source of truth for ordinary Lean declaration roles: which content
-scope they project, which native check validator they require, and which
-semantic context input they bind. -/
-structure RoleSpec where
-  projection : ContentScope
-  validator : Name
-  contextName : Name
-  deriving Repr, Inhabited, BEq, DecidableEq
+/-- Intrinsic roles supplied by a checked Lean declaration. -/
+inductive NativeRole where
+  | statement
+  | proof
+  | implementation
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq
 
-def roleSpecs : List (Name × RoleSpec) :=
-  [ (`statement, ⟨.statement, statementValidator, statementContext⟩)
-  , (`proof, ⟨.implementation, bodyValidator, sourceContext⟩)
-  , (`implementation, ⟨.implementation, bodyValidator, sourceContext⟩)
-  ]
+def NativeRole.ofName? : Name → Option NativeRole
+  | `statement => some .statement
+  | `proof => some .proof
+  | `implementation => some .implementation
+  | _ => none
+
+def NativeRole.toName : NativeRole → Name
+  | .statement => `statement
+  | .proof => `proof
+  | .implementation => `implementation
+
+def NativeRole.all : Array NativeRole := #[.statement, .proof, .implementation]
+
+def NativeRole.projection : NativeRole → ContentScope
+  | .statement => .statement
+  | .proof | .implementation => .implementation
+
+def NativeRole.validator : NativeRole → Name
+  | .statement => statementValidator
+  | .proof | .implementation => bodyValidator
+
+def NativeRole.contextName : NativeRole → Name
+  | .statement => statementContext
+  | .proof | .implementation => sourceContext
 
 /-- Select the native role that supplies a dependency on the given axis. -/
-def roleForAxis (roles : Array Name) (axis : Name) : Name :=
-  if roles.contains `implementation then `implementation
-  else if axis == `proof && roles.contains `proof then `proof
-  else `statement
+def roleForAxis (roles : Array NativeRole) (axis : Name) : NativeRole :=
+  if roles.contains .implementation then .implementation
+  else if axis == `proof && roles.contains .proof then .proof
+  else .statement
 
 /-- The implementation owns body dependencies. Its type has a statement role. -/
 def roleOwnsAxis (ownerRole axis : Name) : Bool :=
   axis == ownerRole || (ownerRole == `implementation && axis == `proof)
 
-def roleSpec? (role : Name) : Option RoleSpec :=
-  roleSpecs.lookup role
-
-def isNativeRole (role : Name) : Bool := (roleSpec? role).isSome
-
 def isNativeValidator (validator : Name) : Bool :=
-  roleSpecs.any fun (_, spec) => spec.validator == validator
+  validator == statementValidator || validator == bodyValidator
 
 end NativeLean
 

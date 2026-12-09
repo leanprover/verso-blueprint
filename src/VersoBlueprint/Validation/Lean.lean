@@ -50,10 +50,21 @@ def semanticContext (scope : ContentScope) (project : Name) (roots : Array Name)
   (← newSemanticContext) scope project roots
 
 /-- Intrinsic content and the policy used to check the declaration's statement. -/
-structure DeclarationClassification where
-  statementKind : Data.NodeKind
-  roles : Array Name
+inductive DeclarationClassification where
+  | proofValued
+  | axiomStatement
+  | statementDefinition
+  | implementation
   deriving BEq
+
+def DeclarationClassification.statementKind : DeclarationClassification → Data.NodeKind
+  | .proofValued | .axiomStatement => .theorem
+  | .statementDefinition | .implementation => .definition
+
+def DeclarationClassification.roles : DeclarationClassification → Array NativeRole
+  | .proofValued => #[.statement, .proof]
+  | .axiomStatement | .statementDefinition => #[.statement]
+  | .implementation => #[.statement, .implementation]
 
 /-- Facts from current native checking. The declaration's own named checks are
 derived from these facts when the caller binds them to an owned source selection. -/
@@ -66,7 +77,7 @@ structure CheckedDeclaration where
 def CheckedDeclaration.kind (checked : CheckedDeclaration) : Option Data.NodeKind :=
   checked.classification.map (·.statementKind)
 
-def CheckedDeclaration.roles (checked : CheckedDeclaration) : Array Name :=
+def CheckedDeclaration.roles (checked : CheckedDeclaration) : Array NativeRole :=
   (checked.classification.map (·.roles)).getD #[]
 
 private def statementDisposition (status : Data.ProvedStatus) (includesBody : Bool) :
@@ -96,15 +107,15 @@ private def CheckedDeclaration.observation (checked : CheckedDeclaration) (valid
 /-- An unclassified declaration cannot supply a passing statement check. -/
 def CheckedDeclaration.statement (checked : CheckedDeclaration) : CheckObservation :=
   checked.observation statementValidator false (checked.classification.map fun classification =>
-    statementDisposition checked.status (classification.statementKind == .definition && classification.roles == #[`statement]))
+    statementDisposition checked.status (classification matches .statementDefinition))
 
 def CheckedDeclaration.body (checked : CheckedDeclaration) : CheckObservation :=
-  checked.observation bodyValidator (checked.roles.contains `proof)
+  checked.observation bodyValidator (checked.classification == some .proofValued)
     (checked.classification.map fun _ => bodyDisposition checked.status)
 
-/-- Select the native check observation matching a declaration role spec. -/
-def CheckedDeclaration.observationFor (checked : CheckedDeclaration) (spec : RoleSpec) : CheckObservation :=
-  match spec.projection with
+/-- Select the native check observation matching an intrinsic declaration role. -/
+def CheckedDeclaration.observationFor (checked : CheckedDeclaration) (role : NativeRole) : CheckObservation :=
+  match role.projection with
   | .statement => checked.statement
   | .implementation => checked.body
 
@@ -112,15 +123,13 @@ def classifyDeclarationKind (originalKind : Option ConstantKind) (proofValued pr
     Option DeclarationClassification := do
   let kind ← originalKind
   if kind == .axiom then
-    return ⟨if proofValued || propositionValued then .theorem else .definition, #[`statement]⟩
-  if proofValued then
-    return ⟨.theorem, #[`statement, `proof]⟩
-  if propositionValued then
-    return ⟨.definition, #[`statement]⟩
-  return ⟨.definition, #[`statement, `implementation]⟩
+    return if proofValued || propositionValued then .axiomStatement else .statementDefinition
+  if proofValued then return .proofValued
+  if propositionValued then return .statementDefinition
+  return .implementation
 
 def rolesForDeclarationKind (kind : Option ConstantKind) (proofValued propositionValued : Bool) :
-    Array Name :=
+    Array NativeRole :=
   ((classifyDeclarationKind kind proofValued propositionValued).map (·.roles)).getD #[]
 
 private def declarationClassification (info : ConstantInfo) : CoreM (Option DeclarationClassification) := do
@@ -134,17 +143,8 @@ private def declarationClassification (info : ConstantInfo) : CoreM (Option Decl
     return classifyDeclarationKind originalKind proofValued (type matches .sort .zero)
 
 /-- The source projection and capture classify the same checked declaration. -/
-def declarationRoles (info : ConstantInfo) : CoreM (Array Name) := do
+def declarationRoles (info : ConstantInfo) : CoreM (Array NativeRole) := do
   return ((← declarationClassification info).map (·.roles)).getD #[]
-
-/-- Check the role inventory before a native answer can supply contracts to the evaluator. -/
-def CheckedDeclaration.rolesAgree (value : CheckedDeclaration) : Bool :=
-  let roles := value.roles
-  match value.kind with
-  | none => roles.isEmpty
-  | some .theorem => roles == #[`statement] || roles == #[`statement, `proof]
-  | some .definition => roles == #[`statement] || roles == #[`statement, `implementation]
-  | some _ => false
 
 /-- Prepare shared closure coverage for trusted native candidates. Request
 identity, kernel checks, roles and assumptions are still checked separately

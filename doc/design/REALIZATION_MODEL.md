@@ -106,8 +106,9 @@ sharing a file remain independently selected. Semantic facets and
 6. **Meaningful support.** Built-in `proves(P,S)` needs exact formal target matching
    and native completeness, or required mathematical review of that connection.
    Lint/testing alone cannot supply it. Enforce this in evaluation, not just constructors;
-   inadequate support remains unestablished with a reason. Custom kinds report only
-   contract-relative success. Every other required condition still applies: native
+   inadequate support remains unestablished with a reason. Non-`proves` kinds report
+   only contract-relative success (plus semantic target coverage for `formalization`).
+   Every other required condition still applies: native
    success cannot override a required rejection or vice versa.
 7. **Exact resolution.** Resolve the selected source or report missing, unsupported or
    ambiguous selection; never substitute another passage. Broad byte selections can
@@ -314,7 +315,7 @@ If a translation specializes or strengthens a statement, specify the intended
 direction of implication and domain restrictions; do not call every alignment
 an equivalence.
 
-For example, an edge of kind `translation`, tagged `rocq-faithful`, can select a
+For example, an edge of kind `correspondence`, tagged `rocq-faithful`, can select a
 particular Rocq statement and Lean statement. Its contract states whether the
 claimed faithfulness covers the statement, assumptions, proof structure, or some
 combination. One-to-one endpoints alone do not establish those properties. Edges

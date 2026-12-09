@@ -239,7 +239,8 @@ def checkedThrough (realizations : Array Realization) (links : Array Link) (owne
     let here := ends.any fun a => a.node == owner && a.slug == realization.slug
     let checked := ends.any fun a => a.node == owner && a.slug != realization.slug &&
       realizations.any fun r => r.slug == a.slug && r.status == "complete"
-    let attests := Translations.attestsCorrespondence link.kind.toName link.hasCorrespondenceContract
+    let attests := (Translations.TranslationKind.ofWireName? link.kind).any
+      (Translations.attestsCorrespondence · link.hasCorrespondenceContract)
     if link.status == "complete" && attests && here && checked then some link.name else none
 
 /-- The views of a node with these realizations and links, Lean first, then in
@@ -535,7 +536,7 @@ private def Index.link (index : Index) (assessed : Realizations.Report.Translati
     }
   {
     name := (value.key.name.toString (escape := false))
-    kind := (value.kind.toString (escape := false))
+    kind := value.kind.wireName
     source := value.source.map index.address
     target := value.target.map index.address
     status := statusText assessed.result.status
