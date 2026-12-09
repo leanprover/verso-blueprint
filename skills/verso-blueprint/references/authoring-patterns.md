@@ -57,6 +57,8 @@ Allowed intent values are `"regular"`, `"auxiliary"`, and `"technical"`. Author-
 
 Statement and proof dependencies are separate. Add proof-only dependencies on the `:::proof` block, not on the statement block.
 
+For cross-package dependencies, a quoted Blueprint label (such as `(uses := "target")`, `{uses "target"}[]`, or `@[blueprint (uses := ["target"])]`) always selects the consuming package's origin, even when the producer's `@[blueprint]` declaration is imported; if the consuming package has no native realization for that label, selection can fail with `missing-native-contract`. To retain the producer package's origin on `@[blueprint]`, reference the imported Lean declaration directly without quotes (for example `(uses := [Producer.target])`), or rely on inferred declaration dependencies (`autoDeps := true`), which also preserve the target declaration's origin. Check `vbp query frontier <label>` and `vbp query stats` to verify cross-package selections did not fail with `missing-native-contract` or `missing-target`.
+
 ## Metadata
 
 Follow existing metadata conventions:
@@ -112,6 +114,47 @@ pub fn ffi_helper(x: i32) -> i32 {
 ```
 ````
 
+## Compiled `@[blueprint]` Declarations And Generated Module Chapters
+
+Use `@[blueprint]` or `@[blueprint "label"]` on compiled Lean declarations to register Blueprint nodes directly from formalization modules. Projects normally set `verso.blueprint.project` in `lakefile.lean`, or per module with `set_option verso.blueprint.project "..."`:
+
+```lean
+import VersoBlueprint
+open Informal
+set_option doc.verso true
+set_option verso.blueprint.project "Example"
+
+/--
+An interpolation space based on {uses "normed-space" (intent := "technical")}[].
+See also {bpref "interpolation-example"}[the motivating example].
+-/
+@[blueprint "k-interpolation-space" (proofUses := ["completeness-lemma"])]
+def interpolationSpace : Nat := 0
+```
+
+Key `@[blueprint]` rules:
+
+- Bare `@[blueprint]` uses the declaration's qualified Lean name as its Blueprint label; `@[blueprint "label"]` assigns an explicit label.
+- Supported options include `uses`, `proofUses`, `autoDeps := true` (infer dependencies from the compiled Lean declaration), and `docstring := false` (opt a declaration's docstring out of Blueprint capture).
+- Triage metadata (`parent`, `owner`, `tags`, `effort`, `priority`, `pr_url`, `issue_url`) belongs on Blueprint statement blocks (`:::theorem`, `:::lemma_`, etc.), not on `@[blueprint]`.
+- Include a regular Lean module as a generated Blueprint chapter inside a Manual document after importing it:
+
+```lean
+{includeBlueprintModule 0 MyProject.Formalization.Interpolation (title := "Interpolation Spaces")}
+```
+
+`{includeBlueprintModule}` emits distinct labels directly owned by `@[blueprint]` in that module in first attribute-application order; transitive modules must be named and included explicitly.
+
+## Dependency Graph Block
+
+Embed the interactive dependency graph in a Manual document with `{blueprint_graph}`:
+
+```lean
+{blueprint_graph}
+{blueprint_graph (direction := LR) (pack := true)}
+{blueprint_graph (preview := hover) (previewPlacement := anchored)}
+```
+
 ## Docstrings And Prose Realizations
 
 Lean declaration docstrings attached via `@[blueprint]` or adopted via
@@ -127,6 +170,14 @@ statement takes default display precedence while both realizations remain
 independently addressable for correspondence claims and reviews. Pass
 `@[blueprint (docstring := false)]` when attaching multiple declarations to one
 node or opting a declaration's docstring out of Blueprint capture.
+
+## Pairing `vbp` With `lean-beam`
+
+When `lean-beam` (or another live Lean proof/elaboration tool) is available alongside `vbp`, keep their roles cleanly separated:
+
+- Use `lean-beam` during active proof engineering for fast incremental Lean file elaboration, goal/tactic inspection, and local declaration checks without rebuilding the entire Blueprint site.
+- Use `lake exe vbp build` and `lake exe vbp query ...` whenever you need Blueprint-level truth: cross-module dependency capture, `frontier` / `work-queue` / `prose-backlog` planning, completeness claims (`status <label>`), or HTML/PDF site generation.
+- Use `lake exe vbp serve` to inspect an already-built `_out/site` in a browser without rerunning the generator.
 
 ## Editing Checklist
 

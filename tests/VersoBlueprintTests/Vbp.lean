@@ -879,7 +879,7 @@ private def writeRawManifestOnlySite (site : System.FilePath) (manifestJson : Js
 
 private def queryExamples : List (String × List String) := [
   ("selectors", ["selectors"]),
-  ("labels", ["labels"]),
+  ("labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", ["labels"]),
   ("node <label>", ["node", "addition_assoc"]),
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
@@ -5052,5 +5052,199 @@ private def failedSelectionVisibilityManifest : ManifestFile :=
           jsonStringField? a "diagnosticCode" == some "missing-native-contract") do
     throw <| IO.userError
       s!"Edgeless prose-target failed selection mismatch: diag={edgelessDiag.compress}\nfrontier={edgelessFrontier.compress}"
+
+-- Subcommand help consistency, `vbp serve` option parsing, and filtered `vbp query labels`.
+#eval show IO Unit from do
+  -- 1. Help text coverage for every subcommand.
+  let mainHelp := VersoBlueprint.Vbp.Main.helpText
+  let discoverHelp := VersoBlueprint.Vbp.Main.discoverHelpText
+  let serveHelp := VersoBlueprint.Vbp.Main.serveHelpText
+  let queryHelp := VersoBlueprint.Vbp.Main.queryHelpText
+  let checkHelp := VersoBlueprint.Vbp.Main.checkHelpText
+  unless mainHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
+      mainHelp.contains "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
+      discoverHelp.contains "lake exe vbp discover" &&
+      serveHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
+      serveHelp.contains "--site <dir>" &&
+      serveHelp.contains "--port <n>" &&
+      queryHelp.contains "lake exe vbp query [--site <dir>] <selector>" &&
+      queryHelp.contains "Query selectors:" &&
+      queryHelp.contains "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
+      checkHelp.contains "lake exe vbp check [--site <dir>]" &&
+      checkHelp.contains "--site <dir>" do
+    throw <| IO.userError "Subcommand help texts missing expected usage lines"
+  -- 2. Subcommand help dispatch exits 0 with expected text; unknown `help <cmd>` exits 2.
+  for (argv, expected) in [
+    (["discover", "--help"], "lake exe vbp discover"),
+    (["discover", "-h"], "lake exe vbp discover"),
+    (["discover", "help"], "lake exe vbp discover"),
+    (["build", "--help"], "lake exe vbp build"),
+    (["serve", "--help"], "lake exe vbp serve [--site <dir>] [--port <n>]"),
+    (["serve", "-h"], "lake exe vbp serve [--site <dir>] [--port <n>]"),
+    (["serve", "help"], "lake exe vbp serve [--site <dir>] [--port <n>]"),
+    (["query", "--help"], "Query selectors:"),
+    (["query", "-h"], "Query selectors:"),
+    (["query", "help"], "Query selectors:"),
+    (["check", "--help"], "lake exe vbp check [--site <dir>]"),
+    (["check", "-h"], "lake exe vbp check [--site <dir>]"),
+    (["check", "help"], "lake exe vbp check [--site <dir>]"),
+    (["help", "discover"], "lake exe vbp discover"),
+    (["help", "build"], "lake exe vbp build"),
+    (["help", "serve"], "lake exe vbp serve [--site <dir>] [--port <n>]"),
+    (["help", "query"], "Query selectors:"),
+    (["help", "check"], "lake exe vbp check [--site <dir>]")
+  ] do
+    let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main argv)
+    unless code == 0 && out.contains expected do
+      throw <| IO.userError s!"Expected exit 0 and '{expected}' for `{argv}`, got code={code}, out={out}"
+  let (badHelpOut, badHelpCode) ←
+    IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main ["help", "unknown"])
+  unless badHelpCode == 2 && badHelpOut.contains "unknown command 'unknown'" do
+    throw <| IO.userError s!"Expected exit 2 for `help unknown`, got code={badHelpCode}, out={badHelpOut}"
+  let (extraHelpOut, extraHelpCode) ←
+    IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main ["help", "query", "extra"])
+  unless extraHelpCode == 2 &&
+      extraHelpOut.contains "unexpected help argument 'extra'" &&
+      !extraHelpOut.contains "unknown command 'query'" do
+    throw <| IO.userError
+      s!"Expected exit 2 reporting unexpected 'extra' for `help query extra`, got code={extraHelpCode}, out={extraHelpOut}"
+  -- 3. `parseServeOptions` validation and missing-site failure path.
+  match VersoBlueprint.Vbp.Main.parseServeOptions [] {} with
+  | .ok opts =>
+      unless opts.site == VersoBlueprint.Vbp.defaultSite && opts.port?.isNone do
+        throw <| IO.userError "Unexpected default serve options"
+  | .error err => throw <| IO.userError s!"Default serve options failed: {err}"
+  match VersoBlueprint.Vbp.Main.parseServeOptions ["--site", "_out/custom", "--port", "8123"] {} with
+  | .ok opts =>
+      unless opts.site == System.FilePath.mk "_out/custom" && opts.port? == some 8123 do
+        throw <| IO.userError "Unexpected custom serve options"
+  | .error err => throw <| IO.userError s!"Custom serve options failed: {err}"
+  for badServe in [
+    ["--site"], ["--site", "--port"], ["--site", "   "],
+    ["--port"], ["--port", "abc"], ["--port", "65536"],
+    ["--unknown"]
+  ] do
+    if (VersoBlueprint.Vbp.Main.parseServeOptions badServe {}).isOk then
+      throw <| IO.userError s!"Expected parseServeOptions to reject {badServe}"
+  let (missingServeOut, missingServeCode) ←
+    IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.serveSite ["--site", "_out/does-not-exist-vbp-test"])
+  unless missingServeCode == 1 &&
+      missingServeOut.contains "missing generated HTML directory" &&
+      missingServeOut.contains "lake exe vbp build" do
+    throw <| IO.userError
+      s!"Expected exit code 1 with build hint for missing serve site, got code={missingServeCode}, out={missingServeOut}"
+  -- 4. Filtered `vbp query labels` on `frontierRegressionManifest` (plus `kind := none` / `native-blocked`).
+  let .ok allLabels := executeQuery frontierRegressionManifest ["labels"]
+    | throw <| IO.userError "Failed unfiltered labels query"
+  let .ok proseLabels := executeQuery frontierRegressionManifest ["labels", "--state", "prose-only"]
+    | throw <| IO.userError "Failed --state prose-only query"
+  let .ok completeLabels := executeQuery frontierRegressionManifest ["labels", "--state", "complete"]
+    | throw <| IO.userError "Failed --state complete query"
+  let .ok lcbLabels := executeQuery frontierRegressionManifest ["labels", "--state", "locally-complete-blocked"]
+    | throw <| IO.userError "Failed --state locally-complete-blocked query"
+  let .ok actionableLabels := executeQuery frontierRegressionManifest ["labels", "--state", "native-actionable"]
+    | throw <| IO.userError "Failed --state native-actionable query"
+  let .ok uncapturedLabels := executeQuery frontierRegressionManifest ["labels", "--state", "uncaptured"]
+    | throw <| IO.userError "Failed --state uncaptured query"
+  let .ok aliceByDisplay := executeQuery frontierRegressionManifest ["labels", "--owner", "Alice"]
+    | throw <| IO.userError "Failed --owner Alice query"
+  let .ok aliceByLabel := executeQuery frontierRegressionManifest ["labels", "--owner", "alice"]
+    | throw <| IO.userError "Failed --owner alice query"
+  let .ok multiTag := executeQuery frontierRegressionManifest ["labels", "--tag", "nat-add", "--tag", "compiler"]
+    | throw <| IO.userError "Failed repeated --tag query"
+  let .ok multiTagEmpty := executeQuery frontierRegressionManifest ["labels", "--tag", "nat-add", "--tag", "missing-tag"]
+    | throw <| IO.userError "Failed empty repeated --tag query"
+  let .ok lemmaKind := executeQuery frontierRegressionManifest ["labels", "--kind", "Lemma"]
+    | throw <| IO.userError "Failed case-insensitive --kind Lemma query"
+  let .ok combined := executeQuery frontierRegressionManifest
+      ["labels", "--state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]
+    | throw <| IO.userError "Failed combined labels filter query"
+  let .ok nativeBlockedLabels := executeQuery failedSelectionVisibilityManifest ["labels", "--state", "native-blocked"]
+    | throw <| IO.userError "Failed --state native-blocked query"
+  let unknownKindManifest : ManifestFile := {
+    frontierRegressionManifest with
+    nodes := frontierRegressionManifest.nodes.push {
+      label := label "bodyless_unknown_kind"
+      bodyless := some { label := label "bodyless_unknown_kind", kind := none, title := "No kind" }
+      assessment := none
+    }
+  }
+  let .ok unknownKindLabels := executeQuery unknownKindManifest ["labels", "--kind", "unknown"]
+    | throw <| IO.userError "Failed --kind unknown query"
+  let labelNames (json : Json) : Array String :=
+    ((jsonArrayField? json "labels").getD #[]).filterMap (jsonStringField? · "label")
+  unless (labelNames allLabels).size > (labelNames proseLabels).size &&
+      (labelNames proseLabels).contains "nat_add_compiler_preservation" &&
+      (labelNames proseLabels).contains "nat_add_supported_lowering" &&
+      !(labelNames proseLabels).contains "nat_add_preservation_of_lowering" &&
+      labelNames completeLabels == #["nat_add_preservation_of_lowering"] &&
+      (labelNames lcbLabels).contains "validated_return" &&
+      (labelNames lcbLabels).contains "admission_closure" &&
+      (labelNames actionableLabels).contains "external_spec" &&
+      (labelNames uncapturedLabels).contains "uncaptured_node" &&
+      labelNames aliceByDisplay == #["nat_add_compiler_preservation"] &&
+      labelNames aliceByLabel == #["nat_add_compiler_preservation"] &&
+      labelNames multiTag == #["nat_add_compiler_preservation"] &&
+      (labelNames multiTagEmpty).isEmpty &&
+      (labelNames lemmaKind).contains "nat_add_supported_lowering" &&
+      !(labelNames lemmaKind).contains "nat_add_compiler_preservation" &&
+      labelNames combined == #["nat_add_compiler_preservation"] &&
+      (labelNames nativeBlockedLabels).isEmpty ==
+        (failedSelectionVisibilityManifest.nodes.all fun r =>
+          VersoBlueprint.Vbp.Internal.nodeAssessmentState r.assessment != "native-blocked") &&
+      (labelNames unknownKindLabels).contains "bodyless_unknown_kind" do
+    throw <| IO.userError s!"Filtered labels query mismatch: prose={labelNames proseLabels}, complete={labelNames completeLabels}, alice={labelNames aliceByDisplay}, combined={labelNames combined}, unknownKind={labelNames unknownKindLabels}"
+  -- 5. Invalid `labels` filters fail during `parseQueryPlan` before reading manifest.
+  for badLabels in [
+    ["labels", "--state"],
+    ["labels", "--state", "bogus"],
+    ["labels", "--state", "complete", "--state", "prose-only"],
+    ["labels", "--owner"],
+    ["labels", "--owner", "--tag"],
+    ["labels", "--owner", "Alice", "--owner", "Bob"],
+    ["labels", "--tag"],
+    ["labels", "--tag", "   "],
+    ["labels", "--kind"],
+    ["labels", "--kind", "bogus"],
+    ["labels", "--kind", "lemma", "--kind", "theorem"],
+    ["labels", "--unknown", "x"],
+    ["labels", "extra"]
+  ] do
+    if (VersoBlueprint.Vbp.parseQueryPlan badLabels).isOk then
+      throw <| IO.userError s!"Expected parseQueryPlan to reject {badLabels}"
+  -- 6. `--site` cannot hide a missing label-filter value; valid `--site` placements still work.
+  for validSitePlacement in [
+    ["--site", "_out/custom", "labels", "--kind", "lemma"],
+    ["labels", "--site", "_out/custom", "--kind", "lemma"],
+    ["labels", "--kind", "lemma", "--site", "_out/custom"]
+  ] do
+    match VersoBlueprint.Vbp.Main.parseQuerySiteOptions validSitePlacement {} with
+    | .ok opts =>
+        unless opts.site.toString == "_out/custom" && opts.rest == ["labels", "--kind", "lemma"] do
+          throw <| IO.userError s!"Unexpected parseQuerySiteOptions for {validSitePlacement}"
+    | .error err =>
+        throw <| IO.userError s!"parseQuerySiteOptions failed for {validSitePlacement}: {err}"
+  for malformedQueryWithSite in [
+    ["query", "labels", "--kind", "--site", "_out/does-not-exist-vbp-test", "lemma"],
+    ["query", "labels", "--state", "--site", "_out/does-not-exist-vbp-test", "complete"],
+    ["query", "labels", "--owner", "--site", "_out/does-not-exist-vbp-test", "Alice"],
+    ["query", "labels", "--tag", "--site", "_out/does-not-exist-vbp-test", "nat-add"]
+  ] do
+    let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main malformedQueryWithSite)
+    unless code == 2 && out.contains "got option '--site'" do
+      throw <| IO.userError
+        s!"Expected exit 2 rejecting --site as filter value for {malformedQueryWithSite}, got code={code}, out={out}"
+  -- 7. Top-level query selector typo hints & selector value-option single source of truth.
+  for sel in ["stats", "diagnostics", "prose-backlog", "selectors"] do
+    let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main [sel])
+    let hint := s!"did you mean 'lake exe vbp query {sel}'?"
+    unless code == 2 && out.contains hint do
+      throw <| IO.userError s!"Expected exit 2 with '{hint}' for `{sel}`, got code={code}, out={out}"
+  let (bogusOut, bogusCode) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main ["bogus-cmd"])
+  unless bogusCode == 2 && bogusOut.contains "unknown command 'bogus-cmd'" && !bogusOut.contains "did you mean" do
+    throw <| IO.userError s!"Unexpected output for bogus-cmd: code={bogusCode}, out={bogusOut}"
+  unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--state", "--owner", "--tag", "--kind"] &&
+      (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
+    throw <| IO.userError "Unexpected querySelectorValueOptions metadata"
 
 end Verso.VersoBlueprintTests.Vbp

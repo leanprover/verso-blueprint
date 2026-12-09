@@ -13,20 +13,34 @@ open System
 
 namespace VersoBlueprint.Vbp.Main
 
+private def discoverUsageLine : String :=
+  "lake exe vbp discover"
+
 private def buildUsageLine : String :=
   "lake exe vbp build [--output <dir>] [--pdf] [--verbose] [--serve] [--port <n>]"
 
-private def mainCommandLines : List String := [
-  "lake exe vbp discover",
-  buildUsageLine,
-  "lake exe vbp query [--site <dir>] <selector>",
+private def serveUsageLine : String :=
+  "lake exe vbp serve [--site <dir>] [--port <n>]"
+
+private def queryUsageLine : String :=
+  "lake exe vbp query [--site <dir>] <selector>"
+
+private def checkUsageLine : String :=
   "lake exe vbp check [--site <dir>]"
+
+private def mainCommandLines : List String := [
+  discoverUsageLine,
+  buildUsageLine,
+  serveUsageLine,
+  queryUsageLine,
+  checkUsageLine
 ]
 
 private def defaultHelpLines : List String := [
   "build writes _out/site",
   "--pdf builds _out/site/pdf/main.pdf from the generated TeX",
   "--verbose shows Blueprint generation phase progress during build",
+  "serve serves _out/site/html-multi without rebuilding",
   "query and check read _out/site",
   "--serve serves the generated html-multi directory after a successful build",
   "--serve --port <n> serves on a fixed port"
@@ -40,6 +54,15 @@ private def buildOptionLines : List String := [
   "--verbose           Show Blueprint generation phase progress",
   "--serve             Serve the generated html-multi directory after build",
   "--port <n>          Serve on a fixed TCP port; requires --serve"
+]
+
+private def serveOptionLines : List String := [
+  "--site <dir>        Serve an already-built site from <dir> instead of _out/site",
+  "--port <n>          Serve on a fixed TCP port instead of auto-selecting from 8000"
+]
+
+private def siteOptionLines : List String := [
+  "--site <dir>        Read generated output from <dir> instead of _out/site"
 ]
 
 private def indentHelpLine (line : String) : String :=
@@ -58,6 +81,16 @@ def helpText : String := String.intercalate "\n" <|
     "Defaults:"
   ] ++ defaultHelpLines.map indentHelpLine
 
+def discoverHelpText : String := String.intercalate "\n" [
+  "vbp discover - inspect Blueprint project configuration",
+  "",
+  "Usage:",
+  indentHelpLine discoverUsageLine,
+  "",
+  "Prints compact JSON describing the Lake package, generator entry point,",
+  "default output paths, and chapter module candidates."
+]
+
 def buildHelpText : String := String.intercalate "\n" <|
   [
   "vbp build - build a Verso Blueprint site",
@@ -67,6 +100,47 @@ def buildHelpText : String := String.intercalate "\n" <|
   "",
   "Options:"
   ] ++ buildOptionLines.map indentHelpLine
+
+def serveHelpText : String := String.intercalate "\n" <|
+  [
+  "vbp serve - serve an already-built Verso Blueprint site",
+  "",
+  "Usage:",
+  indentHelpLine serveUsageLine,
+  "",
+  "Options:"
+  ] ++ serveOptionLines.map indentHelpLine
+
+def queryHelpText : String := String.intercalate "\n" <|
+  [
+  "vbp query - query generated Verso Blueprint manifest data",
+  "",
+  "Usage:",
+  indentHelpLine queryUsageLine,
+  "",
+  "Options:"
+  ] ++ siteOptionLines.map indentHelpLine ++ [
+    "",
+    "Query selectors:"
+  ] ++ VersoBlueprint.Vbp.querySelectorLines.map indentHelpLine
+
+def checkHelpText : String := String.intercalate "\n" <|
+  [
+  "vbp check - audit persisted Verso Blueprint generated output",
+  "",
+  "Usage:",
+  indentHelpLine checkUsageLine,
+  "",
+  "Options:"
+  ] ++ siteOptionLines.map indentHelpLine
+
+def subcommandHelpText? : String → Option String
+  | "discover" => some discoverHelpText
+  | "build" => some buildHelpText
+  | "serve" => some serveHelpText
+  | "query" => some queryHelpText
+  | "check" => some checkHelpText
+  | _ => none
 
 private def printJson (json : Json) : IO Unit :=
   IO.println json.compress
@@ -339,6 +413,22 @@ def parseBuildOptions (args : List String) (opts : BuildOptions) : Except String
   | .ok opts => validateBuildOptions opts
   | .error err => .error err
 
+structure ServeOptions where
+  site : FilePath := VersoBlueprint.Vbp.defaultSite
+  port? : Option Nat := none
+
+partial def parseServeOptions : List String → ServeOptions → Except String ServeOptions
+  | [], opts => .ok opts
+  | "--site" :: dir :: args, opts => do
+      let site ← parsePathOption "--site" dir
+      parseServeOptions args { opts with site }
+  | "--site" :: [], _ => .error "missing value after --site"
+  | "--port" :: raw :: args, opts => do
+      let port ← parseTcpPort raw
+      parseServeOptions args { opts with port? := some port }
+  | "--port" :: [], _ => .error "missing value after --port"
+  | arg :: _, _ => .error s!"unknown serve option '{arg}'"
+
 structure SiteOptions where
   site : FilePath := VersoBlueprint.Vbp.defaultSite
   rest : List String := []
@@ -350,6 +440,25 @@ partial def parseSiteOptions : List String → SiteOptions → Except String Sit
       parseSiteOptions args { opts with site }
   | "--site" :: [], _ => .error "missing value after --site"
   | arg :: args, opts => parseSiteOptions args { opts with rest := arg :: opts.rest }
+
+partial def parseQuerySiteOptions (args : List String) (opts : SiteOptions := {})
+    (valueOptions : List String := []) : Except String SiteOptions :=
+  match args with
+  | [] => .ok { opts with rest := opts.rest.reverse }
+  | "--site" :: dir :: rest => do
+      let site ← parsePathOption "--site" dir
+      parseQuerySiteOptions rest { opts with site } valueOptions
+  | "--site" :: [] => .error "missing value after --site"
+  | flag :: value :: rest =>
+      if valueOptions.contains flag then
+        parseQuerySiteOptions rest { opts with rest := value :: flag :: opts.rest } valueOptions
+      else
+        let nextValueOptions :=
+          if opts.rest.isEmpty then VersoBlueprint.Vbp.querySelectorValueOptions flag
+          else valueOptions
+        parseQuerySiteOptions (value :: rest) { opts with rest := flag :: opts.rest } nextValueOptions
+  | [arg] =>
+      .ok { opts with rest := (arg :: opts.rest).reverse }
 
 private def runAttached (cmd : String) (args : Array String) : IO UInt32 := do
   let child ← IO.Process.spawn { cmd, args }
@@ -403,6 +512,8 @@ private def generateSite (opts : BuildOptions) : IO UInt32 := do
 
 private def serveScript : String := String.intercalate "\n" [
   "import functools, http.server, socketserver, sys",
+  "class ReusableTCPServer(socketserver.TCPServer):",
+  "    allow_reuse_address = True",
   "mode = sys.argv[1]",
   "requested = int(sys.argv[2])",
   "directory = sys.argv[3]",
@@ -412,7 +523,7 @@ private def serveScript : String := String.intercalate "\n" [
   "for port in ports:",
   "    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)",
   "    try:",
-  "        with socketserver.TCPServer((host, port), handler) as httpd:",
+  "        with ReusableTCPServer((host, port), handler) as httpd:",
   "            actual = httpd.server_address[1]",
   "            print(f'Preview URL: http://{host}:{actual}/', flush=True)",
   "            httpd.serve_forever()",
@@ -423,10 +534,14 @@ private def serveScript : String := String.intercalate "\n" [
   "sys.exit(1)"
 ]
 
-private def serve (output : FilePath) (port? : Option Nat) : IO UInt32 := do
-  let htmlDir := output / "html-multi"
-  if !(← htmlDir.pathExists) then
-    IO.eprintln s!"missing generated HTML directory {htmlDir}; build did not produce html-multi output"
+private def isHelpArgs : List String → Bool
+  | ["--help"] | ["-h"] | ["help"] => true
+  | _ => false
+
+private def serveDirectory (htmlDir : FilePath) (port? : Option Nat)
+    (missingHint : String) : IO UInt32 := do
+  if !(← htmlDir.isDir) then
+    IO.eprintln s!"missing generated HTML directory {htmlDir}; {missingHint}"
     pure 1
   else
     let mode := if port?.isSome then "fixed" else "auto"
@@ -434,84 +549,133 @@ private def serve (output : FilePath) (port? : Option Nat) : IO UInt32 := do
     runAttached "python3" #["-c", serveScript, mode, toString port, htmlDir.toString]
 
 def build (args : List String) : IO UInt32 := do
-  match args with
-  | ["--help"] | ["-h"] | ["help"] =>
-      IO.println buildHelpText
-      pure 0
-  | _ =>
-      match parseBuildOptions args {} with
-      | .error err =>
-          IO.eprintln err
-          pure 2
-      | .ok opts =>
-          let code ← generateSite opts
-          if code != 0 then
-            pure code
-          else if opts.serve then
-            serve opts.output opts.port?
-          else
-            pure 0
+  if isHelpArgs args then
+    IO.println buildHelpText
+    pure 0
+  else
+    match parseBuildOptions args {} with
+    | .error err =>
+        IO.eprintln err
+        pure 2
+    | .ok opts =>
+        let code ← generateSite opts
+        if code != 0 then
+          pure code
+        else if opts.serve then
+          serveDirectory (opts.output / "html-multi") opts.port?
+            "build did not produce html-multi output"
+        else
+          pure 0
+
+def serveSite (args : List String) : IO UInt32 := do
+  if isHelpArgs args then
+    IO.println serveHelpText
+    pure 0
+  else
+    match parseServeOptions args {} with
+    | .error err =>
+        IO.eprintln err
+        pure 2
+    | .ok opts =>
+        let htmlDir ← VersoBlueprint.Vbp.htmlDirForSite opts.site
+        serveDirectory htmlDir opts.port? "run `lake exe vbp build` first"
 
 def query (args : List String) : IO UInt32 := do
-  match parseSiteOptions args {} with
-  | .error err =>
-      IO.eprintln err
-      pure 2
-  | .ok opts =>
-      match VersoBlueprint.Vbp.parseQueryPlan opts.rest with
-      | .error err =>
-          IO.eprintln err
-          pure 2
-      | .ok none =>
-          printJson VersoBlueprint.Vbp.querySelectorsJson
-          pure 0
-      | .ok (some plan) =>
-          try
-            let manifest ← VersoBlueprint.Vbp.readManifestForQuery opts.site
-            printJson (plan.run manifest)
+  if isHelpArgs args then
+    IO.println queryHelpText
+    pure 0
+  else
+    match parseQuerySiteOptions args {} with
+    | .error err =>
+        IO.eprintln err
+        pure 2
+    | .ok opts =>
+        match VersoBlueprint.Vbp.parseQueryPlan opts.rest with
+        | .error err =>
+            IO.eprintln err
+            pure 2
+        | .ok none =>
+            printJson VersoBlueprint.Vbp.querySelectorsJson
             pure 0
-          catch err =>
-            IO.eprintln err.toString
-            pure 1
+        | .ok (some plan) =>
+            try
+              let manifest ← VersoBlueprint.Vbp.readManifestForQuery opts.site
+              printJson (plan.run manifest)
+              pure 0
+            catch err =>
+              IO.eprintln err.toString
+              pure 1
 
 def check (args : List String) : IO UInt32 := do
-  match parseSiteOptions args {} with
-  | .error err =>
-      IO.eprintln err
-      pure 2
-  | .ok opts =>
-      unless opts.rest.isEmpty do
-        IO.eprintln s!"unexpected check argument '{opts.rest.head!}'; check accepts only --site <dir>"
-        return 2
-      try
-        let data ← VersoBlueprint.Vbp.readPersistedGeneratedData opts.site
-        let errors := VersoBlueprint.Vbp.checkGeneratedData data ++
-          (← VersoBlueprint.Vbp.checkHtmlRoutes opts.site)
-        printJson (VersoBlueprint.Vbp.checkJsonFromErrors data errors)
-        if errors.isEmpty then pure 0 else pure 1
-      catch err =>
-        IO.eprintln err.toString
-        pure 1
+  if isHelpArgs args then
+    IO.println checkHelpText
+    pure 0
+  else
+    match parseSiteOptions args {} with
+    | .error err =>
+        IO.eprintln err
+        pure 2
+    | .ok opts =>
+        unless opts.rest.isEmpty do
+          IO.eprintln s!"unexpected check argument '{opts.rest.head!}'; check accepts only --site <dir>"
+          return 2
+        try
+          let data ← VersoBlueprint.Vbp.readPersistedGeneratedData opts.site
+          let errors := VersoBlueprint.Vbp.checkGeneratedData data ++
+            (← VersoBlueprint.Vbp.checkHtmlRoutes opts.site)
+          printJson (VersoBlueprint.Vbp.checkJsonFromErrors data errors)
+          if errors.isEmpty then pure 0 else pure 1
+        catch err =>
+          IO.eprintln err.toString
+          pure 1
 
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] =>
       IO.println helpText
       pure 0
-  | ["--help"] | ["-h"] | ["help"] =>
+  | ["--help"] | ["-h"] =>
       IO.println helpText
       pure 0
-  | "discover" :: rest =>
+  | "help" :: rest =>
       match rest with
-      | [] => discover
-      | _ =>
-          IO.eprintln "discover does not accept arguments"
+      | [] =>
+          IO.println helpText
+          pure 0
+      | [cmd] =>
+          match subcommandHelpText? cmd with
+          | some text =>
+              IO.println text
+              pure 0
+          | none =>
+              IO.eprintln s!"unknown command '{cmd}'"
+              IO.eprintln helpText
+              pure 2
+      | cmd :: extra :: _ =>
+          if (subcommandHelpText? cmd).isSome then
+            IO.eprintln s!"unexpected help argument '{extra}'; expected 'lake exe vbp help {cmd}'"
+          else
+            IO.eprintln s!"unknown command '{cmd}'"
+            IO.eprintln helpText
           pure 2
+  | "discover" :: rest =>
+      if isHelpArgs rest then
+        IO.println discoverHelpText
+        pure 0
+      else if rest.isEmpty then
+        discover
+      else
+        IO.eprintln "discover does not accept arguments"
+        pure 2
   | "build" :: rest => build rest
+  | "serve" :: rest => serveSite rest
   | "query" :: rest => query rest
   | "check" :: rest => check rest
   | cmd :: _ =>
-      IO.eprintln s!"unknown command '{cmd}'"
+      if VersoBlueprint.Vbp.hasQuerySelector cmd then
+        IO.eprintln s!"unknown command '{cmd}' (did you mean 'lake exe vbp query {cmd}'?)"
+      else
+        IO.eprintln s!"unknown command '{cmd}'"
       IO.eprintln helpText
       pure 2
 
