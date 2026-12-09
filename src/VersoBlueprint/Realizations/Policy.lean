@@ -141,8 +141,45 @@ private def overrideOf (relation : Translation) : Option Obligation := do
     else none
   return { kind, source := source.realization, target := target.base, slot }
 
-def predictedRoles (kind : NodeKind) : Array Name :=
-  if kind.isTheoremLike then #[`statement, `proof] else #[`statement]
+structure DestinationRoleFlags where
+  statement : Bool := false
+  proof : Bool := false
+  implementation : Bool := false
+  deriving Inhabited
+
+private def DestinationRoleFlags.add (flags : DestinationRoleFlags) (role : Name) : DestinationRoleFlags :=
+  if role == `statement then { flags with statement := true }
+  else if role == `proof then { flags with proof := true }
+  else if role == `implementation then { flags with implementation := true }
+  else flags
+
+structure DestinationRoles where
+  private byBase : Std.HashMap RealizationBase DestinationRoleFlags := {}
+  private predictedByNode : Std.HashMap Name DestinationRoleFlags := {}
+  deriving Inhabited
+
+def DestinationRoles.get (index : DestinationRoles) (base : RealizationBase) : DestinationRoleFlags :=
+  index.byBase[base]?.getD (index.predictedByNode[base.node]?.getD {})
+
+/-- Full classifications replace predictions. Partial observations extend the
+predicted roles, and materialized Lean roles count even at a classified base. -/
+def destinationRoles (classified : Array (RealizationBase × Array Name))
+    (observed : Std.HashMap RealizationBase (Array Name)) (nodes : Array Realizations.Node)
+    (models : Array Realization) : DestinationRoles := Id.run do
+  let predictedByNode := Std.HashMap.ofArray (nodes.map fun node =>
+    (node.label, { statement := true, proof := node.kind.isTheoremLike : DestinationRoleFlags }))
+  let full := Std.HashMap.ofArray (classified.map fun (base, roles) =>
+    (base, roles.foldl DestinationRoleFlags.add {}))
+  let predicted (base : RealizationBase) := predictedByNode[base.node]?.getD {}
+  let mut byBase := full
+  for (base, roles) in observed.toArray do
+    unless full.contains base do
+      byBase := byBase.insert base (roles.foldl DestinationRoleFlags.add (predicted base))
+  for model in models do
+    if !model.isPlanned && model.context.system == some `lean then
+      let base := model.key.base
+      byBase := byBase.insert base ((byBase[base]?.getD (predicted base)).add model.key.role)
+  return { byBase, predictedByNode }
 
 private structure ObligationData where
   targets : Array Endpoint
@@ -150,26 +187,16 @@ private structure ObligationData where
   deriving Inhabited
 
 private def obligations (input : Input) (policies : Array TranslationPolicy)
-    (observed : Std.HashMap RealizationBase (Array Name)) (models : Array Realization) :
+    (destinationRoles : DestinationRoles) (models : Array Realization) :
     Std.HashMap Obligation ObligationData := Id.run do
   let nodes := Std.HashMap.ofArray (input.nodes.map fun record => (record.value.label, record.value))
   let documents := Std.HashMap.ofArray (input.documents.map fun record => (record.value.key, record.value))
-  let objects := Std.HashMap.ofArray (input.objects.map fun record => (record.value.key, record.value.resolution))
-  let classified := Std.HashMap.ofArray input.baseClassifications
-  let hasAvailableContent (model : Realization) :=
-    !model.isPlanned && model.documents.all (fun key => documents[key]?.any (fun document => !blank document.text)) &&
-      model.declarations.all (fun decl => decl.sourceIssues.isEmpty && objects[decl.object]? == some .resolved)
-  let isAvailableProseSource (model : Realization) :=
-    model.context.system.isNone && isProseFormat model.key.format &&
-      hasAvailableContent model &&
-      model.documents.any (fun key => documents[key]?.any (isProseFormat ·.format))
+  let objects := Std.HashMap.ofArray (input.objects.map fun record => (record.value.key, record.value))
   if policies.isEmpty then return {}
   let proseSources := models.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys model =>
-    if isAvailableProseSource model then keys.insert model.key else keys
+    if proseDeliveryReady model (documents[·]?) (objects[·]?) then keys.insert model.key else keys
   let leanSources := models.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys model =>
-    if model.context.system == some `lean && hasAvailableContent model then keys.insert model.key else keys
-  let materializedLeanKeys := models.foldl (init := ({} : Std.HashSet RealizationKey)) fun keys model =>
-    if !model.isPlanned && model.context.system == some `lean then keys.insert model.key else keys
+    if model.context.system == some `lean && hasAvailableContent model (documents[·]?) (objects[·]?) then keys.insert model.key else keys
   let bySource := policies.foldl (init := ({} : Std.HashMap (Name × Name) (Array TranslationPolicy)))
     fun out policy => out.alter (policy.sourceOrigin, policy.sourceFormat) fun found =>
       some ((found.getD #[]).push policy)
@@ -192,13 +219,11 @@ private def obligations (input : Input) (policies : Array TranslationPolicy)
       match policy.kind with
       | .formalization =>
         unless proseSources.contains source do continue
-        let baseRoles := classified[target]?.getD ((observed[target]?.getD #[]) ++ predictedRoles node.kind)
-        let hasRole (role : Name) : Bool :=
-          baseRoles.contains role || materializedLeanKeys.contains (target.keyFor role)
-        if source.role == `statement && hasRole `statement then
-          let semantic := if hasRole `implementation then #[`statement, `implementation] else #[`statement]
+        let roles := destinationRoles.get target
+        if source.role == `statement && roles.statement then
+          let semantic := if roles.implementation then #[`statement, `implementation] else #[`statement]
           out := add out policy.kind source target .statement semantic policy.requireReview
-        if hasRole `proof then
+        if roles.proof then
           if source.role == `proof then
             out := add out policy.kind source target .proof #[`proof] policy.requireReview
           else if source.role == `statement && !proseSources.contains (source.base.keyFor `proof) then
@@ -219,6 +244,8 @@ private def generated (id : Json) (value : α) : Contribution α :=
 structure Expanded where
   input : Input
   diagnostics : Array Diagnostic
+  owners : Std.HashMap TranslationKey Obligation := {}
+  destinationRoles : DestinationRoles := {}
 
 private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     (coverageOnly : Std.HashSet TranslationKey) (reviews : Std.HashSet RequirementKey) : Expanded := Id.run do
@@ -306,7 +333,7 @@ private def quarantine (input : Input) (live : Std.HashSet TranslationKey)
     if let some code := subjectCode record.value.subject <|> (record.value.requirement.bind requirementCode) then
       diagnostics := diagnostics.push (diagnostic record.value.subject code record.provenance)
     else out := { out with bindingInputs := out.bindingInputs.push record }
-  return ⟨out, canonical diagnostics⟩
+  return { input := out, diagnostics := canonical diagnostics }
 
 /-- Select current obligations and overrides, quarantine obsolete authored
 records, then attach the surviving policy reviews. -/
@@ -316,12 +343,14 @@ def expand (input : Input) (policies : Array TranslationPolicy)
   unless issues.isEmpty do throw (canonical issues)
   let (models, issues) := normalizeRealizations input.realizations
   unless issues.isEmpty do throw issues
-  let obligations := obligations input policies observed models
+  let roles := destinationRoles input.baseClassifications observed (input.nodes.map (·.value)) models
+  let obligations := obligations input policies roles models
   let overrides := input.translations.foldl (init := ({} : Std.HashMap Obligation (Array (Contribution Translation))))
     fun out record => match overrideOf record.value with
       | none => out
       | some key => out.alter key fun bucket => some ((bucket.getD #[]).push record)
   let mut live := {}
+  let mut owners := {}
   let mut coverageOnly := {}
   let mut newRelations : Array (Contribution Translation) := #[]
   let mut newReviews : Std.HashMap TranslationKey (Array (Contribution Requirement)) := {}
@@ -333,6 +362,7 @@ def expand (input : Input) (policies : Array TranslationPolicy)
     if overrides.size > 1 then
       throw #[issue DiagnosticCode.ambiguousPolicyOverride obligation.key "Several explicit translations override this policy obligation"]
     let owner := overrides[0]?.getD obligation.key
+    owners := owners.insert owner obligation
     if overrides.isEmpty then
       live := live.insert owner
       if obligation.slot == .proofCoverage then coverageOnly := coverageOnly.insert owner
@@ -352,7 +382,7 @@ def expand (input : Input) (policies : Array TranslationPolicy)
   let reqs := newReviews.toArray.flatMap (·.2)
   let vocab : Vocab := { entries := input.vocab.entries ++ policies.flatMap fun policy =>
     #[⟨policy.sourceOrigin, policy.sourceFormat, #[]⟩, ⟨policy.targetOrigin, policy.targetFormat, #[]⟩] }
-  return { out with input := { out.input with translations, requirements := out.input.requirements ++ reqs, vocab } }
+  return { out with owners, destinationRoles := roles, input := { out.input with translations, requirements := out.input.requirements ++ reqs, vocab } }
 
 end Policies
 end Informal.Realizations

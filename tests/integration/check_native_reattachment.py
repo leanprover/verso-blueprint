@@ -59,6 +59,32 @@ import VersoBlueprint
 open Lean Elab Command Term Informal Realizations Validation
 open Verso Verso.Genre.Manual
 
+-- Imported PkgA registrations contain two logical project names. Neither
+-- may seed implicit policy in a fresh PkgB module.
+run_cmd liftTermElabM do
+  let env ← getEnv
+  let state := Environment.informalExt.getState env
+  unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
+    throwError "Foreign registration projects leaked into implicit policy selection"
+  let .ok snapshot ← Capture.capture | throwError "Imported projects made implicit policy ambiguous"
+  unless snapshot.policyOwners.isEmpty do throwError "A foreign project generated root policies"
+
+set_option verso.blueprint.project "OptionProject" in
+run_cmd liftTermElabM do
+  let before ← getEnv
+  try
+    let .ok _ ← Environment.configureAuthoringProject `LocalProject
+      | throwError "Could not configure the local policy project"
+    let some _ ← Environment.contribute `localProjectControl { introduces := true }
+      | throwError "Could not register the local policy project"
+    let env ← getEnv
+    let state := Environment.informalExt.getState env
+    unless (← Environment.sourceProject?) == some `LocalProject &&
+        state.rootProjects env == #[`LocalProject] do
+      throwError "Registration ignored the module-local project override"
+  finally
+    setEnv before
+
 set_option verso.blueprint.project "PkgB"
 set_option verso.blueprint.policies "[]"
 

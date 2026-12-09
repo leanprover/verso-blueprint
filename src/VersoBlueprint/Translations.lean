@@ -51,7 +51,7 @@ instance : FromJson TranslationKind where
 inductive EndpointRole where
   | semantic
   | context
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, Hashable, DecidableEq, Quote
 
 def EndpointRole.tag : EndpointRole → String
   | .semantic => "target"
@@ -221,6 +221,8 @@ def Registry.evidenceForRequirement (r : Registry) (key : RequirementKey) : Arra
 def Registry.reviewSelections (r : Registry) : Array ReviewSelection := r.reviewSelectionValues
 
 def Registry.bindingInputs (r : Registry) : Array BindingInput := r.semanticValues
+
+def Registry.object? (r : Registry) (key : ObjectKey) : Option ObjectObservation := r.objectIndex[key]?
 
 def Registry.document? (r : Registry) (key : DocumentKey) : Option Document := r.documentIndex[key]?
 
@@ -394,12 +396,29 @@ def Registry.objectReferenceIssues (r : Registry) : Array Diagnostic := Id.run d
         diagnostics := diagnostics.push <| issue DiagnosticCode.unknownDocument object.key "Missing/wrong-context source"
   return diagnostics
 
+/-- All the material selected by a realization must be available. -/
+def hasAvailableContent (model : Realization) (document? : DocumentKey → Option Document)
+    (object? : ObjectKey → Option ObjectObservation) : Bool :=
+  !model.isPlanned &&
+    model.documents.all (fun key => (document? key).any (!blank ·.text)) &&
+    model.declarations.all (fun decl =>
+      decl.sourceIssues.isEmpty && (object? decl.object).any (·.resolution == .resolved))
+
+/-- The selected material includes an available document in a supported prose format. -/
+def proseDeliveryReady (model : Realization) (document? : DocumentKey → Option Document)
+    (object? : ObjectKey → Option ObjectObservation) : Bool :=
+  isProseFormat model.key.format && hasAvailableContent model document? object? &&
+    model.documents.any (fun key => (document? key).any (isProseFormat ·.format))
+
 def Registry.realizationReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
   let mut diagnostics := #[]
   for realization in r.realizations do
     if !realization.key.base.valid || !realization.context.valid ||
         !r.nodeIndex.contains realization.key.node then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key "Missing node/context"
+    if !(expectedSystem? realization.key.format).all (· == realization.context.system) then
+      diagnostics := diagnostics.push <| issue DiagnosticCode.wrongFormatContext realization.key
+        "Realization format does not match the context system"
     if realization.body matches .materialized #[] #[] then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRealization realization.key
         "A materialized realization requires a document or declaration selection"
@@ -1116,14 +1135,10 @@ private def Registry.translationProjections (r : Registry)
         if endpoint.role != EndpointRole.semantic then none else
         let model ← r.realization? endpoint.realization
         let result ← r.subjectResults[Subject.realization endpoint.realization]?
-        let wrongFormalContext :=
-          !model.isPlanned &&
-            (model.context.system.isNone ||
-              (model.key.format == `lean && model.context.system != some `lean))
-        if wrongFormalContext then
+        if !model.isPlanned && model.context.system.isNone then
           some { result with status := .blocked, localComplete := false, diagnostics := canonical (result.diagnostics.push
-            (issue DiagnosticCode.wrongProject endpoint.realization
-              "Formalization target requires a matching formal system context")) }
+            (issue DiagnosticCode.wrongFormatContext endpoint.realization
+              "Formalization target requires a formal system context")) }
         else if result.status == Status.unassessed then
           some { result with status := .blocked, diagnostics := canonical (result.diagnostics.push
             (issue DiagnosticCode.unassessedTarget endpoint.realization "Formalization target has no assessed contract")) }
@@ -1183,9 +1198,7 @@ private def Registry.deriveSubjectResults (r : Registry) (subjects : Array Subje
   let r := { r with subjectResults := independent }
   let proseDeliveryReady : Std.HashSet RealizationKey :=
     r.realizations.foldl (init := {}) fun out model =>
-      if !model.isPlanned && model.context.system.isNone && isProseFormat model.key.format &&
-          model.documents.any (fun docKey =>
-            (r.document? docKey).any fun (doc : Document) => isProseFormat doc.format && !blank doc.text) then
+      if Translations.proseDeliveryReady model r.document? r.object? then
         out.insert model.key
       else out
   let mut subjectResults := independent
@@ -1321,6 +1334,22 @@ private def isMissingDiagnosticCode (code : String) : Bool :=
   code == DiagnosticCode.unknownDeclaration ||
   code == DiagnosticCode.unknownSubject
 
+/-- The selected judgment's standing on its own contract, independent of prerequisite closure. -/
+def Registry.reviewStandingFor (r : Registry) (key : RequirementKey) : Standing := Id.run do
+  let some req := r.requirement? key | return .unassessed
+  let .review .. := req.expected | return .unassessed
+  let some binding := r.bindingFor key | return .unassessed
+  unless (r.requirementAvailabilityFor key).any Array.isEmpty do return .unassessed
+  let .ok (some id) := r.selectedReview key | return .awaitingReview
+  let some evidence := (r.evidenceForRequirement key).find? (·.id == id)
+    | return .awaitingReview
+  match evidence.mismatch? req binding with
+  | none => return .complete
+  | some code =>
+    if code == DiagnosticCode.staleContent then return .reviewOutOfDate
+    if evidence.isApplicableNegative req binding then return .unfinished
+    return .unassessed
+
 /-- Pure derived standing for a subject using a precomputed `linked` predicate.
 Never stored in content bindings. Precedence (highest → lowest):
 1. `missing`  2. `stub`  3. `unfinished` (current applicable negative finding,
@@ -1373,22 +1402,11 @@ def Registry.standingForWith (r : Registry) (isLinked : RealizationKey → Bool)
       let reqUnavailable :=
         !(r.requirementAvailability[key]?.getD #[]).isEmpty || (r.bindingFor key).isNone
       if isReview then
-        if reqUnavailable then
-          hasUnavailable := true
-        else
-          let selectedNegative := match r.requirement? key, r.bindingFor key, r.selectedReview key with
-            | some req, some binding, .ok (some id) =>
-              (r.evidenceForRequirement key).any fun ev =>
-                ev.id == id && ev.isApplicableNegative req binding
-            | _, _, _ => false
-          if selectedNegative || loc.diagnostics.any (·.code == DiagnosticCode.reviewNotAccepted) then
-            hasUnfinished := true
-          else if loc.diagnostics.any (·.code == DiagnosticCode.validationUnavailable) then
-            hasUnavailable := true
-          else if loc.diagnostics.any (·.code == DiagnosticCode.staleContent) then
-            hasStaleReview := true
-          else
-            hasAwaitingReview := true
+        match r.reviewStandingFor key with
+        | .unfinished => hasUnfinished := true
+        | .reviewOutOfDate => hasStaleReview := true
+        | .awaitingReview => hasAwaitingReview := true
+        | _ => hasUnavailable := true
       else
         let hasApplicableFailure := match r.requirement? key, r.bindingFor key with
           | some req, some binding =>

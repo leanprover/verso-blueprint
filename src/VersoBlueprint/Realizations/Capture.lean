@@ -8,6 +8,7 @@ import VersoBlueprint.ExternalModuleSource
 import VersoBlueprint.Realizations.NativeSource
 import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Realizations.Report
+import VersoBlueprint.Realizations.Frontier
 
 /-! Capture ordinary, keyed Blueprint sources after their owning modules have
 been built. Raw registrations remain the only persistent store. This boundary
@@ -99,6 +100,9 @@ structure Snapshot where
   uses : Array SelectedUse
   private usesByNode : Std.HashMap Name (Array SelectedUse) := {}
   private ordinaryByNode : Std.HashMap Name (Array Realization) := {}
+  private ordinaryKeys : Std.HashSet RealizationKey := {}
+  policyOwners : Std.HashMap TranslationKey Policies.Obligation := {}
+  private destinationRoles : Policies.DestinationRoles := {}
   private checkedByObject : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
   hiddenUseSources : Std.HashSet RealizationKey := {}
   /-- Verified own docstring selections, including those without canonical review content. -/
@@ -194,6 +198,24 @@ def Snapshot.acceptsNativeCheck (snapshot : Snapshot) (contract : NativeCheckCon
   contract.object == checked.declaration && contract.required.any fun (key, role) =>
     let observation := checked.observationFor role
     (snapshot.registry.evidenceForRequirement key).any (·.observation == .check observation)
+
+/-- Export the exact captured use rows and compute project-wide work readiness. -/
+def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
+  let ordinaryRequirements := snapshot.ordinaryByNode.fold (fun keys _ models =>
+    (snapshot.nativeCheckContracts models).foldl (fun keys contract =>
+      if let some (key, _) := contract.required then keys.insert key else keys) keys)
+    ({} : Std.HashSet RequirementKey)
+  Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
+    source := edge.use.source
+    authoredSelector := edge.use.target
+    selectedTargets := edge.targets
+    edgePurpose := if edge.sourceContext.system.isNone then .citation else .validation
+    resolutionOutcome := { requirements := edge.requirements, diagnostic := edge.diagnostic }
+    origin := edge.use.origin
+    intent := edge.use.intent
+    defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
+    ordinaryNative := snapshot.ordinaryKeys.contains edge.use.source
+  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles
 
 private structure NativeLocalSummary where
   declarations : Array ObjectKey
@@ -369,7 +391,7 @@ structure Raw where
   projects : Array Name := #[]
   optionPolicies : Option (Array TranslationPolicy) := none
 
-def Raw.ofState (state : Environment.State) : Raw := {
+def Raw.ofState (state : Environment.State) (projects : Array Name := #[]) : Raw := {
   nodes := state.inventory.toArray
   registered := state.nodeRegistrations.toArray.foldl (init := {}) fun names (name, registrations) =>
     if SourceData.hasConceptEvidence registrations.registrations
@@ -378,8 +400,7 @@ def Raw.ofState (state : Environment.State) : Raw := {
     else names
   facts := state.factRecords
   authored := state.authoringRecords
-  projects := state.nodeRegistrations.toArray.flatMap fun (_, pending) =>
-    pending.registrations.filterMap (·.configuredProject)
+  projects
   initialIssues := Environment.authoringRecordIssues state.authoringRecords ++ state.importedConflicts.map fun conflict =>
     { code := DiagnosticCode.importedConflict, subject := conflict.label.toString, message := conflict.message } }
 
@@ -1109,16 +1130,15 @@ private def UseIndex.resolveNative (index : UseIndex) (base : RealizationBase) (
     let sourceIssue := owners.findSome? fun (_, decl) =>
       decl.sourceIssues.find? (fun diagnostic => diagnostic.code == DiagnosticCode.nativeRoleDisagreement ||
         diagnostic.code == DiagnosticCode.missingDeclaration)
+    let classified := index.checked[object]?.filter fun checked =>
+      !checked.roles.isEmpty && !checked.status.isMissing
+    let exact := if sourceIssue.isSome then predicted else
+      (classified.map fun checked => base.keyFor (NativeLean.roleForAxis checked.roles demand.axis).toName).getD predicted
     let selection : Except Diagnostic RequirementKey := do
       if let some issue := sourceIssue then throw issue
-      let some checked := index.checked[object]?
-        | throw (endpointFailure DiagnosticCode.unavailableNativeContract predicted
-            s!"No current native classification for '{object.native}'")
-      if checked.roles.isEmpty || checked.status.isMissing then
+      unless classified.isSome do
         throw (endpointFailure DiagnosticCode.unavailableNativeContract predicted
-          s!"No checked native role for '{object.native}'")
-      let role := NativeLean.roleForAxis checked.roles demand.axis
-      let exact := base.keyFor role.toName
+          s!"No current native classification for '{object.native}'")
       letI : Ord (RealizationKey × Declaration) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
       let candidates := canonical (owners.filter (·.1 == exact))
       match candidates with
@@ -1127,7 +1147,7 @@ private def UseIndex.resolveNative (index : UseIndex) (base : RealizationBase) (
       | _ => throw (endpointFailure DiagnosticCode.ambiguousNativeContract exact "Several ordinary owners provide the exact native role")
     match selection with
     | .error issue =>
-      targets := targets ++ owners.map (·.1)
+      targets := targets.push exact
       diagnostics := diagnostics.push issue
     | .ok key =>
       if let some model := key.subject.realization? then targets := targets.push model
@@ -1198,11 +1218,17 @@ private def selectUses (collected : Collected) : Except (Array Diagnostic) (Arra
   let mut byDestination : Std.HashMap (RealizationKey × Option AuthoredTarget × List RealizationKey) Nat := {}
   let mut intents : Std.HashMap (RealizationKey × RealizationKey × Bool) Data.UseIntent := {}
   for use in collected.uses do
-    let some source := index.models[use.source]? | throw #[endpointFailure "missing-use-realization"
-      use.source "An authored use requires its exact source realization"]
+    let some source := index.models[use.source]? | do
+      resolved := resolved.push {
+        use, sourceContext := { system := (expectedSystem? use.source.format).join, project := use.source.origin }
+        diagnostic := some (endpointFailure DiagnosticCode.missingUseRealization use.source
+          "An authored use requires its exact source realization") }
+      continue
     let edge := index.resolve { use, sourceContext := source.context }
     for target in edge.targets do
       let key := (use.source, target, use.origin == .manual)
+      -- Equal-authority intents for the same exact incidence are an atomic
+      -- admission error, including when the two selectors spell it differently.
       if (intents[key]?).any (· != use.intent) then
         throw #[endpointFailure DiagnosticCode.conflictingDependencyIntents use.source
           s!"Conflicting equal-authority dependency intents for {target.address}"]
@@ -1211,9 +1237,10 @@ private def selectUses (collected : Collected) : Except (Array Diagnostic) (Arra
     let pair := (use.source, unresolved, edge.targets.toList)
     if let some previous := byDestination[pair]? then
       let prior := resolved[previous]!
-      -- Preserve manual authority and choose the same selector for equivalent
-      -- equal-authority edges regardless of registration order.
-      let wins := if use.origin == prior.use.origin then compare use prior.use == .lt
+      -- Preserve manual authority. At equal authority, keep the strongest
+      -- demand even when both selectors reach the same prose statement.
+      let wins := if use.origin == prior.use.origin then
+          (compare prior.use.target.demand use.target.demand).then (compare use prior.use) == .lt
         else use.origin == .manual
       let chosen := if wins then edge else prior
       let result := { chosen with
@@ -1358,7 +1385,11 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
     input := expanded.input
     sourceDiagnostics := collected.sourceDiagnostics.addNode .anonymous expanded.diagnostics }
   let uses ← selectUses collected
-  let collected := connectUses collected uses
+  let sourceDiagnostics := uses.foldl (init := collected.sourceDiagnostics) fun diagnostics edge =>
+    if let some issue := edge.diagnostic.filter (·.code == DiagnosticCode.missingUseRealization) then
+      diagnostics.addNode edge.source #[issue]
+    else diagnostics
+  let collected := connectUses { collected with sourceDiagnostics } uses
   let collected := attachOwnTypeObservations collected
   let registry ← admitWithEvidence collected.input fun bindingFor =>
     collected.observations.mapM fun (provenance, key, observation) => do
@@ -1367,9 +1398,14 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
             code := DiagnosticCode.missingBinding, subject := key.name.toString,
             message := "Complete candidate has no contract binding", provenance := canonical #[provenance] }]
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
+  let frontierIssues := Informal.Frontier.publicKeyIssues registry
+  unless frontierIssues.isEmpty do throw frontierIssues
+  let ordinaryByNode := ordinaryNativeByNode registry.contributions
+  let ordinaryKeys := ordinaryByNode.fold (fun keys _ models =>
+    models.foldl (fun keys model => keys.insert model.key) keys) ({} : Std.HashSet RealizationKey)
   return ({
-    registry, uses
-    ordinaryByNode := ordinaryNativeByNode registry.contributions
+    registry, uses, ordinaryByNode, ordinaryKeys, policyOwners := expanded.owners
+    destinationRoles := expanded.destinationRoles
     checkedByObject := collected.nativeChecks
     hiddenUseSources := collected.hiddenUseSources
     docstringBlocks := collected.docstringBlocks
@@ -1541,12 +1577,14 @@ initialize registerTraceClass `blueprint.capture
 shared ordered recipe in observe; they are not provider-only microbenchmarks. -/
 def capture : TermElabM (Except (Array Diagnostic) Snapshot) := do
   let options ← getOptions
-  let raw := Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let env ← getEnv
+  let state := Environment.informalExt.getState env
+  let raw := Raw.ofState state (state.rootProjects env)
   let option := if options.contains `verso.blueprint.policies then some (Environment.verso.blueprint.policies.get options) else none
   let optionPolicies ← match Policies.parseOption option with
     | .ok policies => pure policies
     | .error issue => return .error #[issue]
-  let projects := raw.projects ++ (Environment.configuredProject options).toArray
+  let projects := (← Environment.sourceProject?).map (#[·]) |>.getD raw.projects
   match Policies.effective optionPolicies (raw.authored.flatMap (·.authored.policies)) projects with
   | .error issue => return .error #[issue]
   | .ok (_, fallback) =>

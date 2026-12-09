@@ -349,6 +349,8 @@
  * A realization's address: its node's label and its slug within that node.
  *
  * @typedef {Object} BlueprintRealizationAddress
+ * @property {BlueprintFrontierKey} key Exact realization key.
+ * @property {string | null} system Formal system of the endpoint, if any.
  * @property {string} node Node label.
  * @property {string} slug Realization slug, unique within the node.
  * @property {"target"|"context"} role A link endpoint's role: `target` for a semantic endpoint, `context` for one that only contributes content to the link's review.
@@ -358,6 +360,7 @@
  * A document a realization selects.
  *
  * @typedef {Object} BlueprintRealizationDocument
+ * @property {string} format Selected document format.
  * @property {string} name File name, without its directories.
  * @property {string} text Captured text, for languages other than Lean and prose; otherwise empty, since their content has its own previews.
  */
@@ -366,6 +369,9 @@
  * One realization of a node, as the registry evaluated it.
  *
  * @typedef {Object} BlueprintRealization
+ * @property {BlueprintFrontierKey} key Exact realization key.
+ * @property {string | null} system Formal system, if any.
+ * @property {boolean} planned Whether the body is planned.
  * @property {string} slug Provisional readable address within the node: `<language>.<role>`, then `-2`, `-3`… for repeats.
  * @property {string} language Realization language, such as `lean` or `verso`.
  * @property {string} project Logical project of the realization.
@@ -453,6 +459,10 @@
  * A directed relation between realizations.
  *
  * @typedef {Object} BlueprintRealizationLink
+ * @property {BlueprintFrontierTranslationKey} key Exact translation key.
+ * @property {BlueprintFrontierResult | null} coverageResult Independent coverage status, when applicable.
+ * @property {BlueprintFrontierResult | null} correspondenceResult Independent correspondence status, when applicable.
+ * @property {number} blockedByCount Number of blocking prerequisites.
  * @property {string} name Link name.
  * @property {string} kind Link kind, such as `proves` or `correspondence`.
  * @property {BlueprintRealizationAddress[]} source Source realizations.
@@ -581,9 +591,79 @@
  */
 
 /**
+ * @typedef {{node: string, origin: string, format: string}} BlueprintFrontierBase
+ */
+
+/**
+ * @typedef {{node: string, origin: string, format: string, role: string}} BlueprintFrontierKey
+ */
+
+/**
+ * @typedef {{project: string, name: string}} BlueprintFrontierTranslationKey
+ */
+
+/**
+ * @typedef {{context: {system: string | null, project: string}, native: string}} BlueprintFrontierObjectKey
+ */
+
+/**
+ * @typedef {{realization: {key: BlueprintFrontierKey}} | {declaration: {key: BlueprintFrontierKey, object: BlueprintFrontierObjectKey}} | {translation: {key: BlueprintFrontierTranslationKey}} | {claim: {key: {translation: BlueprintFrontierTranslationKey, name: string}}}} BlueprintFrontierSubject
+ */
+
+/**
+ * @typedef {{subject: BlueprintFrontierSubject, name: string}} BlueprintFrontierRequirementKey
+ */
+
+/**
+ * @typedef {{bare: {label: string, demand: "statement" | "complete"}} | {reachedBase: {base: BlueprintFrontierBase, demand: "statement" | "complete"}} | {exact: {key: BlueprintFrontierKey}}} BlueprintFrontierSelector
+ */
+
+/**
+ * @typedef {{createTarget: {target: BlueprintFrontierKey}} | {finishNative: {requirement: BlueprintFrontierRequirementKey}} | {reviewCorrespondence: {translation: BlueprintFrontierTranslationKey, requirement: BlueprintFrontierRequirementKey}}} BlueprintFrontierAction
+ */
+
+/**
+ * @typedef {"complete" | "pending" | "blocked" | "unassessed"} BlueprintFrontierStatus
+ */
+
+/**
+ * @typedef {{code: string, subject: string, message: string, provenance: Array.<{id: string, moduleName: string, source: string, generated: boolean}>}} BlueprintFrontierDiagnostic
+ */
+
+/**
+ * @typedef {{status: BlueprintFrontierStatus, localComplete: boolean, blockedByCount: number}} BlueprintFrontierResult
+ */
+
+/**
+ * @typedef {Object} BlueprintFrontierUse
+ * @property {BlueprintFrontierKey} source Exact realizing source.
+ * @property {BlueprintFrontierSelector} authoredSelector Recorded target selection.
+ * @property {BlueprintFrontierKey[]} selectedTargets Exact resolved or predicted destinations.
+ * @property {"citation" | "validation"} edgePurpose Role of this incidence in the frontier.
+ * @property {{requirements: BlueprintFrontierRequirementKey[], diagnostic: BlueprintFrontierDiagnostic | null}} resolutionOutcome Selected checks and any scoped failure.
+ * @property {"manual" | "automatic"} origin Authoring authority.
+ * @property {"regular" | "technical" | "auxiliary"} intent Dependency intent.
+ * @property {boolean} defaultVisible Whether this source is selected for concept-level navigation.
+ * @property {boolean} ordinaryNative Whether this edge is owned by an ordinary native realization.
+ * @property {Array.<{target: BlueprintFrontierKey, destination: BlueprintFrontierBase, status: BlueprintFrontierStatus, outstanding: BlueprintFrontierKey[]}>} citationChecks Readiness and incomplete roles at exact policy destinations.
+ */
+
+/**
+ * Exact captured frontier, including dependency nodes without rendered rows.
+ *
+ * @typedef {Object} BlueprintFrontierSnapshot
+ * @property {BlueprintFrontierUse[]} uses Source-owned incidences.
+ * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus}>} requirements Direct validation graph.
+ * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[]}>} relations Exact semantic relation incidences, including off-site links.
+ * @property {Array.<{action: BlueprintFrontierAction, anchors: BlueprintFrontierKey[]}>} actions Registry-computed actionable work and its exact anchors.
+ */
+
+/**
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
+ * @property {25} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.

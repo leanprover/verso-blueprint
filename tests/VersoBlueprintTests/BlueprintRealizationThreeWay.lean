@@ -339,7 +339,7 @@ run_cmd liftTermElabM do
   match admit wrongProject with
   | .error issues => ensure (issues.any (·.code == "wrong-project")) "Wrong project must be explicit"
   | .ok _ => throwError "Same-spelled source reference must not be silently rebound to another project"
-  let alternative := (⟨label, `alternativeSource, `verso, `statement⟩ : RealizationKey)
+  let alternative := (⟨label, `alternativeSource, `rocq, `statement⟩ : RealizationKey)
   let withAlternative := { input with realizations := input.realizations.push (authored `alternative {
     key := alternative, context := rocqContext,
     body := .materialized #[] #[sourceDoc, configDoc] }) }

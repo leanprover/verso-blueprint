@@ -142,7 +142,7 @@ run_cmd liftTermElabM do
   ensure (!vouches { link "complete" with kind := "proves", correspondenceComplete := false })
     "A proves link does not vouch for prose"
   let context : RealizationDisplay.Link :=
-    { link "complete" with source := #[{ node := "n", slug := "reader.statement", role := "context" }] }
+    { link "complete" with source := #[{ node := "n", slug := "reader.statement", role := .context }] }
   ensure (!vouches context)
     "A context endpoint is not vouched for"
 
@@ -371,5 +371,44 @@ run_cmd liftTermElabM do
   let some leanProof := node.realizations.find? (·.slug == "lean.proof") | throwError "Missing lean.proof"
   ensure (leanProof.requirements.any fun r => r.evidence.any fun e => e.kind == "check" && e.outcome == "passed")
     s!"Native checks record their evidence: {repr leanProof.requirements}"
+
+-- Unmet generated policy obligations do not leak as display links; met ones get readable names.
+run_cmd liftTermElabM do
+  let c {α : Type} (name : Name) (value : α) : Realizations.Contribution α :=
+    { value, provenance := { id := name, moduleName := `policyDisplayTest } }
+  let proseCtx : Realizations.Context := ⟨none, `P⟩
+  let leanCtx : Realizations.Context := ⟨some `lean, `P⟩
+  let versoKey : Realizations.RealizationKey := ⟨`pol_node, `P, `verso, `statement⟩
+  let leanKey : Realizations.RealizationKey := ⟨`pol_node, `P, `lean, `statement⟩
+  let versoDoc : Realizations.DocumentKey := ⟨proseCtx, "pol.verso"⟩
+  let leanObj : Realizations.ObjectKey := ⟨leanCtx, "P.pol"⟩
+  let polKey : Realizations.TranslationKey :=
+    ⟨`P, Realizations.policyObligationNamespace ++ `kformalization_pol⟩
+  let baseInput : Translations.Input := {
+    nodes := #[c `n { label := `pol_node, title := "Policy display node" }]
+    documents := #[c `d { key := versoDoc, format := `verso, text := "Prose" }]
+    realizations := #[c `rv { key := versoKey, context := proseCtx, body := .materialized #[] #[versoDoc] }]
+    translations := #[{
+      value := {
+        key := polKey, kind := .formalization
+        source := #[⟨versoKey, .semantic⟩], target := #[⟨leanKey, .semantic⟩] }
+      provenance := { id := `tr, moduleName := `policyDisplayTest, generated := true } }]
+    vocab := ⟨#[⟨`P, `lean, #[`statement]⟩]⟩ }
+  let .ok unmetReg := Translations.admit baseInput
+    | throwError "Unmet policy fixture rejected: {repr (Translations.admit baseInput |>.map fun _ => ())}"
+  let unmetDisplay := (RealizationDisplay.Index.build unmetReg).node `pol_node
+  ensure unmetDisplay.links.isEmpty
+    s!"Unmet generated policy obligation must not emit a display link: {repr unmetDisplay.links}"
+  let metInput : Translations.Input := { baseInput with
+    objects := #[c `o { key := leanObj, resolution := .resolved }]
+    realizations := baseInput.realizations.push (c `rl {
+      key := leanKey, context := leanCtx
+      body := .materialized #[{ object := leanObj, projection := .statement }] #[] }) }
+  let .ok metReg := Translations.admit metInput | throwError "Met policy fixture rejected"
+  let metDisplay := (RealizationDisplay.Index.build metReg).node `pol_node
+  ensure (metDisplay.links.size == 1 &&
+      metDisplay.links[0]!.key == polKey &&
+      metDisplay.links[0]!.name == "formalization (statement)")
+    s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
 
 end BlueprintRealizationDisplay

@@ -59,19 +59,23 @@ const row: BlueprintManifestNode = {
   label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null,
   realizations: { realizations: [], links: [], views: [], prerequisites: [] },
 };
+const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
+const leanKey = { ...proseKey, format: "lean" };
 // A populated realization record checks the closed string unions end to end.
 const realizedRow: BlueprintManifestNode = {
   label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null,
   realizations: {
     realizations: [{
-      slug: "verso.statement", language: "verso", project: "P", role: "statement",
+      key: proseKey, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P", role: "statement",
       declarations: [], documents: [], status: "unassessed", localComplete: false,
       requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
     }],
     links: [{
+      key: { project: "P", name: "readerCorrespondence" }, blockedByCount: 0,
+      coverageResult: null, correspondenceResult: { status: "complete", localComplete: true, blockedByCount: 0 },
       name: "readerCorrespondence", kind: "correspondence",
-      source: [{ node: "thm", slug: "verso.statement", role: "target" }],
-      target: [{ node: "thm", slug: "lean.statement", role: "context" }],
+      source: [{ key: proseKey, system: null, node: "thm", slug: "verso.statement", role: "target" }],
+      target: [{ key: leanKey, system: "lean", node: "thm", slug: "lean.statement", role: "context" }],
       status: "complete", localComplete: true, hasCorrespondenceContract: true, correspondenceComplete: true,
       reviewOutOfDate: false, reviewers: [], claims: [], requirements: [], reasons: [],
     }],
@@ -89,8 +93,32 @@ if (realizedLink) {
   void [invalidRole, invalidStatus];
 }
 const manifestFile: BlueprintManifestFile = {
+  vbpInternalSchemaVersion: 25,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],
+  frontier: {
+    uses: [{
+      source: proseKey, authoredSelector: { bare: { label: leanKey.node, demand: "complete" } },
+      selectedTargets: [leanKey], edgePurpose: "citation", resolutionOutcome: { requirements: [], diagnostic: null },
+      origin: "manual", intent: "regular", defaultVisible: true, ordinaryNative: false,
+      citationChecks: [{
+        target: leanKey, status: "pending",
+        destination: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format },
+        outstanding: [{ ...leanKey, role: "proof" }],
+      }],
+    }], requirements: [],
+    relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey] }],
+    actions: [{ anchors: [proseKey], action: { createTarget: {
+      target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
+    } } }],
+  },
 };
+const frontierAction = manifestFile.frontier.actions[0]?.action;
+if (frontierAction && "createTarget" in frontierAction) {
+  const role: string = frontierAction.createTarget.target.role;
+  // @ts-expect-error The exact target carries the destination identity.
+  const invalidDestinationRole = frontierAction.createTarget.policyDestination.role;
+  void [role, invalidDestinationRole];
+}
 for (const graph of await loadGraphs()) {
   const schemaVersion: 9 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);

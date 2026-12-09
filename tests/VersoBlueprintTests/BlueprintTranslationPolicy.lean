@@ -152,18 +152,20 @@ private def parseOptOut (json : String) : Except String PolicyOptOut :=
 
 #eval show IO Unit from do
   let proof := prose main `proof
-  let formal := Context.forSystem `lean policy.sourceOrigin
-  for (context, format) in #[(formal, `verso), (Context.prose policy.sourceOrigin, `lean)] do
+  let withProof (context : Context) (format : Name) : Input :=
     let document : DocumentKey := ⟨context, "ineligible-verso-proof"⟩
-    let input := { base with
+    { base with
       documents := base.documents.push (contribution `unavailableProofDoc {
         key := document, format, text := "Nonblank" })
       realizations := base.realizations.push (contribution `unavailableProofBody {
         key := proof, context, body := .materialized #[] #[document] }) }
-    let out ← expand input
-    let r ← registry out.input
-    expect "an ineligible Verso proof cannot suppress the coverage-only obligation"
-      ((r.translation? (key main .proof)).isNone && (r.translation? (key main .proofCoverage)).isSome)
+  let wrongContext ← expand (withProof (Context.forSystem `lean policy.sourceOrigin) `verso)
+  let .error issues := admit wrongContext.input | throw <| IO.userError "Admitted a formal-context Verso proof"
+  expect "A Verso proof requires a prose context" (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+  let out ← expand (withProof (Context.prose policy.sourceOrigin) `lean)
+  let r ← registry out.input
+  expect "A non-prose document cannot suppress the coverage-only obligation"
+    ((r.translation? (key main .proof)).isNone && (r.translation? (key main .proofCoverage)).isSome)
 
 #eval show IO Unit from do
   let statement := native main `statement
@@ -642,8 +644,12 @@ run_cmd liftTermElabM do
       (expandedAxiom.input.translations.find? (·.value.key == key axiomLabel .proof)).isNone)
     "A prose-context model staged at a lean/proof key must not establish a positive Lean proof role or emit proofCoverage"
 
-  -- Predicted Lean targets on a prose-only theorem MUST stay blocked when filled
-  -- by reviewed prose-context models (both generated obligations and explicit overrides).
+  let rejectedFormat (input : Input) : IO Unit := do
+    let .error issues := admit input | throw <| IO.userError "Admitted a realization with the wrong system"
+    expect "Known formal formats require their exact system" (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+  rejectedFormat expandedAxiom.input
+
+  -- Both generated obligations and explicit overrides reject the wrong context at admission.
   let openThm := `policyPredictedProseThm
   let openProseKey := prose openThm `statement
   let openLeanStmt := native openThm `statement
@@ -682,36 +688,13 @@ run_cmd liftTermElabM do
       requirements := #[
         { key := fakeStmtReq, expected := .review `statement_correspondence `MockReviewer },
         { key := fakeProofReq, expected := .review `statement_correspondence `MockReviewer }] } }
-  let state2 ← captureRaw { rawBase with authored := #[stageFakeRecord] }
-  let some fakeStmtBinding := state2.registry.bindingFor fakeStmtReq | throwError "Missing fakeStmtReq binding"
-  let some fakeProofBinding := state2.registry.bindingFor fakeProofReq | throwError "Missing fakeProofReq binding"
-  verify ((state2.registry.coverageResult stmtObl).any (·.status == .blocked) &&
-      (state2.registry.coverageResult proofCovObl).any (·.status == .blocked))
-    "Staging prose-context models at predicted Lean keys must stay blocked"
-  -- State 3: Approving both prose reviews STILL keeps coverage and aggregate translations blocked.
-  let approveFakeRecord : Environment.AuthoringRecord := { stageFakeRecord with
-    authored := { stageFakeRecord.authored with
-      reviews := #[
-        { id := `approveFakeStmt, requirement := fakeStmtReq, binding := fakeStmtBinding
-          observation := { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .passed } },
-        { id := `approveFakeProof, requirement := fakeProofReq, binding := fakeProofBinding
-          observation := { criterion := `statement_correspondence, reviewer := `MockReviewer, outcome := .passed } }]
-      reviewSelections := #[
-        { requirement := fakeStmtReq, judgment := some `approveFakeStmt },
-        { requirement := fakeProofReq, judgment := some `approveFakeProof }] } }
-  let state3 ← captureRaw { rawBase with authored := #[approveFakeRecord] }
-  verify ((state3.registry.resultFor (.realization openLeanStmt)).complete &&
-      (state3.registry.resultFor (.realization openLeanProof)).complete &&
-      (state3.registry.coverageResult stmtObl).any (fun res =>
-        res.status == .blocked && !res.localComplete && hasIssue res DiagnosticCode.wrongProject) &&
-      (state3.registry.coverageResult proofCovObl).any (fun res =>
-        res.status == .blocked && !res.localComplete && hasIssue res DiagnosticCode.wrongProject) &&
-      (state3.registry.resultFor (.translation stmtObl)).status == .blocked &&
-      !(state3.registry.resultFor (.translation stmtObl)).localComplete &&
-      (state3.registry.resultFor (.translation proofCovObl)).status == .blocked &&
-      !(state3.registry.resultFor (.translation proofCovObl)).localComplete)
-    "Approved prose reviews on prose-context targets at predicted Lean keys must never complete Lean coverage"
-  -- Also verify an explicit formalization override targeting those prose-context keys stays blocked.
+  let rejectRaw (raw : Capture.Raw) : Lean.Elab.Term.TermElabM Unit := do
+    let plan := Capture.plan raw
+    let .ok observations ← Capture.observe plan | throwError "Could not observe the wrong-context control"
+    let .error issues := Capture.evaluate plan observations | throwError "Capture admitted a wrong-context target"
+    verify (issues.any (·.code == DiagnosticCode.wrongFormatContext))
+      "Capture rejects prose supplied under a Lean key"
+  rejectRaw { rawBase with authored := #[stageFakeRecord] }
   let fakeOverrideKey : TranslationKey := ⟨policy.targetOrigin, `fakeProseOverride⟩
   let fakeOverrideRecord : Environment.AuthoringRecord := {
     provenance := { id := `fakeOverrideStage, moduleName := ← getMainModule, source := "fake override" }
@@ -721,11 +704,12 @@ run_cmd liftTermElabM do
         key := fakeOverrideKey, kind := .formalization
         source := #[⟨openProseKey, .semantic⟩]
         target := #[⟨openLeanStmt, .semantic⟩] }] } }
-  let state3Override ← captureRaw { rawBase with authored := #[approveFakeRecord, fakeOverrideRecord] }
-  verify ((state3Override.registry.coverageResult fakeOverrideKey).any (fun res =>
-        res.status == .blocked && !res.localComplete && hasIssue res DiagnosticCode.wrongProject) &&
-      (state3Override.registry.resultFor (.translation fakeOverrideKey)).status == .blocked &&
-      !(state3Override.registry.resultFor (.translation fakeOverrideKey)).localComplete)
-    "An explicit formalization override targeting a prose-context Lean key must stay blocked"
+  rejectRaw { rawBase with authored := #[stageFakeRecord, fakeOverrideRecord] }
+  let rocq := { axiomLeanProofKey with format := `rocq }
+  let (doc, model) := documentModel axiomLeanProofKey "Lean material"
+  rejectedFormat {
+    nodes := axiomInput.nodes, documents := #[doc]
+    realizations := #[{ model with value.key := rocq }]
+    vocab := ⟨#[⟨rocq.origin, rocq.format, #[rocq.role]⟩]⟩ }
 
 end VersoBlueprintTests.BlueprintTranslationPolicy

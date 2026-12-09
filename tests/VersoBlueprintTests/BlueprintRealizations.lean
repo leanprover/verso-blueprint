@@ -45,7 +45,7 @@ def expect (label : String) (condition : Bool) : IO Unit :=
   let .error issues := admit {
     nodes := #[contribution `node { label := key.node, title := "Role control" }]
     realizations := #[contribution `model {
-      key := { key with role := .anonymous }, context := ⟨none, `project⟩, body := .planned }]
+      key := { key with role := .anonymous }, context := Context.forSystem `lean `project, body := .planned }]
   } | throw <| IO.userError "An empty realization role was admitted"
   expect "empty roles use the role diagnostic" (issues.map (·.code) == #[DiagnosticCode.invalidRole])
 

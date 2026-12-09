@@ -210,6 +210,8 @@ structure State where
   nextCount : Nat := 1
   /-- Every label's registrations and provenance, including rejected imports. -/
   nodeRegistrations : NameMap NodeRegistrations := {}
+  /-- Configured projects indexed by the module that produced the registration. -/
+  projectsByModule : NameMap (Array Name) := {}
   /-- Complete selected-fact evidence, newest first. Reverse for assembly so
   declaration presentation follows registration order, including imported evidence. -/
   factRecords : List Record := []
@@ -322,6 +324,21 @@ def State.installNode (state : State) (label : Label) (node : NodeInventory) : S
 def insertFacts (facts records : List Record) : List Record :=
   facts.foldl (fun records record => collector.insert record records) records
 
+private def State.recordProjects (state : State) (moduleName : Name)
+    (registrations : Array SourceData.Registration) : State :=
+  let projects := registrations.filterMap (·.configuredProject)
+  if projects.isEmpty then state else
+    let known := projects.foldl pushUnique (state.projectsByModule.getD moduleName #[])
+    { state with projectsByModule := state.projectsByModule.insert moduleName known }
+
+/-- An imported module contributes a fallback project only within the root Lake package. -/
+def State.rootProjects (state : State) (env : Lean.Environment) : Array Name :=
+  state.projectsByModule.toArray.flatMap fun (moduleName, projects) =>
+    if moduleName == env.mainModule || (env.getModulePackage?.isSome &&
+        (env.getModuleIdx? moduleName).bind env.getModulePackageByIdx? == env.getModulePackage?) then
+      projects
+    else #[]
+
 /-- Assemble all ordinary stores before publishing any of them. -/
 def State.addNode (state : State) (label : Label) (moduleName : Name)
     (incoming : SourceData.Registration) (facts : List Record) : Except (Array String) (State × NodeInventory) := do
@@ -329,7 +346,7 @@ def State.addNode (state : State) (label : Label) (moduleName : Name)
   let pending := previous.append moduleName moduleName #[incoming] facts true
   let records := insertFacts facts state.factRecords
   let node ← assembleNode label pending records.reverse
-  return ({ state.installNode label node with
+  return ({ (state.installNode label node).recordProjects moduleName #[incoming] with
     nodeRegistrations := state.nodeRegistrations.insert label pending
     factRecords := records
     localFactRecords := insertFacts facts state.localFactRecords }, node)
@@ -352,7 +369,7 @@ def State.collectImportedEntry (state : State) : Entry → State
   | .node label ownerModule contributor contributions facts =>
     let pending := (state.nodeRegistrations.getD label {}).append ownerModule contributor contributions facts false
     let records := insertFacts facts state.factRecords
-    { state with
+    { state.recordProjects contributor contributions with
       nodeRegistrations := state.nodeRegistrations.insert label pending
       factRecords := records
       }
@@ -426,7 +443,8 @@ def configureAuthoringProject (project : Name) : CoreM (Except (Array Realizatio
   modify fun state => { state with authoringProject? := some (moduleName, project) }
   return .ok ()
 
-private def sourceProject? : CoreM (Option Name) := do
+/-- The module-local override takes precedence over the Lake or command option. -/
+def sourceProject? [Monad n] [MonadEnv n] [MonadOptions n] : n (Option Name) := do
   let moduleName ← getMainModule
   let state := informalExt.getState (← getEnv)
   if let some (owner, project) := state.authoringProject? then
@@ -544,7 +562,7 @@ attribute. An attribute cannot publish after reporting a newly found import conf
 private def commitContribution (label : Label) (contribution : SourceData.Registration) (facts : List Record)
     (attributeGuard : Option (m Bool) := none) : m (Option NodeInventory) := do
   let contribution := { contribution with
-    configuredProject := contribution.configuredProject <|> configuredProject (← getOptions) }
+    configuredProject := contribution.configuredProject <|> (← sourceProject?) }
   reportImportedConflicts
   let mainModule ← getMainModule
   let state := informalExt.getState (← getEnv)

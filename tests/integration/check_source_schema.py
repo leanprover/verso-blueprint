@@ -64,6 +64,10 @@ def main() -> int:
         with_status["previews"][primary_index]["codeData"]["externalDecls"][0]["provedStatus"] = status
         validator.validate(with_status)
 
+    with_frontier = deepcopy(manifest)
+    with_frontier["frontier"] = fixture["frontier"]
+    validator.validate(with_frontier)
+
     rejection_count = 0
 
     def reject(name, invalid):
@@ -74,6 +78,22 @@ def main() -> int:
             rejection_count += 1
             return
         raise AssertionError(f"Schema accepted {name}")
+
+    invalid = deepcopy(with_frontier)
+    del invalid["frontier"]["actions"][0]["action"]["createTarget"]["target"]["role"]
+    reject("createTarget without an exact role", invalid)
+    invalid = deepcopy(with_frontier)
+    invalid["frontier"]["actions"][0]["action"]["createTarget"]["policyDestination"] = {}
+    reject("obsolete createTarget policy destination", invalid)
+    invalid = deepcopy(with_frontier)
+    del invalid["frontier"]["relations"][0]["target"][0]["role"]
+    reject("relation incidence without an exact role", invalid)
+    invalid = deepcopy(with_frontier)
+    invalid["frontier"]["uses"][1]["authoredSelector"]["reachedBase"]["demand"] = "proof"
+    reject("unknown reached-base demand", invalid)
+    invalid = deepcopy(with_frontier)
+    invalid["frontier"]["requirements"][0]["status"] = "finished"
+    reject("non-wire requirement status", invalid)
 
     def status_payload(data):
         target = data["previews"][primary_index]["codeData"]["externalDecls"][0]

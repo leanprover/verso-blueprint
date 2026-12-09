@@ -596,6 +596,29 @@ run_cmd liftTermElabM do
     | throwError "Missing the dependency spelling control"
   let implicitUse := { originalUse with target := .bare helper .complete }
   let explicitUse := { originalUse with target := .reachedBase ⟨helper, `iris_v1, `lean⟩ .complete }
+  let statementDemand := { implicitUse with target := .bare helper .statement }
+  let withUses (raw : Capture.Raw) (uses : Array AuthoredUse) :=
+    { raw with nodes := raw.nodes.map fun (label, node) => (label, if label == iris then { node with uses } else node) }
+  let failedPlan := Capture.plan (withUses irisRaw #[statementDemand])
+  let observations ← obtain (← Capture.observe failedPlan)
+  let failedChecks := observations.checks.map fun row =>
+    if row.request.witness.native == (``irisHelperV1).toString then
+      { row with result := row.result.map fun checked => { checked with classification := some .implementation } }
+    else row
+  let failed ← obtain (Capture.evaluate failedPlan { observations with checks := failedChecks })
+  let #[failedEdge] := failed.uses.filter (·.source == iris) | throwError "Missing the rejected native use"
+  ensure (failedEdge.targets == #[⟨helper, `iris_v1, `lean, `statement⟩] &&
+    failedEdge.diagnostic.any (·.code == DiagnosticCode.nativeRoleDisagreement))
+    "A failed statement-demand use must preserve its diagnostic without inventing a proof destination"
+  let absentSource := { statementDemand with source.origin := `absentEdition }
+  let scopedSnapshot ← capture (withUses irisRaw #[absentSource])
+  ensure (scopedSnapshot.uses.any (fun edge => edge.use == absentSource && edge.targets.isEmpty &&
+      edge.requirements.isEmpty && edge.diagnostic.any (·.code == DiagnosticCode.missingUseRealization)) &&
+    scopedSnapshot.sourceDiagnostics.nodes.any (fun (node, diagnostic) =>
+      node == iris && diagnostic.code == DiagnosticCode.missingUseRealization) &&
+    (scopedSnapshot.registry.resultForRequirement v2).complete)
+    "An absent use source must stay scoped and preserve the unrelated native contract"
+
   let conflicting := { explicitUse with intent := .technical }
   let replaceUses (uses : Array AuthoredUse) := { irisRaw with nodes := irisRaw.nodes.map fun (label, node) =>
     (label, if label == iris then { node with uses } else node) }

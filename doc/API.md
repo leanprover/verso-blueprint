@@ -777,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 26. Manifest readers check the
+The internal manifest schema is version 25. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -792,6 +792,18 @@ source-backed bodyless external-markup nodes. Entry- and node-level helpers
 `Entry.matchesCode` provide
 the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
+
+The manifest’s `frontier` contains exact-key `uses`, the direct requirement
+graph (`key`, `prerequisites`, and `status`), minimal semantic relation
+incidences, and typed `actions` with exact anchors. The existing display rows
+carry the independent `coverageResult` and `correspondenceResult` projections.
+`vbp query frontier <label>` follows these identities across rendered and
+off-site nodes. Each `path` step identifies its source and target by realization
+or requirement key, including hops through translation and claim reviews.
+A `create-target` action carries its exact `target`. A missing policy
+destination is `pending` for an on-site citation and `unassessed` for an
+off-site citation without evidence. A citation check's `outstanding` lists the
+exact destination roles that still need to complete.
 
 ```lean
 import VersoBlueprint.PreviewManifest

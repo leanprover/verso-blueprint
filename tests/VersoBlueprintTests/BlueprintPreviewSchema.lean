@@ -150,8 +150,9 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 26 &&
+        manifestInternalSchemaVersion == 25 &&
         fileProps.contains "nodes" &&
+        fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
@@ -563,3 +564,35 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
     throw <| IO.userError "Declared custom group metadata did not supersede undeclared fallback"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSchema
+
+section FrontierRoundTrip
+open Lean Informal.Frontier Informal.Realizations Informal.Translations Informal.Validation
+
+private def checkWire [ToJson α] [FromJson α] [BEq α] (value : α) : Bool :=
+  (fromJson? (α := α) (toJson value)).toOption == some value
+
+#guard
+  let context := Context.forSystem `lean `Port.Project
+  let object : ObjectKey := ⟨context, "Port.native"⟩
+  let realization : RealizationKey := ⟨.mkSimple "thm:key", `Port.Project, `lean, `proof⟩
+  let translation : TranslationKey := ⟨`Port.Project, `blueprint.policy.«a.b»⟩
+  let claim : ClaimKey := ⟨translation, `claim⟩
+  let diagnostic : Diagnostic := {
+    code := "test", subject := "wire", message := "detail"
+    provenance := #[{ id := `producer, moduleName := `Fixture, source := "test", generated := true }] }
+  let requirements : Array RequirementKey :=
+    #[.realization realization, .declaration realization object, .translation translation, .claim claim].map
+      (fun subject => ⟨subject, `contract⟩)
+  checkWire context && checkWire (Context.prose `Port.Project) && checkWire object &&
+    checkWire realization && checkWire translation && checkWire claim && checkWire diagnostic &&
+    requirements.all (fun key => checkWire key.subject && checkWire key) &&
+    #[Status.complete, .blocked, .pending, .unassessed].all (fun status =>
+      checkWire status && checkWire ({ status, blockedBy := requirements, diagnostics := #[diagnostic] } : Result)) &&
+    checkWire EndpointRole.semantic && checkWire EndpointRole.context &&
+    toJson EndpointRole.semantic == .str "target" &&
+    checkWire (Action.createTarget realization) &&
+    toJson (Action.createTarget realization) == Json.mkObj [("createTarget", Json.mkObj [("target", toJson realization)])] &&
+    checkWire (Action.finishNative requirements[1]!) &&
+    checkWire (Action.reviewCorrespondence translation requirements[3]!)
+
+end FrontierRoundTrip

@@ -73,10 +73,10 @@ def mainDependentStatementCheck : RequirementKey :=
   ⟨.declaration mainDependentStatement mainDependentObject, `statement⟩
 def mainDependentProofCheck : RequirementKey :=
   ⟨.declaration mainDependentProof mainDependentObject, `proof⟩
-def unfinishedAlternativeBase : RealizationBase := ⟨label, `authoredAlternative, `lean⟩
+def unfinishedAlternativeBase : RealizationBase := ⟨label, `authoredAlternative, `rocq⟩
 def unfinishedAlternativeProof : RealizationKey := unfinishedAlternativeBase.keyFor `proof
 def unfinishedAlternativeDocument : DocumentKey :=
-  ⟨⟨some `rocq, project⟩, "tests/fixtures/realizations/rocq/Flag.v"⟩
+  ⟨Context.forSystem `rocq project, "tests/fixtures/realizations/rocq/Flag.v"⟩
 def unfinishedAlternativeCheck : RequirementKey :=
   ⟨.realization unfinishedAlternativeProof, `localCheck⟩
 def unfinishedAlternative : Realization := {

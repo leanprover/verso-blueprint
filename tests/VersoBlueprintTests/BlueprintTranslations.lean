@@ -1097,7 +1097,7 @@ def withMissingProofHelper : IO Input := do
   let siblingRegistry ← registry withSibling
   expect "selection: adding a sibling obligation does not stale the local review"
     (siblingRegistry.bindingFor reviewKey == before.bindingFor reviewKey)
-  let noteKey := (⟨leanKey.node, `unselected_notes, `verso, `account⟩ : RealizationKey)
+  let noteKey := (⟨leanKey.node, `unselected_notes, `lean, `account⟩ : RealizationKey)
   let noteModel : Informal.Realizations.Realization := {
     key := noteKey
 

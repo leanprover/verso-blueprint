@@ -63,15 +63,16 @@ Condition: no Lean code, and a prerequisite is unfinished. It uses
 {uses "status_sorry"}[].
 :::
 
-:::theorem "status_local_complete_prerequisite_open" (parent := "status_group")
-Condition: this block's own Lean code is complete, but a prerequisite has no
-Lean code. It uses {uses "status_statement_only"}[].
-:::
-
-```lean "status_local_complete_prerequisite_open"
+```internal
+@[blueprint "status_local_complete_prerequisite_open" (uses := ["status_statement_only"])]
 theorem statusLocalComplete : True := by
   trivial
 ```
+
+:::theorem "status_local_complete_prerequisite_open" (parent := "status_group") (lean := "statusLocalComplete")
+Condition: this block's own Lean code is complete, but a prerequisite has no
+Lean code. It uses {uses "status_statement_only"}[].
+:::
 
 :::theorem "status_fully_closed" (parent := "status_group")
 Condition: this block and every prerequisite have complete Lean code. It uses

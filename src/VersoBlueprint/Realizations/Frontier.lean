@@ -1,0 +1,195 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+import VersoBlueprint.Realizations.Policy
+
+namespace Informal.Frontier
+
+open Lean Realizations Translations Validation
+
+inductive EdgePurpose where
+  | citation
+  | validation
+  deriving Inhabited, Repr, BEq, ToJson, FromJson
+
+structure Resolution where
+  requirements : Array RequirementKey := #[]
+  diagnostic : Option Diagnostic := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Status of this citation at the exact destination of a policy target. -/
+structure CitationCheck where
+  target : RealizationKey
+  destination : RealizationBase
+  status : Status
+  /-- Exact destination roles whose contracts have yet to complete. -/
+  outstanding : Array RealizationKey := #[]
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
+/-- An authored incidence with its exact captured resolution. A failed
+selection can still carry individually identified prerequisite contracts. -/
+structure UseEdge where
+  source : RealizationKey
+  authoredSelector : AuthoredTarget
+  selectedTargets : Array RealizationKey
+  edgePurpose : EdgePurpose
+  resolutionOutcome : Resolution
+  origin : Data.UseOrigin
+  intent : Data.UseIntent
+  defaultVisible : Bool
+  ordinaryNative : Bool := false
+  citationChecks : Array CitationCheck := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+inductive Action where
+  | createTarget (target : RealizationKey)
+  | finishNative (requirement : RequirementKey)
+  | reviewCorrespondence (translation : TranslationKey) (requirement : RequirementKey)
+  deriving Inhabited, Repr, BEq, Ord, DecidableEq, Hashable, ToJson, FromJson
+
+/-- Exact anchors keep actions reachable even for helpers without rendered rows. -/
+structure ActionRow where
+  action : Action
+  anchors : Array RealizationKey
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
+structure RequirementRow where
+  key : RequirementKey
+  prerequisites : Array RequirementKey
+  status : Status
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- Semantic relation endpoints needed by the walk, including off-site links. -/
+structure RelationIncidence where
+  key : TranslationKey
+  kind : TranslationKind
+  source : Array RealizationKey
+  target : Array RealizationKey
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- The project-wide incidence and requirement graph. Rendered realization and
+relation results live on the existing per-node display rows. -/
+structure Snapshot where
+  uses : Array UseEdge := #[]
+  requirements : Array RequirementRow := #[]
+  relations : Array RelationIncidence := #[]
+  actions : Array ActionRow := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- The CLI joins these identities after decoding the manifest. Reject names
+whose display encoding would redirect the join to another typed identity. -/
+def publicKeyIssues (registry : Registry) : Array Diagnostic := Id.run do
+  let check {α : Type} [ToJson α] [FromJson α] [BEq α] (key : α) : Option Diagnostic :=
+    let json := toJson key
+    if (fromJson? (α := α) json).toOption == some key then none
+    else some {
+      code := DiagnosticCode.unsupportedPublicFrontierKey, subject := json.compress
+      message := "A frontier identity must round-trip through JSON" }
+  return canonical (registry.translations.filterMap (check ·.key) ++ registry.requirements.filterMap (check ·.key))
+
+private def creationTargets (r : Registry) (relation : Translation)
+    (obligation : Policies.Obligation) : Array RealizationKey := Id.run do
+  let some coverage := r.coverageResult relation.key | return #[]
+  unless coverage.status == .blocked && coverage.blockedBy.isEmpty do return #[]
+  let available (endpoint : Endpoint) :=
+    let subject := Subject.realization endpoint.realization
+    (r.contentAvailabilityFor subject).any (fun c => !c.unmaterialized && c.sourceIssues.isEmpty) &&
+      !([Standing.missing, .stub].contains (r.standingFor subject))
+  unless relation.source.all available do return #[]
+  let mut missing := #[]
+  for endpoint in relation.target do
+    let key := endpoint.realization
+    let stood := r.standingFor (.realization key)
+    if stood == .missing || stood == .stub then
+      if endpoint.role != .semantic || key.base != obligation.target ||
+          !(r.realization? key).all (·.isPlanned) then return #[]
+      missing := missing.push key
+    else
+      unless available endpoint do return #[]
+      if endpoint.role == .semantic then
+        match obligation.kind with
+        | .formalization =>
+          unless (r.realization? key).any (·.context.system.isSome) &&
+              (r.resultFor (.realization key)).complete do return #[]
+        | .informalization =>
+          unless (r.realization? key).any (fun model => proseDeliveryReady model r.document? r.object?) do
+            return #[]
+  if (r.correspondenceResult relation.key).isNone &&
+      relation.required.any (fun key => !(r.resultForRequirement key).complete) then return #[]
+  return missing
+
+private def citationCheck (r : Registry) (roles : Policies.DestinationRoleFlags)
+    (edge : UseEdge) (target : RealizationKey) (destination : RealizationBase) : CitationCheck :=
+  let sameOrigin := match edge.authoredSelector with
+    | .bare .. => true
+    | .exact key => key.origin == edge.source.origin
+    | .reachedBase base _ => base.origin == edge.source.origin
+  let onsite := sameOrigin && edge.selectedTargets.any fun key =>
+    key.origin == edge.source.origin && (r.realization? key).any (! ·.isPlanned)
+  let roles := #[`statement] ++ (if roles.implementation then #[`implementation] else #[]) ++
+    (if roles.proof && edge.authoredSelector.demand == .complete then #[`proof] else #[])
+  let keys := roles.map destination.keyFor
+  let outstanding := canonical (keys.filter fun key => !(r.resultFor (.realization key)).complete)
+  let status :=
+    if outstanding.isEmpty then .complete
+    else if onsite || keys.any (fun key =>
+      (r.realization? key).any (! ·.isPlanned) && (r.resultFor (.realization key)).status != .unassessed) then .pending
+    else .unassessed
+  { target, destination, status, outstanding }
+
+/-- Compute readiness once from admitted facts. Traversal and query code only
+follow exact keys and present these decisions. -/
+def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet RequirementKey)
+    (owners : Std.HashMap TranslationKey Policies.Obligation := {})
+    (roles : Policies.DestinationRoles := Policies.destinationRoles
+      r.contributions.baseClassifications {} r.nodes r.realizations) : Snapshot := Id.run do
+  let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
+    (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
+      if edge.edgePurpose == .citation then
+        out.alter edge.source fun found => some ((found.getD #[]).push (i, edge))
+      else out
+  let mut uses := uses
+  let mut actions := #[]
+  let mut requirements := #[]
+  for req in r.requirements do
+    let result := r.resultForRequirement req.key
+    requirements := requirements.push { key := req.key, prerequisites := req.prerequisites, status := result.status }
+    if let .declaration key _ := req.key.subject then
+      -- A pending native contract has an available provider and every direct
+      -- prerequisite is closure-complete. Otherwise the Registry returns blocked.
+      if ordinary.contains req.key && result.status == .pending then
+        actions := actions.push { action := .finishNative req.key, anchors := #[key] }
+    if let some owner := req.key.subject.translation? then
+      if let some relation := r.translation? owner then
+        if [Standing.awaitingReview, .reviewOutOfDate].contains (r.reviewStandingFor req.key) then
+          let anchors := (relation.source ++ relation.target).filterMap fun endpoint =>
+            if endpoint.role == .semantic then some endpoint.realization else none
+          actions := actions.push { action := .reviewCorrespondence owner req.key, anchors }
+  for (owner, obligation) in owners.toArray do
+    let some relation := r.translation? owner | continue
+    let sources := match obligation.slot with
+      | .statement => #[obligation.source]
+      | .proof | .proofCoverage => canonical #[obligation.source, obligation.source.base.keyFor `statement]
+    let edges := sources.flatMap fun source => bySource[source]?.getD #[]
+    for target in creationTargets r relation obligation do
+      let mut ready := true
+      for (i, edge) in edges do
+        let destination := { obligation.target with node := edge.authoredSelector.node }
+        let check := citationCheck r (roles.get destination) edge target destination
+        uses := uses.modify i fun use => { use with citationChecks := use.citationChecks.push check }
+        ready := ready && check.status == .complete
+      if ready then
+        actions := actions.push { action := .createTarget target, anchors := #[obligation.source] }
+  let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
+    if endpoint.role == .semantic then some endpoint.realization else none
+  let relations := r.translations.map fun relation => {
+    key := relation.key, kind := relation.kind
+    source := semantic relation.source, target := semantic relation.target : RelationIncidence }
+  return {
+    relations
+    uses := uses.map fun use => { use with citationChecks := canonical use.citationChecks }
+    requirements, actions := canonical actions }
+
+end Informal.Frontier

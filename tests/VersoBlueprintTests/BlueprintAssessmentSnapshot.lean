@@ -197,11 +197,10 @@ private def checkHeaderUse (snapshot : Capture.Snapshot) (target : Name) (body :
     TermElabM Unit := do
   let uses := snapshot.uses.filter (·.source == docstringLabel `headerUse)
   let #[use] := uses | throwError "Expected a single theorem header use, got {repr uses}"
-  let witness : ObjectKey := ⟨⟨some `lean, project⟩, (`BlueprintAssessmentSnapshot ++ target).toString⟩
   let targetStatement := (⟨docstringLabel target, `assessmentSnapshot, `lean, `statement⟩ : RealizationKey)
-  let expected : RequirementKey := ⟨.declaration targetStatement witness, `statement⟩
-  ensure (use.axis == `statement && use.reference.label == docstringLabel target &&
-    use.selected.toOption == some #[expected])
+  ensure (use.use.source.format == `verso && use.axis == `statement &&
+    use.reference.label == docstringLabel target &&
+    use.targets == #[targetStatement] && use.requirements.isEmpty && use.diagnostic.isNone)
     s!"The header must select the expected authored use on {target}, got {repr use}"
   ensure (body ==
     "The first paragraph cites {bpref \"assessment.docDependencyA\"}[the same statement].\n\nThe last paragraph completes the authored body.")
@@ -373,7 +372,11 @@ run_cmd liftTermElabM do
       ensure (text.contains (Vir.nameKey ``DocTargets.x)) "Expected the new resolved global target"
     if mode == "highlighted-doc-position" then
       ensure (text.contains "[\"lctx-binder\",1,") "The highlight must now select the owner's second binder"
-    if mode == "local-doc-target" || mode == "highlighted-doc-position" then
+    if mode == "directive-header-use" then
+      ensure (text == savedText && binding != savedBinding && !review.complete &&
+        review.diagnostics.any (·.code == "stale-content"))
+        s!"{mode} must preserve selected text while staling the review on changed authored uses, got {repr review.diagnostics}"
+    else if mode == "local-doc-target" || mode == "highlighted-doc-position" then
       ensure (text != savedText && binding != savedBinding && !review.complete &&
         review.diagnostics.any (·.code == "stale-content"))
         s!"{mode} must stale the saved statement review, got {repr review.diagnostics}"

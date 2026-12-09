@@ -285,7 +285,7 @@ inductive Status where
   | pending
   | blocked
   | complete
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson, Quote
 
 /-- Derived reader/CLI classification for an assessed subject, computed purely
 from the admitted registry outside content bindings. -/
@@ -342,7 +342,7 @@ structure Result where
   when cyclic), and retired obligations blocking closure. -/
   blockedBy : Array RequirementKey := #[]
   diagnostics : Array Diagnostic := #[]
-  deriving Repr, Inhabited, BEq, DecidableEq, ToJson
+  deriving Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
 def Result.complete (result : Result) : Bool := result.status == .complete
 

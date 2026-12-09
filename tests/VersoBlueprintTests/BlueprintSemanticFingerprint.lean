@@ -186,8 +186,8 @@ run_cmd liftCoreM do
     "Semantic fingerprints must preserve structured names"
   let context : Informal.Realizations.Context := ⟨none, `nameCollision⟩
   let document : Informal.Realizations.DocumentKey := ⟨context, "MOCK.md"⟩
-  let keyA : Informal.Realizations.RealizationKey := ⟨`node, nameA, `lean, `statement⟩
-  let keyB : Informal.Realizations.RealizationKey := ⟨`node, nameB, `lean, `statement⟩
+  let keyA : Informal.Realizations.RealizationKey := ⟨`node, nameA, `verso, `statement⟩
+  let keyB : Informal.Realizations.RealizationKey := ⟨`node, nameB, `verso, `statement⟩
   let requirementA : Informal.Realizations.RequirementKey := ⟨.realization keyA, `review⟩
   let requirementB : Informal.Realizations.RequirementKey := ⟨.realization keyB, `review⟩
   let makeInput (key : Informal.Realizations.RealizationKey)
