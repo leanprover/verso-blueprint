@@ -63,7 +63,6 @@
     "BlueprintFrontierTranslationKey",
     "BlueprintFrontierUse",
     "BlueprintGraphWarningFlags",
-    "BlueprintAssessmentSummary",
     "BlueprintNodeAssessment",
     "BlueprintNodeOccurrenceMetadata",
     "BlueprintManifestNode",

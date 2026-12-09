@@ -159,22 +159,22 @@ theorem omittedMixedSorry : True := by sorry
         headingSnapshot.externalDecls.size
       let some headingMark := heading.statusMark
         | throw <| IO.userError "Associated declarations have no heading status"
-      unless snapshotCount == expectedCount && assessment.toAssessmentSummary == graphAssessment do
-        throw <| IO.userError s!"Display and graph did not share the captured assessment summary for {label}"
-      let details := assessment.details.compress
+      unless snapshotCount == expectedCount && assessment == graphAssessment do
+        throw <| IO.userError s!"Display and graph did not share the captured assessment for {label}"
+      let frontierText := (Lean.toJson model.frontier).compress
       if declaration == `omittedLiterateSorry then
         unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
             !assessment.nativeBodyComplete && !assessment.requiredComplete &&
             graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
             headingMark.title.contains "Native statement: passed" &&
             headingMark.title.contains "Native body: unfinished" &&
-            details.contains declaration.toString &&
+            frontierText.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
             hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&
             hasSubstr html.render declaration.toString do
           throw <| IO.userError (s!"Captured native validation and summary disagree about omitted declaration {declaration}: " ++
             s!"assessment={repr assessment}; graph={repr graphNode.proofStatus}; heading={headingMark.title}; " ++
-            s!"detailsMention={details.contains declaration.toString}; " ++
+            s!"frontierMention={frontierText.contains declaration.toString}; " ++
             s!"summaryMention={model.summary.incompleteDetails.any (·.decl == declaration)}; " ++
             s!"headingWarning={hasSubstr heading.codeEntry.render "bp_code_link_status_warning"}; " ++
             s!"htmlHasDeclaration={hasSubstr html.render declaration.toString}")
@@ -184,7 +184,7 @@ theorem omittedMixedSorry : True := by sorry
             graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
             headingMark.title.contains "Native statement: passed" &&
             headingMark.title.contains "Native body: unfinished" &&
-            details.contains "omittedExternalComplete" && details.contains declaration.toString &&
+            frontierText.contains "omittedExternalComplete" && frontierText.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
             hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&
             hasSubstr html.render declaration.toString do

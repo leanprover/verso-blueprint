@@ -147,7 +147,6 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
     requiredComplete := false
     statementDependenciesComplete := true
     proofDependenciesComplete := false
-    details := Json.mkObj [("fixture", Json.str "MOCK: transport only; not provider success")]
   }
   let heading := codeEntryHtmlWithAssessment `matrix.siblings .theorem (some source) assessment
   let panel := panelIndicatorHtml `matrix.siblings source

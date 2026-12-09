@@ -113,6 +113,8 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow) : Json := I
         ("name", nameJson decl.name), ("facet", toJson facet.facet),
         ("association", Json.str "inline"),
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
+  let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>
+    if entry.node == row.label then some (toJson entry.diagnostic) else none
   let validation := match assessment? with
     | none => Json.mkObj [("captured", toJson false)]
     | some assessment =>
@@ -120,7 +122,8 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow) : Json := I
         | .obj fields => fields.toList
         | _ => []
       Json.mkObj ([("captured", toJson true)] ++ assessmentFields ++
-        [("externalDeclarationChecks", Json.arr nativeDeclarations)])
+        [("sourceDiagnostics", Json.arr sourceDiagnostics),
+         ("externalDeclarationChecks", Json.arr nativeDeclarations)])
   return responseJson [
     ("label", nameJson row.label),
     ("asOf", Json.str (if assessment?.isSome then "captured-build" else "uncaptured")),

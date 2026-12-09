@@ -176,6 +176,56 @@ for (const testCase of fixture.parityCases) {
   nativeCases.push({ ...testCase, expected, domain });
 }
 
+// Catalog node assessments must match the ten-field NodeAssessment contract (no retired `details`).
+const validCatalogAssessment = {
+  hasNativeDeclarations: true,
+  hasAxiomLike: false,
+  nativeStatementComplete: true,
+  hasNativeBodyRequirement: true,
+  nativeBodyComplete: true,
+  proofRoleComplete: true,
+  requiredComplete: true,
+  selectedLeanUseCount: 0,
+  statementDependenciesComplete: true,
+  proofDependenciesComplete: true,
+};
+const manifestWithNodeAssessment = (assessment) => ({
+  ...fixture.manifest,
+  nodes: [...fixture.manifest.nodes, { label: "assessed_row", primaryKey: null, bodyless: null, assessment }],
+});
+const decodedValidAssessment = decodeBlueprintManifestFile(manifestWithNodeAssessment(validCatalogAssessment));
+assert.equal(decodedValidAssessment.nodesByLabel.get("assessed_row")?.assessment?.requiredComplete, true);
+assert.equal(
+  decodeBlueprintManifestFile(manifestWithNodeAssessment(null)).nodesByLabel.get("assessed_row")?.assessment,
+  null,
+);
+const omittedRowWithProto = JSON.parse(
+  '{"label":"omitted_assessment_row","primaryKey":null,"bodyless":null,"__proto__":{"polluted":true}}',
+);
+const manifestWithOmittedAssessment = {
+  ...fixture.manifest,
+  nodes: [...fixture.manifest.nodes, omittedRowWithProto],
+};
+const decodedOmitted = decodeBlueprintManifestFile(manifestWithOmittedAssessment).nodesByLabel.get("omitted_assessment_row");
+assert.strictEqual(
+  decodedOmitted?.assessment,
+  null,
+  "decodeBlueprintManifestFile must normalize an omitted node assessment to null",
+);
+assert.strictEqual(
+  Object.getPrototypeOf(decodedOmitted),
+  Object.prototype,
+  "normalizing an omitted assessment must not alter the row prototype via __proto__",
+);
+assert.strictEqual(decodedOmitted?.polluted, undefined);
+for (const retiredDetails of [null, { uses: [] }]) {
+  assert.throws(
+    () => decodeBlueprintManifestFile(manifestWithNodeAssessment({ ...validCatalogAssessment, details: retiredDetails })),
+    error => error.message.includes("invalid assessment"),
+    `decodeBlueprintManifestFile must reject retired assessment.details (${JSON.stringify(retiredDetails)})`,
+  );
+}
+
 // Source lookup also accepts entries and render results, not just preview keys.
 // Use detached entries to prove that direct input wins over a manifest lookup.
 const sourceRef = { document: " paper ", spans: [{ page: "42" }], extra: { keep: true } };

@@ -431,10 +431,10 @@ a theorem's statement or proof check (see the
 [dependency rule](MANUAL.md#dependency-graph)).
 Its dependency-completion booleans assess that same subset. A zero count means
 no Lean prerequisites were selected, not that some prerequisites were checked
-successfully. `details.uses` retains the full edge inventory, including other
-realizations and contexts; it replaces the misleading `details.selectedUses`
-name. Widgets and code headings share `NodeAssessment.leanDependencyMessage`
-instead of inferring the selected subset from the JSON inventory.
+successfully. `manifest.frontier.uses` retains the full edge inventory,
+including other realizations and contexts. Widgets and code headings share
+`NodeAssessment.leanDependencyMessage` instead of inferring the selected subset
+from the JSON inventory.
 
 Node labels are stable global concept identifiers within the Blueprint.
 Realization keys are node-scoped selectors for current representations, with no
@@ -777,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 25. Manifest readers check the
+The internal manifest schema is version 26. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -999,17 +999,18 @@ proof status also requires all selected native bodies to pass, including computa
 implementations. The graph requires `hasNativeBodyRequirement` on each captured
 assessment to distinguish a pending native body check from a statement-only
 declaration. A captured node exposes local native statement and body checks and the
-combined result of generated native checks and selected prerequisites; finalized graph
-nodes carry the ten-field `AssessmentSummary` (omitting `details` entirely) because the
-full `NodeAssessment` report lives once per label on `manifest.nodes[].assessment` (and
-every assessed graph node has a corresponding catalog row in `manifest.nodes`). A node with no ordinary native declarations is
+combined result of generated native checks and selected prerequisites; both
+`manifest.nodes[].assessment` and finalized graph nodes carry the same ten-field
+`NodeAssessment` (and every assessed graph node has a corresponding catalog row
+in `manifest.nodes`), while captured use rows, requirements, actions, and source
+diagnostics live in `manifest.frontier`. A node with no ordinary native declarations is
 unassessed on the native tracks. An associated theorem with an unfinished proof
 is `incomplete` even when `actionableStage` is `"proof"`.
 Regenerate generated Blueprint output when adopting this revision; there is no
 older-schema compatibility path.
 
 Generated `edges` and group `children` are guaranteed projections of the
-authoritative node fields. The browser API recognizes version-9 records with valid node assessment summaries (ten exact scalar fields, omitting `details`), actionable stages, and matching status projections,
+authoritative node fields. The browser API recognizes version-9 records with valid node assessments (ten exact scalar fields), actionable stages, and matching status projections,
 all top-level collections and a valid render-variant contract: `full` is first,
 variant keys are unique, and select/hover mappings target variants in the same
 record. It deliberately does not repeat Lean's graph finalization work. Lean's
@@ -2044,9 +2045,10 @@ true and `nativeBodyComplete` is false.
 realizations and their selected Blueprint prerequisites. `nativeBodyComplete`
 can be true while `requiredComplete` is false because a selected prerequisite is
 unfinished. Independent expected propositions and correspondence reviews have
-their own labeled results in `details.assessment`. `details` exposes actual subjects,
-requirements, observations and per-edge diagnostics without raw source or content
-bindings. Graph colors summarize the native track; use the explicit assessment
+their own labeled results on `manifest.nodes[].realizations` (queried via
+`lake exe vbp query realizations <label>` and `why-not-complete <label>`), while
+captured use rows, requirements, actions, and source diagnostics live in
+`manifest.frontier`. Graph colors summarize the native track; use the explicit assessment
 for claims about other contracts. Source-only producer previews are uncaptured
 and cannot infer completion from retained declaration snapshots.
 
@@ -2127,9 +2129,12 @@ counts stay in the known-sorry evidence.
 assessment from unavailable validation. Captured data includes
 `hasNativeDeclarations`, `nativeStatementComplete`, `hasNativeBodyRequirement`,
 `nativeBodyComplete`, `proofRoleComplete`,
-`requiredComplete`, `statementDependenciesComplete`, `proofDependenciesComplete`
-and `details`. `validation.externalDeclarationChecks` reports each external declaration’s current
-check beside its facet and canonical name. It replaces the former aggregate `verdict`, `complete`,
+`requiredComplete`, `selectedLeanUseCount`, `statementDependenciesComplete`,
+`proofDependenciesComplete`, `sourceDiagnostics`, and `externalDeclarationChecks`
+(reporting each external declaration’s current check beside its facet and canonical name).
+Use `lake exe vbp query realizations <label>` and `why-not-complete <label>` for
+realization/link requirement results, and `lake exe vbp query diagnostics` for
+site-wide failed selections and source diagnostics. It replaces the former aggregate `verdict`, `complete`,
 `statementComplete`, `proofComplete` and `declarations` fields.
 `asOf: "captured-build"` means the answer describes the last generation;
 `"uncaptured"` means no assessment was supplied. Query does not recheck sources.

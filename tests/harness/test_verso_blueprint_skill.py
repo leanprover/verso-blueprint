@@ -82,13 +82,13 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("lake exe vbp query frontier <label>", skill)
         self.assertIn("lake exe vbp query prose-backlog", skill)
         self.assertIn("lake exe vbp query node-compact <label>", skill)
-        self.assertIn("result.blockedBy", skill)
+        self.assertIn("why-not-complete <label>", skill)
         self.assertIn("byState", skill)
         self.assertIn("byState", text)
         self.assertIn("actionableCount", text)
         self.assertIn("readyProseCount", text)
-        self.assertIn("validation.details.assessment.requirements[]", text)
-        self.assertIn("result.blockedBy", text)
+        self.assertIn("validation.sourceDiagnostics", text)
+        self.assertIn("why-not-complete <label>", text)
         self.assertIn("requiredComplete", text)
         self.assertIn("externalDeclarationChecks", text)
         self.assertIn("unresolvedPrerequisites", text)
@@ -105,8 +105,9 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("nextActions[*].action", text)
         for action in ("create-target", "finish-native", "review-correspondence"):
             self.assertIn(action, text)
-        for obsolete in ("openProsePrerequisites", "pathLabels", "complete-native-proof"):
+        for obsolete in ("openProsePrerequisites", "pathLabels", "complete-native-proof", "validation.details"):
             self.assertNotIn(obsolete, text)
+            self.assertNotIn(obsolete, skill)
         self.assertIn("failedSelectionCount", skill)
         self.assertIn("lake exe vbp query diagnostics", skill)
         self.assertIn("sourceDiagnosticCount", skill)

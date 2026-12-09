@@ -299,12 +299,14 @@ class TestGraphLayoutRuntime:
                 const manifestNodesByLabel = new Map(
                     (rawManifest.nodes || []).map((row) => [row.label, row])
                 );
+                const frontierDiagnostics = rawManifest.frontier?.sourceDiagnostics || [];
                 const nativeAssessment = (label) => {
                     const node = pageGraph.nodes.find((candidate) => candidate.label === label) || null;
                     const assessment = node ? node.assessment : null;
                     const manifestRow = manifestNodesByLabel.get(label) || null;
-                    const manifestDetails = manifestRow?.assessment?.details ?? null;
-                    const diagnostics = manifestDetails?.sourceDiagnostics || [];
+                    const diagnostics = frontierDiagnostics
+                        .filter((entry) => entry.node === label)
+                        .map((entry) => entry.diagnostic);
                     return assessment ? {
                         hasNativeDeclarations: assessment.hasNativeDeclarations,
                         nativeStatementComplete: assessment.nativeStatementComplete,
@@ -313,7 +315,9 @@ class TestGraphLayoutRuntime:
                         nativeBodyComplete: assessment.nativeBodyComplete,
                         requiredComplete: assessment.requiredComplete,
                         graphOmitsDetails: !Object.prototype.hasOwnProperty.call(assessment, "details"),
-                        manifestDetailsPresent: manifestDetails !== null && typeof manifestDetails === "object",
+                        manifestOmitsDetails: manifestRow?.assessment !== null &&
+                            manifestRow?.assessment !== undefined &&
+                            !Object.prototype.hasOwnProperty.call(manifestRow.assessment, "details"),
                         proofStatus: node.proofStatus,
                         actionableStage: node.actionableStage,
                         sourceParseFailed: diagnostics.some((diagnostic) => diagnostic.code === "source-parse-failed")
@@ -412,7 +416,7 @@ class TestGraphLayoutRuntime:
             assert assessment["nativeBodyComplete"] is True
             assert assessment["requiredComplete"] is True
             assert assessment["graphOmitsDetails"] is True
-            assert assessment["manifestDetailsPresent"] is True
+            assert assessment["manifestOmitsDetails"] is True
             assert assessment["sourceParseFailed"] is False
 
         admitted = graph_data["fixtureAssessments"]["panel_external_warning"]
@@ -424,7 +428,7 @@ class TestGraphLayoutRuntime:
         assert admitted["proofRoleComplete"] is False
         assert admitted["requiredComplete"] is False
         assert admitted["graphOmitsDetails"] is True
-        assert admitted["manifestDetailsPresent"] is True
+        assert admitted["manifestOmitsDetails"] is True
         assert admitted["proofStatus"] == "incomplete"
         assert admitted["actionableStage"] == "proof"
         assert admitted["sourceParseFailed"] is False

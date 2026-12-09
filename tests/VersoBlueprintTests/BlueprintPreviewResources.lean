@@ -138,8 +138,8 @@ private def model : RenderModel := blueprint_render_model%
     | throw <| IO.userError "Render model omitted the captured resource node"
   let some assessment := node.assessment
     | throw <| IO.userError "Render model omitted its realization assessment"
-  unless (assessment.details.getObjVal? "assessment").isOk do
-    throw <| IO.userError "Render model lost the exact node report"
+  unless assessment.hasNativeDeclarations || !node.realizations.realizations.isEmpty do
+    throw <| IO.userError "Render model lost the node's captured realizations"
 
 private def siteDirectory (config : Manual.Config) (mode : Mode) : System.FilePath :=
   config.destination / (match mode with | .single => "html-single" | .multi => "html-multi")

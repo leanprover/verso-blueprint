@@ -232,11 +232,14 @@ They omit raw source text and bindings. Provider success and current-binding
 suitability are distinct. Reports describe the represented contracts, not omitted
 obligations or project readiness.
 
-`Snapshot.assessmentFor` supplies the existing graph/summary/CLI native summary.
-Its `nativeLocalSummary` describes checked native declarations, while full labeled
-assessments remain in `details.assessment`. Its `requiredComplete` field is the
-native-contract summary, not “some acceptable proof exists” or universal node
-completion. This first slice does not redesign graph layout or aggregate requests.
+`Snapshot.assessmentFor` supplies the ten-field `NodeAssessment` native summary
+shared by graphs, summaries, and CLI status. Full labeled realization and link
+requirement results live on `manifest.nodes[].realizations` (queried via
+`realizations <label>` and `why-not-complete <label>`), while captured use rows,
+requirements, actions, and source diagnostics live in `manifest.frontier`. Its
+`requiredComplete` field is the native-contract summary, not “some acceptable
+proof exists” or universal node completion. This first slice does not redesign
+graph layout or aggregate requests.
 
 ```sh
 lake exe vbp query status <label>

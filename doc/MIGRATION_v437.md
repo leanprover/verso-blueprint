@@ -140,7 +140,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Prose-only nodes** without an attached Lean declaration are omitted from the native work queue until a declaration is attached.
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue`, while their blocker remains visible on the node's own status report.
 
-For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` and read `validation.requiredComplete`, `validation.details.assessment`, and each requirement's `validation.details.assessment.requirements[].result.blockedBy`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
+For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
 
 
 ## 7. Custom Clients, Stylesheets, and Popup Scripts
@@ -284,6 +284,18 @@ Rebuild generated manifests for internal schema 25. `RealizationDisplay.Link` no
 carries `correspondenceComplete`, and `Report.TranslationReport` exports
 `coverageResult` and `correspondenceResult` independently. Existing schema 24
 sites receive the standard rebuild instruction from `lake exe vbp`.
+
+## Retired `assessment.details` and unified `NodeAssessment`
+
+Rebuild generated manifests for internal schema 26. The untyped
+`manifest.nodes[].assessment.details` JSON blob has been retired, and
+`Realizations.AssessmentSummary` / `BlueprintAssessmentSummary` has been unified
+into the ten-field `Realizations.NodeAssessment` / `BlueprintNodeAssessment`
+shared by both `manifest.nodes` and finalized graph nodes. Per-node source and
+provider diagnostics now live as typed `Informal.Frontier.NodeDiagnostic`
+records in `manifest.frontier.sourceDiagnostics` and are surfaced by
+`lake exe vbp query diagnostics`, `lake exe vbp query stats`, and
+`validation.sourceDiagnostics` in `lake exe vbp query status <label>`.
 
 ### Translation policies and source-owned dependencies
 

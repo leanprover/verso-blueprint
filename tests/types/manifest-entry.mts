@@ -1,7 +1,6 @@
 import { createPreview } from "verso-blueprint";
 import { loadGraphs } from "verso-blueprint/graph";
 import type {
-  BlueprintAssessmentSummary,
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,
   BlueprintManifestNode,
@@ -93,7 +92,7 @@ if (realizedLink) {
   void [invalidRole, invalidStatus];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 25,
+  vbpInternalSchemaVersion: 26,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],
   frontier: {
     uses: [{
@@ -110,6 +109,11 @@ const manifestFile: BlueprintManifestFile = {
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
     } } }],
+    sourceDiagnostics: [{
+      node: "",
+      document: { context: { system: "rocq", project: "PackageA" }, path: "missing.v" },
+      diagnostic: { code: "missing-document", subject: "missing.v", message: "missing", provenance: [] },
+    }],
   },
 };
 const frontierAction = manifestFile.frontier.actions[0]?.action;
@@ -123,19 +127,21 @@ for (const graph of await loadGraphs()) {
   const schemaVersion: 9 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
-  const summary: BlueprintAssessmentSummary | null | undefined = graph.nodes[0]?.assessment;
-  if (summary) {
-    // @ts-expect-error Detailed assessment reports belong to manifest.nodes, not graph nodes.
-    const graphDetails: Record<string, unknown> | null = summary.details;
+  const assessment: BlueprintNodeAssessment | null | undefined = graph.nodes[0]?.assessment;
+  if (assessment) {
+    // @ts-expect-error Retired details payloads are omitted from NodeAssessment.
+    const graphDetails: Record<string, unknown> | null = assessment.details;
     void graphDetails;
   }
-  void [schemaVersion, legends, tooltip, summary];
+  void [schemaVersion, legends, tooltip, assessment];
 }
-const fullRowAssessment: BlueprintNodeAssessment | null = row.assessment;
-if (fullRowAssessment) {
-  const details: Record<string, unknown> | null = fullRowAssessment.details;
-  // @ts-expect-error Full manifest assessments carry `details` and are rejected by the graph decoder.
-  const invalidGraphSummary: BlueprintAssessmentSummary = fullRowAssessment;
-  void [details, invalidGraphSummary];
+const rowAssessment: BlueprintNodeAssessment | null = row.assessment;
+if (rowAssessment) {
+  // @ts-expect-error Retired details payloads are omitted from manifest.nodes[].assessment too.
+  const details: Record<string, unknown> | null = rowAssessment.details;
+  const legacyAssessment = { ...rowAssessment, details: null };
+  // @ts-expect-error Assigning a legacy object carrying retired `details` must fail typecheck.
+  const assignedLegacy: BlueprintNodeAssessment = legacyAssessment;
+  void [details, assignedLegacy];
 }
-void [visual, row, realizedRow, manifestFile, fullRowAssessment];
+void [visual, row, realizedRow, manifestFile, rowAssessment];

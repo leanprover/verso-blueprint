@@ -1,5 +1,4 @@
 import type {
-  BlueprintAssessmentSummary,
   BlueprintGraphData,
   BlueprintGraphNode,
   BlueprintManifestNode,
@@ -17,5 +16,5 @@ type Assert<T extends true> = T;
 type SchemaVersion = Assert<Equal<BlueprintGraphData["schemaVersion"], typeof graphDataSchemaVersion>>;
 type StatementStatus = Assert<Equal<BlueprintGraphNode["statementStatus"], (typeof statementStatuses)[number]>>;
 type ProofStatus = Assert<Equal<BlueprintGraphNode["proofStatus"], (typeof proofStatuses)[number]>>;
-type GraphAssessment = Assert<Equal<BlueprintGraphNode["assessment"], BlueprintAssessmentSummary | null>>;
+type GraphAssessment = Assert<Equal<BlueprintGraphNode["assessment"], BlueprintNodeAssessment | null>>;
 type ManifestAssessment = Assert<Equal<BlueprintManifestNode["assessment"], BlueprintNodeAssessment | null>>;

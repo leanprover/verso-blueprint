@@ -35,7 +35,7 @@ private def topologyNode
 /-- info: true -/
 #guard_msgs in
 #eval
-  let assessment : Realizations.AssessmentSummary := {
+  let assessment : Realizations.NodeAssessment := {
     hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
     proofRoleComplete := some false, proofDependenciesComplete := true }
   let (statementStatus, proofStatus) := statusesForAssessment assessment
@@ -419,13 +419,13 @@ private def groupsMatchAuthoritativeParents (data : GraphData) : Bool :=
             decoded.groups.any fun group =>
               group.label == parent && group.children.contains node.label
 
-/- Finalized `GraphData` carries `AssessmentSummary` without `details`, preserves
-every summary assessment field, normalized status, and JSON round-trip, and
-rejects graph node payloads that attach a `details` field (null or non-null). -/
+/- Finalized `GraphData` carries `NodeAssessment`, preserves every scalar
+assessment field, normalized status, and JSON round-trip, and rejects graph
+node payloads that attach a retired `details` field (null or non-null). -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  let richAssessment : Informal.Realizations.NodeAssessment := {
+  let assessment : Informal.Realizations.NodeAssessment := {
     hasNativeDeclarations := true
     nativeStatementComplete := true
     hasNativeBodyRequirement := true
@@ -435,19 +435,14 @@ rejects graph node payloads that attach a `details` field (null or non-null). -/
     selectedLeanUseCount := 2
     statementDependenciesComplete := true
     proofDependenciesComplete := true
-    details := Lean.Json.mkObj [
-      ("assessment", Lean.Json.mkObj [("requirements", Lean.Json.arr #[])]),
-      ("uses", Lean.Json.arr #[])
-    ]
   }
-  let summary := richAssessment.toAssessmentSummary
   let model : GraphModel := {
     nodes := #[{
       label := `graph_details_omitted
       title := "Graph Details Omitted"
       displayLabel := "Thm 1"
       visual := { fillcolor := "#fff" }
-      assessment := some summary
+      assessment := some assessment
     }]
   }
   let finalized := model.finish "details-omitted" {}
@@ -457,14 +452,17 @@ rejects graph node payloads that attach a `details` field (null or non-null). -/
       (Lean.toJson finalized).setObjVal! "nodes"
         (Lean.Json.arr #[nodeJson.setObjVal! "assessment" assessmentJson])
     | _ => Lean.Json.null
+  let assessmentWithDetails (detailsValue : Lean.Json) :=
+    (Lean.toJson assessment).setObjVal! "details" detailsValue
   let nonNullRejected :=
-    !(Lean.fromJson? (α := GraphData) (withAssessmentJson (Lean.toJson richAssessment))).isOk
+    !(Lean.fromJson? (α := GraphData)
+      (withAssessmentJson (assessmentWithDetails (Lean.Json.mkObj [("uses", Lean.Json.arr #[])])))).isOk
   let nullDetailsRejected :=
     !(Lean.fromJson? (α := GraphData)
-      (withAssessmentJson (Lean.toJson { richAssessment with details := .null }))).isOk
+      (withAssessmentJson (assessmentWithDetails .null))).isOk
   match finalized.nodes[0]?, Lean.fromJson? (α := GraphData) (Lean.toJson finalized) with
   | some node, .ok decoded =>
-    node.assessment == some summary &&
+    node.assessment == some assessment &&
       node.statementStatus == StatementStatus.formalized &&
       node.proofStatus == ProofStatus.incomplete &&
       node.actionableStage == some "proof" &&
