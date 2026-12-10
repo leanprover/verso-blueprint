@@ -192,4 +192,16 @@ def NodeInventory.hasStatementBody (node : NodeInventory) : Bool :=
 
 def NodeInventory.hasProofBody (node : NodeInventory) : Bool := (node.defaultProseView `proof).any (·.hasBody)
 
+/-- InfoTree entry corresponding to a node in the Blueprint graph. -/
+structure NodeInfo where
+  label : Label
+  /-- Formal declaration represented by this info node, when applicable. -/
+  decl? : Option Name := none
+deriving TypeName, Repr, DecidableEq
+
+def NodeInfo.save [Monad m] [Elab.MonadInfoTree m]
+    (stx : Syntax) (label : Label) (decl? : Option Name := none) : m Unit := do
+  Elab.pushInfoLeaf <|
+    .ofCustomInfo { stx := stx, value := Dynamic.mk ({ label, decl? } : NodeInfo) }
+
 end Informal.Data

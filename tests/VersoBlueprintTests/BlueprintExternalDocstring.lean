@@ -8,7 +8,7 @@ import VersoBlueprintTests.BlueprintExternalDocstring.ConflictOwner
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Capture
-import VersoBlueprint.Widget
+import VersoBlueprint.Lib.PreviewSource
 
 open Lean Elab Command Term Verso Verso.Genre Informal Realizations
 open Verso.VersoBlueprintTests.Blueprint.Support
@@ -96,30 +96,32 @@ private def ensureAdoptedBody (state : Environment.State) (snapshot : Capture.Sn
     (resolved.map (·.blocks.size)).getD 0 == (if available then 1 else 0))
     s!"Unexpected adopted body visibility for {label}"
 
-private def ensureWidgetPreview (label : Name) (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
+private def ensurePreviewSelection (label : Name) (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
-  let widget ← buildFromCapture label capture
-  let html := (← widget.renderPreviewHtml).render
+  let env ← getEnv
+  let (selection?, snapshot?) := match capture with
+    | .ok snapshot => (PreviewSource.capturedSelection? env label snapshot, some snapshot)
+    | .error _ => (PreviewSource.environmentSelection? env label, none)
+  let html := (← PreviewSource.renderSelectionHtml selection? snapshot?).render
   let key := expected.map fun (facet, _) => PreviewCache.key label facet
-  ensure (widget.previewSelection?.map (·.key) == key)
-    s!"Unexpected widget preview selection for {label}: expected {key}, got {widget.previewSelection?.map (·.key)}"
+  ensure (selection?.map (·.key) == key)
+    s!"Unexpected preview selection for {label}: expected {key}, got {selection?.map (·.key)}"
   if let some (_, marker) := expected then
-    ensure (hasSubstr html marker) s!"Widget preview for {label} did not render {marker}: {html}"
+    ensure (hasSubstr html marker) s!"Preview for {label} did not render {marker}: {html}"
   else
-    ensure html.isEmpty s!"Widget preview for {label} rendered without a selected body: {html}"
+    ensure html.isEmpty s!"Preview for {label} rendered without a selected body: {html}"
   for marker in #[markdownMarker, versoMarker, proofMarker] do
     unless expected.any (fun (_, wanted) => wanted == marker) do
-      ensure (!hasSubstr html marker) s!"Widget preview for {label} rendered a different body: {html}"
-  ensure (!hasSubstr html "A different source marker") s!"Widget preview for {label} rendered another declaration: {html}"
+      ensure (!hasSubstr html marker) s!"Preview for {label} rendered a different body: {html}"
+  ensure (!hasSubstr html "A different source marker") s!"Preview for {label} rendered another declaration: {html}"
 
-private def ensureNestedWidgetPreview (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
+private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
     (adopted checked : Bool) : TermElabM Unit := do
-  let widget ← buildFromCapture one capture
   -- Render the original statement and proof occurrences inside a selected
   -- preview, so each must resolve its own presentation facts in traversal.
   let blocks := #[Verso.Doc.Block.blockquote ExternalDocstringFixture.chapter.toPart.content]
-  let nested := { widget with previewSelection? := some (.ofBlocks one .statement blocks) }
-  let rendered ← nested.renderPreviewHtml
+  let selection := PreviewSource.Selection.ofBlocks one .statement blocks
+  let rendered ← PreviewSource.renderSelectionHtml (some selection) capture.toOption
   -- Native declaration panels can independently display compiled docstrings.
   -- Check the adopted statement and authored proof in their prose bodies.
   let collectProse := rendered.visitM (m := StateM (Array String)) (tag := fun _ attrs contents => do
@@ -130,10 +132,10 @@ private def ensureNestedWidgetPreview (capture : Except (Array Realizations.Diag
   let containsProse (marker : String) := prose.any (fun body => hasSubstr body marker)
   ensure (containsProse markdownMarker == adopted && containsProse versoMarker == adopted &&
     containsProse proofMarker)
-    s!"Nested widget did not preserve the captured statement and authored proof visibility (adopted={adopted})"
+    s!"Nested preview did not preserve the captured statement and authored proof visibility (adopted={adopted})"
   let html := rendered.render
   ensure (hasSubstr html checkedMarker == checked && hasSubstr html awaitingMarker == !checked)
-    s!"Nested widget did not preserve the captured external declaration status (checked={checked})"
+    s!"Nested preview did not preserve the captured external declaration status (checked={checked})"
 
 run_cmd liftCoreM <| Authoring.configureProject project
 
@@ -152,11 +154,11 @@ run_cmd liftTermElabM do
   let validNodes := TraversalIndex.Nodes.capture state (some valid)
   for (label, marker) in #[(one, markdownMarker), (two, markdownMarker),
       (verso, versoMarker), (versoWithProof, versoMarker)] do
-    ensureWidgetPreview label (.ok valid) (some (.statement, marker))
-  ensureWidgetPreview one (.error #[]) (some (.proof, proofMarker))
-  ensureWidgetPreview verso (.error #[]) none
-  ensureNestedWidgetPreview (.ok valid) (adopted := true) (checked := true)
-  ensureNestedWidgetPreview (.error #[]) (adopted := false) (checked := false)
+    ensurePreviewSelection label (.ok valid) (some (.statement, marker))
+  ensurePreviewSelection one (.error #[]) (some (.proof, proofMarker))
+  ensurePreviewSelection verso (.error #[]) none
+  ensureNestedPreviewRender (.ok valid) (adopted := true) (checked := true)
+  ensureNestedPreviewRender (.error #[]) (adopted := false) (checked := false)
   -- Check the imported chapter, not a local directive term: only the occurrence
   -- is serialized in the chapter, and its body is filled from capture.
   let importedAdoptions := adoptionOccurrences ExternalDocstringFixture.chapter.toPart.content
@@ -189,7 +191,7 @@ run_cmd liftTermElabM do
     "The consumer proof did not retain its independently addressable realization"
   let reviews ← unsupportedAdoptions.mapM fun (label, declaration, marker) => do
     ensureAdoptedBody state valid validNodes label true
-    ensureWidgetPreview label (.ok valid) (some (.statement, marker))
+    ensurePreviewSelection label (.ok valid) (some (.statement, marker))
     let #[document] := statementDocuments valid label `versodocstring
       | throwError "Expected one canonical document selection for {label}"
     ensure (document.text.isEmpty && valid.docstringBlocks.contains document.key &&
@@ -232,7 +234,7 @@ run_cmd liftTermElabM do
       hasNativeProof valid label name && scopedIssues.countP (·.2.code == code) == 1)
       s!"Unavailable own docstring for {label} must retain native completion and issue {code}; got {repr scopedIssues}"
     ensureAdoptedBody state valid validNodes label false
-    ensureWidgetPreview label (.ok valid) none
+    ensurePreviewSelection label (.ok valid) none
   ensure (!(valid.sourceDiagnostics.nodes.any (fun (label, _) => label == one || label == two)))
     "A valid sibling selection acquired the missing declaration's source diagnostic"
 
@@ -241,7 +243,7 @@ run_cmd liftTermElabM do
     compiled.docstringBlocks.size == valid.docstringBlocks.size &&
     compiled.docstringBlocks.toArray.all (fun (key, _) => valid.docstringBlocks.contains key))
     "Adoption must use the loaded artifacts independently of the source reader"
-  ensureNestedWidgetPreview (.ok compiled) (adopted := true) (checked := true)
+  ensureNestedPreviewRender (.ok compiled) (adopted := true) (checked := true)
 
   -- Isolate one registration before replanning. The sibling shares the same
   -- declaration but must not authorize a forged owner.
@@ -265,11 +267,8 @@ run_cmd liftTermElabM do
       wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == one) &&
       !(wrong.sourceDiagnostics.nodes.any (fun (label, _) => label == two)))
       "Matching comment bytes or a valid sibling bypassed exact package/module ownership"
-    ensureWidgetPreview one (.ok wrong) (some (.proof, proofMarker))
-    ensureWidgetPreview two (.ok wrong) (some (.statement, markdownMarker))
-
-#show_graph "external.docstring.one"
-#show_graph "external.docstring.verso"
+    ensurePreviewSelection one (.ok wrong) (some (.proof, proofMarker))
+    ensurePreviewSelection two (.ok wrong) (some (.statement, markdownMarker))
 
 private def impls : Manual.ExtensionImpls := extension_impls%
 private def model : RenderModel := blueprint_render_model%

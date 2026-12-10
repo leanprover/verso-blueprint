@@ -283,6 +283,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
           blocks, sourceText
         }
       | return ← ``(Block.concat #[])
+    Data.NodeInfo.save blockRef label
     let opts ← getOptions
     let sourceLocation :=
       match ← Data.SourceLocation.ofSyntax? cfg.labelSyntax with

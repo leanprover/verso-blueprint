@@ -279,8 +279,7 @@ Work:
 1. keep targeted Lean tests for traversal indexes, preview schema, duplicate
    imports, status semantics, and rendering helpers
 2. keep browser coverage for graph previews, summary previews, bibliography
-   citations/backrefs, widget statement previews, and shared-manifest failure
-   diagnostics
+   citations/backrefs, and shared-manifest failure diagnostics
 3. keep reference blueprint generation and validation distinct from small
    browser-regression fixtures
 4. add direct regression coverage for preview-key normalization and JSON roundtrips

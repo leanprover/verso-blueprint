@@ -7,7 +7,8 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintPreviewSource.Provider
 import VersoBlueprint.GraphApi
-import VersoBlueprint.Widget
+import VersoBlueprint.Lib.PreviewSource
+import VersoBlueprint.Realizations.Capture
 
 open Lean
 open Informal
@@ -219,10 +220,13 @@ Text after the embedded graph.
 :::::::
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let widget ← buildFor (Name.mkSimple "preview.embedded_graph")
-  let html := (← widget.renderPreviewHtml).render
+  let .ok snapshot ← Informal.Realizations.Capture.capture
+    | throwError "Capture failed for embedded graph preview"
+  let selection? := Informal.PreviewSource.capturedSelection? (← getEnv)
+    (Name.mkSimple "preview.embedded_graph") snapshot
+  let html := (← Informal.PreviewSource.renderSelectionHtml selection? (some snapshot)).render
   unless hasSubstr html "Text before the embedded graph." &&
       hasSubstr html "bp_graph_canvas" && hasSubstr html "Text after the embedded graph." do
-    throwError "The widget preview lost the embedded Blueprint graph"
+    throwError "The preview rendering lost the embedded Blueprint graph"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSource

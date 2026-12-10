@@ -933,7 +933,11 @@ inferred from the projections being discarded.
 
 `GraphModel.canonicalize` is safe before caching: it retains the first complete
 node record for each label, canonicalizes repeated dependency refs, and merges
-group metadata. `GraphModel.finish` is the lower-level finalization operation.
+group metadata. For scoped projections on the semantic model, `GraphModel.induce`
+retains only nodes in a `NameSet` plus their referenced group metadata, while
+`GraphModel.neighborhood` and `GraphModel.neighborhoodOf` select directed
+upstream/downstream k-hop cones around one or more seed labels without hub
+expansion across unrelated siblings. `GraphModel.finish` is the lower-level finalization operation.
 It derives one edge per retained source/target pair with combined
 statement/proof axes, omits dependencies with a missing source endpoint,
 derives group membership from node parents, preserves metadata for retained
@@ -1045,7 +1049,8 @@ explicitly requesting that facet.
 | Reference title, target, and preview candidate from finished traversal | `RenderingResolution.reference` |
 | Only a preview candidate key from finished traversal | `PreviewSource.traversalPreviewCandidateKey?` |
 | Selected prose with its target and provenance | `PreviewSource.traversalEntry?` (complete `PreviewCache.Entry`) |
-| Environment-time widget preview | `PreviewSource.environmentSelection?` (`Selection`) |
+| Captured environment preview selection | `PreviewSource.capturedSelection?` (`Selection`) |
+| Fallback environment preview selection (failed capture) | `PreviewSource.environmentSelection?` (`Selection`) |
 | Manifest/cache-backed preview key in generated data | Finalized relation or graph node `previewKey` |
 | Explicit statement facet identity | `PreviewCache.statementKey label` |
 | Explicit proof facet identity | `PreviewCache.proofKey label` |

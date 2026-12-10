@@ -1334,7 +1334,7 @@ That contract is intentionally narrow and phase-specific:
 - renderers that only need one label at a time should prefer it over direct
   `PreviewCache.Entry` decoding
 
-`PreviewSource.Selection` belongs to the environment-time widget path. It keeps
+`PreviewSource.Selection` belongs to the environment-time preview path. It keeps
 the chosen facet, lookup key, and elaboration payload together. Finished traversal
 uses different queries: `traversalEntry?` returns the complete selected prose entry,
 including its target and provenance; `traversalPreviewCandidateKey?` selects a

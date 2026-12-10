@@ -216,6 +216,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintPreviewPanels,
     `VersoBlueprintTests.BlueprintPreviewSchema,
     `VersoBlueprintTests.BlueprintPreviewSource,
+    `VersoBlueprintTests.BlueprintWidget,
     `VersoBlueprintTests.BlueprintPreviewWiring,
     `VersoBlueprintTests.BlueprintSource,
     `VersoBlueprintTests.SorryImport.Provider,

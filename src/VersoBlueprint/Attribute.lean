@@ -228,6 +228,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
     planning := if deps.any (fun use => use.source == base.keyFor `proof) && !roles.contains .proof then
       #[⟨base.keyFor `proof, context⟩] else #[]
     uses := deps }
+  Data.NodeInfo.save ref label (decl? := some decl)
 
 open Lean in
 initialize

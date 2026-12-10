@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Widget
+import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprintTests.BlueprintAttribute.DocstringProvider
 import VersoBlueprintTests.Blueprint.Support
 
@@ -233,12 +233,11 @@ run_cmd liftTermElabM do
         snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
           owner == label && issue.code == Informal.Realizations.DiagnosticCode.docstringUsesChanged) do
       throwError "Capture did not reject the drifted docstring while retaining the registered dependencies"
-    let fallback ← buildFromCapture label (.error #[])
-    let html := (← fallback.renderPreviewHtml).render
-    unless fallback.snapshot?.isNone && fallback.dot.isEmpty && hasSubstr html "New drift marker" &&
-        fallback.previewSelection?.any (·.unverifiedDocstring) &&
-        fallback.validationMessage?.any (hasSubstr · "Docstring preview is unverified") do
-      throwError "Failed-capture widget preview did not label the updated own docstring as unverified"
+    let fallbackSelection? := Informal.PreviewSource.environmentSelection? (← getEnv) label
+    let html := (← Informal.PreviewSource.renderSelectionHtml fallbackSelection? none).render
+    unless hasSubstr html "New drift marker" &&
+        fallbackSelection?.any (·.unverifiedDocstring) do
+      throwError "Failed-capture preview selection did not mark the updated own docstring as unverified"
   finally
     setEnv env
 
@@ -350,11 +349,11 @@ run_cmd liftTermElabM do
         (snapshot.defaultVisibleUses label).map (fun use => (use.axis, use.reference)) == #[(`statement, expected[0]!)] &&
         uses.any (fun use => use.reference.label == docstringTarget) do
       throwError "The composed authored statement {label} must keep only the explicit dependency"
-    let widget ← buildFromCapture label (.ok snapshot)
-    let html := (← widget.renderPreviewHtml).render
+    let selection? := Informal.PreviewSource.capturedSelection? (← getEnv) label snapshot
+    let html := (← Informal.PreviewSource.renderSelectionHtml selection? (some snapshot)).render
     unless hasSubstr html "The authored override is the visible statement." &&
         !hasSubstr html "Untagged documentation" do
-      throwError "The widget did not select the authored statement for {label}"
+      throwError "Preview selection did not choose the authored statement for {label}"
 
 #docs (Genre.Manual) adoptedIntentControls "Adopted dependency intent controls" :=
 :::::::

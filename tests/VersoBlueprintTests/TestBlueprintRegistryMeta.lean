@@ -68,10 +68,10 @@ def curatedTestBlueprintMetas : Array CuratedTestBlueprintMeta := #[
   },
   {
     slug := "widget-preview"
-    title := "Blueprint Widget Preview"
+    title := "Blueprint TeX Preview"
     category := "Preview"
-    summary := "Widget-side TeX prelude and preview rendering checks."
-    tags := #["preview", "widget", "tex"]
+    summary := "Preview-side TeX prelude and math rendering checks."
+    tags := #["preview", "tex"]
     kind := "curated_doc"
   },
   {

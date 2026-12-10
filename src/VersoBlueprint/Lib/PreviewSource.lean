@@ -22,8 +22,8 @@ open Lean
 open Informal Data Environment
 
 /-!
-`PreviewSource` owns phase-specific preview selection: environment previews for
-widgets, traversal prose selection, and candidate keys for code/markup previews.
+`PreviewSource` owns phase-specific preview selection: environment previews,
+traversal prose selection, and candidate keys for code/markup previews.
 These low-level optional queries do not validate required rendering inputs.
 
 `RenderingResolution` interprets traversal stores for rendering consumers. Use its
@@ -130,7 +130,7 @@ def capturedSelection? (env : Environment) (label : Name)
   selection? env label fun source =>
     (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).map (·.blocks)
 
-def renderWidgetHtml (blocks? : Option (Array ManualBlock))
+def renderBlocksHtml (blocks? : Option (Array ManualBlock))
     (snapshot? : Option Realizations.Capture.Snapshot := none) :
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let some blocks := blocks? | return .empty
@@ -138,5 +138,10 @@ def renderWidgetHtml (blocks? : Option (Array ManualBlock))
   match snapshot? with
   | none => Informal.renderPreviewBlocksHtml blocks
   | some snapshot => Informal.renderPreviewBlocksHtmlWithSnapshot blocks snapshot
+
+def renderSelectionHtml (selection? : Option Selection)
+    (snapshot? : Option Realizations.Capture.Snapshot := none) :
+    Lean.Elab.Term.TermElabM Verso.Output.Html :=
+  renderBlocksHtml (selection?.map (·.blocks)) snapshot?
 
 end Informal.PreviewSource
