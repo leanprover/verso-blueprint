@@ -171,6 +171,38 @@ def nodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
     ("leanCodePreviewKeys", stringArrayJson ((entry.map (·.leanCodePreviewKeys)).getD #[]))
   ]
 
+/-- Compact node summary for multi-node list queries (`labels`, `work-queue`,
+`prose-backlog`, `metadata`, `search`, `code`), omitting unset triage fields,
+redundant `authoredLabel` when equal to `label`, default `statement` facet,
+and internal preview keys / `href` (use `node` or `node-compact` for details). -/
+def compactNodeSummaryFields (node : NodeOccurrenceMetadata) (entry : Option Entry) :
+    List (String × Json) :=
+  let labelStr := Informal.PreviewManifest.labelString node.label
+  let optField {α : Type} [ToJson α] (name : String) : Option α → List (String × Json)
+    | some value => [(name, toJson value)]
+    | none => []
+  let optNameField (name : String) : Option Name → List (String × Json)
+    | some value => [(name, nameJson value)]
+    | none => []
+  [("label", nameJson node.label)] ++
+  (if !node.authoredLabel.isEmpty && node.authoredLabel != labelStr then
+    [("authoredLabel", Json.str node.authoredLabel)] else []) ++
+  [("title", Json.str node.title)] ++
+  optField "kind" node.kind ++
+  (match entry with
+   | some e => if e.facet == .statement then [] else [("facet", toJson e.facet)]
+   | none => []) ++
+  optNameField "parent" node.parent ++
+  optField "parentTitle" node.parentTitle ++
+  optNameField "owner" node.owner ++
+  optField "ownerDisplayName" node.ownerDisplayName ++
+  (if node.tags.isEmpty then [] else [("tags", stringArrayJson node.tags)]) ++
+  optField "priority" node.priority ++
+  optField "effort" node.effort ++
+  optField "prUrl" node.prUrl ++
+  optField "issueUrl" node.issueUrl ++
+  optField "issueNumber" (entry.bind (·.issueNumber))
+
 end Internal
 
 end VersoBlueprint.Vbp

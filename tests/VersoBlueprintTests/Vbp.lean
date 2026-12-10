@@ -875,7 +875,7 @@ private def queryExamples : List (String × List String) := [
   ("owners", ["owners"]),
   ("tags", ["tags"]),
   ("work-queue", ["work-queue"]),
-  ("prose-backlog [--full]", ["prose-backlog"]),
+  ("prose-backlog [--ready-only] [--full]", ["prose-backlog"]),
   ("diagnostics [--full]", ["diagnostics"]),
   ("metadata", ["metadata"]),
   ("search <text>", ["search", "addition"]),
@@ -956,9 +956,14 @@ private def queryExamples : List (String × List String) := [
                   jsonStringField? statementEntry "nextStep" == some "statement" &&
                   jsonStringField? statementEntry "statementStatus" == some "ready to formalize" &&
                   jsonStringField? statementEntry "proofStatus" == some "no proof status" &&
+                  (jsonField? statementEntry "key").isNone &&
+                  (jsonField? statementEntry "href").isNone &&
+                  (jsonField? statementEntry "leanCodePreviewKeys").isNone &&
                   jsonStringField? proofEntry "nextStep" == some "proof" &&
                   jsonStringField? proofEntry "statementStatus" == some "formalized" &&
-                  jsonStringField? proofEntry "proofStatus" == some "Lean code incomplete"
+                  jsonStringField? proofEntry "proofStatus" == some "Lean code incomplete" &&
+                  (jsonField? proofEntry "owner").isNone &&
+                  (jsonField? proofEntry "tags").isNone
             | _, _ => false
         | none => false
     | .error _ => false
@@ -985,11 +990,20 @@ private def queryExamples : List (String × List String) := [
     | .ok json =>
         match jsonArrayField? json "labels" with
         | some labels =>
+            let spec? := labels.find? (fun e => jsonStringField? e "label" == some "addition_spec")
+            let assoc? := labels.find? (fun e => jsonStringField? e "label" == some "addition_assoc")
             jsonHasApiStability json &&
-              jsonArrayHasStringField labels "label" "addition_spec" &&
-              jsonArrayHasStringField labels "authoredLabel" "addition_spec" &&
-              jsonArrayHasStringField labels "label" "addition_assoc" &&
-              jsonArrayHasStringField labels "authoredLabel" "addition_assoc" &&
+              spec?.any (fun e =>
+                (jsonField? e "authoredLabel").isNone &&
+                (jsonField? e "key").isNone &&
+                (jsonField? e "href").isNone &&
+                (jsonField? e "leanCodePreviewKeys").isNone &&
+                (jsonField? e "priority").isNone) &&
+              assoc?.any (fun e =>
+                (jsonField? e "authoredLabel").isNone &&
+                jsonStringField? e "ownerDisplayName" == some "Project Author" &&
+                (jsonArrayField? e "tags").any (·.size > 0) &&
+                (jsonField? e "leanCodePreviewKeys").isNone) &&
               !jsonArrayHasStringField labels "label" "Nat.add_assoc"
         | none => false
     | .error _ => false
@@ -1002,11 +1016,45 @@ private def queryExamples : List (String × List String) := [
     | .ok json =>
         match jsonArrayField? json "labels" with
         | some labels =>
+            let ext? := labels.find? (fun e => jsonStringField? e "label" == some "external_bodyless")
             jsonHasApiStability json &&
-              jsonArrayHasStringField labels "label" "external_bodyless" &&
-              jsonArrayHasStringField labels "authoredLabel" "external_bodyless" &&
+              ext?.any (fun e =>
+                (jsonField? e "authoredLabel").isNone &&
+                jsonStringField? e "ownerDisplayName" == some "Source Author" &&
+                (jsonField? e "href").isNone &&
+                (jsonField? e "prUrl").isNone) &&
               !jsonArrayHasStringField labels "label" "Nat.add_assoc"
         | none => false
+    | .error _ => false
+
+/-- info: true -/
+#guard_msgs in
+#eval
+  show Bool from
+    let manifest : ManifestFile := withNodeRows {
+      previews := #[{
+        key := "informal:alias_proof:proof"
+        targetKind := .block
+        label := label "alias_proof"
+        authoredLabel := "Alias Proof"
+        facet := .proof
+        kind := some .lemma
+        title := "Alias Proof"
+        href := some "sect0001.html#alias_proof"
+      }]
+    }
+    match executeQuery manifest ["labels"] with
+    | .ok json =>
+        match jsonArrayField? json "labels" with
+        | some #[entry] =>
+            jsonStringField? entry "label" == some "alias_proof" &&
+              jsonStringField? entry "authoredLabel" == some "Alias Proof" &&
+              jsonStringField? entry "facet" == some "proof" &&
+              jsonStringField? entry "kind" == some "lemma" &&
+              (jsonField? entry "key").isNone &&
+              (jsonField? entry "href").isNone &&
+              (jsonField? entry "leanCodePreviewKeys").isNone
+        | _ => false
     | .error _ => false
 
 /-- info: true -/
@@ -3762,18 +3810,25 @@ run_cmd liftTermElabM do
             throwError "The native-only action lost its typed policy or validation path in --full"
           let backlog ← IO.ofExcept (executeQuery decoded ["prose-backlog"])
           let backlogFull ← IO.ofExcept (executeQuery decoded ["prose-backlog", "--full"])
-          let compactCand := (jsonArrayField? backlog "entries").bind (·[0]?) >>=
-            (jsonArrayField? · "targetCandidates") >>= (·[0]?)
-          let fullCand := (jsonArrayField? backlogFull "entries").bind (·[0]?) >>=
-            (jsonArrayField? · "targetCandidates") >>= (·[0]?)
-          unless compactCand.any (fun c =>
-              jsonNatField? c "pendingCount" == some 1 &&
-              jsonNatField? c "unassessedCount" == some 0 &&
-              (jsonArrayField? c "outstanding").any (·.size == 1) &&
-              (jsonField? c "citations").isNone) &&
-              fullCand.any (fun c => (jsonArrayField? c "citations").any (·.size == 1)) &&
+          let compactEntry := (jsonArrayField? backlog "entries").bind (·[0]?)
+          let fullEntry := (jsonArrayField? backlogFull "entries").bind (·[0]?)
+          let compactCand := compactEntry >>= (jsonArrayField? · "targetCandidates") >>= (·[0]?)
+          let fullCand := fullEntry >>= (jsonArrayField? · "targetCandidates") >>= (·[0]?)
+          unless compactEntry.any (fun e =>
+              (jsonField? e "key").isNone && (jsonField? e "href").isNone &&
+              (jsonField? e "leanCodePreviewKeys").isNone && (jsonField? e "owner").isNone) &&
+              fullEntry.any (fun e => (jsonField? e "key").isSome && (jsonField? e "leanCodePreviewKeys").isSome) &&
+              compactCand.any (fun c =>
+                (jsonArrayField? c "target").any (·.size == 4) &&
+                jsonNatField? c "pendingCount" == some 1 &&
+                jsonNatField? c "unassessedCount" == some 0 &&
+                (jsonArrayField? c "outstanding").any (·.size == 1) &&
+                (jsonField? c "citations").isNone) &&
+              fullCand.any (fun c =>
+                (jsonField? c "target" >>= (jsonStringField? · "node")).isSome &&
+                (jsonArrayField? c "citations").any (·.size == 1)) &&
               backlog.compress.utf8ByteSize < backlogFull.compress.utf8ByteSize do
-            throwError "Compact prose-backlog did not summarize pending citations cleanly vs --full"
+            throwError "Compact prose-backlog did not summarize entry and pending citations cleanly vs --full"
   finally
     setEnv before
 
@@ -3888,6 +3943,101 @@ run_cmd liftTermElabM do
   expect "Formalization backlog and census both exclude reverse policy work"
     (jsonArrayField? backlog "entries" == some #[] && jsonNatField? backlog "readyCount" == some 0 &&
       jsonNatField? stats "readyProseCount" == jsonNatField? backlog "readyCount")
+
+#eval show IO Unit from do
+  let leafNode : Name := Name.mkSimple "lemma.inner"
+  let rootNode : Name := `backlogBlockedRoot
+  let missingNode : Name := `backlogMissingOffsite
+  let leafProse : RealizationKey := ⟨leafNode, `P, `verso, `statement⟩
+  let rootProse : RealizationKey := ⟨rootNode, `P, `verso, `statement⟩
+  let (leafDoc, leafModel) := capturedDocument leafProse none
+  let (rootDoc, rootModel) := capturedDocument rootProse none
+  let input : Input := {
+    nodes := #[
+      contribution `leafNode { label := leafNode, title := "Ready leaf" },
+      contribution `rootNode { label := rootNode, title := "Blocked root" }]
+    documents := #[leafDoc, rootDoc]
+    realizations := #[leafModel, rootModel] }
+  let edges : Array UseEdge := #[
+    { source := rootProse, authoredSelector := .bare leafNode .complete
+      selectedTargets := #[leafProse], edgePurpose := .citation
+      origin := .manual, intent := .regular, defaultVisible := true
+      resolutionOutcome := {} },
+    { source := rootProse, authoredSelector := .bare missingNode .complete
+      selectedTargets := #[], edgePurpose := .citation
+      origin := .manual, intent := .regular, defaultVisible := true
+      resolutionOutcome := { diagnostic := some {
+        code := DiagnosticCode.missingRealization
+        subject := "backlogMissingOffsite"
+        message := "No realization on site" } } }]
+  let policy : TranslationPolicy := {
+    kind := .formalization, sourceOrigin := `P, sourceFormat := `verso
+    targetOrigin := `P, targetFormat := `lean }
+  let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
+  let r ← registry expanded.input
+  let frontier := Frontier.capture r edges {} expanded.owners expanded.destinationRoles
+  let display := Informal.RealizationDisplay.Index.build r
+  let mkRow (node : Name) : Informal.PreviewManifest.NodeRow := {
+    label := node
+    bodyless := some { label := node, title := Informal.PreviewManifest.labelString node }
+    assessment := some {}
+    realizations := display.node node }
+  let manifest : ManifestFile := { nodes := #[mkRow leafNode, mkRow rootNode], frontier }
+  let full ← IO.ofExcept (executeQuery manifest ["prose-backlog"])
+  let ready ← IO.ofExcept (executeQuery manifest ["prose-backlog", "--ready-only"])
+  let readyFull ← IO.ofExcept (executeQuery manifest ["prose-backlog", "--ready-only", "--full"])
+  let fullReady ← IO.ofExcept (executeQuery manifest ["prose-backlog", "--full", "--ready-only"])
+  let stats ← IO.ofExcept (executeQuery manifest ["stats"])
+  let readyTargets : Array Json :=
+    ((jsonArrayField? full "entries").getD #[]).flatMap fun row =>
+      if jsonStringField? row "label" == some "lemma.inner" then
+        ((jsonArrayField? row "targetCandidates").getD #[]).filterMap (jsonField? · "target")
+      else #[]
+  let blockedOutstanding : Array Json :=
+    ((jsonArrayField? full "entries").getD #[]).flatMap fun row =>
+      if jsonStringField? row "label" == some "backlogBlockedRoot" then
+        ((jsonArrayField? row "targetCandidates").getD #[]).flatMap fun c =>
+          (jsonArrayField? c "outstanding").getD #[]
+      else #[]
+  expect "Full prose-backlog reports ready and blocked entries plus unresolved references"
+    (jsonBoolField? full "readyOnly" == some false &&
+      jsonNatField? full "totalCount" == some 2 &&
+      jsonNatField? full "readyCount" == some 1 &&
+      jsonNatField? full "unresolvedReferenceCount" == some 1 &&
+      (jsonArrayField? full "entries").any (·.size == 2) &&
+      (jsonArrayField? full "unresolvedReferences").any (·.size == 1) &&
+      !readyTargets.isEmpty &&
+      !blockedOutstanding.isEmpty &&
+      readyTargets.all (blockedOutstanding.contains ·) &&
+      readyTargets.contains (Json.arr #[Json.str "«lemma.inner»", Json.str "P", Json.str "lean", Json.str "statement"]) &&
+      jsonNatField? stats "readyProseCount" == some 1 &&
+      jsonNatField? stats "unresolvedReferenceCount" == some 1)
+  expect "prose-backlog --ready-only filters entries to ready items and omits unresolvedReferences while preserving site counts"
+    (jsonBoolField? ready "readyOnly" == some true &&
+      jsonNatField? ready "totalCount" == some 2 &&
+      jsonNatField? ready "readyCount" == some 1 &&
+      jsonNatField? ready "unresolvedReferenceCount" == some 1 &&
+      (jsonArrayField? ready "entries").any (fun rows =>
+        rows.size == 1 &&
+        rows.all (fun row =>
+          jsonStringField? row "label" == some "lemma.inner" &&
+          jsonBoolField? row "readyForFormalization" == some true &&
+          (jsonField? row "key").isNone &&
+          (jsonField? row "owner").isNone &&
+          (jsonArrayField? row "targetCandidates").any (fun cands =>
+            !cands.isEmpty && cands.all (fun c => (jsonArrayField? c "target").any (·.size == 4))))) &&
+      jsonArrayField? ready "unresolvedReferences" == some #[])
+  expect "prose-backlog --ready-only and --full compose identically in either flag order"
+    (readyFull == fullReady &&
+      jsonBoolField? readyFull "readyOnly" == some true &&
+      jsonArrayField? readyFull "unresolvedReferences" == some #[] &&
+      (jsonArrayField? readyFull "entries").any (fun rows =>
+        rows.size == 1 &&
+        rows.all (fun row =>
+          (jsonField? row "key").isSome &&
+          (jsonArrayField? row "targetCandidates").any (fun cands =>
+            !cands.isEmpty && cands.all (fun c => (jsonField? c "citations").isSome)))) &&
+      ready.compress.utf8ByteSize < readyFull.compress.utf8ByteSize)
 
 end TypedFrontier
 
@@ -4223,7 +4373,26 @@ end TypedFrontier
   let (bogusOut, bogusCode) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main ["bogus-cmd"])
   unless bogusCode == 2 && bogusOut.contains "unknown command 'bogus-cmd'" && !bogusOut.contains "did you mean" do
     throw <| IO.userError s!"Unexpected output for bogus-cmd: code={bogusCode}, out={bogusOut}"
+  for badBacklog in [
+    ["prose-backlog", "--ready-only", "--ready-only"],
+    ["prose-backlog", "--unknown"],
+    ["prose-backlog", "extra"]
+  ] do
+    if (VersoBlueprint.Vbp.parseQueryPlan badBacklog).isOk then
+      throw <| IO.userError s!"Expected parseQueryPlan to reject {badBacklog}"
+  for validBacklogSite in [
+    ["--site", "_out/custom", "prose-backlog", "--ready-only"],
+    ["prose-backlog", "--site", "_out/custom", "--ready-only"],
+    ["prose-backlog", "--ready-only", "--site", "_out/custom"]
+  ] do
+    match VersoBlueprint.Vbp.Main.parseQuerySiteOptions validBacklogSite {} with
+    | .ok opts =>
+        unless opts.site.toString == "_out/custom" && opts.rest == ["prose-backlog", "--ready-only"] do
+          throw <| IO.userError s!"Unexpected parseQuerySiteOptions for {validBacklogSite}"
+    | .error err =>
+        throw <| IO.userError s!"parseQuerySiteOptions failed for {validBacklogSite}: {err}"
   unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--state", "--owner", "--tag", "--kind"] &&
+      (VersoBlueprint.Vbp.querySelectorValueOptions "prose-backlog").isEmpty &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
     throw <| IO.userError "Unexpected querySelectorValueOptions metadata"
   -- `vbp discover` top-level module guess must handle bare `import Blueprint`,
@@ -4289,6 +4458,9 @@ end TypedFrontier
     ["frontier", "--", "-draft"],
     ["prose-backlog"],
     ["prose-backlog", "--full"],
+    ["prose-backlog", "--ready-only"],
+    ["prose-backlog", "--ready-only", "--full"],
+    ["prose-backlog", "--full", "--ready-only"],
     ["diagnostics"],
     ["diagnostics", "--full"]
   ] do
@@ -4304,6 +4476,8 @@ end TypedFrontier
     ["frontier", "--full", "--full"],
     ["prose-backlog", "--bogus"],
     ["prose-backlog", "--full", "--full"],
+    ["prose-backlog", "--ready-only", "--full", "--ready-only"],
+    ["prose-backlog", "--full", "--ready-only", "--full"],
     ["diagnostics", "--bogus"],
     ["diagnostics", "--full", "--full"]
   ] do

@@ -46,7 +46,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("node-compact <label>", text)
         self.assertIn("status <label>", text)
         self.assertIn("frontier <label> [--full]", text)
-        self.assertIn("prose-backlog [--full]", text)
+        self.assertIn("prose-backlog [--ready-only] [--full]", text)
         self.assertIn("diagnostics [--full]", text)
         self.assertNotIn("all <label>", text)
         self.assertIn("search <text>", text)

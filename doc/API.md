@@ -811,9 +811,17 @@ realization or requirement key, including hops through translation and claim
 reviews), full `UseEdge` `selection` objects, and full relation records
 (`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with
 `key`, `kind`, `source`, `target`, and `standing` for off-site relations without a
-display row). Similarly, `vbp query prose-backlog [--full]` and
-`vbp query diagnostics [--full]` default to compact summaries and expose full
-`citations` / `selection` payloads under `--full`.
+display row). Similarly, `vbp query prose-backlog [--ready-only] [--full]` and
+`vbp query diagnostics [--full]` default to compact summaries (with multi-node
+list selectors `labels`, `work-queue`, default `prose-backlog`, `metadata`,
+`search`, and `code` omitting unset triage fields, redundant `authoredLabel`,
+`key`, `href`, and `leanCodePreviewKeys`, and default `prose-backlog` emitting
+compact `[node, origin, format, role]` `target` tuples matching `outstanding`)
+and expose full node summary,
+`RealizationKey`, `citations`, and `selection` payloads under `--full`. Pass
+`--ready-only` to `prose-backlog` to return only ready entries with an empty
+`unresolvedReferences` array while preserving site-wide `totalCount`,
+`readyCount`, and `unresolvedReferenceCount`.
 A `create-target` action carries its exact `target`. A missing policy
 destination is `pending` for an on-site citation and `unassessed` for an
 off-site citation without evidence. A citation check's `outstanding` lists the
