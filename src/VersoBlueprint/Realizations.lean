@@ -32,7 +32,7 @@ structure ObjectKey where
 structure DocumentKey where
   context : Context
   path : String
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
 
 /-- Current canonical bytes supplied by the owning source provider. -/
 structure Document where

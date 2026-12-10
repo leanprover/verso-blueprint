@@ -389,7 +389,7 @@ run_meta do
       ("nativeStatementComplete", false), ("nativeBodyComplete", false), ("requiredComplete", false)] do
     unless (validation.getObjValAs? Bool field).toOption == some value do
       throw <| IO.userError s!"Incorrect mixed proof status for {field}"
-  let .ok diagnostics := validation.getObjVal? "details" >>= (·.getObjValAs? (Array Json) "sourceDiagnostics")
+  let .ok diagnostics := validation.getObjValAs? (Array Json) "sourceDiagnostics"
     | throw <| IO.userError "Mixed proof status omitted capture diagnostics"
   unless diagnostics.any (fun diagnostic =>
       (diagnostic.getObjValAs? String "code").toOption == some "missing-declaration" &&

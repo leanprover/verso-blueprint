@@ -833,7 +833,22 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
         const heavyBlob = 'x'.repeat(12000);
         for (let i = 0; i < 305; i++) {
             const label = `node_${i}`;
-            nodes.push({label, assessment: {details: heavyBlob, assumptions: ['propext', 'Classical.choice']}});
+            nodes.push({
+                label,
+                assessment: {
+                    hasNativeDeclarations: true,
+                    hasAxiomLike: false,
+                    nativeStatementComplete: true,
+                    hasNativeBodyRequirement: true,
+                    nativeBodyComplete: true,
+                    proofRoleComplete: true,
+                    requiredComplete: true,
+                    selectedLeanUseCount: 0,
+                    statementDependenciesComplete: true,
+                    proofDependenciesComplete: true,
+                },
+                realizations: {realizations: [{summary: heavyBlob}], links: []},
+            });
             previews.push({
                 key: `${label}--statement`,
                 targetKind: 'block',

@@ -420,6 +420,21 @@ private def failedSelectionExplanation? (index : ManifestIndex) (edge : UseEdge)
   else
     none
 
+/-- Collect active source diagnostics shared by `siteCensus` and `diagnosticsJson`
+so site-wide counts and rows stay structurally consistent. Includes captured
+manifest nodes, site-level (`.anonymous`) diagnostics, and unattached document
+diagnostics (retaining their `DocumentKey`). -/
+private def activeSourceDiagnostics (manifest : ManifestFile) (index : ManifestIndex) :
+    Array (Option NodeRow × Option Informal.Realizations.DocumentKey × Informal.Realizations.Diagnostic) := Id.run do
+  let mut rows := #[]
+  for entry in manifest.frontier.sourceDiagnostics do
+    if entry.node.isAnonymous then
+      rows := rows.push (none, entry.document, entry.diagnostic)
+    else if let some row := index.nodesByLabel[entry.node]? then
+      if row.assessment.isSome then
+        rows := rows.push (some row, entry.document, entry.diagnostic)
+  return rows
+
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
   let frontier := FrontierIndex.build manifest
   let work := formalizationWork manifest.frontier index
@@ -429,13 +444,11 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
   let mut failedSelectionCount := 0
   let mut failedNativeSelectionCount := 0
   let mut unresolvedReferenceCount := 0
-  let mut sourceDiagnosticCount := 0
   for row in manifest.nodes do
     byState := incrementCount byState (nodeAssessmentState row.assessment)
-    if let some assessment := row.assessment then
+    if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
-      sourceDiagnosticCount := sourceDiagnosticCount +
-        ((jsonArrayField? assessment.details "sourceDiagnostics").getD #[]).size
+  let sourceDiagnosticCount := (activeSourceDiagnostics manifest index).size
   for edge in manifest.frontier.uses do
     unless index.nodesByLabel.contains edge.source.node do continue
     if edge.defaultVisible && unresolved frontier index edge then
@@ -469,25 +482,28 @@ def diagnosticsJson (manifest : ManifestFile) : Json := Id.run do
   let authoredLabelOf (row : NodeRow) : String :=
     (index.nodeMetadata? row).map (·.authoredLabel) |>.getD (Informal.PreviewManifest.labelString row.label)
   for row in manifest.nodes do
-    let some assessment := row.assessment | continue
-    capturedNodeCount := capturedNodeCount + 1
-    let diags := (jsonArrayField? assessment.details "sourceDiagnostics").getD #[]
-    if !diags.isEmpty then
-      let sourceState := nodeAssessmentState row.assessment
-      let sourceLocation := (index.primaryEntry? row).map (toJson ·.sourceLocation) |>.getD .null
-      for diag in diags do
-        let code := (jsonStringField? diag "code").getD "unknown"
-        sourceDiagnosticCount := sourceDiagnosticCount + 1
-        sourceDiagnosticsByCode := incrementCount sourceDiagnosticsByCode code
-        sourceDiagnostics := sourceDiagnostics.push <| Json.mkObj [
-          ("label", nameJson row.label),
-          ("authoredLabel", Json.str (authoredLabelOf row)),
-          ("sourceState", Json.str sourceState),
-          ("sourceLocation", sourceLocation),
-          ("code", Json.str code),
-          ("subject", optionStringJson (jsonStringField? diag "subject")),
-          ("message", optionStringJson (jsonStringField? diag "message"))
-        ]
+    if row.assessment.isSome then
+      capturedNodeCount := capturedNodeCount + 1
+  for (row?, doc?, diag) in activeSourceDiagnostics manifest index do
+    let code := diag.code
+    sourceDiagnosticCount := sourceDiagnosticCount + 1
+    sourceDiagnosticsByCode := incrementCount sourceDiagnosticsByCode code
+    let (labelJson, authoredLabelJson, sourceStateJson, sourceLocationJson) := match row? with
+      | some row =>
+        (nameJson row.label, Json.str (authoredLabelOf row),
+         Json.str (nodeAssessmentState row.assessment),
+         (index.primaryEntry? row).map (toJson ·.sourceLocation) |>.getD .null)
+      | none => (.null, .null, .null, .null)
+    sourceDiagnostics := sourceDiagnostics.push <| Json.mkObj [
+      ("label", labelJson),
+      ("authoredLabel", authoredLabelJson),
+      ("sourceState", sourceStateJson),
+      ("sourceLocation", sourceLocationJson),
+      ("document", toJson doc?),
+      ("code", Json.str code),
+      ("subject", Json.str diag.subject),
+      ("message", Json.str diag.message)
+    ]
   for edge in manifest.frontier.uses do
     let some issue := edge.resolutionOutcome.diagnostic | continue
     let some row := index.nodesByLabel[edge.source.node]? | continue

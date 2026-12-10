@@ -111,8 +111,13 @@ run_cmd liftTermElabM do
   let registryView (s : Capture.Snapshot) := (s.registry.nodes, s.registry.documents, s.registry.objects,
     s.registry.realizations, s.registry.requirements, s.registry.evidence, s.registry.bindingInputs)
   ensure (registryView snapshot == registryView crossPlan && snapshot.sourceDiagnostics == crossPlan.sourceDiagnostics &&
+    snapshot.frontier.sourceDiagnostics == crossPlan.frontier.sourceDiagnostics &&
+    snapshot.frontier.actions == crossPlan.frontier.actions &&
     snapshot.registry.nodes.all fun node =>
-      (snapshot.assessmentFor node.label).details == (crossPlan.assessmentFor node.label).details)
+      snapshot.assessmentFor node.label == crossPlan.assessmentFor node.label &&
+      snapshot.sourceDiagnosticsFor node.label == crossPlan.sourceDiagnosticsFor node.label &&
+      toJson (snapshot.frontier.uses.filter (·.source.node == node.label)) ==
+        toJson (crossPlan.frontier.uses.filter (·.source.node == node.label)))
     "Answers observed for one plan must serve a separately built plan of the same source state"
   -- Fault injection only at the pure boundary; successful facts come from real
   -- providers, never mocked proof success.
@@ -253,9 +258,9 @@ run_cmd liftTermElabM do
     label == groupedLabel && diagnostic.code == "native-role-disagreement" &&
       diagnostic.subject == admittedCheck.declaration.native)
     "Replay disagreement lost its precise declaration and node diagnostic"
-  ensure (completeView.details.getObjVal? "assessment" |>.isOk)
-    "Public assessment omitted exact subjects and contracts"
-  ensure (NodeAssessment.fromJsonString! (toJson completeView).compress == completeView)
+  ensure (!(Report.ofNode snapshot.registry (Name.mkSimple "capture.complete")).requirements.isEmpty)
+    "Node report omitted exact subjects and contracts"
+  ensure ((fromJson? (α := NodeAssessment) (toJson completeView)).toOption == some completeView)
     "Serializable captured assessment did not round-trip"
   ensure (completeView.selectedLeanUseCount == 0 &&
     completeView.leanDependencyMessage == "No Lean prerequisites selected")
@@ -279,13 +284,14 @@ run_cmd liftTermElabM do
       (#[foreignContext], 0, "No Lean prerequisites selected"),
       (#[foreignUse, nativeUse], 1, "Selected Lean prerequisites unfinished"),
       (#[foreignUse, completeUse], 1, "Selected Lean prerequisites complete")] do
-    let view := (snapshot.withUses uses).assessmentFor label
+    let withUseSnapshot := snapshot.withUses uses
+    let view := withUseSnapshot.assessmentFor label
     ensure (view.selectedLeanUseCount == count && view.leanDependencyMessage == message)
       "Dependency message did not describe the selected Lean subset"
-    let inventory ← obtain (view.details.getObjValAs? (Array Json) "uses")
+    let inventory := withUseSnapshot.frontier.uses.filter (·.source.node == label)
     ensure (inventory.size == uses.size)
       "Full edge inventory lost foreign or unresolved uses"
-    ensure (NodeAssessment.fromJsonString! (toJson view).compress == view)
+    ensure ((fromJson? (α := NodeAssessment) (toJson view)).toOption == some view)
       "Selection count did not survive the public assessment round-trip"
   let missingModel := `capture.noNativeModel
   let view := (snapshot.withUses #[{ nativeUse with use.source.node := missingModel }]).assessmentFor missingModel
@@ -720,17 +726,19 @@ run_cmd liftTermElabM do
   let plan := Capture.plan raw
   let observations ← obtain (← Capture.observe plan)
   let snapshot ← obtain (Capture.evaluate plan observations)
-  let diagnostics (node : Name) :=
-    ((snapshot.assessmentFor node).details.getObjValAs? (Array Json) "sourceDiagnostics").toOption.getD #[]
-  let hasUnavailableSource (items : Array Json) := items.any fun item =>
-    (item.getObjValAs? String "code").toOption == some "source-association-unavailable"
+  let diagnostics (node : Name) := snapshot.sourceDiagnosticsFor node
+  let hasUnavailableSource (items : Array Diagnostic) := items.any fun item =>
+    item.code == "source-association-unavailable"
   ensure (hasUnavailableSource (diagnostics label))
-    "Owning non-Lean node assessment dropped its unavailable source-location diagnostic"
+    "Owning non-Lean node dropped its unavailable source-location diagnostic"
   ensure (!(hasUnavailableSource (diagnostics unrelatedLabel)))
-    "Unavailable non-Lean source diagnostic leaked to an unrelated node assessment"
+    "Unavailable non-Lean source diagnostic leaked to an unrelated node"
   ensure ((diagnostics label).any fun item =>
-    (item.getObjValAs? String "subject").toOption == some "«storage.source»/rocqTranslation/rocq/implementation")
+    item.subject == "«storage.source»/rocqTranslation/rocq/implementation")
     "Source-association diagnostic exposed an opaque identity instead of its readable destination"
+  ensure (snapshot.frontier.sourceDiagnostics.any fun entry =>
+    entry.node == label && entry.diagnostic.code == "source-association-unavailable")
+    "Frontier snapshot omitted the owning node's source-association diagnostic"
   -- Injected diagnostic metadata only: the admitted registry and all actual
   -- observations are unchanged. Equal paths in different contexts are distinct.
   let documentIssue : Diagnostic := {
@@ -738,12 +746,47 @@ run_cmd liftTermElabM do
   for (document, belongs) in #[(source.selectedDocumentKey, true),
       ({ source.selectedDocumentKey with context := { source.context with project := `unrelatedProject } }, false)] do
     let scopedSnapshot := { snapshot with sourceDiagnostics := { documents := #[(document, documentIssue)] } }
-    let details := (scopedSnapshot.assessmentFor label).details
-    let errors := (details.getObjValAs? (Array Json) "sourceDiagnostics").toOption.getD #[]
-    ensure (errors.contains (toJson documentIssue) == belongs)
+    let errors := scopedSnapshot.sourceDiagnosticsFor label
+    ensure (errors.contains documentIssue == belongs)
       "Document diagnostics did not use the full system/project/path identity"
+    ensure (scopedSnapshot.frontier.sourceDiagnostics.any (fun entry =>
+      entry.node == label && entry.diagnostic == documentIssue) == belongs)
+      "Frontier sourceDiagnostics did not match scoped node document diagnostics"
+    ensure (scopedSnapshot.frontier.sourceDiagnostics.any (fun entry =>
+      entry.node.isAnonymous && entry.document == some document && entry.diagnostic == documentIssue) == !belongs)
+      "Unattached document diagnostic must retain its DocumentKey under .anonymous in frontier.sourceDiagnostics"
     ensure (scopedSnapshot.diagnostics.contains documentIssue)
       "An unattached document error disappeared from the aggregate capture diagnostics"
+  -- Two distinct unattached DocumentKeys carrying identical errors must not collapse,
+  -- and must survive persisted Frontier.Snapshot JSON round-trip.
+  let docA : DocumentKey := { context := Context.forSystem `rocq `PackageA, path := "missing.v" }
+  let docB : DocumentKey := { context := Context.forSystem `rocq `PackageB, path := "missing.v" }
+  let multiDocSnapshot := { snapshot with sourceDiagnostics := { documents := #[(docA, documentIssue), (docB, documentIssue)] } }
+  let decodedFrontier ← obtain (fromJson? (α := Informal.Frontier.Snapshot) (toJson multiDocSnapshot.frontier))
+  let unattachedRows := decodedFrontier.sourceDiagnostics.filter (·.diagnostic == documentIssue)
+  ensure (unattachedRows.size == 2 &&
+    unattachedRows.any (fun r => r.node.isAnonymous && r.document == some docA) &&
+    unattachedRows.any (fun r => r.node.isAnonymous && r.document == some docB))
+    "Distinct unattached document failures must stay distinct through persisted frontier JSON round-trip"
+  -- Document keys whose Lean names fail JSON round-trip must be rejected by capture.
+  for badProject in #[Name.mkSimple "foo.bar»", Name.str (.mkSimple "foo") "bar»"] do
+    let badDoc : DocumentKey := { context := Context.forSystem `rocq badProject, path := "missing.v" }
+    let issues := Informal.Frontier.publicKeyIssues snapshot.registry #[badDoc]
+    ensure (issues.any (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
+      s!"Unroundtrippable document key project {badProject} must be rejected by Frontier.publicKeyIssues"
+    let badRaw : Capture.Raw := {
+      raw with
+      nodes := #[(label, { selected with
+        sources := selected.sources.map fun s =>
+          { s with document := { s.document with context := { s.document.context with project := badProject } } } })]
+    }
+    let badPlan := Capture.plan badRaw
+    let badObs ← obtain (← Capture.observe badPlan)
+    match Capture.evaluate badPlan badObs with
+    | .ok _ => throwError s!"Capture admitted an unroundtrippable document key project {badProject}"
+    | .error captureIssues =>
+      ensure (captureIssues.any (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
+        s!"Expected unsupported-public-frontier-key for {badProject}, got {repr captureIssues}"
 
 -- Prose selections take their text from the compiled syntax, not from a file
 -- read at capture. With a reader that fails for every path, a prose-only
@@ -956,9 +999,8 @@ run_cmd liftTermElabM do
     "Expected-proof semantic-context failure was dropped during capture evaluation"
   let assertScoped (snapshot : Capture.Snapshot) (diagnostic : Diagnostic) : TermElabM Unit := do
     for (label, belongs) in #[("capture.complete", true), ("capture.admitted", false)] do
-      let details := (snapshot.assessmentFor (Name.mkSimple label)).details
-      let errors := (details.getObjValAs? (Array Json) "sourceDiagnostics").toOption.getD #[]
-      ensure (errors.contains (toJson diagnostic) == belongs)
+      let errors := snapshot.sourceDiagnosticsFor (Name.mkSimple label)
+      ensure (errors.contains diagnostic == belongs)
         "Transitive semantic failure lost its owning node or leaked to a sibling in the same source file"
   assertScoped preserved semanticDiagnostic
   -- Generic provider subjects must be scoped by the request too. These are

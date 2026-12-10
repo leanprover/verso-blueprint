@@ -1,4 +1,5 @@
 import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
+import { isNodeAssessment } from "../blueprint-graph-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
@@ -894,7 +895,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     for (const row of data.nodes) {
       if (!row || typeof row !== "object") continue;
       const label = typeof row.label === "string" ? row.label.trim() : "";
-      if (label) nodesByLabel.set(label, row);
+      if (!label) continue;
+      if (row.assessment === undefined) {
+        nodesByLabel.set(label, { ...row, assessment: null });
+        continue;
+      }
+      if (row.assessment !== null && !isNodeAssessment(row.assessment)) {
+        throw new Error("Blueprint manifest node " + label + " has invalid assessment");
+      }
+      nodesByLabel.set(label, row);
     }
     return {
       previews: previewMap,

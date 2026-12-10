@@ -69,6 +69,15 @@ structure RelationIncidence where
   target : Array RealizationKey
   deriving Inhabited, Repr, ToJson, FromJson
 
+/-- A source or provider diagnostic associated with an admitted concept, a
+site-level policy/check (`node == .anonymous, document == none`), or an
+unattached source document (`node == .anonymous, document == some doc`). -/
+structure NodeDiagnostic where
+  node : Name
+  document : Option DocumentKey := none
+  diagnostic : Diagnostic
+  deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
+
 /-- The project-wide incidence and requirement graph. Rendered realization and
 relation results live on the existing per-node display rows. -/
 structure Snapshot where
@@ -76,18 +85,22 @@ structure Snapshot where
   requirements : Array RequirementRow := #[]
   relations : Array RelationIncidence := #[]
   actions : Array ActionRow := #[]
+  sourceDiagnostics : Array NodeDiagnostic := #[]
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- The CLI joins these identities after decoding the manifest. Reject names
 whose display encoding would redirect the join to another typed identity. -/
-def publicKeyIssues (registry : Registry) : Array Diagnostic := Id.run do
+def publicKeyIssues (registry : Registry) (documents : Array DocumentKey := #[]) : Array Diagnostic := Id.run do
   let check {α : Type} [ToJson α] [FromJson α] [BEq α] (key : α) : Option Diagnostic :=
     let json := toJson key
     if (fromJson? (α := α) json).toOption == some key then none
     else some {
       code := DiagnosticCode.unsupportedPublicFrontierKey, subject := json.compress
       message := "A frontier identity must round-trip through JSON" }
-  return canonical (registry.translations.filterMap (check ·.key) ++ registry.requirements.filterMap (check ·.key))
+  return canonical (registry.translations.filterMap (check ·.key) ++
+    registry.requirements.filterMap (check ·.key) ++
+    registry.documents.filterMap (check ·.key) ++
+    documents.filterMap check)
 
 private def creationTargets (r : Registry) (relation : Translation)
     (obligation : Policies.Obligation) : Array RealizationKey := Id.run do
@@ -142,7 +155,9 @@ private def citationCheck (r : Registry) (roles : Policies.DestinationRoleFlags)
 /-- Compute readiness once from admitted facts. Traversal and query code only
 follow exact keys and present these decisions. -/
 def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet RequirementKey)
-    (owners : Std.HashMap TranslationKey Policies.Obligation) (roles : Policies.DestinationRoles) : Snapshot := Id.run do
+    (owners : Std.HashMap TranslationKey Policies.Obligation)
+    (roles : Policies.DestinationRoles)
+    (sourceDiagnostics : Array NodeDiagnostic := #[]) : Snapshot := Id.run do
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
       if edge.edgePurpose == .citation then
@@ -188,6 +203,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   return {
     relations
     uses := uses.map fun use => { use with citationChecks := canonical use.citationChecks }
-    requirements, actions := canonical actions }
+    requirements, actions := canonical actions
+    sourceDiagnostics := canonical sourceDiagnostics }
 
 end Informal.Frontier

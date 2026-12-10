@@ -199,6 +199,73 @@ def Snapshot.acceptsNativeCheck (snapshot : Snapshot) (contract : NativeCheckCon
     let observation := checked.observationFor role
     (snapshot.registry.evidenceForRequirement key).any (·.observation == .check observation)
 
+private structure SourceDiagnostics.Index where
+  nodes : Std.HashMap Name (Array Diagnostic)
+  documents : Std.HashMap DocumentKey (Array Diagnostic)
+
+private def SourceDiagnostics.index (diagnostics : SourceDiagnostics) : SourceDiagnostics.Index :=
+  let group {α : Type} [BEq α] [Hashable α] (entries : Array (α × Diagnostic)) :
+      Std.HashMap α (Array Diagnostic) :=
+    entries.foldl (init := {}) fun out (key, issue) =>
+      out.alter key fun bucket => some ((bucket.getD #[]).push issue)
+  ⟨group diagnostics.nodes, group diagnostics.documents⟩
+
+private def nodeSourceDocuments (registry : Registry) (label : Name) : Array DocumentKey := Id.run do
+  let mut documents := #[]
+  for model in registry.realizations do
+    if model.key.node == label then
+      documents := documents ++ model.documents
+      for declaration in model.declarations do
+        if let some doc := (registry.object? declaration.object).bind (·.document) then
+          documents := documents.push doc
+  return documents
+
+/-- Source/provider diagnostics associated with one admitted concept and its source documents. -/
+def Snapshot.sourceDiagnosticsFor (snapshot : Snapshot) (label : Name) : Array Diagnostic :=
+  if snapshot.sourceDiagnostics.nodes.isEmpty && snapshot.sourceDiagnostics.documents.isEmpty then #[]
+  else
+    let diagnosticIndex := snapshot.sourceDiagnostics.index
+    let docDiagnostics :=
+      if snapshot.sourceDiagnostics.documents.isEmpty then #[]
+      else (nodeSourceDocuments snapshot.registry label).flatMap fun document =>
+        diagnosticIndex.documents[document]?.getD #[]
+    canonical (diagnosticIndex.nodes[label]?.getD #[] ++ docDiagnostics)
+
+/-- Canonical per-node and site-level source/provider diagnostics for all admitted concepts.
+Clean captures with no diagnostics return `#[]` immediately without scanning realizations. -/
+def Snapshot.nodeSourceDiagnostics (snapshot : Snapshot) : Array Informal.Frontier.NodeDiagnostic := Id.run do
+  if snapshot.sourceDiagnostics.nodes.isEmpty && snapshot.sourceDiagnostics.documents.isEmpty then
+    return #[]
+  let diagnosticIndex := snapshot.sourceDiagnostics.index
+  let docsByNode : Std.HashMap Name (Array DocumentKey) :=
+    if snapshot.sourceDiagnostics.documents.isEmpty then {}
+    else snapshot.registry.realizations.foldl (init := {}) fun out model =>
+      let declDocs := model.declarations.filterMap fun declaration =>
+        (snapshot.registry.object? declaration.object).bind (·.document)
+      let docs := model.documents ++ declDocs
+      if docs.isEmpty then out
+      else out.alter model.key.node fun found => some ((found.getD #[]) ++ docs)
+  let mut attachedDocs : Std.HashSet DocumentKey := {}
+  let mut rows := #[]
+  for node in snapshot.registry.nodes do
+    let nodeDiags := diagnosticIndex.nodes[node.label]?.getD #[]
+    let nodeDocs := docsByNode[node.label]?.getD #[]
+    for doc in nodeDocs do
+      attachedDocs := attachedDocs.insert doc
+    let docDiags := nodeDocs.flatMap fun document => diagnosticIndex.documents[document]?.getD #[]
+    if !nodeDiags.isEmpty || !docDiags.isEmpty then
+      for diagnostic in canonical (nodeDiags ++ docDiags) do
+        rows := rows.push { node := node.label, diagnostic }
+  -- Surface site-level diagnostics (e.g. policy quarantine filed under `Name.anonymous`)
+  -- and any unattached document diagnostics (retaining their `DocumentKey` so distinct
+  -- projects/documents with identical errors do not collapse).
+  for diagnostic in diagnosticIndex.nodes[Name.anonymous]?.getD #[] do
+    rows := rows.push { node := Name.anonymous, diagnostic }
+  for (doc, diagnostic) in snapshot.sourceDiagnostics.documents do
+    unless attachedDocs.contains doc do
+      rows := rows.push { node := Name.anonymous, document := some doc, diagnostic }
+  return canonical rows
+
 /-- Export the exact captured use rows and compute project-wide work readiness. -/
 def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
   let ordinaryRequirements := snapshot.ordinaryByNode.fold (fun keys _ models =>
@@ -215,54 +282,11 @@ def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
     ordinaryNative := snapshot.ordinaryKeys.contains edge.use.source
-  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles
-
-private structure NativeLocalSummary where
-  declarations : Array ObjectKey
-  ordinaryNativeRequirements : Array RequirementKey
-  statementComplete : Bool
-  bodyComplete : Bool
-  requiredComplete : Bool
-  deriving ToJson
-
-private structure SelectedUseReport where
-  source : Name
-  sourceOrigin : Option Name
-  sourceContext : Option Context
-  effectiveTargetOrigin : Option Name
-  sourceRealization : RealizationKey
-  authoredTarget : AuthoredTarget
-  selectedTargets : Array RealizationKey
-  axis : Name
-  reference : Data.UseRef
-  selection : Except Diagnostic (Array RequirementKey)
-  defaultVisible : Bool
-  selectedByOrdinaryNative : Bool
-  selectionComplete : Option Bool
-  unfinishedRequirements : Array RequirementKey
-  deriving ToJson
-
-private structure NodeAssessmentDetails where
-  assessment : Report.SnapshotReport
-  nativeLocalSummary : NativeLocalSummary
-  uses : Array SelectedUseReport
-  sourceDiagnostics : Array Diagnostic
-  deriving ToJson
-
-private structure SourceDiagnostics.Index where
-  nodes : Std.HashMap Name (Array Diagnostic)
-  documents : Std.HashMap DocumentKey (Array Diagnostic)
-
-private def SourceDiagnostics.index (diagnostics : SourceDiagnostics) : SourceDiagnostics.Index :=
-  let group {α : Type} [BEq α] [Hashable α] (entries : Array (α × Diagnostic)) :
-      Std.HashMap α (Array Diagnostic) :=
-    entries.foldl (init := {}) fun out (key, issue) =>
-      out.alter key fun bucket => some ((bucket.getD #[]).push issue)
-  ⟨group diagnostics.nodes, group diagnostics.documents⟩
+  }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics
 
 /-- Derive a consumer view from the same admitted snapshot. No source/status
 fallbacks, new checker invocation or second dependency evaluator occur here. -/
-private def Snapshot.assessmentForWith (snapshot : Snapshot) (diagnosticIndex : SourceDiagnostics.Index)
+private def Snapshot.assessmentForWith (snapshot : Snapshot)
     (label : Name) (report : Report.SnapshotReport) : NodeAssessment := Id.run do
   let registry := snapshot.registry
   let nativeModels := (report.realizations.filter (·.ordinaryNative)).map (·.value)
@@ -285,7 +309,6 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot) (diagnosticIndex : 
   let requiredComplete := coversDeclarations &&
     checks.all fun check => check.required.any fun (key, _) => (registry.resultForRequirement key).complete
   let uses := snapshot.usesByNode[label]?.getD #[]
-  let models := report.realizations.map (·.value)
   let nativeContexts := Std.HashMap.ofArray (nativeModels.map fun model => (model.key, model.context))
   let selectsNative (use : SelectedUse) := nativeContexts[use.use.source]? == some use.sourceContext
   let selected := uses.filter selectsNative
@@ -300,9 +323,6 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot) (diagnosticIndex : 
       match use.selected with
       | .error _ => false
       | .ok keys => !keys.isEmpty && keys.all (fun key => (registry.resultForRequirement key).complete)
-  let sourceDocuments := models.flatMap (·.documents) ++ report.objects.filterMap (·.document)
-  let diagnostics := canonical (diagnosticIndex.nodes[label]?.getD #[] ++
-    sourceDocuments.flatMap (fun document => diagnosticIndex.documents[document]?.getD #[]))
   return {
     hasNativeDeclarations := !objects.isEmpty
     -- Native checks share object identities across labels. Only an attachment
@@ -321,52 +341,18 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot) (diagnosticIndex : 
     selectedLeanUseCount := selected.size
     statementDependenciesComplete := implementationsReady &&
       dependenciesComplete (selected.filter fun use => use.use.source.role == `statement)
-    proofDependenciesComplete := dependenciesComplete selected
-    details := toJson ({
-      assessment := report
-      nativeLocalSummary := {
-        declarations := objects
-        ordinaryNativeRequirements := checks.filterMap fun check => check.required.map (·.1)
-        statementComplete
-        bodyComplete
-        requiredComplete
-      }
-      uses := uses.map fun use =>
-        let selectedByOrdinaryNative := selectsNative use
-        let (selectionComplete, unfinishedRequirements) := match use.selected with
-          | .error _ => (none, #[])
-          | .ok keys =>
-              let unfinished := keys.filter fun key => !(registry.resultForRequirement key).complete
-              (some (if use.sourceContext.system == some `lean then !keys.isEmpty && unfinished.isEmpty else true), unfinished)
-        {
-          source := use.source
-          sourceOrigin := use.sourceOrigin
-          sourceContext := use.context
-          effectiveTargetOrigin := use.effectiveTargetOrigin
-          sourceRealization := use.use.source
-          authoredTarget := use.use.target
-          selectedTargets := use.targets
-          axis := use.axis
-          reference := use.reference
-          selection := use.selected
-          defaultVisible := !snapshot.hiddenUseSources.contains use.use.source
-          selectedByOrdinaryNative
-          selectionComplete
-          unfinishedRequirements
-        }
-      sourceDiagnostics := diagnostics } : NodeAssessmentDetails) }
+    proofDependenciesComplete := dependenciesComplete selected }
 
 /-- Derive the display assessment of a single admitted concept. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment :=
-  snapshot.assessmentForWith snapshot.sourceDiagnostics.index label (Report.ofNode snapshot.registry label)
+  snapshot.assessmentForWith label (Report.ofNode snapshot.registry label)
 
 /-- Compute the display assessment once for each label in this capture. -/
 def Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
     Lean.NameMap Realizations.NodeAssessment :=
   let reports := Report.ReportIndex.build snapshot.registry
-  let diagnostics := snapshot.sourceDiagnostics.index
   snapshot.registry.nodes.foldl (fun map node =>
-    map.insert node.label (snapshot.assessmentForWith diagnostics node.label (reports.ofNode node.label))) {}
+    map.insert node.label (snapshot.assessmentForWith node.label (reports.ofNode node.label))) {}
 
 private structure Collected where
   input : Input := {}
@@ -1398,7 +1384,7 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
             code := DiagnosticCode.missingBinding, subject := key.name.toString,
             message := "Complete candidate has no contract binding", provenance := canonical #[provenance] }]
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
-  let frontierIssues := Informal.Frontier.publicKeyIssues registry
+  let frontierIssues := Informal.Frontier.publicKeyIssues registry (collected.sourceDiagnostics.documents.map (·.1))
   unless frontierIssues.isEmpty do throw frontierIssues
   let ordinaryByNode := ordinaryNativeByNode registry.contributions
   let ordinaryKeys := ordinaryByNode.fold (fun keys _ models =>

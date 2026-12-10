@@ -89,8 +89,8 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   - `--tag <tag>`: exact tag match (may be repeated to require multiple tags).
   - `--kind <kind>`: one of `definition`, `proposition`, `lemma`, `theorem`, `corollary`, `unknown` (case-insensitive).
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
-- `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData`/`details` blobs.
-- `status <label>`: the generated capture's native checks and full labeled assessments. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `externalDeclarationChecks`, and `details`), and display-only `sourceDeclarationSnapshots`.
+- `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData` blobs.
+- `status <label>`: the generated capture's native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
 - `frontier <label>`: follows exact realization citations, policy relations, and
   validation requirements from a node. Read `target` for captured status and
   independent `proseCorrespondence` for prose and docstring realizations.
@@ -124,9 +124,12 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   reports `uncapturedNodeCount`, `unresolvedReferenceCount`, and
   `unresolvedReferences` with the exact captured use selection and reason.
 - `diagnostics`: single-call site-wide inventory of captured dependency selection
-  failures (`failedSelections`) and node-level source/provider diagnostics
-  (`sourceDiagnostics`), along with `capturedNodeCount`, `uncapturedNodeCount`,
-  `failedSelectionCount`, `failedNativeSelectionCount`,
+  failures (`failedSelections`) and source/provider diagnostics
+  (`sourceDiagnostics` — covering captured nodes, site-level diagnostics such as
+  policy quarantine with `label`/`authoredLabel`/`sourceState`/`sourceLocation`
+  set to `null`, and unattached source-document diagnostics which also carry
+  their `document` key `{context, path}`), along with `capturedNodeCount`,
+  `uncapturedNodeCount`, `failedSelectionCount`, `failedNativeSelectionCount`,
   `unexplainedFailedSelectionCount`, `failedSelectionsByCode`,
   `sourceDiagnosticCount`, and `sourceDiagnosticsByCode`. Each failed selection
   records source/target labels and states, the captured `selection` edge,
@@ -165,23 +168,14 @@ After checking `validation.captured: true`, read these fields under `validation`
   and `proofDependenciesComplete`: generated native requirements together with
   their selected Lean prerequisites. `requiredComplete` is not universal node
   completion and does not establish prose correspondence or foreign checks.
-- `details.assessment`: node-scoped `SnapshotReport` with `realizations`,
-  `translations`, `claims`, `requirements`, `reviewSelections`, and `evidence`.
-  Each row in `validation.details.assessment.requirements[]` carries `value`,
-  `localResult`, and prerequisite-closed `result` (`status`, `localComplete`,
-  `blockedBy`, `diagnostics`). `result.blockedBy` lists immediate unfinished or
-  cyclic prerequisite requirement keys; a requirement that fails locally while
-  its prerequisites are complete has empty `blockedBy`, so inspect both
-  `localResult` and `result.blockedBy`. A passing observation can be stale or
-  unsuitable, and local approval can remain current while a proof prerequisite
-  is unfinished. No meaningful contract means `unassessed`, not success.
-- `details.nativeLocalSummary`, `details.uses`, and `details.sourceDiagnostics`:
-  local native summary, full selected-use inventory (including failed selections
-  such as `missing-realization` or `planned-realization` when depending on a
-  prose-only node, or `missing-node`), and source/provider diagnostics kept
-  separate from native proof outcomes.
+- `validation.sourceDiagnostics`: node-scoped source/provider diagnostics kept
+  separate from native proof outcomes (also aggregated site-wide by
+  `lake exe vbp query diagnostics`).
 - `externalDeclarationChecks`: captured declaration-level native check reports
   (`name`, `facet`, `status`).
+- To inspect why any realization or link on a node is incomplete, run
+  `lake exe vbp query why-not-complete <label>` (or `realizations <label>` and
+  `frontier <label>`). No meaningful contract means `unassessed`, not success.
 
 `sourceDeclarationSnapshots` remains display inventory (`sourceSnapshotStatus`);
 never promote it to current validation when `validation.captured` is false.

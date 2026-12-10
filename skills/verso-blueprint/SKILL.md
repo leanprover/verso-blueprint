@@ -33,21 +33,17 @@ Read `references/authoring-patterns.md` before editing Blueprint source, adding 
 Build the current sources before claiming that a declaration is complete, even
 when an older generated site exists. `status <label>` answers as of generation;
 `check` audits persisted consistency and does not establish source freshness.
-Read `validation.captured` and the explicit native statement/body checks
-(`nativeStatementComplete`, `nativeBodyComplete`, `proofRoleComplete`,
-`requiredComplete`). Full contract outcomes, local evidence, and prerequisite
-blockers (`result.blockedBy`) are in `validation.details.assessment`; note that
-a locally failing requirement with complete prerequisites can have empty
-`blockedBy`, so always check `localResult` and `diagnostics` too. A native
-result does not establish prose correspondence or an axiom-free theorem.
+Read `validation.captured`, `validation.sourceDiagnostics`, and the explicit
+native statement/body checks (`nativeStatementComplete`, `nativeBodyComplete`,
+`proofRoleComplete`, `requiredComplete`). A native result does not establish
+prose correspondence or an axiom-free theorem.
 `sourceDeclarationSnapshots` is display inventory, not current validation
 evidence. A preview can be uncaptured. `work-queue` lists only actionable
 captured Lean checks; use `prose-backlog` for prose-only nodes and
 `frontier <label>` for target-scoped blockers and open plan prerequisites.
 For one node's realizations (Lean, prose, other systems) and the links between
 them, use `realizations <label>`; to learn why one of them or a link is not
-complete and where to act first, use `why-not-complete <label>` instead of
-reading `validation.details` by hand.
+complete and where to act first, use `why-not-complete <label>`.
 Inspect known holes separately from unavailable coverage; do not infer a local
 proof-writing task from a missing body, an inherited blocker, or a clean graph
 color. Read `references/vbp.md` for the current query shape and trust boundary.

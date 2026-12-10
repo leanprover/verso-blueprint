@@ -227,25 +227,17 @@ const assessmentSummaryFields = [
 ];
 
 /** @param {Record<string, unknown>} value @returns {boolean} */
-function hasValidAssessmentSummaryValues(value) {
+function hasValidNodeAssessmentValues(value) {
   return assessmentSummaryBooleanFields.every((field) => typeof value[field] === "boolean") &&
     (value.proofRoleComplete === null || typeof value.proofRoleComplete === "boolean") &&
     isNaturalNumber(value.selectedLeanUseCount);
 }
 
 /** @param {unknown} value @returns {boolean} */
-function isAssessmentSummary(value) {
-  if (!isRecord(value)) return false;
-  return hasExactOwnKeys(value, assessmentSummaryFields) &&
-    hasValidAssessmentSummaryValues(value);
-}
-
-/** @param {unknown} value @returns {boolean} */
 function isNodeAssessment(value) {
   if (!isRecord(value)) return false;
-  return hasExactOwnKeys(value, [...assessmentSummaryFields, "details"]) &&
-    hasValidAssessmentSummaryValues(value) &&
-    (value.details === null || isRecord(value.details));
+  return hasExactOwnKeys(value, assessmentSummaryFields) &&
+    hasValidNodeAssessmentValues(value);
 }
 
 /** @param {unknown} value @returns {boolean} */
@@ -327,7 +319,7 @@ function isGraphNode(value) {
       return false;
     }
   } else {
-    if (!isAssessmentSummary(value.assessment)) return false;
+    if (!isNodeAssessment(value.assessment)) return false;
     const assessment = /** @type {Record<string, unknown>} */ (value.assessment);
     const expectedStatuses = expectedStatusesForAssessment(assessment);
     const expectedStage = expectedActionableStageForAssessment(assessment);
@@ -596,7 +588,7 @@ export const graphCore = {
 
 export {
   version, graphDataSchemaVersion, statementStatuses, proofStatuses,
-  isAssessmentSummary, isNodeAssessment
+  isNodeAssessment
 };
 
 export default graphCore;

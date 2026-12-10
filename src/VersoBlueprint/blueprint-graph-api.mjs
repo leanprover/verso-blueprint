@@ -15,12 +15,11 @@ import {
  * Data-only calls do not load the interactive graph renderer; render helpers
  * lazy-load it when called.
  *
- * Each graph node carries the summary realization assessment from the same
+ * Each graph node carries the scalar `BlueprintNodeAssessment` from the same
  * admitted capture that produced its topology. Consumers should use
  * `node.actionableStage` for a producer-approved next step and inspect
- * `manifest.nodes[].assessment.details` for full selected-prerequisite
- * diagnostics instead of reconstructing status policy (graph nodes carry the
- * scalar `BlueprintAssessmentSummary` without `details`).
+ * `manifest.frontier` for full selected-prerequisite and source diagnostics
+ * instead of reconstructing status policy.
  *
  * Use the data helpers when a dashboard needs topology-finalized graph records
  * from the manifest or graph JSON embedded beside a rendered graph block. Use

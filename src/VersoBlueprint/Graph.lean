@@ -241,13 +241,12 @@ structure NodeData where
   href : Option String := none
   /-- Selected manifest/cache-backed preview key for this node, if available. -/
   previewKey : Option PreviewKey := none
-  /-- Deduplicated statement-axis topology; exact captured scopes and selectors live in `manifest.nodes[].assessment.details`. -/
+  /-- Deduplicated statement-axis topology; exact captured scopes and selectors live in `manifest.frontier.uses`. -/
   statementUses : Array Data.UseRef := #[]
-  /-- Deduplicated proof-axis topology; exact captured scopes and selectors live in `manifest.nodes[].assessment.details`. -/
+  /-- Deduplicated proof-axis topology; exact captured scopes and selectors live in `manifest.frontier.uses`. -/
   proofUses : Array Data.UseRef := #[]
-  /-- Summary realization assessment produced from the same admitted capture as graph topology.
-  Full inspection details live once per node on `manifest.nodes[].assessment.details`. -/
-  assessment : Option Realizations.AssessmentSummary := none
+  /-- Summary realization assessment produced from the same admitted capture as graph topology. -/
+  assessment : Option Realizations.NodeAssessment := none
   /-- Canonical next step, omitted when a selected prerequisite blocks the relevant work. -/
   actionableStage : Option String := none
   statementStatus : StatementStatus := .unassessed
@@ -575,7 +574,7 @@ def ProofStatus.toText : ProofStatus → String
 
 private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
     (statement : StatementStatus) (proof : ProofStatus) (warnings : WarningFlags)
-    (assessment? : Option Realizations.AssessmentSummary) : NodeVisual :=
+    (assessment? : Option Realizations.NodeAssessment) : NodeVisual :=
   if warnings.unknownRef then
     {
       shape := "box"
@@ -818,7 +817,7 @@ private def capturedNodeData
     (label : Name) : NodeData :=
   match snapshot.registry.nodes.find? (·.label == label) with
   | some node =>
-    let assessment := (assessmentFor label).toAssessmentSummary
+    let assessment := assessmentFor label
     let (statement, proof) := statusesForAssessment assessment
     let title := nodeTitle resolveTitle? label node.title
     {
@@ -1360,7 +1359,7 @@ private def mkGraphVariants (graph : Graph String) (parents : Array Name) (optio
 
 /-- Finish a semantic model by materializing every public projection and render
 variant once. Assessment-derived statuses and actionability are normalized from
-`node.assessment` (`Realizations.AssessmentSummary`, without duplicated `details`),
+`node.assessment` (`Realizations.NodeAssessment`),
 so models with wire-valid assessments round-trip through `FromJson GraphData`. -/
 def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOptions) : GraphData :=
   let model := model.canonicalize.normalizeAssessments

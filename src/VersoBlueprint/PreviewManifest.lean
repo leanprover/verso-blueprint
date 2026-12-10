@@ -606,7 +606,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 25
+def manifestInternalSchemaVersion : Nat := 26
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1818,7 +1818,7 @@ private def File.validateNodes (file : File) : Except String Unit := do
     for node in graph.nodes do
       match index.nodesByLabel.get? node.label with
       | some row =>
-        unless node.assessment == row.assessment.map (·.toAssessmentSummary) do
+        unless node.assessment == row.assessment do
           throw s!"graph occurrence disagrees with the node assessment for {node.label}"
       | none =>
         unless node.assessment.isNone do
@@ -1945,16 +1945,7 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
             | throwError "Invalid JSON key for schema field {name}.{field}"
           let ty ← Meta.whnf (← fieldType projection)
           let ty := if isOptional && ty.isAppOf ``Option then ty.appArg! else ty
-          let schema ←
-            if name == ``Realizations.NodeAssessment && field == `details then
-              pure <| Json.mkObj [
-                ("anyOf", Json.arr #[
-                  Json.mkObj [("type", Json.str "object")],
-                  Json.mkObj [("type", Json.str "null")]
-                ])
-              ]
-            else
-              schemaForType ty
+          let schema ← schemaForType ty
           let docs? ← findDocString? env projection
           let schema :=
             match docs? with
@@ -2709,27 +2700,21 @@ private def mergeCustomGraphCatalog
   let mut groupIndexes : Lean.NameMap Nat := {}
   for idx in [:groups.size] do
     groupIndexes := groupIndexes.insert groups[idx]!.label idx
-  let mut recorded : Lean.NameMap (String × Option Realizations.AssessmentSummary) :=
+  let mut recorded : Lean.NameMap (String × Option Realizations.NodeAssessment) :=
     nodes.foldl (init := {}) fun acc row =>
-      acc.insert row.label ("site node catalog", row.assessment.map (·.toAssessmentSummary))
+      acc.insert row.label ("site node catalog", row.assessment)
   for graph in graphs do
     for node in graph.nodes do
       match recorded.get? node.label with
-      | some (firstOwner, existingSummary?) =>
-        if existingSummary? != node.assessment then
+      | some (firstOwner, existingAssessment?) =>
+        if existingAssessment? != node.assessment then
           logError <|
             s!"Blueprint manifest: conflicting assessment for {node.label} " ++
             s!"between {firstOwner} and graph '{graph.key}'"
       | none =>
         recorded := recorded.insert node.label (s!"graph '{graph.key}'", node.assessment)
-        if let some summary := node.assessment then
+        if let some assessment := node.assessment then
           let captured? := TraversalIndex.Nodes.capturedData? state node.label
-          let fullAssessment : Realizations.NodeAssessment :=
-            match captured?.bind (·.assessment) with
-            | some captured =>
-              if captured.toAssessmentSummary == summary then captured
-              else { toAssessmentSummary := summary, details := .null }
-            | none => { toAssessmentSummary := summary, details := .null }
           let baseMeta : NodeOccurrenceMetadata :=
             match captured? with
             | some data =>
@@ -2779,7 +2764,7 @@ private def mergeCustomGraphCatalog
           groupIndexes := nextGroupIndexes
           nodes := nodes.push {
             label := node.label
-            assessment := some fullAssessment
+            assessment := some assessment
             primaryKey := none
             bodyless := some { baseMeta with parentTitle }
           }

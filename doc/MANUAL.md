@@ -525,8 +525,10 @@ For a statement-only proposition definition, both body flags are false.
 `requiredComplete` summarizes the generated native checks for the ordinary Lean
 declarations together with their selected Blueprint prerequisites. A clean proof
 can have unfinished prerequisites. Independent expected propositions and
-correspondence reviews have their own results in `details.assessment`, alongside
-their subjects, requirements, and observations. Prose without an explicit
+correspondence reviews have their own results on `manifest.nodes[].realizations`
+(queried with `lake exe vbp query realizations <label>` and
+`why-not-complete <label>`), while captured edges and source diagnostics live in
+`manifest.frontier`. Prose without an explicit
 assessment requirement remains unassessed. Source-only previews say validation is
 unavailable until captured. Declaration-panel snapshots are display inventory.
 
@@ -1720,8 +1722,9 @@ The graph uses two orthogonal status tracks:
 
 For theorem-like nodes, the statement can be formalized while the proof remains
 unfinished. These labels summarize the node's selected native Lean checks and
-dependency axes. The captured assessment details include the results of other
-realizations, correspondence relations, and reviews.
+dependency axes. `manifest.nodes[].realizations` (and
+`lake exe vbp query realizations <label>` / `why-not-complete <label>`) carry
+the results of other realizations, correspondence relations, and reviews.
 
 Read the proof fill states as:
 
@@ -1761,7 +1764,7 @@ data definition as a source, `uses` gate its statement and `proofUses` gate its
 implementation. The implementation also requires its own statement. An authored
 `proofUses` can belong to a Verso proof added later. If collection finds no
 proof or implementation to own it, the edge reports `missing-use-owner` in
-`validation.details.uses`. A proposition definition on its own has no native
+`manifest.frontier.uses` (surfaced by `lake exe vbp query diagnostics`). A proposition definition on its own has no native
 proof work item. A target with
 no ordinary Lean declaration, or an unresolved label, leaves the dependency
 selection unfinished, which blocks the dependent. A bare label selects the

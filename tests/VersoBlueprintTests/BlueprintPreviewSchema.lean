@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 25 &&
+        manifestInternalSchemaVersion == 26 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -249,6 +249,11 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
 ]
 
 #guard_msgs in
+#eval checkObjectSchema "Informal.Frontier.Snapshot" #[
+  ("sourceDiagnostics", arrayOfRef "#/$defs/Informal.Frontier.NodeDiagnostic")
+]
+
+#guard_msgs in
 #eval checkObjectSchema "Informal.PreviewManifest.NodeRow" #[
   ("label", stringSchema),
   ("primaryKey", schemaHasStringNull),
@@ -257,57 +262,33 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
 ]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.Realizations.AssessmentSummary" #[
-  ("proofRoleComplete", schemaHasValueNull fun schema =>
-    (schema.getObjValAs? String "type").toOption == some "boolean"),
-  ("selectedLeanUseCount", nonNegativeIntegerSchema)
-]
-
-#guard_msgs in
 #eval checkObjectSchema "Informal.Graph.NodeData" #[
-  ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.AssessmentSummary")
+  ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.NodeAssessment")
 ]
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Realizations.NodeAssessment" #[
   ("proofRoleComplete", schemaHasValueNull fun schema =>
     (schema.getObjValAs? String "type").toOption == some "boolean"),
-  ("selectedLeanUseCount", nonNegativeIntegerSchema),
-  ("details", schemaHasValueNull fun schema =>
-    (schema.getObjValAs? String "type").toOption == some "object")
+  ("selectedLeanUseCount", nonNegativeIntegerSchema)
 ]
 
 /-- info: true -/
 #guard_msgs in
 #eval show Bool from Id.run do
-  let summary : Informal.Realizations.AssessmentSummary := {}
-  let decodeSummary := fromJson? (Œ± := Informal.Realizations.AssessmentSummary)
-  let .ok summaryFields := (toJson summary).getObj? | return false
-  let checkSummaryRoundTrip (value : Informal.Realizations.AssessmentSummary) :=
-    (decodeSummary (toJson value)).toOption == some value
-  let summaryOk :=
-    summaryFields.size == 10 &&
-    !summaryFields.contains "details" &&
-    (#[summary, { summary with proofRoleComplete := some true },
-      { summary with proofRoleComplete := some false }]).all checkSummaryRoundTrip &&
-    summaryFields.toList.all (fun (key, _) => !(decodeSummary (.obj (summaryFields.erase key))).isOk) &&
-    !(decodeSummary (.obj (summaryFields.insert "details" .null))).isOk &&
-    !(decodeSummary (.obj (summaryFields.insert "details" (Json.mkObj [])))).isOk &&
-    !(decodeSummary (.obj (summaryFields.insert "unknown" .null))).isOk
   let assessment : Informal.Realizations.NodeAssessment := {}
   let decode := fromJson? (Œ± := Informal.Realizations.NodeAssessment)
   let .ok fields := (toJson assessment).getObj? | return false
-  let details := Json.mkObj [("assessment", Json.mkObj []), ("uses", Json.arr #[])]
   let checkRoundTrip (value : Informal.Realizations.NodeAssessment) :=
     (decode (toJson value)).toOption == some value
-  return summaryOk &&
-    (#[assessment, { assessment with proofRoleComplete := some true, details },
-      { assessment with proofRoleComplete := some false, details }]).all checkRoundTrip &&
+  return fields.size == 10 &&
+    !fields.contains "details" &&
+    (#[assessment, { assessment with proofRoleComplete := some true },
+      { assessment with proofRoleComplete := some false }]).all checkRoundTrip &&
     fields.toList.all (fun (key, _) => !(decode (.obj (fields.erase key))).isOk) &&
+    !(decode (.obj (fields.insert "details" .null))).isOk &&
+    !(decode (.obj (fields.insert "details" (Json.mkObj [])))).isOk &&
     !(decode (.obj (fields.insert "unknown" .null))).isOk &&
-    !(decode (.obj ((fields.erase "details").insert "unknown" .null))).isOk &&
-    (#[Json.str "null", Json.arr #[], Json.bool true, toJson 1]).all (fun invalid =>
-      !(decode (.obj (fields.insert "details" invalid))).isOk) &&
     !(decode (.obj (fields.insert "proofRoleComplete" (.str "true")))).isOk
 
 #guard_msgs in
@@ -388,12 +369,12 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
 ]
 
 -- An assessed node in a custom graph without a rendered Blueprint occurrence keeps
--- its assessment entry in `manifest.nodes` while `manifest.graphs` carries
--- `AssessmentSummary` without `details`. Persisted validation rejects assessed
+-- its assessment entry in `manifest.nodes`, sharing the same ten-field
+-- `NodeAssessment` as `manifest.graphs`. Persisted validation rejects assessed
 -- graph nodes missing from `manifest.nodes` while allowing unassessed unresolved
 -- endpoints.
 #eval show IO Unit from do
-  let customSummary : Informal.Realizations.AssessmentSummary := {
+  let customAssessment : Informal.Realizations.NodeAssessment := {
     hasNativeDeclarations := true
     nativeStatementComplete := true
     hasNativeBodyRequirement := true
@@ -402,10 +383,6 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
     requiredComplete := false
     statementDependenciesComplete := true
     proofDependenciesComplete := true
-  }
-  let expectedCustomRowAssessment : Informal.Realizations.NodeAssessment := {
-    toAssessmentSummary := customSummary
-    details := .null
   }
   let customModel : Informal.Graph.GraphModel := {
     nodes := #[
@@ -416,7 +393,7 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
         parent := some `custom_demo_group
         href := some "https://example.invalid/custom"
         visual := { fillcolor := "#fff", color := "#000" }
-        assessment := some customSummary
+        assessment := some customAssessment
       },
       {
         label := `custom_unresolved
@@ -442,12 +419,12 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
     | throw <| IO.userError "Expected finalized custom graph in manifest"
   let some graphAssessed := graph.nodes.find? (¬∑.label == `custom_assessed)
     | throw <| IO.userError "Expected assessed node in finalized custom graph"
-  unless graphAssessed.assessment == some customSummary &&
+  unless graphAssessed.assessment == some customAssessment &&
       !(toJson graphAssessed).compress.contains "\"details\"" do
-    throw <| IO.userError "Expected finalized custom graph node to carry AssessmentSummary without details"
+    throw <| IO.userError "Expected finalized custom graph node to carry NodeAssessment without details"
   let some catalogRow := files.manifest.index.nodesByLabel.get? `custom_assessed
     | throw <| IO.userError "Expected custom-graph assessed node to be preserved in manifest.nodes"
-  unless catalogRow.assessment == some expectedCustomRowAssessment && catalogRow.bodyless.isSome do
+  unless catalogRow.assessment == some customAssessment && catalogRow.bodyless.isSome do
     throw <| IO.userError "Expected manifest.nodes row for custom-graph assessed node"
   let some bodyless := catalogRow.bodyless
     | throw <| IO.userError "Expected bodyless metadata for custom-graph assessed node"
@@ -465,7 +442,7 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
     IO.FS.writeFile validPath (toJson files.manifest).compress
     let loaded ‚Üê readFile validPath
     unless (loaded.index.nodesByLabel.get? `custom_assessed).bind (¬∑.assessment) ==
-        some expectedCustomRowAssessment do
+        some customAssessment do
       throw <| IO.userError "Round-tripped manifest lost custom-graph assessment row"
     let missingRowPath := dir / "missing-row-manifest.json"
     IO.FS.writeFile missingRowPath (toJson { files.manifest with nodes := #[] }).compress
@@ -488,11 +465,11 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
     (PreparedPreviewState.prepare stateSame)
   unless (‚Üê sameErrorsRef.get).isEmpty && sameFiles.manifest.nodes.size == 1 do
     throw <| IO.userError "Identical custom-graph assessments should share one catalog row without error"
-  let conflictingSummary := { customSummary with nativeBodyComplete := true, proofRoleComplete := some true }
+  let conflictingAssessment := { customAssessment with nativeBodyComplete := true, proofRoleComplete := some true }
   let conflictingModel : Informal.Graph.GraphModel := {
     customModel with
     nodes := customModel.nodes.map fun n =>
-      if n.label == `custom_assessed then { n with assessment := some conflictingSummary } else n
+      if n.label == `custom_assessed then { n with assessment := some conflictingAssessment } else n
   }
   let stateConflict := Informal.GraphApi.saveData state secondGraphId (some conflictingModel) {}
   let conflictErrorsRef ‚Üê IO.mkRef (#[] : Array String)
@@ -539,7 +516,7 @@ private def checkObjectSchema (name : String) (fields : Array (String √ó (Json ‚
       parent := some `custom_demo_group
       href := some "https://example.invalid/fallback"
       visual := { fillcolor := "#fff", color := "#000" }
-      assessment := some customSummary
+      assessment := some customAssessment
     }]
     groupMetadata := #[{
       label := `custom_demo_group

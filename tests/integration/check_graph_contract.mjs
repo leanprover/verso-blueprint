@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  decodeGraphData, graphDataSchemaVersion, isAssessmentSummary, isNodeAssessment, proofStatuses,
+  decodeGraphData, graphDataSchemaVersion, isNodeAssessment, proofStatuses,
   statementStatuses,
 } from "../../src/VersoBlueprint/blueprint-graph-core.mjs";
 
@@ -43,12 +43,12 @@ try {
   }
 
   const node = graph.nodes[0];
-  const summarySchema = defs["Informal.Realizations.AssessmentSummary"];
-  assert.equal(summarySchema.additionalProperties, false);
-  assert.deepEqual(Object.keys(node.assessment).sort(), [...summarySchema.required].sort());
-  assert.deepEqual(Object.keys(node.assessment).sort(), Object.keys(summarySchema.properties).sort());
+  const assessmentSchema = defs["Informal.Realizations.NodeAssessment"];
+  assert.equal(assessmentSchema.additionalProperties, false);
+  assert.deepEqual(Object.keys(node.assessment).sort(), [...assessmentSchema.required].sort());
+  assert.deepEqual(Object.keys(node.assessment).sort(), Object.keys(assessmentSchema.properties).sort());
   assert.equal(Object.prototype.hasOwnProperty.call(node.assessment, "details"), false,
-    "Graph node assessment summary must omit details");
+    "Node assessment must omit retired details");
   const sampleMatchesSchema = (shape, type, sample) => {
     const alternatives = shape.anyOf ?? [shape];
     return alternatives.some((alternative) => {
@@ -63,22 +63,22 @@ try {
     ["boolean", false], ["integer", 0], ["integer", -1], ["number", 1.5], ["string", "invalid"],
     ["object", { example: true }], ["array", []], ["null", null],
   ];
-  for (const [field, shape] of Object.entries(summarySchema.properties)) {
+  for (const [field, shape] of Object.entries(assessmentSchema.properties)) {
     const missing = { ...node.assessment };
     delete missing[field];
-    assert.equal(isAssessmentSummary(missing), false, `JS accepts missing summary.${field}`);
-    assert.equal(isAssessmentSummary({ ...missing, unexpected: null }), false,
-      `JS accepts an unexpected field in place of summary.${field}`);
+    assert.equal(isNodeAssessment(missing), false, `JS accepts missing assessment.${field}`);
+    assert.equal(isNodeAssessment({ ...missing, unexpected: null }), false,
+      `JS accepts an unexpected field in place of assessment.${field}`);
     for (const [type, sample] of sampleValues) {
-      assert.equal(isAssessmentSummary({ ...node.assessment, [field]: sample }),
+      assert.equal(isNodeAssessment({ ...node.assessment, [field]: sample }),
         sampleMatchesSchema(shape, type, sample),
-        `JS disagrees with the schema on summary.${field} = ${JSON.stringify(sample)}`);
+        `JS disagrees with the schema on assessment.${field} = ${JSON.stringify(sample)}`);
     }
   }
-  assert.equal(summarySchema.properties.selectedLeanUseCount.minimum, 0);
-  assert.equal(isAssessmentSummary({ ...node.assessment, unexpected: null }), false);
-  assert.equal(isAssessmentSummary({ ...node.assessment, details: null }), false);
-  assert.equal(isAssessmentSummary({ ...node.assessment, details: { example: true } }), false);
+  assert.equal(assessmentSchema.properties.selectedLeanUseCount.minimum, 0);
+  assert.equal(isNodeAssessment({ ...node.assessment, unexpected: null }), false);
+  assert.equal(isNodeAssessment({ ...node.assessment, details: null }), false);
+  assert.equal(isNodeAssessment({ ...node.assessment, details: { example: true } }), false);
   assert.equal(
     decodeGraphData(singleNodeGraph({
       ...node,
@@ -96,25 +96,6 @@ try {
     "JS must reject non-null assessment.details on finalized graph nodes",
   );
 
-  const fullAssessment = { ...node.assessment, details: null };
-  const assessmentSchema = defs["Informal.Realizations.NodeAssessment"];
-  assert.equal(assessmentSchema.additionalProperties, false);
-  assert.deepEqual(Object.keys(fullAssessment).sort(), [...assessmentSchema.required].sort());
-  assert.deepEqual(Object.keys(fullAssessment).sort(), Object.keys(assessmentSchema.properties).sort());
-  for (const [field, shape] of Object.entries(assessmentSchema.properties)) {
-    const missing = { ...fullAssessment };
-    delete missing[field];
-    assert.equal(isNodeAssessment(missing), false, `JS accepts missing assessment.${field}`);
-    assert.equal(isNodeAssessment({ ...missing, unexpected: null }), false,
-      `JS accepts an unexpected field in place of assessment.${field}`);
-    for (const [type, sample] of sampleValues) {
-      assert.equal(isNodeAssessment({ ...fullAssessment, [field]: sample }),
-        sampleMatchesSchema(shape, type, sample),
-        `JS disagrees with the schema on assessment.${field} = ${JSON.stringify(sample)}`);
-    }
-  }
-  assert.equal(assessmentSchema.properties.selectedLeanUseCount.minimum, 0);
-  assert.equal(isNodeAssessment({ ...fullAssessment, unexpected: null }), false);
   assert.equal(decodeGraphData({ ...singleNodeGraph(node), schemaVersion: graph.schemaVersion + 1 }), null);
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, statementStatus: "mathlib" })), null);
   for (const warnings of [
@@ -126,19 +107,13 @@ try {
   }
   const missingProofRole = { ...node.assessment };
   delete missingProofRole.proofRoleComplete;
-  const inheritedSummary = Object.assign(
+  const inheritedAssessment = Object.assign(
     Object.create({ proofRoleComplete: null }),
     missingProofRole,
     { unexpected: 1 }
   );
-  assert.equal(isAssessmentSummary(inheritedSummary), false);
-  assert.equal(decodeGraphData(singleNodeGraph({ ...node, assessment: inheritedSummary })), null);
-  const inheritedAssessment = Object.assign(
-    Object.create({ proofRoleComplete: null }),
-    missingProofRole,
-    { details: null, unexpected: 1 }
-  );
   assert.equal(isNodeAssessment(inheritedAssessment), false);
+  assert.equal(decodeGraphData(singleNodeGraph({ ...node, assessment: inheritedAssessment })), null);
   const inheritedWarnings = Object.assign(Object.create({ unknownRef: false }), { unexpected: 1 });
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, warnings: inheritedWarnings })), null);
   const { warnings: _droppedWarnings, ...nodeWithoutOwnWarnings } = node;
@@ -147,26 +122,20 @@ try {
     nodeWithoutOwnWarnings
   );
   assert.equal(decodeGraphData(singleNodeGraph(inheritedWarningsField)), null);
-  const nonEnumSummary = { ...node.assessment, displayLabel: "extra" };
-  delete nonEnumSummary.proofRoleComplete;
-  Object.defineProperty(nonEnumSummary, "proofRoleComplete", { value: null, enumerable: false });
-  assert.equal(isAssessmentSummary(nonEnumSummary), false);
-  assert.equal(decodeGraphData(singleNodeGraph({ ...node, assessment: nonEnumSummary })), null);
-  const nonEnumAssessment = { ...fullAssessment, displayLabel: "extra" };
-  delete nonEnumAssessment.details;
-  Object.defineProperty(nonEnumAssessment, "details", { value: null, enumerable: false });
+  const nonEnumAssessment = { ...node.assessment, displayLabel: "extra" };
+  delete nonEnumAssessment.proofRoleComplete;
+  Object.defineProperty(nonEnumAssessment, "proofRoleComplete", { value: null, enumerable: false });
   assert.equal(isNodeAssessment(nonEnumAssessment), false);
+  assert.equal(decodeGraphData(singleNodeGraph({ ...node, assessment: nonEnumAssessment })), null);
   const nonEnumWarnings = { futureWarning: true };
   Object.defineProperty(nonEnumWarnings, "unknownRef", { value: false, enumerable: false });
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, warnings: nonEnumWarnings })), null);
-  const nullProtoSummary = Object.assign(Object.create(null), node.assessment);
-  const nullProtoAssessment = Object.assign(Object.create(null), fullAssessment);
+  const nullProtoAssessment = Object.assign(Object.create(null), node.assessment);
   const nullProtoWarnings = Object.assign(Object.create(null), { unknownRef: false });
-  assert.equal(isAssessmentSummary(nullProtoSummary), true);
   assert.equal(isNodeAssessment(nullProtoAssessment), true);
   assert.ok(decodeGraphData(singleNodeGraph({
     ...node,
-    assessment: nullProtoSummary,
+    assessment: nullProtoAssessment,
     warnings: nullProtoWarnings,
   })));
   assert.ok(decodeGraphData(singleNodeGraph({ ...node, warnings: { unknownRef: true } })));

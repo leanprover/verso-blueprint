@@ -523,12 +523,7 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
       hasAxiomLike := false
       selectedLeanUseCount := 1
       statementDependenciesComplete := true
-      proofDependenciesComplete := false
-      details := Json.mkObj [
-        ("fixture", Json.str "MOCK: transport only; not provider success"),
-        ("assessment", Json.mkObj [("fixture", Json.str "MOCK")]),
-        ("uses", Json.arr #[]),
-        ("sourceDiagnostics", Json.arr #[])] }
+      proofDependenciesComplete := false }
     let heading := Informal.CodeSummary.renderParts {
       kind, label := label "truth", count := 1, codeData := some source, assessment := some assessment }
       { source := some source } (fun _ => none)
@@ -543,47 +538,42 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
     | .ok json =>
       match jsonField? json "validation", jsonArrayField? json "sourceDeclarationSnapshots" with
       | some validation, some rows =>
-        match jsonField? validation "details" with
-        | some details =>
-          let checks := #[
-            jsonStringField? json "asOf" == some "captured-build",
-            jsonBoolField? validation "captured" == some true,
-            jsonBoolField? validation "hasNativeDeclarations" == some true,
-            jsonBoolField? validation "hasAxiomLike" == some false,
-            jsonBoolField? validation "nativeStatementComplete" == some nativeStatementComplete,
-            jsonBoolField? validation "nativeBodyComplete" == some nativeBodyComplete,
-            jsonBoolField? validation "requiredComplete" == some requiredComplete,
-            (jsonField? validation "selectedLeanUseCount") == some (toJson (1 : Nat)),
-            (jsonField? details "assessment").isSome,
-            jsonStringField? details "fixture" == some "MOCK: transport only; not provider success",
-            (jsonField? details "uses").isSome,
-            (jsonField? details "sourceDiagnostics").isSome,
-            rows.size == 2, rows.all (fun row =>
-              (jsonField? row "sourceSnapshotStatus").isSome && (jsonField? row "status").isNone),
-            (match heading.statusMark with
-             | some mark =>
-                 let complete := (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) &&
-                   requiredComplete
-                 mark.title.contains "Selected Lean prerequisites unfinished" &&
-                   (mark.classSuffix, mark.symbol) ==
-                     (if complete then ("proved", "✓")
-                      -- Own code checks while a requirement is open: its own mark.
-                      else if nativeStatementComplete && nativeBodyComplete then ("requirements_open", "◐")
-                      else ("warning", "⚠"))
-             | none => false),
-            (match heading.statusMark with
-             | some mark => mark.title.contains "Native statement: passed" == nativeStatementComplete
-             | none => false),
-            (match heading.statusMark with
-             | some mark => mark.title.contains "Native body: passed" == nativeBodyComplete
-             | none => false),
-            (match heading.statusMark with
-             | some mark => mark.title.contains "Native Lean requirements: complete" == requiredComplete
-             | none => false),
-            jsonArrayHasStringField rows "facet" "statement",
-            jsonArrayHasStringField rows "facet" "proof"]
-          checks.all id
-        | none => false
+        let checks := #[
+          jsonStringField? json "asOf" == some "captured-build",
+          jsonBoolField? validation "captured" == some true,
+          jsonBoolField? validation "hasNativeDeclarations" == some true,
+          jsonBoolField? validation "hasAxiomLike" == some false,
+          jsonBoolField? validation "nativeStatementComplete" == some nativeStatementComplete,
+          jsonBoolField? validation "nativeBodyComplete" == some nativeBodyComplete,
+          jsonBoolField? validation "requiredComplete" == some requiredComplete,
+          (jsonField? validation "selectedLeanUseCount") == some (toJson (1 : Nat)),
+          (jsonField? validation "details").isNone,
+          (jsonArrayField? validation "sourceDiagnostics") == some #[],
+          rows.size == 2, rows.all (fun row =>
+            (jsonField? row "sourceSnapshotStatus").isSome && (jsonField? row "status").isNone),
+          (match heading.statusMark with
+           | some mark =>
+               let complete := (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) &&
+                 requiredComplete
+               mark.title.contains "Selected Lean prerequisites unfinished" &&
+                 (mark.classSuffix, mark.symbol) ==
+                   (if complete then ("proved", "✓")
+                    -- Own code checks while a requirement is open: its own mark.
+                    else if nativeStatementComplete && nativeBodyComplete then ("requirements_open", "◐")
+                    else ("warning", "⚠"))
+           | none => false),
+          (match heading.statusMark with
+           | some mark => mark.title.contains "Native statement: passed" == nativeStatementComplete
+           | none => false),
+          (match heading.statusMark with
+           | some mark => mark.title.contains "Native body: passed" == nativeBodyComplete
+           | none => false),
+          (match heading.statusMark with
+           | some mark => mark.title.contains "Native Lean requirements: complete" == requiredComplete
+           | none => false),
+          jsonArrayHasStringField rows "facet" "statement",
+          jsonArrayHasStringField rows "facet" "proof"]
+        checks.all id
       | _, _ => false
   let sourceSaysComplete := check .proved .proved true true false
   let nativeProofUnfinished := check .proved .proved true false false
@@ -2485,18 +2475,17 @@ run_cmd liftTermElabM do
       | throwError "Could not register the off-site dependency visibility fixture"
     let .ok snapshot ← Capture.capture | throwError "Could not capture the off-site visibility fixture"
     let assessment := snapshot.assessmentFor root
-    let uses := (jsonArrayField? assessment.details "uses").getD #[]
+    let capturedFrontier := snapshot.frontier
+    let uses := capturedFrontier.uses.filter (·.source.node == root)
     unless uses.size == 2 &&
-        uses.any (fun row => jsonBoolField? row "defaultVisible" == some true &&
-          ((jsonField? row "selection").bind (jsonField? · "ok")).isSome) &&
-        uses.any (fun row => jsonBoolField? row "defaultVisible" == some false &&
-          ((jsonField? row "selection").bind (jsonField? · "error")).isSome) do
-      throwError "Expected complete visible and failing hidden uses in the full assessment"
+        uses.any (fun row => row.defaultVisible && row.resolutionOutcome.diagnostic.isNone) &&
+        uses.any (fun row => !row.defaultVisible && row.resolutionOutcome.diagnostic.isSome) do
+      throwError "Expected complete visible and failing hidden uses in the captured frontier"
     let occurrence : PreviewManifest.NodeOccurrenceMetadata := {
       label := root, title := "Off-site visibility", statementUses := Graph.capturedUses snapshot root `statement }
     let manifest : ManifestFile := {
       nodes := #[{ label := root, bodyless := some occurrence, assessment := some assessment }]
-      frontier := snapshot.frontier }
+      frontier := capturedFrontier }
     let .ok frontier := executeQuery manifest ["frontier", "visible_offsite_with_named_use"]
       | throwError "Could not query the off-site frontier"
     let .ok backlog := executeQuery manifest ["prose-backlog"]
@@ -3169,23 +3158,7 @@ end TypedFrontier
     hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
     nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := false
     selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := true }
-  let srcDiagAssessment : Informal.Realizations.NodeAssessment := {
-    proseAssessment with
-    details := Json.mkObj [
-      ("sourceDiagnostics", Json.arr #[
-        Json.mkObj [
-          ("code", Json.str "source-association-unavailable"),
-          ("subject", Json.str "doc:missing"),
-          ("message", Json.str "source document missing")
-        ],
-        Json.mkObj [
-          ("code", Json.str "invalid-adoption"),
-          ("subject", Json.str "node_with_source_diags"),
-          ("message", Json.str "invalid adoption")
-        ]
-      ])
-    ]
-  }
+  let srcDiagAssessment : Informal.Realizations.NodeAssessment := proseAssessment
   let mkBodyless (lbl : Name) (kind : Option Informal.Data.NodeKind := some .theorem)
       (assessment : Option Informal.Realizations.NodeAssessment) : Informal.PreviewManifest.NodeRow := {
     label := lbl
@@ -3221,6 +3194,20 @@ end TypedFrontier
         mkFailedEdge lLeanUsesStub lProse `lean Informal.Realizations.DiagnosticCode.plannedRealization true true,
         mkFailedEdge lOffsiteSrc (label "missing_offsite_target") `verso Informal.Realizations.DiagnosticCode.missingNode true false
       ]
+      sourceDiagnostics := #[
+        { node := lSrcDiag, diagnostic := {
+            code := "source-association-unavailable", subject := "doc:missing", message := "source document missing" } },
+        { node := lSrcDiag, diagnostic := {
+            code := "invalid-adoption", subject := "node_with_source_diags", message := "invalid adoption" } },
+        { node := .anonymous, diagnostic := {
+            code := "policy-quarantine", subject := "policy:example", message := "quarantined policy" } },
+        { node := .anonymous,
+          document := some { context := Informal.Realizations.Context.forSystem `rocq `PackageA, path := "missing.v" },
+          diagnostic := { code := "missing-document", subject := "missing.v", message := "document not found" } },
+        { node := .anonymous,
+          document := some { context := Informal.Realizations.Context.forSystem `rocq `PackageB, path := "missing.v" },
+          diagnostic := { code := "missing-document", subject := "missing.v", message := "document not found" } }
+      ]
     }
   }
   let .ok diag := executeQuery diagManifest ["diagnostics"]
@@ -3237,10 +3224,12 @@ end TypedFrontier
       jsonNatField? diag "failedSelectionCount" == jsonNatField? diagStats "failedSelectionCount" &&
       jsonNatField? diag "failedNativeSelectionCount" == jsonNatField? diagStats "failedNativeSelectionCount" &&
       jsonField? diag "failedSelectionsByCode" == jsonField? diagStats "failedSelectionsByCode" &&
-      jsonNatField? diag "sourceDiagnosticCount" == some 2 &&
+      jsonNatField? diag "sourceDiagnosticCount" == some 5 &&
       jsonNatField? diag "sourceDiagnosticCount" == jsonNatField? diagStats "sourceDiagnosticCount" &&
       (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "source-association-unavailable")) == some 1 &&
-      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "invalid-adoption")) == some 1 do
+      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "invalid-adoption")) == some 1 &&
+      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "policy-quarantine")) == some 1 &&
+      (jsonField? diag "sourceDiagnosticsByCode" >>= (jsonNatField? · "missing-document")) == some 2 do
     throw <| IO.userError s!"Diagnostics summary mismatch: diag={diag.compress}\nstats={diagStats.compress}"
   unless (jsonArrayField? diag "failedSelections").any (fun rows =>
       rows.size == 5 &&
@@ -3276,15 +3265,30 @@ end TypedFrontier
         jsonStringField? r "explainedBy" == some "off-site-missing-target")) do
     throw <| IO.userError s!"Diagnostics failedSelections rows unexpected: {diag.compress}"
   unless (jsonArrayField? diag "sourceDiagnostics").any (fun rows =>
-      rows.size == 2 &&
+      rows.size == 5 &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "node_with_source_diags" &&
+        jsonField? r "document" == some .null &&
         jsonStringField? r "code" == some "source-association-unavailable" &&
         jsonStringField? r "subject" == some "doc:missing" &&
         jsonStringField? r "message" == some "source document missing") &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "node_with_source_diags" &&
-        jsonStringField? r "code" == some "invalid-adoption")) do
+        jsonStringField? r "code" == some "invalid-adoption") &&
+      rows.any (fun r =>
+        jsonField? r "label" == some .null &&
+        jsonField? r "sourceState" == some .null &&
+        jsonField? r "document" == some .null &&
+        jsonStringField? r "code" == some "policy-quarantine" &&
+        jsonStringField? r "subject" == some "policy:example") &&
+      rows.any (fun r =>
+        jsonField? r "label" == some .null &&
+        jsonStringField? r "code" == some "missing-document" &&
+        (jsonField? r "document" >>= (jsonField? · "context") >>= (jsonStringField? · "project")) == some "PackageA") &&
+      rows.any (fun r =>
+        jsonField? r "label" == some .null &&
+        jsonStringField? r "code" == some "missing-document" &&
+        (jsonField? r "document" >>= (jsonField? · "context") >>= (jsonStringField? · "project")) == some "PackageB")) do
     throw <| IO.userError s!"Diagnostics sourceDiagnostics rows unexpected: {diag.compress}"
 
 -- Subcommand help consistency, `vbp serve` option parsing, and filtered `vbp query labels`.

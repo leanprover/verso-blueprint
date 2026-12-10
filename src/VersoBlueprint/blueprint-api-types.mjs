@@ -515,28 +515,11 @@
  */
 
 /**
- * Scalar realization assessment summary attached to finalized graph nodes.
- * Omits `details` (which lives once per label on `manifest.nodes[].assessment`).
- *
- * @typedef {Object} BlueprintAssessmentSummary
- * @property {boolean} hasNativeDeclarations Whether the node has selected native declarations in its Lean realizations.
- * @property {boolean} hasAxiomLike Whether a selected native declaration has a freshly checked axiom-like status.
- * @property {boolean} nativeStatementComplete Local native statement checks, before Blueprint prerequisites.
- * @property {boolean} hasNativeBodyRequirement Whether the selected declarations require a native proof or implementation check.
- * @property {boolean} nativeBodyComplete Whether native contracts cover every selected declaration and all applicable proof and implementation bodies pass locally. False when no body check applies.
- * @property {boolean | null} proofRoleComplete Whether native contracts cover every selected declaration and all selected proof roles pass locally, or null when no proof role is selected.
- * @property {boolean} requiredComplete Whether the generated native requirements and selected prerequisites complete; not universal node completion.
- * @property {number} selectedLeanUseCount Nonnegative integer count of ordinary native uses assessed in their exact contexts, including failed selections.
- * @property {boolean} statementDependenciesComplete Whether the selected statement-axis prerequisites complete.
- * @property {boolean} proofDependenciesComplete Whether the selected proof-axis prerequisites complete.
- * @property {never} [details] Forbidden on finalized graph nodes; full details live on `manifest.nodes[].assessment`.
- */
-
-/**
- * Full safe assessment captured from the admitted realization registry for the
- * manifest node catalog (`manifest.nodes[].assessment`). `null` means the node
- * was uncaptured. `details` contains report/selection diagnostics but no raw
- * source or content bindings.
+ * Scalar realization assessment captured from the admitted realization registry
+ * and shared by both the manifest node catalog (`manifest.nodes[].assessment`)
+ * and finalized graph nodes (`graph.nodes[].assessment`). `null` means the node
+ * was uncaptured. Detailed use rows, requirements, actions, and source
+ * diagnostics live in `manifest.frontier`.
  *
  * @typedef {Object} BlueprintNodeAssessment
  * @property {boolean} hasNativeDeclarations Whether the node has selected native declarations in its Lean realizations.
@@ -549,7 +532,7 @@
  * @property {number} selectedLeanUseCount Nonnegative integer count of ordinary native uses assessed in their exact contexts, including failed selections.
  * @property {boolean} statementDependenciesComplete Whether the selected statement-axis prerequisites complete.
  * @property {boolean} proofDependenciesComplete Whether the selected proof-axis prerequisites complete.
- * @property {Record<string, unknown> | null} details Safe current requirements, captured selected-use scopes/results, and diagnostics.
+ * @property {never} [details] Forbidden on `BlueprintNodeAssessment`; captured use rows, requirements, actions, and source diagnostics live in `manifest.frontier`.
  */
 
 /**
@@ -656,13 +639,14 @@
  * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus}>} requirements Direct validation graph.
  * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[]}>} relations Exact semantic relation incidences, including off-site links.
  * @property {Array.<{action: BlueprintFrontierAction, anchors: BlueprintFrontierKey[]}>} actions Registry-computed actionable work and its exact anchors.
+ * @property {Array.<{node: string, document: {context: {system: string | null, project: string}, path: string} | null, diagnostic: BlueprintFrontierDiagnostic}>} sourceDiagnostics Source and provider diagnostics associated with admitted concepts, site-level checks, or unattached source documents.
  */
 
 /**
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {25} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {26} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
@@ -735,7 +719,7 @@
  * @property {string | null} previewKey Preview key advertised by this graph record, when available.
  * @property {BlueprintUseRef[]} statementUses Deduplicated statement-axis graph topology.
  * @property {BlueprintUseRef[]} proofUses Deduplicated proof-axis graph topology.
- * @property {BlueprintAssessmentSummary | null} assessment Scalar assessment summary from the same admitted capture (without `details`; full details live on `manifest.nodes[].assessment.details`); null for unresolved endpoints.
+ * @property {BlueprintNodeAssessment | null} assessment Scalar assessment summary from the same admitted capture; null for unresolved endpoints.
  * @property {"statement" | "proof" | null} actionableStage Canonical next step, absent when its selected prerequisites block work.
  * @property {"unassessed" | "blocked" | "ready" | "formalized"} statementStatus Statement-track projection.
  * @property {"unassessed" | "none" | "incomplete" | "formalized" | "formalizedWithAncestors"} proofStatus Proof-track projection.
@@ -781,9 +765,8 @@
  * Graph data exported by the Blueprint manifest or embedded in a graph page.
  *
  * Node `statementUses`, `proofUses`, and `parent` fields are topology projections.
- * Exact selected-use scope and diagnostics live once per node in
- * `manifest.nodes[].assessment.details` (omitted from finalized graph nodes'
- * `assessment` summaries); clients should use `actionableStage` instead of
+ * Exact selected-use scope, requirements, actions, and source diagnostics live
+ * in `manifest.frontier`; clients should use `actionableStage` instead of
  * recomputing readiness from statuses.
  * Lean materializes `edges`, group `children`, and render `variants` together
  * from that topology at the graph finalization boundary.

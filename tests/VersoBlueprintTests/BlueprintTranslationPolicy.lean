@@ -446,7 +446,8 @@ run_cmd liftTermElabM do
   let some binding := forward.registry.bindingFor gate | throwError "Missing the dependency-selection binding"
   verify (selected.use == same.use && selected.targets == same.targets &&
     selected.requirements == same.requirements && selected.requirements.size == 2 &&
-    (forward.assessmentFor source).details == (reverse.assessmentFor source).details &&
+    forward.assessmentFor source == reverse.assessmentFor source &&
+    toJson forward.frontier == toJson reverse.frontier &&
     reverse.registry.bindingFor gate == some binding)
     "Equivalent selectors must publish the same edge and exact binding in either order"
 
