@@ -5,7 +5,9 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoManual
 import VersoBlueprint.Informal.RealizationDisplay
+import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Lib.HoverRender
+import VersoBlueprint.TraversalIndex
 
 /-!
 A node's realizations on its card. The heading's mark keeps meaning the Lean code's
@@ -18,7 +20,19 @@ Wording comes from the registry results the display view copies; nothing is
 evaluated here.
 
 The Lean code popup says why the node's Lean realizations are not complete
-(`explanationsFor`), with the records `vbp query why-not-complete` prints.
+(`explanationsFor`), with the records `vbp query why-not-complete` prints, then
+lists every realization with the links merged onto it (`inventory`).
+
+Each realization opens a popup: its content, its requirements and the links
+touching it. Each link opens a comparison: its claims, what they assume and their
+review state, above the realizations it relates, side by side. The popups are
+rendered once per card into a visually hidden `.bp_realization_popups` in the code
+slot (`popupAnchors`), each a template beside a button whose id is its address,
+`bp-<kind>=<node>/<name>`. Anything that names a popup, in the hover previews or in
+another popup, is a `[data-bp-popup-opens]` opener. The page module
+`VersoBlueprintVir.PageUi.RealizationPopup` places a popup beside its opener and
+fills in the content: previews from the preview cache and documents from the node's
+manifest row.
 -/
 
 namespace Informal.RealizationsSection
@@ -74,6 +88,87 @@ def linkStatus (link : Link) : StatusText :=
 
 private def statusBadge (status : StatusText) : Html :=
   {{ <span class={{s!"bp_realization_status bp_realization_status_{status.classSuffix}"}}>{{.text status.text}}</span> }}
+
+/-- A review state in a comparison: a short badge, then a sentence when it adds
+something the badge does not say. Reviewers come from `requirements`: who reviewed,
+whose review is out of date, whose is still awaited. -/
+private def reviewDetail (standing : Validation.Standing) (requirements : Array Requirement) :
+    StatusText × Option String :=
+  let reviews := requirements.filter (·.kind == "review")
+  let names (rs : Array Requirement) := ", ".intercalate (rs.toList.map (·.reviewer)).eraseDups
+  let badge := standingText standing "checked"
+  match standing with
+  | .complete =>
+    if reviews.isEmpty then (badge, none)
+    else ({ text := s!"✓ reviewed by {names reviews}", classSuffix := "complete" }, none)
+  | .reviewOutOfDate =>
+    let stale := names (reviews.filter (·.reviewOutOfDate))
+    (badge, some (if stale.isEmpty then "The selected review was made for earlier content."
+      else s!"The selected review by {stale} was made for earlier content."))
+  | .awaitingReview =>
+    let pending := ", ".intercalate (pendingReviewers requirements)
+    (badge, if pending.isEmpty then none else some s!"Needs a review by {pending}.")
+  | .unfinished => (badge, some "Some requirements are not met yet.")
+  | .stub => (badge, some "One of its ends is a stub, still to be written.")
+  | .missing => (badge, some "One of its ends is missing.")
+  | _ => (badge, none)
+
+/-- A Lean name that may break after its underscores and dots, so a long name in
+a narrow column does not leave its last letters on a line of their own. -/
+private def breakableName (name : String) : Html := Id.run do
+  let mut parts : Array Html := #[]
+  let mut current := ""
+  for c in name.toList do
+    current := current.push c
+    if c == '_' || c == '.' then
+      parts := parts.push (.text current) |>.push (.element "wbr" #[] .empty)
+      current := ""
+  return Html.seq (parts.push (.text current))
+
+private def codeList (names : List String) : Html :=
+  Html.seq <| (names.map fun d => ({{ <code>{{breakableName d}}</code> }} : Html)).intersperse (.text ", ") |>.toArray
+
+/-- Preview keys for the content a popup shows, from the page's preview cache.
+The page says so when a key has no rendered preview. -/
+structure Previews where
+  /-- The rendered inline Lean code that defines a declaration. -/
+  leanCode : String → Option String
+  /-- A node's prose for one role (`statement` or `proof`), given the node's label. -/
+  prose : String → String → Option String
+
+/-- The preview keys `label`'s card can show: the code block defining a declaration,
+else the declaration's own preview, and the node's statement and proof. -/
+def Previews.ofState (state : Verso.Genre.Manual.TraverseState) (label : Data.Label) : Previews where
+  leanCode decl :=
+    match Informal.TraversalIndex.InlineCode.forDecl? state label decl.toName with
+    | some block => some (Informal.LeanCodePreviewKey.inlineLookupKey block.blockId)
+    | none =>
+      let key := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.toName
+      (Informal.TraversalIndex.LeanCodePreviews.object? state key).map fun _ => key
+  prose node role := match role with
+    | "statement" => some (PreviewCache.statementKey node.toName)
+    | "proof" => some (PreviewCache.proofKey node.toName)
+    | _ => none
+
+/-- The address of `owner`'s popup for one of its realizations. -/
+private def realizationAddress (owner : String) (realization : Realization) : String :=
+  s!"bp-realization={owner}/{realization.slug}"
+
+/-- The address of `owner`'s comparison popup for one of its links. -/
+private def compareAddress (owner : String) (link : Link) : String :=
+  s!"bp-compare={owner}/{link.name}"
+
+/-- A button opening the popup at `address` beside itself, when the page renders the
+card's popups (`popups`); else the same contents, not interactive. -/
+private def opener (popups : Bool) (address className : String) (contents : Html) : Html :=
+  if popups then
+    .element "button" #[("type", "button"), ("class", s!"bp_realization_opener {className}"),
+      ("data-bp-popup-opens", address), ("aria-haspopup", "dialog"), ("aria-expanded", "false")] contents
+  else .element "span" #[("class", className)] contents
+
+/-- Whether `address` names `realization` of `owner`. -/
+private def names (owner : String) (realization : Realization) (address : Address) : Bool :=
+  address.node == owner && address.slug == realization.slug
 
 /-- The realization at one end of a link, when it belongs to this card's node. -/
 private def endpoint? (owner : String) (node : Node) (address : Address) : Option Realization :=
@@ -174,20 +269,27 @@ private def slugName (slug : String) : String :=
   | [language, role] => realizationName language ((role.splitOn "-").headD role)
   | _ => slug
 
-/-- A requirement's subject in readers' terms, from `owner`'s card. -/
-private def refSubject (owner : String) (ref : RequirementRef) : Html :=
+/-- A requirement's subject in readers' terms, from `owner`'s card. A realization or
+link of the card's own node opens its popup, except the link `here`, whose popup
+this is. -/
+private def refSubject (popups : Bool) (owner : String) (ref : RequirementRef) (here : String := "") : Html :=
   let elsewhere := if ref.node == owner || ref.node.isEmpty then "" else s!" of {ref.node}"
   match ref.kind with
   | "realization" | "declaration" =>
     let name := slugName ref.subject ++ elsewhere
-    if ref.declaration.isEmpty then .text name
-    else {{ {{.text s!"{name}, "}}<code>{{.text ref.declaration}}</code> }}
+    let text : Html := if ref.declaration.isEmpty then .text name
+      else {{ {{.text s!"{name}, "}}<code>{{.text ref.declaration}}</code> }}
+    if ref.node == owner then opener popups s!"bp-realization={ref.node}/{ref.subject}" "bp_realization_ref" text
+    else text
   | kind =>
-    .text (if kind == "claim" then s!"claim {ref.claim} of link {ref.subject}{elsewhere}"
-      else s!"link {ref.subject}{elsewhere}")
+    let text := if kind == "claim" then s!"claim {ref.claim} of link {ref.subject}{elsewhere}"
+      else s!"link {ref.subject}{elsewhere}"
+    if ref.node == owner && ref.subject != here then
+      opener popups s!"bp-compare={ref.node}/{ref.subject}" "bp_realization_ref" (.text text)
+    else .text text
 
-private def refItem (owner : String) (ref : RequirementRef) : Html :=
-  {{ <li>{{refSubject owner ref}}{{.text s!" · {ref.name}"}}</li> }}
+private def refItem (popups : Bool) (owner : String) (here : String) (ref : RequirementRef) : Html :=
+  {{ <li>{{refSubject popups owner ref here}}{{.text s!" · {ref.name}"}}</li> }}
 
 /-- What a note code means for readers. -/
 private def noteText : String → String
@@ -196,8 +298,10 @@ private def noteText : String → String
   | other => other
 
 /-- The "Why not complete?" answer for one realization or link: the records
-`vbp query why-not-complete` prints, in the order to act on them. -/
-def explanationHtml (owner : String) (explanation : Explanation) : Html :=
+`vbp query why-not-complete` prints, in the order to act on them. `here` is the link
+whose popup shows it, if any. -/
+def explanationHtml (owner : String) (explanation : Explanation) (here : String := "")
+    (popups : Bool := true) : Html :=
   let note := if explanation.note.isEmpty then Html.empty else {{
     <p class="bp_explain_note"><code>{{.text explanation.note}}</code>" "{{.text (noteText explanation.note)}}</p>
   }}
@@ -214,7 +318,7 @@ def explanationHtml (owner : String) (explanation : Explanation) : Html :=
         <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
         {{statusBadge (requirementStatus requirement)}}
       </div>
-      <span class="bp_explain_where">{{refSubject owner requirement.ref}}{{.text s!" · {requirement.ref.name}"}}</span>
+      <span class="bp_explain_where">{{refSubject popups owner requirement.ref here}}{{.text s!" · {requirement.ref.name}"}}</span>
       {{reasonList requirement.reasons}}
       {{evidenceList requirement}}
     }}
@@ -223,7 +327,7 @@ def explanationHtml (owner : String) (explanation : Explanation) : Html :=
     let waits := if requirement.waitsOn.isEmpty then Html.empty else {{
       <div class="bp_explain_waits">
         <span>{{.text (if requirement.inCycle then "In a cycle with" else "Waits on")}}</span>
-        <ul>{{Html.seq (requirement.waitsOn.map (refItem owner))}}</ul>
+        <ul>{{Html.seq (requirement.waitsOn.map (refItem popups owner here))}}</ul>
       </div>
     }}
     let cycle := if requirement.inCycle then {{
@@ -235,7 +339,7 @@ def explanationHtml (owner : String) (explanation : Explanation) : Html :=
         <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
         {{statusBadge (requirementStatus requirement)}}
       </div>
-      <span class="bp_explain_where">{{refSubject owner requirement.ref}}{{.text s!" · {requirement.ref.name}"}}</span>
+      <span class="bp_explain_where">{{refSubject popups owner requirement.ref here}}{{.text s!" · {requirement.ref.name}"}}</span>
       {{reasonList requirement.reasons}}
       {{evidenceList requirement}}
       {{waits}}
@@ -263,17 +367,290 @@ def explanationHtml (owner : String) (explanation : Explanation) : Html :=
   }}
 
 /-- Why each of `rows` that is not complete is not, each under its name. -/
-def explanationsFor (owner : String) (node : Node) (rows : Array Realization) : Html :=
+def explanationsFor (owner : String) (node : Node) (rows : Array Realization) (popups : Bool) : Html :=
   Html.seq <| rows.filterMap fun r => (node.explainRealization? r).map fun explanation => {{
     <div class="bp_explain_of">
       <span class="bp_explain_of_name">{{.text (realizationName r.language r.role)}}</span>
-      {{explanationHtml owner explanation}}
+      {{explanationHtml owner explanation (popups := popups)}}
     </div>
   }}
 
-private def claimItem (name : String) (status : StatusText) (interpretations : Array String := #[]) : Html := {{
+private def previewSlots (keys : List String) : Html :=
+  Html.seq <| keys.toArray.map fun key =>
+    .element "div" #[("class", "bp_comparison_preview"), ("data-bp-preview-slot", key)] .empty
+
+/-- A realization's documents. Their text stays in the manifest, which the page
+reads when the popup opens, so pages do not carry every document. -/
+private def documentFigures (address : Address) (documents : Array Document) : Html :=
+  Html.seq <| documents.mapIdx fun index document =>
+    -- Prose wraps; code keeps its lines and scrolls.
+    let prose := [".txt", ".md", ".markdown", ".tex"].any fun (suffix : String) => document.name.endsWith suffix
+    if document.text.isEmpty then
+      {{ <p class="bp_comparison_note">{{.text s!"{document.name}: its text was not captured."}}</p> }}
+    else {{
+      <figure class={{if prose then "bp_comparison_document bp_comparison_document_prose" else "bp_comparison_document"}}>
+        <figcaption>{{.text document.name}}</figcaption>
+        {{.element "pre" #[("data-bp-document-node", address.node), ("data-bp-document-slug", address.slug),
+          ("data-bp-document-index", toString index)] .empty}}
+      </figure>
+    }}
+
+/-- What one side of a comparison shows, and a key naming that content.
+Realizations with the same content, such as the statement and proof in one Rocq
+file, share a side. -/
+private def sideContent (previews : Previews) (owner : String) (node : Node) (address : Address) : String × Html :=
+  let documents (realization : Realization) :=
+    (s!"documents:{realization.documents.map (·.name)}", documentFigures address realization.documents)
+  match endpoint? owner node address with
+  | none =>
+    (s!"node:{address.node}",
+      {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
+  | some realization =>
+    -- Informal text is what the block shows: its prose, or the Markdown or TeX it adopted.
+    if informalLanguage realization.language then
+      match previews.prose address.node realization.role with
+      | some key => (s!"previews:{[key]}", previewSlots [key])
+      | none => documents realization
+    else if realization.language == "lean" then
+      let keys := (realization.declarations.filterMap previews.leanCode).toList.eraseDups
+      if keys.isEmpty then
+        (s!"declarations:{realization.declarations}",
+          {{ <p class="bp_comparison_note">{{codeList realization.declarations.toList}}</p> }})
+      else (s!"previews:{keys}", previewSlots keys)
+    else documents realization
+
+private def comparisonSides (previews : Previews) (owner : String) (node : Node) (link : Link) : Html := Id.run do
+  let mut sides : Array (String × Html × Array Address) := #[]
+  for address in link.source ++ link.target do
+    let (key, body) := sideContent previews owner node address
+    match sides.findIdx? (·.1 == key) with
+    | some i => sides := sides.modify i fun (key, body, addresses) => (key, body, addresses.push address)
+    | none => sides := sides.push (key, body, #[address])
+  return Html.seq <| sides.map fun (_, body, addresses) =>
+    let statuses := addresses.filterMap (endpoint? owner node) |>.map realizationStatus
+    -- A shared side shows a status only when its realizations agree on it.
+    let status := statuses[0]?.filter fun first => statuses.all (·.text == first.text)
+    {{
+      <section class="bp_comparison_side">
+        <div class="bp_comparison_side_header">
+          <span class="bp_comparison_side_name">{{.text (" and ".intercalate (addresses.map (endpointName owner node)).toList)}}</span>
+          {{(status.map statusBadge).getD .empty}}
+        </div>
+        <div class="bp_comparison_side_body">{{body}}</div>
+      </section>
+    }}
+
+private def reviewLine (standing : Validation.Standing) (requirements : Array Requirement) : Html :=
+  let (badge, sentence?) := reviewDetail standing requirements
+  {{
+    <p class="bp_comparison_review">
+      {{statusBadge badge}}
+      {{(sentence?.map fun sentence => Lean.Html.text s!" {sentence}").getD .empty}}
+    </p>
+  }}
+
+private def claimSection (claim : Claim) (contract : Html) : Html :=
+  let assumptions := if claim.assumptions.isEmpty then Html.empty else {{
+    <div class="bp_comparison_assumptions">
+      <span class="bp_comparison_label">"Assumes"</span>
+      <ul>{{Html.seq <| claim.assumptions.map fun a => {{ <li>{{.text a}}</li> }}}}</ul>
+    </div>
+  }}
+  {{
+    <section class="bp_comparison_claim">
+      <p class="bp_comparison_claim_text">{{.text claim.interpretation}}</p>
+      {{assumptions}}
+      {{reviewLine claim.standing claim.requirements}}
+      {{contract}}
+    </section>
+  }}
+
+private def requirementItem (requirement : Requirement) : Html :=
+  {{
+    <li class="bp_realization_requirement">
+      <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
+      {{statusBadge (requirementStatus requirement)}}
+      {{reasonList requirement.reasons}}
+      {{evidenceList requirement}}
+    </li>
+  }}
+
+/-- A contract: every requirement with its result and evidence. -/
+private def contractList (label : String) (requirements : Array Requirement) : Html :=
+  if requirements.isEmpty then .empty else {{
+    <div class="bp_contract">
+      <span class="bp_explain_group_label">{{.text label}}</span>
+      <ul class="bp_realization_requirements">{{Html.seq (requirements.map requirementItem)}}</ul>
+    </div>
+  }}
+
+/-- What a realization nothing checks, but complete links tie to checked content, says. -/
+private def checkedThroughNote : Html :=
+  {{ <p class="bp_comparison_note bp_checked_through">"Nothing checks this text itself. Its links tie it to checked content, and they are complete."</p> }}
+
+/-- The comparison a link opens: its claims and contract, why it is not complete,
+then the realizations it relates. -/
+private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
+  let claims := link.claims.filter (!·.interpretation.isEmpty)
+  -- The contract, less what "Why not complete?" already explains.
+  let explanation? := node.explainLink? link
+  let explained := (explanation?.map (·.blocking.map (·.ref))).getD #[]
+  let contract (label : String) (requirements : Array Requirement) :=
+    contractList label (requirements.filter (!explained.contains ·.ref))
+  -- The link's review state, when it has no claims to say it or reviews of its own.
+  -- Its standing includes its claims', so its reviewers do too.
+  let linkReview :=
+    if claims.isEmpty || link.requirements.any (·.kind == "review") then
+      reviewLine link.standing link.allRequirements
+    else .empty
+  {{
+    <div class="bp_comparison">
+      <div class="bp_comparison_claims">
+        {{linkReview}}
+        {{Html.seq <| claims.map fun claim => claimSection claim (contract "Requires" claim.requirements)}}
+        {{contract "The link requires" link.requirements}}
+      </div>
+      {{(explanation?.map (explanationHtml owner (here := link.name))).getD .empty}}
+      <div class="bp_comparison_sides">{{comparisonSides previews owner node link}}</div>
+    </div>
+  }}
+
+private def kindName : String → String
+  | "proves" => "Proof"
+  | "correspondence" => "Correspondence"
+  | other => other.capitalize
+
+/-- A link as a line: its ends, opening its comparison, then its status. -/
+private def linkLine (popups : Bool) (owner : String) (node : Node) (link : Link) : Html :=
+  {{
+    {{opener popups (compareAddress owner link) "bp_realization_compare" (.text (linkEnds owner node link))}}
+    {{statusBadge (linkStatus link)}}
+  }}
+
+/-- The popup for one realization: its content, its requirements, the links touching it. -/
+private def realizationDetail (previews : Previews) (owner : String) (node : Node) (realization : Realization) : Html :=
+  let (_, content) := sideContent previews owner node
+    { key := realization.key, system := realization.system, node := owner, slug := realization.slug }
+  let requirements := match node.explainRealization? realization with
+    | some explanation => explanationHtml owner explanation
+    | none => if !realization.checkedThrough.isEmpty then {{
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Requirements"</span>
+        {{checkedThroughNote}}
+      </section>
+    }} else {{
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Requirements"</span>
+        <ul class="bp_realization_requirements">{{Html.seq <| realization.requirements.map requirementItem}}</ul>
+      </section>
+    }}
+  let links := node.links.filter fun link => (link.source ++ link.target).any (names owner realization)
+  let linksHtml := if links.isEmpty then
+      {{ <p class="bp_comparison_note">"No links touch this realization."</p> }}
+    else {{
+      <ul class="bp_realization_popup_links">
+        {{Html.seq <| links.map fun link => {{ <li>{{linkLine true owner node link}}</li> }}}}
+      </ul>
+    }}
+  {{
+    <div class="bp_realization_detail">
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Content"</span>
+        <div class="bp_comparison_side">
+          <div class="bp_comparison_side_body">{{content}}</div>
+        </div>
+      </section>
+      {{requirements}}
+      <section class="bp_realization_detail_part">
+        <span class="bp_comparison_label">"Links"</span>
+        {{linksHtml}}
+      </section>
+    </div>
+  }}
+
+/-- One popup: a button whose id is its address and which carries its titles, and
+the template the page builds the popup from. -/
+private def popupAnchor (kind address eyebrow title : String) (body : Html) : Html := {{
+  <span>
+    {{.element "button" #[("type", "button"), ("id", address), ("tabindex", "-1"), ("aria-hidden", "true"),
+      ("data-bp-popup", kind), ("data-bp-preview-eyebrow", eyebrow), ("data-bp-popup-title", title)] .empty}}
+    {{.element "template" #[("data-bp-popup-template", "")] body}}
+  </span>
+}}
+
+/-- Whether `owner`'s card has more to show than its Lean code and informal text: a
+realization in another language, an authored link, or an open claim. -/
+def shows (owner : String) (node : Node) : Bool :=
+  node.links.any (!·.generated) || node.openClaimCount owner > 0 ||
+    node.realizations.any fun r => r.language != "lean" && !informalLanguage r.language
+
+/-- The card's popups, one per realization and per link, visually hidden in its code
+slot; nothing when the card has nothing beyond Lean code and informal text. -/
+def popupAnchors (owner : String) (node : Node) (previews : Previews) : Html := Id.run do
+  unless shows owner node do return .empty
+  let realizations := node.realizations.map fun r =>
+    let name := realizationName r.language r.role
+    popupAnchor "realization" (realizationAddress owner r) s!"Realization · {languageName r.language}" name
+      (realizationDetail previews owner node r)
+  let links := node.links.map fun link =>
+    popupAnchor "compare" (compareAddress owner link) s!"Compare · {kindName link.kind}"
+      (linkEnds owner node link) (comparison previews owner node link)
+  return {{ <span class="bp_realization_popups">{{Html.seq (realizations ++ links)}}</span> }}
+
+/-- Where a link is listed in the inventory: under the realization of `owner` it
+vouches for, its first semantic source, else its first semantic target there. -/
+private def listedUnder? (owner : String) (rows : Array Realization) (link : Link) : Option String :=
+  let on (ends : Array Address) := ends.findSome? fun a =>
+    if a.role == .semantic then (rows.find? (names owner · a)).map (·.slug) else none
+  (on link.source).or (on link.target)
+
+/-- Every realization of `owner`, Lean first and statements before proofs, each opening its popup, with the
+links merged onto the realization they vouch for and any others after them.
+Informal text that no link names makes no claim, unless it is open, so it is left out. -/
+def inventory (owner : String) (node : Node) (popups : Bool) : Html := Id.run do
+  unless shows owner node do return .empty
+  let linked (r : Realization) := node.links.any fun link => (link.source ++ link.target).any (names owner r)
+  let openSlugs := node.openRealizations.map (·.slug)
+  let rows := node.realizations.filter fun r =>
+    !informalLanguage r.language || linked r || openSlugs.contains r.slug
+  -- Lean first, then by language, each language's statement before its proof.
+  let before (a b : Realization) : Bool :=
+    let lean (r : Realization) := r.language == "lean"
+    let statement (r : Realization) := r.role == "statement"
+    if lean a != lean b then lean a
+    else if a.language != b.language then a.language < b.language
+    else statement a && !statement b
+  let rows := rows.insertionSort before
+  let linkItems (links : Array Link) : Html :=
+    if links.isEmpty then .empty else {{
+      <ul class="bp_inventory_links">{{Html.seq <| links.map fun link => {{ <li>{{linkLine popups owner node link}}</li> }}}}</ul>
+    }}
+  let items := rows.map fun r =>
+    let mine := node.links.filter (listedUnder? owner rows · == some r.slug)
+    {{
+      <li class="bp_inventory_row">
+        {{opener popups (realizationAddress owner r) "bp_inventory_name" (.text (realizationName r.language r.role))}}
+        {{statusBadge (realizationStatus r)}}
+        {{linkItems mine}}
+      </li>
+    }}
+  let others := node.links.filter (listedUnder? owner rows · |>.isNone)
+  let othersHtml := if others.isEmpty then Html.empty else {{
+    <li class="bp_inventory_row bp_inventory_others">
+      <span class="bp_inventory_name">"Other links"</span>
+      {{linkItems others}}
+    </li>
+  }}
+  return {{
+    <section class="bp_inventory" aria-label="Realizations">
+      <span class="bp_comparison_label">"Realizations"</span>
+      <ul class="bp_inventory_rows">{{Html.seq items}}{{othersHtml}}</ul>
+    </section>
+  }}
+
+private def claimItem (popups : Bool) (address name : String) (status : StatusText) (interpretations : Array String := #[]) : Html := {{
   <li class="bp_open_claim">
-    <span class="bp_open_claim_name">{{.text name}}</span>
+    {{opener popups address "bp_open_claim_name" (.text name)}}
     {{statusBadge status}}
     {{Html.seq <| interpretations.map fun text => {{
       <span class="bp_realization_claim">{{.text text}}</span>
@@ -283,13 +660,13 @@ private def claimItem (name : String) (status : StatusText) (interpretations : A
 
 /-- The count of `owner`'s open claims, for the heading beside the Lean mark, with
 a hover listing them; nothing when none is open. -/
-def openClaims (owner : String) (node : Node) : Html := Id.run do
+def openClaims (owner : String) (node : Node) (popups : Bool) : Html := Id.run do
   let count := node.openClaimCount owner
   if count == 0 then return .empty
   let realizations := node.openRealizations.map fun r =>
-    claimItem (realizationName r.language r.role) (realizationStatus r)
+    claimItem popups (realizationAddress owner r) (realizationName r.language r.role) (realizationStatus r)
   let links := (node.openLinks owner).map fun link =>
-    claimItem (linkEnds owner node link) (linkStatus link)
+    claimItem popups (compareAddress owner link) (linkEnds owner node link) (linkStatus link)
       (link.claims.filterMap fun claim =>
         if claim.interpretation.isEmpty then none else some claim.interpretation)
   let label := s!"{count} open"

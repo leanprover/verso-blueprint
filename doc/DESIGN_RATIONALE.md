@@ -91,7 +91,8 @@ Command modules are split by concern:
 - generic command CSS and lightweight asset-bundle plumbing in
   `VersoBlueprint/Commands/Common.lean`
 - the Lean `DomM` page UI engine in `VersoBlueprintVir/PageUi/` (`Dom`,
-  `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `Template`, and
+  `Placement`, `Surface`, `InlinePreview`, `RelationPanel`, `RealizationPopup`,
+  `Template`, and
   `PageUi.lean`), lazily booted on first interaction by
   `VersoBlueprint/Commands/page-ui-vir.mjs`
 - shared graph-data browser helpers in `VersoBlueprint/blueprint-graph-core.mjs`
@@ -111,7 +112,7 @@ Command modules are split by concern:
   `VersoBlueprint/Commands/preview-runtime-source-metadata.mjs`
 - the private preview hydration helpers in
   `VersoBlueprint/Commands/preview-runtime-hydration.mjs`
-- the Lean VIR Page UI engine (`VersoBlueprintVir/PageUi/{Surface,Placement,InlinePreview,RelationPanel,Template,HashDetails}.lean`) lazily booted by `VersoBlueprint/Commands/page-ui-vir.mjs`
+- the Lean VIR Page UI engine (`VersoBlueprintVir/PageUi/{Surface,Placement,InlinePreview,RelationPanel,RealizationPopup,Template}.lean`) lazily booted by `VersoBlueprint/Commands/page-ui-vir.mjs`
 - the shared browser API/bootstrap body in
   `VersoBlueprint/Commands/preview-runtime-api.mjs`
 - the private graph runtime helpers in
@@ -129,6 +130,11 @@ Informal-block support is now split across smaller modules instead of one large
   block-specific CSS
 - `VersoBlueprintVir/PageUi/RelationPanel.lean`:
   Lean `DomM` relation-panel preview binding (`uses`, `used by`, and group panels)
+- `Informal/Block/RealizationsSection.lean` and
+  `VersoBlueprintVir/PageUi/RealizationPopup.lean`:
+  a card's open-claims count, the realization inventory in its Lean mark preview,
+  and its popups rendered into templates, with the Lean `DomM` binding that opens
+  them beside their openers and fills in their previews and documents
 - `Informal/Block/Store.lean`:
   stored-block lookup, merge, and numbering-resolution helpers used during
   traversal/rendering
@@ -701,6 +707,7 @@ hydration.
 | Relation chip, popup header data, and compact row payloads | `Informal.RelatedPanel.renderPanel` | normal Manual nodes and manifest/cache-backed nodes through `PreviewManifest.BlockRender` | Lean owns semantic entry selection, the popup's one-line header (its eyebrow), the owner's title and label for the accessible name and tooltip, open mode (`relationPanelOpenMode`), compact badge codes, and row status marks from `CodeSummary.blockStatusVisual`, which manifest-backed nodes apply to each related block's own manifest entry (`Index.statusOf`) rather than storing a copy on relation rows; one or many rows open the same popup |
 | Relation-row DOM and badge presentation | `VersoBlueprintVir.PageUi.RelationPanel` | compact relation payloads emitted by normal, grafted, Slides, and custom generated nodes | one Lean `DomM` hydration owner; its positional row schema and badge-code vocabulary stay aligned with `Informal.RelatedPanel` |
 | Relation popup opening, selection state, and loading/error messages | `VersoBlueprintVir.PageUi.RelationPanel` building its popup with `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` / `createPreviewSurface`) on first open | relation chips emitted by normal, grafted, Slides, and custom generated nodes | single Lean `DomM` owner for click/hover opening, pinning, keyboard focus, and dismissal; pure placement/state transitions live in `VersoBlueprintRuntime.{PopupPlacement,PopupState}` |
+| Realization and comparison popups: content, opening, and dismissal | `Informal.RealizationsSection` renders a card's popups into templates in its code slot, beside buttons whose ids are their addresses; `VersoBlueprintVir.PageUi.RealizationPopup` opens one beside any `[data-bp-popup-opens]` opener, builds its panel with `VersoBlueprintVir.PageUi.Surface` on first open, and fills previews and manifest documents | the open-claims list and the Lean mark preview of a card with other realizations or links | wording and structure stay in Lean templates; the page module only places panels, loads content, and follows popup addresses |
 | Code-summary trigger and template | `Informal.HoverRender.templatePreviewRoot`, configured by `Informal.CodeSummary.renderCodeSummaryPreview` | heading code badges and code-panel indicators | shared wrapper helper; the descriptor names the panel role and eyebrow, and the runtime builds the panel from the shared shell |
 | Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |

@@ -103,7 +103,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               codeHref := Informal.TraversalIndex.InlineCode.firstHref? s data.label
               source := codeHint?
               inlineBlocks := Informal.TraversalIndex.InlineCode.blocks s data.label
-            } getDeclHref
+            } getDeclHref (cardPopups := true)
           | true => none
         let externalPanel : Output.Html ← do
           if externalDecls.isEmpty then
@@ -136,7 +136,9 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
           code? := some (HeaderExtra.code (.seq #[codeEntry,
-            RealizationsSection.openClaims (Data.Label.publicString data.label) data.realizations]))
+            RealizationsSection.openClaims (Data.Label.publicString data.label) data.realizations (popups := true),
+            RealizationsSection.popupAnchors (Data.Label.publicString data.label) data.realizations
+              (RealizationsSection.Previews.ofState s data.label)]))
         }
         return renderInformalBlockModel {
           data

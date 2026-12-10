@@ -48,26 +48,6 @@ private structure RelationRow where
   current : Bool
   element : Element
 
-private def jsArrayLen (arr : Js.Any) : DomM Nat := do
-  if !(← jsIsPresent arr) then return 0
-  let raw ← Js.Object.get arr (← js#"length")
-  match ← Js.cast? (target := Js Float) raw with
-  | some f => return (← JsValue.toFloat f).toUInt32.toNat
-  | none => return 0
-
-private def jsArrayGet (arr : Js.Any) (idx : Nat) : DomM Js.Any := do
-  Js.Object.get arr (← jsStr (toString idx))
-
-private def jsAsString (v : Js.Any) : DomM String := do
-  match ← Js.cast? (target := Js.String) v with
-  | some s => JsValue.toString s
-  | none => return ""
-
-private def jsAsBool (v : Js.Any) : DomM Bool := do
-  match ← Js.cast? (target := Js Bool) v with
-  | some b => JsValue.toBool b
-  | none => return false
-
 private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
   setAttr mark "aria-hidden" "true"

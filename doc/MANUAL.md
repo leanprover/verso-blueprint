@@ -180,6 +180,18 @@ its Lean statement, is already part of the mark. `RealizationDisplay.Node.openCl
 is the one definition of the count. Documents cannot write links yet; they come
 from `Informal.Realizations.Authoring`.
 
+The Lean mark's preview lists every realization, Lean first, each with its
+status and the links that vouch for it; prose that no link names is left out.
+Each realization, link, and open claim opens a popup beside itself. A
+realization's popup shows its content (rendered prose, the Lean code block
+defining its declarations, or the captured file of another language), its
+requirements, and the links touching it. A link's popup is a comparison: its
+claims, what they assume and their review state, why it is not complete, then the
+realizations it relates side by side. The page loads that content when a popup
+first opens: previews from the preview cache and other files from the node's
+manifest row. A link to `#bp-realization=<node>/<slug>` or
+`#bp-compare=<node>/<link>` opens the popup it names beside its card.
+
 A statement's Lean mark preview says why its Lean realizations are not complete
 ("Why not complete?"). It lists the requirements still open, with the place to
 act first marked "Start here": an open requirement whose own evidence fails,

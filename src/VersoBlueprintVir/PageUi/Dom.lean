@@ -37,6 +37,9 @@ structure HostBridge where
   hydrate : Js.Function2 Element Js.Any Unit
   /-- `parseJson(raw)` -> parsed JS value or `null` -/
   parseJson : Js.Function1 Js.String Js.Any
+  /-- `loadManifestNode(label)` -> `Promise<BlueprintManifestNode | null>`. Optional:
+  without it, realization popups say a document's text could not be loaded. -/
+  loadManifestNode? : Option (Js.Function1 Js.String (Js.Promise Js.Any))
 
 def jsStr (s : String) : DomM Js.String :=
   JsValue.ofString s
@@ -126,12 +129,39 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
     let raw ← Js.Object.get obj (← jsStr name)
     return JsHandleView.unsafeCast raw
+  let manifestLoader ← Js.Object.get obj (← jsStr "loadManifestNode")
+  let loadManifestNode? :=
+    if ← jsIsPresent manifestLoader then some (JsHandleView.unsafeCast manifestLoader) else none
   return {
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
     parseJson := ← getFn "parseJson"
+    loadManifestNode?
   }
+
+/-- Length of a JS array, or `0` when `arr` is absent or not array-like. -/
+def jsArrayLen (arr : Js.Any) : DomM Nat := do
+  if !(← jsIsPresent arr) then return 0
+  let raw ← Js.Object.get arr (← js#"length")
+  match ← Js.cast? (target := Js Float) raw with
+  | some f => return (← JsValue.toFloat f).toUInt32.toNat
+  | none => return 0
+
+def jsArrayGet (arr : Js.Any) (idx : Nat) : DomM Js.Any := do
+  Js.Object.get arr (← jsStr (toString idx))
+
+/-- A JS value as a string, or `""` when it is not one. -/
+def jsAsString (v : Js.Any) : DomM String := do
+  match ← Js.cast? (target := Js.String) v with
+  | some s => JsValue.toString s
+  | none => return ""
+
+/-- A JS value as a boolean, or `false` when it is not one. -/
+def jsAsBool (v : Js.Any) : DomM Bool := do
+  match ← Js.cast? (target := Js Bool) v with
+  | some b => JsValue.toBool b
+  | none => return false
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)
