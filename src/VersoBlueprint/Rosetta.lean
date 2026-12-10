@@ -57,30 +57,103 @@ private partial def mapPartBlocksM [Monad m]
     content := ← part.content.mapM (mapBlocksM onOther #[])
     subParts := ← part.subParts.mapM (mapPartBlocksM onOther) }
 
-private def decodeForeignBlock? (container : Verso.Genre.Manual.Block) :
-    Except String (Option (Informal.ForeignCode.InlineCodeData × VersoRosetta.PendingRequest)) := do
-  if container.name != ``Informal.Block.informalForeignCode then
-    return none
-  let cdata ← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data
-  return cdata.rosetta?.map (cdata, ·)
+private def stripDeclRefChildren (children : Array (Verso.Doc.Block Manual)) :
+    Array (Verso.Doc.Block Manual) :=
+  match children.toList with
+  | (.other childContainer _) :: rest =>
+    if childContainer.name == ``Informal.Block.informalForeignDeclRef then rest.toArray else children
+  | _ => children
 
-private def mapForeignBlocksM [Monad m] [MonadExcept String m]
-    (onForeign : Informal.ForeignCode.InlineCodeData → VersoRosetta.PendingRequest →
-      Array (Verso.Doc.Block Manual) → m (Array (Verso.Doc.Block Manual)))
+private def sanitizedBasenameFromFileUri? (uri : String) : Option String := do
+  guard (uri.toLower.startsWith "file:/")
+  let withoutFrag := (uri.splitOn "#").headD uri
+  let withoutQuery := (withoutFrag.splitOn "?").headD withoutFrag
+  let rawPath := match System.Uri.fileUriToPath? withoutQuery with
+    | some path => path.toString
+    | none => System.Uri.unescapeUri withoutQuery
+  let afterSlash := (rawPath.splitOn "/").getLastD ""
+  let name := (afterSlash.splitOn "\\").getLastD ""
+  guard (!name.isEmpty && name != "." && name != ".." && !name.contains ':' && !name.contains '%')
+  return name
+
+private def sanitizedDefinitionLocation? (snapshot : Rosetta.RequestSnapshot) : Option String := do
+  let query ← snapshot.queries[0]?
+  -- Local targets link directly to the in-document code panel; do not expose
+  -- synthetic scratch overlay filenames.
+  guard query.localTargets.isEmpty
+  match query.definitions with
+  | .ok targets =>
+    let first ← targets[0]?
+    let name ← sanitizedBasenameFromFileUri? first.uri
+    let line := first.selectionRange.start.line + 1
+    if targets.size > 1 then
+      some s!"{name}:{line} (+{targets.size - 1} more)"
+    else
+      some s!"{name}:{line}"
+  | _ => none
+
+private def sanitizedSnapshotDiagnostics (snapshot : Rosetta.RequestSnapshot) : Array String :=
+  snapshot.diagnostics.map fun diagnostic =>
+    VersoRosetta.sanitizeDiagnosticText diagnostic.message
+
+private def decodeForeignPanel? (container : Verso.Genre.Manual.Block) :
+    Except String (Option (Sum Informal.ForeignCode.InlineCodeData Informal.ForeignCode.ExternalDeclData)) := do
+  if container.name == ``Informal.Block.informalForeignCode then
+    return some (.inl (← fromJson? (α := Informal.ForeignCode.InlineCodeData) container.data))
+  else if container.name == ``Informal.Block.informalForeignDecl then
+    return some (.inr (← fromJson? (α := Informal.ForeignCode.ExternalDeclData) container.data))
+  else
+    return none
+
+private def foreignPanelInfo :
+    Sum Informal.ForeignCode.InlineCodeData Informal.ForeignCode.ExternalDeclData →
+      Informal.Data.Label × Name × Option VersoRosetta.PendingRequest
+  | .inl cdata => (cdata.label, cdata.language, cdata.rosetta?)
+  | .inr ddata => (ddata.label, ddata.language, ddata.rosetta?)
+
+private def mapForeignPanelsM [Monad m] [MonadExcept String m]
+    (onPanel : Sum Informal.ForeignCode.InlineCodeData Informal.ForeignCode.ExternalDeclData →
+      Verso.Genre.Manual.Block → Array (Verso.Doc.Block Manual) → m (Verso.Doc.Block Manual))
     (part : Part Manual) : m (Part Manual) :=
   mapPartBlocksM (fun ancestors container children recurse => do
-    let children ← recurse ancestors children
-    match ← MonadExcept.ofExcept (decodeForeignBlock? container) with
-    | some (cdata, pending) => .other container <$> onForeign cdata pending children
-    | none => return .other container children) part
+    match ← MonadExcept.ofExcept (decodeForeignPanel? container) with
+    | some (.inl cdata) =>
+      let children ← recurse ancestors children
+      onPanel (.inl cdata) container children
+    | some (.inr ddata) =>
+      let authored ← recurse ancestors (stripDeclRefChildren children)
+      onPanel (.inr ddata) container authored
+    | none =>
+      .other container <$> recurse ancestors children) part
 
 /-- Materialize (or reset) pending `VersoRosetta` children inside every
-Rosetta-tagged Blueprint foreign code block so `VersoRosetta.resolveModuleSourcesWith`,
-`VersoRosetta.collect`, and `VersoRosetta.enrich` handle standalone
-`lspCode`/`lspRef` and inline foreign code panels uniformly and idempotently. -/
-def materializePendingForeignBlocks (part : Part Manual) : Except String (Part Manual) :=
-  mapForeignBlocksM (fun _ pending _ =>
-    pure #[.other (VersoRosetta.Block.lspCode pending) #[]]) part
+Rosetta-tagged Blueprint foreign code block and external foreign declaration
+panel so `VersoRosetta.resolveModuleSourcesWith`, `VersoRosetta.collect`, and
+`VersoRosetta.enrich` handle standalone `lspCode`/`lspRef`, inline foreign code
+panels, and external foreign declaration panels uniformly and idempotently. -/
+def materializePendingForeignBlocks (part : Part Manual)
+    (byKey? : Option (Std.HashMap String Rosetta.RequestSnapshot) := none) :
+    Except String (Part Manual) :=
+  mapForeignPanelsM (fun panel container children =>
+    match panel with
+    | .inl cdata =>
+      match cdata.rosetta? with
+      | some pending => pure <| .other container #[.other (VersoRosetta.Block.lspCode pending) #[]]
+      | none => pure <| .other container children
+    | .inr ddata =>
+      match ddata.rosetta? with
+      | some pending =>
+        let (resolvedLocation?, diagnostics) := match byKey?.bind (·[pending.key]?) with
+          | some snap => (sanitizedDefinitionLocation? snap, sanitizedSnapshotDiagnostics snap)
+          | none => (none, #[])
+        let updatedData := { ddata with resolvedLocation?, diagnostics }
+        let refWrapper : Verso.Doc.Block Manual :=
+          .other Informal.Block.informalForeignDeclRef
+            #[.para #[.other (VersoRosetta.Inline.lspReference pending) #[]]]
+        pure <| .other { container with data := toJson updatedData } (#[refWrapper] ++ children)
+      | none =>
+        let updatedData := { ddata with resolvedLocation? := none, diagnostics := #[] }
+        pure <| .other { container with data := toJson updatedData } children) part
 
 private def lookupDocstringBlocks (model : Informal.RenderModel) (docKey : String) :
     Array (Verso.Doc.Block Manual) :=
@@ -177,16 +250,19 @@ private def collectEnrichedModelUpdatesPart (model : Informal.RenderModel) (part
         discard <| recurse ancestors children
       return .other container children) part |>.run ({}, {})).2
 
-/-- Validate every Rosetta-tagged Blueprint foreign code block in `part` (and in
-any reachable spliced statements from `model?`) using `check`. -/
+/-- Validate every Rosetta-tagged Blueprint foreign code block and external
+foreign declaration directive in `part` (and in any reachable spliced statements
+from `model?`) using `check`. -/
 def validateForeignBlocks
     (check : Informal.Data.Label → Name → VersoRosetta.PendingRequest → Except String Unit)
     (part : Part Manual)
     (model? : Option Informal.RenderModel := none) : Except String Unit := do
   let expanded := partWithModelStatements part model?
-  discard <| mapForeignBlocksM (fun cdata pending children => do
-    check cdata.label cdata.language pending
-    return children) expanded
+  discard <| mapForeignPanelsM (fun panel container children => do
+    let (label, language, pending?) := foreignPanelInfo panel
+    if let some pending := pending? then
+      check label language pending
+    return .other container children) expanded
 
 private def validateForeignLanguageAgainstBundle (bundle : Rosetta.Bundle)
     (label : Informal.Data.Label) (language : Name) (snapshot : Rosetta.RequestSnapshot) :
@@ -204,11 +280,13 @@ private def isWithinDir (root file : System.FilePath) : Bool :=
 
 private def collectForeignPanelModules (part : Part Manual) :
     Except String (Std.HashSet Name) := do
-  let (_, mods) ← (mapForeignBlocksM (m := StateT (Std.HashSet Name) (Except String))
-    (fun _ pending children => do
-      if let some src := pending.source? then
-        modify (·.insert src.module)
-      return children) part).run {}
+  let (_, mods) ← (mapForeignPanelsM (m := StateT (Std.HashSet Name) (Except String))
+    (fun panel container children => do
+      let (_, _, pending?) := foreignPanelInfo panel
+      if let some pending := pending? then
+        if let some src := pending.source? then
+          modify (·.insert src.module)
+      return .other container children) part).run {}
   return mods
 
 private def canonicalizeExistingDir (cwd dir : System.FilePath) (errPrefix notDirDesc : String) :
@@ -348,7 +426,7 @@ def enrichWithRosetta (resolveSource : VersoRosetta.SourceResolver)
   validateForeignBlocks (fun label language pending => do
     if let some snap := byKey[pending.key]? then
       validateForeignLanguageAgainstBundle bundle label language snap) part
-  let attached ← materializePendingForeignBlocks part
+  let attached ← materializePendingForeignBlocks part (some byKey)
   VersoRosetta.enrich resolveSource bundle attached
 
 /-- Replay a validated Rosetta `Bundle` into both `part` and any reachable

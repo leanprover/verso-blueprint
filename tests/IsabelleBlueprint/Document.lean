@@ -15,6 +15,9 @@ def leanStep (n : Nat) : Nat := n + 1
 
 theorem leanStep_eq (n : Nat) : leanStep n = Nat.succ n := rfl
 
+/-- Native Lean conditional theorem paired with Isabelle/HOL's `HOL.if_True`. -/
+theorem leanConditionalTrue {α : Type} (x y : α) : (if true then x else y) = x := rfl
+
 set_option doc.verso true
 set_option verso.blueprint.project "IsabelleBlueprint"
 
@@ -55,6 +58,18 @@ Both realizations unfold the step definition to successor.
 lemma rosetta_step_two: "rosetta_step (rosetta_step x) = Suc (Suc x)"
   by (simp add: rosetta_identity)
 ```
+
+:::theorem "isabelle.conditional.true" (lean := "IsabelleBlueprint.leanConditionalTrue")
+For any carrier and branch values, the conditional on `true` returns the first
+branch, paired with Isabelle/HOL's external `HOL.if_True` declaration.
+:::
+
+:::isabelle_decl "isabelle.conditional.true" "HOL.if_True" (origin := "isabelle2025_2") (context := "isabelle") (key := "decl-hol-if-true")
+Statement in Isabelle/HOL: `(if True then x else y) = x`.
+:::
+
+:::isabelle_decl "isabelle.conditional.true" "Suc" (role := "implementation") (context := "isabelle-terms") (key := "decl-nat-suc")
+:::
 :::::::
 
 def document : Informal.BlueprintDocument := .capture manual.toPart

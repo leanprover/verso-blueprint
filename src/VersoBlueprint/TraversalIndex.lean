@@ -549,6 +549,26 @@ def saveData (state : TraverseState) (label origin language role : Name)
   saveObjectData state domainName (Informal.ForeignCode.indexKey label origin language role)
     (toJson data)
 
+def declObject? (state : TraverseState) (label origin language role : Name) (symbol : String) :
+    Option Verso.Multi.Object :=
+  state.getDomainObject? domainName
+    (Informal.ForeignCode.indexKey label origin language role (some symbol))
+
+def declData? (state : TraverseState) (label origin language role : Name) (symbol : String) :
+    Option Informal.ForeignCode.ExternalDeclData :=
+  objectData? state domainName
+    (Informal.ForeignCode.indexKey label origin language role (some symbol))
+
+def saveDeclId (state : TraverseState) (label origin language role : Name) (symbol : String)
+    (id : Verso.Multi.InternalId) : TraverseState :=
+  saveObjectId state domainName
+    (Informal.ForeignCode.indexKey label origin language role (some symbol)) id
+
+def saveDeclData (state : TraverseState) (label origin language role : Name) (symbol : String)
+    (data : Informal.ForeignCode.ExternalDeclData) : TraverseState :=
+  saveObjectData state domainName
+    (Informal.ForeignCode.indexKey label origin language role (some symbol)) (toJson data)
+
 end ForeignInlineCode
 
 namespace SourceDocuments

@@ -44,6 +44,37 @@ pub fn wrong(n: u64) -> u64 { n }
 ```
 :::::::
 
+#docs (Genre.Manual) mismatchedDeclLangDoc "Rust Decl in Isabelle Context" :=
+:::::::
+:::definition "unit.decl.mismatch"
+A Rust external declaration mistakenly tagged for an Isabelle context.
+:::
+
+:::rust_decl "unit.decl.mismatch" "core::option::Option" (context := "isabelle") (key := "unit-decl-mismatch")
+:::
+:::::::
+
+#docs (Genre.Manual) externalDeclDoc "External Foreign Declaration Fixture" :=
+:::::::
+:::theorem "unit.isabelle.decl"
+External Isabelle declarations paired with authored notes and Rosetta replay.
+:::
+
+```isabelle "unit.isabelle.decl" (context := "isabelle") (key := "local-target")
+definition local_step :: "nat ⇒ nat" where "local_step n = Suc n"
+```
+
+:::isabelle_decl "unit.isabelle.decl" "HOL.if_True" (origin := "isabelle2025_2") (context := "isabelle") (key := "decl-hol")
+Authored note for `HOL.if_True`.
+:::
+
+:::isabelle_decl "unit.isabelle.decl" "Suc" (origin := "isabelle2025_2") (role := "implementation") (context := "isabelle-terms") (key := "decl-suc")
+:::
+
+:::isabelle_decl "unit.isabelle.decl" "local_step" (origin := "local_orig") (context := "isabelle") (key := "decl-local")
+:::
+:::::::
+
 #docs (Genre.Manual) localIsabelleDoc "Local Isabelle Fixture" :=
 :::::::
 :::definition "unit.isabelle.step"
@@ -488,6 +519,110 @@ private def runChecks : IO Unit := do
   | .error err =>
     assertTrue "analyzeBlueprintWithRosetta reports language mismatch"
       (err.contains "does not match Rosetta profile languageId 'isabelle'")
+  match ← analyzeIsabelleBlueprint mismatchedDeclLangDoc.toPart noSpawnCfg
+      (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+  | .ok _ => throw <| IO.userError "expected rust_decl-in-isabelle to be rejected by analyzeIsabelleBlueprint"
+  | .error err =>
+    assertTrue "analyzeIsabelleBlueprint reports external decl language mismatch"
+      (err.contains "does not match Rosetta profile languageId 'isabelle'")
+  match ← analyzeBlueprintWithRosetta noSpawnProfiles mismatchedDeclLangDoc.toPart
+      (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+  | .ok _ => throw <| IO.userError "expected rust_decl-in-isabelle to be rejected by analyzeBlueprintWithRosetta"
+  | .error err =>
+    assertTrue "analyzeBlueprintWithRosetta reports external decl language mismatch"
+      (err.contains "does not match Rosetta profile languageId 'isabelle'")
+
+  -- 6b. External foreign declaration directives (`:::isabelle_decl`):
+  -- collection, idempotent replay, Windows/Unix URI basename sanitization,
+  -- local-target location suppression, and TeX verbatim-safe diagnostic escaping.
+  let declResolve ← IO.ofExcept (← (resolveBlueprintModuleSources srcDirs externalDeclDoc.toPart
+    (packageSrcDirs := #[("VersoBlueprint", "tests")])).run)
+  let declReqs ← IO.ofExcept (collectRosettaRequests declResolve externalDeclDoc.toPart)
+  assertTrue s!"externalDeclDoc collects 1 code + 3 reference requests (got {declReqs.size})"
+    (declReqs.size == 4 && (declReqs.filter (·.kind == .reference)).size == 3)
+  let declSnaps : Array Rosetta.RequestSnapshot := declReqs.map fun r =>
+    if r.kind == .code then
+      { key := r.key, context := r.context, kind := r.kind, text := r.text,
+        languageId := "isabelle", tokens := .ok #[], diagnostics := #[], queries := #[] }
+    else
+      let (defs, localTargets, diags) :=
+        if r.key == VersoRosetta.requestKey "isabelle" "decl-hol" then
+          (#[{ uri := "file:///secret/host/src/HOL/HOL.thy"
+               range := ⟨⟨1148, 6⟩, ⟨1148, 13⟩⟩
+               selectionRange := ⟨⟨1148, 6⟩, ⟨1148, 13⟩⟩ }],
+           #[],
+           #[{ range := ⟨⟨0, 0⟩, ⟨0, 5⟩⟩, severity? := some .warning,
+               message := "Warning from /home/secret-decl/HOL.thy:1149:1\n\\end{verbatim}" }])
+        else if r.key == VersoRosetta.requestKey "isabelle-terms" "decl-suc" then
+          (#[{ uri := "file:///C:%5CUsers%5Csecret%5CNat.thy"
+               range := ⟨⟨53, 11⟩, ⟨53, 14⟩⟩
+               selectionRange := ⟨⟨53, 11⟩, ⟨53, 14⟩⟩ },
+             { uri := "file://buildserver/share/Extra.thy"
+               range := ⟨⟨9, 0⟩, ⟨9, 3⟩⟩
+               selectionRange := ⟨⟨9, 0⟩, ⟨9, 3⟩⟩ }],
+           #[], #[])
+        else
+          (#[{ uri := "file:///tmp/scratch-overlay/Overlay.thy"
+               range := ⟨⟨2, 0⟩, ⟨2, 5⟩⟩
+               selectionRange := ⟨⟨2, 0⟩, ⟨2, 5⟩⟩ }],
+           #[VersoRosetta.requestKey "isabelle" "local-target"], #[])
+      { key := r.key, context := r.context, kind := r.kind, text := r.text,
+        languageId := "isabelle", tokens := .ok #[], diagnostics := diags,
+        queries := #[{
+          range := ⟨⟨0, 0⟩, ⟨0, r.text.length⟩⟩
+          hover := .ok (some { format := "plaintext", text := s!"decl \"{r.text}\"" })
+          definitions := .ok defs
+          localTargets }] }
+  let declBundle : Rosetta.Bundle := {
+    requests := declSnaps
+    contexts := #[
+      { key := "isabelle", languageId := "isabelle", diagnosticCoverage := "decl-unit",
+        completion := .null, generatedDiagnostics := #[] },
+      { key := "isabelle-terms", languageId := "isabelle", diagnosticCoverage := "decl-unit",
+        completion := .null, generatedDiagnostics := #[] }
+    ]
+  }
+  let declOnce ← IO.ofExcept (enrichWithRosetta declResolve declBundle externalDeclDoc.toPart)
+  let declTwice ← IO.ofExcept (enrichWithRosetta declResolve declBundle declOnce)
+  assertTrue "external decl replay is idempotent" (toJson declOnce == toJson declTwice)
+  let declReqsAfter ← IO.ofExcept (collectRosettaRequests declResolve declOnce)
+  assertTrue "collectRosettaRequests is idempotent after external decl replay" (declReqsAfter == declReqs)
+  let declTmpDir : System.FilePath :=
+    s!"/tmp/vbp-isabelle-decl-unit-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+  try
+    IO.FS.createDirAll declTmpDir
+    let declBundlePath := declTmpDir / "decl-bundle.json"
+    IO.FS.writeFile declBundlePath (toJson declBundle).pretty
+    let declOutDir := declTmpDir / "site"
+    let (declOut, declCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        externalDeclDoc.toPart
+        ["--output", declOutDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
+         "--rosetta-bundle", declBundlePath.toString, "--rosetta-source-dir", "tests",
+         "--rosetta-package-src-dir", "VersoBlueprint=tests"]
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"external decl native replay succeeded: {declOut}" (declCode == 0)
+    for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
+      let html ← IO.FS.readFile (declOutDir / relPath)
+      assertTrue s!"{name} HTML renders sanitized Unix and Windows decl provenance"
+        (html.contains "HOL.thy:1149" && html.contains "Nat.thy:54 (+1 more)")
+      assertTrue s!"{name} HTML suppresses scratch overlay filename for local targets"
+        (!html.contains "Overlay.thy")
+      assertTrue s!"{name} HTML never leaks host paths from decl URIs or diagnostics"
+        (!html.contains "/secret/host" && !html.contains "Users" && !html.contains "buildserver" &&
+          !html.contains "/home/secret-decl")
+      assertTrue s!"{name} HTML joins external decl panels with owning card"
+        (html.contains "bp_part_joined" && html.contains "Authored note for")
+    let declTex ← IO.FS.readFile (declOutDir / "tex" / "main.tex")
+    assertTrue "decl TeX includes sanitized provenance and escaped diagnostics without host paths or verbatim breakout"
+      (declTex.contains "HOL.thy:1149" && declTex.contains "Nat.thy:54 (+1 more)" &&
+        declTex.contains "HOL.thy:1149:1" &&
+        !declTex.contains "/home/secret-decl" && !declTex.contains "/secret/host" &&
+        !declTex.contains "Overlay.thy" &&
+        (declTex.splitOn "\\end{verbatim}").length == 2)
+  finally
+    try IO.FS.removeDirAll declTmpDir catch _ => pure ()
 
   -- 7. Global request key collision across fact and term contexts is rejected
   -- before server startup.

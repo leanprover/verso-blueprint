@@ -1141,8 +1141,15 @@ Notes:
 
 ## Attached Foreign Code and Rosetta Analysis
 
-Blueprint supports labeled inline foreign-language code blocks (`rust`, `rocq`,
-`c`, `isabelle`, and generic `foreign`):
+Blueprint supports two ways to attach foreign-language realizations to a node:
+
+- **Inline foreign code blocks:** `rust`, `rocq`, `c`, `isabelle`, and generic
+  `foreign` (with optional `role`, `origin`, `context`, and `key` arguments).
+- **External foreign declaration directives:** `:::isabelle_decl`,
+  `:::rust_decl`, `:::rocq_decl`, `:::c_decl`, and generic `:::foreign_decl`
+  (attaching an existing external symbol such as `HOL.if_True` or `Suc` with
+  optional `role` defaulting to `"statement"`, `origin`, `context`, `key`, and
+  optional authored notes in the directive body).
 
 ````md
 :::definition "ffi_helper"
@@ -1154,21 +1161,33 @@ pub fn ffi_helper(x: i32) -> i32 {
     x + 1
 }
 ```
+
+:::theorem "cond_true"
+Conditional on `true` reduces to its first branch.
+:::
+
+:::isabelle_decl "cond_true" "HOL.if_True" (origin := "isabelle2025_2") (context := "isabelle")
+Statement in Isabelle/HOL: `(if True then x else y) = x`.
+:::
 ````
 
 Current behavior:
 
-- every foreign code block attaches to the Blueprint node named by its label
-  and registers a 4-tuple `(node, origin, format, role)` realization source
-  (defaulting `origin` to the enclosing Blueprint project, `format` to the
-  language name, and `role` to `implementation`)
-- without a Rosetta analysis bundle, foreign blocks render in the standard
-  Blueprint code panel using built-in Rust highlighting or plain formatted text
+- every foreign code block and external foreign declaration directive attaches
+  to the Blueprint node named by its label and registers a 4-tuple
+  `(node, origin, format, role)` realization source (defaulting `origin` to the
+  enclosing Blueprint project, `format` to the language name, and `role` to
+  `implementation` for inline code blocks or `statement` for external
+  declarations)
+- without a Rosetta analysis bundle, foreign blocks and declaration directives
+  render in the standard Blueprint code panel (joining their owning node card)
+  using built-in Rust highlighting or plain formatted text
 - adding `(context := "<ctx>")` (and optional `(key := "<key>")`) compiles a
-  relocatable `VersoRosetta.PendingRequest` with zero live server dependency
+  relocatable `VersoRosetta.PendingRequest` (`.code` for inline blocks,
+  `.reference` for external declarations) with zero live server dependency
 - standalone `lspCode` blocks and inline `{lspRef}` references from
   `VersoRosetta` work directly inside Blueprint chapters alongside foreign code
-  panels
+  and declaration panels
 - live analysis runs out of band through the optional
   `VersoBlueprint.Rosetta.Analysis` module (`analyzeBlueprintWithRosetta`,
   `analyzeIsabelleBlueprint`, `saveRosettaBundle`) and Rosetta's
@@ -1177,8 +1196,9 @@ Current behavior:
   supports offline replay via `lake exe vbp build --rosetta-bundle analysis.json`
   (or `--rosetta-bundle <file>`, repeatable `--rosetta-source-dir <dir>`, and
   repeatable `--rosetta-package-src-dir <pkg>=<dir>` on the generator directly),
-  upgrading Rosetta-tagged blocks and references in place with semantic
-  highlighting, hovers, local links, and path-sanitized diagnostics
+  upgrading Rosetta-tagged blocks, external declarations, and references in
+  place with semantic highlighting, hovers, local links, sanitized
+  `basename:line` provenance, and path-sanitized diagnostics
 - foreign attachments do not alter native Lean Blueprint proof status; see
   [doc/design/ROSETTA_API.md](design/ROSETTA_API.md) for the full contract
 

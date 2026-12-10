@@ -233,11 +233,97 @@ def badLean : Nat := 0
       Informal.ForeignCode.indexKey hierarchical `proj `rust `implementation &&
     Informal.ForeignCode.indexKey `foo `proj_a `rust `implementation !=
       Informal.ForeignCode.indexKey `foo `proj_b `rust `implementation &&
+    Informal.ForeignCode.indexKey `foo `proj `isabelle `statement !=
+      Informal.ForeignCode.indexKey `foo `proj `isabelle `statement (some "HOL.if_True") &&
+    Informal.ForeignCode.indexKey `foo `proj `isabelle `statement (some "HOL.if_True") !=
+      Informal.ForeignCode.indexKey `foo `proj `isabelle `statement (some "HOL.if_False") &&
     Informal.ForeignCode.defaultDisplayLanguage "rs" == "Rust" &&
     Informal.ForeignCode.defaultDisplayLanguage "cxx" == "C++" &&
     Informal.ForeignCode.defaultDisplayLanguage " c++ " == "C++" &&
     Informal.ForeignCode.defaultDisplayLanguage "coq" == "Rocq" &&
     Informal.ForeignCode.defaultDisplayLanguage "thy" == "Isabelle" &&
     Informal.ForeignCode.defaultDisplayLanguage " python " == "python"
+
+#docs (Genre.Manual) multiLanguageForeignDeclDoc "Multi-Language External Declarations" :=
+:::::::
+:::theorem "foreign_decl_multi"
+Multi-language external declaration directives across Isabelle, Rust, Rocq, C, and Python.
+:::
+
+:::isabelle_decl "foreign_decl_multi" "HOL.if_True" (origin := "isabelle2025_2")
+External Isabelle/HOL conditional theorem.
+:::
+
+:::rust_decl "foreign_decl_multi" "core::option::Option" (role := "implementation")
+:::
+
+:::rocq_decl "foreign_decl_multi" "Nat.add_comm"
+:::
+
+:::c_decl "foreign_decl_multi" "printf" (role := "implementation")
+:::
+
+:::foreign_decl "foreign_decl_multi" "math.gcd" (language := "python") (display := "Python") (origin := "python.stdlib")
+:::
+:::::::
+
+/-- info: true -/
+#guard_msgs in
+#eval! do
+  let out ← renderManualDocHtmlString manualImpls multiLanguageForeignDeclDoc
+  pure <|
+    hasSubstr out "Isabelle declaration HOL.if_True for foreign_decl_multi" &&
+    hasSubstr out "Rust declaration core::option::Option for foreign_decl_multi" &&
+    hasSubstr out "Rocq declaration Nat.add_comm for foreign_decl_multi" &&
+    hasSubstr out "C declaration printf for foreign_decl_multi" &&
+    hasSubstr out "Python declaration math.gcd for foreign_decl_multi" &&
+    hasSubstr out "External Isabelle/HOL conditional theorem." &&
+    hasSubstr out "bp_foreign_decl_header" &&
+    hasSubstr out "bp_foreign_decl_symbol"
+
+run_cmd do
+  let .ok snapshot ← Lean.Elab.Command.liftTermElabM Informal.Realizations.Capture.capture
+    | throwError "Failed to capture multi-language external declaration realizations"
+  let defaultOrigin ← Lean.Elab.Command.liftTermElabM Informal.Environment.sourceProject
+  let captured := snapshot.registry.realizations.filter (·.key.node == `foreign_decl_multi)
+  let tuples := captured.map fun r => (r.key.origin, r.key.format, r.key.role)
+  for expected in #[
+      (`isabelle2025_2, `isabelle, `statement),
+      (defaultOrigin, `rust, `implementation),
+      (defaultOrigin, `rocq, `statement),
+      (defaultOrigin, `c, `implementation),
+      (`python.stdlib, `python, `statement)] do
+    unless tuples.contains expected do
+      throwError s!"Missing captured external declaration realization {expected}; got {tuples}"
+
+/--
+error: Foreign declaration symbol must be non-empty
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignDeclEmptySymbolRejected "Empty Decl Symbol Rejected" :=
+:::::::
+:::isabelle_decl "foreign_decl_multi" "   "
+:::
+:::::::
+
+/--
+error: Foreign declaration '(key := ...)' requires '(context := ...)'
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignDeclKeyWithoutContextRejected "Decl Key Without Context Rejected" :=
+:::::::
+:::isabelle_decl "foreign_decl_multi" "HOL.if_True" (key := "orphan")
+:::
+:::::::
+
+/--
+error: Foreign declaration language 'lean' is reserved
+-/
+#guard_msgs in
+#docs (Genre.Manual) foreignDeclReservedLeanRejected "Reserved Decl Language Rejected" :=
+:::::::
+:::foreign_decl "foreign_decl_multi" "Nat.add_comm" (language := "lean")
+:::
+:::::::
 
 end Verso.VersoBlueprintTests.BlueprintRustCode

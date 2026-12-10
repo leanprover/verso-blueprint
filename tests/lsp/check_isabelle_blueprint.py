@@ -33,7 +33,7 @@ def check_bundle(bundle: dict) -> None:
         assert ctx["generatedDiagnostics"] == [], (key, ctx["generatedDiagnostics"])
 
     snapshots = bundle["requests"]
-    assert len(snapshots) == 5, len(snapshots)
+    assert len(snapshots) == 7, len(snapshots)
     for snap in snapshots:
         assert snap["languageId"] == "isabelle", snap
         assert snap["diagnostics"] == [], snap
@@ -46,6 +46,8 @@ def check_bundle(bundle: dict) -> None:
     local_ref_key = key_of("isabelle", "local-id")
     hol_ref_key = key_of("isabelle", "hol-if-true")
     term_ref_key = key_of("isabelle-terms", "nat-suc")
+    decl_hol_key = key_of("isabelle", "decl-hol-if-true")
+    decl_suc_key = key_of("isabelle-terms", "decl-nat-suc")
 
     step_snap = by_key[step_key]
     assert "ok" in step_snap["tokens"], step_snap["tokens"]
@@ -82,6 +84,18 @@ def check_bundle(bundle: dict) -> None:
     assert "ok" in q_term["definitions"]
     assert any(t["uri"].endswith("/src/HOL/Nat.thy") for t in q_term["definitions"]["ok"]["value"]), q_term
 
+    decl_hol = by_key[decl_hol_key]
+    assert decl_hol["kind"] == "reference" and decl_hol["text"] == "HOL.if_True", decl_hol
+    q_decl_hol = decl_hol["queries"][0]
+    assert "ok" in q_decl_hol["hover"] and "HOL.if_True" in q_decl_hol["hover"]["ok"]["value"]["text"]
+    assert any(t["uri"].endswith("/src/HOL/HOL.thy") for t in q_decl_hol["definitions"]["ok"]["value"]), q_decl_hol
+
+    decl_suc = by_key[decl_suc_key]
+    assert decl_suc["kind"] == "reference" and decl_suc["text"] == "Suc", decl_suc
+    q_decl_suc = decl_suc["queries"][0]
+    assert "ok" in q_decl_suc["hover"] and "Nat.Suc" in q_decl_suc["hover"]["ok"]["value"]["text"]
+    assert any(t["uri"].endswith("/src/HOL/Nat.thy") for t in q_decl_suc["definitions"]["ok"]["value"]), q_decl_suc
+
 
 def check_rendered_html(out_dir: Path) -> None:
     baseline_html = (out_dir / "baseline/html-single/index.html").read_text()
@@ -91,12 +105,18 @@ def check_rendered_html(out_dir: Path) -> None:
 
     assert "bp_code_panel" in baseline_html
     assert "bp_foreign_code" in baseline_html
+    assert "bp_foreign_decl_symbol" in baseline_html
     assert 'class="lsp-panel"' not in baseline_html
+    assert 'class="bp_foreign_decl_location"' not in baseline_html
 
     for label, html in [("single", enriched_html), ("multi", enriched_multi)]:
         assert "bp_code_panel" in html, label
         assert 'class="lsp-panel"' in html, label
         assert 'class="hl lsp lsp-reference"' in html, label
+        assert 'class="bp_foreign_decl_header"' in html, label
+        assert 'class="bp_foreign_decl_location"' in html, label
+        assert "HOL.thy:" in html, label
+        assert "Nat.thy:" in html, label
         # Never leak absolute filesystem paths into rendered HTML.
         assert "/home/" not in html, label
         assert 'class="lsp-keyword"' in html, label
@@ -108,10 +128,13 @@ def check_rendered_html(out_dir: Path) -> None:
         assert "Nat.Suc" in html or "Suc" in html, label
         assert "isabelle.arith.step" in html, label
         assert "isabelle.arith.identity" in html, label
+        assert "isabelle.conditional.true" in html, label
 
     assert "rosetta_step" in enriched_tex
     assert "rosetta_identity" in enriched_tex
     assert "HOL.if\\symbol{95}True" in enriched_tex or "HOL.if\\_True" in enriched_tex or "HOL.if_True" in enriched_tex
+    assert "HOL.thy:" in enriched_tex
+    assert "Nat.thy:" in enriched_tex
     assert "/home/" not in enriched_tex
 
 

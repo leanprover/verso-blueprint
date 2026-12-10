@@ -10,8 +10,10 @@ while keeping live language-server execution in the optional
 
 ## Current workflow
 
-1. Compile `lspCode` blocks, `lspRef` roles, or Blueprint foreign code blocks
-   (`rust`, `rocq`, `c`, `isabelle`, `foreign` with `(context := ...)`) into
+1. Compile `lspCode` blocks, `lspRef` roles, Blueprint foreign code blocks
+   (`rust`, `rocq`, `c`, `isabelle`, `foreign` with `(context := ...)`), or
+   external foreign declaration directives (`:::isabelle_decl`, `:::rust_decl`,
+   `:::rocq_decl`, `:::c_decl`, `:::foreign_decl` with `(context := ...)`) into
    relocatable `VersoRosetta.PendingRequest` values. Compilation starts no server
    and does not require an installed foreign toolchain.
 2. In an offline or live analysis runner importing
@@ -32,10 +34,11 @@ while keeping live language-server execution in the optional
 Without `--rosetta-bundle`, `blueprintMainWithPreviewData` runs the standard
 Blueprint build and renders unanalyzed foreign panels with their lexical/plain
 fallback. Supplying `--rosetta-bundle` validates the bundle, resolves authored
-Lean modules through explicit `--rosetta-source-dir`, `--rosetta-package-src-dir`,
-or `--rosetta-package-target` entries (`lake exe vbp build` forwards
-`--rosetta-source-dir` and target-scoped `--rosetta-package-target` automatically
-from Lake's workspace metadata), verifies
+Lean modules (`--rosetta-source-dir` alone suffices for standalone Rosetta
+requests; package-owned Blueprint foreign panels require
+`--rosetta-package-src-dir` or `--rosetta-package-target`, which
+`lake exe vbp build` forwards automatically from Lake's workspace metadata),
+verifies
 declared foreign languages against the bundle's `languageId`, strips host
 filesystem paths from rendered diagnostics and external definition locations, and
 enriches the document before traversal. Use a fresh traversal when supplying a
@@ -49,8 +52,10 @@ the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
 ## Contract and use cases
 
 `lspCode` and Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
-`foreign`) analyze authored snippets. `lspRef` queries a written symbol in that
-context's composed scope using a profile-supplied language wrapper. Workspace
+`foreign`) analyze authored snippets. `lspRef` and external foreign declaration
+directives (`:::isabelle_decl`, `:::rust_decl`, `:::rocq_decl`, `:::c_decl`,
+`:::foreign_decl`) query a written symbol in that context's composed scope using
+a profile-supplied language wrapper. Workspace
 symbol discovery and existing-source excerpts are separate core APIs; a server's
 display container name is not a compiler's qualified-name resolver.
 
