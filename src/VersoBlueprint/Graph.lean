@@ -60,16 +60,8 @@ instance [Quote Ref] : Quote (GraphNode Ref) where
 
 abbrev Graph (Ref : Type) := Array (GraphNode Ref)
 
-/-- Replace an empty or Lean-quoted label fallback with the readable public label spelling. -/
-private def readableLabelText (label : Name) (text : String) : String :=
-  let trimmed := text.trimAscii.toString
-  if trimmed.isEmpty || trimmed == label.toString then
-    Data.Label.publicString label
-  else
-    trimmed
-
 def GraphNode.displayLabel (node : GraphNode Ref) : String :=
-  readableLabelText node.label (node.displayLabel?.getD "")
+  node.displayLabel?.getD (Data.Label.publicString node.label)
 
 /-- Graphviz rank direction used by rendered Blueprint graph layouts. -/
 inductive GraphDirection where
@@ -885,20 +877,28 @@ private def groupDataForGraphFromMetadata (graph : Graph Ref) (groups : Array Gr
         }
       | none => {
           label := parent
-          title := parent.toString
+          title := Data.Label.publicString parent
           declared := false
           children
         })
     |>.qsort fun a b =>
       a.title < b.title || (a.title == b.title && a.label.toString < b.label.toString)
 
+/-- Replace an empty or Lean-quoted fallback title with the readable public label spelling. -/
+private def readableFallbackTitle (label : Name) (text : String) : String :=
+  let trimmed := text.trimAscii.toString
+  if trimmed.isEmpty || trimmed == label.toString then
+    Data.Label.publicString label
+  else
+    trimmed
+
 private def nodeTitle (resolveTitle? : Name → Option String) (label : Name) (fallback : String) : String :=
   match resolveTitle? label with
   | some title =>
     let title := title.trimAscii.toString
-    if title.isEmpty then readableLabelText label fallback else title
+    if title.isEmpty then readableFallbackTitle label fallback else title
   | none =>
-    readableLabelText label fallback
+    readableFallbackTitle label fallback
 
 /-- Build a styled `NodeData` record from semantic metadata, dependencies, and optional assessment. -/
 def NodeData.ofMetadata
@@ -979,6 +979,9 @@ def escapeDotString (s : String) : String :=
   let s := s.replace "\n" "\\n"
   s.replace "\r" ""
 
+private def quoteDotId (label : Name) : String :=
+  s!"\"{escapeDotString label.toString}\""
+
 def dotIndent (n : Nat) : String := String.ofList (List.replicate n ' ')
 
 def graphNodeSvgId (label : Name) : String :=
@@ -999,8 +1002,8 @@ partial def emitGroupClusterLines (nodeDefs : NameMap String) (groupMembers : Na
       match groupLabel? group with
       | some label =>
         let label := label.trimAscii.toString
-        if label.isEmpty then toString group else label
-      | none => toString group
+        if label.isEmpty then Data.Label.publicString group else label
+      | none => Data.Label.publicString group
     let openLine := pad ++ s!"subgraph \"{escapeDotString clusterName}\" " ++ "{"
     let clusterMeta : Array String := #[
       s!"{pad2}label=\"{escapeDotString groupLabel}\";",
@@ -1057,7 +1060,8 @@ def Graph.toDot (g : Graph Ref) (header : String)
             | some extra => (String.intercalate ", " base.toList) ++ ", " ++ extra
             | none => String.intercalate ", " base.toList
           | _, _ => String.intercalate ", " base.toList
-        let nodeDefs := nodeDefs.insert node.label s!"\"{node.label}\" [{attrs}];"
+        let nodeId := quoteDotId node.label
+        let nodeDefs := nodeDefs.insert node.label s!"{nodeId} [{attrs}];"
         let groupMembers :=
           match node.parent? with
           | none => groupMembers
@@ -1072,21 +1076,22 @@ def Graph.toDot (g : Graph Ref) (header : String)
           proofDeps.foldl (init := ({} : NameSet)) fun acc dep => acc.insert dep
         let edges := stmtDeps.foldl (init := edges) fun edges dep =>
           if known.contains dep then
+            let depId := quoteDotId dep
             let mixed := proofDepSet.contains dep
             if defLike.contains dep then
               if mixed then
-                edges.push s!"  \"{dep}\" -> \"{node.label}\" [style=dashed, penwidth=1.7];"
+                edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.7];"
               else
-                edges.push s!"  \"{dep}\" -> \"{node.label}\" [style=dashed, penwidth=1.2];"
+                edges.push s!"  {depId} -> {nodeId} [style=dashed, penwidth=1.2];"
             else if mixed then
-              edges.push s!"  \"{dep}\" -> \"{node.label}\" [penwidth=1.7];"
+              edges.push s!"  {depId} -> {nodeId} [penwidth=1.7];"
             else
-              edges.push s!"  \"{dep}\" -> \"{node.label}\";"
+              edges.push s!"  {depId} -> {nodeId};"
           else
             edges
         let edges := proofDeps.foldl (init := edges) fun edges dep =>
           if known.contains dep && !stmtDepSet.contains dep then
-            edges.push s!"  \"{dep}\" -> \"{node.label}\" [style=dotted, penwidth=1.2];"
+            edges.push s!"  {quoteDotId dep} -> {nodeId} [style=dotted, penwidth=1.2];"
           else
             edges
         (nodeDefs, groupMembers, edges)

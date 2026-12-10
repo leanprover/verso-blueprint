@@ -2372,8 +2372,8 @@ private def groupRelationHeader
   match Informal.TraversalIndex.Groups.data? state parent with
   | some groupData =>
       let header := groupData.header.trimAscii.toString
-      (if header.isEmpty then parent.toString else header, true)
-  | none => (parent.toString, false)
+      (if header.isEmpty then labelString parent else header, true)
+  | none => (labelString parent, false)
 
 /--
 Resolve traversal-backed group metadata from the member index installed by the
