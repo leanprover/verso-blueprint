@@ -179,14 +179,19 @@ private def docModule? (text : String) : Option String :=
       firstToken? (after.replace ")" " ")
     | _ => none
 
+private def isBlueprintModuleImport (mod : String) : Bool :=
+  mod == "Blueprint" || mod.endsWith ".Blueprint"
+
+def topLevelBlueprintModuleFromSource? (text : String) : Option String :=
+  docModule? text <|>
+    (text.splitOn "\n" |>.filterMap lineImportModule? |>.find? isBlueprintModuleImport)
+
 private def topLevelBlueprintModule? (cwd generator : FilePath) : IO (Option String) := do
   if !(← (cwd / generator).pathExists) then
     pure none
   else
     let text ← IO.FS.readFile (cwd / generator)
-    pure <|
-      docModule? text <|>
-        (text.splitOn "\n" |>.filterMap lineImportModule? |>.find? (·.endsWith ".Blueprint"))
+    pure (topLevelBlueprintModuleFromSource? text)
 
 private def pathString (path : FilePath) : String :=
   path.toString
@@ -517,7 +522,8 @@ private def isHelpArgs : List String → Bool
 private def serveDirectory (htmlDir : FilePath) (port? : Option Nat)
     (missingHint : String) : IO UInt32 := do
   if !(← htmlDir.isDir) then
-    IO.eprintln s!"missing generated HTML directory {htmlDir}; {missingHint}"
+    let displayPath ← VersoBlueprint.Vbp.formatSiteArtifactPath htmlDir
+    IO.eprintln s!"missing generated HTML directory {displayPath}; {missingHint}"
     pure 1
   else
     let mode := if port?.isSome then "fixed" else "auto"

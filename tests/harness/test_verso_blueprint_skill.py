@@ -64,9 +64,17 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("topLevelBlueprintModuleGuess", text)
         self.assertIn("chapterCandidateGuesses", text)
         self.assertIn("print compact JSON to stdout on success", text)
+        self.assertIn(".lake/packages/VersoBlueprint/.lake/build/bin/vbp", text)
+        self.assertNotIn("lake --no-build -q exe vbp", text)
         self.assertIn("writes `vbp build: generator run failed ...` to stderr", text)
         self.assertIn("fully unstable", text)
         self.assertIn("Fallback Without `vbp`", text)
+        skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("statement-review", skill)
+        self.assertIn("nested subproject", skill)
+        authoring = (SKILL_ROOT / "references" / "authoring-patterns.md").read_text(encoding="utf-8")
+        self.assertIn("addDeclarationRangesFromSyntax", authoring)
+        self.assertIn("verso.blueprint.policies", authoring)
 
     def test_vbp_reference_documents_build_check_boundary(self) -> None:
         text = (SKILL_ROOT / "references" / "vbp.md").read_text(encoding="utf-8")

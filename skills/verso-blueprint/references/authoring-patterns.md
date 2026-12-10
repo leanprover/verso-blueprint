@@ -59,6 +59,10 @@ Statement and proof dependencies are separate. Add proof-only dependencies on th
 
 For cross-package dependencies, a quoted Blueprint label (such as `(uses := "target")`, `{uses "target"}[]`, or `@[blueprint (uses := ["target"])]`) always selects the consuming package's origin, even when the producer's `@[blueprint]` declaration is imported; if the consuming package has no native realization for that label, selection can fail with `missing-realization` (or `planned-realization` when stubbed, or `unavailable-native-contract` when a Lean realization exists without ordinary declarations). To retain the producer package's origin on `@[blueprint]`, reference the imported Lean declaration directly without quotes (for example `(uses := [Producer.target])`), or rely on inferred declaration dependencies (`autoDeps := true`), which also preserve the target declaration's origin. Check `vbp query frontier <label>` and `vbp query diagnostics` / `vbp query stats` to verify cross-package selections did not fail with `missing-realization`, `planned-realization`, `unavailable-native-contract`, or `missing-node`.
 
+When a Blueprint manual lives in a separate package from its sibling Lean theorem library (for example manual package `ProjectBlueprint` or `manual` importing Lean library `Project`), realization keys carry each declaration's owning package origin. Configure explicit `verso.blueprint.policies` naming `sourceOrigin` (the manual package) and `targetOrigin` (the Lean library package) so formalization obligations match the Lean library's owning origin rather than the manual's.
+
+For metaprogrammed declarations created via `run_cmd` or custom elaborators that are attached to Blueprint nodes, register an explicit identifier selection range with `addDeclarationRangesFromSyntax fullName (← getRef) id` (passing the parsed `id : ident` token) so source-location lookup and snippet rendering resolve cleanly.
+
 ## Metadata
 
 Follow existing metadata conventions:
