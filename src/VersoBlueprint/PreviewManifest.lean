@@ -1414,7 +1414,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
     let entry? := index.primaryEntry? row
     let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
-    let title := if rawTitle.isEmpty then row.label.toString else rawTitle
+    let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     let rawDisplay := ((entry?.bind (·.displayLabel)).getD title).trimAscii.toString
     let displayLabel := if rawDisplay.isEmpty then title else rawDisplay
     Informal.Graph.NodeData.ofMetadata row.label title
@@ -1427,7 +1427,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (proofUses := proofUses.getD row.label #[])
       (assessment := row.assessment)
   let unknownNodes := unknownTargets.map fun label =>
-    Informal.Graph.NodeData.ofMetadata label label.toString (warnings := { unknownRef := true })
+    Informal.Graph.NodeData.ofMetadata label (labelString label) (warnings := { unknownRef := true })
   let groupMetadata := file.groups.map fun group =>
     ({ label := group.label, title := group.title, declared := group.declared } : Informal.Graph.GroupMetadata)
   return ({ nodes := nodes ++ unknownNodes, groupMetadata } : Informal.Graph.GraphModel).canonicalize

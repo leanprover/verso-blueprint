@@ -60,8 +60,16 @@ instance [Quote Ref] : Quote (GraphNode Ref) where
 
 abbrev Graph (Ref : Type) := Array (GraphNode Ref)
 
+/-- Replace an empty or Lean-quoted label fallback with the readable public label spelling. -/
+private def readableLabelText (label : Name) (text : String) : String :=
+  let trimmed := text.trimAscii.toString
+  if trimmed.isEmpty || trimmed == label.toString then
+    Data.Label.publicString label
+  else
+    trimmed
+
 def GraphNode.displayLabel (node : GraphNode Ref) : String :=
-  node.displayLabel?.getD (toString node.label)
+  readableLabelText node.label (node.displayLabel?.getD "")
 
 /-- Graphviz rank direction used by rendered Blueprint graph layouts. -/
 inductive GraphDirection where
@@ -588,7 +596,7 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
       fontcolor := unresolvedFontColor
       peripheries := 1
       gradientangle? := none
-      tooltip? := some s!"Unknown reference: {label}"
+      tooltip? := some s!"Unknown reference: {Data.Label.publicString label}"
     }
   else
     let requirementTooltip := match assessment? with
@@ -700,8 +708,9 @@ private def graphNodeParents (graph : Graph Ref) : Lean.NameMap Name :=
     | some parent => acc.insert node.label parent
 
 private def groupTitle (groupTitles : Lean.NameMap String) (parent : Name) : String :=
-  let title := (groupTitles.getD parent parent.toString).trimAscii.toString
-  if title.isEmpty then parent.toString else title
+  let fallback := Data.Label.publicString parent
+  let title := (groupTitles.getD parent fallback).trimAscii.toString
+  if title.isEmpty then fallback else title
 
 private def groupMetadataFromTitles (groupTitles : Array (Name × String)) : Array GroupMetadata :=
   groupTitles.map fun (label, title) => {
@@ -714,7 +723,7 @@ private def normalizeGroupMetadata (group : GroupMetadata) : GroupMetadata :=
   let title := group.title.trimAscii.toString
   {
     group with
-      title := if title.isEmpty then group.label.toString else title
+      title := if title.isEmpty then Data.Label.publicString group.label else title
   }
 
 /--
@@ -887,10 +896,9 @@ private def nodeTitle (resolveTitle? : Name → Option String) (label : Name) (f
   match resolveTitle? label with
   | some title =>
     let title := title.trimAscii.toString
-    if title.isEmpty then fallback else title
+    if title.isEmpty then readableLabelText label fallback else title
   | none =>
-    let fallback := fallback.trimAscii.toString
-    if fallback.isEmpty then label.toString else fallback
+    readableLabelText label fallback
 
 /-- Build a styled `NodeData` record from semantic metadata, dependencies, and optional assessment. -/
 def NodeData.ofMetadata
@@ -946,8 +954,9 @@ private def capturedNodeData
       (proofUses := capturedUses snapshot label `proof)
       (assessment := some assessment)
   | none =>
-    NodeData.ofMetadata label (nodeTitle resolveTitle? label label.toString)
-      (displayLabel := label.toString)
+    let readable := Data.Label.publicString label
+    NodeData.ofMetadata label (nodeTitle resolveTitle? label readable)
+      (displayLabel := readable)
       (href := resolveHref? label)
       (previewKey := PreviewKey.ofString? (PreviewCache.statementKey label))
       (warnings := { unknownRef := true })

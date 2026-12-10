@@ -511,19 +511,54 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       locations := locMap
       fileNodes := #[nFocus]
     }
-    let v1 := Widget.projectGraphView cachedKhop { focus := some nFocus, hops := some 1 }
+    let v1 := Widget.projectGraphView cachedKhop {
+      focus := some nFocus, upstreamHops := some 1, downstreamHops := some 1
+    }
     ensure (v1.hasNodes && v1.totalNodes == 6 && v1.shownNodes == 3 && v1.locs.size == 3 && v1.focusInGraph)
       s!"Expected 1-hop view to slice locs & nodes to 3/6; got shown={v1.shownNodes}, total={v1.totalNodes}, locs={v1.locs.size}"
     ensure (!hasSubstr v1.dot "khop.sibling")
       "Expected 1-hop DOT to exclude nodes outside the neighborhood"
 
-    let vFileFallback := Widget.projectGraphView cachedKhop { focus := none, hops := some 1 }
+    let vUp := Widget.projectGraphView cachedKhop {
+      focus := some nFocus, upstreamHops := some 2, downstreamHops := some 0
+    }
+    ensure (vUp.shownNodes == 3 && vUp.locs.size == 3 &&
+        hasSubstr vUp.dot "khop.root" && !hasSubstr vUp.dot "khop.child")
+      s!"Expected upstream-only 2-hop view to contain root/hub/focus only; got shown={vUp.shownNodes}"
+
+    let vDown := Widget.projectGraphView cachedKhop {
+      focus := some nFocus, upstreamHops := some 0, downstreamHops := some 1
+    }
+    ensure (vDown.shownNodes == 2 && vDown.locs.size == 2 &&
+        hasSubstr vDown.dot "khop.child" && !hasSubstr vDown.dot "khop.hub")
+      s!"Expected downstream-only 1-hop view to contain focus/child only; got shown={vDown.shownNodes}"
+
+    let vFileFallback := Widget.projectGraphView cachedKhop {
+      focus := none, upstreamHops := some 1, downstreamHops := some 1
+    }
     ensure (vFileFallback.shownNodes == 3 && !vFileFallback.focusInGraph)
       s!"Expected focus=none with fileNodes=[focus] to seed 1-hop neighborhood (3 nodes); got {vFileFallback.shownNodes}"
 
-    let vAll := Widget.projectGraphView cachedKhop { focus := some nFocus, hops := none }
+    let vAll := Widget.projectGraphView cachedKhop {
+      focus := some nFocus, upstreamHops := none, downstreamHops := none
+    }
     ensure (vAll.totalNodes == 6 && vAll.shownNodes == 6 && vAll.locs.size == 6)
-      s!"Expected full view (hops=none) to include all 6 nodes and locs; got shown={vAll.shownNodes}, locs={vAll.locs.size}"
+      s!"Expected full view (upstreamHops=none, downstreamHops=none) to include all 6 nodes and locs; got shown={vAll.shownNodes}, locs={vAll.locs.size}"
+
+    -- Verify readable DOT labels strip Lean guillemets while preserving Graphviz node IDs.
+    let colonLabel := Name.mkSimple "thm:Cohn-Elkies-periodic"
+    let quotedModel : Graph.GraphModel := {
+      nodes := #[mkNode colonLabel colonLabel.toString]
+    }
+    let colonDot := quotedModel.toDotWith { direction := .TB } (includeLinks := false)
+    ensure (hasSubstr colonDot "label=\"thm:Cohn-Elkies-periodic\"" &&
+        hasSubstr colonDot "\"«thm:Cohn-Elkies-periodic»\"")
+      s!"Expected DOT to keep quoted node ID and emit readable unquoted label; got:\n{colonDot}"
+
+    -- Verify `verso.blueprint.widget` option defaults to true and respects opt-out.
+    ensure (Widget.widgetEnabled {}) "Expected verso.blueprint.widget to default to true"
+    ensure (!Widget.widgetEnabled (Widget.verso.blueprint.widget.set {} false))
+      "Expected verso.blueprint.widget := false to disable the widget"
   finally
     try IO.FS.removeFile multiManifest catch _ => pure ()
     try IO.FS.removeFile singleManifest catch _ => pure ()

@@ -21,6 +21,15 @@ open Lean Elab Command Server
 open ProofWidgets
 open Informal Data Environment
 
+register_option verso.blueprint.widget : Bool := {
+  defValue := true
+  descr := "Enable the live Blueprint dependency graph panel in the Lean Infoview."
+}
+
+/-- Whether the editor Infoview Blueprint graph widget is enabled for `opts`. -/
+def widgetEnabled (opts : Options) : Bool :=
+  verso.blueprint.widget.get opts
+
 /-- Default generated Blueprint manifest path inspected by the editor widget. -/
 def defaultManifestPath : System.FilePath :=
   "_out" / "site" / "html-multi" / "-verso-data" / PreviewManifest.manifestFilename
@@ -284,14 +293,17 @@ deriving FromJson, ToJson
 structure CursorInfo where
   label : Option Name := none
   docVersion : Nat := 0
+  enabled : Bool := true
 deriving FromJson, ToJson
 
 /-- Parameters for the document-level graph view RPC (`BlueprintGraph.graphView`). -/
 structure GraphViewParams where
   /-- Focus node label for k-hop neighborhood filtering. -/
   focus : Option Name := none
-  /-- Hop radius (`some k` = directed k-hop neighborhood; `none` = full graph). -/
-  hops : Option Nat := some defaultNeighborhoodHops
+  /-- Upstream (prerequisite) hop bound (`none` = unbounded). -/
+  upstreamHops : Option Nat := some defaultNeighborhoodHops
+  /-- Downstream (dependent) hop bound (`none` = unbounded). -/
+  downstreamHops : Option Nat := some defaultNeighborhoodHops
 deriving FromJson, ToJson
 
 /-- Rendered Blueprint graph view returned by `BlueprintGraph.graphView`. -/
@@ -385,14 +397,16 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams := {}
     let totalNodes := cached.model.nodes.size
     let focusInGraph := params.focus.any cached.nodeSet.contains
     let viewModel :=
-      match params.hops with
-      | none => cached.model
-      | some hops =>
+      match params.upstreamHops, params.downstreamHops with
+      | none, none => cached.model
+      | up?, down? =>
+        let up := up?.getD totalNodes
+        let down := down?.getD totalNodes
         match params.focus.filter cached.nodeSet.contains with
-        | some focus => cached.model.neighborhood focus hops
+        | some focus => cached.model.neighborhoodOf #[focus] up down
         | none =>
           if !cached.fileNodes.isEmpty then
-            cached.model.neighborhoodOf cached.fileNodes hops hops
+            cached.model.neighborhoodOf cached.fileNodes up down
           else
             cached.model
     let locs := viewModel.nodes.filterMap fun node =>
@@ -416,8 +430,14 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
   RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
-    let label := findCursorLabel snapHere.env snapHere.infoTree doc.meta.text params.pos
-    RequestM.asTask (pure { label, docVersion := doc.meta.version })
+    let opts := (snapHere.cmdState.scopes.head?.map (·.opts)).getD {}
+    let enabled := widgetEnabled opts
+    let label :=
+      if enabled then
+        findCursorLabel snapHere.env snapHere.infoTree doc.meta.text params.pos
+      else
+        none
+    RequestM.asTask (pure { label, docVersion := doc.meta.version, enabled })
 
 /-- Document-level graph RPC: returns a k-hop or full graph view from the cached merged model. -/
 @[server_rpc_method]
@@ -490,6 +510,11 @@ def BlueprintGraph : Component BlueprintGraph.Props where
       { label: '2', title: '2-hop neighborhood', value: 2 },
       { label: '3', title: '3-hop neighborhood', value: 3 },
       { label: 'All', title: 'Full dependency graph', value: null },
+    ]
+    const CONE_OPTIONS = [
+      { label: 'Both', title: 'Prerequisites and dependents', value: 'both' },
+      { label: 'Deps', title: 'Prerequisites only (upstream)', value: 'up' },
+      { label: 'Used', title: 'Dependents only (downstream)', value: 'down' },
     ]
     const GRAPHVIZ_OPTIONS = { useWorker: false }
     const EMPTY_LOCS = []
@@ -565,6 +590,13 @@ def BlueprintGraph : Component BlueprintGraph.Props where
         fill: var(--vscode-descriptionForeground, #6b7280);
         stroke: var(--vscode-descriptionForeground, #6b7280);
       }
+      .vbp-live-graph svg g.node.vbp-live-graph-focused {
+        filter: drop-shadow(0 0 4px var(--vscode-focusBorder, #007fd4));
+      }
+      .vbp-live-graph svg g.node.vbp-live-graph-focused ellipse,
+      .vbp-live-graph svg g.node.vbp-live-graph-focused polygon {
+        stroke-width: 3.2px;
+      }
     `
 
     function formatLabel(name) {
@@ -585,11 +617,13 @@ def BlueprintGraph : Component BlueprintGraph.Props where
       const [cursorState, setCursorState] = React.useState({
         uri: '',
         ready: false,
+        enabled: true,
         docVersion: 0,
         currLabel: null,
         focusLabel: null,
       })
       const [hops, setHops] = React.useState(DEFAULT_HOPS)
+      const [cone, setCone] = React.useState('both')
       const [refreshSeq, setRefreshSeq] = React.useState(0)
       const [graphState, setGraphState] = React.useState({
         loading: true,
@@ -597,25 +631,27 @@ def BlueprintGraph : Component BlueprintGraph.Props where
         view: null,
       })
 
-      // Fast cursor-local lookup: only waits on snapHere and returns ~40 bytes.
+      // Fast cursor-local lookup: only waits on snapHere and returns ~45 bytes.
       React.useEffect(() => {
         if (!props.pos) return
         const ac = new AbortController()
         rs.call(CURSOR_INFO_RPC, { pos: { line, character } }, { abortSignal: ac.signal })
           .then(info => {
             if (ac.signal.aborted) return
-            const nextLabel = info?.label ?? null
+            const nextEnabled = info?.enabled !== false
+            const nextLabel = nextEnabled ? (info?.label ?? null) : null
             const nextVersion = info?.docVersion ?? 0
             setCursorState(prev => {
               const sameFile = prev.uri === uri
-              const nextFocus = nextLabel !== null ? nextLabel : (sameFile ? prev.focusLabel : null)
-              if (prev.ready && sameFile && prev.docVersion === nextVersion
+              const nextFocus = nextLabel !== null ? nextLabel : (sameFile && nextEnabled ? prev.focusLabel : null)
+              if (prev.ready && sameFile && prev.enabled === nextEnabled && prev.docVersion === nextVersion
                   && prev.currLabel === nextLabel && prev.focusLabel === nextFocus) {
                 return prev
               }
               return {
                 uri,
                 ready: true,
+                enabled: nextEnabled,
                 docVersion: nextVersion,
                 currLabel: nextLabel,
                 focusLabel: nextFocus,
@@ -626,18 +662,20 @@ def BlueprintGraph : Component BlueprintGraph.Props where
             if (ac.signal.aborted) return
             setCursorState(prev => (prev.ready && prev.uri === uri)
               ? prev
-              : { uri, ready: true, docVersion: prev.docVersion, currLabel: null, focusLabel: null })
+              : { uri, ready: true, enabled: true, docVersion: prev.docVersion, currLabel: null, focusLabel: null })
           })
         return () => ac.abort()
       }, [rs, uri, line, character])
 
-      // Document-level graph fetch: only re-runs when file, docVersion, hop scope, focus (in k-hop mode), or refresh changes.
+      // Document-level graph fetch: only re-runs when enabled, file, docVersion, hop/cone scope, focus (in k-hop mode), or refresh changes.
       const effectiveFocus = hops === null ? null : cursorState.focusLabel
+      const upstreamHops = hops === null ? null : (cone === 'down' ? 0 : hops)
+      const downstreamHops = hops === null ? null : (cone === 'up' ? 0 : hops)
       React.useEffect(() => {
-        if (!cursorState.ready || cursorState.uri !== uri) return
+        if (!cursorState.ready || !cursorState.enabled || cursorState.uri !== uri) return
         const ac = new AbortController()
         setGraphState(prev => ({ ...prev, loading: prev.view === null, error: null }))
-        rsRef.current.call(GRAPH_VIEW_RPC, { focus: effectiveFocus, hops }, { abortSignal: ac.signal })
+        rsRef.current.call(GRAPH_VIEW_RPC, { focus: effectiveFocus, upstreamHops, downstreamHops }, { abortSignal: ac.signal })
           .then(view => {
             if (ac.signal.aborted) return
             setGraphState({ loading: false, error: null, view })
@@ -647,11 +685,38 @@ def BlueprintGraph : Component BlueprintGraph.Props where
             setGraphState(prev => ({ loading: false, error: mapRpcError(err).message, view: prev.view }))
           })
         return () => ac.abort()
-      }, [uri, cursorState.ready, cursorState.uri, cursorState.docVersion, effectiveFocus, hops, refreshSeq])
+      }, [uri, cursorState.ready, cursorState.enabled, cursorState.uri, cursorState.docVersion, effectiveFocus, upstreamHops, downstreamHops, refreshSeq])
 
       const view = graphState.view
       const locs = view?.locs ?? EMPTY_LOCS
       const locMap = React.useMemo(() => new Map(locs), [locs])
+
+      // Highlight the focused node directly in the rendered SVG without forcing GraphvizDisplay re-renders.
+      const graphContainerRef = React.useRef(null)
+      const activeLabel = cursorState.currLabel ?? cursorState.focusLabel
+      const activeLabelRef = React.useRef(activeLabel)
+      activeLabelRef.current = activeLabel
+      const syncFocusHighlight = React.useCallback(() => {
+        const root = graphContainerRef.current
+        if (!root) return
+        const target = activeLabelRef.current
+        for (const g of root.querySelectorAll('svg g.node')) {
+          const title = g.querySelector('title')?.textContent ?? ''
+          g.classList.toggle('vbp-live-graph-focused', Boolean(target) && title === target)
+        }
+      }, [])
+
+      React.useEffect(() => {
+        syncFocusHighlight()
+      }, [activeLabel, view, syncFocusHighlight])
+
+      React.useEffect(() => {
+        const root = graphContainerRef.current
+        if (!root || typeof MutationObserver === 'undefined') return
+        const observer = new MutationObserver(() => syncFocusHighlight())
+        observer.observe(root, { childList: true, subtree: true })
+        return () => observer.disconnect()
+      }, [view?.hasNodes, syncFocusHighlight])
 
       const attributer = React.useCallback(function(d) {
         if (!d || typeof d !== 'object' || d.tag !== 'g' || !d.attributes
@@ -681,6 +746,9 @@ def BlueprintGraph : Component BlueprintGraph.Props where
           )
         : null
 
+      if (!cursorState.enabled) {
+        return null
+      }
       if (!view && !graphState.error) {
         return null
       }
@@ -721,6 +789,24 @@ def BlueprintGraph : Component BlueprintGraph.Props where
               opt.label,
             )),
           ),
+          hops !== null
+            ? React.createElement(
+                'span',
+                { className: 'vbp-live-graph-hops', role: 'group', 'aria-label': 'Dependency direction' },
+                CONE_OPTIONS.map(opt => React.createElement(
+                  'button',
+                  {
+                    key: opt.value,
+                    type: 'button',
+                    className: 'vbp-live-graph-btn',
+                    title: opt.title,
+                    'aria-pressed': cone === opt.value ? 'true' : 'false',
+                    onClick: () => setCone(opt.value),
+                  },
+                  opt.label,
+                )),
+              )
+            : null,
           React.createElement(
             'button',
             {
@@ -754,7 +840,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
             null,
             React.createElement(
               'div',
-              { className: 'vbp-live-graph' },
+              { ref: graphContainerRef, className: 'vbp-live-graph' },
               React.createElement(GraphvizDisplay, {
                 dot: view.dot,
                 options: GRAPHVIZ_OPTIONS,
