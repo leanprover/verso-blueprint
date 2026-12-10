@@ -75,10 +75,14 @@ scripts/lean-low-priority lake lean tests/verification/AssemblyAxiomAudit.lean
 git diff --check
 ```
 
-The tracked audit imports `VersoBlueprint.NodeAssembly.Laws` and prints axioms
-of the new bridge, acceptance theorem, both priority corollaries, and retained
-collector/resolver laws. It prints dependencies for review, rather than enforcing
-an automated allowlist. Accept no `sorryAx`, new axioms, `sorry`, or `admit`.
+The tracked assembly audit uses `AxiomPolicy.auditModules` to check every
+non-private declaration in the listed contribution, assembly, utility and sorry
+analysis modules. It enforces the allowlist `propext`, `Classical.choice`, and
+`Quot.sound`, and reports theorem, definition/structure, and other declaration
+counts separately. `AxiomPolicyTests.lean` exercises positive controls and
+fail-closed rejection, including an unmentioned forbidden axiom or `sorry` in an
+audited module. The Lean test runner and CI enforce both audits; printed
+inventories also remain available for review.
 Check production import closure remains independent of law modules. Existing CI
 runs the broader tests; a proof-only change does not need new tests mirroring
 the proof scripts. Any further production behavior change needs a separately
