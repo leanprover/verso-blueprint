@@ -137,7 +137,8 @@ structure StatusKeyEntry where
 deriving Repr, Inhabited
 
 /-- Every Lean status mark a page shows, in the order a legend lists them. Headings, rows,
-popups, tooltips and the summary's legend all read their wording here. -/
+popups, tooltips and the summary's legend all read their wording here. A heading shows
+✓ ◐ ⚠ A ? ○; `!` and `…` mark single declarations. -/
 def statusKey : Array StatusKeyEntry := #[
   { symbol := "✓", classSuffix := "proved",
     meaning := "complete: the Lean code checks, and so does everything it relies on" },
@@ -146,9 +147,9 @@ def statusKey : Array StatusKeyEntry := #[
   { symbol := "⚠", classSuffix := "warning", meaning := "the Lean code is unfinished" },
   { symbol := "A", classSuffix := "axiom",
     meaning := "relies on an axiom-like declaration, so it is assumed rather than proved" },
-  { symbol := "!", classSuffix := "missing", meaning := "a Lean declaration named here was not found" },
+  { symbol := "!", classSuffix := "missing", meaning := "a declaration named here was not found" },
   { symbol := "?", classSuffix := "warning", meaning := "the Lean code has not been assessed" },
-  { symbol := "…", classSuffix := "awaiting", meaning := "the declaration awaits capture" },
+  { symbol := "…", classSuffix := "awaiting", meaning := "a declaration that awaits capture" },
   { symbol := "○", classSuffix := "absent", meaning := "no Lean code yet" }
 ]
 

@@ -332,8 +332,11 @@ private def statusMarkFromAssessment (missingDeclaration : Bool)
   let some assessment := assessment?
     | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
   let details := assessment.nativeStatusMessage
+  -- A missing name is said in words here: the node shows ⚠, and the row naming
+  -- it keeps `!`.
   if assessment.hasMissing || missingDeclaration then
-    return mark "missing" "!" details
+    let lead := "A Lean declaration named here was not found."
+    return { classSuffix := "warning", symbol := "⚠", lead, title := lead ++ " " ++ details }
   if !assessment.hasNative then
     return unassessed assessment.leanRequirementMessage
   if assessment.axiomLike then

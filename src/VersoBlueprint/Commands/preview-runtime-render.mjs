@@ -132,7 +132,7 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
         className: "bp_external_decl_missing",
         markSuffix: "missing",
         symbol: "!",
-        title: "a Lean declaration named here was not found"
+        title: "a declaration named here was not found"
       };
     }
     if (status == null) {
@@ -140,7 +140,7 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
         className: "bp_external_decl_awaiting",
         markSuffix: "awaiting",
         symbol: "…",
-        title: "the declaration awaits capture"
+        title: "a declaration that awaits capture"
       };
     }
     if (status === "proved") {
