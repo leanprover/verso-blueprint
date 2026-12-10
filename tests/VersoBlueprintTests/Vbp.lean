@@ -3087,7 +3087,7 @@ open Verso Genre Manual in
     selections := selections.push (key, selected.documents)
     let display := (Informal.RealizationDisplay.Index.build snapshot.registry).node node
     let links : Array Informal.RealizationDisplay.Link := #[{
-      key := ⟨`P, `correspondence⟩, name := "correspondence", kind := "correspondence", standing := .complete
+      key := ⟨`P, `correspondence⟩, name := "correspondence", slug := "correspondence", kind := "correspondence", standing := .complete
       source := #[{ key, node := node.toString, slug := "prose.statement" }]
       target := #[{ key := leanKey, system := some `lean, node := node.toString, slug := "lean.proof" }]
       hasCorrespondenceContract := true, correspondenceResult := some .complete }]
@@ -4421,12 +4421,12 @@ end TypedFrontier
   let mkAddr (k : Informal.Realizations.RealizationKey) : Informal.RealizationDisplay.Address :=
     { key := k, node := Informal.PreviewManifest.labelString k.node, slug := k.role.toString }
   let doneLink : Informal.RealizationDisplay.Link := {
-    key := doneLinkKey, name := "formalization", kind := "formalization",
+    key := doneLinkKey, name := "formalization", slug := "formalization", kind := "formalization",
     source := #[mkAddr doneProse], target := #[mkAddr doneLean],
     standing := .complete, coverageResult := some .complete
   }
   let openLink : Informal.RealizationDisplay.Link := {
-    key := openLinkKey, name := "correspondence", kind := "correspondence",
+    key := openLinkKey, name := "correspondence", slug := "correspondence", kind := "correspondence",
     source := #[mkAddr openRootKey], target := #[mkAddr openLean],
     standing := .awaitingReview, hasCorrespondenceContract := true, correspondenceResult := some .pending
   }
@@ -4620,7 +4620,7 @@ end TypedFrontier
     }
   }
   let unassessedCorrLink : Informal.RealizationDisplay.Link := {
-    key := offLink, name := "offsite_corr", kind := "correspondence",
+    key := offLink, name := "offsite_corr", slug := "offsite_corr", kind := "correspondence",
     source := #[mkAddr offA], target := #[mkAddr offB], standing := .unassessed
   }
   let unassessedCorrPartial : ManifestFile := {
@@ -4715,7 +4715,7 @@ end TypedFrontier
     let rootProse : Informal.Realizations.RealizationKey := ⟨rootL, `P, `verso, `statement⟩
     let rootCorrKey : Informal.Realizations.TranslationKey := ⟨`P, `root_corr⟩
     let rootCorrLink : Informal.RealizationDisplay.Link := {
-      key := rootCorrKey, name := "root-corr", kind := "correspondence",
+      key := rootCorrKey, name := "root-corr", slug := "root-corr", kind := "correspondence",
       source := #[{ key := rootProse, node := "chain_root", slug := "verso" }],
       target := #[{ key := rootK, system := some `lean, node := "chain_root", slug := "lean" }],
       standing := .complete, hasCorrespondenceContract := true,

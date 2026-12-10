@@ -22,11 +22,16 @@ first time a popup opens, its panel is built from the template, each
 `pre[data-bp-document-slug]` from its node's manifest row, so pages do not carry
 every document.
 
-A popup's address is its button's id, `bp-<kind>=<node>/<name>`. Any
+A popup's address is its button's id, `bp-<kind>=<node>/<slug>`. Any
 `[data-bp-popup-opens="<id>"]` on the page, in a card's hover previews or in another
-popup, opens it beside itself; a link to the hash opens it beside the card's code
-slot, found through `:target`, which the browser decodes. One popup is open at a time. Addresses resolve by id, so the program parses no
-strings and pulls no string libraries.
+popup, opens it beside itself. A link to the hash opens it beside the card's code
+slot, found through `:target`, which the browser decodes, and moves focus into it.
+Going back to a location without such a hash closes it. A link to the hash already
+in the location fires no `hashchange`, so after a click on any link to a popup
+address the controller looks at `:target` again once the browser has followed it.
+A popup opened from inside another opens beside the element the first was opened
+beside, since the first closes. One popup is open at a time. Addresses resolve by
+id, so the program parses no strings and pulls no string libraries.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -106,10 +111,13 @@ private structure PopupCtx where
   kind : String
   viewRef : RuntimeRef (Option PopupView)
 
-/-- An open popup and the element it opened beside. -/
+/-- An open popup, the element it opened beside, and whether the location hash
+opened it. -/
 private structure OpenPopup where
   ctx : PopupCtx
+  view : PopupView
   anchor : Element
+  addressed : Bool := false
 
 structure RealizationPopupController where
   /-- Open the popup the location hash addresses, if any. -/
@@ -130,7 +138,7 @@ def mountRealizationPopups
     let some current ← currentRef.modifyGet fun cur => (cur, none) | return ()
     openScope.dispose
     setAttr current.anchor "aria-expanded" "false"
-    let some v ← current.ctx.viewRef.get | return ()
+    let v := current.view
     let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
       | some active => elContains v.panel active
       | none => pure false
@@ -170,15 +178,16 @@ def mountRealizationPopups
     let some surface ← createPreviewSurface bridge tracker registry panel
         (defaultBehavior := PanelBehavior.make "pinned" "anchored")
         (onClose? := some close)
-      | return none
-    let _ ← surface.showContent title html (some anchor) (some anchor)
+      | panel.remove; return none
+    -- The popup's own button carries its eyebrow and title, whichever opener opened it.
+    let _ ← surface.showContent title html (some anchor) (some ctx.button)
     fillPreviewSlots bridge surface.body
     fillDocuments bridge surface.body
     let view := { panel, surface }
     ctx.viewRef.set (some view)
     return some view
 
-  let openPopup (ctx : PopupCtx) (anchor : Element) (focus : Bool) : DomM Unit := do
+  let openPopup (ctx : PopupCtx) (anchor : Element) (focus : Bool) (addressed := false) : DomM Unit := do
     if let some cur ← currentRef.get then
       if (← Js.strictEqual cur.ctx.button ctx.button) && (← Js.strictEqual cur.anchor anchor) then return ()
     close
@@ -186,7 +195,7 @@ def mountRealizationPopups
       | some v => pure (some v)
       | none => buildView ctx anchor
     let some v := v? | return ()
-    currentRef.set (some { ctx, anchor })
+    currentRef.set (some { ctx, view := v, anchor, addressed })
     setHidden v.panel false
     v.surface.position (some anchor)
     setAttr anchor "aria-expanded" "true"
@@ -211,22 +220,34 @@ def mountRealizationPopups
     let some popups ← closestEl ctx.button ".bp_realization_popups" | return ctx.button
     return (Js.Nullable.toOption (← popups.getParentElement)).getD ctx.button
 
-  -- The browser decodes the hash into `:target`, so the program does not.
+  -- The browser decodes the hash into `:target`, so the program does not. Without a
+  -- target, a popup the hash opened closes: the reader went back.
   let openAddressed : DomM Unit := do
-    let some button ← docQuerySel doc "button[data-bp-popup]:target" | return ()
+    let some button ← docQuerySel doc "button[data-bp-popup]:target"
+      | if let some cur ← currentRef.get then
+          if cur.addressed then close
     let ctx ← instanceFor button
-    openPopup ctx (← cardAnchor ctx) false
+    openPopup ctx (← cardAnchor ctx) true (addressed := true)
 
   scope.on doc "click" fun ev => do
     let some target ← ev.targetOption | return ()
     if let some opener ← closestEl target "[data-bp-popup-opens]" then
       ev.preventDefault
       let some ctx ← find? (← getAttr opener "data-bp-popup-opens") | return ()
-      let isCurrent ← match ← currentRef.get with
+      let current ← currentRef.get
+      let isCurrent ← match current with
         | some cur => pure ((← Js.strictEqual cur.ctx.button ctx.button) && (← Js.strictEqual cur.anchor opener))
         | none => pure false
+      -- An opener inside the open popup is hidden once it closes.
+      let anchor ← match current with
+        | some cur => pure (if ← elContains cur.view.panel opener then cur.anchor else opener)
+        | none => pure opener
       if isCurrent then close
-      else openPopup ctx opener ((← eventDetail ev) == (0 : Float))
+      else openPopup ctx anchor ((← eventDetail ev) == (0 : Float))
+    -- A link to the hash already in the location fires no `hashchange`. The browser
+    -- moves `:target` before the next task, so look then, whichever hash it named.
+    else if (← closestEl target "a[href*=\"#bp-\"]").isSome then
+      let _ ← Timer.setTimeout openAddressed 0
   scope.on (← Window.current) "hashchange" fun _ => openAddressed
 
   let dispose : DomM Unit := do

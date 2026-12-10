@@ -83,7 +83,7 @@ const realizedRow: BlueprintManifestNode = {
     links: [{
       key: { project: "P", name: "readerCorrespondence" },
       coverageResult: null, correspondenceResult: "complete",
-      name: "readerCorrespondence", kind: "correspondence",
+      name: "readerCorrespondence", slug: "readerCorrespondence", kind: "correspondence",
       source: [{ key: proseKey, system: null, node: "thm", slug: "verso.statement", role: "target" }],
       target: [{ key: leanKey, system: "lean", node: "thm", slug: "lean.statement", role: "context" }],
       standing: "complete", hasCorrespondenceContract: true, reviewers: [], requirements: [], reasons: [],
@@ -108,7 +108,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 32,
+  vbpInternalSchemaVersion: 33,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

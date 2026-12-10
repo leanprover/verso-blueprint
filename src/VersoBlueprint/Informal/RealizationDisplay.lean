@@ -48,10 +48,12 @@ structure RequirementRef where
   node : String
   /-- `realization`, `declaration`, `link` or `claim`. -/
   kind : String
-  /-- The realization's slug, or the link's name. -/
+  /-- The realization's or the link's slug. -/
   subject : String
   /-- The declaration of a `declaration` requirement. -/
   declaration : String := ""
+  /-- The name of the link of a `link` or `claim` requirement. -/
+  link : String := ""
   /-- The claim of a `claim` requirement. -/
   claim : String := ""
   name : String
@@ -161,6 +163,9 @@ structure Link where
   coverageResult : Option Validation.Status := none
   correspondenceResult : Option Validation.Status := none
   name : String
+  /-- The link's address on the pages of its nodes, such as `formalization-statement`:
+  a slug of its name, unique among links. -/
+  slug : String
   /-- The translation kind, such as `proves` or `correspondence`. -/
   kind : String
   source : Array Address := #[]
@@ -305,11 +310,12 @@ def Node.openLinks (node : Node) (owner : String) (required : Name := `lean) : A
 def Node.openClaimCount (node : Node) (owner : String) (required : Name := `lean) : Nat :=
   (node.openRealizations required).size + (node.openLinks owner required).size
 
-/-- Lower-case ASCII letters, digits, `_` and `-`; every other run becomes one `-`. -/
-private def slugPart (text : String) : String := Id.run do
+/-- ASCII letters, digits, `_` and `-`, lower-cased unless `keepCase`; every other
+run becomes one `-`. -/
+private def slugPart (text : String) (keepCase := false) : String := Id.run do
   let mut out := ""
   for c in text.toList do
-    let c := c.toLower
+    let c := if keepCase then c else c.toLower
     if c.isAlphanum && c.toNat < 128 || c == '_' then
       out := out.push c
     else if !out.isEmpty && !out.endsWith "-" then
@@ -325,6 +331,8 @@ structure Index where
   /-- A node at the source of each link, to look the link up by. -/
   linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
   evidence : Std.HashMap Realizations.RequirementKey (Array Evidence) := {}
+  /-- Each link's slug: its name's, in its case, numbered when two links share one. -/
+  linkSlugs : Std.HashMap Realizations.TranslationKey String := {}
   realizationsByNode : Std.HashMap Name (Array Realizations.Realization) := {}
   linksByNode : Std.HashMap Name (Array Translations.Translation) := {}
 
@@ -395,6 +403,17 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     evidence := evidence.alter value.requirement fun found => some ((found.getD #[]).push shown)
   let realizationsByNode := sorted.foldl (init := {}) fun map value =>
     map.alter value.key.node fun found => some ((found.getD #[]).push value)
+  let mut linkSlugs : Std.HashMap Realizations.TranslationKey String := {}
+  let mut assignedLinkSlugs : Std.HashSet String := {}
+  for link in registry.translations.qsort (fun a b => compare a.key b.key == .lt) do
+    let base := match slugPart (displayLinkName link) (keepCase := true) with | "" => "link" | base => base
+    let mut count := 1
+    let mut slug := base
+    while assignedLinkSlugs.contains slug do
+      count := count + 1
+      slug := s!"{base}-{count}"
+    assignedLinkSlugs := assignedLinkSlugs.insert slug
+    linkSlugs := linkSlugs.insert link.key slug
   let mut linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
   let mut linksByNode : Std.HashMap Name (Array Translations.Translation) := {}
   for link in registry.translations do
@@ -404,7 +423,7 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     unless isUnmetPolicyObligation registry link do
       for node in Realizations.canonical (endpoints.map (·.realization.node)) do
         linksByNode := linksByNode.alter node fun found => some ((found.getD #[]).push link)
-  return { registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode }
+  return { registry, slugs, staleReviews, linkNodes, evidence, linkSlugs, realizationsByNode, linksByNode }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -442,6 +461,9 @@ private def Index.document (index : Index) (key : Realizations.DocumentKey) : Do
 private def Index.ref (index : Index) (key : Realizations.RequirementKey) : RequirementRef :=
   let name (n : Name) := n.toString (escape := false)
   let linkNode (link : Realizations.TranslationKey) := (index.linkNodes[link]?.map name).getD ""
+  let linkSlug (link : Realizations.TranslationKey) := index.linkSlugs.getD link ""
+  let linkName (link : Realizations.TranslationKey) :=
+    ((index.registry.translation? link).map displayLinkName).getD (name link.name)
   match key.subject with
   | .realization realization =>
     { key, node := name realization.node, kind := "realization", subject := index.slugs.getD realization "",
@@ -450,10 +472,11 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
     { key, node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
       declaration := object.native, name := name key.name }
   | .translation link =>
-    { key, node := linkNode link, kind := "link", subject := name link.name, name := name key.name }
+    { key, node := linkNode link, kind := "link", subject := linkSlug link, link := linkName link,
+      name := name key.name }
   | .claim claim =>
-    { key, node := linkNode claim.translation, kind := "claim", subject := name claim.translation.name,
-      claim := name claim.name, name := name key.name }
+    { key, node := linkNode claim.translation, kind := "claim", subject := linkSlug claim.translation,
+      link := linkName claim.translation, claim := name claim.name, name := name key.name }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
 private def undischargedPrefix : String := "Evidence does not discharge requirement. "
@@ -583,6 +606,7 @@ private def Index.link (index : Index) (value : Translations.Translation) : Link
     coverageResult := (index.registry.coverageResult value.key).map (·.status)
     correspondenceResult := (index.registry.correspondenceResult value.key).map (·.status)
     name := displayLinkName value
+    slug := index.linkSlugs.getD value.key ""
     kind := value.kind.wireName
     source := value.source.map index.address
     target := value.target.map index.address
@@ -640,7 +664,7 @@ what it waits on, by an address the agent can look up next.
 structure Explanation where
   /-- `realization` or `link`. A link explains its claims' requirements too. -/
   kind : String
-  /-- The realization's slug, or the link's name. -/
+  /-- The realization's or the link's slug. -/
   name : String
   standing : Validation.Standing
   /-- Reasons on the subject itself, beyond its requirements. -/
@@ -715,7 +739,7 @@ def Node.explainRealization? (node : Node) (realization : Realization) : Option 
     realization.reasons realization.requirements
 
 def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
-  explanation node "link" link.name link.standing link.reasons
+  explanation node "link" link.slug link.standing link.reasons
     (link.requirements ++ link.claims.flatMap (·.requirements))
 
 /-- Why each of the node's realizations and links that is not complete is not. -/

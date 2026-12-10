@@ -156,7 +156,7 @@ private def realizationAddress (owner : String) (realization : Realization) : St
 
 /-- The address of `owner`'s comparison popup for one of its links. -/
 private def compareAddress (owner : String) (link : Link) : String :=
-  s!"bp-compare={owner}/{link.name}"
+  s!"bp-compare={owner}/{link.slug}"
 
 /-- A button opening the popup at `address` beside itself, when the page renders the
 card's popups (`popups`); else the same contents, not interactive. -/
@@ -172,7 +172,7 @@ private def names (owner : String) (realization : Realization) (address : Addres
 
 /-- The realization at one end of a link, when it belongs to this card's node. -/
 private def endpoint? (owner : String) (node : Node) (address : Address) : Option Realization :=
-  if address.node == owner then node.realizations.find? (·.slug == address.slug) else none
+  node.realizations.find? (names owner · address)
 
 /-- The address of one end of a link, named for readers of `owner`'s card. -/
 private def endpointName (owner : String) (node : Node) (address : Address) : String :=
@@ -204,6 +204,8 @@ private def requirementText (requirement : Requirement) : Html :=
 
 private def requirementStatus (requirement : Requirement) : StatusText :=
   if requirement.reviewOutOfDate then { text := "↻ review out of date", classSuffix := "stale" }
+  -- The registry counts a cycle as unfinished: no evidence can complete it.
+  else if requirement.inCycle then { text := "⚠ in a cycle", classSuffix := "unfinished" }
   else if requirement.status != .complete && requirement.localStatus == .complete then
     { text := "◐ waiting on prerequisites", classSuffix := "open" }
   else match requirement.status with
@@ -282,8 +284,8 @@ private def refSubject (popups : Bool) (owner : String) (ref : RequirementRef) (
     if ref.node == owner then opener popups s!"bp-realization={ref.node}/{ref.subject}" "bp_realization_ref" text
     else text
   | kind =>
-    let text := if kind == "claim" then s!"claim {ref.claim} of link {ref.subject}{elsewhere}"
-      else s!"link {ref.subject}{elsewhere}"
+    let text := if kind == "claim" then s!"claim {ref.claim} of link {ref.link}{elsewhere}"
+      else s!"link {ref.link}{elsewhere}"
     if ref.node == owner && ref.subject != here then
       opener popups s!"bp-compare={ref.node}/{ref.subject}" "bp_realization_ref" (.text text)
     else .text text
@@ -309,9 +311,8 @@ def explanationHtml (owner : String) (explanation : Explanation) (here : String 
       {{ <p class="bp_explain_lead">"Its own evidence passes; it waits on prerequisites."</p> }}
     else Html.empty
   -- The explanation names where to act first; that step is marked.
-  let isStart (requirement : Requirement) := explanation.start == some requirement.ref
-  let causes := explanation.causes.map fun requirement =>
-    let first := isStart requirement
+  let step (requirement : Requirement) (more : Html := .empty) : Html :=
+    let first := explanation.start == some requirement.ref
     .element "li" #[("class", if first then "bp_explain_step bp_explain_first" else "bp_explain_step")] {{
       {{if first then {{ <span class="bp_explain_first_label">"Start here"</span> }} else Html.empty}}
       <div class="bp_explain_step_head">
@@ -321,9 +322,10 @@ def explanationHtml (owner : String) (explanation : Explanation) (here : String 
       <span class="bp_explain_where">{{refSubject popups owner requirement.ref here}}{{.text s!" · {requirement.ref.name}"}}</span>
       {{reasonList requirement.reasons}}
       {{evidenceList requirement}}
+      {{more}}
     }}
+  let causes := explanation.causes.map (step ·)
   let steps := explanation.blocking.map fun requirement =>
-    let first := isStart requirement
     let waits := if requirement.waitsOn.isEmpty then Html.empty else {{
       <div class="bp_explain_waits">
         <span>{{.text (if requirement.inCycle then "In a cycle with" else "Waits on")}}</span>
@@ -333,18 +335,7 @@ def explanationHtml (owner : String) (explanation : Explanation) (here : String 
     let cycle := if requirement.inCycle then {{
       <p class="bp_explain_cycle">"These requirements require one another, so none can complete, whatever their own evidence."</p>
     }} else Html.empty
-    .element "li" #[("class", if first then "bp_explain_step bp_explain_first" else "bp_explain_step")] {{
-      {{if first then {{ <span class="bp_explain_first_label">"Start here"</span> }} else Html.empty}}
-      <div class="bp_explain_step_head">
-        <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
-        {{statusBadge (requirementStatus requirement)}}
-      </div>
-      <span class="bp_explain_where">{{refSubject popups owner requirement.ref here}}{{.text s!" · {requirement.ref.name}"}}</span>
-      {{reasonList requirement.reasons}}
-      {{evidenceList requirement}}
-      {{waits}}
-      {{cycle}}
-    }}
+    step requirement {{ {{waits}}{{cycle}} }}
   {{
     <section class="bp_explain" aria-label="Why not complete?">
       <span class="bp_comparison_label">"Why not complete?"</span>
@@ -397,10 +388,12 @@ private def documentFigures (address : Address) (documents : Array Document) : H
 
 /-- What one side of a comparison shows, and a key naming that content.
 Realizations with the same content, such as the statement and proof in one Rocq
-file, share a side. -/
+file, share a side. Documents are told apart by their project, name and text, since
+same-named files can sit in different directories. -/
 private def sideContent (previews : Previews) (owner : String) (node : Node) (address : Address) : String × Html :=
   let documents (realization : Realization) :=
-    (s!"documents:{realization.documents.map (·.name)}", documentFigures address realization.documents)
+    (s!"documents:{realization.project}:{(Lean.toJson realization.documents).compress}",
+      documentFigures address realization.documents)
   match endpoint? owner node address with
   | none =>
     (s!"node:{address.node}",
@@ -510,7 +503,7 @@ private def comparison (previews : Previews) (owner : String) (node : Node) (lin
         {{Html.seq <| claims.map fun claim => claimSection claim (contract "Requires" claim.requirements)}}
         {{contract "The link requires" link.requirements}}
       </div>
-      {{(explanation?.map (explanationHtml owner (here := link.name))).getD .empty}}
+      {{(explanation?.map (explanationHtml owner (here := link.slug))).getD .empty}}
       <div class="bp_comparison_sides">{{comparisonSides previews owner node link}}</div>
     </div>
   }}

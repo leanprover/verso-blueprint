@@ -71,7 +71,14 @@ run_cmd liftTermElabM do
   let explanations := node.explanations
   ensure (explanations.all fun e => e.kind != "realization" || e.name.startsWith "verso." && e.note == "no-requirements")
     s!"Only unchecked prose is unfinished among the realizations: {repr explanations}"
-  let some why := explanations.find? (·.name == "proseCorrespondence") | throwError "Missing link explanation"
+  -- Links are addressed by slugs of their names; refs to them carry both.
+  ensure (node.links.all fun link => link.slug == link.name)
+    s!"Link slugs are their names' slugs: {node.links.map (·.slug)}"
+  ensure (correspondence.claims.all fun claim => claim.requirements.all fun requirement =>
+      requirement.ref.kind == "claim" && requirement.ref.subject == correspondence.slug &&
+      requirement.ref.link == "proseCorrespondence")
+    s!"A claim's requirement refs address its link by slug and name it: {repr correspondence.claims}"
+  let some why := explanations.find? (·.name == correspondence.slug) | throwError "Missing link explanation"
   ensure (why.standing == .awaitingReview && why.blocking.map (·.name) == #["aliceReview"] &&
       why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
       why.start == why.blocking[0]?.map (·.ref))
@@ -194,6 +201,16 @@ run_cmd liftTermElabM do
   ensure (two.linkedWitnessesFor rocqKey == #[extraKey, relKey] &&
       (twoDisplay.realizations.find? (·.key == rocqKey)).any (·.checkedThrough == #["another_corr", "co_corr"]))
     "Witness keys and display names both retain canonical order after reversed insertion"
+
+  -- Two links whose names share a slug are numbered in key order.
+  let clash (name : Name) (id : Name) := contrib id {
+    key := { relKey with name }, source := #[leanKey], target := #[rocqKey] : Translations.Translation }
+  let .ok clash := Translations.admit { fullCo with
+    translations := fullCo.translations ++ #[clash `co.corr `dotted, clash (.mkSimple "co corr") `spaced] }
+    | throwError "Clashing-name fixture rejected"
+  let clashDisplay := (RealizationDisplay.Index.build clash).node `co_node
+  ensure ((clashDisplay.links.map (·.slug)).qsort (· < ·) == #["co-corr", "co-corr-2", "co_corr"])
+    s!"Links sharing a slug are numbered: {clashDisplay.links.map (fun link => (link.name, link.slug))}"
 
   let rocqReq : Realizations.RequirementKey := ⟨.realization rocqKey, `pendingTarget⟩
   let mixed : Translations.Input := { baseCo with
@@ -399,7 +416,7 @@ private def link (name : String) (standing : Validation.Standing)
     (source target : Array RealizationDisplay.Address)
     (requirements : Array RealizationDisplay.Requirement := #[]) (key? : Option Name := none) :
     RealizationDisplay.Link :=
-  { key := ⟨`P, key?.getD name.toName⟩, name, kind := "correspondence", standing, source, target,
+  { key := ⟨`P, key?.getD name.toName⟩, name, slug := name, kind := "correspondence", standing, source, target,
     requirements }
 
 run_cmd liftTermElabM do

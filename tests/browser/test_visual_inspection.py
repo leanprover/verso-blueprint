@@ -618,6 +618,55 @@ def test_realization_address_opens_it_with_its_links(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_addressed_popup_takes_focus_closes_on_back_and_reopens(named_site, page: Page):
+    """A popup its address opens takes focus; going back closes it; its link opens it again."""
+    errors = record_runtime_errors(page)
+    base = f"{named_site('visual_inspection')}/Realizations/"
+    page.goto(base)
+    page.goto(base + "#bp-realization=realization_sort_perm%2Frocq.statement")
+    popup = page.locator(".bp_realization_popup_realization")
+    expect(popup).to_be_visible()
+    expect(popup.locator(".bp_preview_panel_close")).to_be_focused()
+    page.go_back()
+    expect(popup).to_be_hidden()
+
+    # A link to the hash already in the location opens its popup again.
+    page.evaluate(
+        """() => {
+            const link = document.createElement("a");
+            link.id = "bp-test-address-link";
+            link.href = location.pathname + "#bp-realization=realization_sort_perm/rocq.statement";
+            link.textContent = "Rocq statement";
+            document.querySelector('.bp_wrapper[data-bp-owner="realization_external"] p').append(link);
+        }"""
+    )
+    link = page.locator("#bp-test-address-link")
+    link.click()
+    expect(popup).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(popup).to_be_hidden()
+    link.click()
+    expect(popup).to_be_visible()
+    assert_no_runtime_errors(errors)
+
+
+def test_popup_opened_from_a_popup_sits_beside_the_card(named_site, page: Page):
+    """A comparison opened from a realization's popup takes its place beside the card."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
+    realization = page.locator(".bp_realization_popup_realization").filter(visible=True)
+    realization.locator(".bp_realization_popup_links button", has_text="Rocq statement → Lean statement").click()
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup).to_be_visible()
+    card = page.locator('.bp_wrapper[data-bp-owner="realization_sort_perm"]').first
+    card_box, popup_box = card.bounding_box(), popup.bounding_box()
+    assert card_box["y"] - popup_box["height"] < popup_box["y"] < card_box["y"] + card_box["height"], (
+        card_box,
+        popup_box,
+    )
+    assert_no_runtime_errors(errors)
+
+
 def test_comparison_sides_share_content(named_site, page: Page):
     """A statement and proof in one file share a side."""
     errors = record_runtime_errors(page)

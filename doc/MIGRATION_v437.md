@@ -365,3 +365,13 @@ or `correspondenceResult === "complete"` in JavaScript to check correspondence.
 Use `Translations.Registry` for exact results and evidence, and
 `RealizationDisplay.Index` to build node display rows. The intermediate registry
 report has been removed.
+
+## Link slugs
+
+Rebuild generated manifests for internal schema 33. `RealizationDisplay.Link`
+now carries `slug`, its address on its nodes' pages: its name with every run of
+characters other than ASCII letters, digits, `_` and `-` made one `-`, numbered
+`-2`, `-3`… when two links share one. `#bp-compare=<node>/<slug>` addresses a
+link's popup, and a link explanation's `name` is its slug. A `link` or `claim`
+`RequirementRef` names the link's slug in `subject` and its display name in the
+new `link` field.

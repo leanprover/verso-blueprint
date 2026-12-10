@@ -196,7 +196,10 @@ claims, what they assume and their review state, why it is not complete, then th
 realizations it relates side by side. The page loads that content when a popup
 first opens: previews from the preview cache and other files from the node's
 manifest row. A link to `#bp-realization=<node>/<slug>` or
-`#bp-compare=<node>/<link>` opens the popup it names beside its card.
+`#bp-compare=<node>/<slug>` opens the popup it names beside its card and moves
+focus into it; going back closes it. A link's slug is its name with spaces and
+other punctuation made `-`, such as `formalization-statement` for a generated
+`formalization (statement)` link, numbered `-2`, `-3`… when two links share one.
 
 A statement's Lean mark preview says why its Lean realizations are not complete
 ("Why not complete?"). It lists the requirements still open, with the place to

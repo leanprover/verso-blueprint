@@ -22,7 +22,8 @@ Owns the single per-page `PlacementTracker`, `DismissRegistry`, delegated
 `InlinePreviewController`, delegated `RelationPanelController`, delegated
 `RealizationPopupController`, and `[data-bp-template-preview-root]` binder, with
 unified `MonadFinally`-safe `dispose`. Hash-target `<details>` opening runs
-synchronously in inline bootstrap JS so deep links require zero VIR requests.
+synchronously in inline bootstrap JS, so deep links to them need no VIR requests. A
+deep link to a realization popup mounts the page UI, which opens it.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
