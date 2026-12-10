@@ -755,7 +755,7 @@ def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, v
 def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site):
     fail_once = {"remaining": 1, "requests": 0, "held_route": None}
 
-    def intercept_program_manifest(route):
+    def intercept_program_pack(route):
         fail_once["requests"] += 1
         if fail_once["remaining"] > 0:
             fail_once["remaining"] -= 1
@@ -763,7 +763,7 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
         else:
             route.continue_()
 
-    page.route("**/vir/*/bundle.json", intercept_program_manifest)
+    page.route("**/vir/*.virres", intercept_program_pack)
     page.goto(f"{vir_client_site}/client.json")
     page.evaluate("""async () => {
         const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
@@ -787,11 +787,11 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
         };
         shared.prewarmBlueprintProgram();
     }""")
-    # Hold the first bundle.json request until we attach directly to the in-flight prewarm promise.
+    # Hold the first program pack request until we attach directly to the in-flight prewarm promise.
     deadline = time.monotonic() + 10.0
     while fail_once["held_route"] is None and time.monotonic() < deadline:
         page.wait_for_timeout(20)
-    assert fail_once["held_route"] is not None, "prewarm callback never requested bundle.json"
+    assert fail_once["held_route"] is not None, "prewarm callback never requested program .virres pack"
     page.evaluate("""() => {
         window.__prewarmTest.settled = window.__prewarmTest.shared.getBlueprintProgram().then(() => false, () => true);
     }""")
@@ -819,7 +819,8 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
         }
     }""")
     assert fail_once["remaining"] == 0
-    assert fail_once["requests"] >= 3
+    # 1 failed prewarm pack request + 1 successful retry pack request.
+    assert fail_once["requests"] >= 2
     assert result["ok"] and result["sameEntry"] and result["disposedRejected"]
 
 

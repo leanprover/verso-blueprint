@@ -106,7 +106,7 @@ private partial def partToManualBlocks
   title ++ part.content.map versoBlockToManual ++ part.subParts.flatMap partToManualBlocks
 
 private partial def markdownInlineToManual : MD4Lean.Text → ManualInline
-  | .normal text | .softbr text => .text text
+  | .normal text | .softbr text | .html text => .text text
   | .nullchar => .text "�"
   | .br text => .linebreak text
   | .entity entity => .text (Verso.Output.Html.decodeEntity? entity |>.getD entity)

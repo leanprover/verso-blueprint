@@ -1,14 +1,14 @@
 import Lake
 open Lake DSL
 
--- Pin the matching Lean 4.37-rc1 dependency stack.
-require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc1"
-require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc1"
-require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc1"
-require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.121"
-require lean_vir from git "https://github.com/leanprover/lean-vir"@"main"
-require rosetta from git "https://github.com/ejgallego/rosetta"@"806975db26df762543102445b8d38a244b05512d"
-require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"806975db26df762543102445b8d38a244b05512d" / "verso"
+-- Pin the matching Lean 4.37-rc2 dependency stack.
+require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc2"
+require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc2"
+require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
+require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
+require lean_vir from git "https://github.com/leanprover/lean-vir"@"v4.37.0-rc2"
+require rosetta from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d"
+require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d" / "verso"
 
 package VersoBlueprint where
   leanOptions := #[⟨`experimental.module, true⟩]

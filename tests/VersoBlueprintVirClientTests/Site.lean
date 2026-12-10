@@ -14,7 +14,7 @@ public section
 def VersoBlueprintVirClientTests.publishSite (resources : Vir.Resources.ResourceSet) (entry : String)
     (directory : System.FilePath) (fields : List (String × Lean.Json) := []) : IO Unit := do
   let site ← IO.ofExcept <| (resources.forSite "lib/vir").mapError reprStr
-  unless site.programManifests.size == 1 do
+  unless site.programPacks.size == 1 do
     throw <| IO.userError "the client test requires exactly one program"
   for file in site.files do
     let path := directory / file.path
@@ -23,6 +23,6 @@ def VersoBlueprintVirClientTests.publishSite (resources : Vir.Resources.Resource
   let client := Lean.Json.mkObj <| [
     ("runtimeModule", Lean.toJson site.runtimeModule),
     ("runtimeManifest", Lean.toJson site.runtimeManifest),
-    ("programManifest", Lean.toJson site.programManifests[0]!),
+    ("programPack", Lean.toJson site.programPacks[0]!),
     ("entry", Lean.toJson entry)] ++ fields
   IO.FS.writeFile (directory / "client.json") client.compress

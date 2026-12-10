@@ -23,7 +23,7 @@ export async function getBlueprintProgram() {
       const { createProgram } = await import(new URL(config.runtimeModule, import.meta.url).href);
       const opened = await createProgram({
         runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
-        programManifestUrl: new URL(config.programManifest, import.meta.url),
+        programPackUrl: new URL(config.programPack, import.meta.url),
       });
       if (disposed) {
         opened.dispose();

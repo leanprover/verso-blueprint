@@ -17,7 +17,7 @@
         },
         {
           "release": "v4.37.0",
-          "rc": "4.37-rc1"
+          "rc": "4.37-rc2"
         }
       ],
       "generate_command": [
