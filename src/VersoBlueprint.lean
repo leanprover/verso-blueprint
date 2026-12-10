@@ -54,6 +54,7 @@ import VersoBlueprint.Lean
 import VersoBlueprint.LabelNameParsing
 import VersoBlueprint.LeanNameParsing
 import VersoBlueprint.PreviewCache
+import VersoBlueprint.HtmlRoutes
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Graft
 import VersoBlueprint.ModuleInclude

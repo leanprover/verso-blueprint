@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
+import os
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 
@@ -91,6 +95,10 @@ def assert_build_failure(
             f"stdout:\n{result.stdout}\n"
             f"stderr:\n{result.stderr}"
         )
+    if (project / "_out").exists():
+        raise SystemExit(
+            f"vbp unexpectedly created {project / '_out'} during failing fresh build for {project.name}"
+        )
 
 
 def main() -> int:
@@ -151,6 +159,239 @@ def main() -> int:
             expected_protocol="vbp build: generator run failed:",
             expected_diagnostic="missing-generator-input.txt",
         )
+
+        # End-to-end post-render failure handoff: if a generator renders a revised
+        # manual with `blueprintMainWithPreviewData` and then fails in a post-render
+        # step (exit 17), `vbp build` must NOT prune retired routes or replace the
+        # committed receipt until a subsequent full build exits 0. Also verify
+        # canonical `new-parent/../site` resolution and `TMPDIR`/shadowed-`id` lock
+        # stability.
+        if (PACKAGE_ROOT / ".lake" / "packages").is_dir():
+            post_fail = root / "post-render-failure"
+            post_fail.mkdir()
+            (post_fail / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (post_fail / "lakefile.toml").write_text(
+                'name = "PostRenderFailureBlueprint"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n',
+                encoding="utf-8",
+            )
+            (post_fail / "PostRenderMain.lean").write_text(
+                "import VersoBlueprint\n"
+                "open Verso Genre Manual in\n"
+                "#docs (Manual) docV1 \"Doc V1\" :=\n"
+                ":::::::\n# Old Chapter\nOld body.\n:::::::\n"
+                "open Verso Genre Manual in\n"
+                "#docs (Manual) docV2 \"Doc V2\" :=\n"
+                ":::::::\n# New Chapter\nNew body.\n:::::::\n"
+                "def main (args : List String) : IO UInt32 := do\n"
+                "  let mode := (← IO.FS.readFile \"mode.txt\").trimAscii.toString\n"
+                "  let doc := if mode == \"v1\" then docV1.toPart else docV2.toPart\n"
+                "  let cfg : Verso.Genre.Manual.RenderConfig :=\n"
+                "    if mode == \"single\" then\n"
+                "      { htmlDepth := 2, emitHtmlSingle := .immediately, emitHtmlMulti := .no, features := {} }\n"
+                "    else\n"
+                "      { htmlDepth := 2, emitHtmlSingle := .no, features := {} }\n"
+                "  let renderArgs : List String :=\n"
+                "    if mode == \"wrong-dest\" then [\"--output\", \"other-site\"]\n"
+                "    else if mode == \"wrong-case-dest\" then [\"--output\", \"Site\"]\n"
+                "    else args\n"
+                "  let code ← Informal.PreviewManifest.blueprintMainWithPreviewData doc renderArgs\n"
+                "    (by exact extension_impls%) (config := cfg)\n"
+                "  if code != 0 then return code\n"
+                "  if mode == \"v2-fail-post\" then\n"
+                "    IO.eprintln \"post-render validation failed\"\n"
+                "    return 17\n"
+                "  return 0\n",
+                encoding="utf-8",
+            )
+            fake_bin = root / "fake-bin"
+            fake_bin.mkdir()
+            fake_id = fake_bin / "id"
+            fake_id.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            fake_id.chmod(0o755)
+            alt_tmp = root / "alt-tmp"
+            alt_tmp.mkdir()
+
+            def run_vbp_build(mode: str, output_arg: str, *, shadow_env: bool = False) -> subprocess.CompletedProcess[str]:
+                (post_fail / "mode.txt").write_text(mode, encoding="utf-8")
+                env = dict(os.environ)
+                if shadow_env:
+                    env["TMPDIR"] = str(alt_tmp)
+                    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+                return subprocess.run(
+                    [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", output_arg],
+                    cwd=post_fail,
+                    env=env,
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                )
+
+            r1 = run_vbp_build("v1", "site")
+            if r1.returncode != 0:
+                raise SystemExit(f"post-render fixture build 1 failed: {r1.stdout}\n{r1.stderr}")
+            receipt_file = post_fail / "site" / ".vbp-owned-html-routes.json"
+            r1_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
+            if r1_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
+                raise SystemExit(f"unexpected build 1 state: routes={r1_routes}")
+
+            r2 = run_vbp_build("v2-fail-post", "site")
+            if r2.returncode != 17:
+                raise SystemExit(f"expected exit 17 from post-render failure, got {r2.returncode}: {r2.stderr}")
+            r2_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
+            if r2_routes != ["/Old-Chapter/"] or not (post_fail / "site/html-multi/Old-Chapter/index.html").exists():
+                raise SystemExit(
+                    f"post-render failure prematurely pruned or updated receipt: routes={r2_routes}"
+                )
+
+            r3 = run_vbp_build("v2-ok", "new-parent/../site", shadow_env=True)
+            if r3.returncode != 0:
+                raise SystemExit(f"post-render fixture build 3 failed: {r3.stdout}\n{r3.stderr}")
+            r3_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
+            if (post_fail / "new-parent").exists():
+                raise SystemExit("vbp build created missing 'new-parent' for new-parent/../site")
+            if (post_fail / "site/html-multi/Old-Chapter").exists():
+                raise SystemExit("successful retry did not prune retired /Old-Chapter/")
+            if r3_routes != ["/New-Chapter/"] or not (post_fail / "site/html-multi/New-Chapter/index.html").exists():
+                raise SystemExit(f"unexpected build 3 state: routes={r3_routes}")
+
+            # Single-page-only builds must not read or fail on a malformed multi-page receipt.
+            single_site = post_fail / "single-site"
+            single_site.mkdir()
+            (single_site / ".vbp-owned-html-routes.json").write_text("invalid receipt", encoding="utf-8")
+            r4 = run_vbp_build("single", "single-site")
+            if r4.returncode != 0 or not (single_site / "html-single/index.html").exists():
+                raise SystemExit(f"single-page build failed with malformed receipt: {r4.stdout}\n{r4.stderr}")
+
+            # A generator that renders to a different destination (`other-site`, unconditionally,
+            # and `Site` on case-sensitive filesystems) while `vbp build --output site` locks `site`
+            # must fail before emission instead of writing HTML elsewhere and committing under `site`.
+            mismatch_cases = [("wrong-dest", "other-site")]
+            if not (post_fail / "Site").exists():
+                mismatch_cases.append(("wrong-case-dest", "Site"))
+            for mismatch_mode, target_name in mismatch_cases:
+                r_mismatch = run_vbp_build(mismatch_mode, "site")
+                if r_mismatch.returncode == 0 or "VBP_ROUTE_HANDOFF_FILE locks" not in (r_mismatch.stdout + r_mismatch.stderr):
+                    raise SystemExit(
+                        f"expected destination mismatch rejection for site vs {target_name}, got rc={r_mismatch.returncode}\n"
+                        f"stdout:\n{r_mismatch.stdout}\nstderr:\n{r_mismatch.stderr}"
+                    )
+                if (post_fail / target_name).exists():
+                    raise SystemExit(f"destination mismatch build unexpectedly created {target_name!r}")
+                r_mismatch_routes = [item["route"] for item in json.loads(receipt_file.read_text(encoding="utf-8"))]
+                if r_mismatch_routes != ["/New-Chapter/"] or not (post_fail / "site/html-multi/New-Chapter/index.html").exists():
+                    raise SystemExit(f"destination mismatch build altered site receipt or HTML: {r_mismatch_routes}")
+
+            # Cold compilation of generator imports must happen before acquiring the output lock,
+            # so a freshly compiled import that acquires a build lock for an unrelated ASCII
+            # destination cannot deadlock against `vbp build --output École`. Use a per-run tag
+            # and marker file so the shared Lake artifact cache never skips the helper's `#eval`,
+            # while reusing the repository's populated `packagesDir`.
+            cold_lock_project = root / "cold-lock-import"
+            cold_lock_project.mkdir()
+            cold_lock_tag = uuid.uuid4().hex
+            cold_lock_marker = cold_lock_project / "cold-lock-checked.txt"
+            (cold_lock_project / "lean-toolchain").write_text(LEAN_TOOLCHAIN, encoding="utf-8")
+            (cold_lock_project / "lakefile.toml").write_text(
+                'name = "ColdLockImport"\n'
+                f'packagesDir = {json.dumps(str(PACKAGE_ROOT / ".lake" / "packages"), ensure_ascii=False)}\n'
+                '[[require]]\nname = "VersoBlueprint"\n'
+                f'path = {json.dumps(str(PACKAGE_ROOT), ensure_ascii=False)}\n'
+                '[[lean_lib]]\nname = "ColdLockHelper"\n'
+                '[[lean_exe]]\nname = "blueprint-site"\nroot = "ColdLockMain"\n',
+                encoding="utf-8",
+            )
+            (cold_lock_project / "ColdLockHelper.lean").write_text(
+                "import VersoBlueprint.HtmlRoutes\n"
+                f"def coldLockRunTag : String := {json.dumps(cold_lock_tag)}\n"
+                "#eval show IO Unit from do\n"
+                "  let lockDir ← VersoBlueprint.HtmlRoutes.defaultBuildLockDir\n"
+                "  let got ← VersoBlueprint.HtmlRoutes.tryWithBuildOutputLock lockDir \"ascii-unrelated\" (pure ())\n"
+                "  unless got.isSome do\n"
+                "    throw <| IO.userError \"output lock was unexpectedly held during import compilation\"\n"
+                f"  IO.FS.writeFile {json.dumps(str(cold_lock_marker), ensure_ascii=False)} coldLockRunTag\n",
+                encoding="utf-8",
+            )
+            (cold_lock_project / "ColdLockMain.lean").write_text(
+                "import ColdLockHelper\n"
+                "import VersoBlueprint\n"
+                "open Verso Genre Manual in\n"
+                "#docs (Manual) doc \"Cold Lock Doc\" :=\n"
+                ":::::::\n# Chapter\nBody.\n:::::::\n"
+                "def main (args : List String) : IO UInt32 :=\n"
+                "  Informal.PreviewManifest.blueprintMainWithPreviewData doc.toPart args\n"
+                "    (by exact extension_impls%) (config := { htmlDepth := 2, emitHtmlSingle := .no, features := {} })\n",
+                encoding="utf-8",
+            )
+            r_cold_lock = subprocess.run(
+                [str(LEAN_LOW_PRIORITY), "lake", "env", str(VBP), "build", "--output", "École"],
+                cwd=cold_lock_project,
+                check=False,
+                text=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if (
+                r_cold_lock.returncode != 0
+                or not cold_lock_marker.exists()
+                or cold_lock_marker.read_text(encoding="utf-8") != cold_lock_tag
+                or not (cold_lock_project / "École/html-multi/Chapter/index.html").exists()
+            ):
+                raise SystemExit(
+                    f"cold import lock regression failed (rc={r_cold_lock.returncode}, "
+                    f"marker_exists={cold_lock_marker.exists()}):\n"
+                    f"stdout:\n{r_cold_lock.stdout}\nstderr:\n{r_cold_lock.stderr}"
+                )
+
+            # An unreadable, missing, or malformed advertised VBP_ROUTE_HANDOFF_FILE must
+            # fail promptly with a diagnostic instead of falling back to standalone locking
+            # and deadlocking while the parent holds the output lock.
+            resolved_site = (post_fail / "site").resolve()
+            parts = [p for p in str(resolved_site).split("/") if p]
+            norm_parts = [s.lower() for s in parts]
+            lock_key = hashlib.sha256(("/\x00" + "\x00".join(norm_parts)).encode("utf-8")).hexdigest()
+            lock_dir = Path(f"/tmp/verso-blueprint-vbp-locks-uid-{os.geteuid()}")
+            lock_dir.mkdir(parents=True, exist_ok=True)
+            barrier_file = lock_dir / "non-ascii-barrier.lock"
+            lock_file = lock_dir / f"{lock_key}.lock"
+            bad_handoff = root / "malformed.handoff.json"
+            bad_handoff.write_text("{broken", encoding="utf-8")
+            (post_fail / "mode.txt").write_text("v1", encoding="utf-8")
+            with barrier_file.open("a+") as barrier_fh, lock_file.open("a+") as fh:
+                has_non_ascii = any(ord(c) >= 128 for c in str(resolved_site))
+                fcntl.flock(barrier_fh.fileno(), fcntl.LOCK_EX if has_non_ascii else fcntl.LOCK_SH)
+                if not has_non_ascii:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    for handoff_target, expected_err in (
+                        (root / "missing.handoff.json", "missing route handoff file"),
+                        (bad_handoff, "cannot read route handoff"),
+                    ):
+                        env = dict(os.environ)
+                        env["VBP_ROUTE_HANDOFF_FILE"] = str(handoff_target)
+                        res = subprocess.run(
+                            [
+                                str(LEAN_LOW_PRIORITY), "lake", "lean", "PostRenderMain.lean",
+                                "--", "--run", "PostRenderMain.lean", "--output", str(resolved_site),
+                            ],
+                            cwd=post_fail,
+                            env=env,
+                            check=False,
+                            text=True,
+                            capture_output=True,
+                            timeout=30,
+                        )
+                        if res.returncode == 0 or expected_err not in res.stdout + res.stderr:
+                            raise SystemExit(
+                                f"expected prompt handoff error {expected_err!r}, got rc={res.returncode}\n"
+                                f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+                            )
+                finally:
+                    if not has_non_ascii:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(barrier_fh.fileno(), fcntl.LOCK_UN)
     return 0
 
 
