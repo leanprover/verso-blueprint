@@ -26,6 +26,15 @@ if (entry?.codeOnlyPreview) {
 }
 
 
+if (entry?.declSnippet) {
+  const chunkName: string = entry.declSnippet.chunkName;
+  const revision: string = entry.declSnippet.revision;
+  const recordKey: string = entry.declSnippet.recordKey;
+  // @ts-expect-error Snippet chunk names are strings, not numbers.
+  const invalidChunk: number = entry.declSnippet.chunkName;
+  void [chunkName, revision, recordKey, invalidChunk];
+}
+
 // Declaration evidence is typed independently of preview/loading status.
 if (entry?.codeData) {
   for (const decl of entry.codeData.literateDeclarations.definedTheorems) {
@@ -92,8 +101,8 @@ if (realizedLink) {
   void [invalidRole, invalidStatus];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 26,
-  nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [],
+  vbpInternalSchemaVersion: 27,
+  nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
       source: proseKey, authoredSelector: { bare: { label: leanKey.node, demand: "complete" } },

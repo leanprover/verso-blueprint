@@ -138,8 +138,11 @@ deriving Repr, Inhabited, BEq
 
 /-- Manifest locator pointing a declaration key to its revisioned snippet chunk. -/
 structure DeclSnippetLocator where
+  /-- Content-hashed chunk filename under `-verso-data/snippets/`. -/
   chunkName : String
+  /-- Content revision hash (FNV-1a 64-bit hex) of the encoded chunk JSON. -/
   revision : String
+  /-- Canonical declaration record key inside the chunk's `records` array. -/
   recordKey : String
 deriving Repr, DecidableEq, Inhabited, BEq
 
