@@ -94,7 +94,6 @@ private def declSummaryStatusClass (item : DeclSummaryItem) : String :=
 
 /-- One row per declaration: its status mark, name, kind, and, unless complete, its status. -/
 private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Output.Html :=
-  open Verso.Output.Html in
   items.map fun item =>
     let view := declarationStatusPresentation item.status item.present
     let (markSuffix, markSymbol) := declarationStatusMark item.status item.present
@@ -103,7 +102,7 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
       if item.kindText == Data.DeclarationKind.axiom.text && item.status.any (·.isAxiomLike) then ""
       else item.kindText
     let nameNode : Output.Html :=
-      let txt := {{<code>{{.text s!"{item.displayName}"}}</code>}}
+      let txt := html%{<code>{.text s!"{item.displayName}"}</code>}
       match item.href with
       | some href =>
         Informal.LeanCodeLink.renderResolved
@@ -111,37 +110,38 @@ private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Outpu
           (previewTitle := s!"{item.displayName}")
           (previewLookupKey? := item.previewLookupKey?)
       | none => txt
-    {{
+    -- The ✓ says complete; only other states need a word.
+    let statusNode : Output.Html :=
+      if markSuffix == "proved" then .empty else
+        html%{<span class={s!"bp_code_decl_status {view.codeDeclClass}"}>{.text view.summaryText}</span>}
+    html%{
       <li class="bp_code_decl_item">
-        <span class={{s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"}} "aria-hidden"="true"
-            title={{statusMeaning markSymbol}}>
-          <span class="bp_code_status_symbol">{{.text markSymbol}}</span>
+        <span class={s!"bp_code_decl_mark bp_code_link_status_{markSuffix}"} aria-hidden="true"
+            title={statusMeaning markSymbol}>
+          <span class="bp_code_status_symbol">{.text markSymbol}</span>
         </span>
-        <span class="bp_code_decl_name">{{nameNode}}</span>
-        {{if kindText.isEmpty then .empty else
-          {{<span class="bp_code_decl_kind">{{.text kindText}}</span>}}}}
-        -- The ✓ says complete; only other states need a word.
-        {{if markSuffix == "proved" then .empty else
-          {{<span class={{s!"bp_code_decl_status {view.codeDeclClass}"}}>{{.text view.summaryText}}</span>}}}}
+        <span class="bp_code_decl_name">{nameNode}</span>
+        {if kindText.isEmpty then .empty else
+          html%{<span class="bp_code_decl_kind">{.text kindText}</span>}}
+        {statusNode}
       </li>
-    }}
+    }
 
 private def renderExternalRenderFailureItems (failures : Array ExternalRenderFailure)
     (hrefOf : Name → Option String) : Array Output.Html :=
-  open Verso.Output.Html in
   failures.map fun failure =>
     let href := failure.decl.href? hrefOf
     let declNode :=
-      let txt := {{<code>{{.text s!"{failure.decl.written}"}}</code>}}
+      let txt := html%{<code>{.text s!"{failure.decl.written}"}</code>}
       match href with
       | some href =>
         Informal.LeanCodeLink.renderResolved
           failure.decl.canonical txt "" (some href)
           (previewTitle := s!"{failure.decl.canonical}")
       | none => txt
-    codeHoverListItem {{
-      <span>{{declNode}}": " {{.text failure.message}}</span>
-    }}
+    codeHoverListItem html%{
+      <span>{declNode}: {.text failure.message}</span>
+    }
 
 private def inlineDeclSummaryItems (definedDefs definedTheorems : Array CodeDeclData)
     (hrefOf : Name → Option String) (previewLookupKey? : Option String := none) :
@@ -202,35 +202,34 @@ sentence saying what the block's status means, then any rendering diagnostics.
 -/
 private def renderSummaryPreview (cdata : ComputedData)
     (hrefOf : Name → Option String) (lead? : Option BlockStatusMark := none) : Output.Html :=
-  open Verso.Output.Html in
   let items := summaryPreviewItems cdata hrefOf
   let declarations : Output.Html :=
     if items.isEmpty then
-      {{<p class="bp_code_hover_none">"No Lean declarations are associated with this block yet."</p>}}
+      html%{<p class="bp_code_hover_none">No Lean declarations are associated with this block yet.</p>}
     else
-      {{<ul class="bp_code_decl_list">{{renderDeclSummaryItems items}}</ul>}}
+      html%{<ul class="bp_code_decl_list">{renderDeclSummaryItems items}</ul>}
   -- The block's mark and what it means, so a reader learns the mark where it is used.
   let lead : Output.Html := match lead? with
-    | some mark => {{
+    | some mark => html%{
         <p class="bp_code_summary_status">
-          <span class={{s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"}} "aria-hidden"="true">
-            <span class="bp_code_status_symbol">{{.text mark.symbol}}</span>
+          <span class={s!"bp_code_summary_status_mark bp_code_link_status_{mark.classSuffix}"} aria-hidden="true">
+            <span class="bp_code_status_symbol">{.text mark.symbol}</span>
           </span>
-          {{.text mark.lead}}
+          {.text mark.lead}
         </p>
-      }}
+      }
     | none => .empty
   let failures := externalRenderFailures (cdata.source.getD {}).externalDecls
   let diagnostics : Output.Html :=
     if failures.isEmpty then .empty else
       codeHoverSection "Render diagnostics" (renderExternalRenderFailureItems failures hrefOf)
-  {{
+  html%{
     <div class="bp_code_summary_preview_content">
-      {{declarations}}
-      {{lead}}
-      {{diagnostics}}
+      {declarations}
+      {lead}
+      {diagnostics}
     </div>
-  }}
+  }
 
 /-- How a block's Lean status shows: its symbol and the status class suffix that colours it.
 Headings and previews that list blocks share it, so a block looks the same everywhere. -/
@@ -263,27 +262,25 @@ private def appendRenderHealthSummary (title : String) (health : ExternalRenderH
   appendExternalRenderFailureSummary title health.failureCount
 
 private def renderCodeHeadingRenderHealthBadge (health : ExternalRenderHealth) : Output.Html :=
-  open Verso.Output.Html in
   if !health.hasFailures then
     .empty
   else
-    {{<span class="bp_render_warning_badge bp_code_render_warning_badge" title={{health.summaryText}}>"!"</span>}}
+    html%{<span class="bp_render_warning_badge bp_code_render_warning_badge" title={health.summaryText}>!</span>}
 
 private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusVisual)
     (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
-  open Verso.Output.Html in
   let linkClass := s!"bp_code_link bp_code_link_status bp_code_link_status_{visual.classSuffix}" ++
     (if visual.absent then " bp_code_link_empty" else "")
-  let body : Output.Html := {{
-    {{renderCodeHeadingRenderHealthBadge renderHealth}}
-    <span class="bp_code_status_symbol">{{.text visual.symbol}}</span>
-    <span class="bp_code_link_label">"L∃∀N"</span>
-  }}
+  let body : Output.Html := html%{
+    {renderCodeHeadingRenderHealthBadge renderHealth}
+    <span class="bp_code_status_symbol">{.text visual.symbol}</span>
+    <span class="bp_code_link_label">L∃∀N</span>
+  }
   match href with
   | some href =>
-      {{<a class={{linkClass}} href={{href}} title={{title}}>{{body}}</a>}}
+      html%{<a class={linkClass} href={href} title={title}>{body}</a>}
   | none =>
-      {{<span class={{linkClass}} title={{title}}>{{body}}</span>}}
+      html%{<span class={linkClass} title={title}>{body}</span>}
 
 private def codeSummaryPreviewId : String := "bp-code-summary"
 
@@ -381,7 +378,6 @@ This is the source snapshots' status, for display; the block's heading carries i
 validated status.
 -/
 private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
-  open Verso.Output.Html in
   let missing := (items.filter fun item => !item.present || item.status.any (·.isMissing)).size
   let unfinished := (items.filter fun item =>
     item.present && item.status.any fun status => !status.isMissing && !isProvedStatus status).size
@@ -402,42 +398,40 @@ private def panelStatusNode (items : Array DeclSummaryItem) : Output.Html :=
     else ("proved", "✓", "complete")
   let shown := items.toList.take 3
   let names : Array Output.Html := (shown.map fun item =>
-    ({{<code>{{.text s!"{item.displayName}"}}</code>}} : Output.Html)).toArray
+    (html%{<code>{.text s!"{item.displayName}"}</code>} : Output.Html)).toArray
   let names := (names.toList.intersperse (.text ", ")).toArray
   let more : Output.Html :=
     if items.size > shown.length then .text s!" and {items.size - shown.length} more" else .empty
   -- An open panel lists its declarations below, so its header gives only their count.
   let count : Output.Html :=
-    if items.size > 1 then {{<span class="bp_code_panel_count">{{.text s!"{items.size} declarations"}}</span>}}
+    if items.size > 1 then html%{<span class="bp_code_panel_count">{.text s!"{items.size} declarations"}</span>}
     else .empty
-  {{
+  html%{
     <span class="bp_code_panel_summary">
-      <span class="bp_code_panel_decls">{{names}}{{more}}</span>
-      {{count}}
-      <span class={{s!"bp_code_panel_status bp_code_link_status_{suffix}"}}>
-        <span class="bp_code_status_symbol">{{.text symbol}}</span>
-        {{.text statusText}}
+      <span class="bp_code_panel_decls">{names}{more}</span>
+      {count}
+      <span class={s!"bp_code_panel_status bp_code_link_status_{suffix}"}>
+        <span class="bp_code_status_symbol">{.text symbol}</span>
+        {.text statusText}
       </span>
     </span>
-  }}
+  }
 
 private def wrapPanelIndicator (summaryTitle : String)
     (node previewBody : Output.Html) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <span class="bp_code_summary_indicator">
-      {{renderCodeSummaryPreview
+      {renderCodeSummaryPreview
         ""
         node
         previewBody
         (focusable := true)
-        (ariaLabel? := some summaryTitle)}}
+        (ariaLabel? := some summaryTitle)}
     </span>
-  }}
+  }
 
 private def renderInlinePanelIndicator (label : Data.Label) (cdata : ComputedData)
     (hrefOf : Name → Option String) : PanelIndicatorParts :=
-  open Verso.Output.Html in
   let codeData := (cdata.source.getD {}).literateDeclarations
   let orderedDecls := if cdata.inlineBlocks.isEmpty then codeData.declarations else
     cdata.inlineBlocks.flatMap fun block => sortDeclsByCommand block.declarations
@@ -478,7 +472,6 @@ private def countExternalStatuses (decls : Array Data.ExternalRef) : ExternalSta
 
 private def renderExternalPanelIndicator (decls : Array Data.ExternalRef)
     (label : Data.Label) (hrefOf : Name → Option String) : PanelIndicatorParts :=
-  open Verso.Output.Html in
   let health := countExternalStatuses decls
   let renderHealth := externalRenderHealth decls
   let previewBody := renderSummaryPreview { source := some { externalDecls := decls } } hrefOf

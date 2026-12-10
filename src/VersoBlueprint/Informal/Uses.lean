@@ -117,7 +117,7 @@ private def RenderingResolution.Reference.withPreview
     status? }
   HoverRender.inlinePreviewTargetNode node target
 
-open Verso.Doc.Html Verso.Output.Html in
+open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's
 preview availability. Direct rendering retains traversal candidates by default. -/
 private def informalReferenceToHtml (renderPreview : PreviewResources.Render := PreviewResources.immediate) :
@@ -132,12 +132,12 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
       let content ← if inlines.isEmpty then pure #[.text reference.title] else inlines.mapM goI
       let labelText := label.toString (escape := false)
       let node := match reference.href with
-        | some href => {{<a href={{href}} title={{labelText}}>{{content}}</a>}}
-        | none => {{<span title={{labelText}}>{{content}}</span>}}
+        | some href => html%{<a href={href} title={labelText}>{content}</a>}
+        | none => html%{<span title={labelText}>{content}</span>}
       let content := PreviewResources.select renderPreview reference.previewKeys
         (fun key => reference.withPreview state label key node) (fun _ => node)
         (defaultOnly := true)
-      return {{<span>{{content}}</span>}}
+      return html%{<span>{content}</span>}
 
 @[inline_extension Inline.informal]
 def Inline.informal.descr : InlineDescr where

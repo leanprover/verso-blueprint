@@ -60,23 +60,20 @@ structure BlockStatusMark where
 deriving Repr, Inhabited
 
 def codeHoverListItem (body : Output.Html) : Output.Html :=
-  open Verso.Output.Html in
-  {{<li>{{body}}</li>}}
+  html%{<li>{body}</li>}
 
 def codeHoverEmptyItem (text : String) : Output.Html :=
-  open Verso.Output.Html in
-  {{<li class="bp_code_hover_none">{{.text text}}</li>}}
+  html%{<li class="bp_code_hover_none">{.text text}</li>}
 
 def codeHoverSection (title : String) (items : Array Output.Html) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <div class="bp_code_hover_section">
-      <span class="bp_code_hover_label">{{.text title}}</span>
+      <span class="bp_code_hover_label">{.text title}</span>
       <ul class="bp_code_hover_list">
-        {{.seq items}}
+        {.seq items}
       </ul>
     </div>
-  }}
+  }
 
 /--
 The caption of a code panel: "Lean code for Theorem 1.1.4". A panel that directly
@@ -161,16 +158,15 @@ def statusMeaning (symbol : String) : String :=
 
 /-- The legend of status marks: each symbol, coloured as on the page, and its meaning. -/
 def statusKeyHtml : Output.Html :=
-  open Verso.Output.Html in
-  let items := statusKey.map fun entry => {{
+  let items := statusKey.map fun entry => html%{
     <li class="bp_status_key_item">
-      <span class={{s!"bp_status_key_mark bp_code_link_status_{entry.classSuffix}"}} "aria-hidden"="true">
-        <span class="bp_code_status_symbol">{{.text entry.symbol}}</span>
+      <span class={s!"bp_status_key_mark bp_code_link_status_{entry.classSuffix}"} aria-hidden="true">
+        <span class="bp_code_status_symbol">{.text entry.symbol}</span>
       </span>
-      <span class="bp_status_key_meaning">{{.text entry.meaning}}</span>
+      <span class="bp_status_key_meaning">{.text entry.meaning}</span>
     </li>
-  }}
-  {{<ul class="bp_status_key" "aria-label"="What the Lean status marks mean">{{items}}</ul>}}
+  }
+  html%{<ul class="bp_status_key" aria-label="What the Lean status marks mean">{items}</ul>}
 
 /-- A registration can know the declaration is present before its Lean proof
 status is available. Keep waiting distinct from an inspected coverage gap. -/
@@ -304,7 +300,6 @@ def mkCodePanel
     (attrs : Array (String × String) := #[])
     (folded : Bool := false)
     (partJoin : BlockPartJoin := {}) : Output.Html :=
-  open Verso.Output.Html in
   let attrs :=
     if folded then attrs else attrs.push ("open", "open")
   let wrapperAttrs := #[("class", "bp_wrapper bp_code_panel_wrapper")] ++
@@ -312,19 +307,21 @@ def mkCodePanel
   let caption : Output.Html := match header.caption?, header.owner? with
     | some caption, _ => .text caption
     | none, some owner =>
-      {{ {{.text header.language}}<span class="bp_code_for">{{.text s!" code for {owner}"}}</span> }}
+      html%{
+        {.text header.language}<span class="bp_code_for">{.text s!" code for {owner}"}</span>
+      }
     | none, none => .text s!"{header.language} code"
-  let panel : Output.Html := .element "div" wrapperAttrs {{
-    <details class="bp_code_block bp_code_panel" {{attrs}}>
-      <summary class="bp_heading lemma_thmheading" title={{summaryTitle}}>
+  let panel : Output.Html := .element "div" wrapperAttrs html%{
+    <details class="bp_code_block bp_code_panel" {...attrs}>
+      <summary class="bp_heading lemma_thmheading" title={summaryTitle}>
         <span class="bp_heading_title_row">
-          <span class="bp_caption lemma_thmcaption bp_code_summary_text">{{caption}}</span>
+          <span class="bp_caption lemma_thmcaption bp_code_summary_text">{caption}</span>
         </span>
-        {{indicator}}
+        {indicator}
       </summary>
-      {{body}}
+      {body}
     </details>
-  }}
+  }
   joinAdjacentHtmlParts panel (outer := partJoin)
 
 end Informal

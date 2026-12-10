@@ -12,8 +12,6 @@ import VersoBlueprint.Lib.HoverRender
 
 namespace Informal
 
-open Verso.Output.Html
-
 structure BlockKindRenderStyle where
   kindText : String
   showLabel : Bool := true
@@ -100,7 +98,6 @@ private def blockKindRenderStyle (data : BlockData) : BlockKindRenderStyle :=
 def renderBlockTitleRow (style : BlockKindRenderStyle)
     (labelText numberText captionText : String) :
     Verso.Output.Html :=
-  open Verso.Output.Html in
   let titleRowClass :=
     if style.showLabel then
       "bp_heading_title_row bp_heading_title_row_statement"
@@ -108,12 +105,12 @@ def renderBlockTitleRow (style : BlockKindRenderStyle)
       "bp_heading_title_row"
   let captionClass := s!"bp_caption bp_kind_{style.kindCss}_caption {style.captionCss}"
   let labelClass := s!"bp_label bp_kind_{style.kindCss}_label {style.labelCss}"
-  {{
-    <div class={{titleRowClass}}>
-      <span class={{captionClass}} title={{labelText}}> {{.text captionText}} </span>
-      {{ if style.showLabel then {{<span class={{labelClass}}> {{.text numberText}} </span>}} else .empty }}
+  html%{
+    <div class={titleRowClass}>
+      <span class={captionClass} title={labelText}>{.text captionText}</span>
+      {if style.showLabel then html%{<span class={labelClass}>{.text numberText}</span>} else .empty}
     </div>
-  }}
+  }
 
 /-- Standard and custom Blueprint block header extra kinds. -/
 inductive HeaderExtraKind where
@@ -253,25 +250,23 @@ private def HeaderExtras.wrapperClass (extras : HeaderExtras) : String :=
   String.intercalate " " classes.toList
 
 private def renderHeaderExtraSlot (extra : HeaderExtra) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let slotClass :=
     if extra.wrapperClass.isEmpty then
       extra.kind.slotClass
     else
       s!"{extra.kind.slotClass} {extra.wrapperClass}"
-  {{<span class={{slotClass}}>{{extra.html}}</span>}}
+  html%{<span class={slotClass}>{extra.html}</span>}
 
 def renderHeaderExtras (extras : HeaderExtras) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let renderable := extras.renderable
   if renderable.isEmpty then
     .empty
   else
-    {{
-      <div class={{extras.wrapperClass}}>
-        {{renderable.map renderHeaderExtraSlot}}
+    html%{
+      <div class={extras.wrapperClass}>
+        {renderable.map renderHeaderExtraSlot}
       </div>
-    }}
+    }
 
 private def externalMarkupBadgeText : Data.ExternalMarkupLanguage → String
   | .markdown => "MD"
@@ -364,30 +359,29 @@ def renderExternalMarkupHeaderExtra? (markup : Array Data.ExternalMarkup) :
 
 private def renderMetadataItem (key : String) (value : Verso.Output.Html) (extraClass : String := "") :
     Verso.Output.Html :=
-  open Verso.Output.Html in
   let itemClass :=
     if extraClass.isEmpty then
       "bp_metadata_item"
     else
       s!"bp_metadata_item {extraClass}"
-  {{
-    <span class={{itemClass}}>
-      <span class="bp_metadata_key">{{.text key}}</span>
-      {{value}}
+  html%{
+    <span class={itemClass}>
+      <span class="bp_metadata_key">{.text key}</span>
+      {value}
     </span>
-  }}
+  }
 
 private def renderMetadataTextValue (value : String) : Verso.Output.Html :=
-  {{<span class="bp_metadata_value">{{.text value}}</span>}}
+  html%{<span class="bp_metadata_value">{.text value}</span>}
 
 private def renderMetadataLinkValue (href : String) (label : String) : Verso.Output.Html :=
-  {{<a class="bp_metadata_link bp_metadata_value" href={{href}}>{{.text label}}</a>}}
+  html%{<a class="bp_metadata_link bp_metadata_value" href={href}>{.text label}</a>}
 
 private def renderMetadataCodeValue (value : Data.AuthorId) : Verso.Output.Html :=
-  {{<span class="bp_metadata_value"><code>s!"{value}"</code></span>}}
+  html%{<span class="bp_metadata_value"><code>{s!"{value}"}</code></span>}
 
 private def renderMetadataCodeLinkValue (href : String) (value : Data.AuthorId) : Verso.Output.Html :=
-  {{<a class="bp_metadata_link bp_metadata_value" href={{href}}><code>s!"{value}"</code></a>}}
+  html%{<a class="bp_metadata_link bp_metadata_value" href={href}><code>{s!"{value}"}</code></a>}
 
 private def sourceSpanPages (spans : Array Source.Span) : Array String :=
   collectTrimmedUniqueBy spans (·.page)
@@ -421,7 +415,6 @@ private def pushOptionalSourceSummary (parts : Array String) (key : String)
 links to its lines. -/
 private def sourceSpanParts (textUrl? : Option String) (span : Source.Span) :
     Array Verso.Output.Html :=
-  open Verso.Output.Html in
   let parts := pushOptionalSourceSummary #[] "citation" span.citation
   let parts := pushOptionalSourceSummary parts "anchor" span.anchor
   let parts := pushOptionalSourceSummary parts "page" span.page
@@ -429,7 +422,7 @@ private def sourceSpanParts (textUrl? : Option String) (span : Source.Span) :
   let parts :=
     match span.text, textUrl? with
     | some range, some textUrl =>
-      parts.push {{ "text " <a href={{range.url textUrl}}>{{.text (sourceTextRangeLabel range)}}</a> }}
+      parts.push html%{text <a href={range.url textUrl}>{.text (sourceTextRangeLabel range)}</a>}
     | some range, none => parts.push (.text s!"text {sourceTextRangeLabel range}")
     | none, _ => parts
   match span.pdf with
@@ -491,7 +484,6 @@ private def sourceRefsChipTitle (documents : Array Source.Document) (sourceRefs 
 
 private def renderSourceSpanPreview (textUrl? : Option String) (span : Source.Span) :
     Verso.Output.Html :=
-  open Verso.Output.Html in
   let parts := sourceSpanParts textUrl? span
   let summary : Verso.Output.Html :=
     if parts.isEmpty then
@@ -499,50 +491,48 @@ private def renderSourceSpanPreview (textUrl? : Option String) (span : Source.Sp
     else
       .seq <| parts.foldl (init := #[]) fun acc part =>
         if acc.isEmpty then #[part] else acc ++ #[.text "; ", part]
-  {{
+  html%{
     <li class="bp_source_ref_panel_span">
-      <span class="bp_source_ref_panel_span_text">{{summary}}</span>
+      <span class="bp_source_ref_panel_span_text">{summary}</span>
     </li>
-  }}
+  }
 
 /-- One document and its spans. With several documents each is named, by its registered
 title when it has one; a single document is already named in the header. Its id stays
 in the tooltip. -/
 private def renderSourceRefPreviewItem (documents : Array Source.Document) (named : Bool)
     (sourceRef : Source.Ref) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let name := sourceDocumentName documents sourceRef.document
   let title := sourceRefTitle sourceRef
   let spanNodes :=
     if sourceRef.spans.isEmpty then
-      #[{{
+      #[html%{
         <li class="bp_source_ref_panel_span bp_source_ref_panel_span_empty">
-          "No source span recorded."
+          No source span recorded.
         </li>
-      }}]
+      }]
     else
       sourceRef.spans.map
         (renderSourceSpanPreview (sourceDocumentTextUrl? documents sourceRef.document))
-  {{
+  html%{
     <li class="bp_source_ref_panel_item"
-        title={{title}}
-        data-bp-source-document={{sourceRef.document}}>
-      {{if !named then .empty else
-        {{<div class="bp_source_ref_panel_document">
-          {{if name == sourceRef.document then {{<code>{{.text name}}</code>}} else .text name}}
-        </div>}}}}
+        title={title}
+        data-bp-source-document={sourceRef.document}>
+      {if !named then .empty else
+        html%{<div class="bp_source_ref_panel_document">
+          {if name == sourceRef.document then html%{<code>{.text name}</code>} else .text name}
+        </div>}}
       <ul class="bp_source_ref_panel_spans">
-        {{spanNodes}}
+        {spanNodes}
       </ul>
     </li>
-  }}
+  }
 
 /-- Source provenance is static: its list ships in a template, and the page runtime
 shows it in the shared panel shell, placed beside the chip, while the chip is hovered
 or focused. -/
 private def renderSourceRefPreview (documents : Array Source.Document) (sourceRefs : Array Source.Ref) :
     Verso.Output.Html :=
-  open Verso.Output.Html in
   let chipText := sourceRefsChipText sourceRefs
   let chipTitle := sourceRefsChipTitle documents sourceRefs
   let (eyebrow, panelTitle) := sourceRefsPanelHeader documents sourceRefs
@@ -557,16 +547,16 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
     panelTitle
     "bp_source_ref_panel"
     (titleAttr? := some "data-bp-preview-title")
-    {{
-      <button type="button" class="bp_relation_chip bp_source_ref_chip" title={{chipTitle}}>
-        {{.text chipText}}
+    html%{
+      <button type="button" class="bp_relation_chip bp_source_ref_chip" title={chipTitle}>
+        {.text chipText}
       </button>
-    }}
-    {{
+    }
+    html%{
       <ul class="bp_source_ref_panel_list">
-        {{previewItems}}
+        {previewItems}
       </ul>
-    }}
+    }
     (eyebrow := eyebrow)
     (closeLabel := "Close source provenance")
 
@@ -585,10 +575,9 @@ private def HeaderExtras.withSourceRefs (extras : HeaderExtras) (sourceRefs : Ar
   | none => { extras with source? := renderSourceHeaderExtra? sourceRefs documents }
 
 private def renderOwnerMetadataItem (data : BlockData) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let avatar : Verso.Output.Html :=
     match data.ownerImageUrl with
-    | some href => {{ <img class="bp_metadata_avatar" src={{href}} alt="" /> }}
+    | some href => html%{<img class="bp_metadata_avatar" src={href} alt="" />}
     | none => .empty
   match data.ownerDisplayName, data.owner, data.ownerUrl with
   | some displayName, _, some href =>
@@ -602,7 +591,6 @@ private def renderOwnerMetadataItem (data : BlockData) : Verso.Output.Html :=
   | _, _, _ => .empty
 
 private def renderStatementMetadataPanel (data : BlockData) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let metadata := data.metadataPresentation
   let ownerItem := renderOwnerMetadataItem data
   let effortNode : Verso.Output.Html :=
@@ -625,22 +613,22 @@ private def renderStatementMetadataPanel (data : BlockData) : Verso.Output.Html 
     if metadata.tags.isEmpty then
       .empty
     else
-      renderMetadataItem "Tags" {{
+      renderMetadataItem "Tags" html%{
         <span class="bp_metadata_tags">
-          {{metadata.tags.map (fun tag => {{ <span class="bp_metadata_tag">{{.text tag}}</span> }})}}
+          {metadata.tags.map (fun tag => html%{<span class="bp_metadata_tag">{.text tag}</span>})}
         </span>
-      }}
+      }
   if metadata.hasAny then
-    {{
+    html%{
       <div class="bp_metadata_panel">
-        {{ownerItem}}
-        {{effortNode}}
-        {{priorityNode}}
-        {{tagNodes}}
-        {{prNode}}
-        {{issueNode}}
+        {ownerItem}
+        {effortNode}
+        {priorityNode}
+        {tagNodes}
+        {prNode}
+        {issueNode}
       </div>
-    }}
+    }
   else
     .empty
 
@@ -747,16 +735,15 @@ structure InformalBlockShell where
 follows its statement, the page joins the two and CSS hides "of Theorem 1.1.4",
 leaving "Proof.". -/
 private def renderProofTitleRow (shell : InformalBlockShell) (proofOf : String) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let style := shell.style
   let captionClass := s!"bp_caption bp_kind_{style.kindCss}_caption {style.captionCss}"
-  {{
+  html%{
     <div class="bp_heading_title_row">
-      <span class={{captionClass}} title={{shell.labelText}}>
-        "Proof"<span class="bp_proof_of">{{.text s!" of {proofOf}"}}</span>"."
+      <span class={captionClass} title={shell.labelText}>
+        Proof<span class="bp_proof_of">{.text s!" of {proofOf}"}</span>.
       </span>
     </div>
-  }}
+  }
 
 private def renderShellTitleRow (shell : InformalBlockShell) : Verso.Output.Html :=
   let titleRow := match shell.proofOf? with
@@ -768,7 +755,6 @@ private def renderShellTitleRow (shell : InformalBlockShell) : Verso.Output.Html
 
 def renderInformalBlockShell (shell : InformalBlockShell)
     (content : Verso.Output.Html) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let style := shell.style
   let wrapperClass := s!"bp_wrapper bp_kind_{style.kindCss}_wrapper {style.kindCss}_thmwrapper {style.wrapperCss}"
   let headingClass := s!"bp_heading bp_kind_{style.kindCss}_heading {style.headingCss}"
@@ -779,34 +765,34 @@ def renderInformalBlockShell (shell : InformalBlockShell)
   -- carry the same owner, so the parts of one node read as one card.
   let attrs := shell.attrs.push ("data-bp-owner", shell.labelText)
   if !shell.showHeader then
-    {{
-      <div class={{wrapperClass}} title={{shell.labelText}} {{attrs}}>
-        {{shell.metadataPanel}}
-        <div class={{contentClass}}> {{content}} </div>
+    html%{
+      <div class={wrapperClass} title={shell.labelText} {...attrs}>
+        {shell.metadataPanel}
+        <div class={contentClass}>{content}</div>
       </div>
-    }}
+    }
   else if shell.folded then
-    {{
-      <details class={{wrapperClass}} title={{shell.labelText}} {{attrs}}>
-        <summary class={{headingClass}}>
-          {{titleRow}}
-          {{extras}}
+    html%{
+      <details class={wrapperClass} title={shell.labelText} {...attrs}>
+        <summary class={headingClass}>
+          {titleRow}
+          {extras}
         </summary>
-        {{shell.metadataPanel}}
-        <div class={{contentClass}}> {{content}} </div>
+        {shell.metadataPanel}
+        <div class={contentClass}>{content}</div>
       </details>
-    }}
+    }
   else
-    {{
-      <div class={{wrapperClass}} title={{shell.labelText}} {{attrs}}>
-        <div class={{headingClass}}>
-          {{titleRow}}
-          {{extras}}
+    html%{
+      <div class={wrapperClass} title={shell.labelText} {...attrs}>
+        <div class={headingClass}>
+          {titleRow}
+          {extras}
         </div>
-        {{shell.metadataPanel}}
-        <div class={{contentClass}}> {{content}} </div>
+        {shell.metadataPanel}
+        <div class={contentClass}>{content}</div>
       </div>
-    }}
+    }
 
 /--
 Render the reusable HTML shell for an informal Blueprint block.
@@ -817,7 +803,6 @@ already-rendered content plus the resolved metadata in
 -/
 def renderInformalBlockHtml (data : BlockData) (ctx : InformalBlockRenderContext)
     (content : Array Verso.Output.Html) (showHeader : Bool := true) : Verso.Output.Html :=
-  open Verso.Output.Html in
   let style := blockKindRenderStyle data
   let labelText := s!"{data.label}"
   let metadataPanel : Verso.Output.Html :=
