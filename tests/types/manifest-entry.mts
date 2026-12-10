@@ -106,7 +106,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 28,
+  vbpInternalSchemaVersion: 29,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -138,16 +138,11 @@ if (frontierAction && "createTarget" in frontierAction) {
   void [role, invalidDestinationRole];
 }
 for (const graph of await loadGraphs()) {
-  const schemaVersion: 9 = graph.schemaVersion;
+  const schemaVersion: 10 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
-  const assessment: BlueprintNodeAssessment | null | undefined = graph.nodes[0]?.assessment;
-  if (assessment) {
-    // @ts-expect-error Retired details payloads are omitted from NodeAssessment.
-    const graphDetails: Record<string, unknown> | null = assessment.details;
-    void graphDetails;
-  }
-  void [schemaVersion, legends, tooltip, assessment];
+  const stage: "statement" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;
+  void [schemaVersion, legends, tooltip, stage];
 }
 const rowAssessment: BlueprintNodeAssessment | null = row.assessment;
 if (rowAssessment) {

@@ -902,7 +902,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
             previews,
             groups: [],
             nodes,
-            graphs: [{schemaVersion: 9, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
+            graphs: [{schemaVersion: 10, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
             sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob}],
         };
         const fullBytes = JSON.stringify(manifest).length;

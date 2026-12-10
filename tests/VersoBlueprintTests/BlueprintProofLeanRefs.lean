@@ -423,9 +423,9 @@ run_cmd liftTermElabM do
   unless mixed.statementStatus == .ready && mixed.proofStatus == .incomplete &&
       mixed.actionableStage == some "statement" do
     throwError "Graph treated the missing mixed member as complete"
-  unless graph.nodes.any (fun node => node.label == dependent &&
-      node.assessment.any (fun assessment => assessment.nativeLocallyComplete &&
-        assessment.statementDependenciesComplete && assessment.requiredComplete)) do
+  let assessment := snapshot.assessmentFor dependent
+  unless assessment.nativeLocallyComplete && assessment.statementDependenciesComplete && assessment.requiredComplete &&
+      graph.nodes.any (fun node => node.label == dependent && node.statementStatus == .formalized) do
     throwError "A prose citation must leave the dependent Lean theorem assessed independently"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   unless summary.missingLeanDecls.countP (·.label == mixedLabel) == 1 &&

@@ -247,8 +247,6 @@ structure NodeData where
   statementUses : Array Data.UseRef := #[]
   /-- Deduplicated proof-axis topology; exact captured scopes and selectors live in `manifest.frontier.uses`. -/
   proofUses : Array Data.UseRef := #[]
-  /-- Summary realization assessment produced from the same admitted capture as graph topology. -/
-  assessment : Option Realizations.NodeAssessment := none
   /-- Canonical next step, omitted when a selected prerequisite blocks the relevant work. -/
   actionableStage : Option String := none
   statementStatus : StatementStatus := .unassessed
@@ -260,6 +258,20 @@ deriving Inhabited, Repr, ToJson, FromJson, Quote
 /-- The next actionable formalization stage represented by this finalized graph node. -/
 def NodeData.actionableStage? (node : NodeData) : Option String := do
   node.actionableStage
+
+/-- Check that the finalized status and actionability fields agree. -/
+def NodeData.statusCoherenceError? (node : NodeData) : Option String := Id.run do
+  if let some stage := node.actionableStage then
+    unless stage == "statement" || stage == "proof" do
+      return some s!"invalid actionable stage {stage}"
+  if node.statementStatus == .unassessed &&
+      (node.proofStatus != .unassessed || node.actionableStage.isSome) then
+    return some "unassessed statement requires unassessed proof and no actionable stage"
+  if node.actionableStage == some "statement" && node.statementStatus != .ready then
+    return some "actionable statement requires a ready statement"
+  if node.actionableStage == some "proof" && node.statementStatus != .formalized then
+    return some "actionable proof requires a formalized statement"
+  return none
 
 /-- Canonicalize duplicate dependency refs on each dependency axis. -/
 private def NodeData.normalizeDependencies (node : NodeData) : NodeData :=
@@ -284,7 +296,7 @@ structure GraphModel where
   groupMetadata : Array GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
-private def graphDataSchemaVersion : Nat := 9
+private def graphDataSchemaVersion : Nat := 10
 
 structure LegendSwatch where
   background : String := "#ffffff"
@@ -517,17 +529,6 @@ def groupGraphLegendGroups : Array LegendGroup :=
       ]
     }
   ]
-
-private def NodeData.normalizeAssessment (node : NodeData) : NodeData :=
-  let (statementStatus, proofStatus) :=
-    (node.assessment.map statusesForAssessment).getD (.unassessed, .unassessed)
-  { node with
-    statementStatus
-    proofStatus
-    actionableStage := node.assessment.bind actionableStageForAssessment? }
-
-private def GraphModel.normalizeAssessments (model : GraphModel) : GraphModel :=
-  { model with nodes := model.nodes.map NodeData.normalizeAssessment }
 
 /-- Full-graph legend shared by the editor and browser graph. -/
 def GraphModel.fullLegend : Legend := {
@@ -912,7 +913,6 @@ private def capturedNodeData
       previewKey := PreviewKey.ofString? (PreviewCache.statementKey label)
       statementUses := capturedUses snapshot label `statement
       proofUses := capturedUses snapshot label `proof
-      assessment := some assessment
       actionableStage := actionableStageForAssessment? assessment
       statementStatus := statement
       proofStatus := proof
@@ -930,7 +930,6 @@ private def capturedNodeData
       previewKey := PreviewKey.ofString? (PreviewCache.statementKey label)
       statementUses := #[]
       proofUses := #[]
-      assessment := none
       actionableStage := none
       statementStatus := .unassessed
       proofStatus := .unassessed
@@ -1444,11 +1443,9 @@ private def mkGraphVariants (graph : Graph String) (parents : Array Name) (optio
     #[fullVariant, groupVariant] ++ parentVariants
 
 /-- Finish a semantic model by materializing every public projection and render
-variant once. Assessment-derived statuses and actionability are normalized from
-`node.assessment` (`Realizations.NodeAssessment`),
-so models with wire-valid assessments round-trip through `FromJson GraphData`. -/
+variant once, preserving the model's statuses and actionability. -/
 def GraphModel.finish (model : GraphModel) (key : String) (options : GraphOptions) : GraphData :=
-  let model := model.canonicalize.normalizeAssessments
+  let model := model.canonicalize
   let graph := model.toGraph
   let groups := groupDataForGraphFromMetadata graph model.groupMetadata
   let groupTitles := groups.foldl (init := ({} : Lean.NameMap String)) fun acc group =>
@@ -1505,9 +1502,10 @@ instance : FromJson GraphData where
   fromJson? json := do
     if let .ok rawNodes := json.getObjValAs? (Array Json) "nodes" then
       for rawNode in rawNodes do
-        if (rawNode.getObjVal? "assessment").toOption.isNone ||
-            (rawNode.getObjVal? "actionableStage").toOption.isNone then
-          throw "finalized graph node must explicitly include assessment and actionableStage"
+        if (rawNode.getObjVal? "assessment").isOk then
+          throw "finalized graph node must omit the retired assessment field"
+        unless (rawNode.getObjVal? "actionableStage").isOk do
+          throw "finalized graph node must explicitly include actionableStage"
     let decoded ← fromJson? (α := GraphDataJson) json
     if decoded.schemaVersion != graphDataSchemaVersion then
       throw s!"unsupported graph schema version {decoded.schemaVersion}; expected {graphDataSchemaVersion}"
@@ -1526,16 +1524,8 @@ instance : FromJson GraphData where
     if !dependenciesAreCanonical then
       throw "finalized graph contains duplicate dependency refs"
     for node in decoded.nodes do
-      if let some stage := node.actionableStage then
-        unless stage == "statement" || stage == "proof" do
-          throw s!"graph node {node.label}: invalid actionable stage {stage}"
-      if let some assessment := node.assessment then
-        if (node.statementStatus, node.proofStatus) != statusesForAssessment assessment ||
-            node.actionableStage != actionableStageForAssessment? assessment then
-          throw s!"graph node {node.label}: statuses or actionable stage disagree with the captured assessment"
-      else unless node.actionableStage.isNone && node.statementStatus == .unassessed &&
-          node.proofStatus == .unassessed do
-        throw s!"graph node {node.label}: statuses or actionable stage require a captured assessment"
+      if let some error := node.statusCoherenceError? then
+        throw s!"graph node {node.label}: {error}"
     let some firstVariant := decoded.variants[0]?
       | throw "finalized graph contains no render variants"
     let expected := model.finish decoded.key firstVariant.options

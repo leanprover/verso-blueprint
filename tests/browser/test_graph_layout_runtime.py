@@ -302,22 +302,19 @@ class TestGraphLayoutRuntime:
                 const frontierDiagnostics = rawManifest.frontier?.sourceDiagnostics || [];
                 const nativeAssessment = (label) => {
                     const node = pageGraph.nodes.find((candidate) => candidate.label === label) || null;
-                    const assessment = node ? node.assessment : null;
-                    const manifestRow = manifestNodesByLabel.get(label) || null;
+                    const assessment = manifestNodesByLabel.get(label)?.assessment;
                     const diagnostics = frontierDiagnostics
                         .filter((entry) => entry.node === label)
                         .map((entry) => entry.diagnostic);
-                    return assessment ? {
+                    return node && assessment ? {
                         hasNativeDeclarations: assessment.hasNativeDeclarations,
                         nativeStatementComplete: assessment.nativeStatementComplete,
                         hasNativeBodyRequirement: assessment.hasNativeBodyRequirement,
                         proofRoleComplete: assessment.proofRoleComplete,
                         nativeBodyComplete: assessment.nativeBodyComplete,
                         requiredComplete: assessment.requiredComplete,
-                        graphOmitsDetails: !Object.prototype.hasOwnProperty.call(assessment, "details"),
-                        manifestOmitsDetails: manifestRow?.assessment !== null &&
-                            manifestRow?.assessment !== undefined &&
-                            !Object.prototype.hasOwnProperty.call(manifestRow.assessment, "details"),
+                        graphOmitsAssessment: !Object.hasOwn(node, "assessment"),
+                        manifestOmitsDetails: !Object.hasOwn(assessment, "details"),
                         proofStatus: node.proofStatus,
                         actionableStage: node.actionableStage,
                         sourceParseFailed: diagnostics.some((diagnostic) => diagnostic.code === "source-parse-failed")
@@ -362,7 +359,7 @@ class TestGraphLayoutRuntime:
                     manifestGroups: manifestGraph ? manifestGraph.groups.length : 0,
                     pageSchemaVersion: pageGraph.schemaVersion,
                     manifestSchemaVersion: manifestGraph ? manifestGraph.schemaVersion : 0,
-                    sampleHasAssessment: !!sample && sample.assessment !== null && typeof sample.assessment === "object",
+                    sampleOmitsAssessment: !!sample && !Object.hasOwn(sample, "assessment"),
                     sampleHasActionableStage: !!sample &&
                         Object.prototype.hasOwnProperty.call(sample, "actionableStage") &&
                         (sample.actionableStage === null || ["statement", "proof"].includes(sample.actionableStage)),
@@ -396,9 +393,9 @@ class TestGraphLayoutRuntime:
         assert graph_data["manifestNodes"] == graph_data["pageNodes"]
         assert graph_data["manifestEdges"] == graph_data["pageEdges"]
         assert graph_data["manifestGroups"] == graph_data["pageGroups"]
-        assert graph_data["pageSchemaVersion"] == 9
-        assert graph_data["manifestSchemaVersion"] == 9
-        assert graph_data["sampleHasAssessment"]
+        assert graph_data["pageSchemaVersion"] == 10
+        assert graph_data["manifestSchemaVersion"] == 10
+        assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert graph_data["topologyMatches"]
         assert graph_data["dataMatches"], "page and manifest graph data must agree, including preview availability"
@@ -415,7 +412,7 @@ class TestGraphLayoutRuntime:
             assert assessment["hasNativeBodyRequirement"] is True
             assert assessment["nativeBodyComplete"] is True
             assert assessment["requiredComplete"] is True
-            assert assessment["graphOmitsDetails"] is True
+            assert assessment["graphOmitsAssessment"] is True
             assert assessment["manifestOmitsDetails"] is True
             assert assessment["sourceParseFailed"] is False
 
@@ -427,7 +424,7 @@ class TestGraphLayoutRuntime:
         assert admitted["nativeBodyComplete"] is False
         assert admitted["proofRoleComplete"] is False
         assert admitted["requiredComplete"] is False
-        assert admitted["graphOmitsDetails"] is True
+        assert admitted["graphOmitsAssessment"] is True
         assert admitted["manifestOmitsDetails"] is True
         assert admitted["proofStatus"] == "incomplete"
         assert admitted["actionableStage"] == "proof"
@@ -452,7 +449,7 @@ class TestGraphLayoutRuntime:
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 9;
+                const schemaVersion = 10;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -462,18 +459,6 @@ class TestGraphLayoutRuntime:
                     legends: [fullLegend],
                     variants
                 });
-                const assessment = {
-                    hasNativeDeclarations: true,
-                    hasAxiomLike: false,
-                    nativeStatementComplete: true,
-                    hasNativeBodyRequirement: true,
-                    proofRoleComplete: false,
-                    nativeBodyComplete: false,
-                    requiredComplete: false,
-                    selectedLeanUseCount: 0,
-                    statementDependenciesComplete: true,
-                    proofDependenciesComplete: true
-                };
                 const node = {
                     label: "node",
                     title: "Node",
@@ -484,7 +469,6 @@ class TestGraphLayoutRuntime:
                     previewKey: null,
                     statementUses: [],
                     proofUses: [],
-                    assessment,
                     actionableStage: "proof",
                     statementStatus: "formalized",
                     proofStatus: "incomplete",
@@ -492,103 +476,33 @@ class TestGraphLayoutRuntime:
                     visual: { shape: "ellipse", style: "filled", fillcolor: "#fff", color: "#000",
                         penwidth: "1", fontcolor: "#000", peripheries: 1 }
                 };
+                const withNode = (key, changes = {}) => ({
+                    ...completeRecord(key, [fullVariant]), nodes: [{ ...node, ...changes }]
+                });
                 const graphs = await graphModule.loadManifestGraphs(
                     "https://example.invalid/blueprint-manifest.json",
                     {
                         fetchJson: () => ({
                             graphs: [
                                 completeRecord("graph:current", [fullVariant]),
-                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 8 },
-                                {
-                                    ...completeRecord("graph:null-assessment-details", [fullVariant]),
-                                    nodes: [{
-                                        ...node,
-                                        assessment: {
-                                            ...assessment,
-                                            details: null
-                                        }
-                                    }]
-                                },
-                                {
-                                    ...completeRecord("graph:non-null-assessment-details", [fullVariant]),
-                                    nodes: [{
-                                        ...node,
-                                        assessment: {
-                                            ...assessment,
-                                            details: { assessment: {}, uses: [], sourceDiagnostics: [] }
-                                        }
-                                    }]
-                                },
-                                {
-                                    ...completeRecord("graph:new-assessment", [fullVariant]),
-                                    nodes: [node]
-                                },
-                                {
-                                    ...completeRecord("graph:unassessed-null", [fullVariant]),
-                                    nodes: [{
-                                        ...node,
-                                        assessment: null,
-                                        actionableStage: null,
-                                        statementStatus: "unassessed",
-                                        proofStatus: "unassessed"
-                                    }]
-                                },
-                                {
-                                    ...completeRecord("graph:null-assessment-actionable", [fullVariant]),
-                                    nodes: [{
-                                        ...node,
-                                        assessment: null,
-                                        actionableStage: "statement",
-                                        statementStatus: "unassessed",
-                                        proofStatus: "unassessed"
-                                    }]
-                                },
-                                {
-                                    ...completeRecord("graph:null-assessment-formalized", [fullVariant]),
-                                    nodes: [{
-                                        ...node,
-                                        assessment: null,
-                                        actionableStage: null,
-                                        statementStatus: "formalized",
-                                        proofStatus: "unassessed"
-                                    }]
-                                },
-                                {
-                                    ...completeRecord("graph:mismatched-status", [fullVariant]),
-                                    nodes: [{ ...node, proofStatus: "formalized" }]
-                                },
-                                {
-                                    ...completeRecord("graph:mismatched-stage", [fullVariant]),
-                                    nodes: [{ ...node, actionableStage: null }]
-                                },
-                                {
-                                    ...completeRecord("graph:missing-assessment", [fullVariant]),
-                                    nodes: [{ ...node, assessment: undefined }]
-                                },
-                                {
-                                    ...completeRecord("graph:missing-proof-role", [fullVariant]),
-                                    nodes: [{ ...node, assessment: { ...assessment, proofRoleComplete: undefined } }]
-                                },
-                                {
-                                    ...completeRecord("graph:missing-body-requirement", [fullVariant]),
-                                    nodes: [{ ...node, assessment: { ...assessment, hasNativeBodyRequirement: undefined } }]
-                                },
-                                {
-                                    ...completeRecord("graph:missing-body-completion", [fullVariant]),
-                                    nodes: [{ ...node, assessment: { ...assessment, nativeBodyComplete: undefined } }]
-                                },
-                                ...[undefined, -1, 0.5, "1"].map((count, index) => ({
-                                    ...completeRecord(`graph:invalid-use-count-${index}`, [fullVariant]),
-                                    nodes: [{ ...node, assessment: { ...assessment, selectedLeanUseCount: count } }]
-                                })),
-                                {
-                                    ...completeRecord("graph:legacy-warning", [fullVariant]),
-                                    nodes: [{ ...node, warnings: { unknownRef: false, missingExternalDecl: false } }]
-                                },
-                                {
-                                    ...completeRecord("graph:invalid-actionable-stage", [fullVariant]),
-                                    nodes: [{ ...node, actionableStage: "ready" }]
-                                },
+                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 9 },
+                                withNode("graph:finalized-status"),
+                                withNode("graph:unassessed", {
+                                    actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"
+                                }),
+                                withNode("graph:unassessed-actionable", {
+                                    statementStatus: "unassessed", proofStatus: "unassessed"
+                                }),
+                                withNode("graph:unassessed-with-proof", {
+                                    statementStatus: "unassessed", actionableStage: null
+                                }),
+                                withNode("graph:proof-before-statement", { statementStatus: "ready" }),
+                                withNode("graph:statement-already-complete", { actionableStage: "statement" }),
+                                withNode("graph:legacy-warning", {
+                                    warnings: { unknownRef: false, missingExternalDecl: false }
+                                }),
+                                withNode("graph:invalid-actionable-stage", { actionableStage: "ready" }),
+                                withNode("graph:missing-actionable-stage", { actionableStage: undefined }),
                                 ...[
                                     { label: undefined },
                                     { statementStatus: undefined },
@@ -656,14 +570,14 @@ class TestGraphLayoutRuntime:
                 );
                 return {
                     keys: graphs.map((graph) => graph.key),
-                    actionableStage: graphs.find((graph) => graph.key === "graph:new-assessment")
+                    actionableStage: graphs.find((graph) => graph.key === "graph:finalized-status")
                         .nodes[0].actionableStage
                 };
                 """
             )
         )
 
-        assert keys["keys"] == ["graph:current", "graph:new-assessment", "graph:unassessed-null"]
+        assert keys["keys"] == ["graph:current", "graph:finalized-status", "graph:unassessed"]
         assert keys["actionableStage"] == "proof"
 
     def test_public_graph_api_can_render_copied_graph_block(self, server: str, page: Page):

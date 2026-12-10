@@ -85,30 +85,35 @@ private def finalModel
 Finish one graph after traversal.
 
 This is the single traversal-aware semantic-to-public transition. It enriches
-and selects nodes from completed traversal state, then delegates to
-`GraphModel.finish` to materialize edges, group membership, and render variants
-together. Manifest preparation and plain page rendering call this function;
-preview-enabled pages reuse the resource-finalized result from preparation.
+and selects nodes from completed traversal state, validates each retained
+node's finalized status tuple, and delegates to `GraphModel.finish` to
+materialize edges, group membership, and render variants together. Manifest
+preparation and plain page rendering call this function; preview-enabled pages
+reuse the resource-finalized result from preparation.
 -/
 def finishData
     (state : TraverseState)
     (key : String)
     (model : Informal.Graph.GraphModel)
     (options : Informal.Graph.GraphOptions)
-    (previewFor? : Option (Name → Option PreviewKey) := none) : Informal.Graph.GraphData :=
-  let model := finalModel state model
+    (previewFor? : Option (Name → Option PreviewKey) := none) :
+    Except String Informal.Graph.GraphData := do
+  let model := finalModel state model.canonicalize
+  for node in model.nodes do
+    if let some error := node.statusCoherenceError? then
+      throw s!"graph '{key}', node {node.label}: {error}"
   let model : Informal.Graph.GraphModel := match previewFor? with
     | none => model
     | some previewFor => { model with
         nodes := model.nodes.map fun node => { node with previewKey := previewFor node.label } }
-  model.finish key options
+  pure (model.finish key options)
 
 /-- Finish one rendered graph block using its stable traversal key. -/
 def finishDataForBlock
     (state : TraverseState)
     (id : Verso.Multi.InternalId)
     (model : Informal.Graph.GraphModel)
-    (options : Informal.Graph.GraphOptions) : Informal.Graph.GraphData :=
+    (options : Informal.Graph.GraphOptions) : Except String Informal.Graph.GraphData :=
   finishData state (cacheKey id) model options
 
 /--
@@ -145,9 +150,9 @@ def cachedEntries (state : TraverseState) (previewFor? : Option (Name → Option
     | .ok stored =>
         match resolveModel state stored.data.model with
         | .error message => .error { canonicalName := stored.canonicalName, message }
-        | .ok model => .ok {
-            canonicalName := stored.canonicalName
-            data := finishData state stored.canonicalName model stored.data.options previewFor?
-          }
+        | .ok model =>
+            match finishData state stored.canonicalName model stored.data.options previewFor? with
+            | .error message => .error { canonicalName := stored.canonicalName, message }
+            | .ok data => .ok { canonicalName := stored.canonicalName, data }
 
 end Informal.GraphApi

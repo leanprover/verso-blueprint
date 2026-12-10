@@ -16,19 +16,20 @@ open Lean Elab Command Term
 run_cmd liftTermElabM do
   let model := summaryTriageDocBlueprint.model
   let node (label : Lean.Name) := model.graph.nodes.find? (·.label == label)
+  let assessment (label : Lean.Name) := (model.nodes.find? (·.label == label)).bind (·.assessment)
   let some foundation := node (Lean.Name.mkSimple "def:triage.01") | throwError "Missing native foundation node"
-  let some foundationAssessment := foundation.assessment | throwError "Missing foundation assessment"
+  let some foundationAssessment := assessment (Lean.Name.mkSimple "def:triage.01") | throwError "Missing foundation assessment"
   unless foundationAssessment.hasNativeDeclarations && !foundationAssessment.requiredComplete &&
       !foundationAssessment.nativeBodyComplete && foundationAssessment.statementDependenciesComplete &&
       foundationAssessment.proofDependenciesComplete && foundation.actionableStage?.isSome do
     throwError "Native debt on triage.01 should be actionable after its selected prerequisites pass"
   let some main := node (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing dependent theorem node"
-  let some mainAssessment := main.assessment | throwError "Missing theorem assessment"
+  let some mainAssessment := assessment (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing theorem assessment"
   unless mainAssessment.hasNativeDeclarations && !mainAssessment.nativeBodyComplete &&
       !mainAssessment.proofDependenciesComplete && main.actionableStage?.isNone do
     throwError "Theorem proof debt should remain non-actionable while selected prerequisites are incomplete"
   let some proseOnly := node (Lean.Name.mkSimple "def:triage.02") | throwError "Missing prose-only node"
-  let some proseAssessment := proseOnly.assessment | throwError "Missing prose-only assessment"
+  let some proseAssessment := assessment (Lean.Name.mkSimple "def:triage.02") | throwError "Missing prose-only assessment"
   unless !proseAssessment.hasNativeDeclarations && proseOnly.actionableStage?.isNone do
     throwError "A prose-only node should remain unassessed and non-actionable"
   let summary := model.summary

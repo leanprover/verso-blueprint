@@ -173,7 +173,7 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
         const {createGraphBlock} = await import('./-verso-data/Commands/graph.mjs');
         const {getBlueprintProgram, disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const {selectExternalMarkup} = await import('./-verso-data/Commands/preview-runtime-external-markup.mjs');
-        const graph = {schemaVersion: 9, key: 'graph:α-🦀', nodes: [], edges: [], groups: [],
+        const graph = {schemaVersion: 10, key: 'graph:α-🦀', nodes: [], edges: [], groups: [],
             legends: [{kind: 'full', note: '', groups: [{key: 'status', title: 'Status', items: [{label: 'Node'}]}]}],
             variants: [{key: 'full', label: 'Full graph', dot: 'digraph {}', selectOnNodeId: [],
                 hoverOnNodeId: [], previewKeyByNodeId: [], options: {direction: 'TB', pack: false}}]};

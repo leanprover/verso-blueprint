@@ -145,7 +145,7 @@ export function readGraphJsonScript(root, selector) {
   }
 }
 
-const graphDataSchemaVersion = 9;
+const graphDataSchemaVersion = 10;
 const statementStatuses = Object.freeze(/** @type {const} */ (["unassessed", "blocked", "ready", "formalized"]));
 const proofStatuses = Object.freeze(/** @type {const} */ (
   ["unassessed", "none", "incomplete", "formalized", "formalizedWithAncestors"]
@@ -257,51 +257,9 @@ function isNodeVisual(value) {
     (value.tooltip === undefined || isNullableString(value.tooltip));
 }
 
-/**
- * Mirror `Informal.Graph.statusesForAssessment` for wire-level validation.
- * @param {Record<string, unknown>} assessment
- * @returns {{ statementStatus: string, proofStatus: string }}
- */
-function expectedStatusesForAssessment(assessment) {
-  if (!assessment.hasNativeDeclarations) {
-    return { statementStatus: "unassessed", proofStatus: "unassessed" };
-  }
-  const statementStatus = assessment.nativeStatementComplete
-    ? "formalized"
-    : assessment.statementDependenciesComplete
-      ? "ready"
-      : "blocked";
-  const proofStatus = assessment.proofRoleComplete === false
-    ? "incomplete"
-    : assessment.nativeBodyComplete
-      ? (assessment.statementDependenciesComplete && assessment.proofDependenciesComplete
-        ? "formalizedWithAncestors"
-        : "formalized")
-      : "none";
-  return { statementStatus, proofStatus };
-}
-
-/**
- * Mirror `Informal.Graph.actionableStageForAssessment?` for wire-level validation.
- * @param {Record<string, unknown>} assessment
- * @returns {"statement" | "proof" | null}
- */
-function expectedActionableStageForAssessment(assessment) {
-  if (!assessment.hasNativeDeclarations) return null;
-  if (!assessment.nativeStatementComplete) {
-    return assessment.statementDependenciesComplete ? "statement" : null;
-  }
-  if (assessment.hasNativeBodyRequirement && !assessment.nativeBodyComplete) {
-    return assessment.proofDependenciesComplete ? "proof" : null;
-  }
-  return null;
-}
-
 /** @param {unknown} value @returns {boolean} */
 function isGraphNode(value) {
-  if (!isRecord(value) || !Object.hasOwn(value, "assessment") || !Object.hasOwn(value, "actionableStage")) {
-    return false;
-  }
+  if (!isRecord(value) || "assessment" in value || !Object.hasOwn(value, "actionableStage")) return false;
   if (!isTrimmedNonemptyString(value.label) || typeof value.title !== "string" ||
       typeof value.displayLabel !== "string" ||
       !["parent", "href", "previewKey"].every((field) => isNullableString(value[field]))) return false;
@@ -312,23 +270,10 @@ function isGraphNode(value) {
   if (!isChoice(value.statementStatus, statementStatuses) || !isChoice(value.proofStatus, proofStatuses)) return false;
   if (value.actionableStage !== null &&
       value.actionableStage !== "statement" && value.actionableStage !== "proof") return false;
-  if (value.assessment === null) {
-    if (value.actionableStage !== null ||
-        value.statementStatus !== "unassessed" ||
-        value.proofStatus !== "unassessed") {
-      return false;
-    }
-  } else {
-    if (!isNodeAssessment(value.assessment)) return false;
-    const assessment = /** @type {Record<string, unknown>} */ (value.assessment);
-    const expectedStatuses = expectedStatusesForAssessment(assessment);
-    const expectedStage = expectedActionableStageForAssessment(assessment);
-    if (value.statementStatus !== expectedStatuses.statementStatus ||
-        value.proofStatus !== expectedStatuses.proofStatus ||
-        value.actionableStage !== expectedStage) {
-      return false;
-    }
-  }
+  if (value.statementStatus === "unassessed" &&
+      (value.proofStatus !== "unassessed" || value.actionableStage !== null)) return false;
+  if (value.actionableStage === "statement" && value.statementStatus !== "ready") return false;
+  if (value.actionableStage === "proof" && value.statementStatus !== "formalized") return false;
   return Object.prototype.hasOwnProperty.call(value, "warnings") &&
     isRecord(value.warnings) && hasExactOwnKeys(value.warnings, ["unknownRef"]) &&
     typeof value.warnings.unknownRef === "boolean";

@@ -524,11 +524,9 @@
  */
 
 /**
- * Scalar realization assessment captured from the admitted realization registry
- * and shared by both the manifest node catalog (`manifest.nodes[].assessment`)
- * and finalized graph nodes (`graph.nodes[].assessment`). `null` means the node
- * was uncaptured. Detailed use rows, requirements, actions, and source
- * diagnostics live in `manifest.frontier`.
+ * Scalar realization assessment in the manifest node catalog (`manifest.nodes[].assessment`).
+ * `null` means no capture is available. Detailed use rows, requirements, actions,
+ * and source diagnostics live in `manifest.frontier`.
  *
  * @typedef {Object} BlueprintNodeAssessment
  * @property {boolean} hasNativeDeclarations Whether the node has selected native declarations in its Lean realizations.
@@ -651,7 +649,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {28} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {29} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
@@ -725,7 +723,6 @@
  * @property {string | null} previewKey Preview key advertised by this graph record, when available.
  * @property {BlueprintUseRef[]} statementUses Deduplicated statement-axis graph topology.
  * @property {BlueprintUseRef[]} proofUses Deduplicated proof-axis graph topology.
- * @property {BlueprintNodeAssessment | null} assessment Scalar assessment summary from the same admitted capture; null for unresolved endpoints.
  * @property {"statement" | "proof" | null} actionableStage Canonical next step, absent when its selected prerequisites block work.
  * @property {"unassessed" | "blocked" | "ready" | "formalized"} statementStatus Statement-track projection.
  * @property {"unassessed" | "none" | "incomplete" | "formalized" | "formalizedWithAncestors"} proofStatus Proof-track projection.
@@ -778,7 +775,7 @@
  * from that topology at the graph finalization boundary.
  *
  * @typedef {Object} BlueprintGraphData
- * @property {9} schemaVersion Current finalized graph payload schema version.
+ * @property {10} schemaVersion Current finalized graph payload schema version.
  * @property {string} key Stable graph/block key.
  * @property {BlueprintGraphNode[]} nodes Graph node payloads.
  * @property {BlueprintGraphEdge[]} edges Derived, deduplicated graph edge payloads with dangling sources omitted.
