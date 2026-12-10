@@ -107,10 +107,12 @@ structure Vocab where
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson
 
 /-- A surviving requirement or subject still blocked by a retired obligation. -/
-structure RetiredBlocker (α : Type) where
-  holder : α
+structure RetiredBlocker where
+  holder : Subject
   retired : RequirementKey
   code : String := DiagnosticCode.retiredObligation
+  /-- The holder's requirement name for a prerequisite, or `none` for direct subject assessment. -/
+  requirement : Option Name := none
   deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson
 
 /-- Collected before cross-record resolution, permitting forward references. -/
@@ -126,8 +128,7 @@ structure Input where
   reviewSelections : Array (Contribution ReviewSelection) := #[]
   bindingInputs : Array (Contribution BindingInput) := #[]
   vocab : Vocab := {}
-  retiredPrerequisites : Array (RetiredBlocker RequirementKey) := #[]
-  retiredSubjectRequirements : Array (RetiredBlocker Subject) := #[]
+  retiredBlockers : Array RetiredBlocker := #[]
   /-- Complete role evidence rules out inapplicable missing endpoints. An exact
   registered realization, including a planning stub, takes precedence. -/
   baseClassifications : Array (RealizationBase × Array Name) := #[]
@@ -188,8 +189,7 @@ structure Registry where
   private bindings : Std.HashMap RequirementKey ContentBinding := {}
   private localValues : Std.HashMap RequirementKey Result := {}
   private resultValues : Std.HashMap RequirementKey Result := {}
-  private retiredPrerequisites : Std.HashMap RequirementKey (Array (RetiredBlocker RequirementKey))
-  private retiredSubjectRequirements : Std.HashMap Subject (Array (RetiredBlocker Subject))
+  private retiredByHolder : Std.HashMap (Subject × Option Name) (Array RetiredBlocker)
   private retiredKeys : Std.HashSet RequirementKey
   private subjectResults : Std.HashMap Subject Result := {}
   private coverageResults : Std.HashMap TranslationKey Result := {}
@@ -554,11 +554,12 @@ def Registry.bindingInputReferenceIssues (r : Registry) : Array Diagnostic := Id
 
 private def Registry.retiredReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
   let mut diagnostics := #[]
-  for blocker in r.input.retiredPrerequisites do
-    if !r.requirementIndex.contains blocker.holder then
-      diagnostics := diagnostics.push (issue DiagnosticCode.unknownRequirement blocker.holder "Missing retirement holder")
-  for blocker in r.input.retiredSubjectRequirements do
-    if !r.hasSubject blocker.holder then
+  for blocker in r.input.retiredBlockers do
+    if let some name := blocker.requirement then
+      let key : RequirementKey := ⟨blocker.holder, name⟩
+      if !r.requirementIndex.contains key then
+        diagnostics := diagnostics.push (issue DiagnosticCode.unknownRequirement key "Missing retirement holder")
+    else if !r.hasSubject blocker.holder then
       diagnostics := diagnostics.push (issue DiagnosticCode.unknownSubject blocker.holder "Missing retirement holder")
   for key in r.retiredKeys do
     if r.requirementIndex.contains key then
@@ -793,7 +794,7 @@ private def Registry.selectRequirementContent (r : Registry)
   let key := requirement.key
   let selected := content[key.subject]?.getD {}
   -- Retirement removes the live dependency edge, but the contract still names the same obligation.
-  let retired := (r.retiredPrerequisites[key]?.getD #[]).map (·.retired)
+  let retired := (r.retiredByHolder[(key.subject, some key.name)]?.getD #[]).map (·.retired)
   let bindingContract := if retired.isEmpty then requirement else
     { requirement with prerequisites := canonical (requirement.prerequisites ++ retired) }
   let parts := #[(BindingEncoding.requirement bindingContract).compress] ++ selected.parts ++
@@ -932,7 +933,7 @@ private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : 
       (evidence.mismatch? req binding).map fun code => issue code evidence.id
         s!"Evidence does not discharge requirement. {evidence.observation.explanation}" }
 
-private def RetiredBlocker.result (blocker : RetiredBlocker α) : Result :=
+private def RetiredBlocker.result (blocker : RetiredBlocker) : Result :=
   { status := .blocked, blockedBy := #[blocker.retired]
     diagnostics := #[issue blocker.code blocker.retired
       "A required obligation was retired from the current registry"] }
@@ -957,7 +958,7 @@ private def Registry.computeResults (r : Registry) : Std.HashMap RequirementKey 
     let prerequisiteResults := external.map fun dependency =>
       results[dependency]?.getD { status := .blocked }
     let retired := component.flatMap fun key =>
-      (r.retiredPrerequisites[key]?.getD #[]).map RetiredBlocker.result
+      (r.retiredByHolder[(key.subject, some key.name)]?.getD #[]).map RetiredBlocker.result
     if !cyclic && retired.isEmpty && prerequisiteResults.all (·.complete) then
       results := results.insert first (localResult first)
       continue
@@ -1043,7 +1044,7 @@ private def conjunct (results : Array Result) : Result := {
   diagnostics := canonical (results.flatMap (·.diagnostics)) }
 
 private def Registry.retiredSubjectRoots (r : Registry) (subject : Subject) : Array Result :=
-  (r.retiredSubjectRequirements[subject]?.getD #[]).map RetiredBlocker.result
+  (r.retiredByHolder[(subject, (none : Option Name))]?.getD #[]).map RetiredBlocker.result
 
 private def Registry.assessmentRoots (r : Registry) (subject : Subject)
     (keys : Array RequirementKey) : Array Result :=
@@ -1229,11 +1230,10 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let vocab := input.vocab.normalized
   let vocabularyIssues := vocab.issues ++ classificationIssues
   unless vocabularyIssues.isEmpty do throw (canonical vocabularyIssues)
-  let input := { input with
+  let input : Input := { input with
     vocab
     baseClassifications := baseClassificationIndex.toArray.qsort (fun a b => compare a.1 b.1 == .lt)
-    retiredPrerequisites := canonical input.retiredPrerequisites
-    retiredSubjectRequirements := canonical input.retiredSubjectRequirements }
+    retiredBlockers := canonical input.retiredBlockers }
   let nodes := values input.nodes
   let documents := values input.documents
   let objects := values input.objects
@@ -1250,18 +1250,15 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let reviewSelectionIndex := (values input.reviewSelections).foldl (fun out selection =>
     out.insert selection.requirement ((out[selection.requirement]?.getD #[]).push selection))
     ({} : Std.HashMap RequirementKey (Array ReviewSelection))
-  let indexBlockers {α : Type} [BEq α] [Hashable α] (blockers : Array (RetiredBlocker α)) :
-      Std.HashMap α (Array (RetiredBlocker α)) :=
-    blockers.foldl (init := {}) fun out blocker =>
-      out.alter blocker.holder fun found => some ((found.getD #[]).push blocker)
-  let retiredKeys := (input.retiredPrerequisites.map (·.retired) ++
-    input.retiredSubjectRequirements.map (·.retired)).foldl (init := ({} : Std.HashSet RequirementKey))
-    (·.insert ·)
+  let mut retiredByHolder : Std.HashMap (Subject × Option Name) (Array RetiredBlocker) := {}
+  let mut retiredKeys : Std.HashSet RequirementKey := {}
+  for blocker in input.retiredBlockers do
+    retiredByHolder := retiredByHolder.alter (blocker.holder, blocker.requirement) fun found =>
+      some ((found.getD #[]).push blocker)
+    retiredKeys := retiredKeys.insert blocker.retired
   let r : Registry := {
     input, effectiveVocab, vocabIndex := effectiveVocab.index
-    retiredPrerequisites := indexBlockers input.retiredPrerequisites
-    retiredSubjectRequirements := indexBlockers input.retiredSubjectRequirements
-    retiredKeys, baseClassificationIndex, reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
+    retiredByHolder, retiredKeys, baseClassificationIndex, reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
     nodeValues := nodes, documentValues := documents, objectValues := objects
     realizationValues := realizations, translationValues := translations
     claimValues := claims, requirementValues := requirements

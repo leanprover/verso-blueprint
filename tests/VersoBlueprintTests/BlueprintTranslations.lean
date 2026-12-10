@@ -1621,8 +1621,8 @@ private def passedTarget : Observation :=
   let control ← registry approved
   expect "the reviewed declaration vouches for the opposite prose before retirement"
     ((control.resultFor parentSubject).complete && control.standingFor (.realization pendingSource) == .linked)
-  let r ← registry { approved with retiredSubjectRequirements := #[
-    ⟨declarationSubject, retired, DiagnosticCode.retiredObligation⟩] }
+  let r ← registry { approved with retiredBlockers := #[
+    ⟨declarationSubject, retired, DiagnosticCode.retiredObligation, none⟩] }
   let blocked (result : Result) :=
     result.status == .blocked && result.blockedBy == #[retired] && hasIssue result DiagnosticCode.retiredObligation
   expect "a retired declaration root blocks its exact owner and target coverage while the review stays current"
@@ -1745,12 +1745,12 @@ private def passedTarget : Observation :=
     translations := base.translations ++ #[
       contribution `unrelated { key := other, kind := .formalization, source := #[pendingSource], target := #[pendingTarget] },
       contribution `corr { key := corr, kind := .correspondence, source := #[pendingSource], target := #[pendingTarget] }]
-    retiredSubjectRequirements := #[
-      ⟨holder, retired, DiagnosticCode.retiredObligation⟩,
-      ⟨.realization pendingSource, retired, DiagnosticCode.retiredObligation⟩,
-      ⟨.claim claim, retired, DiagnosticCode.proofCoverageCorrespondenceDisallowed⟩,
-      ⟨.translation corr, retired, DiagnosticCode.retiredObligation⟩,
-      ⟨holder, retired, DiagnosticCode.retiredObligation⟩] }
+    retiredBlockers := #[
+      ⟨holder, retired, DiagnosticCode.retiredObligation, none⟩,
+      ⟨.realization pendingSource, retired, DiagnosticCode.retiredObligation, none⟩,
+      ⟨.claim claim, retired, DiagnosticCode.proofCoverageCorrespondenceDisallowed, none⟩,
+      ⟨.translation corr, retired, DiagnosticCode.retiredObligation, none⟩,
+      ⟨holder, retired, DiagnosticCode.retiredObligation, none⟩] }
   let checked ← withMockEvidence shared `proofPassed targetCheck passedTarget
   let r ← registry checked
   for subject in #[holder, .realization pendingSource, .claim claim, .translation corr] do
@@ -1761,8 +1761,8 @@ private def passedTarget : Observation :=
     expect "retirement blocks each surviving holder and names the exact retired requirement"
       (result.status == expected && result.blockedBy == #[retired] && hasIssue result code &&
         r.standingFor subject == .unassessed)
-  let claimOnly ← registry { checked with retiredSubjectRequirements :=
-    checked.retiredSubjectRequirements.filter (·.holder == .claim claim) }
+  let claimOnly ← registry { checked with
+    retiredBlockers := checked.retiredBlockers.filter (·.holder == .claim claim) }
   expect "a retired claim root blocks its parent correspondence without a retired parent root"
     ((claimOnly.coverageResult formalizationKey).any (·.complete) &&
       (claimOnly.correspondenceResult formalizationKey).any (fun result => result.status == .blocked &&
@@ -1770,7 +1770,7 @@ private def passedTarget : Observation :=
       (claimOnly.resultFor holder).status == .blocked && !claimOnly.isLinkedRealization pendingSource)
   let withoutClaim ← registry { checked with
     claims := #[]
-    retiredSubjectRequirements := checked.retiredSubjectRequirements.filter (·.holder != .claim claim) }
+    retiredBlockers := checked.retiredBlockers.filter (·.holder != .claim claim) }
   expect "a retired direct subject requirement gates coverage on a contractless formalization"
     ((withoutClaim.coverageResult formalizationKey).any (fun result => result.status == .blocked &&
       result.blockedBy == #[retired]) && (withoutClaim.correspondenceResult formalizationKey).isNone)
@@ -1783,27 +1783,29 @@ private def passedTarget : Observation :=
         result.status == .blocked && result.blockedBy == #[retired]) &&
       !reviewed.isLinkedRealization pendingSource)
   let reversed ← registry (reverseInput checked)
-  expect "the retired tables normalize without blocking an unrelated relation with the same checked target"
-    (r.contributions.retiredSubjectRequirements.size == 4 &&
-      r.contributions.retiredSubjectRequirements == reversed.contributions.retiredSubjectRequirements &&
+  expect "retired blockers normalize without blocking an unrelated relation with the same checked target"
+    (r.contributions.retiredBlockers.size == 4 &&
+      r.contributions.retiredBlockers == reversed.contributions.retiredBlockers &&
       (r.resultFor (.translation other)).complete && (r.resultFor (.realization pendingTarget)).complete)
   let dependent : RequirementKey := ⟨.realization pendingSource, `dependsOnProof⟩
+  let direct := { retired with name := `directRoot }
   let closure := { base with
     realizations := base.realizations.map fun c => if c.value.key == pendingSource then
       { c with value.required := #[dependent] } else c
     requirements := base.requirements.push (contribution `dependent {
       key := dependent, expected := .check `mock_target, prerequisites := #[targetCheck] })
-    retiredPrerequisites := #[
-      ⟨targetCheck, retired, DiagnosticCode.retiredObligation⟩,
-      ⟨targetCheck, retired, DiagnosticCode.retiredObligation⟩] }
+    retiredBlockers := #[
+      ⟨targetCheck.subject, retired, DiagnosticCode.retiredObligation, some targetCheck.name⟩,
+      ⟨targetCheck.subject, retired, DiagnosticCode.retiredObligation, some targetCheck.name⟩,
+      ⟨targetCheck.subject, direct, DiagnosticCode.retiredObligation, none⟩] }
   let closure ← withMockEvidence (← withMockEvidence closure `proofPassed targetCheck passedTarget)
     `dependentPassed dependent passedTarget
   let r ← registry closure
   expect "retired prerequisites block local passes and propagate the retired identity transitively"
-    (r.contributions.retiredPrerequisites.size == 1 &&
+    (r.contributions.retiredBlockers.size == 2 && (r.resultFor targetCheck.subject).blockedBy.contains direct &&
       #[targetCheck, dependent].all fun key =>
         let result := r.resultForRequirement key
-        (r.localResult key).complete && result.status == .blocked && result.blockedBy.contains retired &&
+        (r.localResult key).complete && result.status == .blocked && result.blockedBy.contains retired && !result.blockedBy.contains direct &&
           result.diagnostics.any (fun d => d.code == DiagnosticCode.retiredObligation &&
             d.subject == (toJson retired).compress) && r.standingFor key.subject == .unassessed)
 
@@ -1814,7 +1816,7 @@ private def passedTarget : Observation :=
   let withoutPrereqs ← withMockEvidence base `approval portReview mockReview
   let original ← registry withoutPrereqs
   let retire (input : Input) (retired : RequirementKey) : Input :=
-    { input with retiredPrerequisites := #[⟨portReview, retired, DiagnosticCode.retiredObligation⟩] }
+    { input with retiredBlockers := #[⟨portReview.subject, retired, DiagnosticCode.retiredObligation, some portReview.name⟩] }
   let withRetired ← registry (retire withoutPrereqs q)
   let replaced ← registry (retire withoutPrereqs q₂)
   expect "adding or replacing a retired prerequisite changes the exact v6 binding"
@@ -2314,8 +2316,8 @@ private def allStandings : Array Standing :=
       !rProves.linkedRealizations.contains provesStmtKey)
 
   let retiredProof : RequirementKey := ⟨.translation provesRelKey, `retiredReview⟩
-  let rRetiredProves ← registry { provesEv with retiredSubjectRequirements := #[
-    ⟨.translation provesRelKey, retiredProof, DiagnosticCode.retiredObligation⟩] }
+  let rRetiredProves ← registry { provesEv with retiredBlockers := #[
+    ⟨.translation provesRelKey, retiredProof, DiagnosticCode.retiredObligation, none⟩] }
   let provesResult := rRetiredProves.resultFor (.translation provesRelKey)
   expect "native own-type support cannot clear a retired proves obligation"
     ((rRetiredProves.localResult provesRelReq).complete && provesResult.status == .blocked &&

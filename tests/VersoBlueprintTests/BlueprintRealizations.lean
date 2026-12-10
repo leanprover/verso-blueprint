@@ -180,8 +180,7 @@ def reverseInput (input : Input) : Input := { input with
   requirements := input.requirements.reverse, evidence := input.evidence.reverse
   bindingInputs := input.bindingInputs.reverse, reviewSelections := input.reviewSelections.reverse
   vocab := ⟨input.vocab.entries.reverse.map fun entry => { entry with roles := entry.roles.reverse }⟩
-  retiredPrerequisites := input.retiredPrerequisites.reverse
-  retiredSubjectRequirements := input.retiredSubjectRequirements.reverse
+  retiredBlockers := input.retiredBlockers.reverse
   baseClassifications := input.baseClassifications.reverse.map fun (base, roles) => (base, roles.reverse) }
 
 def replay (input : Input) : Input := { input with

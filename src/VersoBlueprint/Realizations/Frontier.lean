@@ -142,9 +142,7 @@ private def citationCheck (r : Registry) (roles : Policies.DestinationRoleFlags)
 /-- Compute readiness once from admitted facts. Traversal and query code only
 follow exact keys and present these decisions. -/
 def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet RequirementKey)
-    (owners : Std.HashMap TranslationKey Policies.Obligation := {})
-    (roles : Policies.DestinationRoles := Policies.destinationRoles
-      r.contributions.baseClassifications {} r.nodes r.realizations) : Snapshot := Id.run do
+    (owners : Std.HashMap TranslationKey Policies.Obligation) (roles : Policies.DestinationRoles) : Snapshot := Id.run do
   let bySource := (uses.mapIdx (fun i edge => (i, edge))).foldl
     (init := ({} : Std.HashMap RealizationKey (Array (Nat × UseEdge)))) fun out (i, edge) =>
       if edge.edgePurpose == .citation then
