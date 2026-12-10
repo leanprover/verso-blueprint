@@ -34,11 +34,27 @@ def apiStability : String := "unstable"
 def responseJson (fields : List (String × Json)) : Json :=
   Json.mkObj (("apiStability", Json.str apiStability) :: fields)
 
+private def isHtmlMultiDir (site : FilePath) : Bool :=
+  match site.components.reverse.dropWhile (fun seg => seg.isEmpty || seg == ".") with
+  | "html-multi" :: _ => true
+  | _ => false
+
 def htmlDirForSite (site : FilePath) : IO FilePath := do
   if ← (site / "-verso-data" / Informal.PreviewManifest.manifestFilename).pathExists then
     pure site
+  else if ← (site / "html-multi" / "-verso-data" / Informal.PreviewManifest.manifestFilename).pathExists then
+    pure (site / "html-multi")
+  else if isHtmlMultiDir site then
+    pure site
   else
     pure (site / "html-multi")
+
+def formatSiteArtifactPath (path : FilePath) : IO String := do
+  if path.isAbsolute then
+    pure path.toString
+  else
+    let cwd ← IO.currentDir
+    pure s!"{path} (resolved: {cwd / path})"
 
 def dataDirForSite (site : FilePath) : IO FilePath := do
   pure ((← htmlDirForSite site) / "-verso-data")

@@ -391,7 +391,8 @@ private def readManifestWith
     (read : FilePath → IO ManifestFile) (site : FilePath) : IO ManifestFile := do
   let manifestPath ← manifestPathForSite site
   unless ← manifestPath.pathExists do
-    throw <| IO.userError s!"missing Blueprint manifest at {manifestPath}; run `lake exe vbp build` first"
+    let displayPath ← formatSiteArtifactPath manifestPath
+    throw <| IO.userError s!"missing Blueprint manifest at {displayPath}; run `lake exe vbp build` first"
   read manifestPath
 
 def readManifestForSite (site : FilePath) : IO ManifestFile :=
@@ -404,7 +405,8 @@ def readManifestForQuery (site : FilePath) : IO ManifestFile :=
 def readHtmlCacheForSite (site : FilePath) : IO HtmlCacheFile := do
   let htmlCachePath ← htmlCachePathForSite site
   unless ← htmlCachePath.pathExists do
-    throw <| IO.userError s!"missing Blueprint HTML cache at {htmlCachePath}; run `lake exe vbp build` first"
+    let displayPath ← formatSiteArtifactPath htmlCachePath
+    throw <| IO.userError s!"missing Blueprint HTML cache at {displayPath}; run `lake exe vbp build` first"
   Informal.PreviewManifest.HtmlCache.readFile htmlCachePath
 
 def readPersistedGeneratedData (site : FilePath) : IO PersistedGeneratedData := do

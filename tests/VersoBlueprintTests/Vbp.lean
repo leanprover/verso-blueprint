@@ -4062,5 +4062,53 @@ end TypedFrontier
   unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--state", "--owner", "--tag", "--kind"] &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
     throw <| IO.userError "Unexpected querySelectorValueOptions metadata"
+  -- `vbp discover` top-level module guess must handle bare `import Blueprint`,
+  -- qualified `import Pkg.Blueprint`, and `%doc ...` (with `%doc` taking precedence).
+  unless VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "import VersoBlueprint\nimport Blueprint\ndef main := blueprintMain\n" == some "Blueprint" &&
+      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "import Foo.Blueprint\ndef main := blueprintMain\n" == some "Foo.Blueprint" &&
+      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "import Blueprint\ndef main := blueprintMain (%doc Custom.Manual)\n" == some "Custom.Manual" &&
+      VersoBlueprint.Vbp.Main.topLevelBlueprintModuleFromSource?
+        "import VersoBlueprint\ndef main := pure 0\n" == none do
+    throw <| IO.userError "Unexpected topLevelBlueprintModuleFromSource? results"
+  -- Missing `--site` diagnostics must not double `html-multi/html-multi` and must include
+  -- the resolved absolute path for relative `--site` arguments, while a valid nested
+  -- `html-multi/html-multi` output root (from `vbp build --output html-multi`) still resolves.
+  let missingRelSite := System.FilePath.mk "_out" / "missing-vbp-site" / "html-multi"
+  let missingRelSiteSlash := System.FilePath.mk s!"{missingRelSite}/"
+  let htmlMultiNoDouble ← VersoBlueprint.Vbp.htmlDirForSite missingRelSite
+  let htmlMultiSlash ← VersoBlueprint.Vbp.htmlDirForSite missingRelSiteSlash
+  unless htmlMultiNoDouble == missingRelSite && htmlMultiSlash == missingRelSiteSlash do
+    throw <| IO.userError s!"htmlDirForSite unexpectedly doubled html-multi: {htmlMultiNoDouble}, {htmlMultiSlash}"
+  let expectedRelManifest := missingRelSite / "-verso-data" / Informal.PreviewManifest.manifestFilename
+  let doubledHtmlMulti := (System.FilePath.mk "html-multi" / "html-multi").toString
+  let (missingCheckOut, missingCheckCode) ← IO.FS.withIsolatedStreams
+    (VersoBlueprint.Vbp.Main.main ["check", "--site", missingRelSite.toString])
+  unless missingCheckCode == 1 &&
+      missingCheckOut.contains s!"missing Blueprint manifest at {expectedRelManifest}" &&
+      !missingCheckOut.contains doubledHtmlMulti &&
+      missingCheckOut.contains "(resolved: " do
+    throw <| IO.userError s!"Unexpected missing manifest error for html-multi site: code={missingCheckCode}, out={missingCheckOut}"
+  IO.FS.withTempDir fun tmpDir => do
+    let absMissingSite := tmpDir / "does-not-exist-vbp-abs-site"
+    let expectedAbsManifest := absMissingSite / "html-multi" / "-verso-data" / Informal.PreviewManifest.manifestFilename
+    let (absMissingOut, absMissingCode) ← IO.FS.withIsolatedStreams
+      (VersoBlueprint.Vbp.Main.main ["check", "--site", absMissingSite.toString])
+    unless absMissingCode == 1 &&
+        absMissingOut.contains s!"missing Blueprint manifest at {expectedAbsManifest};" &&
+        !absMissingOut.contains "(resolved: " do
+      throw <| IO.userError s!"Unexpected missing manifest error for absolute site: code={absMissingCode}, out={absMissingOut}"
+    -- A valid output root named `html-multi` containing a nested `html-multi/-verso-data/blueprint-manifest.json`
+    -- (from `vbp build --output html-multi`) must still resolve to its nested `html-multi` directory.
+    let nestedRoot := tmpDir / "html-multi"
+    let nestedHtmlDir := nestedRoot / "html-multi"
+    let nestedDataDir := nestedHtmlDir / "-verso-data"
+    IO.FS.createDirAll nestedDataDir
+    IO.FS.writeFile (nestedDataDir / Informal.PreviewManifest.manifestFilename) "{}"
+    let resolvedNested ← VersoBlueprint.Vbp.htmlDirForSite nestedRoot
+    unless resolvedNested == nestedHtmlDir do
+      throw <| IO.userError s!"htmlDirForSite hid valid nested html-multi site: expected {nestedHtmlDir}, got {resolvedNested}"
 
 end Verso.VersoBlueprintTests.Vbp

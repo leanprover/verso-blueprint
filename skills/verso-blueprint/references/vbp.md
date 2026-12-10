@@ -81,6 +81,7 @@ exact local flag surface.
 `serve` serves an already-built site from `<site>/html-multi` (or `<site>` directly when `<site>/-verso-data/blueprint-manifest.json` exists) without forcing a rebuild. It defaults to `--site _out/site` and shares the same port selection behavior (`--port <n>` pins a fixed TCP port; omitting `--port` tries `8000` then falls back to an available port). If the HTML directory does not exist, `serve` exits nonzero and instructs you to run `lake exe vbp build` first.
 
 `discover`, `query`, and `check` print compact JSON to stdout on success.
+When running repeated `query` or `check` calls in an already-built project (especially inside scripts or agent pipelines that require empty stderr and clean JSON), invoke the compiled `vbp` binary directly (for example `.lake/packages/VersoBlueprint/.lake/build/bin/vbp query --site _out/site ...`) instead of `lake exe vbp`, which replays dependency build warnings to stderr and adds Lake startup overhead. Note that `discover` on `.lean` lakefiles still needs a Lake environment (`lake env ...` or `lake exe vbp discover`).
 `build` streams the attached Lake/generator stdout and stderr. If the generator
 run fails, `vbp` writes `vbp build: generator run failed ...` to stderr and
 exits nonzero.
