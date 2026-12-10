@@ -13,7 +13,6 @@ import VersoBlueprint.TraversalIndex
 namespace Informal.HoverRender
 
 open Lean
-open Verso.Output.Html
 
 /--
 Preview visibility behavior:
@@ -145,16 +144,16 @@ def templatePreviewRoot
       attrs := attrs.push ("aria-label", ariaLabel)
     pure (attrs ++ extraTriggerAttrs)
   let templateAttrs := #[("class", templateClass), (keyAttr, key)]
-  {{
-    <span {{rootAttrs}}>
-      <span {{triggerAttrs}}>
-        {{trigger}}
+  html%{
+    <span {...rootAttrs}>
+      <span {...triggerAttrs}>
+        {trigger}
       </span>
-      <template {{templateAttrs}}>
-        {{body}}
+      <template {...templateAttrs}>
+        {body}
       </template>
     </span>
-  }}
+  }
 
 def summaryPreviewWrap
     (labelNode : Verso.Output.Html)
@@ -171,11 +170,11 @@ def summaryPreviewWrap
           attrs := attrs.push ("data-bp-preview-key", previewKey)
         pure attrs
       .element "span" attrs labelNode
-  | none => {{
+  | none => html%{
       <span class="bp_summary_preview_wrap">
-        {{labelNode}}
+        {labelNode}
       </span>
-    }}
+    }
 
 /--
 All attributes needed to bind one inline preview trigger to its runtime panel.

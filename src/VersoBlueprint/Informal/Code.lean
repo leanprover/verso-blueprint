@@ -113,7 +113,6 @@ block_extension Block.informalCode (data : InlineCodeData) where
   extraJs := ([] : List String)
   toHtml :=
     open Verso.Doc.Html in
-    open Verso.Output.Html in
     some <| fun _goI goB id data blocks => do
       let some cdata ← ExtensionDecode.decode? (α := InlineCodeData) data
           (fun _ => s!"Malformed data: {data}")
@@ -134,12 +133,12 @@ block_extension Block.informalCode (data : InlineCodeData) where
       let panelAttrs := attrs.push ("data-bp-proof-fold", if foldProofs then "on" else "off")
       let origin ← inlineCodeOrigin cdata
       let code : Output.Html := .seq (← blocks.mapM goB)
-      let panelBody := {{
+      let panelBody := html%{
         <div class="bp_inline_code_rows">
-          <div class="bp_inline_code_body">{{code}}</div>
-          <span class="bp_inline_code_end">{{origin}}</span>
+          <div class="bp_inline_code_body">{code}</div>
+          <span class="bp_inline_code_end">{origin}</span>
         </div>
-      }}
+      }
       pure <| mkCodePanel panelHeader panelSummary.summaryTitle panelSummary.indicator panelBody panelAttrs
         (folded := foldCodeBlock) (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
 

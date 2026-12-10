@@ -28,7 +28,6 @@ namespace RelatedPanel
 open Lean
 open Verso
 open Verso.Genre Manual
-open Verso.Output.Html
 
 private def resolveStoredGroupData?
     (state : TraverseState) (label : Data.Label) : Option GroupBlockData :=
@@ -480,10 +479,9 @@ key depends on resource availability.
 -/
 def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelEntry)
     (renderPreview : PreviewResources.Render := PreviewResources.immediate) : Output.Html :=
-  open Verso.Output.Html in
   let listed := (entries.filter (!·.current)).size
   if listed == 0 then
-    {{<span class={{cfg.emptyChipClass}} title={{cfg.chipTitle 0}}>{{.text (cfg.chipText 0)}}</span>}}
+    html%{<span class={cfg.emptyChipClass} title={cfg.chipTitle 0}>{.text (cfg.chipText 0)}</span>}
   else
     let selectedEntry? := selectedPanelEntry? cfg entries
     let rowData := jsonArrayHtml (entries.map (panelEntryDataHtml cfg renderPreview selectedEntry?))
@@ -494,13 +492,13 @@ def renderPanel (cfg : PanelConfig) (owner : PanelOwner) (entries : Array PanelE
       ("data-bp-relation-title", owner.title),
       ("data-bp-relation-label", Data.Label.publicString owner.label)
     ] ++ (cfg.note?.map (("data-bp-relation-note", ·))).toArray
-    .element "div" wrapAttrs {{
-      <button type="button" class={{cfg.chipClass}} title={{cfg.chipTitle listed}}
-          "aria-haspopup"="dialog" "aria-expanded"="false">
-        {{.text (cfg.chipText listed)}}
+    .element "div" wrapAttrs html%{
+      <button type="button" class={cfg.chipClass} title={cfg.chipTitle listed}
+          aria-haspopup="dialog" aria-expanded="false">
+        {.text (cfg.chipText listed)}
       </button>
-      <script type="application/json" class="bp-relation-entries">{{rowData}}</script>
-    }}
+      <script type="application/json" class="bp-relation-entries">{rowData}</script>
+    }
 
 private def blockOwner (state : TraverseState) (data : BlockData) : PanelOwner :=
   let reference := RenderingResolution.referenceOfData state data

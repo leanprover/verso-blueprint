@@ -84,7 +84,7 @@ def fallbackGraphControlId (id : Verso.Multi.InternalId) (suffix : String) : Str
 def graphAssetBundle : BlueprintAssetBundle :=
   previewPanelAssetBundle (cssExtras := [graphCss])
 
-open Verso Genre Manual Doc.Html Output.Html in
+open Verso Genre Manual Doc.Html in
 private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.InternalId)
     (options : GraphOptions) (previewMode : Informal.HoverRender.PreviewMode)
     (previewPlacement : Informal.HoverRender.PreviewPlacement) (publicGraphData : GraphData) : Output.Html :=
@@ -92,53 +92,53 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
       let publicGraphDataJson : String := Lean.Json.compress (toJson publicGraphData)
       let graphVariants := publicGraphData.variants
       let graphVariantOptions : Array Output.Html :=
-        graphVariants.map fun variant => {{
-          <option value={{variant.key}}>{{variant.label}}</option>
-        }}
+        graphVariants.map fun variant => html%{
+          <option value={variant.key}>{variant.label}</option>
+        }
       let graphLegendHtml : Array Output.Html := publicGraphData.legends.map fun legend =>
         let legendGroupHtml : Array Output.Html :=
           legend.groups.map fun group =>
             let summaryHtml : Output.Html :=
               match group.summary? with
-              | some summary => {{
+              | some summary => html%{
                   <p class="bp_graph_legend_group_summary">
-                    {{.raw summary}}
+                    {.raw summary}
                   </p>
-                }}
+                }
               | Option.none => .empty
             let itemHtml : Array Output.Html :=
               group.items.map fun item =>
                 match item.swatch? with
-                | some swatch => {{
+                | some swatch => html%{
                     <span class="bp_graph_legend_item">
-                      <span class="bp_graph_legend_swatch" "style"={{swatch.inlineStyle}}></span>
-                      {{.raw item.label}}
+                      <span class="bp_graph_legend_swatch" style={swatch.inlineStyle}></span>
+                      {.raw item.label}
                     </span>
-                  }}
-                | Option.none => {{
+                  }
+                | Option.none => html%{
                     <span class="bp_graph_legend_item">
-                      {{.raw item.label}}
+                      {.raw item.label}
                     </span>
-                  }}
-            {{
+                  }
+            html%{
               <section class="bp_graph_legend_group">
                 <div class="bp_graph_legend_group_header">
-                  <span class="bp_graph_legend_group_title">{{.raw group.title}}</span>
-                  {{summaryHtml}}
+                  <span class="bp_graph_legend_group_title">{.raw group.title}</span>
+                  {summaryHtml}
                 </div>
                 <div class="bp_graph_legend_items">
-                  {{itemHtml}}
+                  {itemHtml}
                 </div>
               </section>
-            }}
+            }
         let attrs := #[("class", "bp_graph_legend"), ("data-bp-legend-kind", legend.kind)]
         let attrs := if legend.kind == "full" then attrs else attrs.push ("hidden", "")
-        {{
-          <div {{attrs}}>
-            <p class="bp_graph_legend_note">{{.raw legend.note}}</p>
-            {{legendGroupHtml}}
+        html%{
+          <div {...attrs}>
+            <p class="bp_graph_legend_note">{.raw legend.note}</p>
+            {legendGroupHtml}
           </div>
-        }}
+        }
       let graphHtmlAttrs := s.htmlId id
       let graphControlId (suffix : String) : String :=
         match graphHtmlAttrs.findSome? fun
@@ -156,35 +156,35 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
       let graphDirectionOptions : Array Output.Html :=
         allGraphDirections.map fun direction =>
           if direction == options.direction then
-            {{ <option value={{direction.rankdir}} selected>{{direction.rankdir}}</option> }}
+            html%{<option value={direction.rankdir} selected>{direction.rankdir}</option>}
           else
-            {{ <option value={{direction.rankdir}}>{{direction.rankdir}}</option> }}
+            html%{<option value={direction.rankdir}>{direction.rankdir}</option>}
       let graphPackChecked : Array (String × String) :=
         if options.pack then #[("checked", "checked")] else #[]
       let graphPackDefault : String := if options.pack then "true" else "false"
       let previewModeDefault : String := previewMode.dataValue
       let graphPreviewModeOptions : Array Output.Html := #[
         if previewMode == .pinned then
-          {{ <option value="pinned" selected>"Click to pin"</option> }}
+          html%{<option value="pinned" selected>Click to pin</option>}
         else
-          {{ <option value="pinned">"Click to pin"</option> }},
+          html%{<option value="pinned">Click to pin</option>},
         if previewMode == .hover then
-          {{ <option value="hover" selected>"Hover"</option> }}
+          html%{<option value="hover" selected>Hover</option>}
         else
-          {{ <option value="hover">"Hover"</option> }}
+          html%{<option value="hover">Hover</option>}
       ]
       let previewPlacementDefault : String := previewPlacement.dataValue
       let graphPreviewPlacementOptions : Array Output.Html := #[
         if previewPlacement == .docked then
-          {{ <option value="docked" selected>"Docked"</option> }}
+          html%{<option value="docked" selected>Docked</option>}
         else
-          {{ <option value="docked">"Docked"</option> }},
+          html%{<option value="docked">Docked</option>},
         if previewPlacement == .anchored then
-          {{ <option value="anchored" selected>"Near node"</option> }}
+          html%{<option value="anchored" selected>Near node</option>}
         else
-          {{ <option value="anchored">"Near node"</option> }}
+          html%{<option value="anchored">Near node</option>}
       ]
-      return {{
+      return html%{
         <div class="bp_graph_fullwidth">
           <div class="bp_graph_controls">
             <div class="bp_graph_controls_primary">
@@ -193,13 +193,13 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
                 class="bp_graph_controls_button bp_graph_legend_button"
                 aria-haspopup="dialog"
                 aria-expanded="false"
-                aria-controls={{graphLegendPanelId}}
+                aria-controls={graphLegendPanelId}
               >
-                "Legend"
+                Legend
               </button>
-              <label class="bp_graph_controls_label" for={{graphViewSelectId}}>"View"</label>
-              <select id={{graphViewSelectId}} class="bp_graph_controls_select bp_graph_view_select">
-                {{graphVariantOptions}}
+              <label class="bp_graph_controls_label" for={graphViewSelectId}>View</label>
+              <select id={graphViewSelectId} class="bp_graph_controls_select bp_graph_view_select">
+                {graphVariantOptions}
               </select>
             </div>
             <div class="bp_graph_controls_actions">
@@ -208,73 +208,73 @@ private def renderGraphHtml (s : Verso.Genre.Manual.TraverseState) (id : Multi.I
                 class="bp_graph_controls_button bp_graph_options_button"
                 aria-haspopup="dialog"
                 aria-expanded="false"
-                aria-controls={{graphOptionsPanelId}}
+                aria-controls={graphOptionsPanelId}
               >
-                "Graph options"
+                Graph options
               </button>
             </div>
           </div>
-          <div id={{graphLegendPanelId}} class="bp_graph_legend_popover" hidden>
+          <div id={graphLegendPanelId} class="bp_graph_legend_popover" hidden>
             <div class="bp_graph_legend_popover_header">
-              <span class="bp_graph_legend_popover_title">"Legend"</span>
-              <button type="button" class="bp_graph_legend_popover_close" aria-label="Close legend">"Close"</button>
+              <span class="bp_graph_legend_popover_title">Legend</span>
+              <button type="button" class="bp_graph_legend_popover_close" aria-label="Close legend">Close</button>
             </div>
             <div class="bp_graph_legend_popover_body">
-              {{graphLegendHtml}}
+              {graphLegendHtml}
             </div>
           </div>
-          <div id={{graphOptionsPanelId}} class="bp_graph_options_popover" hidden>
+          <div id={graphOptionsPanelId} class="bp_graph_options_popover" hidden>
             <div class="bp_graph_options_popover_header">
-              <span class="bp_graph_options_popover_title">"Graph options"</span>
-              <button type="button" class="bp_graph_options_popover_close" aria-label="Close graph options">"Close"</button>
+              <span class="bp_graph_options_popover_title">Graph options</span>
+              <button type="button" class="bp_graph_options_popover_close" aria-label="Close graph options">Close</button>
             </div>
             <div class="bp_graph_options_popover_body">
-              <label class="bp_graph_controls_label" for={{graphDirectionSelectId}}>"Direction"</label>
+              <label class="bp_graph_controls_label" for={graphDirectionSelectId}>Direction</label>
               <select
-                id={{graphDirectionSelectId}}
+                id={graphDirectionSelectId}
                 class="bp_graph_controls_select bp_graph_direction_select"
-                data-bp-graph-default-direction={{options.direction.rankdir}}
+                data-bp-graph-default-direction={options.direction.rankdir}
               >
-                {{graphDirectionOptions}}
+                {graphDirectionOptions}
               </select>
-              <label class="bp_graph_option_toggle" for={{graphPackInputId}}>
+              <label class="bp_graph_option_toggle" for={graphPackInputId}>
                 <input
-                  id={{graphPackInputId}}
+                  id={graphPackInputId}
                   type="checkbox"
                   class="bp_graph_pack_input"
-                  data-bp-graph-default-pack={{graphPackDefault}}
-                  {{graphPackChecked}}/>
-                <span>"Pack disconnected components"</span>
+                  data-bp-graph-default-pack={graphPackDefault}
+                  {...graphPackChecked}/>
+                <span>Pack disconnected components</span>
               </label>
-              <label class="bp_graph_controls_label" for={{graphPreviewModeSelectId}}>"Preview"</label>
+              <label class="bp_graph_controls_label" for={graphPreviewModeSelectId}>Preview</label>
               <select
-                id={{graphPreviewModeSelectId}}
+                id={graphPreviewModeSelectId}
                 class="bp_graph_controls_select bp_graph_preview_mode_select"
-                data-bp-graph-default-preview-mode={{previewModeDefault}}
+                data-bp-graph-default-preview-mode={previewModeDefault}
               >
-                {{graphPreviewModeOptions}}
+                {graphPreviewModeOptions}
               </select>
-              <label class="bp_graph_controls_label" for={{graphPreviewPlacementSelectId}}>"Position"</label>
+              <label class="bp_graph_controls_label" for={graphPreviewPlacementSelectId}>Position</label>
               <select
-                id={{graphPreviewPlacementSelectId}}
+                id={graphPreviewPlacementSelectId}
                 class="bp_graph_controls_select bp_graph_preview_placement_select"
-                data-bp-graph-default-preview-placement={{previewPlacementDefault}}
+                data-bp-graph-default-preview-placement={previewPlacementDefault}
               >
-                {{graphPreviewPlacementOptions}}
+                {graphPreviewPlacementOptions}
               </select>
             </div>
           </div>
           <div
             class="bp_graph_canvas"
-            "data-bp-graph-direction"={{options.direction.rankdir}}
-            "data-bp-graph-pack"={{graphPackDefault}}
+            data-bp-graph-direction={options.direction.rankdir}
+            data-bp-graph-pack={graphPackDefault}
           >
             <script type="application/json" class="bp-graph-data">
-              {{.raw s!"{publicGraphDataJson}"}}
+              {.raw publicGraphDataJson}
             </script>
           </div>
         </div>
-      }}
+      }
 
 open Verso Genre Manual Doc.Html in
 /-- Direct rendering uses traversal candidates. Prepared rendering uses the
