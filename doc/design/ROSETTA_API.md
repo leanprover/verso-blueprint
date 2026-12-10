@@ -32,9 +32,10 @@ while keeping live language-server execution in the optional
 Without `--rosetta-bundle`, `blueprintMainWithPreviewData` runs the standard
 Blueprint build and renders unanalyzed foreign panels with their lexical/plain
 fallback. Supplying `--rosetta-bundle` validates the bundle, resolves authored
-Lean modules through explicit `--rosetta-source-dir` and `--rosetta-package-src-dir`
-entries (forwarded automatically by `lake exe vbp build` from Lake's workspace
-metadata), verifies
+Lean modules through explicit `--rosetta-source-dir`, `--rosetta-package-src-dir`,
+or `--rosetta-package-target` entries (`lake exe vbp build` forwards
+`--rosetta-source-dir` and target-scoped `--rosetta-package-target` automatically
+from Lake's workspace metadata), verifies
 declared foreign languages against the bundle's `languageId`, strips host
 filesystem paths from rendered diagnostics and external definition locations, and
 enriches the document before traversal. Use a fresh traversal when supplying a
@@ -65,8 +66,8 @@ Compiled Manuals store relocatable module names, content hashes
 (`VersoRosetta.AuthoredSource`), and compact UTF-16 line-start maps, allowing
 Lake's shared artifact cache to reuse compiled chapters across checkouts.
 Replay resolves authored modules against the active checkout's source
-directories (scoped to each module's compiled Lake package via active library
-source directories),
+directories (scoped to each module's compiled Lake package via Lake target
+ownership for `lean_lib` `roots`/`globs` and `lean_exe` roots),
 verifies each referenced source file against its compiled content hash, and
 matches saved snapshots by `(key, context, kind, text)`
 (`RequestSnapshot.matchesRequest`), so saved bundles stay portable across

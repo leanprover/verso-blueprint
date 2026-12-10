@@ -307,33 +307,8 @@ def check(project: Path, second_project: Path, manual_dir_project: Path, package
         + '[[lean_exe]]\nname = "exec-chapter"\nsrcDir = "cli"\nroot = "ExecChapter"\nsupportInterpreter = true\n'
     )
     # Build bundle resolving from `manual`.
-    (manual_dir_project / "MakeManualBundle.lean").write_text(
-        'import VersoBlueprint\n'
-        'import ReplayFixture.Blueprint\n'
-        'open Lean Rosetta Informal.RosettaReplay\n'
-        'def main (args : List String) : IO UInt32 := do\n'
-        '  let [out] := args | return 2\n'
-        '  let dirs ← defaultReplaySourceDirs #["manual"]\n'
-        '  let resolve ← IO.ofExcept (← (resolveBlueprintModuleSources dirs ReplayFixture.blueprintDocument.text).run)\n'
-        '  let reqs ← IO.ofExcept (collectRosettaRequests resolve ReplayFixture.blueprintDocument.text)\n'
-        '  let mut bundle : Bundle := { contexts := #[], requests := #[] }\n'
-        '  for req in reqs do\n'
-        '    let lang := if req.context.startsWith "rust" then "rust" else "coq"\n'
-        '    let diag : Lsp.Diagnostic := { range := ⟨⟨0, 0⟩, ⟨0, 1⟩⟩, message := "Saved Rosetta fixture diagnostic" }\n'
-        '    bundle := { bundle with requests := bundle.requests.push {\n'
-        '      key := req.key, context := req.context, kind := req.kind, text := req.text,\n'
-        '      languageId := lang, tokens := .ok #[],\n'
-        '      diagnostics := if req.kind == .code then #[diag] else #[], queries := #[] } }\n'
-        '    unless bundle.contexts.any (·.key == req.context) do\n'
-        '      bundle := { bundle with contexts := bundle.contexts.push {\n'
-        '        key := req.context, languageId := lang, diagnosticCoverage := "manual",\n'
-        '        completion := .null, generatedDiagnostics := #[] } }\n'
-        '  IO.FS.writeFile out (toJson bundle).compress\n'
-        '  return 0\n'
-    )
     lake(manual_dir_project, "build", "replay-main")
-    lake(manual_dir_project, "lean", "MakeManualBundle.lean", "--", "--run",
-         "MakeManualBundle.lean", "manual-bundle.json")
+    replay_exe(manual_dir_project, "fixture-bundle", "manual-bundle.json", "manual")
     lake(manual_dir_project, "exe", "vbp", "build",
          "--rosetta-bundle", "manual-bundle.json", "--output", "manual-site")
     assert MARKER in (manual_dir_project / "manual-site/html-multi/index.html").read_text()

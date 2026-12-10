@@ -19,14 +19,14 @@ private def fixtureLanguageId (context : String) : String :=
   else "fixture"
 
 private def resolveFixtureSources (part : Verso.Doc.Part Verso.Genre.Manual)
-    (srcDirs : Array System.FilePath := #[]) : IO VersoRosetta.SourceResolver := do
-  let dirs ← defaultReplaySourceDirs srcDirs
+    (srcDir : System.FilePath := ".") : IO VersoRosetta.SourceResolver := do
+  let dirs ← defaultReplaySourceDirs (if srcDir == "." then #[] else #[srcDir])
   IO.ofExcept (← (resolveBlueprintModuleSources dirs part
-    (packageSrcDirs := #[("RosettaReplayFixture", ".")])).run)
+    (packageSrcDirs := #[("RosettaReplayFixture", srcDir)])).run)
 
 private def fixtureBundleFor (part : Verso.Doc.Part Verso.Genre.Manual)
-    (srcDirs : Array System.FilePath := #[]) : IO Bundle := do
-  let resolve ← resolveFixtureSources part srcDirs
+    (srcDir : System.FilePath := ".") : IO Bundle := do
+  let resolve ← resolveFixtureSources part srcDir
   let requests ← IO.ofExcept (collectRosettaRequests resolve part)
   let mut bundle : Bundle := { contexts := #[], requests := #[] }
   for request in requests do
@@ -69,10 +69,19 @@ private def withCppLanguageId (bundle : Bundle) (langId : String) : Bundle :=
     contexts := bundle.contexts.map fun c =>
       if c.key.startsWith "cpp" then { c with languageId := langId } else c }
 
+private def runDoc (doc : Informal.BlueprintDocument) (args : List String) : IO UInt32 :=
+  Informal.PreviewManifest.blueprintMainWithPreviewData doc.text args
+    (extensionImpls := by exact extension_impls%)
+    (config := { emitTeX := true }) (model := doc.model)
+    (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["fixture-bundle", path] =>
     IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintDocument.text)).compress
+    return 0
+  | ["fixture-bundle", path, srcDir] =>
+    IO.FS.writeFile path (toJson (← fixtureBundleFor ReplayFixture.blueprintDocument.text srcDir)).compress
     return 0
   | ["foreign-panels-plan", path] =>
     let part := ReplayFixture.foreignPanelsDocument.text
@@ -106,27 +115,7 @@ def main (args : List String) : IO UInt32 := do
     let _ ← IO.ofExcept (enrichWithRosetta resolve bundle part)
     IO.FS.writeFile path (toJson bundle).compress
     return 0
-  | "foreign-only" :: rest =>
-    let doc := ReplayFixture.foreignOnlyDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text rest
-      (extensionImpls := by exact extension_impls%)
-      (config := { emitTeX := true }) (model := doc.model)
-      (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
-  | "foreign-panels" :: rest =>
-    let doc := ReplayFixture.foreignPanelsDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text rest
-      (extensionImpls := by exact extension_impls%)
-      (config := { emitTeX := true }) (model := doc.model)
-      (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
-  | "grafted" :: rest =>
-    let doc := ReplayFixture.graftedBlueprintDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text rest
-      (extensionImpls := by exact extension_impls%)
-      (config := { emitTeX := true }) (model := doc.model)
-      (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
-  | _ =>
-    let doc := ReplayFixture.blueprintDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text args
-      (extensionImpls := by exact extension_impls%)
-      (config := { emitTeX := true }) (model := doc.model)
-      (rosettaPackageSrcDirs := #[("RosettaReplayFixture", ".")])
+  | "foreign-only" :: rest => runDoc ReplayFixture.foreignOnlyDocument rest
+  | "foreign-panels" :: rest => runDoc ReplayFixture.foreignPanelsDocument rest
+  | "grafted" :: rest => runDoc ReplayFixture.graftedBlueprintDocument rest
+  | _ => runDoc ReplayFixture.blueprintDocument args

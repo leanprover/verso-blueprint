@@ -42,9 +42,8 @@ block_extension Block.informalForeignCode (data : Informal.ForeignCode.InlineCod
       let _ ← Verso.Genre.Manual.externalTag id path
         s!"--informal-foreign-code-{cdata.label}-{cdata.origin}-{cdata.language}-{cdata.role}"
       modify fun s =>
-        Informal.TraversalIndex.ForeignInlineCode.saveId s
+        let s := Informal.TraversalIndex.ForeignInlineCode.saveId s
           cdata.label cdata.origin cdata.language cdata.role id
-      modify fun s =>
         Informal.TraversalIndex.ForeignInlineCode.saveData s
           cdata.label cdata.origin cdata.language cdata.role cdata
       pure none
@@ -115,22 +114,8 @@ instance : FromArgs ForeignCodeConfig m where
   fromArgs := ForeignCodeConfig.parse
 
 def GenericForeignCodeConfig.parse : ArgParse m GenericForeignCodeConfig :=
-  (fun (labelArg : Verso.ArgParse.WithSyntax String) language display role origin context key =>
-    {
-      label := LabelNameParsing.parse labelArg.val
-      role
-      origin
-      context
-      key
-      language
-      display
-    }) <$> .positional `label (.withSyntax .string)
-      <*> .named' `language false
-      <*> .named' `display true
-      <*> .named' `role true
-      <*> .named' `origin true
-      <*> .named' `context true
-      <*> .named' `key true
+  (fun toForeignCodeConfig language display => { toForeignCodeConfig, language, display }) <$>
+    ForeignCodeConfig.parse <*> .named' `language false <*> .named' `display true
 
 instance : FromArgs GenericForeignCodeConfig m where
   fromArgs := GenericForeignCodeConfig.parse
@@ -143,77 +128,63 @@ private def parseNonEmptyName (field raw : String) : DocElabM Name := do
   let parsed := trimmed.toName
   return if parsed.isAnonymous then LabelNameParsing.parse trimmed else parsed
 
-private def defaultDisplayLanguage (language : String) : String :=
-  match language.toLower with
-  | "rust" => "Rust"
-  | "rocq" | "coq" => "Rocq"
-  | "c" => "C"
-  | "cpp" | "c++" => "C++"
-  | "isabelle" => "Isabelle"
-  | other => other
-
 private def foreignCodeImpl
-    (language : Name) (displayLanguage : String) : CodeBlockExpanderOf ForeignCodeConfig
-  | cfg, contents => do
-    let role ← match cfg.role with
-      | some raw => parseNonEmptyName "role" raw
-      | none => pure `implementation
-    let origin ← match cfg.origin with
-      | some raw => parseNonEmptyName "origin" raw
-      | none => liftM <| Environment.sourceProject
-    let rosetta? ← match cfg.context, cfg.key with
-      | none, some _ =>
-          throwError "Foreign code block '(key := ...)' requires '(context := ...)'"
-      | none, none => pure none
-      | some rawCtx, key? =>
-          let ctx := rawCtx.trimAscii.toString
-          if ctx.isEmpty then
-            throwError "Foreign code block '(context := ...)' must be non-empty"
-          let key := match key? with
-            | some rawKey => rawKey.trimAscii.toString
-            | none => Informal.ForeignCode.indexKey cfg.label origin language role
-          if key.isEmpty then
-            throwError "Foreign code block '(key := ...)' must be non-empty"
-          let pending ← VersoRosetta.pendingCodeRequest { key? := some key, context := ctx } contents
-          pure (some pending)
-    let raw := contents.getVersoCodeBlock
-    let data : Informal.ForeignCode.InlineCodeData := {
-      label := cfg.label
-      origin
-      language
-      displayLanguage
-      role
-      raw
-      foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
-      rosetta?
-    }
-    let fenceRef ← getRef
-    let sourceText := SourceData.originalCodeBlockText? contents
-    let source ← liftM <| Environment.sourceAt cfg.label origin (some role) (some language) language
-      (.text raw sourceText) fenceRef
-    let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source] }
-      | ``(Block.concat #[])
-    ``(Block.other (Block.informalForeignCode $(quote data)) #[])
+    (language : Name) (displayLanguage : String)
+    (profileTag : String := language.toString (escape := false)) :
+    CodeBlockExpanderOf ForeignCodeConfig
+  | cfg, contents =>
+    Profile.withDocElab "code_block" profileTag do
+      let role ← match cfg.role with
+        | some raw => parseNonEmptyName "role" raw
+        | none => pure `implementation
+      let origin ← match cfg.origin with
+        | some raw => parseNonEmptyName "origin" raw
+        | none => liftM <| Environment.sourceProject
+      let rosetta? ← match cfg.context, cfg.key with
+        | none, some _ =>
+            throwError "Foreign code block '(key := ...)' requires '(context := ...)'"
+        | none, none => pure none
+        | some rawCtx, key? =>
+            let ctx := rawCtx.trimAscii.toString
+            if ctx.isEmpty then
+              throwError "Foreign code block '(context := ...)' must be non-empty"
+            let key := match key? with
+              | some rawKey => rawKey.trimAscii.toString
+              | none => Informal.ForeignCode.indexKey cfg.label origin language role
+            if key.isEmpty then
+              throwError "Foreign code block '(key := ...)' must be non-empty"
+            let pending ← VersoRosetta.pendingCodeRequest { key? := some key, context := ctx } contents
+            pure (some pending)
+      let raw := contents.getVersoCodeBlock
+      let data : Informal.ForeignCode.InlineCodeData := {
+        label := cfg.label
+        origin
+        language
+        displayLanguage
+        role
+        raw
+        foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
+        rosetta?
+      }
+      let fenceRef ← getRef
+      let sourceText := SourceData.originalCodeBlockText? contents
+      let source ← liftM <| Environment.sourceAt cfg.label origin (some role) (some language) language
+        (.text raw sourceText) fenceRef
+      let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source] }
+        | ``(Block.concat #[])
+      ``(Block.other (Block.informalForeignCode $(quote data)) #[])
 
 @[code_block]
-def rust : CodeBlockExpanderOf ForeignCodeConfig
-  | cfg, contents => do
-    Profile.withDocElab "code_block" "rust" <| foreignCodeImpl `rust "Rust" cfg contents
+def rust : CodeBlockExpanderOf ForeignCodeConfig := foreignCodeImpl `rust "Rust"
 
 @[code_block]
-def rocq : CodeBlockExpanderOf ForeignCodeConfig
-  | cfg, contents => do
-    Profile.withDocElab "code_block" "rocq" <| foreignCodeImpl `rocq "Rocq" cfg contents
+def rocq : CodeBlockExpanderOf ForeignCodeConfig := foreignCodeImpl `rocq "Rocq"
 
 @[code_block]
-def c : CodeBlockExpanderOf ForeignCodeConfig
-  | cfg, contents => do
-    Profile.withDocElab "code_block" "c" <| foreignCodeImpl `c "C" cfg contents
+def c : CodeBlockExpanderOf ForeignCodeConfig := foreignCodeImpl `c "C"
 
 @[code_block]
-def isabelle : CodeBlockExpanderOf ForeignCodeConfig
-  | cfg, contents => do
-    Profile.withDocElab "code_block" "isabelle" <| foreignCodeImpl `isabelle "Isabelle" cfg contents
+def isabelle : CodeBlockExpanderOf ForeignCodeConfig := foreignCodeImpl `isabelle "Isabelle"
 
 @[code_block]
 def foreign : CodeBlockExpanderOf GenericForeignCodeConfig
@@ -224,9 +195,8 @@ def foreign : CodeBlockExpanderOf GenericForeignCodeConfig
     let display := match cfg.display with
       | some d =>
           let trimmed := d.trimAscii.toString
-          if trimmed.isEmpty then defaultDisplayLanguage cfg.language else trimmed
-      | none => defaultDisplayLanguage cfg.language
-    Profile.withDocElab "code_block" s!"foreign:{langName}" <|
-      foreignCodeImpl langName display cfg.toForeignCodeConfig contents
+          if trimmed.isEmpty then Informal.ForeignCode.defaultDisplayLanguage cfg.language else trimmed
+      | none => Informal.ForeignCode.defaultDisplayLanguage cfg.language
+    foreignCodeImpl langName display s!"foreign:{langName}" cfg.toForeignCodeConfig contents
 
 end Informal

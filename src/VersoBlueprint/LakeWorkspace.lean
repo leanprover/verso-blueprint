@@ -39,9 +39,6 @@ def isDirectoryPath (path : FilePath) : IO Bool := do
   catch _ =>
     return false
 
-private def canonicalizePath (path : FilePath) : IO FilePath := do
-  try IO.FS.realPath path catch _ => pure path.normalize
-
 /-- Load the Lake workspace rooted at `workspaceRoot?` (defaulting to
 `IO.currentDir`) without triggering toolchain updates. -/
 def loadWorkspace (workspaceRoot? : Option FilePath := none) :
@@ -76,10 +73,9 @@ def sourceDirsOfWorkspace (workspace : Lake.Workspace) : IO (Array FilePath) := 
   let mut dirs : Array FilePath := #[]
   let pushDir (dirs : Array FilePath) (dir : FilePath) : IO (Array FilePath) := do
     if ← isDirectoryPath dir then
-      let resolved ← canonicalizePath dir
-      if dirs.contains resolved then pure dirs else pure (dirs.push resolved)
+      return pushUnique dirs (← canonicalizePath dir)
     else
-      pure dirs
+      return dirs
   for pkg in workspace.packages do
     if pkg.leanLibs.isEmpty && pkg.leanExes.isEmpty then
       dirs ← pushDir dirs pkg.srcDir
@@ -108,10 +104,9 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
       (target : PackageSourceTarget) : IO (Array PackageSourceTarget) := do
     if ← isDirectoryPath srcDir then
       let resolved ← canonicalizePath srcDir
-      let entry := { target with dir := resolved.toString }
-      if out.contains entry then pure out else pure (out.push entry)
+      return pushUnique out { target with dir := resolved.toString }
     else
-      pure out
+      return out
   for pkg in workspace.packages do
     if let some pkgId := pkg.id? then
       if pkg.leanLibs.isEmpty && pkg.leanExes.isEmpty then
@@ -124,12 +119,9 @@ def packageTargetsOfWorkspace (workspace : Lake.Workspace)
           let mut exactModules : Array Lean.Name := #[]
           for glob in lib.config.globs do
             match glob with
-            | .one n =>
-              unless exactModules.contains n do exactModules := exactModules.push n
-            | .submodules n =>
-              unless submodulePrefixes.contains n do submodulePrefixes := submodulePrefixes.push n
-            | .andSubmodules n =>
-              unless modulePrefixes.contains n do modulePrefixes := modulePrefixes.push n
+            | .one n => exactModules := pushUnique exactModules n
+            | .submodules n => submodulePrefixes := pushUnique submodulePrefixes n
+            | .andSubmodules n => modulePrefixes := pushUnique modulePrefixes n
           out ← pushTarget out lib.srcDir {
             packageId := pkgId
             dir := ""

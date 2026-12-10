@@ -56,24 +56,19 @@ private def profiles (root : System.FilePath) (rust rocq : String) : IO (Array C
 
 private def render (bundlePath output kind : String) : IO UInt32 := do
   let arguments := ["--output", output, "--with-html-single", "--without-html-multi", "--with-tex"]
-  if kind == "blueprint" then
-    let doc := RosettaDocs.blueprintDocument
+  match kind with
+  | "blueprint" | "grafted" =>
+    let doc := if kind == "blueprint" then RosettaDocs.blueprintDocument else RosettaDocs.graftedBlueprintDocument
     Informal.PreviewManifest.blueprintMainWithPreviewData doc.text
       (arguments ++ ["--rosetta-bundle", bundlePath])
       (extensionImpls := by exact extension_impls%) (model := doc.model)
       (rosettaSourceDirs := #["tests"])
-  else if kind == "grafted" then
-    let doc := RosettaDocs.graftedBlueprintDocument
-    Informal.PreviewManifest.blueprintMainWithPreviewData doc.text
-      (arguments ++ ["--rosetta-bundle", bundlePath])
-      (extensionImpls := by exact extension_impls%) (model := doc.model)
-      (rosettaSourceDirs := #["tests"])
-  else if kind == "plain" then
+  | "plain" =>
     let bundle ← IO.ofExcept (← loadRosettaBundle bundlePath)
     let resolve ← resolverFor RosettaDocs.plain.toPart
     let text ← IO.ofExcept <| VersoRosetta.enrich resolve bundle RosettaDocs.plain.toPart
     manualMain text (extensionImpls := by exact extension_impls%) arguments
-  else throw <| IO.userError "expected plain, blueprint, or grafted"
+  | _ => throw <| IO.userError "expected plain, blueprint, or grafted"
 
 def main (args : List String) : IO UInt32 := do
   match args with
