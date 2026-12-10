@@ -65,13 +65,12 @@ run_cmd liftTermElabM do
 
   let wrongExpected := label "capture.wrongExpected"
   let statementOnly := label "capture.statementOnly"
-  let fullWrongAssessment := snapshot.assessmentFor wrongExpected
+  let wrongAssessment := snapshot.assessmentFor wrongExpected
   let graph := Graph.buildModel snapshot #[wrongExpected, statementOnly] |>.finish "native-contracts" {}
   let some wrongNode := graph.nodes.find? (·.label == wrongExpected)
     | throwError "Missing theorem with a separate expected proposition"
-  let some assessment := wrongNode.assessment | throwError "Missing captured theorem assessment"
-  ensure (assessment == fullWrongAssessment &&
-    assessment.requiredComplete && wrongNode.proofStatus == .formalizedWithAncestors &&
+  ensure (wrongAssessment.requiredComplete && wrongNode.statementStatus == .formalized &&
+    wrongNode.proofStatus == .formalizedWithAncestors &&
     wrongNode.actionableStage?.isNone &&
     (wrongNode.visual.tooltip?.getD "").contains "Native Lean requirements: complete")
     "An independent expected proposition must not change native proof status or actionability"
@@ -82,8 +81,9 @@ run_cmd liftTermElabM do
     "The registry must expose the wrong-proposition result on its own expected proof contract"
   let some statementNode := graph.nodes.find? (·.label == statementOnly)
     | throwError "Missing statement-only native proposition"
-  ensure (statementNode.assessment.any (fun view => view.requiredComplete && !view.hasNativeBodyRequirement &&
-      !view.nativeBodyComplete) && statementNode.statementStatus == .formalized &&
+  let statementAssessment := snapshot.assessmentFor statementOnly
+  ensure (statementAssessment.requiredComplete && !statementAssessment.hasNativeBodyRequirement &&
+      !statementAssessment.nativeBodyComplete && statementNode.statementStatus == .formalized &&
       statementNode.proofStatus == .none && statementNode.actionableStage?.isNone &&
       (statementNode.visual.tooltip?.getD "").contains "no native body check")
     "A checked statement-only proposition must not acquire a pending proof or proof-writing task"
@@ -101,7 +101,7 @@ run_cmd liftTermElabM do
     "Captured forward references should produce the whole cycle topology"
   for name in #[cycleA, cycleB] do
     let some node := graph.nodes.find? (·.label == name) | throwError "Missing cycle graph node"
-    ensure (node.assessment.isSome && node.proofStatus == .formalized)
+    ensure (node.statementStatus == .formalized && node.proofStatus == .formalized)
       "A local proof remains visible while selected cyclic prerequisites block closure"
     ensure node.actionableStage?.isNone
       "Cyclic prerequisites block next-step actionability"
@@ -116,8 +116,8 @@ run_cmd liftTermElabM do
 
   let missing := label "capture.absent"
   let missingGraph := Graph.buildModel snapshot #[label "capture.missing"] |>.finish "missing-use" {}
-  ensure (missingGraph.nodes.any fun node => node.label == missing && node.assessment.isNone &&
-    node.warnings.unknownRef && node.statementStatus == .unassessed)
+  ensure (missingGraph.nodes.any fun node => node.label == missing && node.warnings.unknownRef &&
+    node.statementStatus == .unassessed && node.proofStatus == .unassessed && node.actionableStage.isNone)
     "A missing target stays an unresolved graph endpoint without a fabricated assessment"
 
 end Verso.VersoBlueprintTests.BlueprintGraph.NodeStatus

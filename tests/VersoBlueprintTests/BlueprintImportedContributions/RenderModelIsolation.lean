@@ -72,7 +72,8 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
 #eval show IO Unit from do
   let model : RenderModel := blueprint_render_model%
   let initialized := model.install (Verso.Genre.Manual.TraverseState.initialize {})
-  unless (GraphApi.finishData initialized "before-traversal" model.graph {}).nodes.isEmpty do
+  let beforeTraversal ← IO.ofExcept <| GraphApi.finishData initialized "before-traversal" model.graph {}
+  unless beforeTraversal.nodes.isEmpty do
     throw <| IO.userError "Captured nodes counted as rendered graph nodes"
   let (blocks, _) ← traverseManualDocBlocksAndState extension_impls% isolatedDocument
   let graph : Doc.Block Manual := .other (Commands.Block.graph {}) #[]

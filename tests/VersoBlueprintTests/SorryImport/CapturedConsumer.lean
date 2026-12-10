@@ -30,7 +30,7 @@ open Verso.VersoBlueprintTests.SorryImport.Captured
       status.hasTypeGap && status.hasProofGap &&
       status.containsExplicitSorry && status.dependsOnSorry &&
       assessment.hasNativeDeclarations && !assessment.nativeBodyComplete &&
-      graphNode.assessment == some assessment &&
-      graphNode.statementStatus == expectedStatuses.1 && graphNode.proofStatus == expectedStatuses.2 &&
+      (graphNode.statementStatus, graphNode.proofStatus) == expectedStatuses &&
+      graphNode.actionableStage == Graph.actionableStageForAssessment? assessment &&
       statusCaptureBlueprint.model.summary.incompleteDetails.any (fun item =>
         item.label == label && item.status == status)

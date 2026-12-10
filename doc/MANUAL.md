@@ -534,9 +534,9 @@ unavailable until captured. Declaration-panel snapshots are display inventory.
 
 The generated manifest (`manifest.nodes`) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
-The graph payload uses schema version 9. Consumers should use the
-exported `assessment` and `actionableStage`, rather than reconstructing readiness
-from graph colors. The status query's `complete` and `declarations` are
+The graph payload uses schema version 10. Use `statementStatus`, `proofStatus`,
+and `actionableStage` for graph readiness. Captured assessments live in
+`manifest.nodes`. The status query's `complete` and `declarations` are
 replaced by `validation` and `sourceDeclarationSnapshots`; the latter
 is display inventory, not current validation evidence. Rebuild existing generated
 sites and update API clients together.

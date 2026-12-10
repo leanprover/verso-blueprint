@@ -294,7 +294,7 @@ private def graphToHtml
         | none => .error s!"Missing prepared Blueprint graph {key}"
       | none => do
         let model ← graphData.resolveModel state
-        pure (Informal.GraphApi.finishDataForBlock state id model graphData.options)
+        Informal.GraphApi.finishDataForBlock state id model graphData.options
     match resolved with
     | .ok graph => pure (renderGraphHtml state id graphData.options graphData.previewMode graphData.previewPlacement graph)
     | .error message =>

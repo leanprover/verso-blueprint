@@ -609,7 +609,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 28
+def manifestInternalSchemaVersion : Nat := 29
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1803,9 +1803,20 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
+private abbrev GraphStatus := Graph.StatementStatus × Graph.ProofStatus × Option String
+
+private def unassessedGraphStatus : GraphStatus := (.unassessed, .unassessed, none)
+
+private def graphNodeStatus (node : Graph.NodeData) : GraphStatus :=
+  (node.statementStatus, node.proofStatus, node.actionableStage)
+
+private def assessmentGraphStatus (assessment : Realizations.NodeAssessment) : GraphStatus :=
+  let (statement, proof) := Graph.statusesForAssessment assessment
+  (statement, proof, Graph.actionableStageForAssessment? assessment)
+
 /-- A persisted catalog has exactly one row per included label. Its primary key
-must name that label's preferred resource, and captured graph occurrences must
-agree with the same assessment used by queries. -/
+must name that label's preferred resource. Graph occurrences must agree with
+one another and with the assessment used by queries when present. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let expected := collectNodeRows file.previews (fun _ => none)
   let index := file.index
@@ -1826,14 +1837,22 @@ private def File.validateNodes (file : File) : Except String Unit := do
           !(primary.contains row.label) do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
+  let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
   for graph in file.graphs do
     for node in graph.nodes do
+      let status := graphNodeStatus node
+      if let some previous := seenGraphStatuses[node.label]? then
+        unless previous == status do
+          throw s!"conflicting graph status for {node.label} in graph '{graph.key}'"
+      else
+        seenGraphStatuses := seenGraphStatuses.insert node.label status
       match index.nodesByLabel.get? node.label with
       | some row =>
-        unless node.assessment == row.assessment do
-          throw s!"graph occurrence disagrees with the node assessment for {node.label}"
+        if let some assessment := row.assessment then
+          unless status == assessmentGraphStatus assessment do
+            throw s!"graph occurrence disagrees with the node assessment for {node.label}"
       | none =>
-        unless node.assessment.isNone do
+        unless status == unassessedGraphStatus do
           throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
 
 private def readManifest (path : System.FilePath) (includeGraphs : Bool) : IO File := do
@@ -2692,8 +2711,8 @@ private def validateSourceRefs
             if let some range := span.text then
               validateTextSpan logError projectRoot key document range
 
-/-- Merge assessed custom-graph nodes that have no site occurrence into the
-manifest node and group catalogs, and report any assessment summary conflicts
+/-- Merge graph-only nodes with capture or finalized statuses into the
+manifest node and group catalogs, and report any finalized status conflicts
 across site rows and custom graphs regardless of graph order. -/
 private def mergeCustomGraphCatalog
     (state : TraverseState)
@@ -2718,21 +2737,27 @@ private def mergeCustomGraphCatalog
   let mut groupIndexes : Lean.NameMap Nat := {}
   for idx in [:groups.size] do
     groupIndexes := groupIndexes.insert groups[idx]!.label idx
-  let mut recorded : Lean.NameMap (String × Option Realizations.NodeAssessment) :=
-    nodes.foldl (init := {}) fun acc row =>
-      acc.insert row.label ("site node catalog", row.assessment)
+  let mut recorded : Lean.NameMap (String × GraphStatus) :=
+    siteNodes.foldl (init := {}) fun acc row =>
+      acc.insert row.label ("site node catalog", (row.assessment.map assessmentGraphStatus).getD unassessedGraphStatus)
+  let checkStatus (label : Name) (firstOwner graphKey : String) (expected actual : GraphStatus) : IO Unit := do
+    unless expected == actual do
+      logError s!"Blueprint manifest: conflicting graph status for {label} between {firstOwner} and graph '{graphKey}'"
   for graph in graphs do
     for node in graph.nodes do
+      let status := graphNodeStatus node
       match recorded.get? node.label with
-      | some (firstOwner, existingAssessment?) =>
-        if existingAssessment? != node.assessment then
-          logError <|
-            s!"Blueprint manifest: conflicting assessment for {node.label} " ++
-            s!"between {firstOwner} and graph '{graph.key}'"
+      | some (firstOwner, existingStatus) =>
+        checkStatus node.label firstOwner graph.key existingStatus status
       | none =>
-        recorded := recorded.insert node.label (s!"graph '{graph.key}'", node.assessment)
-        if let some assessment := node.assessment then
-          let captured? := TraversalIndex.Nodes.capturedData? state node.label
+        let captured? := TraversalIndex.Nodes.capturedData? state node.label
+        let assessment := captured?.bind (·.assessment)
+        let (owner, expectedStatus) := match assessment with
+          | some value => (s!"captured assessment for {node.label}", assessmentGraphStatus value)
+          | none => (s!"graph '{graph.key}'", status)
+        checkStatus node.label owner graph.key expectedStatus status
+        recorded := recorded.insert node.label (owner, expectedStatus)
+        if assessment.isSome || status != unassessedGraphStatus then
           let baseMeta : NodeOccurrenceMetadata :=
             match captured? with
             | some data =>
@@ -2782,7 +2807,7 @@ private def mergeCustomGraphCatalog
           groupIndexes := nextGroupIndexes
           nodes := nodes.push {
             label := node.label
-            assessment := some assessment
+            assessment
             primaryKey := none
             bodyless := some { baseMeta with parentTitle }
           }

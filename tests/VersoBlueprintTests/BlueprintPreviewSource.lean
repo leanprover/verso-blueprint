@@ -97,7 +97,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
         visual := { fillcolor := "#ffffff" }
       }]
     }
-    let finalized := Informal.GraphApi.finishData st "preview-proof-fallback" semantic {}
+    let finalized ← IO.ofExcept <| Informal.GraphApi.finishData st "preview-proof-fallback" semantic {}
     pure <|
       match finalized.nodes[0]? with
       | some node =>
@@ -123,7 +123,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
         visual := { fillcolor := "#ffffff" }
       }]
     }
-    let finalized := Informal.GraphApi.finishData st "preview-missing" semantic {}
+    let finalized ← IO.ofExcept <| Informal.GraphApi.finishData st "preview-missing" semantic {}
     pure <|
       finalized.nodes.isEmpty &&
       finalized.edges.isEmpty &&
@@ -149,7 +149,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
         visual := { fillcolor := "#ffffff" }
       }]
     }
-    let finalized := Informal.GraphApi.finishData st "preview-unknown" semantic {}
+    let finalized ← IO.ofExcept <| Informal.GraphApi.finishData st "preview-unknown" semantic {}
     pure <|
       match finalized.nodes[0]? with
       | some node =>
@@ -175,7 +175,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
         visual := { fillcolor := "#ffffff" }
       }]
     }
-    let finalized := Informal.GraphApi.finishData st "preview-external" semantic {}
+    let finalized ← IO.ofExcept <| Informal.GraphApi.finishData st "preview-external" semantic {}
     pure <|
       match finalized.nodes[0]? with
       | some node =>

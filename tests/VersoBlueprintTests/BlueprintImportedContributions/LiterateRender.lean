@@ -150,8 +150,6 @@ theorem omittedMixedSorry : True := by sorry
       let heading := CodeSummary.renderParts data { source := data.codeData } (fun _ => none)
       let some graphNode := model.graph.nodes.find? (·.label == label)
         | throw <| IO.userError "Missing captured graph node"
-      let some graphAssessment := graphNode.assessment
-        | throw <| IO.userError "Captured graph node has no realization assessment"
       let some assessment := data.assessment
         | throw <| IO.userError "Captured node data has no realization assessment"
       let headingSnapshot := data.codeData.getD {}
@@ -159,8 +157,10 @@ theorem omittedMixedSorry : True := by sorry
         headingSnapshot.externalDecls.size
       let some headingMark := heading.statusMark
         | throw <| IO.userError "Associated declarations have no heading status"
-      unless snapshotCount == expectedCount && assessment == graphAssessment do
-        throw <| IO.userError s!"Display and graph did not share the captured assessment for {label}"
+      let manifestAssessment := (files.manifest.index.nodesByLabel.get? label).bind (·.assessment)
+      unless snapshotCount == expectedCount && manifestAssessment == some assessment &&
+          graphNode.statementStatus == .formalized do
+        throw <| IO.userError s!"Display, manifest, and graph disagreed on the captured status for {label}"
       let frontierText := (Lean.toJson model.frontier).compress
       if declaration == `omittedLiterateSorry then
         unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&

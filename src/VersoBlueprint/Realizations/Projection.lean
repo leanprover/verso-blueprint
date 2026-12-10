@@ -8,8 +8,8 @@ import Verso.Instances.Deriving
 
 namespace Informal.Realizations
 
-/-- Serializable scalar summary of an admitted current capture, shared by both
-graph nodes (`Graph.NodeData`) and the manifest node catalog (`NodeRow`).
+/-- Serializable scalar summary of an admitted current capture for the manifest node catalog.
+Graph nodes carry the projected statuses and actionable stage.
 This is presentation output, never an input assertion or persisted source
 authority. No native declarations means unassessed, not a failed or implicitly
 required proof. An absent assessment at a consumer means uncaptured; legacy

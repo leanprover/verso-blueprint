@@ -121,14 +121,14 @@ def stateShowcaseDocBlueprint : Informal.BlueprintDocument := .capture stateShow
         assessment.nativeBodyComplete && assessment.requiredComplete
     let incompleteTheorem := (assessmentFor? "thm:showcase.incomplete").any fun assessment =>
       assessment.hasNativeDeclarations && !assessment.nativeBodyComplete
-    let proseOnly := (graphNode? "thm:showcase.proof_ready").any fun node =>
-      node.assessment.any (!·.hasNativeDeclarations) && node.statementStatus == .unassessed &&
-      node.proofStatus == .unassessed && node.actionableStage?.isNone &&
-      (node.visual.tooltip?.getD "").contains "Native Lean requirements: unassessed"
+    let proseOnly := (assessmentFor? "thm:showcase.proof_ready").any (!·.hasNativeDeclarations) &&
+      (graphNode? "thm:showcase.proof_ready").any fun node =>
+        node.statementStatus == .unassessed && node.proofStatus == .unassessed && node.actionableStage?.isNone &&
+        (node.visual.tooltip?.getD "").contains "Native Lean requirements: unassessed"
     let unresolvedUse := (graphNode? "lem:showcase.unknown_ref").any fun node =>
       node.statementUses.any (·.label == Lean.Name.mkSimple "def:showcase.ghost")
     let ghostIsUnresolved := (graphNode? "def:showcase.ghost").any fun node =>
-      node.assessment.isNone && node.warnings.unknownRef
+      node.warnings.unknownRef && node.statementStatus == .unassessed && node.proofStatus == .unassessed
     let checks : Array (String × Bool) := #[
       ("proof status legend", hasSubstr out "Proof Status"),
       ("unassessed status legend", hasSubstr out proofStatusUnassessedText),

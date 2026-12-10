@@ -32,47 +32,26 @@ private def topologyNode
   visual := { fillcolor := "#ffffff" }
 }
 
+/- Finalization preserves the projected fields, and decoding checks their coherence. -/
 /-- info: true -/
 #guard_msgs in
-#eval
-  let assessment : Realizations.NodeAssessment := {
-    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-    proofRoleComplete := some false, proofDependenciesComplete := true }
-  let (statementStatus, proofStatus) := statusesForAssessment assessment
+#eval show Bool from Id.run do
   let node := { topologyNode `checked with
-    assessment := some assessment, statementStatus, proofStatus
-    actionableStage := actionableStageForAssessment? assessment }
-  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "captured-work" {}
-  let graph := finish { node with
-    statementStatus := .ready
-    proofStatus := .formalized
-    actionableStage := some "statement" }
-  let decode (wireNode : NodeData) := fromJson? (α := GraphData) <|
-    (toJson graph).setObjVal! "nodes" (toJson #[wireNode])
-  toJson graph == toJson (finish node) && (fromJson? (α := GraphData) (toJson graph)).isOk &&
-    !(decode { node with proofStatus := .formalized }).isOk &&
-    !(decode { node with statementStatus := .ready }).isOk &&
-    !(decode { node with actionableStage := some "statement" }).isOk &&
-    !(decode { node with assessment := none, actionableStage := some "spurious" }).isOk
-
-/- Finalization normalizes uncaptured nodes while the wire decoder enforces that shape. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let node := topologyNode `uncaptured
-  let finish (input : NodeData) := ({ nodes := #[input] } : GraphModel).finish "uncaptured" {}
-  let clean := toJson (finish node)
-  let obsoleteStatus := (toJson node).setObjVal! "statementStatus" (.str "mathlib")
-  (fromJson? (α := GraphData) clean).isOk &&
-    !(fromJson? (α := GraphData) (clean.setObjVal! "nodes" (.arr #[obsoleteStatus]))).isOk &&
-    (#[{ node with actionableStage := some "statement" },
-       { node with actionableStage := some "proof" },
+    statementStatus := .formalized, proofStatus := .incomplete, actionableStage := some "proof" }
+  let graph := ({ nodes := #[node] } : GraphModel).finish "finalized-status" {}
+  let wire := toJson graph
+  let decode (raw : Json) := fromJson? (α := GraphData) (wire.setObjVal! "nodes" (.arr #[raw]))
+  let encoded := toJson node
+  let .ok fields := encoded.getObj? | return false
+  return toJson graph.nodes == toJson #[node] && (decode encoded).isOk && !fields.contains "assessment" &&
+    !(decode (.obj (fields.erase "actionableStage"))).isOk &&
+    !(decode (encoded.setObjVal! "statementStatus" (.str "mathlib"))).isOk &&
+    (#[{ node with statementStatus := .unassessed, actionableStage := none },
+       { node with statementStatus := .unassessed, proofStatus := .unassessed },
        { node with statementStatus := .ready },
-       { node with proofStatus := .none }]).all fun invalid =>
-      toJson (finish invalid) == clean &&
-        match fromJson? (α := GraphData) (clean.setObjVal! "nodes" (toJson #[invalid])) with
-        | .error message => message.contains "require a captured assessment"
-        | .ok _ => false
+       { node with actionableStage := some "statement" },
+       { node with actionableStage := some "spurious" }]).all fun invalid =>
+      !(decode (toJson invalid)).isOk
 
 /- A wire edge cannot introduce a dependency absent from its target node. -/
 /-- info: true -/
@@ -354,7 +333,7 @@ private def nestedGroupModel : GraphModel := {
   let finalized := nestedGroupModel.finish "strict-schema" {}
   let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 4)
   let noVariants := (toJson finalized).setObjVal! "variants" (toJson (#[] : Array GraphRenderVariant))
-  finalized.schemaVersion == 9 &&
+  finalized.schemaVersion == 10 &&
   (match fromJson? (α := GraphData) obsoleteSchema with
     | .error _ => true
     | .ok _ => false) &&
@@ -418,59 +397,5 @@ private def groupsMatchAuthoritativeParents (data : GraphData) : Bool :=
           | some parent =>
             decoded.groups.any fun group =>
               group.label == parent && group.children.contains node.label
-
-/- Finalized `GraphData` carries `NodeAssessment`, preserves every scalar
-assessment field, normalized status, and JSON round-trip, and rejects graph
-node payloads that attach a retired `details` field (null or non-null). -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let assessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := true
-    nativeStatementComplete := true
-    hasNativeBodyRequirement := true
-    nativeBodyComplete := false
-    proofRoleComplete := some false
-    requiredComplete := false
-    selectedLeanUseCount := 2
-    statementDependenciesComplete := true
-    proofDependenciesComplete := true
-  }
-  let model : GraphModel := {
-    nodes := #[{
-      label := `graph_details_omitted
-      title := "Graph Details Omitted"
-      displayLabel := "Thm 1"
-      visual := { fillcolor := "#fff" }
-      assessment := some assessment
-    }]
-  }
-  let finalized := model.finish "details-omitted" {}
-  let withAssessmentJson (assessmentJson : Lean.Json) :=
-    match (Lean.toJson finalized).getObjValAs? (Array Lean.Json) "nodes" with
-    | .ok #[nodeJson] =>
-      (Lean.toJson finalized).setObjVal! "nodes"
-        (Lean.Json.arr #[nodeJson.setObjVal! "assessment" assessmentJson])
-    | _ => Lean.Json.null
-  let assessmentWithDetails (detailsValue : Lean.Json) :=
-    (Lean.toJson assessment).setObjVal! "details" detailsValue
-  let nonNullRejected :=
-    !(Lean.fromJson? (α := GraphData)
-      (withAssessmentJson (assessmentWithDetails (Lean.Json.mkObj [("uses", Lean.Json.arr #[])])))).isOk
-  let nullDetailsRejected :=
-    !(Lean.fromJson? (α := GraphData)
-      (withAssessmentJson (assessmentWithDetails .null))).isOk
-  match finalized.nodes[0]?, Lean.fromJson? (α := GraphData) (Lean.toJson finalized) with
-  | some node, .ok decoded =>
-    node.assessment == some assessment &&
-      node.statementStatus == StatementStatus.formalized &&
-      node.proofStatus == ProofStatus.incomplete &&
-      node.actionableStage == some "proof" &&
-      Lean.toJson decoded == Lean.toJson finalized &&
-      !(Lean.toJson finalized).compress.contains "\"details\"" &&
-      !(Lean.toJson finalized).compress.contains "\"requirements\"" &&
-      nonNullRejected &&
-      nullDetailsRejected
-  | _, _ => false
 
 end Verso.VersoBlueprintTests.BlueprintGraph.Topology

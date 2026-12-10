@@ -79,16 +79,15 @@ private def capturedAssessment? (label : String) : Option Realizations.NodeAsses
     model.graph.nodes.find? (·.label == Name.mkSimple label)
   let summaryStatus (label : String) :=
     model.summary.incompleteDetails.find? (·.label == Name.mkSimple label) |>.map (·.status)
-  let sameCapturedAssessment (label : String) := Id.run do
+  let graphMatchesAssessment (label : String) := Id.run do
     let some renderNode := model.nodes.find? (·.label == Name.mkSimple label) | return false
     let some graphNode := graphNode? label | return false
     let some assessment := renderNode.assessment | return false
-    graphNode.assessment == some assessment &&
-      graphNode.statementStatus == (Graph.statusesForAssessment assessment).1 &&
-      graphNode.proofStatus == (Graph.statusesForAssessment assessment).2
+    (graphNode.statementStatus, graphNode.proofStatus) == Graph.statusesForAssessment assessment &&
+      graphNode.actionableStage == Graph.actionableStageForAssessment? assessment
   let checks : Array (String × Bool) := #[
-    ("graph uses the exact captured assessment", ["sorry.capture.type-only", "sorry.capture.both",
-      "sorry.capture.proof-only", "sorry.capture.inline", "sorry.capture.complete"].all sameCapturedAssessment),
+    ("graph projects the captured native status", ["sorry.capture.type-only", "sorry.capture.both",
+      "sorry.capture.proof-only", "sorry.capture.inline", "sorry.capture.complete"].all graphMatchesAssessment),
     ("type-only source gap is retained", (summaryStatus "sorry.capture.type-only").any
       (fun status => status.hasTypeGap && !status.hasProofGap)),
     ("type and proof source gaps are retained", (summaryStatus "sorry.capture.both").any

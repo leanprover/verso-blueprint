@@ -777,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 28. Manifest readers check the
+The internal manifest schema is version 29. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -967,7 +967,7 @@ import VersoBlueprint.GraphApi
 def graphForRenderedBlock
     (state : Verso.Genre.Manual.TraverseState)
     (blockId : Verso.Multi.InternalId)
-    (semantic : Informal.Graph.GraphModel) : Informal.Graph.GraphData :=
+    (semantic : Informal.Graph.GraphModel) : Except String Informal.Graph.GraphData :=
   Informal.GraphApi.finishDataForBlock state blockId semantic {}
 
 def allRenderedGraphEntries
@@ -991,37 +991,32 @@ Generated `blueprint-manifest.json` includes a `graphs` array. Each entry
 contains `schemaVersion`, `nodes`, `edges`, `groups`, and `variants`, with
 status enums, dependency axes, preview keys, hrefs when traversal resolved
 them, and visual metadata for renderers that want Blueprint's default styling.
-Graph schema version 9 exports the full legend and, when applicable, the group
+Graph schema version 10 exports the full legend and, when applicable, the group
 legend in `legends`. A client-created graph uses the same legend as the site.
-The visual fields `gradientangle` and `tooltip` may be omitted. The schema retains the private-constructor topology contract and adds
-`assessment` plus `actionableStage` to every node. An unresolved endpoint has
-`assessment: null`, `actionableStage: null`, and both statuses `unassessed`.
-Each captured assessment includes `proofRoleComplete` for mathematical proofs (or
-`null` when there is no selected proof role). A true result requires a native contract
-for every selected declaration and passing local proof checks. A formalized graph
-proof status also requires all selected native bodies to pass, including computational
-implementations. The graph requires `hasNativeBodyRequirement` on each captured
-assessment to distinguish a pending native body check from a statement-only
-declaration. A captured node exposes local native statement and body checks and the
-combined result of generated native checks and selected prerequisites; both
-`manifest.nodes[].assessment` and finalized graph nodes carry the same ten-field
-`NodeAssessment` (and every assessed graph node has a corresponding catalog row
-in `manifest.nodes`), while captured use rows, requirements, actions, and source
-diagnostics live in `manifest.frontier`. A node with no ordinary native declarations is
-unassessed on the native tracks. An associated theorem with an unfinished proof
-is `incomplete` even when `actionableStage` is `"proof"`.
-Regenerate generated Blueprint output when adopting this revision; there is no
-older-schema compatibility path.
+The visual fields `gradientangle` and `tooltip` may be omitted. Every node
+carries `statementStatus`, `proofStatus`, and `actionableStage`. An unresolved
+endpoint has both statuses `unassessed` and a null `actionableStage`. An associated
+theorem with an unfinished proof can be `incomplete` with `actionableStage` set to
+`"proof"`.
 
-Generated `edges` and group `children` are guaranteed projections of the
-authoritative node fields. The browser API recognizes version-9 records with valid node assessments (ten exact scalar fields), actionable stages, and matching status projections,
-all top-level collections and a valid render-variant contract: `full` is first,
-variant keys are unique, and select/hover mappings target variants in the same
-record. It deliberately does not repeat Lean's graph finalization work. Lean's
-`FromJson GraphData` boundary additionally
-recomputes and rejects records whose edges, group membership, or variants
-disagree with their nodes. Browser consumers should treat generated graph data
-as immutable output rather than an input model to repair.
+Read the scalar `NodeAssessment` from `manifest.nodes[].assessment` by node label.
+The assessment distinguishes a pending native body check from a statement-only
+declaration and records `proofRoleComplete` when a native proof role is selected.
+The manifest validates graph statuses and actionability against captured assessments
+when present. A custom graph node with finalized statuses and no capture gets a
+bodyless catalog row with a null assessment. Captured use rows, requirements,
+actions, and source diagnostics live in `manifest.frontier`. Rebuild generated
+Blueprint sites when adopting this revision.
+
+Generated `edges` and group `children` are projections of the authoritative node
+fields. Lean and the browser require unassessed statements to have unassessed
+proofs and a null actionable stage. Statement actionability requires a ready
+statement, and proof actionability requires a formalized statement. The browser
+also checks the render-variant contract. The `full` variant comes first, variant
+keys are unique, and select/hover mappings target variants in the same record.
+Lean's `FromJson GraphData` additionally checks edges, group membership, and
+variants against the finalized topology. Treat generated graph data as immutable
+output.
 
 That finished traversal state is the appropriate public boundary. Consumers
 should not reconstruct graph hrefs or titles from lower-level traversal
