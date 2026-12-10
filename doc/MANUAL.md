@@ -156,10 +156,16 @@ and declaration rows:
 | ◐ | the Lean code checks, but something it relies on is unfinished |
 | ⚠ | the Lean code is unfinished |
 | A | relies on an axiom-like declaration, so it is assumed rather than proved |
-| ! | a Lean declaration named here was not found |
+| ! | a declaration named here was not found |
 | ? | the Lean code has not been assessed |
-| … | the declaration awaits capture |
+| … | a declaration that awaits capture |
 | ○ | no Lean code yet |
+
+A node's mark, on its heading and wherever its relations show it, is one of ✓,
+◐, ⚠, A, ? and ○. `!` and `…` mark single declarations: on code panel rows, and
+on a collapsed panel's header, which counts them (`! 1 of 3 missing`). A node
+whose Lean code names a declaration that was not found shows ⚠, and its preview
+says so; the row naming it keeps `!`.
 
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
