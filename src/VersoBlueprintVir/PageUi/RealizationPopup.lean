@@ -49,18 +49,15 @@ private def noPreviewHtml : String :=
 private def fillPreviewSlots (bridge : HostBridge) (root : @& Element) : DomM Unit := do
   for slot in ← querySelAllArray root "[data-bp-preview-slot]" do
     let key ← getAttrTrimmed slot "data-bp-preview-slot"
-    let opts ← Js.Object.empty
     Js.Function.call3Void bridge.renderHtmlInto slot
-      (← jsStr (previewMessageHtml "loading" "Loading preview" "")) (toAny opts)
-    let prom ← Js.Function.call2 bridge.resolvePreview (← jsStr key) (toAny opts)
+      (← jsStr (previewMessageHtml "loading" "Loading preview" "")) (toAny (← Js.Object.empty))
     -- A preview that cannot be shown, for whatever reason, reads as missing.
     let fill (html : String) : DomM Unit := do
       Js.Function.call3Void bridge.renderHtmlInto slot
         (← jsStr (if html.isEmpty then noPreviewHtml else html)) (toAny (← Js.Object.empty))
-    let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-      fill (← if ← jsBoolField res "ok" then jsStringField res "html" else pure "")
-    let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime (fill "")
-    let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+    bridge.resolvePreviewAsync key
+      (fun res => do fill (← if ← jsBoolField res "ok" then jsStringField res "html" else pure ""))
+      (fill "")
 
 /-- The text of document `index` (as written in the page) of realization `slug` in a
 manifest row, if captured. -/
@@ -90,17 +87,14 @@ private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit 
     setText pre "Loading…"
     let missing := "This document's text could not be loaded."
     let some load := bridge.loadManifestNode? | setText pre missing
-    let prom ← Js.Function.call load (← jsStr node)
-    let onFulfilled ← Js.Function.ofLeanVoid fun row => DomM.toRuntime do
+    let onLoaded (row : Js.Any) : DomM Unit := do
       match ← documentText? row slug index with
       | some text =>
         -- Code keeps the code font; prose documents restyle it (`bp_comparison_document_prose`).
         clearChildren pre
         let _ ← pre.appendChild (← createEl (← Document.current) "code" "" (some text))
       | none => setText pre missing
-    let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-      setText pre missing
-    let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+    onSettled (← Js.Function.call load (← jsStr node)) onLoaded fun _ => setText pre missing
 
 private structure PopupView where
   panel : Element

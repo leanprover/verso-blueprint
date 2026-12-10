@@ -5,11 +5,30 @@ It does not acquire or initialize a browser runtime. Generated Blueprint sites
 also publish a Lake-prepared Blueprint client program and its
 matching runtime. Browser loading remains lazy: native previews do not start VIR.
 
-The Lean integration consists of pure functions called from JavaScript.
-It does not use VIR's experimental DOM, React or infoview APIs.
+The Lean integration consists of functions called from JavaScript: pure ones,
+and the page UI (`VersoBlueprintVir.PageUi`), which drives the page's previews
+and popups through VIR's browser bindings (`DomM`). It does not use VIR's React
+or infoview APIs.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
 must match. Lake acquires the exact precompiled runtime over HTTPS, requiring
 `curl`. There is no local Wasm build or fallback runtime.
+
+## Page UI
+
+`VersoBlueprintVir.PageUi.Dom` holds the helpers page code shares: attribute and
+field access, `domFn0Void`, `domFn1Void` and their siblings to hand Lean actions to
+JavaScript, `onSettled` to handle a promise, and `HostBridge.resolvePreviewAsync`
+to look a key up in the preview cache. Use them rather than VIR's `Js.Function`
+and `Js.Promise` calls directly.
+
+VIR checks the compiled code a page module imports only when it packages the
+program, so an editor or a build of one module can pass while packaging fails.
+`lake build` packages it, as `VersoBlueprint` needs its resources. To check page
+code alone, build the packaging target:
+
+```bash
+scripts/lean-low-priority lake build VersoBlueprintVir.Program:virResourcePack
+```
 
 ## Runtime regression
 

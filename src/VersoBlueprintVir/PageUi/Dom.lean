@@ -199,6 +199,11 @@ def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)
   let errCb ← Js.Function.ofLeanVoid fun _ => onRejected.toRuntime
   discard <| Js.Promise.thenVoidWithRejection prom okCb errCb
 
+/-- Run `onFulfilled` on what `promise` resolves to, or `onRejected` on why it failed. -/
+def onSettled {α : Type} [JsHandleView α] (promise : Js.Promise α)
+    (onFulfilled : α → DomM Unit) (onRejected : Js.Any → DomM Unit) : DomM Unit := do
+  let _ ← Js.Promise.thenVoidWithRejection promise (← domFn1Void onFulfilled) (← domFn1Void onRejected)
+
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)
 
