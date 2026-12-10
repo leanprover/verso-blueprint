@@ -41,10 +41,20 @@ def test_heading_status_distinguishes_each_formalization_state(named_site, page:
         "status_local_complete_prerequisite_open": ("◐", "requirements_open"),
         "status_fully_closed": ("✓", "proved"),
         "status_axiom": ("A", "axiom"),
-        "status_external_missing": ("!", "missing"),
+        # A missing name is said in words, not with a node mark of its own.
+        "status_external_missing": ("⚠", "warning"),
     }
     observed = {label: heading_status(page, label) for label in expected}
     assert observed == expected
+    # The previews say what the mark no longer does.
+    for label, words in [
+        ("status_external_missing", "A Lean declaration named here was not found."),
+    ]:
+        page.locator(f'.bp_wrapper[title="{label}"] .bp_extra_slot_code .bp_code_link').first.hover()
+        expect(page.locator(".bp_code_summary_preview_panel").filter(visible=True)).to_contain_text(words)
+    # The row naming the missing declaration keeps its own mark.
+    panel = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    expect(panel.locator(".bp_code_decl_mark.bp_code_link_status_missing")).to_have_count(1)
     assert_no_runtime_errors(errors)
 
 
