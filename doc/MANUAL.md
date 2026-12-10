@@ -511,30 +511,24 @@ requirements. Missing source or unresolved dependencies remain explicit. The nor
 summary, headings and query manifest. A structural/import conflict rejects the
 whole capture; it does not publish a partial project.
 
-`lake exe vbp query status <label>` exposes `validation`: `nativeStatementComplete` and
-`nativeBodyComplete` describe the selected declarations' own native checks.
-`hasNativeBodyRequirement` indicates whether a proof or implementation check applies.
-`proofRoleComplete` is true when every selected declaration has its native contract
-and all selected mathematical proofs pass locally. A missing sibling contract leaves
-a selected proof role unfinished. The graph can show a formalized proof status only
-when all selected native bodies pass, including computational implementations.
-It is null for a node with only computational definitions. A proof-valued Lean
-`def` can therefore contribute to the unfinished-proof count.
-For a statement-only proposition definition, both body flags are false.
+`lake exe vbp query status <label>` reports `validation.standing` for the
+`statement`, `implementation`, and `proof` roles, alongside an `axiomLike` flag.
+Each slot summarizes the ordinary Lean realizations of that role. A null slot
+indicates that no realization applies. A `waiting` standing indicates that local
+checks passed and prerequisites are open. Proof-valued Lean definitions
+contribute to the proof role. A node with a complete mathematical proof and
+unfinished computation can show both standings.
 
-`requiredComplete` summarizes the generated native checks for the ordinary Lean
-declarations together with their selected Blueprint prerequisites. A clean proof
-can have unfinished prerequisites. Independent expected propositions and
-correspondence reviews have their own results on `manifest.nodes[].realizations`
-(queried with `lake exe vbp query realizations <label>` and
-`why-not-complete <label>`), while captured edges and source diagnostics live in
-`manifest.frontier`. Prose without an explicit
-assessment requirement remains unassessed. Source-only previews say validation is
-unavailable until captured. Declaration-panel snapshots are display inventory.
+An expected proposition attached to the ordinary proof realization contributes
+to its standing. Use `lake exe vbp query realizations <label>` or
+`why-not-complete <label>` for the detailed contract results. Captured edges and
+source diagnostics live in `manifest.frontier`. Source-only previews say
+validation is unavailable until captured. Declaration panels show the
+observations for their own declarations.
 
 The generated manifest (`manifest.nodes`) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
-The graph payload uses schema version 11. Use `statementStatus`, `proofStatus`,
+The graph payload uses schema version 12. Use `statementStatus`, `proofStatus`,
 and `actionableStage` for graph readiness. Captured assessments live in
 `manifest.nodes`. The status query's `complete` and `declarations` are
 replaced by `validation` and `sourceDeclarationSnapshots`; the latter
@@ -1846,10 +1840,10 @@ local proof-writing task. Frontier advice remains tracked in
 The statement track for theorem-like nodes requires verified statement coverage
 and no statement or unlocalized hole. A proof-only verification gap can leave
 that statement track complete; the proof track remains blocked. Definitions
-require both axes for statement completion. Whole-declaration `isProved` and
-captured `nativeBodyComplete` require native closure. `requiredComplete` also
-requires the selected Blueprint prerequisites. Independently authored contracts
-have their own assessment results.
+require both axes for statement completion. Whole-declaration `isProved`
+describes native closure. A captured role can be `waiting` when its local
+checks pass and `complete` when its selected Blueprint prerequisites also
+pass. Authored contracts retain their detailed results.
 
 `ProvedStatus.incomplete` carries `IncompletenessInfo` with `knownSorry` and
 `unverified` arrays. Empty incomplete payloads and default declaration statuses

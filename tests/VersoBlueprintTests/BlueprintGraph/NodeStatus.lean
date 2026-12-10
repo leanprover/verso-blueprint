@@ -36,14 +36,11 @@ run_cmd liftTermElabM do
   let admitted := snapshot.assessmentFor (label "capture.admitted")
   let dependent := snapshot.assessmentFor (label "capture.dependent")
 
-  ensure (complete.hasNativeDeclarations && complete.nativeStatementComplete &&
-    complete.nativeBodyComplete && complete.requiredComplete)
+  ensure (complete.statement == some .complete && complete.proof == some .complete && complete.isComplete)
     "A checked native theorem should be complete in its own selected realization"
-  ensure (admitted.hasNativeDeclarations && admitted.nativeStatementComplete &&
-    !admitted.nativeBodyComplete && !admitted.requiredComplete)
+  ensure (admitted.statement == some .complete && admitted.proof == some .unfinished)
     "An admitted theorem must remain incomplete"
-  ensure (dependent.nativeBodyComplete && !dependent.requiredComplete &&
-    !dependent.proofDependenciesComplete)
+  ensure (dependent.proof == some .waiting && dependent.isLocallyComplete && !dependent.isComplete)
     "A locally checked proof must stay distinct from an unfinished dependency"
   let admittedGraph := Graph.buildModel snapshot #[label "capture.admitted"] |>.finish "admitted" {}
   let some admittedNode := admittedGraph.nodes.find? (·.label == label "capture.admitted")
@@ -59,8 +56,7 @@ run_cmd liftTermElabM do
     "A locally complete proof is not presented as actionable while its prerequisite is unfinished"
   let dependentTooltip := dependentNode.visual.tooltip?.getD ""
   ensure (dependentTooltip.contains "Proof: locally formalized" &&
-    dependentTooltip.contains "Native Lean requirements: unfinished" &&
-    dependentTooltip.contains "Selected Lean prerequisites unfinished")
+    dependentTooltip.contains "Native Lean requirements: waiting on prerequisites")
     "The graph tooltip must distinguish local proof validity from unfinished Blueprint prerequisites"
 
   let wrongExpected := label "capture.wrongExpected"
@@ -69,11 +65,9 @@ run_cmd liftTermElabM do
   let graph := Graph.buildModel snapshot #[wrongExpected, statementOnly] |>.finish "native-contracts" {}
   let some wrongNode := graph.nodes.find? (·.label == wrongExpected)
     | throwError "Missing theorem with a separate expected proposition"
-  ensure (wrongAssessment.requiredComplete && wrongNode.statementStatus == .formalized &&
-    wrongNode.proofStatus == .formalizedWithAncestors &&
-    wrongNode.actionableStage?.isNone &&
-    (wrongNode.visual.tooltip?.getD "").contains "Native Lean requirements: complete")
-    "An independent expected proposition must not change native proof status or actionability"
+  ensure (wrongAssessment.proof == some .unfinished && wrongNode.statementStatus == .formalized &&
+    wrongNode.proofStatus == .incomplete && wrongNode.actionableStage?.isNone)
+    "A failed expected proposition belongs to the proof standing without creating ordinary native work"
   let expectedKey := { (nativeProofCheck wrongExpected `RealizationCaptureFixture.wrongExpected) with
     name := `expectedProof }
   ensure ((registry.requirement? expectedKey).isSome &&
@@ -82,8 +76,8 @@ run_cmd liftTermElabM do
   let some statementNode := graph.nodes.find? (·.label == statementOnly)
     | throwError "Missing statement-only native proposition"
   let statementAssessment := snapshot.assessmentFor statementOnly
-  ensure (statementAssessment.requiredComplete && !statementAssessment.hasNativeBodyRequirement &&
-      !statementAssessment.nativeBodyComplete && statementNode.statementStatus == .formalized &&
+  ensure (statementAssessment.isComplete && !statementAssessment.hasBodyRequirement &&
+      statementNode.statementStatus == .formalized &&
       statementNode.proofStatus == .none && statementNode.actionableStage?.isNone &&
       (statementNode.visual.tooltip?.getD "").contains "no native body check")
     "A checked statement-only proposition must not acquire a pending proof or proof-writing task"

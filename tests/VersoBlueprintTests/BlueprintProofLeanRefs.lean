@@ -354,7 +354,8 @@ run_meta do
     let .ok validation := status.getObjVal? "validation"
       | throw <| IO.userError "Status query omitted captured validation"
     unless (validation.getObjValAs? Bool "captured").toOption == some true &&
-        (validation.getObjValAs? Bool "nativeBodyComplete").toOption == some complete do
+        ((validation.getObjVal? "standing" >>= (·.getObjValAs? Validation.Standing "proof")).toOption ==
+          some (if complete then .complete else .unfinished)) do
       throw <| IO.userError "Status query ignored the proof association's native validation"
     let .ok declarations := status.getObjValAs? (Array Json) "sourceDeclarationSnapshots"
       | throw <| IO.userError "Status query omitted declaration inventory"
@@ -385,10 +386,9 @@ run_meta do
   let mixed := mixedQuery.run files.manifest
   let .ok validation := mixed.getObjVal? "validation"
     | throw <| IO.userError "Mixed proof lost its captured assessment"
-  for (field, value) in #[("captured", true), ("hasNativeDeclarations", true), ("hasNativeBodyRequirement", true),
-      ("nativeStatementComplete", false), ("nativeBodyComplete", false), ("requiredComplete", false)] do
-    unless (validation.getObjValAs? Bool field).toOption == some value do
-      throw <| IO.userError s!"Incorrect mixed proof status for {field}"
+  unless (validation.getObjValAs? Bool "captured").toOption == some true &&
+      (validation.getObjVal? "standing" >>= (·.getObjValAs? Validation.Standing "proof")).toOption == some .missing do
+    throw <| IO.userError "Mixed proof did not retain the missing sibling standing"
   let .ok diagnostics := validation.getObjValAs? (Array Json) "sourceDiagnostics"
     | throw <| IO.userError "Mixed proof status omitted capture diagnostics"
   unless diagnostics.any (fun diagnostic =>
@@ -420,11 +420,12 @@ run_cmd liftTermElabM do
   let graph := Graph.buildModel snapshot #[dependent]
   let some mixed := graph.nodes.find? (·.label == mixedLabel)
     | throwError "Mixed proof is missing from the dependency graph"
-  unless mixed.statementStatus == .ready && mixed.proofStatus == .incomplete &&
+  unless (snapshot.assessmentFor mixedLabel).proof == some .missing &&
+      mixed.statementStatus == .formalized && mixed.proofStatus == .incomplete &&
       mixed.actionableStage == some "proof" do
-    throwError "Graph treated the missing mixed member as complete"
+    throwError "The missing proof member did not stay distinct from the checked statement"
   let assessment := snapshot.assessmentFor dependent
-  unless assessment.nativeLocallyComplete && assessment.statementDependenciesComplete && assessment.requiredComplete &&
+  unless assessment.isComplete &&
       graph.nodes.any (fun node => node.label == dependent && node.statementStatus == .formalized) do
     throwError "A prose citation must leave the dependent Lean theorem assessed independently"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)

@@ -82,32 +82,32 @@ run_cmd liftTermElabM do
   ensure (summary.incompleteDetails.any (·.label == Name.mkSimple "capture.admitted"))
     "Detailed native debt should retain the freshly checked provider status"
 
-  let cases : Array (String × Data.NodeKind × Option Bool × ProofStatus) := #[
-    ("capture.admitted", .theorem, some false, .incomplete),
-    ("summary.proofDef", .definition, some false, .incomplete),
+  let cases : Array (String × Data.NodeKind × Option Validation.Standing × ProofStatus) := #[
+    ("capture.admitted", .theorem, some .unfinished, .incomplete),
+    ("summary.proofDef", .definition, some .unfinished, .incomplete),
     ("summary.computation", .definition, none, .none)]
   let graph := Graph.buildModel snapshot (cases.map fun c => Name.mkSimple c.1) |>.finish "proof-roles" {}
-  for (name, kind, proofComplete, status) in cases do
+  for (name, kind, proofStanding, status) in cases do
     let label := Name.mkSimple name
     let some node := graph.nodes.find? (·.label == label)
       | throwError "Missing graph node {label}"
     ensure (node.kind == some kind && node.proofStatus == status &&
-      (snapshot.assessmentFor label).proofRoleComplete == proofComplete)
+      (snapshot.assessmentFor label).proof == proofStanding)
       s!"{label}: graph and capture should distinguish mathematical proofs from computations"
   let mixedLabel := Name.mkSimple "summary.mixedBodies"
   let mixed := snapshot.assessmentFor mixedLabel
   let mixedGraph := Graph.buildModel snapshot #[mixedLabel] |>.finish "mixed-bodies" {}
   let some mixedNode := mixedGraph.nodes.find? (·.label == mixedLabel)
     | throwError "Missing mixed native node"
-  ensure (mixed.proofRoleComplete == some true && !mixed.nativeBodyComplete && !mixed.requiredComplete &&
-    mixedNode.proofStatus == .none)
-    "A passing mathematical proof cannot mark a node with an admitted implementation as formalized"
+  ensure (mixed.proof == some .complete && mixed.implementation == some .unfinished && !mixed.isComplete &&
+    mixedNode.proofStatus == .formalized && mixedNode.actionableStage == some "implementation")
+    "The proof and unfinished implementation must remain visible on their separate axes"
   let wire := toJson mixed
-  ensure ((wire.getObjValAs? Bool "proofRoleComplete").toOption == some true &&
-      (wire.getObjValAs? Bool "nativeBodyComplete").toOption == some false)
+  ensure ((wire.getObjValAs? Validation.Standing "proof").toOption == some .complete &&
+      (wire.getObjValAs? Validation.Standing "implementation").toOption == some .unfinished)
     "The serialized mixed node must distinguish its checked proof from its unfinished implementation"
   let unfinishedDefinitionProofs := snapshot.registry.nodes.countP fun node =>
-    node.kind == .definition && (snapshot.assessmentFor node.label).proofRoleComplete == some false
+    node.kind == .definition && (snapshot.assessmentFor node.label).proof.any (!·.isLocallyComplete)
   ensure (unfinishedDefinitionProofs > 0 && summary.definitionStatus.noProof == unfinishedDefinitionProofs)
     "The summary must count unfinished mathematical proofs among definition nodes"
   let complete := snapshot.assessmentFor (Name.mkSimple "capture.complete")
@@ -120,14 +120,13 @@ run_cmd liftTermElabM do
     ((⟨Name.mkSimple "capture.complete", `blueprintFixtures, `verso, `proof⟩ : RealizationKey))
   ensure missingProse.isNone
     "Missing optional prose argument must not manufacture a realization or a validation obligation"
-  ensure (complete.nativeBodyComplete && complete.requiredComplete)
+  ensure (complete.proof == some .complete && complete.isComplete)
     "Native proof and its own realization closure should be counted complete"
-  ensure (dependent.nativeBodyComplete && !dependent.requiredComplete)
+  ensure (dependent.proof == some .waiting && dependent.isLocallyComplete)
     "Native proof completion should remain separate from unfinished Blueprint dependencies"
   let wrongExpected := snapshot.assessmentFor (Name.mkSimple "capture.wrongExpected")
-  ensure (wrongExpected.nativeStatementComplete && wrongExpected.nativeBodyComplete &&
-    wrongExpected.requiredComplete && wrongExpected.proofDependenciesComplete)
-    "The native summary must remain independent of a separately authored expected proposition"
+  ensure (wrongExpected.statement == some .complete && wrongExpected.proof == some .unfinished)
+    "An expected proposition mismatch must be reflected in the proof standing"
   let expectedKey : RequirementKey := ⟨.declaration
     ((⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
@@ -137,13 +136,13 @@ run_cmd liftTermElabM do
   ensure (!summary.incompleteDetails.any (·.label == Name.mkSimple "capture.wrongExpected"))
     "A separate expected proposition mismatch must not enter the native code debt list"
   let completeRequirements := snapshot.registry.nodes.countP fun node =>
-    (snapshot.assessmentFor node.label).requiredComplete
+    (snapshot.assessmentFor node.label).isComplete
   ensure (summary.coverageSplit.requirementsComplete == completeRequirements &&
     summary.totalStatus.completed == completeRequirements)
-    "The native requirements counters must include the locally complete wrongExpected node"
+    "The native requirements counters must reflect the registry standings"
   let localCompletePendingRequirements := snapshot.registry.nodes.foldl (init := 0) fun total node =>
     let assessment := snapshot.assessmentFor node.label
-    if assessment.nativeLocallyComplete && !assessment.requiredComplete then total + 1 else total
+    if assessment.isLocallyComplete && !assessment.isComplete then total + 1 else total
   ensure (summary.coverageSplit.nativeCompleteRequirementsPending == localCompletePendingRequirements)
     "The summary bucket must count unfinished ordinary native requirements"
 
@@ -180,10 +179,10 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (← Capture.capture)
   let forwardAssessment := snapshot.assessmentFor forward
   let resolvedAssessment := snapshot.assessmentFor resolved
-  ensure (resolvedAssessment.hasAxiomLike && !resolvedAssessment.requiredComplete)
+  ensure (resolvedAssessment.axiomLike && !resolvedAssessment.isComplete)
     "The resolved attachment must retain its checked axiom status"
-  ensure (forwardAssessment.hasNativeDeclarations && !forwardAssessment.hasAxiomLike &&
-      !forwardAssessment.requiredComplete)
+  ensure (forwardAssessment.hasNative && !forwardAssessment.axiomLike &&
+      !forwardAssessment.isComplete)
     "The forward attachment borrowed the resolved attachment's axiom status"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   ensure ((summary.axiomIndex.filter (·.leanObjects.contains declaration)).map (·.label) == [resolved] &&
@@ -211,9 +210,9 @@ run_cmd liftTermElabM do
   ensure (failed && snapshot.sourceDiagnostics.nodes.any fun (label, issue) =>
       label == resolved && issue.code == "source-association-unavailable")
     "The stale attachment must fail its owning source association at this label"
-  ensure (snapshot.assessmentFor resolved).hasAxiomLike
+  ensure (snapshot.assessmentFor resolved).axiomLike
     "A failed source association hid the resolved attachment's checked axiom status"
-  ensure (!(snapshot.assessmentFor forward).hasAxiomLike)
+  ensure (!(snapshot.assessmentFor forward).axiomLike)
     "The forward attachment borrowed the resolved attachment's axiom status"
 
   -- Role disagreement rejects a label's local check while retaining its
@@ -234,9 +233,9 @@ run_cmd liftTermElabM do
   ensure (siblingSnapshot.sourceDiagnostics.nodes.any fun (label, issue) =>
       label == forward && issue.code == "native-role-disagreement")
     "Mutated sibling roles must trigger native-role-disagreement on the disagreeing label"
-  ensure (siblingSnapshot.assessmentFor resolved).hasAxiomLike
+  ensure (siblingSnapshot.assessmentFor resolved).axiomLike
     "Agreeing sibling must keep its accepted axiom status"
-  ensure (!(siblingSnapshot.assessmentFor forward).hasAxiomLike)
+  ensure (!(siblingSnapshot.assessmentFor forward).axiomLike)
     "Disagreeing attachment borrowed its agreeing sibling's axiom status"
 
   -- An authored check using a native validator on an ordinary declaration must

@@ -338,12 +338,16 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       throw <| IO.userError "Resume accepted an incompatible layout/configuration"
   let checkpoint ← IO.FS.readFile path
   let .ok json := Lean.Json.parse checkpoint | throw <| IO.userError "Malformed test checkpoint"
-  unless (json.getObjValAs? Nat "version").toOption == some 2 do
-    throw <| IO.userError "Current checkpoint did not use version 2"
+  unless (json.getObjValAs? Nat "version").toOption == some 3 &&
+      (json.getObjValAs? Nat "manifestSchemaVersion").toOption == some PreviewManifest.manifestInternalSchemaVersion &&
+      (json.getObjValAs? Nat "graphSchemaVersion").toOption == some Graph.graphDataSchemaVersion do
+    throw <| IO.userError "Current checkpoint did not bind version 3 to the current data schemas"
   for (contents, diagnostic) in #[
       ("{", "Invalid Blueprint HTML checkpoint"),
-      ((json.setObjVal! "version" (Lean.toJson (1 : Nat))).compress,
-        "Unsupported Blueprint HTML checkpoint version 1")] do
+      ((json.setObjVal! "version" (Lean.toJson (2 : Nat))).compress,
+        "Unsupported Blueprint HTML checkpoint version 2"),
+      ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (30 : Nat))).compress, "data schemas do not match"),
+      ((json.setObjVal! "graphSchemaVersion" (Lean.toJson (11 : Nat))).compress, "data schemas do not match")] do
     IO.FS.writeFile path contents
     let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
     unless result.isNone && errors.any (hasSubstr · diagnostic) &&
@@ -538,7 +542,7 @@ This statement has a pending native proof.
   -- once it sees the inconsistent node assessment, before either output path.
   let inconsistent := { model with nodes := model.nodes.map fun node =>
     if node.label == label then
-      { node with assessment := node.assessment.map (fun a => { a with proofRoleComplete := some true }) }
+      { node with assessment := node.assessment.map (fun a => { a with proof := some .waiting }) }
     else node }
   let destination ← freshBlueprintMainWrapperRoot "invalid-prepared-manifest"
   for options in #[[], ["--dump-manifest"]] do

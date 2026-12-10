@@ -1408,17 +1408,43 @@ def Registry.standingFor (r : Registry) (subject : Subject) : Standing := Id.run
     if let some relation := relation? then
       if (relation.source ++ relation.target).any (fun ep => (r.realization? ep.realization).any (·.isPlanned)) then
         return .stub
+  let cachedResult := r.resultFor subject
+  -- Structural local contract gaps must report unassessed rather than waiting.
+  let hasMissingLocalContract : Bool := match subject with
+    | .realization key => (r.realization? key).any (·.declarations.any (·.required.isEmpty))
+    | .translation key =>
+      (r.claimsForTranslation key).any (·.required.isEmpty) || cachedResult.status == .unassessed
+    | .claim key => (r.claim? key).any (·.required.isEmpty)
+    | .declaration _ _ => keys.isEmpty
+  -- Ordinary compiled realizations use each declaration's source availability
+  -- for standing. Other realizations can select documents as deliverables.
+  let standingIssues := match subject with
+    | .realization key =>
+      if let some model := r.realization? key then
+        if r.isOrdinaryNativeRealization key && model.context.system == some `lean && !model.declarations.isEmpty then
+          model.declarations.flatMap fun (decl : Realizations.Declaration) => r.subjectContentIssues (.declaration key decl.object)
+        else unavailable
+      else unavailable
+    | _ => unavailable
+  -- Only bypass the subject availability overlay when the issues were solely
+  -- in supplemental documents. Requirement and declaration issues still apply.
+  let result := if !unavailable.isEmpty && standingIssues.isEmpty then
+      let roots := r.assessmentRoots subject keys
+      let result := conjunct roots
+      if hasMissingLocalContract || roots.isEmpty then withoutContract result else result
+    else cachedResult
+  let locallyCompleteRetired := !hasMissingLocalContract && !keys.isEmpty && !result.blockedBy.isEmpty &&
+    keys.all (fun key => (r.localResult key).complete)
   -- Inspect own requirements for Priorities 3–6.
   let mut hasUnfinished := false
-  let result := r.resultFor subject
-  let mut hasUnavailable := !unavailable.isEmpty || r.hasRetiredBlocker result
+  let mut hasUnavailable := !standingIssues.isEmpty || (r.hasRetiredBlocker result && !locallyCompleteRetired)
   let mut hasStaleReview := false
   let mut hasAwaitingReview := false
   for key in keys do
     let loc := r.localResult key
     let res := r.resultForRequirement key
     let isReview := r.isReviewRequirement key
-    if res.blockedBy.contains key then
+    if !loc.complete && res.blockedBy.contains key then
       hasUnfinished := true
     else if !loc.complete then
       let reqUnavailable :=
@@ -1449,13 +1475,6 @@ def Registry.standingFor (r : Registry) (subject : Subject) : Standing := Id.run
   if hasAwaitingReview then return .awaitingReview
   -- 10. Complete (checked before waiting/unassessed so completed relations never demote).
   if result.complete then return .complete
-  -- Structural local contract gaps must report unassessed rather than waiting.
-  let hasMissingLocalContract : Bool := match subject with
-    | .realization key => (r.realization? key).any (·.declarations.any (·.required.isEmpty))
-    | .translation key =>
-      (r.claimsForTranslation key).any (·.required.isEmpty) || result.status == .unassessed
-    | .claim key => (r.claim? key).any (·.required.isEmpty)
-    | .declaration _ _ => keys.isEmpty
   -- 7. Waiting on upstream prerequisites or incomplete formalization semantic targets.
   let hasOpenFormalizationTarget := match subject with
     | .translation key =>

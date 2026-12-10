@@ -97,7 +97,8 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("readyProseCount", text)
         self.assertIn("validation.sourceDiagnostics", text)
         self.assertIn("why-not-complete <label>", text)
-        self.assertIn("requiredComplete", text)
+        for role in ("statement", "implementation", "proof"):
+            self.assertIn(f"validation.standing.{role}", text)
         self.assertIn("externalDeclarationChecks", text)
         self.assertIn("unresolvedPrerequisites", text)
         self.assertIn("cycles[*].requirements", text)

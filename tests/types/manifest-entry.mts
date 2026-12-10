@@ -74,7 +74,8 @@ const realizedRow: BlueprintManifestNode = {
   label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null,
   realizations: {
     realizations: [{
-      key: proseKey, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P", role: "statement",
+      key: proseKey, system: null, planned: false,
+      slug: "verso.statement", language: "verso", project: "P", role: "statement",
       declarations: [], documents: [], standing: "linked",
       requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
     }],
@@ -106,7 +107,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 30,
+  vbpInternalSchemaVersion: 31,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -142,7 +143,7 @@ if (frontierAction && "createTarget" in frontierAction) {
   void [role, invalidDestinationRole];
 }
 for (const graph of await loadGraphs()) {
-  const schemaVersion: 11 = graph.schemaVersion;
+  const schemaVersion: 12 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
   const stage: "statement" | "implementation" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;
@@ -152,9 +153,8 @@ const rowAssessment: BlueprintNodeAssessment | null = row.assessment;
 if (rowAssessment) {
   // @ts-expect-error Retired details payloads are omitted from manifest.nodes[].assessment too.
   const details: Record<string, unknown> | null = rowAssessment.details;
-  const legacyAssessment = { ...rowAssessment, details: null };
-  // @ts-expect-error Assigning a legacy object carrying retired `details` must fail typecheck.
-  const assignedLegacy: BlueprintNodeAssessment = legacyAssessment;
+  // @ts-expect-error An assessment literal cannot carry retired `details`.
+  const assignedLegacy: BlueprintNodeAssessment = { ...rowAssessment, details: null };
   void [details, assignedLegacy];
 }
 void [visual, row, realizedRow, manifestFile, rowAssessment];

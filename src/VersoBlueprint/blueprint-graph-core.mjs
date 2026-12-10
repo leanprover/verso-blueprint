@@ -145,7 +145,7 @@ export function readGraphJsonScript(root, selector) {
   }
 }
 
-const graphDataSchemaVersion = 11;
+const graphDataSchemaVersion = 12;
 const actionableStages = ["statement", "implementation", "proof"];
 const statementStatuses = Object.freeze(/** @type {const} */ (["unassessed", "blocked", "ready", "formalized"]));
 const proofStatuses = Object.freeze(/** @type {const} */ (
@@ -210,37 +210,6 @@ function hasExactOwnKeys(record, expectedKeys) {
     expectedKeys.every((key) => keys.includes(key));
 }
 
-const assessmentSummaryBooleanFields = [
-  "hasNativeDeclarations",
-  "hasAxiomLike",
-  "nativeStatementComplete",
-  "hasNativeBodyRequirement",
-  "nativeBodyComplete",
-  "requiredComplete",
-  "statementDependenciesComplete",
-  "proofDependenciesComplete"
-];
-
-const assessmentSummaryFields = [
-  ...assessmentSummaryBooleanFields,
-  "proofRoleComplete",
-  "selectedLeanUseCount"
-];
-
-/** @param {Record<string, unknown>} value @returns {boolean} */
-function hasValidNodeAssessmentValues(value) {
-  return assessmentSummaryBooleanFields.every((field) => typeof value[field] === "boolean") &&
-    (value.proofRoleComplete === null || typeof value.proofRoleComplete === "boolean") &&
-    isNaturalNumber(value.selectedLeanUseCount);
-}
-
-/** @param {unknown} value @returns {boolean} */
-function isNodeAssessment(value) {
-  if (!isRecord(value)) return false;
-  return hasExactOwnKeys(value, assessmentSummaryFields) &&
-    hasValidNodeAssessmentValues(value);
-}
-
 /** @param {unknown} value @returns {boolean} */
 function isUseRef(value) {
   return isRecord(value) && isTrimmedNonemptyString(value.label) &&
@@ -272,9 +241,9 @@ function isGraphNode(value) {
   if (value.actionableStage !== null && !isChoice(value.actionableStage, actionableStages)) return false;
   if ((value.statementStatus === "unassessed") !== (value.proofStatus === "unassessed")) return false;
   if (value.statementStatus === "unassessed" && value.actionableStage !== null) return false;
-  if (value.statementStatus === "blocked" && value.proofStatus === "formalizedWithAncestors") return false;
-  if (value.actionableStage === "statement" &&
-      value.statementStatus !== "ready" && value.statementStatus !== "blocked") return false;
+  if (value.proofStatus === "formalizedWithAncestors" && value.statementStatus !== "formalized") return false;
+  if ((value.statementStatus === "ready") !==
+      (value.actionableStage === "statement" || value.actionableStage === "implementation")) return false;
   if (value.actionableStage === "proof" && value.proofStatus !== "incomplete") return false;
   return Object.prototype.hasOwnProperty.call(value, "warnings") &&
     isRecord(value.warnings) && hasExactOwnKeys(value.warnings, ["unknownRef"]) &&
@@ -534,8 +503,7 @@ export const graphCore = {
 };
 
 export {
-  version, graphDataSchemaVersion, statementStatuses, proofStatuses,
-  isNodeAssessment
+  version, graphDataSchemaVersion, statementStatuses, proofStatuses
 };
 
 export default graphCore;

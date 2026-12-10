@@ -55,7 +55,7 @@ private def capturedStatus? (label : String) : Option ProvedStatus := do
   let (_, status) ← node.statementExternalChecks[0]?
   status
 
-private def capturedAssessment? (label : String) : Option Realizations.NodeAssessment := do
+private def capturedAssessment? (label : String) : Option Validation.NodeAssessment := do
   let node ← statusCaptureBlueprint.model.nodes.find? (·.label == Name.mkSimple label)
   node.assessment
 
@@ -84,7 +84,7 @@ private def capturedAssessment? (label : String) : Option Realizations.NodeAsses
     let some renderNode := model.nodes.find? (·.label == Name.mkSimple label) | return false
     let some graphNode := graphNode? label | return false
     let some assessment := renderNode.assessment | return false
-    (graphNode.statementStatus, graphNode.proofStatus) == Graph.statusesForAssessment assessment &&
+    (graphNode.statementStatus, graphNode.proofStatus) == Graph.statusesForAssessment assessment graphNode.actionableStage &&
       graphNode.actionableStage == stageMap.get? graphNode.label
   let checks : Array (String × Bool) := #[
     ("graph projects the captured native status", ["sorry.capture.type-only", "sorry.capture.both",
@@ -100,7 +100,7 @@ private def capturedAssessment? (label : String) : Option Realizations.NodeAsses
     ("fresh native summary retains inline record type hole", (summaryStatus "sorry.capture.inline-record").any
       (fun status => status.hasTypeGap && status.containsExplicitSorry)),
     ("native proof completeness remains separate", (capturedAssessment? "sorry.capture.both").any fun assessment =>
-      assessment.hasNativeDeclarations && !assessment.nativeBodyComplete)]
+      assessment.hasBodyRequirement && !assessment.isLocallyComplete)]
   pure <| checks.filterMap fun (name, ok) => if ok then none else some name
 
 -- Captured producer evidence survives duplicate snapshot merging, including a

@@ -294,7 +294,8 @@ run_cmd liftTermElabM do
 /-- Own failing evidence comes first; a cycle is marked on each member; chains are
 followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=
-  { node, kind := "realization", subject, name }
+  { key := ⟨.realization ⟨node.toName, `P, `lean, `proof⟩, name.toName⟩,
+    node, kind := "realization", subject, name }
 
 private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : Validation.Status)
     (waitsOn : Array RealizationDisplay.RequirementRef := #[]) (inCycle := false) :

@@ -576,8 +576,8 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
       native.statement.outcome == .passed && native.body.outcome == outcome && native.body.coverage == .subject &&
       proofRequirement.expected == .check NativeLean.bodyValidator &&
       proofRequirement.prerequisites == #[statement] && (registry.resultForRequirement statement).complete &&
-      (registry.resultForRequirement proof).status == status && assessment.nativeStatementComplete &&
-      assessment.hasNativeBodyRequirement && !assessment.nativeBodyComplete && !assessment.requiredComplete)
+      (registry.resultForRequirement proof).status == status && assessment.statementLocallyComplete &&
+      assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete)
       s!"Hidden theorem must retain a passing statement and unfinished proof: {name}"
   for (label, name, outcome, status) in #[
       ("hidden.completeSpec", `sorryImportCompleteSpec, Outcome.unavailable, Status.blocked),
@@ -588,13 +588,13 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
       native.statement.outcome == outcome && native.statement.coverage == .subject &&
       (registry.requirement? (key label name `statement)).isSome &&
       (registry.resultForRequirement (key label name `statement)).status == status &&
-      !assessment.nativeStatementComplete && !assessment.hasNativeBodyRequirement && !assessment.requiredComplete)
+      !assessment.statementLocallyComplete && !assessment.hasBodyRequirement && !assessment.isComplete)
       s!"Hidden proposition definition must require its value for statement completion: {name}"
   let axiomCheck ← checked `sorryImportAxiom
   let axiomAssessment := snapshot.assessmentFor (Name.mkSimple "hidden.axiom")
   ensure (axiomCheck.status.isAxiomLike && axiomCheck.roles == #[.statement] && axiomCheck.body.outcome == .failed &&
     (registry.resultForRequirement (key "hidden.axiom" `sorryImportAxiom `statement)).status == .pending &&
-    axiomAssessment.hasAxiomLike && !axiomAssessment.hasNativeBodyRequirement && !axiomAssessment.requiredComplete)
+    axiomAssessment.axiomLike && !axiomAssessment.hasBodyRequirement && !axiomAssessment.isComplete)
     "A genuine axiom must remain incomplete without a fabricated proof role"
   let admitted := key "hidden.admitted" `sorryImportAdmitted `proof
   let dependent := key "hidden.dependent" `sorryImportExposedProof `proof
@@ -607,8 +607,7 @@ private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
     match use.selected with | .ok keys => keys == #[admitted] | .error _ => false) &&
     requirement.prerequisites.contains admitted && (registry.localResult dependent).complete &&
     result.status == .blocked && result.diagnostics.any (·.code == "unfinished-prerequisite") &&
-    assessment.nativeStatementComplete && assessment.nativeBodyComplete &&
-    assessment.statementDependenciesComplete && !assessment.proofDependenciesComplete && !assessment.requiredComplete)
+    assessment.statement == some .complete && assessment.proof == some .waiting)
     "The native proof use must select the hidden theorem's unfinished proof requirement"
 
 -- A legacy import exposes bodies. Retain the actual authored source plan, then

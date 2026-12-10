@@ -43,6 +43,8 @@ deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 name. `node` is the label to look the subject up by: a realization's node, or a
 node at the source of a link. -/
 structure RequirementRef where
+  /-- Exact registry identity for joins and explanations. -/
+  key : Realizations.RequirementKey
   node : String
   /-- `realization`, `declaration`, `link` or `claim`. -/
   kind : String
@@ -237,13 +239,10 @@ def views (realizations : Array Realization) (links : Array Link) (owner : Strin
   let ordered := if byLanguage.contains "lean" then #["lean"] ++ languages.filter (· != "lean") else languages
   return ordered.map fun language =>
     let mine := byLanguage[language]?.getD #[]
-    let worst := mine.foldl (init := none) fun worst? r =>
-      match worst? with
-      | some w => if compare r.standing w.standing == .lt then some r else some w
-      | none => some r
-    let standing := (worst.map (·.standing)).getD .unassessed
+    let standing := if mine.isEmpty then .unassessed else
+      mine.foldl (fun worst row => worst.worst row.standing) Validation.Standing.complete
     let agree := mine.all fun r => r.standing == standing
-    let role := if agree then "" else (worst.map (·.role)).getD ""
+    let role := if agree then "" else ((mine.find? (·.standing == standing)).map (·.role)).getD ""
     let through := if standing != .linked then #[] else Id.run do
       let mut seen : Std.HashSet String := {}
       let mut through := #[]
@@ -397,15 +396,15 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
   let linkNode (link : Realizations.TranslationKey) := (index.linkNodes[link]?.map name).getD ""
   match key.subject with
   | .realization realization =>
-    { node := name realization.node, kind := "realization", subject := index.slugs.getD realization "",
+    { key, node := name realization.node, kind := "realization", subject := index.slugs.getD realization "",
       name := name key.name }
   | .declaration realization object =>
-    { node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
+    { key, node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
       declaration := object.native, name := name key.name }
   | .translation link =>
-    { node := linkNode link, kind := "link", subject := name link.name, name := name key.name }
+    { key, node := linkNode link, kind := "link", subject := name link.name, name := name key.name }
   | .claim claim =>
-    { node := linkNode claim.translation, kind := "claim", subject := name claim.translation.name,
+    { key, node := linkNode claim.translation, kind := "claim", subject := name claim.translation.name,
       claim := name claim.name, name := name key.name }
 
 /-- The registry's prefix for evidence that does not discharge its requirement. -/
@@ -629,18 +628,18 @@ private def endsChain (requirement : Requirement) : Bool :=
 /-- Follow what `blocking` waits on through `known` requirements to where each chain
 ends, in the order reached. -/
 private def causes (known : Array Requirement) (blocking : Array Requirement) : Array Requirement := Id.run do
-  let byRef := known.foldl (init := ({} : Std.HashMap RequirementRef Requirement)) fun map r =>
-    if map.contains r.ref then map else map.insert r.ref r
-  let mut seen : Std.HashSet RequirementRef := blocking.foldl (·.insert ·.ref) {}
+  let byKey := known.foldl (init := ({} : Std.HashMap Realizations.RequirementKey Requirement)) fun map r =>
+    if map.contains r.ref.key then map else map.insert r.ref.key r
+  let mut seen : Std.HashSet Realizations.RequirementKey := blocking.foldl (·.insert ·.ref.key) {}
   let mut queue := blocking.flatMap (·.waitsOn)
   let mut next := 0
   let mut found : Array Requirement := #[]
   while h : next < queue.size do
-    let ref := queue[next]
+    let key := queue[next].key
     next := next + 1
-    if seen.contains ref then continue
-    seen := seen.insert ref
-    let some requirement := byRef[ref]? | continue
+    if seen.contains key then continue
+    seen := seen.insert key
+    let some requirement := byKey[key]? | continue
     if requirement.status == .complete then continue
     if endsChain requirement then found := found.push requirement
     queue := queue ++ requirement.waitsOn

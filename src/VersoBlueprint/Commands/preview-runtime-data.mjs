@@ -1,5 +1,4 @@
 import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
-import { isNodeAssessment } from "../blueprint-graph-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
@@ -847,6 +846,19 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     "missing", "stub", "unfinished", "unassessed", "review-out-of-date",
     "awaiting-review", "waiting", "linked", "complete"
   ]);
+  const assessmentRoles = ["statement", "implementation", "proof"];
+  const assessmentKeys = [...assessmentRoles, "axiomLike"];
+
+  /** @param {unknown} value @returns {boolean} */
+  export function isNodeAssessment(value) {
+    if (!isDisplayRecord(value)) return false;
+    const keys = Object.keys(value);
+    return keys.length === assessmentKeys.length && assessmentKeys.every(key => keys.includes(key)) &&
+      typeof value.axiomLike === "boolean" &&
+      assessmentRoles.every(role => value[role] === null ||
+        (typeof value[role] === "string" && displayStandings.has(value[role])));
+  }
+
   const displayStatuses = new Set(["unassessed", "pending", "blocked", "complete"]);
   const realizationKeyFields = ["node", "origin", "format", "role"];
   const translationKeyFields = ["project", "name"];
@@ -863,11 +875,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     return true;
   }
 
+  /** @param {unknown} record @param {string[]} fields */
+  function hasDisplayStrings(record, fields) {
+    return isDisplayRecord(record) &&
+      fields.every(field => Object.hasOwn(record, field) && typeof record[field] === "string");
+  }
+
   /** @param {Record<string, unknown>} row @param {string[]} fields */
   function hasDisplayKey(row, fields) {
-    const key = row.key;
-    return Object.hasOwn(row, "key") && isDisplayRecord(key) &&
-      fields.every(field => Object.hasOwn(key, field) && typeof key[field] === "string");
+    return Object.hasOwn(row, "key") && hasDisplayStrings(row.key, fields);
   }
 
   /** @param {unknown} row @returns {row is Record<string, unknown>} */
@@ -876,12 +892,45 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       typeof row.standing === "string" && displayStandings.has(row.standing);
   }
 
+  /** @param {unknown} value */
+  function isDisplayContext(value) {
+    return isDisplayRecord(value) && Object.hasOwn(value, "project") && typeof value.project === "string" &&
+      Object.hasOwn(value, "system") && (value.system === null || typeof value.system === "string");
+  }
+
+  /** @param {unknown} ref */
+  function isDisplayRequirementRef(ref) {
+    if (!isDisplayRecord(ref) || !Object.hasOwn(ref, "key") || !isDisplayRecord(ref.key)) return false;
+    if (!hasDisplayStrings(ref, ["node", "kind", "subject", "declaration", "claim", "name"])) return false;
+    const { key } = ref;
+    if (!Object.hasOwn(key, "name") || typeof key.name !== "string" ||
+        !Object.hasOwn(key, "subject") || !isDisplayRecord(key.subject)) return false;
+    const tags = Object.keys(key.subject);
+    if (tags.length !== 1) return false;
+    const subject = key.subject[tags[0]];
+    switch (tags[0]) {
+      case "realization": return isDisplayAddress(subject);
+      case "declaration": return isDisplayRecord(subject) && hasDisplayKey(subject, realizationKeyFields) &&
+        Object.hasOwn(subject, "object") && isDisplayRecord(subject.object) &&
+        Object.hasOwn(subject.object, "native") && typeof subject.object.native === "string" &&
+        Object.hasOwn(subject.object, "context") && isDisplayContext(subject.object.context);
+      case "translation": return isDisplayRecord(subject) && hasDisplayKey(subject, translationKeyFields);
+      case "claim": return isDisplayRecord(subject) && hasDisplayKey(subject, ["name"]) &&
+        isDisplayRecord(subject.key) && Object.hasOwn(subject.key, "translation") &&
+        hasDisplayStrings(subject.key.translation, translationKeyFields);
+      default: return false;
+    }
+  }
+
   /** @param {unknown} rows */
   function validDisplayRequirements(rows) {
-    return displayRowsMatch(rows, row => isDisplayRecord(row) && ["status", "localStatus"].every(field => {
-      const status = row[field];
-      return Object.hasOwn(row, field) && typeof status === "string" && displayStatuses.has(status);
-    }));
+    return displayRowsMatch(rows, row => isDisplayRecord(row) &&
+      Object.hasOwn(row, "ref") && isDisplayRequirementRef(row.ref) &&
+      Object.hasOwn(row, "waitsOn") && displayRowsMatch(row.waitsOn, isDisplayRequirementRef) &&
+      ["status", "localStatus"].every(field => {
+        const status = row[field];
+        return Object.hasOwn(row, field) && typeof status === "string" && displayStatuses.has(status);
+      }));
   }
 
   /** @param {unknown} row */

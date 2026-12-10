@@ -19,6 +19,54 @@ def mockOwnType : Observation := .check {
   validator := NativeLean.ownTypeValidator, declaration := some leanObject,
   proposition := true, outcome := .passed, coverage := .dependencyClosure }
 
+#eval show IO Unit from do
+  let deliverable : DocumentKey := ⟨leanContext, "SeparateDeliverable.lean"⟩
+  let subject := Subject.realization leanProofKey
+  for (ordinary, text, expected) in #[
+      (false, "Delivered Lean source", Standing.complete),
+      (false, "", .unassessed),
+      (true, "", .complete)] do
+    let input := { fixture with
+      documents := fixture.documents.push (contribution `deliverable { key := deliverable, format := `lean, text })
+      realizations := fixture.realizations.map fun record =>
+        if record.value.key == leanProofKey then
+          { record with
+            provenance.generated := ordinary
+            value.body := .materialized record.value.declarations #[deliverable] }
+        else record }
+    let r ← registry (← withMockEvidence input `proof proofKey (mockProof goal leanObject))
+    let display := (Informal.RealizationDisplay.Index.build r).node leanProofKey.node
+    expect "a supplemental document is independent of the declaration check only for ordinary Lean standing"
+      (r.isOrdinaryNativeRealization leanProofKey == ordinary &&
+        (r.resultForRequirement proofKey).complete && r.standingFor subject == expected &&
+        (display.realizations.find? (·.key == leanProofKey)).any fun card =>
+          card.standing == expected &&
+          (if !ordinary && text.isEmpty then card.reasons.any (·.code == DiagnosticCode.contentUnavailable)
+           else (display.explainRealization? card).isNone))
+
+#eval show IO Unit from do
+  let reviewNode := `sameSpelledReviews
+  let target := { informalKey with node := reviewNode }
+  let keys : Array RequirementKey :=
+    #[`editorial.review, Name.mkSimple "editorial.review"].map fun name => ⟨.realization target, name⟩
+  let input := { fixture with
+    nodes := fixture.nodes.push (contribution `reviewNode { label := reviewNode, title := "Editorial reviews" })
+    realizations := fixture.realizations.push (contribution `reviewedProse {
+      key := target, context := informalContext, body := .materialized #[] #[proseDoc], required := keys })
+    requirements := (fixture.requirements.map fun record =>
+      if record.value.key == proofKey then { record with value.prerequisites := keys } else record) ++
+      (keys.mapIdx fun i key => contribution (Name.num `editorialReview i) {
+        key, expected := .review `editorial `reviewer }) }
+  let r ← registry (← withMockEvidence input `proof proofKey (mockProof goal leanObject))
+  let node := (Informal.RealizationDisplay.Index.build r).node leanProofKey.node
+  let showsBoth (rows : Array Informal.RealizationDisplay.Requirement) :=
+    rows.size == 2 && keys.all fun key => rows.any fun row => row.ref.key == key && row.name == "editorial.review"
+  expect "the lossless keys preserve both prerequisites and both explanation causes"
+    (showsBoth node.prerequisites && (node.realizations.find? (·.key == leanProofKey)).any fun card =>
+      (node.explainRealization? card).any fun why =>
+        showsBoth why.causes && why.blocking.any fun req =>
+          req.ref.key == proofKey && keys.all fun key => req.waitsOn.any (·.key == key))
+
 -- P02/P03: translating a statement differs from completing a full theorem port.
 #eval show IO Unit from do
   let reviewed ← withMockEvidence fixture `review reviewKey mockReview
@@ -1621,7 +1669,7 @@ private def passedTarget : Observation :=
     (blocked (r.resultFor declarationSubject) && blocked (r.resultFor (.realization pendingTarget)) &&
       (r.coverageResult formalizationKey).any blocked &&
       blocked (r.resultFor (.translation formalizationKey)) &&
-      r.standingFor (.realization pendingTarget) == .unassessed)
+      r.standingFor (.realization pendingTarget) == .waiting)
 
 #eval show IO Unit from do
   let base := assessedTarget (pendingInput)
@@ -1737,9 +1785,13 @@ private def passedTarget : Observation :=
     let expected := if subject == .translation corr then Status.unassessed else .blocked
     let code := if subject == .claim claim then DiagnosticCode.proofCoverageCorrespondenceDisallowed
       else DiagnosticCode.retiredObligation
-    expect "retirement blocks each surviving holder and names the exact retired requirement"
+    expect s!"retirement blocks {repr subject} and names the exact retired requirement"
       (result.status == expected && result.blockedBy == #[retired] && hasIssue result code &&
         r.standingFor subject == .unassessed)
+  let unchecked := Subject.realization pendingSource
+  expect "a retired obligation supplies no local pass to unchecked prose"
+    ((r.requiredFor unchecked).isEmpty && !(r.resultFor unchecked).localComplete &&
+      r.standingFor unchecked == .unassessed)
   let claimOnly ← registry { checked with
     retiredBlockers := checked.retiredBlockers.filter (·.holder == .claim claim) }
   expect "a retired claim root blocks its parent correspondence without a retired parent root"
@@ -1786,7 +1838,7 @@ private def passedTarget : Observation :=
         let result := r.resultForRequirement key
         (r.localResult key).complete && result.status == .blocked && result.blockedBy.contains retired && !result.blockedBy.contains direct &&
           result.diagnostics.any (fun d => d.code == DiagnosticCode.retiredObligation &&
-            d.subject == (toJson retired).compress) && r.standingFor key.subject == .unassessed)
+            d.subject == (toJson retired).compress) && r.standingFor key.subject == .waiting)
 
 #eval show IO Unit from do
   let q : RequirementKey := ⟨.realization pendingSource, `q⟩
@@ -2305,7 +2357,7 @@ private def allStandings : Array Standing :=
     ((rRetiredProves.localResult provesRelReq).complete && provesResult.status == .blocked &&
       provesResult.blockedBy == #[retiredProof] && rRetiredProves.coverageResult provesRelKey == none &&
       rRetiredProves.correspondenceResult provesRelKey == none &&
-      rRetiredProves.standingFor (.translation provesRelKey) == .unassessed)
+      rRetiredProves.standingFor (.translation provesRelKey) == .waiting)
 
   -- Provider-confirmed missing declaration reports missing, while ambiguous/unsupported stay unassessed.
   let declObj : ObjectKey := { context := leanCtx, native := "Standing.decl" }
@@ -2332,7 +2384,7 @@ private def allStandings : Array Standing :=
       rUnsuppObj.standingFor (.declaration declRealKey declObj) == .unassessed &&
       rUnsuppObj.standingFor (.realization declRealKey) == .unassessed)
 
-  -- Local pass + unfinished prerequisite → waiting; cycle → unfinished.
+  -- Local passes retain their standing when prerequisites are unfinished or cyclic.
   let prereqBase := { baseInput with
     requirements := baseInput.requirements.map fun c =>
       if c.value.key == leanCheck then { c with value.prerequisites := #[depCheck] } else c }
@@ -2346,8 +2398,10 @@ private def allStandings : Array Standing :=
       if c.value.key == depCheck then { c with value.prerequisites := #[leanCheck] } else c }
   let cycleInput ← withMockEvidence cycleBase `ePassCycle leanCheck passCheck
   let rCycle ← registry cycleInput
-  expect "standing: requirement cycle reports unfinished"
-    (rCycle.standingFor (.realization leanKey) == .unfinished)
+  expect "standing: an independently passing check in a cycle reports waiting"
+    (rCycle.standingFor (.realization leanKey) == .waiting)
+  expect "standing: a cyclic check without a local pass reports unfinished"
+    (rCycle.standingFor (.realization depKey) == .unfinished)
 
   let display := (Informal.RealizationDisplay.Index.build rApproved).node `standing_node
   expect "the display uses the registry's standing and exact correspondence witnesses"

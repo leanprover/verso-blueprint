@@ -602,15 +602,6 @@ def htmlCacheFilename : String := "blueprint-html-cache.json"
 
 def declSnippetSubdir : String := "snippets"
 
-/--
-Internal schema marker for generated Blueprint manifests.
-
-This is a VBP stale-artifact diagnostic marker, not a public interchange
-version. It may change whenever the generated-data reader needs a clean
-validation boundary.
--/
-def manifestInternalSchemaVersion : Nat := 30
-
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
 def manifestRegenerationHint : String :=
@@ -923,7 +914,7 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
   entry.sources[0]?
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
-def Entry.blockData (entry : Entry) (assessment : Option Realizations.NodeAssessment := none)
+def Entry.blockData (entry : Entry) (assessment : Option Validation.NodeAssessment := none)
     (realizations : Informal.RealizationDisplay.Node := {}) : Informal.BlockData := {
   assessment
   realizations
@@ -985,7 +976,7 @@ structure NodeRow where
   label : Name
   primaryKey : Option String := none
   bodyless : Option NodeOccurrenceMetadata := none
-  assessment : Option Realizations.NodeAssessment
+  assessment : Option Validation.NodeAssessment
   /-- The node's realizations and their links, shaped for display. -/
   realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
@@ -1392,8 +1383,8 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let index := file.index
   let stageMap := file.frontier.actionableStageMap
-  let mut stmtUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
-  let mut proofUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
+  let mut stmtUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
+  let mut proofUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
   let mut unknownSeen : NameSet := {}
   for edge in file.frontier.uses do
@@ -1408,9 +1399,9 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       unknownTargets := unknownTargets.push target
       unknownSeen := unknownSeen.insert target
     if edge.source.role == `statement then
-      stmtUses := stmtUses.insert edge.source.node ((stmtUses.getD edge.source.node #[]).push useRef)
+      stmtUses := stmtUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
     else
-      proofUses := proofUses.insert edge.source.node ((proofUses.getD edge.source.node #[]).push useRef)
+      proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
   let nodes := file.nodes.map fun row =>
     let entry? := index.primaryEntry? row
     let nodeMeta? := index.nodeMetadata? row
@@ -1424,8 +1415,8 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (parent := nodeMeta?.bind (·.parent))
       (href := nodeMeta?.bind (·.href))
       (previewKey := row.primaryKey.bind Informal.PreviewKey.ofString?)
-      (statementUses := stmtUses.getD row.label #[])
-      (proofUses := proofUses.getD row.label #[])
+      (statementUses := (stmtUses[row.label]?.getD []).reverse.toArray)
+      (proofUses := (proofUses[row.label]?.getD []).reverse.toArray)
       (assessment := row.assessment)
       (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>
@@ -1707,7 +1698,7 @@ def File.blockStatementEntries (file : File) : Array Entry :=
 
 /-- Give each included label one row. A block statement supplies its primary metadata
 ahead of an external markup statement or a proof-only resource. -/
-def collectNodeRows (entries : Array Entry) (assessmentFor : Name → Option Realizations.NodeAssessment) :
+def collectNodeRows (entries : Array Entry) (assessmentFor : Name → Option Validation.NodeAssessment) :
     Array NodeRow := Id.run do
   let mut order := #[]
   let mut primary : Std.HashMap Name (Nat × String) := {}
@@ -1849,9 +1840,9 @@ private def unassessedGraphStatus : GraphStatus := (.unassessed, .unassessed, no
 private def graphNodeStatus (node : Graph.NodeData) : GraphStatus :=
   (node.statementStatus, node.proofStatus, node.actionableStage)
 
-private def assessmentGraphStatus (assessment : Realizations.NodeAssessment)
+private def assessmentGraphStatus (assessment : Validation.NodeAssessment)
     (stage : Option String) : GraphStatus :=
-  let (statement, proof) := Graph.statusesForAssessment assessment
+  let (statement, proof) := Graph.statusesForAssessment assessment stage
   (statement, proof, stage)
 
 /-- A persisted catalog has exactly one row per included label. Its primary key
@@ -1869,23 +1860,21 @@ private def File.validateNodes (file : File) : Except String Unit := do
     unless (index.nodesByLabel.get? row.label).any (·.primaryKey == row.primaryKey) do
       throw s!"incorrect primary resource for Blueprint node {row.label}"
   file.frontier.validateNativeActions
+  -- Check every action role before the stage projection chooses the highest priority.
   for row in file.frontier.actions do
     let .finishNative key := row.action | continue
     let .declaration realization _ := key.subject | continue
     let some catalogRow := index.nodesByLabel[realization.node]? | continue
     let some assessment := catalogRow.assessment.filter (fun assessment =>
-        assessment.hasNativeDeclarations && !assessment.requiredComplete)
+        assessment.hasNative && !assessment.isComplete)
       | throw s!"finishNative action requires an unfinished native assessment for {realization.node}"
-    -- Validate every role before the stage projection chooses the highest priority.
-    let consistent := match key.name with
-      | `statement => !assessment.nativeStatementComplete
-      | `implementation => assessment.hasNativeBodyRequirement &&
-          !assessment.nativeStatementComplete && !assessment.nativeBodyComplete
-      | `proof => assessment.hasNativeBodyRequirement &&
-          !assessment.nativeBodyComplete && assessment.proofRoleComplete == some false
+    let consistent : Bool := match realization.role with
+      | `statement => assessment.statement.any (!·.isLocallyComplete)
+      | `implementation => assessment.implementation.any (!·.isLocallyComplete)
+      | `proof => assessment.proof.any (!·.isLocallyComplete)
       | _ => false
     unless consistent do
-      throw s!"finishNative {key.name} action disagrees with the native assessment for {realization.node}"
+      throw s!"finishNative {realization.role} action disagrees with the native assessment for {realization.node}"
   let stageMap := file.frontier.actionableStageMap
   for row in file.nodes do
     match row.primaryKey, row.bodyless with
@@ -1898,8 +1887,11 @@ private def File.validateNodes (file : File) : Except String Unit := do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
     if let some assessment := row.assessment then
-      let (statement, proof) := Graph.statusesForAssessment assessment
-      if let some error := Graph.statusCoherenceError? statement proof (stageMap.get? row.label) then
+      if assessment.axiomLike && !assessment.hasNative then
+        throw s!"prose-only node {row.label} cannot set axiomLike"
+      let stage := stageMap.get? row.label
+      let (statement, proof) := Graph.statusesForAssessment assessment stage
+      if let some error := Graph.statusCoherenceError? statement proof stage then
         throw s!"incoherent status for Blueprint node {row.label}: {error}"
   let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
   for graph in file.graphs do
@@ -2877,6 +2869,7 @@ private def mergeCustomGraphCatalog
           nodes := nodes.push {
             label := node.label
             assessment
+            realizations := (captured?.map (·.realizations)).getD {}
             primaryKey := none
             bodyless := some { baseMeta with parentTitle }
           }

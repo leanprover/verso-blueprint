@@ -176,18 +176,9 @@ for (const testCase of fixture.parityCases) {
   nativeCases.push({ ...testCase, expected, domain });
 }
 
-// Catalog node assessments must match the ten-field NodeAssessment contract (no retired `details`).
+// Catalog node assessments use nullable role standings and an axiom flag.
 const validCatalogAssessment = {
-  hasNativeDeclarations: true,
-  hasAxiomLike: false,
-  nativeStatementComplete: true,
-  hasNativeBodyRequirement: true,
-  nativeBodyComplete: true,
-  proofRoleComplete: true,
-  requiredComplete: true,
-  selectedLeanUseCount: 0,
-  statementDependenciesComplete: true,
-  proofDependenciesComplete: true,
+  statement: "complete", implementation: null, proof: "complete", axiomLike: false,
 };
 const emptyRealizations = { realizations: [], links: [], views: [], prerequisites: [] };
 const manifestWithNodeAssessment = (assessment) => ({
@@ -197,7 +188,7 @@ const manifestWithNodeAssessment = (assessment) => ({
   }],
 });
 const decodedValidAssessment = decodeBlueprintManifestFile(manifestWithNodeAssessment(validCatalogAssessment));
-assert.equal(decodedValidAssessment.nodesByLabel.get("assessed_row")?.assessment?.requiredComplete, true);
+assert.equal(decodedValidAssessment.nodesByLabel.get("assessed_row")?.assessment?.proof, "complete");
 assert.equal(
   decodeBlueprintManifestFile(manifestWithNodeAssessment(null)).nodesByLabel.get("assessed_row")?.assessment,
   null,

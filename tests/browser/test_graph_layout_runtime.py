@@ -307,12 +307,9 @@ class TestGraphLayoutRuntime:
                         .filter((entry) => entry.node === label)
                         .map((entry) => entry.diagnostic);
                     return node && assessment ? {
-                        hasNativeDeclarations: assessment.hasNativeDeclarations,
-                        nativeStatementComplete: assessment.nativeStatementComplete,
-                        hasNativeBodyRequirement: assessment.hasNativeBodyRequirement,
-                        proofRoleComplete: assessment.proofRoleComplete,
-                        nativeBodyComplete: assessment.nativeBodyComplete,
-                        requiredComplete: assessment.requiredComplete,
+                        statement: assessment.statement,
+                        implementation: assessment.implementation,
+                        proof: assessment.proof,
                         graphOmitsAssessment: !Object.hasOwn(node, "assessment"),
                         manifestOmitsDetails: !Object.hasOwn(assessment, "details"),
                         proofStatus: node.proofStatus,
@@ -393,8 +390,8 @@ class TestGraphLayoutRuntime:
         assert graph_data["manifestNodes"] == graph_data["pageNodes"]
         assert graph_data["manifestEdges"] == graph_data["pageEdges"]
         assert graph_data["manifestGroups"] == graph_data["pageGroups"]
-        assert graph_data["pageSchemaVersion"] == 11
-        assert graph_data["manifestSchemaVersion"] == 11
+        assert graph_data["pageSchemaVersion"] == 12
+        assert graph_data["manifestSchemaVersion"] == 12
         assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert graph_data["topologyMatches"]
@@ -407,23 +404,17 @@ class TestGraphLayoutRuntime:
         for label in ("panel_external_definition", "panel_external_theorem"):
             assessment = graph_data["fixtureAssessments"][label]
             assert assessment is not None, f"missing captured assessment for {label}"
-            assert assessment["hasNativeDeclarations"] is True
-            assert assessment["nativeStatementComplete"] is True
-            assert assessment["hasNativeBodyRequirement"] is True
-            assert assessment["nativeBodyComplete"] is True
-            assert assessment["requiredComplete"] is True
+            assert assessment["statement"] == "complete"
+            body_role = "implementation" if label.endswith("definition") else "proof"
+            assert assessment[body_role] == "complete"
             assert assessment["graphOmitsAssessment"] is True
             assert assessment["manifestOmitsDetails"] is True
             assert assessment["sourceParseFailed"] is False
 
         admitted = graph_data["fixtureAssessments"]["panel_external_warning"]
         assert admitted is not None, "missing captured assessment for the admitted theorem"
-        assert admitted["hasNativeDeclarations"] is True
-        assert admitted["nativeStatementComplete"] is True
-        assert admitted["hasNativeBodyRequirement"] is True
-        assert admitted["nativeBodyComplete"] is False
-        assert admitted["proofRoleComplete"] is False
-        assert admitted["requiredComplete"] is False
+        assert admitted["statement"] == "complete"
+        assert admitted["proof"] == "unfinished"
         assert admitted["graphOmitsAssessment"] is True
         assert admitted["manifestOmitsDetails"] is True
         assert admitted["proofStatus"] == "incomplete"
@@ -449,7 +440,7 @@ class TestGraphLayoutRuntime:
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 11;
+                const schemaVersion = 12;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -485,7 +476,7 @@ class TestGraphLayoutRuntime:
                         fetchJson: () => ({
                             graphs: [
                                 completeRecord("graph:current", [fullVariant]),
-                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 10 },
+                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 11 },
                                 withNode("graph:finalized-status"),
                                 withNode("graph:unassessed", {
                                     actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"
@@ -496,8 +487,8 @@ class TestGraphLayoutRuntime:
                                 withNode("graph:unassessed-with-proof", {
                                     statementStatus: "unassessed", actionableStage: null
                                 }),
-                                withNode("graph:mixed-role-proof", { statementStatus: "ready" }),
-                                withNode("graph:implementation", { actionableStage: "implementation", proofStatus: "none" }),
+                                withNode("graph:mixed-role-proof", { statementStatus: "blocked" }),
+                                withNode("graph:implementation", { statementStatus: "ready", actionableStage: "implementation", proofStatus: "none" }),
                                 withNode("graph:proof-already-complete", { proofStatus: "formalized" }),
                                 withNode("graph:statement-already-complete", { actionableStage: "statement" }),
                                 withNode("graph:legacy-warning", {

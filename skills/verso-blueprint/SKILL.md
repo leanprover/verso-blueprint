@@ -34,8 +34,8 @@ Build the current sources before claiming that a declaration is complete, even
 when an older generated site exists. `status <label>` answers as of generation;
 `check` audits persisted consistency and does not establish source freshness.
 Read `validation.captured`, `validation.sourceDiagnostics`, and the explicit
-native statement/body checks (`nativeStatementComplete`, `nativeBodyComplete`,
-`proofRoleComplete`, `requiredComplete`). A native result does not establish
+native role standings (`validation.standing.statement`,
+`validation.standing.implementation`, and `validation.standing.proof`). A native result does not establish
 prose correspondence or an axiom-free theorem.
 `sourceDeclarationSnapshots` is display inventory, not current validation
 evidence. A preview can be uncaptured. `work-queue` lists only actionable

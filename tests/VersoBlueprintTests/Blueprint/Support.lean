@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint
+import VersoBlueprint.Realizations.Authoring
 import VersoManual
 
 namespace Verso.VersoBlueprintTests.Blueprint.Support
@@ -128,5 +129,43 @@ def hasExtraJs (st : TraverseState) (needle : String) : Bool :=
 
 def hasExtraCss (st : TraverseState) (needle : String) : Bool :=
   st.toHtmlAssets.extraCss.toArray.any fun css => hasSubstr css.css needle
+
+/-- These two review names share their unescaped spelling but have distinct keys. -/
+def sameSpelledProofReviews (proof : Informal.Realizations.RealizationKey) :
+    Array Informal.Realizations.RequirementKey :=
+  #[`editorial.review, Lean.Name.mkSimple "editorial.review"].map fun name => ⟨.realization proof, name⟩
+
+def stageSameSpelledProofReviews (node : Lean.Name) : Lean.CoreM Unit := do
+  let proof : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
+  let required := sameSpelledProofReviews proof
+  Informal.Realizations.Authoring.stage node {
+    realizations := #[{ key := proof, context := .forSystem `lean `blueprintFixtures, body := .planned, required }]
+    requirements := required.map fun key => { key, expected := .review `editorial `reviewer } }
+
+open Informal.Realizations Informal.Translations in
+/-- Stage a review on the implicit proof-coverage link, directly or as a prerequisite. -/
+def stageProofCoverageReview (node : Lean.Name) (prerequisiteName? : Option Lean.Name := none)
+    (claimName : Lean.Name := `forbidden) : Lean.CoreM Unit := do
+  let proof : RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
+  let source : RealizationKey := ⟨node, `blueprintFixtures, `verso, `statement⟩
+  let link := (Policies.Obligation.mk .formalization source proof.base .proofCoverage).key
+  let claim : ClaimKey := ⟨link, claimName⟩
+  let review : RequirementKey := ⟨.claim claim, prerequisiteName?.getD `review⟩
+  let retired : Informal.Validation.Requirement := { key := review, expected := .review `correspondence `reviewer }
+  let live : Informal.Validation.Requirement := {
+    key := ⟨.realization proof, `selectedReview⟩
+    expected := .review `editorial `reviewer
+    prerequisites := #[review] }
+  Authoring.stage node {
+    realizations := #[{
+      key := proof, context := .forSystem `lean `blueprintFixtures, body := .planned
+      required := #[if prerequisiteName?.isSome then live.key else review] }]
+    claims := #[{ key := claim, interpretation := "Proof correspondence", required := #[review] }]
+    requirements := if prerequisiteName?.isSome then #[retired, live] else #[retired] }
+
+/-- Use the implicit formalization policy despite the test library's empty policy option. -/
+elab "default_formalization_model%" : term =>
+  Lean.withOptions (·.erase `verso.blueprint.policies) do
+    Lean.Elab.Term.elabTerm (← `(blueprint_render_model%)) none
 
 end Verso.VersoBlueprintTests.Blueprint.Support

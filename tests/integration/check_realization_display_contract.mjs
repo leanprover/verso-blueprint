@@ -10,8 +10,10 @@ import {
 const label = "n";
 const prose = { node: label, origin: "P", format: "verso", role: "statement" };
 const lean = { ...prose, format: "lean" };
+const translation = { project: "P", name: "alignment" };
+const refKey = { subject: { realization: { key: prose } }, name: "review" };
 const requirement = {
-  ref: { node: label, kind: "realization", subject: "verso.statement", declaration: "", claim: "", name: "review" },
+  ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", claim: "", name: "review" },
   name: "review", kind: "review", declaration: "", validator: "", criterion: "alignment", reviewer: "reviewer",
   witness: "", status: "pending", localStatus: "pending", reviewOutOfDate: false, reasons: [],
   waitsOn: [], inCycle: false, evidence: [],
@@ -23,19 +25,33 @@ const display = {
     requirements: [{ ...requirement }], reasons: [], checkedThrough: [],
   }],
   links: [{
-    key: { project: "P", name: "alignment" }, coverageResult: null, correspondenceResult: "pending",
+    key: translation, coverageResult: null, correspondenceResult: "pending",
     name: "alignment", kind: "correspondence", standing: "awaiting-review", hasCorrespondenceContract: true,
     source: [{ key: prose, system: null, node: label, slug: "verso.statement", role: "target" }],
     target: [{ key: lean, system: "lean", node: label, slug: "lean.statement", role: "target" }],
-    reviewers: [], requirements: [{ ...requirement }], reasons: [],
+    reviewers: [], requirements: [{
+      ...requirement,
+      ref: { ...requirement.ref, kind: "link", subject: translation.name,
+        key: { ...refKey, subject: { translation: { key: translation } } } },
+    }], reasons: [],
     claims: [{ name: "claim", interpretation: "The statements agree", assumptions: [],
-      standing: "awaiting-review", reviewers: [], requirements: [{ ...requirement }] }],
+      standing: "awaiting-review", reviewers: [], requirements: [{
+        ...requirement,
+        ref: { ...requirement.ref, kind: "claim", subject: translation.name, claim: "claim",
+          key: { ...refKey, subject: { claim: { key: { translation, name: "claim" } } } } },
+      }] }],
   }],
   views: [{ language: "verso", realizations: ["verso.statement"], standing: "awaiting-review", role: "", through: [] }],
-  prerequisites: [{ ...requirement }],
+  prerequisites: [{
+    ...requirement, waitsOn: [requirement.ref],
+    ref: { ...requirement.ref, kind: "declaration", subject: "lean.statement", declaration: "Checked",
+      key: { ...refKey, subject: { declaration: { key: lean, object: {
+        context: { project: "P", system: "lean" }, native: "Checked",
+      } } } } },
+  }],
 };
 const manifest = {
-  vbpInternalSchemaVersion: 30,
+  vbpInternalSchemaVersion: 31,
   graphs: [], groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
   nodes: [{
@@ -47,10 +63,7 @@ const manifest = {
       uses: [], usedBy: [],
     },
     assessment: {
-      hasNativeDeclarations: false, hasAxiomLike: false, nativeStatementComplete: false,
-      hasNativeBodyRequirement: false, nativeBodyComplete: false, proofRoleComplete: null,
-      requiredComplete: false, selectedLeanUseCount: 0, statementDependenciesComplete: true,
-      proofDependenciesComplete: true,
+      statement: null, implementation: null, proof: null, axiomLike: false,
     },
     realizations: display,
   }],
@@ -98,6 +111,10 @@ try {
     ...([
       ["missing realization key", rows => { delete rows.realizations[0].key; }],
       ["malformed realization key", rows => { rows.realizations[0].key = []; }],
+      ["missing requirement reference key", rows => { delete rows.realizations[0].requirements[0].ref.key; }],
+      ["missing requirement reference node", rows => { delete rows.realizations[0].requirements[0].ref.node; }],
+      ["invalid obligation subject", rows => { rows.prerequisites[0].ref.key.subject = { declaration: {} }; }],
+      ["missing prerequisite reference key", rows => { delete rows.prerequisites[0].waitsOn[0].key; }],
       ["invalid realization standing", rows => { rows.realizations[0].standing = "pending"; }],
       ["missing link key", rows => { delete rows.links[0].key; }],
       ["missing source key", rows => { delete rows.links[0].source[0].key; }],

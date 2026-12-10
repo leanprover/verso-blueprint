@@ -15,7 +15,7 @@ import {
  * Data-only calls do not load the interactive graph renderer; render helpers
  * lazy-load it when called.
  *
- * Each graph node carries the scalar `BlueprintNodeAssessment` from the same
+ * Each graph node carries projected statement and proof statuses from the
  * admitted capture that produced its topology. Consumers should use
  * `node.actionableStage` for a producer-approved next step and inspect
  * `manifest.frontier` for full selected-prerequisite and source diagnostics

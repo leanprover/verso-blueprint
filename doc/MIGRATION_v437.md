@@ -141,8 +141,15 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The internal manifest schema is now **30** and the finalized graph schema is **11**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
-Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 2 because their graph and summary overviews carry these actionability rules. Regenerate version-1 checkpoints before resuming.
+The internal manifest schema is now **31** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 3 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
+
+Status consumers should read `validation.standing` with nullable
+`statement`, `implementation`, and `proof` roles, plus `validation.axiomLike`.
+On manifest rows, the roles and `axiomLike` are directly under `assessment`.
+A locally complete cycle or retired prerequisite reports `waiting`.
+A failed authored `expectedProof` on the selected ordinary proof realization
+reports `unfinished` and appears in `why-not-complete` with its exact diagnostic.
 
 For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. Update clients to accept `"implementation"` alongside `"statement"` and `"proof"`. When a node has several ready checks, the queue prefers `statement`, then `implementation`, then `proof`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
 
@@ -291,15 +298,13 @@ sites receive the standard rebuild instruction from `lake exe vbp`.
 
 ## Retired `assessment.details` and unified `NodeAssessment`
 
-Rebuild generated manifests for internal schema 26. The untyped
-`manifest.nodes[].assessment.details` JSON blob has been retired, and
-`Realizations.AssessmentSummary` / `BlueprintAssessmentSummary` has been unified
-into the ten-field `Realizations.NodeAssessment` / `BlueprintNodeAssessment`
-shared by both `manifest.nodes` and finalized graph nodes. Per-node source and
-provider diagnostics now live as typed `Informal.Frontier.NodeDiagnostic`
-records in `manifest.frontier.sourceDiagnostics` and are surfaced by
-`lake exe vbp query diagnostics`, `lake exe vbp query stats`, and
-`validation.sourceDiagnostics` in `lake exe vbp query status <label>`.
+Rebuild generated manifests for internal schema 31. The manifest node catalog
+carries the four-field `Validation.NodeAssessment` / `BlueprintNodeAssessment`.
+Finalized graph nodes carry projected statuses and a frontier-selected stage.
+Per-node source and provider diagnostics live in
+`manifest.frontier.sourceDiagnostics` and are available through
+`vbp query diagnostics`, `vbp query stats`, and `validation.sourceDiagnostics`
+in `vbp query status <label>`.
 
 ### Translation policies and source-owned dependencies
 

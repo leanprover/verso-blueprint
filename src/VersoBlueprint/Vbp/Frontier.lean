@@ -19,16 +19,16 @@ def validNodeStates : List String := [
   "uncaptured"
 ]
 
-def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessment)
+def nodeAssessmentState (assessment? : Option Informal.Validation.NodeAssessment)
     (actionableStage? : Option String) : String :=
   match assessment? with
   | none => "uncaptured"
   | some assessment =>
-      if !assessment.hasNativeDeclarations then
+      if !assessment.hasNative then
         "prose-only"
-      else if assessment.requiredComplete then
+      else if assessment.isComplete then
         "complete"
-      else if assessment.nativeLocallyComplete then
+      else if assessment.isLocallyComplete then
         "locally-complete-blocked"
       else if actionableStage?.isSome then
         "native-actionable"
@@ -124,35 +124,29 @@ private def compactDeclarationsJson (manifest : ManifestFile) (label : String) :
       ]
   return declarations
 
-private def compactAssessmentJson (display : Informal.RealizationDisplay.Node)
-    (assessment? : Option Informal.Realizations.NodeAssessment) (actionableStage? : Option String) : Json :=
+/-- The CLI status fields shared by the standalone, compact, and frontier queries. -/
+def assessmentFields (display : Informal.RealizationDisplay.Node)
+    (assessment? : Option NodeAssessment) (actionableStage? : Option String) : List (String × Json) :=
+  let base := [("captured", toJson assessment?.isSome),
+    ("state", Json.str (nodeAssessmentState assessment? actionableStage?))]
   match assessment? with
-  | none =>
-      Json.mkObj [
-        ("captured", Json.bool false),
-        ("state", Json.str "uncaptured")
-      ]
+  | none => base
   | some assessment =>
-      let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
-      Json.mkObj [
-        ("captured", Json.bool true),
-        ("state", Json.str (nodeAssessmentState (some assessment) actionableStage?)),
-        ("hasNativeDeclarations", Json.bool assessment.hasNativeDeclarations),
-        ("hasAxiomLike", Json.bool assessment.hasAxiomLike),
-        ("nativeStatementComplete", Json.bool assessment.nativeStatementComplete),
-        ("hasNativeBodyRequirement", Json.bool assessment.hasNativeBodyRequirement),
-        ("nativeBodyComplete", Json.bool assessment.nativeBodyComplete),
-        ("proofRoleComplete", toJson assessment.proofRoleComplete),
-        ("nativeLocallyComplete", Json.bool assessment.nativeLocallyComplete),
-        ("requiredComplete", Json.bool assessment.requiredComplete),
-        ("selectedLeanUseCount", Json.num assessment.selectedLeanUseCount),
-        ("statementDependenciesComplete", Json.bool assessment.statementDependenciesComplete),
-        ("proofDependenciesComplete", Json.bool assessment.proofDependenciesComplete),
-        ("actionableStage", optionStringJson actionableStage?),
-        ("statementStatus", Json.str statementStatus.toText),
-        ("proofStatus", Json.str proofStatus.toText),
-        ("proseCorrespondence", proseCorrespondenceJson display)
-      ]
+    let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment actionableStage?
+    base ++ [
+      ("standing", Json.mkObj [
+        ("statement", toJson assessment.statement),
+        ("implementation", toJson assessment.implementation),
+        ("proof", toJson assessment.proof)]),
+      ("axiomLike", toJson assessment.axiomLike),
+      ("actionableStage", optionStringJson actionableStage?),
+      ("statementStatus", Json.str statementStatus.toText),
+      ("proofStatus", Json.str proofStatus.toText),
+      ("proseCorrespondence", proseCorrespondenceJson display)]
+
+private def compactAssessmentJson (display : Informal.RealizationDisplay.Node)
+    (assessment : Option NodeAssessment) (stage : Option String) : Json :=
+  Json.mkObj (assessmentFields display assessment stage)
 
 def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (entry : Option Entry) : Json := Id.run do
@@ -453,7 +447,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
     actionableCount := manifest.nodes.countP (fun row => (workQueueAssessment? stageMap row).isSome)
     proseOnlyCount := (manifest.nodes.filter fun row =>
       row.realizations.realizations.any (fun model => !model.planned && isProseFormat model.key.format) &&
-      !(row.assessment.any (·.hasNativeDeclarations))).size
+      !(row.assessment.any (·.hasNative))).size
     readyProseCount := work.ready.size
     unresolvedReferenceCount, failedSelectionCount, failedNativeSelectionCount, failedSelectionsByCode
     sourceDiagnosticCount }

@@ -836,16 +836,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
             nodes.push({
                 label,
                 assessment: {
-                    hasNativeDeclarations: true,
-                    hasAxiomLike: false,
-                    nativeStatementComplete: true,
-                    hasNativeBodyRequirement: true,
-                    nativeBodyComplete: true,
-                    proofRoleComplete: true,
-                    requiredComplete: true,
-                    selectedLeanUseCount: 0,
-                    statementDependenciesComplete: true,
-                    proofDependenciesComplete: true,
+                    statement: "complete", implementation: null, proof: "complete", axiomLike: false,
                 },
                 realizations: {
                     realizations: [{
@@ -902,7 +893,7 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
             previews,
             groups: [],
             nodes,
-            graphs: [{schemaVersion: 11, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
+            graphs: [{schemaVersion: 12, key: 'graph:large', dot: 'digraph {' + heavyBlob.repeat(80) + '}'}],
             sourceDocuments: [{id: 'paper', title: 'Large paper', raw: heavyBlob}],
         };
         const fullBytes = JSON.stringify(manifest).length;

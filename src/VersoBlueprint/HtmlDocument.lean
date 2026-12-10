@@ -10,6 +10,13 @@ import VersoBlueprint.RenderModel
 
 open Lean Verso Doc Genre Manual
 
+namespace Informal.PreviewManifest
+
+/-- Internal format marker for generated manifests and saved HTML checkpoints. -/
+def manifestInternalSchemaVersion : Nat := 31
+
+end Informal.PreviewManifest
+
 namespace Informal
 
 /-- A document and its captured traversal state, checked at a fixed point for one
@@ -111,10 +118,12 @@ def traverse (mode : Mode) (config : RenderConfig) (text : Part Manual) :
       pure (text, state)
   check mode config text state
 
-private def checkpointVersion : Nat := 2
+private def checkpointVersion : Nat := 3
 
 private structure Checkpoint where
   version : Nat
+  manifestSchemaVersion : Nat
+  graphSchemaVersion : Nat
   singlePage : Bool
   config : Config
   saved : SavedState
@@ -126,6 +135,8 @@ are not run over them. -/
 def save (document : HtmlDocument) (path : System.FilePath) : IO Unit := do
   let checkpoint : Checkpoint := {
     version := checkpointVersion
+    manifestSchemaVersion := PreviewManifest.manifestInternalSchemaVersion
+    graphSchemaVersion := Graph.graphDataSchemaVersion
     singlePage := match document.mode with | .single => true | .multi => false
     config := bindingConfig (effectiveConfig document.mode document.config)
     saved := { text := document.text, traverseState := document.state }
@@ -145,6 +156,10 @@ def load (mode : Mode) (config : RenderConfig) (path : System.FilePath) :
       return none
   unless checkpoint.version == checkpointVersion do
     reportError s!"Unsupported Blueprint HTML checkpoint version {checkpoint.version}; regenerate the saved traversal"
+    return none
+  unless checkpoint.manifestSchemaVersion == PreviewManifest.manifestInternalSchemaVersion &&
+      checkpoint.graphSchemaVersion == Graph.graphDataSchemaVersion do
+    reportError "Blueprint HTML checkpoint data schemas do not match this generator; regenerate the saved traversal"
     return none
   let singlePage := match mode with | .single => true | .multi => false
   unless checkpoint.singlePage == singlePage &&

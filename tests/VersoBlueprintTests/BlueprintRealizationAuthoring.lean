@@ -268,7 +268,7 @@ run_cmd liftTermElabM do
       (r.resultForRequirement Owner.expectedProof).complete &&
       (r.resultForRequirement Owner.proof).complete &&
       (r.resultForRequirement unassessedProofKeyRequirement).complete &&
-      (snapshot.assessmentFor Owner.node).requiredComplete)
+      (snapshot.assessmentFor Owner.node).isComplete)
       "Equivalent compiled specifications must retain both producer sites and passed observations"
 
 @[blueprint "authoring.dependsOnlyOnNative" (proofUses := ["authoring.nativeDependent"])]
@@ -293,7 +293,7 @@ run_cmd liftTermElabM do
       let downstream := snapshot.assessmentFor (Name.mkSimple "authoring.dependsOnlyOnNative")
       ensure ((snapshot.registry.resultForRequirement key).complete &&
         !(snapshot.registry.resultForRequirement expected).complete &&
-        downstream.proofDependenciesComplete && downstream.requiredComplete)
+        downstream.proof == some .complete && downstream.isComplete)
         "A failed or unavailable independent goal must not gate a downstream native proof use"
   isolated do
     Realizations.Authoring.expectNative `secondConsumerSpec (Name.mkSimple "authoring.unassessed")
@@ -616,7 +616,7 @@ run_cmd liftTermElabM do
         value.key.subject == key.subject && value.key != key))
         "Capture invented sibling contracts or dependency-selection gates for an authored alternative"
       let defaultAssessment := snapshot.assessmentFor Owner.node
-      ensure (defaultAssessment.nativeBodyComplete && defaultAssessment.requiredComplete)
+      ensure (defaultAssessment.proof == some .complete && defaultAssessment.isComplete)
         "An unfinished authored alternative must not change the default proof summary"
   finally
     setEnv initialEnv

@@ -25,12 +25,12 @@ open Verso.VersoBlueprintTests.SorryImport.Captured
     let some assessment := captured.assessment | return false
     let some graphNode := statusCaptureBlueprint.model.graph.nodes.find? (·.label == label) | return false
     let some (_, some status) := captured.statementExternalChecks.find? (·.1 == ref.canonical) | return false
-    let expectedStatuses := Graph.statusesForAssessment assessment
+    let expectedStatuses := Graph.statusesForAssessment assessment graphNode.actionableStage
     let stageMap := statusCaptureBlueprint.model.frontier.actionableStageMap
     return ref.present && ref.provedStatus.isNone && capturedRef.provedStatus == some status &&
       status.hasTypeGap && status.hasProofGap &&
       status.containsExplicitSorry && status.dependsOnSorry &&
-      assessment.hasNativeDeclarations && !assessment.nativeBodyComplete &&
+      assessment.hasBodyRequirement && !assessment.isLocallyComplete &&
       (graphNode.statementStatus, graphNode.proofStatus) == expectedStatuses &&
       graphNode.actionableStage == stageMap.get? label &&
       statusCaptureBlueprint.model.summary.incompleteDetails.any (fun item =>

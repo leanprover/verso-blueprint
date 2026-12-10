@@ -316,14 +316,10 @@ private def renderCodeEntryWrap (href : Option String) (title : String)
     (focusable := href.isNone)
     (ariaLabel? := if href.isNone then some title else none)
 
-/-- Heading completion is read only from the admitted realization assessment.
-Declaration snapshots remain useful for the code panel, but are not a fallback
-source of proof or dependency completion. `missingDeclaration` is a resolution fact,
-not completion: it reports a named declaration that does not exist, which the
-assessment cannot tell apart from an unfinished statement, and it never marks a
-heading complete. -/
+/-- Header marks use captured standings. The code panel can also identify a missing
+external declaration. An uncaptured heading remains unassessed. -/
 private def statusMarkFromAssessment (missingDeclaration : Bool)
-    (assessment? : Option Realizations.NodeAssessment) : BlockStatusMark := Id.run do
+    (assessment? : Option Validation.NodeAssessment) : BlockStatusMark := Id.run do
   -- The lead is the mark's meaning from `statusKey`, as a sentence, so the legend,
   -- tooltips and popups say the same thing.
   let lead (symbol : String) := s!"{(statusMeaning symbol).capitalize}."
@@ -335,15 +331,15 @@ private def statusMarkFromAssessment (missingDeclaration : Bool)
   let some assessment := assessment?
     | return unassessed "Validation unavailable: this occurrence has no captured realization assessment"
   let details := assessment.nativeStatusMessage
-  if missingDeclaration then
+  if assessment.hasMissing || missingDeclaration then
     return mark "missing" "!" details
-  if !assessment.hasNativeDeclarations then
+  if !assessment.hasNative then
     return unassessed assessment.leanRequirementMessage
-  if assessment.hasAxiomLike then
+  if assessment.axiomLike then
     return mark "axiom" "A" details
-  if assessment.nativeLocallyComplete && assessment.requiredComplete then
+  if assessment.isComplete then
     return mark "proved" "✓" details
-  if assessment.nativeLocallyComplete then
+  if assessment.isLocallyComplete then
     return mark "requirements_open" "◐" details
   return mark "warning" "⚠" details
 

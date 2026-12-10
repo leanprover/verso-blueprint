@@ -117,11 +117,11 @@ def stateShowcaseDocBlueprint : Informal.BlueprintDocument := .capture stateShow
     let graphNode? (label : String) :=
       model.graph.nodes.find? (·.label == Lean.Name.mkSimple label)
     let nativeBase := (assessmentFor? "def:showcase.base").any fun assessment =>
-      assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
-        assessment.nativeBodyComplete && assessment.requiredComplete
+      assessment.hasNative && assessment.statementLocallyComplete &&
+        assessment.implementation == some .complete && assessment.isComplete
     let incompleteTheorem := (assessmentFor? "thm:showcase.incomplete").any fun assessment =>
-      assessment.hasNativeDeclarations && !assessment.nativeBodyComplete
-    let proseOnly := (assessmentFor? "thm:showcase.proof_ready").any (!·.hasNativeDeclarations) &&
+      assessment.hasNative && assessment.proof.any (!·.isLocallyComplete)
+    let proseOnly := (assessmentFor? "thm:showcase.proof_ready").any (!·.hasNative) &&
       (graphNode? "thm:showcase.proof_ready").any fun node =>
         node.statementStatus == .unassessed && node.proofStatus == .unassessed && node.actionableStage?.isNone &&
         (node.visual.tooltip?.getD "").contains "Native Lean requirements: unassessed"

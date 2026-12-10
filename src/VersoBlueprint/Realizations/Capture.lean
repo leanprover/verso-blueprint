@@ -6,7 +6,6 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprint.Environment
 import VersoBlueprint.ExternalModuleSource
 import VersoBlueprint.Realizations.NativeSource
-import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Realizations.Frontier
 
 /-! Capture ordinary, keyed Blueprint sources after their owning modules have
@@ -276,64 +275,15 @@ def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
     ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
   }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics
 
-/-- Derive a consumer view from the same admitted snapshot. No source/status
-fallbacks, new checker invocation or second dependency evaluator occur here. -/
+/-- Fold registry standings for the ordinary native realizations of one label. -/
 def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do
-  let registry := snapshot.registry
-  let nativeKeys := canonical ((snapshot.nativeRealizationsFor label).map (·.key))
-  let nativeModels := nativeKeys.filterMap registry.realization?
-  let declarations := nativeModels.flatMap (·.declarations)
-  let objects := canonical (declarations.map (·.object))
-  let checks := snapshot.nativeCheckContracts nativeModels
-  -- A declaration retained at its fallback placement may have no classified
-  -- role. Every selected declaration must have its native contract before a
-  -- sibling can contribute to a complete node summary.
-  let coversDeclarations := !checks.isEmpty && checks.all (·.required.isSome)
-  let locallyComplete (selected : Array NativeCheckContract) :=
-    coversDeclarations && !selected.isEmpty &&
-      selected.all fun check => check.required.any fun (key, _) => (registry.localResult key).complete
-  -- Body checks cover selected proofs and computational implementations.
-  let bodyChecks := checks.filter (·.role != `statement)
-  let statementComplete := locallyComplete (checks.filter (·.role != `proof))
-  let bodyComplete := locallyComplete bodyChecks
-  let proofChecks := checks.filter (·.role == `proof)
-  let proofRoleComplete := if proofChecks.isEmpty then none else some (locallyComplete proofChecks)
-  let requiredComplete := coversDeclarations &&
-    checks.all fun check => check.required.any fun (key, _) => (registry.resultForRequirement key).complete
-  let uses := snapshot.usesByNode[label]?.getD #[]
-  let nativeContexts := Std.HashMap.ofArray (nativeModels.map fun model => (model.key, model.context))
-  let selectsNative (use : SelectedUse) := nativeContexts[use.use.source]? == some use.sourceContext
-  let selected := uses.filter selectsNative
-  let typeIncomplete := checks.any fun check =>
-    check.role == `statement && !check.required.any (fun (key, _) => (registry.localResult key).complete)
-  -- Complete a failing type before considering the implementation that requires it.
-  let implementationsReady := typeIncomplete || checks.all fun check =>
-    check.role != `implementation || check.required.all fun (key, _) =>
-      (registry.localResult key).complete || (registry.resultForRequirement key).blockedBy.isEmpty
-  let dependenciesComplete (edges : Array SelectedUse) :=
-    edges.all fun use =>
-      match use.selected with
-      | .error _ => false
-      | .ok keys => !keys.isEmpty && keys.all (fun key => (registry.resultForRequirement key).complete)
-  return {
-    hasNativeDeclarations := !objects.isEmpty
-    -- Native checks share object identities across labels. Only an attachment
-    -- whose own required native check accepted this checked observation reports
-    -- its axiom-like status; a failed source range does not withdraw an
-    -- accepted check, while a rejected role-disagreement check cannot borrow a
-    -- sibling's accepted check.
-    hasAxiomLike := checks.any fun check =>
-      snapshot.checkedByObject[check.object]?.any fun checked =>
-        checked.status.isAxiomLike && snapshot.acceptsNativeCheck check checked
-    nativeStatementComplete := statementComplete
-    hasNativeBodyRequirement := !bodyChecks.isEmpty
-    nativeBodyComplete := bodyComplete
-    proofRoleComplete
-    requiredComplete
-    selectedLeanUseCount := selected.size
-    statementDependenciesComplete := implementationsReady &&
-      dependenciesComplete (selected.filter fun use => use.use.source.role == `statement)
-    proofDependenciesComplete := dependenciesComplete selected }
+  let models := snapshot.nativeRealizationsFor label
+  if models.isEmpty then return {}
+  let axiomLike := (snapshot.nativeCheckContracts models).any fun check =>
+    snapshot.checkedByObject[check.object]?.any fun checked =>
+      checked.status.isAxiomLike && snapshot.acceptsNativeCheck check checked
+  return models.foldl (init := { axiomLike }) fun assessment model =>
+    assessment.addNativeStanding model.key.role (snapshot.registry.standingFor (.realization model.key))
 
 /-- Compute the display assessment once for each label in this capture. -/
 def Snapshot.assessmentMap (snapshot : Snapshot) : Lean.NameMap NodeAssessment :=
@@ -1370,7 +1320,10 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
             code := DiagnosticCode.missingBinding, subject := key.name.toString,
             message := "Complete candidate has no contract binding", provenance := canonical #[provenance] }]
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
-  let frontierIssues := Informal.Frontier.publicKeyIssues registry (collected.sourceDiagnostics.documents.map (·.1))
+  let provenance := collected.sourceDiagnostics.nodes.flatMap (·.2.provenance) ++
+    collected.sourceDiagnostics.documents.flatMap (·.2.provenance) ++
+    uses.flatMap (fun edge => edge.diagnostic.toArray.flatMap (·.provenance))
+  let frontierIssues := Informal.Frontier.publicKeyIssues registry (collected.sourceDiagnostics.documents.map (·.1)) provenance
   unless frontierIssues.isEmpty do throw frontierIssues
   return {
     registry, uses, policyOwners := expanded.owners

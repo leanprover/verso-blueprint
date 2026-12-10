@@ -195,7 +195,7 @@ run_cmd liftTermElabM do
     let #[document] := statementDocuments valid label `versodocstring
       | throwError "Expected one canonical document selection for {label}"
     ensure (document.text.isEmpty && valid.docstringBlocks.contains document.key &&
-      (valid.assessmentFor label).requiredComplete && hasNativeProof valid label declaration &&
+      (valid.assessmentFor label).isComplete && hasNativeProof valid label declaration &&
       valid.sourceDiagnostics.nodes.any (fun (owner, issue) =>
         owner == label && issue.code == "unsupported-docstring-extension"))
       s!"Expected verified adopted prose without canonical review content for {label}"
@@ -680,14 +680,13 @@ run_cmd liftTermElabM do
       let preCaptureRendered := RenderNode.ofNode mixed inventory (assessment := none)
       let snapshot ← obtain (← Capture.capture)
       let graph := (Graph.buildModel snapshot #[mixed]).finish "mixed-owners" {}
-      let assessment := snapshot.assessmentFor mixed
       let state := Environment.informalExt.getState (← getEnv)
       let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == mixed)
         | throwError "Missing mixed-owner panel"
       ensure ((snapshot.nativeRealizationsFor mixed).any (·.key.role == `implementation) &&
         snapshot.uses.any (fun edge => edge.source == mixed && edge.reference.label == target && edge.use.source == use.source) &&
-        assessment.selectedLeanUseCount == (if visible then 1 else 0) &&
-        assessment.statementDependenciesComplete == !(visible && axis == `statement) &&
+        snapshot.frontier.uses.any (fun edge => edge.source == use.source &&
+          edge.authoredSelector.node == target && edge.ordinaryNative == visible) &&
         (Graph.capturedUses snapshot mixed axis).any (·.label == target) == visible &&
         (graph.nodes.size == 2) == visible && (graph.edges.size == 1) == visible &&
         (inventory.usesOn axis).any (·.label == target) == visible &&

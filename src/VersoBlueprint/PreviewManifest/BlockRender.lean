@@ -76,7 +76,7 @@ consumers can first render stored Manual blocks through the regular Manual/VBP
 path and then pass the result through this same assembly path.
 -/
 structure RenderedContent where
-  assessment : Option Realizations.NodeAssessment := none
+  assessment : Option Validation.NodeAssessment := none
   realizations : Informal.RealizationDisplay.Node := {}
   body : Html
   codeBodies : Array Html := #[]
