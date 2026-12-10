@@ -634,7 +634,7 @@
  * @typedef {Object} BlueprintFrontierSnapshot
  * @property {BlueprintFrontierUse[]} uses Source-owned incidences.
  * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus, ordinaryNative: boolean}>} requirements Direct validation graph with ordinary native contract membership.
- * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[]}>} relations Exact semantic relation incidences, including off-site links.
+ * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[], standing: BlueprintValidationStanding}>} relations Exact semantic relation incidences, including off-site links.
  * @property {Array.<{action: BlueprintFrontierAction, anchors: BlueprintFrontierKey[]}>} actions Registry-computed actionable work and its exact anchors.
  * @property {Array.<{node: string, document: {context: {system: string | null, project: string}, path: string} | null, diagnostic: BlueprintFrontierDiagnostic}>} sourceDiagnostics Source and provider diagnostics associated with admitted concepts, site-level checks, or unattached source documents.
  */
@@ -643,7 +643,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {31} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {32} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

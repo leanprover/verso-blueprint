@@ -417,6 +417,11 @@ partial def parseQuerySiteOptions (args : List String) (opts : SiteOptions := {}
     (valueOptions : List String := []) : Except String SiteOptions :=
   match args with
   | [] => .ok { opts with rest := opts.rest.reverse }
+  | "--" :: label :: rest =>
+      if opts.rest.getLast? == some "frontier" then
+        parseQuerySiteOptions rest { opts with rest := label :: "--" :: opts.rest } valueOptions
+      else
+        parseQuerySiteOptions (label :: rest) { opts with rest := "--" :: opts.rest } valueOptions
   | "--site" :: dir :: rest => do
       let site ← parsePathOption "--site" dir
       parseQuerySiteOptions rest { opts with site } valueOptions

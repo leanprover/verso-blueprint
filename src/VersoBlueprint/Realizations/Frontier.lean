@@ -69,6 +69,7 @@ structure RelationIncidence where
   kind : TranslationKind
   source : Array RealizationKey
   target : Array RealizationKey
+  standing : Standing := .unassessed
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- A source or provider diagnostic associated with an admitted concept, a
@@ -283,7 +284,8 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
     if endpoint.role == .semantic then some endpoint.realization else none
   let relations := r.translations.map fun relation => {
     key := relation.key, kind := relation.kind
-    source := semantic relation.source, target := semantic relation.target : RelationIncidence }
+    source := semantic relation.source, target := semantic relation.target
+    standing := r.standingFor (.translation relation.key) : RelationIncidence }
   return {
     relations
     uses := uses.map fun use => { use with citationChecks := canonical use.citationChecks }

@@ -866,7 +866,7 @@ private def queryExamples : List (String × List String) := [
   ("node <label>", ["node", "addition_assoc"]),
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
-  ("frontier <label>", ["frontier", "addition_assoc"]),
+  ("frontier <label> [--full]", ["frontier", "addition_assoc"]),
   ("realizations <label>", ["realizations", "addition_assoc"]),
   ("why-not-complete <label>", ["why-not-complete", "addition_assoc"]),
   ("uses <label>", ["uses", "addition_assoc"]),
@@ -875,8 +875,8 @@ private def queryExamples : List (String × List String) := [
   ("owners", ["owners"]),
   ("tags", ["tags"]),
   ("work-queue", ["work-queue"]),
-  ("prose-backlog", ["prose-backlog"]),
-  ("diagnostics", ["diagnostics"]),
+  ("prose-backlog [--full]", ["prose-backlog"]),
+  ("diagnostics [--full]", ["diagnostics"]),
   ("metadata", ["metadata"]),
   ("search <text>", ["search", "addition"]),
   ("code <decl>", ["code", "Nat.add"]),
@@ -2979,11 +2979,19 @@ open Verso Genre Manual in
     throw <| IO.userError "The implementation was actionable while its own statement and proof dependency were unfinished"
   let missing ← query ["frontier", "live-audit-editions"]
   unless (jsonArrayField? missing "unresolvedPrerequisites").any (·.any (fun row =>
+      jsonStringField? row "sourceOrigin" == some "QueryEditionA" &&
+      jsonStringField? row "targetOrigin" == some "QueryEditionB" &&
+      (jsonField? row "selection").isNone)) do
+    throw <| IO.userError s!"Compact frontier lost origins or included raw selection for failed cross-edition use: {missing.compress}"
+  let missingFull ← query ["frontier", "live-audit-editions", "--full"]
+  unless (jsonArrayField? missingFull "unresolvedPrerequisites").any (·.any (fun row =>
       (jsonField? row "selection" >>= (jsonField? · "source") >>= (jsonStringField? · "origin")) ==
         some "QueryEditionA" &&
       (jsonField? row "selection" >>= (jsonField? · "authoredSelector") >>= (jsonField? · "reachedBase") >>=
         (jsonField? · "base") >>= (jsonStringField? · "origin")) == some "QueryEditionB")) do
-    throw <| IO.userError s!"Frontier lost the origins of a failed cross-edition use: {missing.compress}"
+    throw <| IO.userError s!"Full frontier lost the origins of a failed cross-edition use: {missingFull.compress}"
+  unless missing.compress.utf8ByteSize < missingFull.compress.utf8ByteSize do
+    throw <| IO.userError s!"Expected compact frontier ({missing.compress.utf8ByteSize}B) to be strictly smaller than --full ({missingFull.compress.utf8ByteSize}B)"
   let offsite ← query ["frontier", "live-audit-offsite-consumer"]
   unless (jsonArrayField? offsite "dependencies").any (·.any (fun row =>
       jsonStringField? row "label" == some "live-audit-offsite-complete" &&
@@ -3545,7 +3553,7 @@ private def capturedDocument (key : RealizationKey) (system : Option Name) :
     let r ← registry input
     let data := Frontier.capture r #[] ordinary {} {}
     let display := (Informal.RealizationDisplay.Index.build r).node root
-    let result ← IO.ofExcept (executeQuery (frontierFixture root data (realizations := display)) ["frontier", "mixed"])
+    let result ← IO.ofExcept (executeQuery (frontierFixture root data (realizations := display)) ["frontier", "mixed", "--full"])
     return (data, result)
   let (acyclic, result) ← run input
   expect "Reciprocal translations and a cross-origin use create no validation cycle"
@@ -3717,15 +3725,32 @@ run_cmd liftTermElabM do
         let manifest : ManifestFile := { nodes, frontier }
         let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
         let reply ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent"])
+        let replyFull ← IO.ofExcept (executeQuery decoded ["frontier", "frontier-native-only-parent", "--full"])
         let actions ← typedActions reply
         unless actions.contains (.createTarget parentStatement) == !blocked &&
             actions.contains (.finishNative requirement) == blocked do
           throwError "Wrong actions for {helperName} with demand {repr demand}: {reply.compress}"
         if blocked then
-          let action := (jsonArrayField? reply "nextActions").bind fun rows =>
+          let compactAction := (jsonArrayField? reply "nextActions").bind fun rows =>
+            rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative requirement))
+          let some #[compactPolicyStep, compactValidationStep] := compactAction.bind (jsonArrayField? · "path")
+            | throwError "Expected compact policy and validation steps to the pending native action"
+          unless jsonStringField? compactPolicyStep "edgePurpose" == some "policy" &&
+              (jsonField? compactPolicyStep "to") == some (Json.arr #[
+                Json.str "r", toJson helperBody.node, toJson helperBody.origin,
+                toJson helperBody.format, toJson helperBody.role]) &&
+              jsonStringField? compactValidationStep "edgePurpose" == some "validation" &&
+              (jsonField? compactValidationStep "to") == some (Json.arr #[
+                Json.str "req", Json.str "d",
+                Json.arr #[toJson helperBody.node, toJson helperBody.origin,
+                  toJson helperBody.format, toJson helperBody.role],
+                Json.arr #[toJson object.context.system, toJson object.context.project, Json.str object.native],
+                toJson requirement.name]) do
+            throwError "The compact native-only action lost its policy or validation path"
+          let action := (jsonArrayField? replyFull "nextActions").bind fun rows =>
             rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative requirement))
           let some #[policyStep, validationStep] := action.bind (jsonArrayField? · "path")
-            | throwError "Expected a policy step and a validation step to the pending native action"
+            | throwError "Expected a policy step and a validation step to the pending native action in --full"
           let endpoint (step : Json) (side vertex : String) :=
             jsonField? step side >>= (jsonField? · vertex) >>= (jsonField? · "key")
           unless jsonStringField? policyStep "edgePurpose" == some "policy" &&
@@ -3734,7 +3759,21 @@ run_cmd liftTermElabM do
               jsonStringField? validationStep "edgePurpose" == some "validation" &&
               endpoint validationStep "source" "realization" == some (toJson helperBody) &&
               endpoint validationStep "target" "requirement" == some (toJson requirement) do
-            throwError "The native-only action lost its typed policy or validation path"
+            throwError "The native-only action lost its typed policy or validation path in --full"
+          let backlog ← IO.ofExcept (executeQuery decoded ["prose-backlog"])
+          let backlogFull ← IO.ofExcept (executeQuery decoded ["prose-backlog", "--full"])
+          let compactCand := (jsonArrayField? backlog "entries").bind (·[0]?) >>=
+            (jsonArrayField? · "targetCandidates") >>= (·[0]?)
+          let fullCand := (jsonArrayField? backlogFull "entries").bind (·[0]?) >>=
+            (jsonArrayField? · "targetCandidates") >>= (·[0]?)
+          unless compactCand.any (fun c =>
+              jsonNatField? c "pendingCount" == some 1 &&
+              jsonNatField? c "unassessedCount" == some 0 &&
+              (jsonArrayField? c "outstanding").any (·.size == 1) &&
+              (jsonField? c "citations").isNone) &&
+              fullCand.any (fun c => (jsonArrayField? c "citations").any (·.size == 1)) &&
+              backlog.compress.utf8ByteSize < backlogFull.compress.utf8ByteSize do
+            throwError "Compact prose-backlog did not summarize pending citations cleanly vs --full"
   finally
     setEnv before
 
@@ -3795,9 +3834,10 @@ run_cmd liftTermElabM do
     let manifest := frontierFixture source.node frontier (realizations := (Informal.RealizationDisplay.Index.build r).node source.node)
     let decoded ← IO.ofExcept (fromJson? (α := ManifestFile) (toJson manifest))
     let reply ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot"])
-    let action := (jsonArrayField? reply "nextActions").bind fun rows =>
+    let replyFull ← IO.ofExcept (executeQuery decoded ["frontier", "reviewRoot", "--full"])
+    let actionFull := (jsonArrayField? replyFull "nextActions").bind fun rows =>
       rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative native))
-    let dependency := (jsonArrayField? reply "dependencies").bind fun rows =>
+    let dependencyFull := (jsonArrayField? replyFull "dependencies").bind fun rows =>
       rows.find? (jsonStringField? · "label" == some "reviewHelper")
     let realization (key : RealizationKey) := Json.mkObj [("realization", Json.mkObj [("key", toJson key)])]
     let requirement (key : RequirementKey) := Json.mkObj [("requirement", Json.mkObj [("key", toJson key)])]
@@ -3805,9 +3845,25 @@ run_cmd liftTermElabM do
       ("source", source), ("target", target), ("edgePurpose", toJson purpose)]
     let path := #[step (realization source) (requirement review) "relation",
       step (requirement review) (requirement native) "validation"]
-    expect "A translation or claim review preserves the full path to its helper"
-      ((action.bind (jsonArrayField? · "path")) == some path &&
-        (dependency.bind (jsonArrayField? · "path")) == some path)
+    expect "A translation or claim review preserves the full path to its helper under --full"
+      ((actionFull.bind (jsonArrayField? · "path")) == some path &&
+        (dependencyFull.bind (jsonArrayField? · "path")) == some path)
+    let actionCompact := (jsonArrayField? reply "nextActions").bind fun rows =>
+      rows.find? (fun row => (row.getObjValAs? Action "action").toOption == some (.finishNative native))
+    let depCompact := (jsonArrayField? reply "dependencies").bind fun rows =>
+      rows.find? (jsonStringField? · "label" == some "reviewHelper")
+    expect "Default compact frontier keeps edgePurpose hops and via/depth tree links without raw PathStep wrappers"
+      ((actionCompact.bind (jsonArrayField? · "path")).any (fun steps =>
+          steps.size == 2 &&
+          (steps[0]?.bind (jsonStringField? · "edgePurpose")) == some "relation" &&
+          (steps[1]?.bind (jsonStringField? · "edgePurpose")) == some "validation" &&
+          (steps[0]?.bind (jsonField? · "source")).isNone) &&
+        depCompact.any (fun row =>
+          jsonNatField? row "depth" == some 2 &&
+          jsonStringField? row "edgePurpose" == some "validation" &&
+          (jsonArrayField? row "via").isSome &&
+          (jsonField? row "path").isNone) &&
+        reply.compress.utf8ByteSize < replyFull.compress.utf8ByteSize)
 
 #eval show IO Unit from do
   let source : RealizationKey := ⟨`reverseRoot, `P, `lean, `statement⟩
@@ -3913,6 +3969,12 @@ end TypedFrontier
   }
   let .ok diag := executeQuery diagManifest ["diagnostics"]
     | throw <| IO.userError "Failed to query diagnostics on diagManifest"
+  let .ok diagFull := executeQuery diagManifest ["diagnostics", "--full"]
+    | throw <| IO.userError "Failed to query diagnostics --full on diagManifest"
+  unless (jsonArrayField? diag "failedSelections").any (·.all (fun r => (jsonField? r "selection").isNone)) &&
+      (jsonArrayField? diagFull "failedSelections").any (·.all (fun r => (jsonField? r "selection").isSome)) &&
+      diag.compress.utf8ByteSize < diagFull.compress.utf8ByteSize do
+    throw <| IO.userError "diagnostics default must omit raw selection edge while --full includes it"
   let .ok diagStats := executeQuery diagManifest ["stats"]
     | throw <| IO.userError "Failed to query stats on diagManifest"
   unless jsonNatField? diag "capturedNodeCount" == some 8 &&
@@ -4212,6 +4274,520 @@ end TypedFrontier
     let resolvedNested ← VersoBlueprint.Vbp.htmlDirForSite nestedRoot
     unless resolvedNested == nestedHtmlDir do
       throw <| IO.userError s!"htmlDirForSite hid valid nested html-multi site: expected {nestedHtmlDir}, got {resolvedNested}"
+  -- `--full` flag validation on `frontier`, `prose-backlog`, and `diagnostics`,
+  -- including single-dash labels (`-draft`) and `--`-escaped option-like labels (`--full`).
+  for validFull in [
+    ["frontier", "addition_assoc"],
+    ["frontier", "addition_assoc", "--full"],
+    ["frontier", "--full", "addition_assoc"],
+    ["frontier", "-draft"],
+    ["frontier", "-draft", "--full"],
+    ["frontier", "--full", "-draft"],
+    ["frontier", "--", "--full"],
+    ["frontier", "--full", "--", "--full"],
+    ["frontier", "--", "--full", "--full"],
+    ["frontier", "--", "-draft"],
+    ["prose-backlog"],
+    ["prose-backlog", "--full"],
+    ["diagnostics"],
+    ["diagnostics", "--full"]
+  ] do
+    unless (VersoBlueprint.Vbp.parseQueryPlan validFull).isOk do
+      throw <| IO.userError s!"Expected parseQueryPlan to accept {validFull}"
+  for badFull in [
+    ["frontier"],
+    ["frontier", "--full"],
+    ["frontier", "--"],
+    ["frontier", "--bogus"],
+    ["frontier", "addition_assoc", "--bogus"],
+    ["frontier", "addition_assoc", "--full", "--full"],
+    ["frontier", "--full", "--full"],
+    ["prose-backlog", "--bogus"],
+    ["prose-backlog", "--full", "--full"],
+    ["diagnostics", "--bogus"],
+    ["diagnostics", "--full", "--full"]
+  ] do
+    if (VersoBlueprint.Vbp.parseQueryPlan badFull).isOk then
+      throw <| IO.userError s!"Expected parseQueryPlan to reject {badFull}"
+  -- Resolve dash-prefixed labels (`-draft`, `--full`, `--site`) in compact and `--full` modes,
+  -- including end-to-end through the CLI entry point so `--` protects `--site` labels.
+  let dashManifest : ManifestFile := {
+    nodes := #[
+      mkRow "-draft" (some .theorem) none,
+      mkRow "--full" (some .theorem) none,
+      mkRow "--site" (some .theorem) none,
+      mkRow "--" (some .theorem) none
+    ]
+  }
+  for (argv, expectedLabel) in [
+    (["frontier", "-draft"], "-draft"),
+    (["frontier", "-draft", "--full"], "-draft"),
+    (["frontier", "--full", "-draft"], "-draft"),
+    (["frontier", "--", "--full"], "--full"),
+    (["frontier", "--full", "--", "--full"], "--full"),
+    (["frontier", "--", "--full", "--full"], "--full"),
+    (["frontier", "--", "--site"], "--site"),
+    (["frontier", "--full", "--", "--site"], "--site"),
+    (["frontier", "--", "--site", "--full"], "--site")
+  ] do
+    match executeQuery dashManifest argv with
+    | .ok res =>
+        unless jsonStringField? res "label" == some expectedLabel &&
+            (jsonField? res "error").isNone &&
+            (jsonField? res "target").isSome do
+          throw <| IO.userError s!"Expected resolved target for '{expectedLabel}' in {argv}, got {res.compress}"
+    | .error err =>
+        throw <| IO.userError s!"Expected {argv} to resolve dash-prefixed label: {err}"
+  IO.FS.withTempDir fun tmpDir => do
+    let siteDir := tmpDir / "dash-site"
+    let dataDir := siteDir / "html-multi" / "-verso-data"
+    IO.FS.createDirAll dataDir
+    IO.FS.writeFile (dataDir / Informal.PreviewManifest.manifestFilename) (toJson dashManifest).compress
+    for cliArgs in [
+      ["query", "--site", siteDir.toString, "frontier", "--", "--site"],
+      ["query", "--site", siteDir.toString, "frontier", "--full", "--", "--site"],
+      ["query", "frontier", "--", "--site", "--site", siteDir.toString],
+      ["query", "frontier", "--full", "--", "--site", "--site", siteDir.toString],
+      ["query", "--site", siteDir.toString, "frontier", "-draft"],
+      ["query", "--site", siteDir.toString, "frontier", "-draft", "--full"]
+    ] do
+      let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main cliArgs)
+      let parsed := Json.parse out
+      unless code == 0 &&
+          parsed.toOption.any (fun j => (jsonField? j "error").isNone && (jsonField? j "target").isSome) do
+        throw <| IO.userError s!"CLI frontier failed for {cliArgs}: code={code}, out={out}"
+    -- Ensure `--` escape stays scoped to `frontier` and does not break `node -- --site <dir>`.
+    for nodeArgs in [
+      ["query", "--site", siteDir.toString, "node", "--"],
+      ["query", "node", "--", "--site", siteDir.toString]
+    ] do
+      let (out, code) ← IO.FS.withIsolatedStreams (VersoBlueprint.Vbp.Main.main nodeArgs)
+      let parsed := Json.parse out
+      unless code == 0 &&
+          parsed.toOption.any (fun j => (jsonField? j "error").isNone && jsonStringField? j "label" == some "--") do
+        throw <| IO.userError s!"CLI node '--' failed for {nodeArgs}: code={code}, out={out}"
+  -- Compact references must distinguish dot-colliding format/role pairs and distinct ObjectKey contexts.
+  let rootKey : Informal.Realizations.RealizationKey := ⟨label "injective_root", `P, `verso, `statement⟩
+  let ambigA : Informal.Realizations.RealizationKey := ⟨label "injective_dep", `P, `custom.lang, `proof⟩
+  let ambigB : Informal.Realizations.RealizationKey := ⟨label "injective_dep", `P, `custom, `lang.proof⟩
+  let objA : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `PkgA, "Shared.decl"⟩
+  let objB : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `PkgB, "Shared.decl"⟩
+  let reqA : Informal.Realizations.RequirementKey := ⟨.declaration ambigA objA, `proof⟩
+  let reqB : Informal.Realizations.RequirementKey := ⟨.declaration ambigA objB, `proof⟩
+  let injManifest : ManifestFile := {
+    nodes := #[
+      mkRow "injective_root" (some .theorem) none,
+      mkRow "injective_dep" (some .theorem) none
+    ]
+    frontier := {
+      uses := #[
+        { source := rootKey, authoredSelector := .exact ambigA, selectedTargets := #[ambigA],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular,
+          defaultVisible := true },
+        { source := rootKey, authoredSelector := .exact ambigB, selectedTargets := #[ambigB],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular,
+          defaultVisible := true }
+      ]
+      requirements := #[
+        { key := reqA, prerequisites := #[], status := .pending, ordinaryNative := true },
+        { key := reqB, prerequisites := #[], status := .pending, ordinaryNative := true }
+      ]
+      actions := #[
+        { action := .finishNative reqA, anchors := #[ambigA] },
+        { action := .finishNative reqB, anchors := #[ambigA] }
+      ]
+    }
+  }
+  let .ok injRes := executeQuery injManifest ["frontier", "injective_root"]
+    | throw <| IO.userError "Failed to query compact frontier for injectivity check"
+  let depRefs := ((jsonArrayField? injRes "dependencies").getD #[]).filterMap (jsonField? · "realization")
+  let actionTos := ((jsonArrayField? injRes "nextActions").getD #[]).filterMap fun row =>
+    (jsonArrayField? row "path").bind (fun steps => steps[1]?.bind (jsonField? · "to"))
+  unless depRefs.size == 2 && depRefs[0]? != depRefs[1]? do
+    throw <| IO.userError s!"Compact dependency realizations collided for dot-ambiguous format/role: {injRes.compress}"
+  unless actionTos.size == 2 && actionTos[0]? != actionTos[1]? do
+    throw <| IO.userError s!"Compact requirement refs collided for distinct ObjectKey contexts: {injRes.compress}"
+  -- Open-frontier pruning: default `frontier` omits settled/completed ancestors and completed
+  -- relations (counting them in `counts.omittedCompletedAncestors` / `omittedCompletedRelations`)
+  -- while retaining open/pending ancestors, non-complete relations, and actions; `--full` returns all.
+  let openRootKey : Informal.Realizations.RealizationKey := ⟨label "open_root", `P, `verso, `statement⟩
+  let doneProse : Informal.Realizations.RealizationKey := ⟨label "done_anc", `P, `verso, `statement⟩
+  let doneLean : Informal.Realizations.RealizationKey := ⟨label "done_anc", `P, `lean, `proof⟩
+  let openLean : Informal.Realizations.RealizationKey := ⟨label "open_anc", `P, `lean, `proof⟩
+  let openObj : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `P, "Open.thm"⟩
+  let openReq : Informal.Realizations.RequirementKey := ⟨.declaration openLean openObj, `proof⟩
+  let doneLinkKey : Informal.Realizations.TranslationKey := ⟨`P, `done_formal⟩
+  let openLinkKey : Informal.Realizations.TranslationKey := ⟨`P, `open_review⟩
+  let mkAddr (k : Informal.Realizations.RealizationKey) : Informal.RealizationDisplay.Address :=
+    { key := k, node := Informal.PreviewManifest.labelString k.node, slug := k.role.toString }
+  let doneLink : Informal.RealizationDisplay.Link := {
+    key := doneLinkKey, name := "formalization", kind := "formalization",
+    source := #[mkAddr doneProse], target := #[mkAddr doneLean],
+    standing := .complete, coverageResult := some .complete
+  }
+  let openLink : Informal.RealizationDisplay.Link := {
+    key := openLinkKey, name := "correspondence", kind := "correspondence",
+    source := #[mkAddr openRootKey], target := #[mkAddr openLean],
+    standing := .awaitingReview, hasCorrespondenceContract := true, correspondenceResult := some .pending
+  }
+  let pruneManifest : ManifestFile := {
+    nodes := #[
+      { mkRow "open_root" (some .theorem) none with
+        realizations := {
+          realizations := #[{ key := openRootKey, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }]
+          links := #[openLink]
+        } },
+      { mkRow "done_anc" (some .theorem) (some { statement := some .complete, proof := some .complete }) with
+        realizations := {
+          realizations := #[
+            { key := doneProse, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed },
+            { key := doneLean, slug := "lean", project := "P", language := "lean", system := some `lean, role := "proof", standing := .complete }
+          ]
+          links := #[doneLink]
+        } },
+      { mkRow "open_anc" (some .theorem) (some { statement := some .complete, proof := some .unfinished }) with
+        realizations := {
+          realizations := #[
+            { key := openLean, slug := "lean", project := "P", language := "lean", system := some `lean, role := "proof", standing := .unfinished }
+          ]
+        } }
+    ]
+    frontier := {
+      uses := #[
+        { source := openRootKey, authoredSelector := .exact doneProse, selectedTargets := #[doneProse],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true },
+        { source := doneLean, authoredSelector := .exact openLean, selectedTargets := #[openLean],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
+      ]
+      relations := #[
+        { key := doneLinkKey, kind := .formalization, source := #[doneProse], target := #[doneLean] },
+        { key := openLinkKey, kind := .correspondence, source := #[openRootKey], target := #[openLean] }
+      ]
+      requirements := #[
+        { key := openReq, prerequisites := #[], status := .pending, ordinaryNative := true }
+      ]
+      actions := #[
+        { action := .finishNative openReq, anchors := #[openLean] }
+      ]
+    }
+  }
+  let .ok pruned := executeQuery pruneManifest ["frontier", "open_root"]
+    | throw <| IO.userError "Failed to query open frontier for pruning test"
+  let .ok prunedFull := executeQuery pruneManifest ["frontier", "open_root", "--full"]
+    | throw <| IO.userError "Failed to query full frontier for pruning test"
+  unless (jsonArrayField? pruned "dependencies").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "label")) == some "open_anc") &&
+      (jsonArrayField? pruned "relations").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "correspondence") &&
+      (jsonArrayField? pruned "nextActions").any (·.size == 1) &&
+      (jsonField? pruned "counts" >>= (jsonNatField? · "ancestors")) == some 1 &&
+      (jsonField? pruned "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 2 &&
+      (jsonField? pruned "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 1 &&
+      (jsonArrayField? prunedFull "dependencies").any (·.size == 3) &&
+      (jsonArrayField? prunedFull "relations").any (·.size == 2) &&
+      (jsonField? prunedFull "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 &&
+      (jsonField? prunedFull "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 0 &&
+      pruned.compress.utf8ByteSize < prunedFull.compress.utf8ByteSize do
+    throw <| IO.userError s!"Open-frontier pruning mismatch: compact={pruned.compress}\nfull={prunedFull.compress}"
+  -- Regression 1: a completed native assessment must NOT hide an unfinished prose requirement or diagnostic.
+  let proseReqRoot : Informal.Realizations.RealizationKey := ⟨label "prose_req_root", `P, `verso, `statement⟩
+  let proseReqAnc : Informal.Realizations.RealizationKey := ⟨label "prose_req_anc", `P, `verso, `statement⟩
+  let proseReviewReq : Informal.Realizations.RequirementKey := ⟨.realization proseReqAnc, `proseReview⟩
+  let proseReqManifest : ManifestFile := {
+    nodes := #[
+      { mkRow "prose_req_root" (some .theorem) none with
+        realizations := { realizations := #[{ key := proseReqRoot, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }] } },
+      { mkRow "prose_req_anc" (some .theorem) (some { statement := some .complete, proof := some .complete }) with
+        realizations := { realizations := #[{ key := proseReqAnc, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }] } }
+    ]
+    frontier := {
+      uses := #[
+        { source := proseReqRoot, authoredSelector := .exact proseReqAnc, selectedTargets := #[proseReqAnc],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
+      ]
+      requirements := #[
+        { key := proseReviewReq, prerequisites := #[], status := .unassessed, ordinaryNative := false }
+      ]
+    }
+  }
+  let .ok proseReqRes := executeQuery proseReqManifest ["frontier", "prose_req_root"]
+    | throw <| IO.userError "Failed to query frontier for unfinished prose requirement test"
+  unless (jsonArrayField? proseReqRes "dependencies").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "label")) == some "prose_req_anc") &&
+      (jsonField? proseReqRes "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 do
+    throw <| IO.userError s!"Unfinished prose requirement was wrongly pruned: {proseReqRes.compress}"
+  -- Regression 1b: a realization-level reason (e.g. `content-unavailable`) must NOT be pruned even with `requiredComplete == true`.
+  let proseReasonManifest : ManifestFile := {
+    nodes := #[
+      { mkRow "prose_req_root" (some .theorem) none with
+        realizations := { realizations := #[{ key := proseReqRoot, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }] } },
+      { mkRow "prose_req_anc" (some .theorem) (some { statement := some .complete, proof := some .complete }) with
+        realizations := { realizations := #[{
+          key := proseReqAnc, slug := "verso", project := "P", language := "verso", role := "statement",
+          standing := .unassessed,
+          reasons := #[{ code := "content-unavailable", message := "Selected canonical source is empty." }]
+        }] } }
+    ]
+    frontier := {
+      uses := #[
+        { source := proseReqRoot, authoredSelector := .exact proseReqAnc, selectedTargets := #[proseReqAnc],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
+      ]
+    }
+  }
+  let .ok proseReasonRes := executeQuery proseReasonManifest ["frontier", "prose_req_root"]
+    | throw <| IO.userError "Failed to query frontier for prose reason test"
+  unless (jsonArrayField? proseReasonRes "dependencies").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "label")) == some "prose_req_anc") &&
+      (jsonField? proseReasonRes "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 do
+    throw <| IO.userError s!"Prose realization with content-unavailable reason was wrongly pruned: {proseReasonRes.compress}"
+  -- Regression 2: deduplicating a review action must keep ALL reachable off-site anchors open,
+  -- and an off-site relation with a pending check (no display row and no review action) must keep both endpoints open.
+  let revRoot : Informal.Realizations.RealizationKey := ⟨label "multi_anchor_root", `P, `verso, `statement⟩
+  let offA : Informal.Realizations.RealizationKey := ⟨label "offsite_anchor_a", `P, `lean, `statement⟩
+  let offB : Informal.Realizations.RealizationKey := ⟨label "offsite_anchor_b", `P, `lean, `statement⟩
+  let offReqA : Informal.Realizations.RequirementKey := ⟨.realization offA, `checked⟩
+  let offReqB : Informal.Realizations.RequirementKey := ⟨.realization offB, `checked⟩
+  let offLink : Informal.Realizations.TranslationKey := ⟨`P, `offsite_corr⟩
+  let offLinkReq : Informal.Realizations.RequirementKey := ⟨.translation offLink, `review⟩
+  let multiAnchorManifest : ManifestFile := {
+    nodes := #[
+      { mkRow "multi_anchor_root" (some .theorem) none with
+        realizations := { realizations := #[{ key := revRoot, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }] } }
+    ]
+    frontier := {
+      uses := #[
+        { source := revRoot, authoredSelector := .exact offA, selectedTargets := #[offA],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true },
+        { source := revRoot, authoredSelector := .exact offB, selectedTargets := #[offB],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
+      ]
+      relations := #[
+        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB] }
+      ]
+      requirements := #[
+        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false },
+        { key := offReqB, prerequisites := #[], status := .complete, ordinaryNative := false },
+        { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
+      ]
+      actions := #[
+        { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
+      ]
+    }
+  }
+  let .ok multiRes := executeQuery multiAnchorManifest ["frontier", "multi_anchor_root"]
+    | throw <| IO.userError "Failed to query frontier for multi-anchor review test"
+  unless (jsonArrayField? multiRes "nextActions").any (·.size == 1) &&
+      (jsonArrayField? multiRes "dependencies").any (fun rows =>
+        rows.size == 2 &&
+        rows.any (jsonStringField? · "label" == some "offsite_anchor_a") &&
+        rows.any (jsonStringField? · "label" == some "offsite_anchor_b")) &&
+      (jsonField? multiRes "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 do
+    throw <| IO.userError s!"Deduplicated review action dropped an off-site anchor: {multiRes.compress}"
+  let offCheckManifest : ManifestFile := {
+    multiAnchorManifest with
+    frontier := { multiAnchorManifest.frontier with actions := #[] }
+  }
+  let .ok offCheckRes := executeQuery offCheckManifest ["frontier", "multi_anchor_root"]
+    | throw <| IO.userError "Failed to query frontier for off-site pending relation check test"
+  unless (jsonArrayField? offCheckRes "dependencies").any (fun rows =>
+        rows.size == 2 &&
+        rows.any (jsonStringField? · "label" == some "offsite_anchor_a") &&
+        rows.any (jsonStringField? · "label" == some "offsite_anchor_b")) &&
+      (jsonField? offCheckRes "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 do
+    throw <| IO.userError s!"Off-site relation with pending check dropped endpoints: {offCheckRes.compress}"
+  -- Regression 2b: an unassessed off-site correspondence (no requirements) keeps both completed endpoints open
+  -- identically whether both endpoints are off-site or one is rendered on-site.
+  let unassessedCorrOffsite : ManifestFile := {
+    nodes := #[
+      { mkRow "multi_anchor_root" (some .theorem) none with
+        realizations := { realizations := #[{ key := revRoot, slug := "verso", project := "P", language := "verso", role := "statement", standing := .unassessed }] } }
+    ]
+    frontier := {
+      uses := #[
+        { source := revRoot, authoredSelector := .exact offA, selectedTargets := #[offA],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true },
+        { source := revRoot, authoredSelector := .exact offB, selectedTargets := #[offB],
+          edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
+      ]
+      relations := #[
+        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .unassessed }
+      ]
+      requirements := #[
+        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false },
+        { key := offReqB, prerequisites := #[], status := .complete, ordinaryNative := false }
+      ]
+    }
+  }
+  let unassessedCorrLink : Informal.RealizationDisplay.Link := {
+    key := offLink, name := "offsite_corr", kind := "correspondence",
+    source := #[mkAddr offA], target := #[mkAddr offB], standing := .unassessed
+  }
+  let unassessedCorrPartial : ManifestFile := {
+    unassessedCorrOffsite with
+    nodes := unassessedCorrOffsite.nodes.push {
+      mkRow "offsite_anchor_a" (some .theorem) none with
+      realizations := {
+        realizations := #[{ key := offA, slug := "lean", project := "P", language := "lean", system := some `lean, role := "statement", standing := .complete }]
+        links := #[unassessedCorrLink]
+      }
+    }
+  }
+  for (layoutName, m) in [("both-offsite", unassessedCorrOffsite), ("one-rendered", unassessedCorrPartial)] do
+    let .ok res := executeQuery m ["frontier", "multi_anchor_root"]
+      | throw <| IO.userError s!"Failed to query frontier for unassessed correspondence ({layoutName})"
+    let .ok resFull := executeQuery m ["frontier", "multi_anchor_root", "--full"]
+      | throw <| IO.userError s!"Failed to query full frontier for unassessed correspondence ({layoutName})"
+    unless (jsonArrayField? res "dependencies").any (fun rows =>
+          rows.size == 2 &&
+          rows.any (jsonStringField? · "label" == some "offsite_anchor_a") &&
+          rows.any (jsonStringField? · "label" == some "offsite_anchor_b")) &&
+        (jsonArrayField? res "relations").any (fun rows =>
+          rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr") &&
+        (jsonArrayField? resFull "relations").any (fun rows =>
+          rows.size == 1 && (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr") &&
+        (jsonField? res "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 0 &&
+        (jsonField? res "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 0 do
+      throw <| IO.userError s!"Unassessed correspondence ({layoutName}) lost endpoints or relation: compact={res.compress}\nfull={resFull.compress}"
+  -- Completed off-site correspondence: omitted in compact mode (`omittedCompletedRelations == 1`),
+  -- emitted with its captured key and standing under `--full`.
+  let completeCorrOffsite : ManifestFile := {
+    unassessedCorrOffsite with
+    frontier := {
+      unassessedCorrOffsite.frontier with
+      relations := #[
+        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .complete }
+      ]
+    }
+  }
+  let .ok completeOffCompact := executeQuery completeCorrOffsite ["frontier", "multi_anchor_root"]
+    | throw <| IO.userError "Failed to query compact frontier for complete off-site correspondence"
+  let .ok completeOffFull := executeQuery completeCorrOffsite ["frontier", "multi_anchor_root", "--full"]
+    | throw <| IO.userError "Failed to query full frontier for complete off-site correspondence"
+  unless (jsonArrayField? completeOffCompact "dependencies").any Array.isEmpty &&
+      (jsonArrayField? completeOffCompact "relations").any Array.isEmpty &&
+      (jsonField? completeOffCompact "counts" >>= (jsonNatField? · "omittedCompletedAncestors")) == some 2 &&
+      (jsonField? completeOffCompact "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 1 &&
+      (jsonArrayField? completeOffFull "relations").any (fun rows =>
+        rows.size == 1 &&
+        (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr" &&
+        (rows[0]?.bind (jsonStringField? · "standing")) == some "complete") &&
+      (jsonField? completeOffFull "counts" >>= (jsonNatField? · "omittedCompletedRelations")) == some 0 do
+    throw <| IO.userError s!"Completed off-site correspondence compact/--full mismatch: compact={completeOffCompact.compress}\nfull={completeOffFull.compress}"
+  -- Regression 2c: a root requirement whose prerequisite is a pending review of an off-site
+  -- correspondence (with NO endpoint citation) still emits both the relation and `reviewCorrespondence` action once.
+  let prereqRootReq : Informal.Realizations.RequirementKey := ⟨.realization revRoot, `rootCheck⟩
+  let prereqOffReviewManifest : ManifestFile := {
+    nodes := #[
+      { mkRow "multi_anchor_root" (some .theorem) none with
+        realizations := { realizations := #[{ key := revRoot, slug := "verso", project := "P", language := "verso", role := "statement", standing := .waiting }] } }
+    ]
+    frontier := {
+      relations := #[
+        { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .awaitingReview }
+      ]
+      requirements := #[
+        { key := prereqRootReq, prerequisites := #[offLinkReq], status := .blocked, ordinaryNative := false },
+        { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
+      ]
+      actions := #[
+        { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
+      ]
+    }
+  }
+  let .ok prereqCompact := executeQuery prereqOffReviewManifest ["frontier", "multi_anchor_root"]
+    | throw <| IO.userError "Failed to query compact frontier for uncited off-site review prerequisite"
+  let .ok prereqFull := executeQuery prereqOffReviewManifest ["frontier", "multi_anchor_root", "--full"]
+    | throw <| IO.userError "Failed to query full frontier for uncited off-site review prerequisite"
+  unless (jsonArrayField? prereqCompact "relations").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "name")) == some "offsite_corr") &&
+      (jsonArrayField? prereqCompact "nextActions").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "kind")) == some "review-correspondence") &&
+      (jsonArrayField? prereqFull "relations").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonField? · "key") >>= (jsonStringField? · "name")) == some "offsite_corr") &&
+      (jsonArrayField? prereqFull "nextActions").any (fun rows =>
+        rows.size == 1 && (rows[0]?.bind (jsonStringField? · "kind")) == some "review-correspondence") do
+    throw <| IO.userError s!"Uncited off-site review prerequisite lost relation or action: compact={prereqCompact.compress}\nfull={prereqFull.compress}"
+  -- Regression 3: depth-8 vs depth-80 settled chain and completed root links stay O(1) in compact mode.
+  let buildChainManifest (depth : Nat) : ManifestFile := Id.run do
+    let rootL := label "chain_root"
+    let rootK : Informal.Realizations.RealizationKey := ⟨rootL, `P, `lean, `statement⟩
+    let rootProse : Informal.Realizations.RealizationKey := ⟨rootL, `P, `verso, `statement⟩
+    let rootCorrKey : Informal.Realizations.TranslationKey := ⟨`P, `root_corr⟩
+    let rootCorrLink : Informal.RealizationDisplay.Link := {
+      key := rootCorrKey, name := "root-corr", kind := "correspondence",
+      source := #[{ key := rootProse, node := "chain_root", slug := "verso" }],
+      target := #[{ key := rootK, system := some `lean, node := "chain_root", slug := "lean" }],
+      standing := .complete, hasCorrespondenceContract := true,
+      coverageResult := some .complete, correspondenceResult := some .complete
+    }
+    let mut nodes : Array Informal.PreviewManifest.NodeRow := #[
+      { mkRow "chain_root" (some .theorem) (some { statement := some .waiting }) with
+        realizations := {
+          realizations := #[
+            { key := rootProse, slug := "verso", project := "P", language := "verso", role := "statement", standing := .linked },
+            { key := rootK, slug := "lean", project := "P", language := "lean", system := some `lean, role := "statement", standing := .complete }
+          ]
+          links := #[rootCorrLink]
+        } }
+    ]
+    let mut uses : Array Informal.Frontier.UseEdge := #[]
+    let mut prevKey := rootK
+    for i in [1:depth] do
+      let nm := s!"chain_done_{i}"
+      let k : Informal.Realizations.RealizationKey := ⟨label nm, `P, `lean, `statement⟩
+      nodes := nodes.push {
+        mkRow nm (some .theorem) (some { statement := some .complete }) with
+        realizations := {
+          realizations := #[{ key := k, slug := "lean", project := "P", language := "lean", system := some `lean, role := "statement", standing := .complete }]
+        }
+      }
+      uses := uses.push {
+        source := prevKey, authoredSelector := .exact k, selectedTargets := #[k],
+        edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true
+      }
+      prevKey := k
+    let openLeafK : Informal.Realizations.RealizationKey := ⟨label "chain_open_leaf", `P, `lean, `proof⟩
+    let openLeafObj : Informal.Realizations.ObjectKey := ⟨Informal.Realizations.Context.forSystem `lean `P, "Chain.openLeaf"⟩
+    let openLeafReq : Informal.Realizations.RequirementKey := ⟨.declaration openLeafK openLeafObj, `proof⟩
+    nodes := nodes.push {
+      mkRow "chain_open_leaf" (some .theorem) (some { statement := some .complete, proof := some .unfinished }) with
+      realizations := {
+        realizations := #[{ key := openLeafK, slug := "lean", project := "P", language := "lean", system := some `lean, role := "proof", standing := .unfinished }]
+      }
+    }
+    uses := uses.push {
+      source := prevKey, authoredSelector := .exact openLeafK, selectedTargets := #[openLeafK],
+      edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true
+    }
+    return {
+      nodes
+      frontier := {
+        uses
+        requirements := #[{ key := openLeafReq, prerequisites := #[], status := .pending, ordinaryNative := true }]
+        actions := #[{ action := .finishNative openLeafReq, anchors := #[openLeafK] }]
+      }
+    }
+  let .ok chain8 := executeQuery (buildChainManifest 8) ["frontier", "chain_root"]
+    | throw <| IO.userError "Failed to query compact depth-8 chain"
+  let .ok chain80 := executeQuery (buildChainManifest 80) ["frontier", "chain_root"]
+    | throw <| IO.userError "Failed to query compact depth-80 chain"
+  let .ok chain80Full := executeQuery (buildChainManifest 80) ["frontier", "chain_root", "--full"]
+    | throw <| IO.userError "Failed to query full depth-80 chain"
+  let actionPath80 := (jsonArrayField? chain80 "nextActions").bind (·[0]?) >>= (jsonArrayField? · "path")
+  let actionPath80Full := (jsonArrayField? chain80Full "nextActions").bind (·[0]?) >>= (jsonArrayField? · "path")
+  let rootCorrCompact := jsonField? chain80 "target" >>= (jsonField? · "assessment") >>= (jsonField? · "proseCorrespondence")
+  let rootCorrFull := jsonField? chain80Full "target" >>= (jsonField? · "assessment") >>= (jsonField? · "proseCorrespondence")
+  unless chain80.compress.utf8ByteSize <= chain8.compress.utf8ByteSize + 32 &&
+      actionPath80.any (fun steps =>
+        steps.size == 3 &&
+        (steps[0]?.bind (jsonNatField? · "skippedCompleted")) == some 79) &&
+      actionPath80Full.any (·.size == 81) &&
+      (rootCorrCompact >>= (jsonArrayField? · "translations")).any Array.isEmpty &&
+      (rootCorrCompact >>= (jsonNatField? · "omittedCompletedTranslations")) == some 1 &&
+      (rootCorrCompact >>= (jsonBoolField? · "hasVerifiedCorrespondence")) == some true &&
+      (rootCorrFull >>= (jsonArrayField? · "translations")).any (·.size == 1) do
+    throw <| IO.userError s!"Depth-80 compact chain or root links failed O(1) bound: b8={chain8.compress.utf8ByteSize} b80={chain80.compress.utf8ByteSize} path80={actionPath80} corr={rootCorrCompact}"
 
 private theorem r3Good : True := trivial
 

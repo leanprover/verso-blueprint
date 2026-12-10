@@ -252,6 +252,27 @@ private def QuerySelector.oneArg
       | _ => .error s!"invalid arguments for query selector '{name}'; expected '{usage}'"
   }
 
+private def parseOptionalFullFlag (name : String) : List String → Except String Bool
+  | [] => .ok false
+  | ["--full"] => .ok true
+  | _ => .error s!"invalid arguments for query selector '{name}'; expected '{name} [--full]'"
+
+private def parseFrontierArgs : List String → Except String (String × Bool)
+  | ["--", label] => .ok (label, false)
+  | ["--full", "--", label] | ["--", label, "--full"] => .ok (label, true)
+  | [label] =>
+      if label.startsWith "--" then
+        .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]' (use '--' before labels starting with '--')"
+      else
+        .ok (label, false)
+  | [label, "--full"] | ["--full", label] =>
+      if label.startsWith "--" then
+        .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]' (use '--' before labels starting with '--')"
+      else
+        .ok (label, true)
+  | _ =>
+      .error "invalid arguments for query selector 'frontier'; expected 'frontier <label> [--full]'"
+
 private def QuerySelector.custom
     (name usage : String) (valueOptions : List String := [])
     (parse : List String → Except String QueryPlan) : QuerySelector :=
@@ -281,8 +302,12 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneArg "status" "label" fun label manifest =>
     withNode manifest label fun row _ _ =>
       nodeStatusJson manifest row (manifest.frontier.actionableStageMap.get? row.label),
-  QuerySelector.oneArg "frontier" "label" fun label manifest =>
-    withNode manifest label fun row node entry => frontierJson manifest row node entry,
+  QuerySelector.custom "frontier" "frontier <label> [--full]" [] fun args => do
+    let (label, full) ← parseFrontierArgs args
+    return {
+      run := fun manifest =>
+        withNode manifest label fun row node entry => frontierJson manifest row node entry (full := full)
+    },
   -- The records a card's realizations section, popups and link pages render.
   QuerySelector.oneArg "realizations" "label" fun label manifest =>
     withNode manifest label fun row _ _ =>
@@ -335,8 +360,12 @@ private def querySelectors : List QuerySelector := [
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText)]
     responseJson [("entries", Json.arr entries)],
-  QuerySelector.noArg "prose-backlog" proseBacklogJson,
-  QuerySelector.noArg "diagnostics" diagnosticsJson,
+  QuerySelector.custom "prose-backlog" "prose-backlog [--full]" [] fun args => do
+    let full ← parseOptionalFullFlag "prose-backlog" args
+    return { run := fun manifest => proseBacklogJson manifest (full := full) },
+  QuerySelector.custom "diagnostics" "diagnostics [--full]" [] fun args => do
+    let full ← parseOptionalFullFlag "diagnostics" args
+    return { run := fun manifest => diagnosticsJson manifest (full := full) },
   QuerySelector.noArg "metadata" fun manifest =>
     responseJson [
       ("entries", Json.arr (nodeSummaries manifest fun _ node _ => node.hasTriageMetadata))
