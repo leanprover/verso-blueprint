@@ -892,6 +892,40 @@ private def nodeTitle (resolveTitle? : Name → Option String) (label : Name) (f
     let fallback := fallback.trimAscii.toString
     if fallback.isEmpty then label.toString else fallback
 
+/-- Build a styled `NodeData` record from semantic metadata, dependencies, and optional assessment. -/
+def NodeData.ofMetadata
+    (label : Name)
+    (title : String)
+    (displayLabel : String := title)
+    (kind : Option Data.NodeKind := none)
+    (parent : Option Name := none)
+    (href : Option String := none)
+    (previewKey : Option PreviewKey := none)
+    (statementUses : Array Data.UseRef := #[])
+    (proofUses : Array Data.UseRef := #[])
+    (assessment : Option Realizations.NodeAssessment := none)
+    (warnings : WarningFlags := {}) : NodeData :=
+  let (statementStatus, proofStatus) :=
+    (assessment.map statusesForAssessment).getD (.unassessed, .unassessed)
+  let actionableStage := assessment.bind actionableStageForAssessment?
+  let visualKind := kind.getD .definition
+  {
+    label
+    title
+    displayLabel
+    kind
+    parent
+    href
+    previewKey
+    statementUses
+    proofUses
+    actionableStage
+    statementStatus
+    proofStatus
+    warnings
+    visual := styledNodeVisual visualKind label statementStatus proofStatus warnings assessment
+  }
+
 private def capturedNodeData
     (snapshot : Realizations.Capture.Snapshot)
     (assessmentFor : Name → Realizations.NodeAssessment)
@@ -901,41 +935,22 @@ private def capturedNodeData
   match snapshot.registry.nodes.find? (·.label == label) with
   | some node =>
     let assessment := assessmentFor label
-    let (statement, proof) := statusesForAssessment assessment
     let title := nodeTitle resolveTitle? label node.title
-    {
-      label
-      title
-      displayLabel := title
-      kind := some node.kind
-      parent := node.parent
-      href := resolveHref? label
-      previewKey := PreviewKey.ofString? (PreviewCache.statementKey label)
-      statementUses := capturedUses snapshot label `statement
-      proofUses := capturedUses snapshot label `proof
-      actionableStage := actionableStageForAssessment? assessment
-      statementStatus := statement
-      proofStatus := proof
-      warnings := {}
-      visual := styledNodeVisual node.kind label statement proof {} (some assessment)
-    }
+    NodeData.ofMetadata label title
+      (displayLabel := title)
+      (kind := some node.kind)
+      (parent := node.parent)
+      (href := resolveHref? label)
+      (previewKey := PreviewKey.ofString? (PreviewCache.statementKey label))
+      (statementUses := capturedUses snapshot label `statement)
+      (proofUses := capturedUses snapshot label `proof)
+      (assessment := some assessment)
   | none =>
-    {
-      label
-      title := nodeTitle resolveTitle? label label.toString
-      displayLabel := label.toString
-      kind := none
-      parent := none
-      href := resolveHref? label
-      previewKey := PreviewKey.ofString? (PreviewCache.statementKey label)
-      statementUses := #[]
-      proofUses := #[]
-      actionableStage := none
-      statementStatus := .unassessed
-      proofStatus := .unassessed
-      warnings := { unknownRef := true }
-      visual := styledNodeVisual .definition label .unassessed .unassessed { unknownRef := true } none
-    }
+    NodeData.ofMetadata label (nodeTitle resolveTitle? label label.toString)
+      (displayLabel := label.toString)
+      (href := resolveHref? label)
+      (previewKey := PreviewKey.ofString? (PreviewCache.statementKey label))
+      (warnings := { unknownRef := true })
 
 def buildModel
     (snapshot : Realizations.Capture.Snapshot)

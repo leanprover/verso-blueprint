@@ -195,7 +195,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     else if node.label == forwardLabel || node.label == diskOnlyLabel then pure (some `OtherMod)
     else pure none
 
-  let merged ← Widget.mergeGraphModelWith diskGraph liveModel importedMods modOfNode?
+  let merged ← Widget.mergeGraphModelWith diskGraph.toModel liveModel importedMods modOfNode?
   let titleOf (label : Name) := (merged.nodes.find? (·.label == label)).map (·.title)
   ensure (titleOf liveLabel == some "Live Title")
     s!"Live node in imported closure must beat disk copy; got {titleOf liveLabel}"
@@ -244,13 +244,94 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure (!hasSubstr (linkedModel.toDotWith { direction := .TB } (includeLinks := false)) "URL=")
     "Expected GraphModel.toDotWith (includeLinks := false) to omit URL= links"
 
-  -- Manifest with 0 or 2 graphs: warns instead of picking arbitrarily.
-  let twoGraphs : PreviewManifest.File := { graphs := #[diskGraph, diskGraph] }
-  let multiModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
-    (.ok (Widget.DiskGraphSnapshot.ofFile twoGraphs))
-  let multiPayload := Widget.projectGraphView multiModel
-  ensure (multiPayload.warnings.any (hasSubstr · "contains 2 dependency graphs"))
-    "Manifest with multiple graphs must warn explicitly"
+  -- Manifest with 0 graphs derives the full project GraphModel from `nodes`, `groups`, and `frontier.uses`,
+  -- including statement/proof edges, bodyless nodes, group metadata, and unknown-reference placeholders.
+  let mfDef := Name.mkSimple "manifest.def"
+  let mfThm := Name.mkSimple "manifest.thm"
+  let mfMissing := Name.mkSimple "manifest.missing"
+  let mfGroup := Name.mkSimple "manifest.group"
+  let mkFrontierEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true) :
+      Informal.Frontier.UseEdge := {
+    source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
+    authoredSelector := .bare dstNode
+    selectedTargets := #[]
+    edgePurpose := .validation
+    resolutionOutcome := {}
+    origin := .manual
+    intent := .regular
+    defaultVisible
+  }
+  let zeroGraphManifest : PreviewManifest.File := {
+    nodes := #[
+      {
+        label := mfDef
+        primaryKey := some "statement:manifest.def"
+        assessment := none
+      },
+      {
+        label := mfThm
+        primaryKey := none
+        bodyless := some {
+          label := mfThm
+          title := "Bodyless Theorem"
+          kind := some .theorem
+          parent := some mfGroup
+        }
+        assessment := none
+      }
+    ]
+    previews := #[
+      {
+        key := "statement:manifest.def"
+        targetKind := .block
+        label := mfDef
+        facet := .statement
+        title := "Manifest Def"
+        displayLabel := some "Definition 1"
+        kind := some .definition
+        parent := some mfGroup
+      }
+    ]
+    groups := #[{ label := mfGroup, title := "Manifest Group", declared := true }]
+    frontier := {
+      uses := #[
+        mkFrontierEdge mfThm `statement mfDef true,
+        mkFrontierEdge mfThm `proof mfMissing true,
+        mkFrontierEdge mfThm `statement (Name.mkSimple "manifest.hidden") false
+      ]
+    }
+    graphs := #[]
+  }
+  let derivedModel := zeroGraphManifest.toGraphModel
+  ensure (derivedModel.nodes.size == 3)
+    s!"Expected 0-graph manifest projection to produce 3 nodes (def, thm, unknownRef); got {derivedModel.nodes.map (·.label)}"
+  let some thmNode := derivedModel.nodes.find? (·.label == mfThm)
+    | throw (IO.userError "Missing bodyless theorem in File.toGraphModel")
+  ensure (thmNode.title == "Bodyless Theorem" && thmNode.parent == some mfGroup &&
+      thmNode.statementUses.map (·.label) == #[mfDef] &&
+      thmNode.proofUses.map (·.label) == #[mfMissing])
+    s!"Unexpected theorem projection from 0-graph manifest: {repr thmNode}"
+  let some missingNode := derivedModel.nodes.find? (·.label == mfMissing)
+    | throw (IO.userError "Expected unknownRef placeholder for unresolved frontier target")
+  ensure missingNode.warnings.unknownRef
+    "Expected unresolved frontier target to carry unknownRef warning flag"
+  ensure (derivedModel.groupMetadata.map (·.label) == #[mfGroup])
+    "Expected group metadata to carry through File.toGraphModel"
+
+  let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
+    (.ok (Widget.DiskGraphSnapshot.ofFile zeroGraphManifest))
+  let zeroGraphPayload := Widget.projectGraphView zeroGraphModel
+  ensure (zeroGraphPayload.hasNodes && zeroGraphPayload.totalNodes == 3 && zeroGraphPayload.warnings.isEmpty)
+    s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
+
+  -- Multi-graph manifests derive the authoritative project graph from `File.toGraphModel`.
+  let multiGraphWithNodes : PreviewManifest.File := {
+    zeroGraphManifest with
+      graphs := #[mkDiskGraph #[mkNode mfDef "Chap1"], mkDiskGraph #[mkNode mfThm "Chap2"]]
+  }
+  let multiWithNodesSnap := Widget.DiskGraphSnapshot.ofFile multiGraphWithNodes
+  ensure (multiWithNodesSnap.model.nodes.size == 3)
+    s!"Expected multi-graph manifest with nodes catalog to derive 3 nodes; got {multiWithNodesSnap.model.nodes.size}"
 
   -- Live source location takes precedence over stale manifest location; disk-only falls back to projected snapshot.
   let liveLoc : Data.SourceLocation := {
@@ -343,8 +424,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let (stamp3, res3) ← Widget.readDiskGraphCached singleManifest
     match res3 with
     | .ok loaded =>
-      let nodeCount := (loaded.graphs[0]?.map (·.nodes.size)).getD 0
-      ensure (stamp3 != stamp1 && loaded.graphs.size == 1 && nodeCount == 2)
+      let nodeCount := loaded.model.nodes.size
+      ensure (stamp3 != stamp1 && nodeCount == 2)
         "Expected modified manifest to invalidate cache and reload"
     | .error err => throw (IO.userError s!"Expected reload after manifest update: {err}")
     IO.FS.removeFile singleManifest

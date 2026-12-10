@@ -115,11 +115,12 @@ def liveSourceLocation? (state : Environment.State) (label : Name) :
 
 /-- Minimal disk-manifest projection retained by the editor widget.
 
-Retaining only finalized graphs and source locations avoids keeping the full
-`PreviewManifest.File` (previews, code panels, groups, documents) pinned in
-every Lean file worker's heap. -/
+Projects directly to a semantic `GraphModel` and source-location tables so
+neither `PreviewManifest.File` nor finalized `GraphData.variants` DOT strings
+stay pinned in every Lean file worker's heap. Works identically whether the
+generated site contains zero, one, or multiple `{blueprint_graph}` blocks. -/
 structure DiskGraphSnapshot where
-  graphs : Array Informal.Graph.GraphData := #[]
+  model : Informal.Graph.GraphModel := {}
   locationsByKey : Std.HashMap String Informal.Data.SourceLocation := {}
   locationsByLabel : Std.HashMap Name Informal.Data.SourceLocation := {}
 deriving Inhabited
@@ -134,7 +135,13 @@ def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
-  { graphs := file.graphs, locationsByKey, locationsByLabel }
+  let model :=
+    match file.graphs with
+    | #[single] =>
+      let m := single.toModel
+      if m.nodes.isEmpty then file.toGraphModel else m
+    | _ => file.toGraphModel
+  { model, locationsByKey, locationsByLabel }
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
 def diskSourceLocation? (disk : DiskGraphSnapshot)
@@ -167,12 +174,11 @@ model. Edges, group children, and render variants are derived later from the
 merged model. Live group metadata is preferred, while declared metadata still
 wins over an undeclared fallback. -/
 def mergeGraphModelWith
-    (disk : Informal.Graph.GraphData)
+    (diskModel : Informal.Graph.GraphModel)
     (live : Informal.Graph.GraphModel)
     (importedMods : NameSet)
     (modOfNode? : Informal.Graph.NodeData → IO (Option Name)) :
     IO Informal.Graph.GraphModel := do
-  let diskModel := disk.toModel
   let liveLabels := live.nodes.foldl (init := ({} : NameSet)) fun acc node => acc.insert node.label
   let mut preferredNodes := #[]
   for node in diskModel.nodes do
@@ -194,15 +200,6 @@ def mergeGraphModelWith
     groupMetadata := diskModel.groupMetadata
   }
   return preferred.mergePreferLeft fallback
-
-def mergeGraphModel
-    (disk : Informal.Graph.GraphData)
-    (live : Informal.Graph.GraphModel)
-    (importedMods : NameSet)
-    (diskSnapshot : DiskGraphSnapshot) : IO Informal.Graph.GraphModel :=
-  mergeGraphModelWith disk live importedMods fun node => do
-    let some srcLoc := diskSourceLocation? diskSnapshot node | return none
-    moduleFromSourceLocation? srcLoc
 
 /-- File metadata stamp used to avoid re-parsing an unchanged manifest on every request. -/
 structure ManifestStamp where
@@ -349,19 +346,14 @@ def computeGraphModel
   match disk? with
   | .ok disk =>
     diskSnapshot? := some disk
-    match disk.graphs with
-    | #[diskGraphData] =>
+    if !disk.model.nodes.isEmpty then
       if liveGraphModel.nodes.isEmpty then
-        graphModel := diskGraphData.toModel
+        graphModel := disk.model
       else
         let resolveMod := modOfNode?.getD fun snap node => do
           let some srcLoc := diskSourceLocation? snap node | return none
           moduleFromSourceLocation? srcLoc
-        graphModel ← mergeGraphModelWith diskGraphData liveGraphModel importedMods (resolveMod disk)
-    | graphs =>
-      warnings := warnings.push <|
-        s!"Generated Blueprint data contains {graphs.size} dependency graphs; the editor widget requires exactly one. " ++
-        "Keep exactly one `blueprint_graph` command and rebuild the Blueprint."
+        graphModel ← mergeGraphModelWith disk.model liveGraphModel importedMods (resolveMod disk)
   | .error err =>
     if !liveRoots.isEmpty || manifestStamp?.isSome then
       warnings := warnings.push <|
@@ -396,14 +388,8 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams := {}
       match params.hops with
       | none => cached.model
       | some hops =>
-        match params.focus with
-        | some focus =>
-          if cached.nodeSet.contains focus then
-            cached.model.neighborhood focus hops
-          else if !cached.fileNodes.isEmpty then
-            cached.model.neighborhoodOf cached.fileNodes hops hops
-          else
-            cached.model
+        match params.focus.filter cached.nodeSet.contains with
+        | some focus => cached.model.neighborhood focus hops
         | none =>
           if !cached.fileNodes.isEmpty then
             cached.model.neighborhoodOf cached.fileNodes hops hops
