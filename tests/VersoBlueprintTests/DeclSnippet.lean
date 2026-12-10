@@ -1,0 +1,255 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+
+import VersoBlueprint.DeclSnippet
+import VersoBlueprintTests.SorryImport.Provider
+
+namespace Verso.VersoBlueprintTests.DeclSnippet
+
+open Lean Meta
+open VersoBlueprint.DeclSnippet
+
+namespace Fixtures
+
+/-- Simple definition. -/
+def sampleDef : Nat := 0
+
+/-- Simple abbreviation. -/
+abbrev sampleAbbrev : Nat := sampleDef
+
+/-- Unsafe definition. -/
+unsafe def sampleUnsafeDef : Nat := sampleDef + 1
+
+/-- Noncomputable definition. -/
+noncomputable def sampleNoncomputable (h : ∃ n : Nat, n = 0) : Nat :=
+  Classical.choose h
+
+/-- Base structure for inheritance testing. -/
+structure BasePoint where
+  /-- Horizontal coordinate. -/
+  x : Nat
+
+/-- Extended structure with parent and inherited field. -/
+structure LabeledPoint extends BasePoint where
+  /-- Vertical coordinate. -/
+  y : Nat
+
+/-- Typeclass with one method. -/
+class MeasurableTag (α : Type) where
+  /-- Numeric weight of a value. -/
+  weight : α → Nat
+
+/-- Inductive type with documented constructors. -/
+inductive Stage where
+  /-- Initial stage. -/
+  | start
+  /-- Step stage. -/
+  | step (n : Nat)
+
+/--
+# Theorem with $x \le y$ and `code`
+
+Given $x + y = y + x$ and
+
+$$x + 0 = x$$
+
+| Input | Output |
+| --- | --- |
+| `x` | $x$ |
+-/
+theorem sampleRichTheorem (x y : Nat) (h : x ≤ y) : x + 0 = x ∧ x ≤ y := by
+  exact ⟨Nat.add_zero x, h⟩
+
+end Fixtures
+
+private def hasSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
+
+private def checkPayloadRoundTrip (label : String) (payload : ManualDeclPayload) : MetaM Unit := do
+  -- 1. Native Lean.Json round-trip + validation
+  let raw := (Lean.toJson payload).compress
+  if hasSubstr raw "data-bp-external-hover" then
+    throwError "{label}: leaked hover marker into JSON"
+  if hasSubstr raw "<div" || hasSubstr raw "<span" then
+    throwError "{label}: leaked renderer HTML tags into JSON"
+  let .ok parsed := Json.parse raw
+    | throwError "{label}: invalid Lean.Json output"
+  let .ok (decoded : ManualDeclPayload) := Lean.fromJson? parsed
+    | throwError "{label}: ManualDeclPayload FromJson failed"
+  unless decoded == payload do
+    throwError "{label}: ManualDeclPayload JSON round-trip mismatch"
+  if let .error err := validateManualPayload decoded then
+    throwError "{label}: validateManualPayload failed: {err}"
+  -- 2. Auto-generated VIR JsonSafeWriter produces valid JSON
+  let virRaw := encodeDeclPayload payload
+  if !(Json.parse virRaw).isOk then
+    throwError "{label}: encodeDeclPayload emitted invalid JSON"
+
+private def checkChunkRoundTrip (label : String) (chunk : ManualDeclChunk) : MetaM Unit := do
+  let raw := (Lean.toJson chunk).compress
+  if hasSubstr raw "data-bp-external-hover" then
+    throwError "{label}: leaked hover marker into JSON"
+  if hasSubstr raw "<div" || hasSubstr raw "<span" then
+    throwError "{label}: leaked renderer HTML tags into JSON"
+  let .ok parsed := Json.parse raw
+    | throwError "{label}: invalid Lean.Json output"
+  let .ok (decoded : ManualDeclChunk) := Lean.fromJson? parsed
+    | throwError "{label}: ManualDeclChunk FromJson failed"
+  unless decoded == chunk do
+    throwError "{label}: ManualDeclChunk JSON round-trip mismatch"
+  if let .error err := validateManualChunk decoded then
+    throwError "{label}: validateManualChunk failed: {err}"
+  let virRaw := encodeDeclChunk chunk
+  if !(Json.parse virRaw).isOk then
+    throwError "{label}: encodeDeclChunk emitted invalid JSON"
+
+private def declSnippetProducerTests : MetaM Unit := do
+  let env ← getEnv
+  let captureOne (decl : Name) : MetaM (ManualDeclPayload × ManualDeclSnippet) := do
+    let some cinfo := env.find? decl | throwError "missing decl {decl}"
+    let .ok payload ← Informal.DeclSnippet.captureDeclPayload decl cinfo
+      | throwError "captureDeclPayload failed for {decl}"
+    checkPayloadRoundTrip decl.toString payload
+    return (payload, payload.snippet)
+
+  -- 1. Abbrev, unsafe def, noncomputable def
+  let (_, abbrevSnip) ← captureOne ``Fixtures.sampleAbbrev
+  unless abbrevSnip.declKind == .«abbrev» && !abbrevSnip.bodyHidden do
+    throwError "unexpected abbrev snippet: {repr abbrevSnip.declKind}"
+
+  let (_, unsafeSnip) ← captureOne ``Fixtures.sampleUnsafeDef
+  unless unsafeSnip.declKind == .«def» && unsafeSnip.modifiers.contains .«unsafe» do
+    throwError "unexpected unsafe snippet modifiers: {repr unsafeSnip.modifiers}"
+
+  let (_, noncompSnip) ← captureOne ``Fixtures.sampleNoncomputable
+  unless noncompSnip.modifiers.contains .«noncomputable» do
+    throwError "expected noncomputable modifier: {repr noncompSnip.modifiers}"
+
+  -- 2. Rich Markdown theorem lowered directly to Verso Manual blocks (incl. Inline.bpMath)
+  let (thmPayload, thmSnip) ← captureOne ``Fixtures.sampleRichTheorem
+  unless thmSnip.declKind == .«theorem» && thmSnip.docstring?.isSome do
+    throwError "expected theorem with Verso Manual docstring blocks"
+  let thmJson := (Lean.toJson thmPayload).compress
+  unless hasSubstr thmJson "Inline.bpMath" && hasSubstr thmJson "x + 0 = x" do
+    throwError "expected Verso Manual Inline.bpMath blocks in theorem payload"
+
+  -- 3. Structure with `extends` (parents + fields + inheritedFrom + resolved projection docstring)
+  let (_, ptSnip) ← captureOne ``Fixtures.LabeledPoint
+  unless ptSnip.declKind == .«structure» do
+    throwError "expected structure kind for LabeledPoint"
+  unless ptSnip.sections.any (fun s => s.kind == .parents && !s.parents.isEmpty) do
+    throwError "expected non-empty parents section on LabeledPoint"
+  let some fieldsSec := ptSnip.sections.find? (·.kind == .fields)
+    | throwError "missing fields section on LabeledPoint"
+  unless fieldsSec.members.any (fun m => m.name.endsWith ".x" && !m.inheritedFrom.isEmpty && m.docstring?.isSome) do
+    throwError "expected inheritedFrom + docstring on resolved LabeledPoint.x"
+  unless fieldsSec.members.any (fun m => m.name.endsWith ".y" && m.docstring?.isSome) do
+    throwError "expected docstring on LabeledPoint.y"
+
+  -- 4. Class with Methods section
+  let (_, clsSnip) ← captureOne ``Fixtures.MeasurableTag
+  unless clsSnip.declKind == .«class» && clsSnip.sections.any (·.kind == .methods) do
+    throwError "expected class with methods section"
+
+  -- 5. Inductive with relative constructor signatures and cross-module determinism
+  let (stageOutside, stageSnip) ← captureOne ``Fixtures.Stage
+  unless stageSnip.declKind == .«inductive» && stageSnip.sections.any (·.kind == .constructors) do
+    throwError "expected inductive with constructors section"
+  let some stageInfo := env.find? ``Fixtures.Stage | throwError "missing Stage"
+  let .ok stageOpened ←
+    withTheReader Core.Context
+      (fun ctx => { ctx with openDecls := [.simple `Verso.VersoBlueprintTests.DeclSnippet.Fixtures []] }) <|
+    withOptions (fun opts => opts.setBool `pp.universes true) <|
+      Informal.DeclSnippet.captureDeclPayload ``Fixtures.Stage stageInfo
+    | throwError "capture Stage under open/pp failed"
+  unless stageOutside == stageOpened do
+    throwError "Stage DeclPayload is not invariant under chapter-local open/pp options"
+
+  -- 6. Decision 3A: signatureNarrow? omitted when equal to signatureWide, present when wrapped
+  let (_, zeroSnip) ← captureOne ``Nat.zero
+  unless zeroSnip.signatureNarrow?.isNone do
+    throwError "expected short signature (Nat.zero) to omit redundant signatureNarrow?"
+  let (defPayload, defSnip) ← captureOne ``Fixtures.sampleDef
+  unless defSnip.signatureNarrow?.isSome && defSnip.signatureNarrow? != some defSnip.signatureWide do
+    throwError "expected wrapped signature to populate distinct signatureNarrow?"
+
+  -- 7. Exported body-hidden theorem/def recovery (#549 `.axiomInfo`) vs genuine axiom
+  for (importedName, expectedKind, expectedHidden) in #[
+      (``sorryImportComplete, DeclKind.«theorem», true),
+      (``sorryImportCompleteDef, DeclKind.«def», true),
+      (``sorryImportAxiom, DeclKind.«axiom», false)] do
+    let some importedInfo := env.find? importedName
+      | throwError "missing imported fixture {importedName}"
+    let exportedView : ConstantInfo :=
+      .axiomInfo {
+        name := importedName
+        levelParams := importedInfo.levelParams
+        type := importedInfo.type
+        isUnsafe := false
+      }
+    let .ok exportedPayload ← Informal.DeclSnippet.captureDeclPayload importedName exportedView
+      | throwError "captureDeclPayload failed for exported {importedName}"
+    checkPayloadRoundTrip s!"exported:{importedName}" exportedPayload
+    let importedSnip := exportedPayload.snippet
+    unless importedSnip.bodyHidden == expectedHidden do
+      throwError "expected bodyHidden={expectedHidden} on {importedName}, got {importedSnip.bodyHidden}"
+    if expectedHidden then
+      unless importedSnip.originalKind? == some expectedKind do
+        throwError "expected originalKind?={repr expectedKind} on {importedName}, got {repr importedSnip.originalKind?}"
+    else
+      unless importedSnip.declKind == .«axiom» do
+        throwError "expected declKind=.axiom on {importedName}"
+
+  -- 8. Multi-declaration `DeclChunk` shares one deduplicated `DenseSubVersoExport`
+  let batchNames : Array Name := #[
+    ``Fixtures.sampleDef,
+    ``Fixtures.sampleAbbrev,
+    ``Fixtures.sampleRichTheorem,
+    ``Fixtures.LabeledPoint,
+    ``Fixtures.MeasurableTag,
+    ``Fixtures.Stage
+  ]
+  let batch ← batchNames.mapM fun n => do
+    let some ci := env.find? n | throwError "missing {n}"
+    return (n, ci)
+  let .ok chunk ← Informal.DeclSnippet.captureDeclChunk batch
+    | throwError "captureDeclChunk failed"
+  checkChunkRoundTrip "decl-chunk" chunk
+  unless chunk.records.size == batchNames.size do
+    throwError "expected {batchNames.size} records in decl-chunk, got {chunk.records.size}"
+  let mut sumSingleTokens := 0
+  for (n, ci) in batch do
+    let .ok single ← Informal.DeclSnippet.captureDeclPayload n ci
+      | throwError "single capture failed for {n}"
+    sumSingleTokens := sumSingleTokens + single.exports.tokens.size
+  unless chunk.exports.tokens.size < sumSingleTokens do
+    throwError "expected decl-chunk token deduplication ({chunk.exports.tokens.size} < {sumSingleTokens})"
+
+  -- 9. Bounded deterministic chunk packing + content-hashed locators (order-invariant)
+  let .ok (packedA, locsA) ← Informal.DeclSnippet.packDeclChunks batch (maxDeclsPerChunk := 2)
+    | throwError "packDeclChunks A failed"
+  let .ok (packedB, locsB) ← Informal.DeclSnippet.packDeclChunks batch.reverse (maxDeclsPerChunk := 2)
+    | throwError "packDeclChunks B failed"
+  unless packedA.size == 3 && locsA.size == batchNames.size do
+    throwError "expected 3 chunks and {batchNames.size} locators, got {packedA.size} / {locsA.size}"
+  unless packedA == packedB && locsA == locsB do
+    throwError "packDeclChunks must be invariant under input order"
+  for p in packedA do
+    unless !p.revision.isEmpty && (Json.parse p.json).isOk do
+      throwError "packed chunk {p.chunkName} missing valid revision/JSON"
+
+  -- 10. Negative validation contracts (out-of-bounds root index, cyclic code table, mismatched chunk key)
+  if (validateManualPayload { defPayload with snippet := { defSnip with signatureWide := 999999 } }).isOk then
+    throwError "expected validateManualPayload to reject out-of-bounds signatureWide"
+  let cyclicExports : DenseSubVersoExport := { code := #[.seq #[0]] }
+  if (validateManualPayload { exports := cyclicExports, snippet := { defSnip with signatureWide := 0 } }).isOk then
+    throwError "expected validateManualPayload to reject cyclic DenseSubVersoExport"
+  if (validateManualChunk { chunk with records := #[("wrong.key", defSnip)] }).isOk then
+    throwError "expected validateManualChunk to reject mismatched record key"
+
+#eval declSnippetProducerTests
+
+end Verso.VersoBlueprintTests.DeclSnippet
