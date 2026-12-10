@@ -41,113 +41,70 @@ run_cmd liftTermElabM do
     s!"Unexpected slugs: {node.realizations.map (·.slug)}"
   let some leanProof := node.realizations.find? (·.slug == "lean.proof") | throwError "Missing lean.proof"
   ensure (leanProof.language == "lean" && leanProof.role == "proof" &&
-      leanProof.status == "complete" && leanProof.localComplete &&
+      leanProof.standing == .complete &&
       leanProof.declarations == #["BlueprintAssessmentSnapshot.witness"])
     s!"Unexpected Lean proof: {repr leanProof}"
-  ensure (node.realizations.all fun r => r.language != "verso" || r.status == "unassessed")
+  ensure (node.realizations.all fun r => r.language != "verso" || r.standing == .unassessed)
     "Unreviewed prose must stay unassessed"
   let native ← linkNamed node "nativeProof"
-  ensure (native.kind == "proves" && native.status == "complete" &&
+  ensure (native.kind == "proves" && native.standing == .complete &&
       native.source.all (sameAddress · "lean.proof") &&
       native.target.all (sameAddress · "lean.statement"))
     s!"Unexpected native proves link: {repr native}"
   let correspondence ← linkNamed node "proseCorrespondence"
-  ensure (correspondence.kind == "correspondence" && correspondence.status == "pending" &&
+  ensure (correspondence.kind == "correspondence" && correspondence.standing == .awaitingReview &&
       correspondence.source.all (sameAddress · "verso.statement") &&
       correspondence.claims.size == 1 &&
-      correspondence.claims.all fun claim => claim.status == "pending" && !claim.reviewOutOfDate)
+      correspondence.claims.all fun claim => claim.standing == .awaitingReview)
     s!"Unexpected correspondence before review: {repr correspondence}"
   -- Lean first; prose is a view because a link touches it.
   ensure (node.views.map (·.language) == #["lean", "verso"])
     s!"Unexpected views: {repr node.views}"
   let some leanView := node.views[0]? | throwError "Missing Lean view"
-  ensure (leanView.status == "complete" && leanView.role == "" &&
+  ensure (leanView.standing == .complete && leanView.role == "" &&
       leanView.realizations == #["lean.proof", "lean.statement"])
     s!"Unexpected Lean view: {repr leanView}"
   let some proseView := node.views[1]? | throwError "Missing prose view"
-  ensure (proseView.status == "unassessed" && proseView.role == "")
+  ensure (proseView.standing == .unassessed && proseView.role == "")
     s!"Agreeing realizations name no role: {repr proseView}"
   -- Nothing checks prose, and the correspondence waits for Alice's review.
   let explanations := node.explanations
   ensure (explanations.all fun e => e.kind != "realization" || e.name.startsWith "verso." && e.note == "no-requirements")
     s!"Only unchecked prose is unfinished among the realizations: {repr explanations}"
   let some why := explanations.find? (·.name == "proseCorrespondence") | throwError "Missing link explanation"
-  ensure (why.blocking.map (·.name) == #["aliceReview"] &&
+  ensure (why.standing == .awaitingReview && why.blocking.map (·.name) == #["aliceReview"] &&
       why.blocking.all (·.reasons.any (·.code == "no-current-review")) &&
       why.start == why.blocking[0]?.map (·.ref))
     s!"The correspondence starts at its missing review: {repr why}"
+  ensure ((fromJson? (α := RealizationDisplay.Node) (toJson node)).toOption == some node)
+    "Typed keys, standings, and requirement statuses must round-trip in the node's wire row"
 
 /-- Views are offered only beyond Lean code and text, and name the least finished realization. -/
-private def realization (slug language role status : String) (localComplete := false) :
+private def realization (slug language role : String) (standing : Validation.Standing) :
     RealizationDisplay.Realization :=
-  { slug, language, role, status, localComplete, project := "P" }
+  { key := ⟨`n, `P, language.toName, role.toName⟩, slug, language, role, standing, project := "P" }
 
 run_cmd liftTermElabM do
-  let lean := #[realization "lean.statement" "lean" "statement" "complete" true,
-    realization "lean.proof" "lean" "proof" "pending"]
-  let prose := #[realization "verso.statement" "verso" "statement" "unassessed"]
+  let lean := #[realization "lean.statement" "lean" "statement" .complete,
+    realization "lean.proof" "lean" "proof" .unfinished]
+  let prose := #[realization "verso.statement" "verso" "statement" .unassessed]
   ensure (RealizationDisplay.views (lean ++ prose) #[] "n").isEmpty
     "Lean code and unlinked prose offer no views"
-  let rocq := #[realization "rocq.statement" "rocq" "statement" "complete" true,
-    realization "rocq.proof" "rocq" "proof" "blocked" true]
+  let rocq := #[realization "rocq.statement" "rocq" "statement" .complete,
+    realization "rocq.proof" "rocq" "proof" .waiting]
   let views := RealizationDisplay.views (prose ++ rocq ++ lean) #[] "n"
   ensure (views.map (·.language) == #["lean", "rocq"])
     s!"Lean comes first and unlinked prose is no view: {repr views}"
-  ensure (views.map (fun v => (v.status, v.role)) == #[("unfinished", "proof"), ("waiting", "proof")])
+  ensure (views.map (fun v => (v.standing, v.role)) == #[(.unfinished, "proof"), (.waiting, "proof")])
     s!"A view names its least finished realization: {repr views}"
 
--- Text nothing checks is checked through a complete link to checked content:
--- its view says so instead of "not assessed", and it has nothing to explain.
-run_cmd liftTermElabM do
-  let lean := realization "lean.statement" "lean" "statement" "complete" true
-  let reader := realization "reader.statement" "reader" "statement" "unassessed"
-  let link (status : String) : RealizationDisplay.Link :=
-    { name := "readerCorrespondence", kind := "correspondence", status, hasCorrespondenceContract := true
-      correspondenceComplete := status == "complete"
-      source := #[{ node := "n", slug := "reader.statement" }]
-      target := #[{ node := "n", slug := "lean.statement" }] }
-  let through (status : String) :=
-    RealizationDisplay.checkedThrough #[lean, reader] #[link status] "n" reader
-  ensure (through "complete" == #["readerCorrespondence"] && (through "pending").isEmpty)
-    "Only a complete link to checked content vouches for unchecked text"
-  let checked := { reader with checkedThrough := through "complete" }
-  let views := RealizationDisplay.views #[lean, checked] #[link "complete"] "n"
-  ensure (views.map (fun v => (v.language, v.status, v.through)) ==
-      #[("lean", "complete", #[]), ("reader", "linked", #["readerCorrespondence"])])
-    s!"A reader view checked through its link is linked: {repr views}"
-  let node : RealizationDisplay.Node := { realizations := #[lean, checked], links := #[link "complete"] }
-  ensure (node.explainRealization? checked).isNone
-    "Text checked through its links has nothing to explain"
-  -- Checked text of its own is never "linked".
-  let ref : RealizationDisplay.RequirementRef :=
-    { node := "n", kind := "realization", subject := "reader.statement", name := "check" }
-  let own : RealizationDisplay.Requirement :=
-    { ref, name := "check", kind := "check", status := "pending", localStatus := "pending" }
-  let selfChecked := { reader with requirements := #[own] }
-  ensure (RealizationDisplay.checkedThrough #[lean, selfChecked] #[link "complete"] "n" selfChecked).isEmpty
-    "A realization with its own requirements answers for itself"
-  -- Only a link that attests correspondence vouches, and only for its target endpoints.
-  let formalization (contract : Bool) : RealizationDisplay.Link :=
-    { link "complete" with
-      kind := "formalization", hasCorrespondenceContract := contract, correspondenceComplete := contract }
-  let vouches (l : RealizationDisplay.Link) :=
-    !(RealizationDisplay.checkedThrough #[lean, reader] #[l] "n" reader).isEmpty
-  ensure (!vouches (formalization false) && vouches (formalization true))
-    "A coverage-only formalization does not vouch for the text it covers"
-  let covered := { reader with
-    checkedThrough := RealizationDisplay.checkedThrough #[lean, reader] #[formalization false] "n" reader }
-  let coverage := RealizationDisplay.views #[lean, covered] #[formalization false] "n"
-  ensure (coverage.all (·.status != "linked"))
-    s!"Text covered only by a formalization is not linked: {repr coverage}"
-  ensure (!vouches { link "complete" with kind := "proves", correspondenceComplete := false })
-    "A proves link does not vouch for prose"
-  let context : RealizationDisplay.Link :=
-    { link "complete" with source := #[{ node := "n", slug := "reader.statement", role := .context }] }
-  ensure (!vouches context)
-    "A context endpoint is not vouched for"
+  let stale := realization "rocq.implementation" "rocq" "implementation" .reviewOutOfDate
+  let worse := RealizationDisplay.views (rocq.push stale) #[] "n"
+  ensure (worse.any fun v => v.standing == .reviewOutOfDate && v.role == "implementation")
+    "View aggregation uses the registry's standing order"
 
-  -- End-to-end registry check: a checked co-source vouches only for opposite-side
-  -- semantic peers, never for an unchecked co-source on the same side (in either input order).
+-- A checked co-source vouches for opposite-side semantic peers on the same node.
+run_cmd liftTermElabM do
   let leanCtx : Realizations.Context := { project := `proj, system := some `lean }
   let versoCtx : Realizations.Context := { project := `proj, system := none }
   let rocqCtx : Realizations.Context := { project := `proj, system := some `rocq }
@@ -203,10 +160,13 @@ run_cmd liftTermElabM do
     let dispNode := (RealizationDisplay.Index.build reg).node `co_node
     let some dispVerso := dispNode.realizations.find? (·.language == "verso") | throwError "Missing verso display row"
     let some dispRocq := dispNode.realizations.find? (·.language == "rocq") | throwError "Missing rocq display row"
-    ensure (dispRocq.checkedThrough == #["co_corr"] && dispVerso.checkedThrough.isEmpty)
+    ensure (dispRocq.checkedThrough == #["co_corr"] && dispRocq.standing == .linked &&
+      dispVerso.checkedThrough.isEmpty && dispVerso.standing == .unassessed &&
+      reg.linkedWitnessesFor rocqKey == #[relKey] && (reg.linkedWitnessesFor versoKey).isEmpty)
       s!"Only opposite-side target is checkedThrough: rocq={repr dispRocq.checkedThrough} verso={repr dispVerso.checkedThrough}"
-    ensure ((dispNode.views.find? (·.language == "rocq")).any (·.status == "linked") &&
-        (dispNode.views.find? (·.language == "verso")).all (·.status != "linked"))
+    ensure ((dispNode.views.find? (·.language == "rocq")).any (fun view =>
+        view.standing == .linked && view.through == #["co_corr"]) &&
+        (dispNode.views.find? (·.language == "verso")).all (·.standing != .linked))
       s!"Display views must match opposite-side linked rule: {repr dispNode.views}"
     ensure (dispNode.explanations.any (·.name == dispVerso.slug) &&
         !dispNode.explanations.any (·.name == dispRocq.slug))
@@ -214,6 +174,26 @@ run_cmd liftTermElabM do
     ensure (reg.standingFor (.realization rocqKey) == .linked &&
         reg.standingFor (.realization versoKey) == .unassessed)
       "Registry standing must agree with display projection on co-source vs opposite target"
+
+  let extraKey := { relKey with name := `another_corr }
+  let extraReview : Realizations.RequirementKey := ⟨.translation extraKey, `rev1⟩
+  let twoLinks : Translations.Input := { fullCo with
+    translations := fullCo.translations.push (contrib `extraLink {
+      key := extraKey, source := #[leanKey], target := #[rocqKey], required := #[extraReview] })
+    requirements := fullCo.requirements.push (contrib `extraReview {
+      key := extraReview, expected := .review `corr `Alice, coverage := .dependencyClosure })
+    reviewSelections := fullCo.reviewSelections.push (contrib `extraSelection {
+      requirement := extraReview, judgment := some `extraApproval }) }
+  let .ok twoBase := Translations.admit twoLinks | throwError "Two-correspondence fixture rejected"
+  let some extraBinding := twoBase.bindingFor extraReview | throwError "Missing second witness binding"
+  let .ok two := Translations.admit { twoLinks with evidence := twoLinks.evidence.push (contrib `extraEvidence {
+    id := `extraApproval, requirement := extraReview, binding := extraBinding
+    observation := .review { criterion := `corr, reviewer := `Alice, outcome := .passed, coverage := .dependencyClosure } }) }
+    | throwError "Second witness approval rejected"
+  let twoDisplay := (RealizationDisplay.Index.build two).node `co_node
+  ensure (two.linkedWitnessesFor rocqKey == #[extraKey, relKey] &&
+      (twoDisplay.realizations.find? (·.key == rocqKey)).any (·.checkedThrough == #["another_corr", "co_corr"]))
+    "Witness keys and display names both retain canonical order after reversed insertion"
 
   let rocqReq : Realizations.RequirementKey := ⟨.realization rocqKey, `pendingTarget⟩
   let mixed : Translations.Input := { baseCo with
@@ -231,11 +211,10 @@ run_cmd liftTermElabM do
   let mixedNode := (RealizationDisplay.Index.build mixedReg).node `co_node
   let mixedLink ← linkNamed mixedNode "co_corr"
   let some mixedVerso := mixedNode.realizations.find? (·.language == "verso") | throwError "Missing mixed-target prose"
-  ensure (mixedLink.status == "pending" && mixedLink.correspondenceComplete &&
-      mixedVerso.checkedThrough == #["co_corr"] &&
-      RealizationDisplay.checkedThrough mixedNode.realizations mixedNode.links "co_node" mixedVerso ==
-        mixedVerso.checkedThrough)
-    "The public helper and indexed display must agree when only one target is checked and correspondence is complete"
+  ensure (mixedLink.standing == .waiting && mixedLink.correspondenceResult == some .complete &&
+      mixedVerso.standing == .linked && mixedVerso.checkedThrough == #["co_corr"] &&
+      mixedReg.linkedWitnessesFor versoKey == #[relKey])
+    "A complete correspondence with one checked target can witness prose while coverage waits"
   ensure ((fromJson? (α := RealizationDisplay.Link) (toJson mixedLink)).toOption == some mixedLink)
     "The link wire row must preserve correspondence completion independently of aggregate status"
 
@@ -317,19 +296,18 @@ followed through prerequisites to where they end. -/
 private def ref (subject name : String) (node := "n") : RealizationDisplay.RequirementRef :=
   { node, kind := "realization", subject, name }
 
-private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : String)
+private def requirement (r : RealizationDisplay.RequirementRef) (status localStatus : Validation.Status)
     (waitsOn : Array RealizationDisplay.RequirementRef := #[]) (inCycle := false) :
     RealizationDisplay.Requirement :=
   { ref := r, name := r.name, kind := "check", status, localStatus, waitsOn, inCycle }
 
 run_cmd liftTermElabM do
-  let waiting := requirement (ref "lean.proof" "waits") "blocked" "complete" #[ref "lean.proof" "dep" "m"]
-  let cyclic := requirement (ref "lean.proof" "a") "blocked" "complete" #[ref "lean.proof" "b"] (inCycle := true)
-  let failing := requirement (ref "lean.proof" "own") "pending" "pending"
-  let elsewhere := requirement (ref "lean.proof" "dep" "m") "pending" "pending"
+  let waiting := requirement (ref "lean.proof" "waits") .blocked .complete #[ref "lean.proof" "dep" "m"]
+  let cyclic := requirement (ref "lean.proof" "a") .blocked .complete #[ref "lean.proof" "b"] (inCycle := true)
+  let failing := requirement (ref "lean.proof" "own") .pending .pending
+  let elsewhere := requirement (ref "lean.proof" "dep" "m") .pending .pending
   let proof : RealizationDisplay.Realization :=
-    { slug := "lean.proof", language := "lean", project := "P", role := "proof", status := "blocked",
-      requirements := #[waiting, cyclic, failing] }
+    { realization "lean.proof" "lean" "proof" .unfinished with requirements := #[waiting, cyclic, failing] }
   let node : RealizationDisplay.Node := { realizations := #[proof], prerequisites := #[elsewhere] }
   let some why := node.explanations[0]? | throwError "Missing explanation"
   ensure (why.blocking.map (·.name) == #["own", "a", "waits"])
@@ -353,16 +331,16 @@ run_cmd liftTermElabM do
 run_cmd liftTermElabM do
   let node ← captureNode
   let correspondence ← linkNamed node "proseCorrespondence"
-  ensure (correspondence.status != "complete" &&
-      correspondence.claims.all fun claim => claim.reviewOutOfDate && claim.status != "complete")
+  ensure (correspondence.standing == .reviewOutOfDate &&
+      correspondence.claims.all fun claim => claim.standing == .reviewOutOfDate)
     s!"An approval for other content must show as out of date: {repr correspondence}"
   let native ← linkNamed node "nativeProof"
-  ensure (!native.reviewOutOfDate) "A link without reviews is never out of date"
+  ensure (native.standing == .complete) "A link without reviews is never out of date"
   -- The review stays inspectable: who, what they decided, their note, and why it
   -- no longer counts, with a reason in words rather than the note again.
   let review := correspondence.claims.flatMap (·.requirements) |>.filter (·.name == "aliceReview")
-  ensure (review.all fun r =>
-      r.evidence.size == 1 && r.evidence.all (fun e =>
+  ensure (review.size == 1 && review.all fun r =>
+      r.reviewOutOfDate && r.evidence.size == 1 && r.evidence.all (fun e =>
         e.kind == "review" && e.reviewer == "AliceMock" && e.outcome == "passed" && e.selected &&
         !e.current && e.mismatch == "stale-content" && e.note == "MOCK test judgment; not a human review") &&
       r.reasons.all (fun reason => reason.code == "stale-content" && (reason.message.splitOn "MOCK").length == 1))

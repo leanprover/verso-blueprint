@@ -34,26 +34,13 @@ def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessme
       else
         "native-blocked"
 
-private def aggregateStatusStrings (statuses : Array String) : String :=
-  if statuses.isEmpty then
-    "none"
-  else if statuses.all (· == "complete") then
-    "complete"
-  else if statuses.any (· == "blocked") then
-    "blocked"
-  else if statuses.any (· == "pending") then
-    "pending"
-  else
-    "unassessed"
-
 open Informal.RealizationDisplay (Link)
 
-private def statusString (status : Status) : String :=
-  match status with
-  | .complete => "complete"
-  | .pending => "pending"
-  | .blocked => "blocked"
-  | .unassessed => "unassessed"
+private def aggregateStatus (statuses : Array Status) : String :=
+  if statuses.all (· == .complete) then "complete"
+  else if statuses.contains .blocked then "blocked"
+  else if statuses.contains .pending then "pending"
+  else "unassessed"
 
 /-- Only semantic endpoints establish a prose-to-Lean correspondence. -/
 private def isProseToLeanCorrespondence (link : Link) : Bool :=
@@ -69,7 +56,7 @@ private def isProseToLeanCorrespondence (link : Link) : Bool :=
 private def proseCorrespondenceJson (display : Informal.RealizationDisplay.Node) : Json := Id.run do
   let mut proseRealizations : Array Json := #[]
   let mut otherRealizations : Array Json := #[]
-  let mut proseStatuses : Array String := #[]
+  let mut proseStandings : Array Standing := #[]
   for model in display.realizations do
     if model.system == some `lean then continue
     let key := model.key
@@ -77,31 +64,32 @@ private def proseCorrespondenceJson (display : Informal.RealizationDisplay.Node)
     let row := Json.mkObj [
       ("key", toJson key), ("origin", toJson key.origin), ("format", toJson key.format),
       ("role", toJson key.role), ("system", toJson model.system), ("formats", toJson formats),
-      ("address", toJson key.address), ("project", toJson model.project), ("status", toJson model.status),
-      ("localComplete", toJson model.localComplete)]
+      ("address", toJson key.address), ("project", toJson model.project), ("standing", toJson model.standing)]
     if isProseFormat key.format then
-      proseStatuses := proseStatuses.push model.status
+      proseStandings := proseStandings.push model.standing
       proseRealizations := proseRealizations.push row
     else otherRealizations := otherRealizations.push row
   let mut proseTranslations : Array Json := #[]
   let mut otherTranslations : Array Json := #[]
-  let mut proseTranslationStatuses : Array String := #[]
+  let mut proseTranslationStatuses : Array Status := #[]
   for link in display.links do
     let row := Json.mkObj [
       ("key", toJson link.key), ("name", toJson link.name), ("project", toJson link.key.project),
-      ("kind", toJson link.kind), ("status", toJson link.status), ("localComplete", toJson link.localComplete),
-      ("blockedByCount", toJson link.blockedByCount), ("hasCorrespondenceContract", toJson link.hasCorrespondenceContract),
+      ("kind", toJson link.kind), ("standing", toJson link.standing),
+      ("hasCorrespondenceContract", toJson link.hasCorrespondenceContract),
       ("coverageResult", toJson link.coverageResult), ("correspondenceResult", toJson link.correspondenceResult)]
     if isProseToLeanCorrespondence link then
-      proseTranslationStatuses := proseTranslationStatuses.push
-        (statusString ((link.correspondenceResult.map (·.status)).getD .unassessed))
+      proseTranslationStatuses := proseTranslationStatuses.push (link.correspondenceResult.getD .unassessed)
       proseTranslations := proseTranslations.push row
     else otherTranslations := otherTranslations.push row
   let status :=
     if display.realizations.isEmpty && display.links.isEmpty then "unknown"
-    else aggregateStatusStrings (if proseTranslationStatuses.isEmpty then proseStatuses else proseTranslationStatuses)
+    else if !proseTranslationStatuses.isEmpty then aggregateStatus proseTranslationStatuses
+    else if proseStandings.isEmpty then "none"
+    else (proseStandings.foldl (init := Standing.complete) fun worst standing =>
+      if compare standing worst == .lt then standing else worst).wireName
   let hasVerifiedCorrespondence :=
-    !proseTranslationStatuses.isEmpty && proseTranslationStatuses.all (· == "complete")
+    !proseTranslationStatuses.isEmpty && proseTranslationStatuses.all (· == .complete)
   return Json.mkObj [
     ("status", toJson status), ("hasVerifiedCorrespondence", toJson hasVerifiedCorrespondence),
     ("proseRealizations", toJson proseRealizations), ("otherRealizations", toJson otherRealizations),
@@ -613,7 +601,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     if key.node != rootRow.label then
       let realization := Json.mkObj <| [("key", toJson key)] ++ match index.models[key]? with
         | none => []
-        | some row => [("system", toJson row.system), ("planned", toJson row.planned), ("status", toJson row.status)]
+        | some row => [("system", toJson row.system), ("planned", toJson row.planned), ("standing", toJson row.standing)]
       dependencies := dependencies.push <| Json.mkObj [
         ("label", nameJson key.node), ("realization", realization),
         ("rendered", toJson (site.nodesByLabel.contains key.node)), ("path", toJson (walk.path vertex))]

@@ -7,7 +7,6 @@ import VersoBlueprint.Environment
 import VersoBlueprint.ExternalModuleSource
 import VersoBlueprint.Realizations.NativeSource
 import VersoBlueprint.Realizations.Projection
-import VersoBlueprint.Realizations.Report
 import VersoBlueprint.Realizations.Frontier
 
 /-! Capture ordinary, keyed Blueprint sources after their owning modules have
@@ -95,12 +94,14 @@ private def canonicalDiagnostics [Ord α] [BEq α] (issues : Array (α × Diagno
   letI : Ord (α × Diagnostic) := ⟨fun a b => (compare a.1 b.1).then (compare a.2 b.2)⟩
   canonical issues
 
+private def indexUses (uses : Array SelectedUse) : Std.HashMap Name (Array SelectedUse) :=
+  uses.foldl (init := {}) fun out edge =>
+    out.alter edge.source fun found => some ((found.getD #[]).push edge)
+
 structure Snapshot where
   registry : Registry
   uses : Array SelectedUse
-  private usesByNode : Std.HashMap Name (Array SelectedUse) := {}
-  private ordinaryByNode : Std.HashMap Name (Array Realization) := {}
-  private ordinaryKeys : Std.HashSet RealizationKey := {}
+  private usesByNode : Std.HashMap Name (Array SelectedUse) := indexUses uses
   policyOwners : Std.HashMap TranslationKey Policies.Obligation := {}
   private destinationRoles : Policies.DestinationRoles := {}
   private checkedByObject : Std.HashMap ObjectKey NativeLean.CheckedDeclaration := {}
@@ -114,10 +115,7 @@ structure Snapshot where
 
 /-- Index the exact edges for both node-local queries and batched projections. -/
 def Snapshot.withUses (snapshot : Snapshot) (uses : Array SelectedUse) : Snapshot :=
-  { snapshot with
-    uses
-    usesByNode := uses.foldl (init := {}) fun out edge =>
-      out.alter edge.source fun found => some ((found.getD #[]).push edge) }
+  { snapshot with uses, usesByNode := indexUses uses }
 
 /-- Display requires verification of this exact selection in the current capture. -/
 def Snapshot.verifiedDocstringBlocks? (snapshot : Snapshot) (key : DocumentKey) : Option PreparedBlocks :=
@@ -142,12 +140,6 @@ This is a view of the scoped errors, not a separately maintained inventory. -/
 def Snapshot.diagnostics (snapshot : Snapshot) : Array Diagnostic :=
   canonical (snapshot.sourceDiagnostics.nodes.map (·.2) ++ snapshot.sourceDiagnostics.documents.map (·.2))
 
-private def ordinaryNativeByNode (input : Input) : Std.HashMap Name (Array Realization) :=
-  input.realizations.foldl (init := {}) fun out record =>
-    if record.isOrdinaryNativeRealization && !record.value.isPlanned then
-      out.alter record.value.key.node fun found => some ((found.getD #[]).push record.value)
-    else out
-
 /-- Look up a declaration in the selected ordinary models. A node-level request
 without an object must select a singleton realization. An exact dependency can
 select a member of an ordinary realization with multiple declarations. -/
@@ -166,7 +158,7 @@ private def exactNativeOwners (models : Array Realization) (context : Context) (
 /-- The ordinary source producer's native models, derived from the admitted
 contributions. Full authored alternatives remain available in `registry`. -/
 def Snapshot.nativeRealizationsFor (snapshot : Snapshot) (label : Name) : Array Realization :=
-  snapshot.ordinaryByNode[label]?.getD #[]
+  snapshot.registry.ordinaryNativeRealizationsFor label
 
 /-- One declaration's ordinary native check slot, including unclassified
 fallback declarations that have no matching required contract. -/
@@ -268,8 +260,8 @@ def Snapshot.nodeSourceDiagnostics (snapshot : Snapshot) : Array Informal.Fronti
 
 /-- Export the exact captured use rows and compute project-wide work readiness. -/
 def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
-  let ordinaryRequirements := snapshot.ordinaryByNode.fold (fun keys _ models =>
-    (snapshot.nativeCheckContracts models).foldl (fun keys contract =>
+  let ordinaryRequirements := snapshot.registry.nodes.foldl (fun keys node =>
+    (snapshot.nativeCheckContracts (snapshot.nativeRealizationsFor node.label)).foldl (fun keys contract =>
       if let some (key, _) := contract.required then keys.insert key else keys) keys)
     ({} : Std.HashSet RequirementKey)
   Informal.Frontier.capture snapshot.registry (snapshot.uses.map fun edge => {
@@ -281,15 +273,15 @@ def Snapshot.frontier (snapshot : Snapshot) : Informal.Frontier.Snapshot :=
     origin := edge.use.origin
     intent := edge.use.intent
     defaultVisible := !snapshot.hiddenUseSources.contains edge.use.source
-    ordinaryNative := snapshot.ordinaryKeys.contains edge.use.source
+    ordinaryNative := snapshot.registry.isOrdinaryNativeRealization edge.use.source
   }) ordinaryRequirements snapshot.policyOwners snapshot.destinationRoles snapshot.nodeSourceDiagnostics
 
 /-- Derive a consumer view from the same admitted snapshot. No source/status
 fallbacks, new checker invocation or second dependency evaluator occur here. -/
-private def Snapshot.assessmentForWith (snapshot : Snapshot)
-    (label : Name) (report : Report.SnapshotReport) : NodeAssessment := Id.run do
+def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment := Id.run do
   let registry := snapshot.registry
-  let nativeModels := (report.realizations.filter (·.ordinaryNative)).map (·.value)
+  let nativeKeys := canonical ((snapshot.nativeRealizationsFor label).map (·.key))
+  let nativeModels := nativeKeys.filterMap registry.realization?
   let declarations := nativeModels.flatMap (·.declarations)
   let objects := canonical (declarations.map (·.object))
   let checks := snapshot.nativeCheckContracts nativeModels
@@ -343,16 +335,10 @@ private def Snapshot.assessmentForWith (snapshot : Snapshot)
       dependenciesComplete (selected.filter fun use => use.use.source.role == `statement)
     proofDependenciesComplete := dependenciesComplete selected }
 
-/-- Derive the display assessment of a single admitted concept. -/
-def Snapshot.assessmentFor (snapshot : Snapshot) (label : Name) : NodeAssessment :=
-  snapshot.assessmentForWith label (Report.ofNode snapshot.registry label)
-
 /-- Compute the display assessment once for each label in this capture. -/
-def Snapshot.assessmentMap (snapshot : Realizations.Capture.Snapshot) :
-    Lean.NameMap Realizations.NodeAssessment :=
-  let reports := Report.ReportIndex.build snapshot.registry
+def Snapshot.assessmentMap (snapshot : Snapshot) : Lean.NameMap NodeAssessment :=
   snapshot.registry.nodes.foldl (fun map node =>
-    map.insert node.label (snapshot.assessmentForWith node.label (reports.ofNode node.label))) {}
+    map.insert node.label (snapshot.assessmentFor node.label)) {}
 
 private structure Collected where
   input : Input := {}
@@ -969,7 +955,7 @@ private def ownedDefinition (name : Name) (provenance : Provenance) : CaptureM U
 private def collectAuthored [Monad m] (providers : Providers m) (p : Plan)
     (collected : Collected) : ExceptT (Array Diagnostic) m Collected := do
   let mut collected := collected
-  let ordinary := ordinaryNativeByNode collected.input
+  let ordinary := collected.input.ordinaryNativeByNode
   let mut updatedModels : Std.HashMap RealizationKey Realization := {}
   for step in p.authored do
     let record := step.record
@@ -1386,11 +1372,8 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
       return { provenance, value := { id := provenance.id, requirement := key, binding, observation } }
   let frontierIssues := Informal.Frontier.publicKeyIssues registry (collected.sourceDiagnostics.documents.map (·.1))
   unless frontierIssues.isEmpty do throw frontierIssues
-  let ordinaryByNode := ordinaryNativeByNode registry.contributions
-  let ordinaryKeys := ordinaryByNode.fold (fun keys _ models =>
-    models.foldl (fun keys model => keys.insert model.key) keys) ({} : Std.HashSet RealizationKey)
-  return ({
-    registry, uses, ordinaryByNode, ordinaryKeys, policyOwners := expanded.owners
+  return {
+    registry, uses, policyOwners := expanded.owners
     destinationRoles := expanded.destinationRoles
     checkedByObject := collected.nativeChecks
     hiddenUseSources := collected.hiddenUseSources
@@ -1398,7 +1381,7 @@ private def finish (p : Plan) (collected : Collected) : Except (Array Diagnostic
     sourceDiagnostics := {
       nodes := canonicalDiagnostics collected.sourceDiagnostics.nodes
       documents := canonicalDiagnostics collected.sourceDiagnostics.documents }
-    nativeChecks := (collected.nativeChecks.toArray.qsort fun a b => compare a.1 b.1 == .lt).map (·.2) } : Snapshot).withUses uses
+    nativeChecks := (collected.nativeChecks.toArray.qsort fun a b => compare a.1 b.1 == .lt).map (·.2) }
 
 private def batchIssue (code family subject : String) : Array Diagnostic := #[{
   code, subject := s!"{family}:{subject}", message := "Malformed capture observation batch" }]

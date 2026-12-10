@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintNativeFixture
 import VersoBlueprintTests.BlueprintRealizationAuthoring.Owner
 import VersoBlueprintTests.BlueprintRealizationAuthoring.Attachment
-import VersoBlueprint.Realizations.Report
+import VersoBlueprint.Informal.RealizationDisplay
 
 open Lean Meta Elab Command Term Informal
 open Realizations Validation Translations
@@ -119,9 +119,9 @@ run_cmd liftTermElabM do
   ensure (decide (before.authoringRecords = after.authoringRecords) &&
     decide (before.localAuthoringRecords = after.localAuthoringRecords) &&
     before.authoringProject? == after.authoringProject?) "Query persists no evidence or authoring changes"
-  let report := toJson (Report.ofRegistry r)
-  ensure ((← obtain (Json.parse report.compress)) == report)
-    "Normal consumer reports its combined imported model without assembling Input/admit"
+  let display := (Informal.RealizationDisplay.Index.build r).node Owner.proseKey.node
+  ensure ((fromJson? (α := Informal.RealizationDisplay.Node) (toJson display)).toOption == some display)
+    "Normal consumer can round-trip the combined imported display"
   logInfo "Authoring/import: native proof complete; prose unassessed; Verso link complete under explicit MOCK review; Rocq link blocked"
 
 -- Independent consumer-owned contracts. The axiom is deliberately not a

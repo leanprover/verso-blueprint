@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintRealizations
-import VersoBlueprint.Realizations.Report
+import VersoBlueprint.Informal.RealizationDisplay
 
 /-! Additional pure P01-P22 controls. All provider/check/review facts are MOCKS;
 these are not end-to-end Flag, MaxNat, source import, or browser tests. -/
@@ -257,7 +257,7 @@ def mockOwnType : Observation := .check {
       expect "mixed declarations: unassessed realization includes the sibling reason"
         (result.status == .unassessed && !result.localComplete && result.diagnostics == contracted.diagnostics)
 
--- Shared prerequisites appear once in an aggregate and are serialized by the report.
+-- Shared prerequisites appear once in an aggregate and keep their exact wire keys.
 #eval show IO Unit from do
   let input : Input := { fixture with
     translations := fixture.translations.map fun record => { record with value.required := #[relationReviewKey] }
@@ -275,14 +275,8 @@ def mockOwnType : Observation := .check {
   expect "blockedBy: aggregate deduplicates shared prerequisites"
     ((r.requiredFor (.translation translationKey)).size == 2 &&
       (r.resultFor (.translation translationKey)).blockedBy == #[proofKey])
-  let report := toJson (Report.ofNode r leanKey.node)
-  let .ok entries := report.getObjValAs? (Array Json) "requirements"
-    | throw <| IO.userError "Missing report requirements"
-  let some entry := entries.find? fun entry =>
-      ((entry.getObjVal? "value").bind (·.getObjVal? "key")).toOption == some (toJson reviewKey)
-    | throw <| IO.userError "Missing blocked review in node report"
-  expect "blockedBy: node report exposes the exact requirement key"
-    (((entry.getObjVal? "result").bind (·.getObjVal? "blockedBy")).toOption == some (toJson #[proofKey]))
+  expect "blockedBy: serialized result exposes the exact requirement key"
+    (((toJson result).getObjVal? "blockedBy").toOption == some (toJson #[proofKey]))
   let completed ← registry (← withMockEvidence input `completedPrerequisite proofKey mockProof)
   let results := #[completed.resultForRequirement reviewKey, completed.resultFor (.translation translationKey)]
   expect "blockedBy: complete results have no blockers"
@@ -291,11 +285,11 @@ def mockOwnType : Observation := .check {
   expect "blockedBy: absent requirements are blocked locally"
     (unknown.status == .blocked && unknown.blockedBy.isEmpty)
 
--- A typed report can join blockers even when distinct keys share a JSON spelling.
+-- Typed registry lookups join blockers even when distinct keys share a JSON spelling.
 #eval show IO Unit from do
   let awaited : RequirementKey := ⟨proofKey.subject, Name.mkSimple "foo.bar»"⟩
   let satisfied : RequirementKey := ⟨proofKey.subject, Name.str (Name.mkSimple "foo") "bar»"⟩
-  expect "typed report: distinct requirement keys collide on the wire"
+  expect "typed registry: distinct requirement keys collide on the wire"
     (awaited != satisfied && toJson awaited == toJson satisfied)
   let requirements := fixture.requirements.map fun record =>
     if record.value.key == proofKey then { record with value.prerequisites := #[awaited] } else record
@@ -305,22 +299,17 @@ def mockOwnType : Observation := .check {
       contribution `satisfied { key := satisfied, expected := .check `lint }] }
   let input ← withMockEvidence input `satisfiedCheck satisfied (.check { validator := `lint, outcome := .passed })
   let r ← registry (← withMockEvidence input `locallyCheckedProof proofKey mockProof)
-  let report : Report.SnapshotReport := Report.ofNode r leanKey.node
-  let some proof := report.requirements.find? (·.value.key == proofKey)
-    | throw <| IO.userError "Missing owner proof in typed report"
-  let blockers := report.requirements.filter (proof.result.blockedBy.contains ·.value.key)
-  expect "typed report: lossless join resolves only the unfinished blocker"
-    (proof.localResult.complete && proof.result.status == .blocked &&
-      blockers.map (·.value.key) == #[awaited] && blockers.all (·.result.status == .pending) &&
-      report.requirements.any (fun entry => entry.value.key == satisfied && entry.result.complete))
-  let some evidence := report.evidence.find? (·.requirement == satisfied)
-    | throw <| IO.userError "Missing evidence in typed report"
-  expect "typed report: uncomputed suitability serializes as an explicit null"
-    (((toJson { evidence with suitability := none }).getObjVal? "suitability").toOption == some .null)
-  expect "typed report: a suitable observation includes a null mismatch"
-    (((toJson evidence).getObjVal? "suitability" >>= (·.getObjVal? "mismatch")).toOption == some .null)
+  let result := r.resultForRequirement proofKey
+  let blockers := result.blockedBy.filterMap r.requirement?
+  expect "typed registry: lossless join resolves only the unfinished blocker"
+    ((r.localResult proofKey).complete && result.status == .blocked &&
+      blockers.map (·.key) == #[awaited] && blockers.all (fun req => (r.resultForRequirement req.key).status == .pending) &&
+      (r.resultForRequirement satisfied).complete)
+  let some evidence := (r.evidenceForRequirement satisfied)[0]?
+    | throw <| IO.userError "Missing suitable evidence"
+  expect "the evidence binds to the satisfied key"
+    (r.bindingFor satisfied == some evidence.binding && r.requirement? evidence.requirement == r.requirement? satisfied)
 
--- P12/P13: prerequisite cycles cannot manufacture closure; correspondence can cycle.
 #eval show IO Unit from do
   let passed : RequirementKey := ⟨proofKey.subject, `alreadyComplete⟩
   let requirements := fixture.requirements.map fun c =>
@@ -1153,14 +1142,8 @@ def withMissingProofHelper : IO Input := do
       hasIssue claimResult DiagnosticCode.contentUnavailable &&
       translationResult.status == .blocked && translationResult.blockedBy == #[proofKey] &&
       hasIssue translationResult DiagnosticCode.contentUnavailable)
-  let report := toJson (Report.ofNode combined leanKey.node)
-  let claimBlockedByOk := match report.getObjVal? "claims" with
-    | .ok (.arr #[claimRow]) =>
-      match claimRow.getObjVal? "result" >>= (·.getObjVal? "blockedBy") with
-      | .ok (.arr #[blocker]) => blocker == toJson proofKey
-      | _ => false
-    | _ => false
-  expect "unavailable source: Report.ofNode serializes preserved claim blockedBy" claimBlockedByOk
+  expect "unavailable source: the claim's result serializes the preserved blockedBy"
+    (((toJson claimResult).getObjVal? "blockedBy").toOption == some (toJson #[proofKey]))
 
 #eval show IO Unit from do
   for (kind, name) in #[
@@ -1484,14 +1467,13 @@ private def assessedTarget (input : Input) : Input :=
     let stubbed := { candidate with realizations := candidate.realizations.map fun record =>
       if record.value.key == second then { record with value.body := .planned } else record }
     for (input, contentCode) in #[(missing, DiagnosticCode.missingRealization), (stubbed, DiagnosticCode.plannedRealization)] do
-      let report := Report.ofNode (← registry input) pendingTarget.node
-      let some row := report.translations.find? (·.value.key == formalizationKey)
-        | throw <| IO.userError "Missing formalization report"
-      expect "N1c: a report preserves independent content, target, and review blockers"
-        (row.result.status == .blocked && hasIssue row.result contentCode &&
-          hasIssue row.result DiagnosticCode.validationUnavailable && hasIssue row.result reviewCode &&
-          !hasIssue row.result DiagnosticCode.unknownSubject &&
-          (reviewCode != DiagnosticCode.missingBinding || !hasIssue row.result DiagnosticCode.noCurrentReview))
+      let r ← registry input
+      let result := r.resultFor (.translation formalizationKey)
+      expect "N1c: a relation result preserves independent content, target, and review blockers"
+        (result.status == .blocked && hasIssue result contentCode &&
+          hasIssue result DiagnosticCode.validationUnavailable && hasIssue result reviewCode &&
+          !hasIssue result DiagnosticCode.unknownSubject &&
+          (reviewCode != DiagnosticCode.missingBinding || !hasIssue result DiagnosticCode.noCurrentReview))
 
 #eval show IO Unit from do
   let statement : RealizationKey := { pendingTarget with role := `statement }
@@ -1635,14 +1617,11 @@ private def passedTarget : Observation :=
     (r.hasSubject declarationSubject && r.hasSubject siblingSubject &&
       !r.hasSubject (.declaration sibling { object with native := "Port.unknown" }) &&
       (r.resultFor siblingSubject).complete && (r.resultFor (.realization sibling)).complete)
-  let report := (Report.ReportIndex.build r).ofNode pendingTarget.node
-  expect "indexed reports show the same retired root on the declaration, parent and coverage"
-    ((report.realizations.find? (·.value.key == pendingTarget)).any (fun row =>
-      blocked row.result && row.standing == .unassessed &&
-        row.declarations.any (fun decl => decl.subject == declarationSubject && blocked decl.result)) &&
-      (report.translations.find? (·.value.key == formalizationKey)).any (fun row =>
-        row.coverageResult.any blocked && blocked row.result) &&
-      (report.realizations.find? (·.value.key == pendingSource)).any (·.standing == .unassessed))
+  expect "the declaration, parent and coverage retain the same retired root"
+    (blocked (r.resultFor declarationSubject) && blocked (r.resultFor (.realization pendingTarget)) &&
+      (r.coverageResult formalizationKey).any blocked &&
+      blocked (r.resultFor (.translation formalizationKey)) &&
+      r.standingFor (.realization pendingTarget) == .unassessed)
 
 #eval show IO Unit from do
   let base := assessedTarget (pendingInput)
@@ -1925,19 +1904,22 @@ private def passedTarget : Observation :=
           (demand.contentAvailabilityFor (.translation translationKey)).any (·.unmaterialized) == !materialized &&
           (demand.coverageResult deliveryKey).any (·.complete) &&
           (demand.correspondenceResult deliveryKey).isNone)
-      let report := Report.ofRegistry demand
-      expect "demand leaves canonical registry reports unchanged" (report == Report.ofRegistry eager)
-      let reports := Report.ReportIndex.build demand
+      let demandDisplay := Informal.RealizationDisplay.Index.build demand
+      let eagerDisplay := Informal.RealizationDisplay.Index.build eager
       for node in #[leanKey.node, contextKey.node, `detached, `unknown] do
-        expect "indexed node reports equal direct reports, including context-only incidences"
-          (reports.ofNode node == Report.ofNode demand node)
-      let contextReport := reports.ofNode contextKey.node
-      expect "context-only report includes the claim, proof goal document, requirements, and review evidence"
-        (contextReport.translations.map (·.value.key) == #[translationKey] &&
-          contextReport.claims.map (·.value.key) == #[claimKey] &&
-          contextReport.requirements.any (·.value.key == goalKey) &&
-          contextReport.documents.any (·.key == goalDoc) &&
-          contextReport.evidence.any (·.requirement == reviewKey))
+        expect "demand and eager displays agree, including context-only incidences"
+          (demandDisplay.node node == eagerDisplay.node node)
+      let display := demandDisplay.node contextKey.node
+      expect "context-only display includes the incident link, proof and claim review evidence"
+        (display.links.map (·.key) == #[translationKey] && display.links.any (fun link =>
+          link.claims.any fun claim => claim.name == claimKey.name.toString &&
+            claim.requirements.any (·.name == goalKey.name.toString) &&
+            claim.requirements.any (fun req => req.name == reviewKey.name.toString && !req.evidence.isEmpty)))
+      expect "the exact proof contract keeps its selected goal document"
+        ((demand.document? goalDoc).isSome && (demand.requirement? goalKey).any fun req =>
+          match req.expected with
+          | .proof goal _ => goal.documents.contains goalDoc
+          | _ => false)
 
 end PendingEndpoints
 
@@ -1958,7 +1940,7 @@ private def allStandings : Array Standing :=
       Standing.awaitingReview.wireName == "awaiting-review" &&
       Standing.ofWireName? "bogus" == none)
 
--- 10-step Standing precedence, Report export, and soundness gates.
+-- Standing precedence, display projection, and soundness gates.
 #eval show IO Unit from do
   let proseKey : RealizationKey := ⟨`standing_node, `proj, `verso, `statement⟩
   let leanKey : RealizationKey := ⟨`standing_node, `proj, `lean, `statement⟩
@@ -2367,16 +2349,14 @@ private def allStandings : Array Standing :=
   expect "standing: requirement cycle reports unfinished"
     (rCycle.standingFor (.realization leanKey) == .unfinished)
 
-  -- SnapshotReport exports standing matching Registry.standingFor, and batch linkedRealizations agrees.
-  let snap := Report.ofRegistry rApproved
-  let nodeSnap := (Report.ReportIndex.build rApproved).ofNode `standing_node
-  expect "standing: SnapshotReport and ReportIndex export standing matching Registry.standingFor"
-    ((snap.realizations.find? (·.value.key == proseKey)).any (·.standing == .linked) &&
-      (snap.realizations.find? (·.value.key == leanKey)).any (·.standing == .complete) &&
-      (snap.translations.find? (·.value.key == formKey)).any (·.standing == .complete) &&
-      (snap.claims.find? (·.value.key == formClaim)).any (·.standing == .complete) &&
-      (nodeSnap.realizations.find? (·.value.key == proseKey)).any (·.standing == .linked) &&
-      rApproved.linkedRealizations.contains proseKey == rApproved.isLinkedRealization proseKey &&
+  let display := (Informal.RealizationDisplay.Index.build rApproved).node `standing_node
+  expect "the display uses the registry's standing and exact correspondence witnesses"
+    ((display.realizations.find? (·.key == proseKey)).any (·.standing == .linked) &&
+      (display.realizations.find? (·.key == leanKey)).any (·.standing == .complete) &&
+      (display.links.find? (·.key == formKey)).any (fun link => link.standing == .complete &&
+        link.claims.any (fun claim => claim.name == formClaim.name.toString && claim.standing == .complete)) &&
+      rApproved.linkedWitnessesFor proseKey == #[formKey] &&
+      rApproved.linkedRealizations.contains proseKey && rApproved.isLinkedRealization proseKey &&
       rApproved.linkedRealizations.contains leanKey == rApproved.isLinkedRealization leanKey)
 
   -- Shared failing formalization target: batch linkedRealizations and single-key
@@ -2391,7 +2371,7 @@ private def allStandings : Array Standing :=
   expect "standing: formalization with passing review but failing target is never linked (batch/single parity)"
     (rSharedFail.standingFor (.realization leanKey) == .unfinished &&
       !rSharedFail.linkedRealizations.contains proseKey &&
-      !rSharedFail.isLinkedRealization proseKey &&
+      !rSharedFail.isLinkedRealization proseKey && (rSharedFail.linkedWitnessesFor proseKey).isEmpty &&
       rSharedFail.standingFor (.realization proseKey) == .unassessed)
 
 end Standing

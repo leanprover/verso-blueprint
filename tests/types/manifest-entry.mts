@@ -75,19 +75,20 @@ const realizedRow: BlueprintManifestNode = {
   realizations: {
     realizations: [{
       key: proseKey, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P", role: "statement",
-      declarations: [], documents: [], status: "unassessed", localComplete: false,
+      declarations: [], documents: [], standing: "linked",
       requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"],
     }],
     links: [{
-      key: { project: "P", name: "readerCorrespondence" }, blockedByCount: 0,
-      coverageResult: null, correspondenceResult: { status: "complete", localComplete: true, blockedByCount: 0 },
+      key: { project: "P", name: "readerCorrespondence" },
+      coverageResult: null, correspondenceResult: "complete",
       name: "readerCorrespondence", kind: "correspondence",
       source: [{ key: proseKey, system: null, node: "thm", slug: "verso.statement", role: "target" }],
       target: [{ key: leanKey, system: "lean", node: "thm", slug: "lean.statement", role: "context" }],
-      status: "complete", localComplete: true, hasCorrespondenceContract: true, correspondenceComplete: true,
-      reviewOutOfDate: false, reviewers: [], claims: [], requirements: [], reasons: [],
+      standing: "complete", hasCorrespondenceContract: true, reviewers: [], requirements: [], reasons: [],
+      claims: [{ name: "alignment", interpretation: "The statements agree", assumptions: [],
+        standing: "complete", reviewers: [], requirements: [] }],
     }],
-    views: [{ language: "verso", realizations: ["verso.statement"], status: "linked", role: "",
+    views: [{ language: "verso", realizations: ["verso.statement"], standing: "linked", role: "",
       through: ["readerCorrespondence"] }],
     prerequisites: [],
   },
@@ -96,12 +97,16 @@ const realizedLink = realizedRow.realizations.links[0];
 if (realizedLink) {
   // @ts-expect-error Endpoint roles are `target` or `context`.
   const invalidRole: "source" = realizedLink.source[0]!.role;
-  // @ts-expect-error Link status is the registry's closed result vocabulary.
-  const invalidStatus: "done" = realizedLink.status;
-  void [invalidRole, invalidStatus];
+  // @ts-expect-error Link standing is the registry's closed subject vocabulary.
+  const invalidStanding: "pending" = realizedLink.standing;
+  // @ts-expect-error Correspondence is a status enum rather than a result object.
+  void realizedLink.correspondenceResult?.status;
+  // @ts-expect-error The aggregate link status was replaced by standing.
+  void realizedLink.status;
+  void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 27,
+  vbpInternalSchemaVersion: 28,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

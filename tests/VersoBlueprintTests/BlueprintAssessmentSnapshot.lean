@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintAssessmentSnapshot.Owner
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Realizations.Capture
-import VersoBlueprint.Realizations.Report
+import VersoBlueprint.Informal.RealizationDisplay
 
 /-! End-to-end consumer for an imported immutable assessment snapshot. The
 owner module declares only source selections and contracts. This module performs
@@ -446,6 +446,18 @@ run_cmd liftTermElabM do
   let initialStarted ← IO.monoMsNow
   let unreviewedSnapshot ← obtain (← Realizations.Capture.capture)
   let unreviewed := unreviewedSnapshot.registry
+  let reconstructed := ({ registry := unreviewed, uses := #[] } : Capture.Snapshot).withUses unreviewedSnapshot.uses
+  let direct : Capture.Snapshot := { registry := unreviewed, uses := unreviewedSnapshot.uses }
+  let assessments := unreviewedSnapshot.assessmentMap
+  for node in #[label, customDependentLabel] do
+    let expected := unreviewedSnapshot.assessmentFor node
+    ensure (expected.hasNativeDeclarations && reconstructed.assessmentFor node == expected &&
+      reconstructed.assessmentMap.get? node == assessments.get? node &&
+      direct.assessmentFor node == expected)
+      "A snapshot reconstructed from the admitted registry must retain the exact native assessment"
+  let nativeUses := unreviewedSnapshot.frontier.uses.filter (·.ordinaryNative)
+  ensure (!nativeUses.isEmpty && toJson (reconstructed.frontier.uses.filter (·.ordinaryNative)) == toJson nativeUses)
+    "Reconstructed frontiers must retain ordinary native use classification"
   logInfo m!"AssessmentSnapshot actual initial capture elapsedMs={(← IO.monoMsNow) - initialStarted}"
   ensure ((unreviewed.resultForRequirement statementCheck).complete &&
     (unreviewed.resultForRequirement proofCheck).complete &&
@@ -550,11 +562,11 @@ run_cmd liftTermElabM do
   ensure (reviewed.evidence.any fun item => item.requirement == aliceReview &&
       item.id == judgmentId && item.binding == binding)
     "Source-authoring must preserve the explicit mock review binding"
-  let report := toJson (Realizations.Report.ofNode reviewed label)
-  ensure (report.compress.contains "AliceMock" && report.compress.contains "nativeSupport" &&
-      report.compress.contains "\"selectedCurrentReview\":true" &&
-      !report.compress.contains binding && !report.compress.contains "The proposition is true")
-    "The report should expose review/prerequisite outcomes without exporting bindings or source text"
+  let display := ((RealizationDisplay.Index.build reviewed).node label)
+  let exported := (toJson display).compress
+  ensure (exported.contains "AliceMock" && exported.contains "nativeSupport" &&
+      exported.contains "\"selected\":true" && !exported.contains binding && !exported.contains "The proposition is true")
+    "The display should expose review/prerequisite outcomes without exporting bindings or native source text"
 
   -- Selection is resolved before evidence freshness. An older matching approval
   -- remains stored but cannot replace a stale explicitly selected successor.

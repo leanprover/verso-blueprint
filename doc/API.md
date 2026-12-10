@@ -451,9 +451,8 @@ identify different nodes in one capture because both query as `A.b`. Choose
 explicit distinct labels to resolve the diagnostic. Pure registries can still
 represent arbitrary typed names; they are not a bypass for public capture checks.
 
-Report JSON is an inspection projection, not a lossless import format for arbitrary
-Lean `Name` values: name fields retain Lean's display encoding. Internal admission,
-producer identities, and content bindings use structural identities instead.
+Public JSON name fields use Lean's display encoding. Internal admission,
+producer identities, and content bindings use structural identities.
 
 Native expected-goal results expose `Goal.fingerprint`, an opaque structural
 identity scoped by its context. This replaces `Goal.proposition`; it is not
@@ -467,8 +466,9 @@ supply separate statement and proof realizations from one declaration: the
 statement selects its proposition, while the proof selects its implementation.
 In Lean, `Realization.body` is either `.planned` or `.materialized` with
 declaration and document selections. Admission requires at least one selection
-for a materialized body. Reports retain the flat `stub`, `declarations`, and
-`documents` fields.
+for a materialized body. The core `Realization` serializer emits flat `stub`,
+`declarations`, and `documents` fields. The realization display row exposes
+`planned` and the registry's `standing`.
 
 Translations use the closed `TranslationKind` cases `.correspondence`,
 `.proves`, `.formalization`, and `.informalization`. Endpoints name exact
@@ -481,16 +481,16 @@ current source.
 
 Planning vocabulary is scoped by `(origin, format)`. Built-in roles apply to
 known scopes, and explicitly registered realization keys can use a custom role
-without authorizing that role for absent keys. A node report includes translations
+without authorizing that role for absent keys. A node's display includes links
 incident to the node through either semantic or context endpoints.
 
-Translation report rows expose optional `coverageResult` and
-`correspondenceResult` projections. Formalization coverage checks semantic target
+Link display rows expose `standing` and nullable `coverageResult` and
+`correspondenceResult` statuses. Formalization coverage checks semantic target
 completion, and informalization coverage checks delivery of target content.
 Correspondence requires an attached claim or a translation-owned review listed in
 `required`. When correspondence is contracted, its own obligations are evaluated
-independently of target coverage. The aggregate `result` requires all applicable
-projections to complete. A completed correspondence can link a realization to an
+independently of target coverage. Use `Registry.resultFor` for the aggregate
+translation result, which requires all applicable projections to complete. A completed correspondence can link a realization to an
 independently complete semantic peer on the opposite side at the same node.
 
 Each review obligation names its criterion and required reviewer. A
@@ -777,7 +777,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 26. Manifest readers check the
+The internal manifest schema is version 28. Manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -2057,24 +2057,23 @@ captured use rows, requirements, actions, and source diagnostics live in
 for claims about other contracts. Source-only producer previews are uncaptured
 and cannot infer completion from retained declaration snapshots.
 
-Each manifest node row also carries `realizations`, a display projection built by
-`Informal.RealizationDisplay.Index` from the same admitted registry: the node's
-realizations (language, project, role, selected declarations and documents,
-status, and requirements with their results) and the
-links that touch them (kind, source and target addresses, status, claims). Each
-realization has a provisional slug, `<language>.<role>` with `-2`, `-3`… for
-repeats, until the realization model provides readable addresses. A link or
-claim marks `reviewOutOfDate` when its selected review was made for different
-content. A document carries its captured text only for languages other than Lean
-and prose, whose content has its own previews. The projection copies registry
-results and evaluates nothing itself.
+Each manifest node row carries `realizations`, a display projection built by
+`Informal.RealizationDisplay.Index` directly from the admitted registry. It
+lists realizations and links with their exact keys, readable slugs, and
+`standing`. The registry's standing values, in order, are `missing`, `stub`,
+`unfinished`, `unassessed`, `review-out-of-date`, `awaiting-review`, `waiting`,
+`linked`, and `complete`. A link also carries `coverageResult` and
+`correspondenceResult` as independent statuses, with `null` for an inapplicable
+projection. Claims have their own standing. External document rows can carry
+captured text for content without a native preview.
 
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
 from the node row alone. Each requirement carries its `ref` (the node, subject
 and name to look it up by), its `status` with prerequisites and `localStatus` on
-its own evidence, its `reasons` with stable diagnostic codes, the `waitsOn`
-references it is blocked by, `inCycle`, and its `evidence`: what was recorded for
+its own evidence, `reviewOutOfDate` for a stale selected review, its `reasons`
+with stable diagnostic codes, the `waitsOn` references it is blocked by,
+`inCycle`, and its `evidence`: what was recorded for
 it, each with its `kind` (`check`, `proof` or `review`), `outcome`, and whether it
 is `current` for the requirement's content and contract, with the registry's
 `mismatch` code when it is not. A review names its `reviewer`, carries the
@@ -2092,7 +2091,7 @@ assessment, else `uncaptured`.
 realizations and links is not complete, computed by
 `Informal.RealizationDisplay.Node.explanations` from the node row. Pages use the
 same function. Each explanation has the subject (`kind`, `name`), its
-`status` and `localComplete`, its own `reasons`, the requirements still open in
+`standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly
 on other nodes. `start` is the reference to act on first: an open requirement
@@ -2104,19 +2103,14 @@ are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from
 that data instead.
 
-`realizations.views` lists the ways to read the node, Lean first: one per language with realizations, informal text only when a link
-touches it, and none at all when the node has nothing beyond its Lean code and
-text. A view names its realizations' slugs and one `status` among `complete`,
-`unfinished`, `waiting` (local evidence passed, prerequisites open),
-`unassessed` and `linked`: the least finished of its realizations, with that
-realization's `role` when they disagree. A realization nothing checks, such as a
-reader's plain-text statement, lists in `checkedThrough` the links with
-`correspondenceComplete` that tie it to a complete opposite-side realization
-on the same node. Target coverage can still be open. Its view is then `linked`,
-names those links in `through`, and `why-not-complete` leaves it out. It picks which result to name; the results stay per
-realization. To read a node as a page does in, say, its Rocq view, take the view
-whose `language` is `rocq`, its realizations by slug, and the links touching
-them; a node with no such view has no Rocq realization.
+`realizations.views` lists ways to read the node, Lean first. Informal text is a
+view when a link touches it, and a node with only Lean code and unlinked prose
+has no view switch. A view gives the slugs of its realizations, the minimum of
+their standings in registry order, and the role of that realization when they
+disagree. A realization with `linked` standing lists its witnessing links in
+`checkedThrough`. Each witness has complete correspondence and an independently
+complete semantic peer on the opposite side at the same node. Target coverage
+can still be open. Linked views list those witnesses in `through`.
 
 Use `status.isProved` or completion predicates for decisions; use `hasKnownSorry`
 and `hasUnverifiedCoverage` to distinguish observed holes from uncertainty.

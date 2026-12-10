@@ -1517,6 +1517,7 @@ class TestPreviewRuntimeRegressions:
                                 label: item.label,
                                 primaryKey: item.key,
                                 bodyless: null,
+                                realizations: { realizations: [], links: [], views: [], prerequisites: [] },
                                 assessment: null
                             }));
                     return { nodes: resolvedNodes, previews, groups, graphs: [] };
@@ -1531,6 +1532,7 @@ class TestPreviewRuntimeRegressions:
                         parent: "sample_group",
                         parentTitle: "Sample group"
                     },
+                    realizations: { realizations: [], links: [], views: [], prerequisites: [] },
                     assessment: null
                 };
                 const valid = manifest([entry], [group]);
