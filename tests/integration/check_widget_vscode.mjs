@@ -8,29 +8,40 @@ Author: Emilio J. Gallego Arias
 // BlueprintGraph widget. Uses only Node.js built-ins (no external npm dependencies).
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
+  accessSync,
+  constants as fsConstants,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import net from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const WITH_LAKE_CACHE = join(PACKAGE_ROOT, "scripts", "with-blueprint-lake-cache");
 const DEFAULT_FIXTURE_REL = join("tests", "VersoBlueprintTests", "BlueprintWidget.lean");
+const DEFAULT_INFORMAL_MARKER = ':::theorem "widget.test.informal"';
+const DEFAULT_FORMAL_MARKER = '@[blueprint "widget.test.formal"]';
+const PANEL_NODE_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.node";
+const PANEL_GRAPH_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.graph";
+const MANIFEST_REL_PATHS = [
+  join("_out", "site", "html-multi", "-verso-data", "blueprint-manifest.json"),
+  join("_out", "site", "html-single", "-verso-data", "blueprint-manifest.json"),
+];
 
-const USAGE = `Usage:
+export const USAGE = `Usage:
   ./scripts/check-widget-vscode.sh [OPTIONS]
 
-Run a headless (Xvfb) VS Code + Lean 4 Infoview smoke check for VersoBlueprint's
+Run a headless (xvfb-run) VS Code + Lean 4 Infoview smoke check for VersoBlueprint's
 live BlueprintGraph widget, or launch an interactive VS Code window with
 Blueprint's shared Lake artifact-cache environment pre-wired.
 
@@ -39,7 +50,7 @@ Options:
   --workspace DIR                Workspace directory (default: repository root)
   --file PATH                    Lean file to open (default: ${DEFAULT_FIXTURE_REL}
                                  when --workspace is omitted; relative paths resolve from --workspace)
-  --line N                       1-based line number to open at (default: 42 for the default fixture, 1 otherwise)
+  --line N                       1-based line number to open at (default: derived from fixture marker, or 1)
   --expect-node SUBSTR           Assert a rendered SVG node title contains SUBSTR (repeatable)
   --click-node SUBSTR            Click the rendered SVG node whose title contains SUBSTR
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
@@ -47,47 +58,51 @@ Options:
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
   --no-warnings                  Fail if any p.warning banner is rendered (even when no manifest exists on disk)
   --allow-warnings               Do not fail on p.warning banners rendered in the Infoview
-  --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also saved on failure)
-  --timeout SEC                  Seconds to wait for BlueprintGraph SVG nodes to render (default: 180)
-  --extensions-dir DIR           Directory containing the installed leanprover.lean4-* extension
+  --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
+  --timeout SEC                  Wall-clock seconds to wait for BlueprintGraph SVG nodes to render (default: 180)
+  --extensions-dir DIR           Directory containing leanprover.lean4-* (or exact extension directory)
   --code-bin PATH                VS Code executable name or path (default: code)
-  --use-display                  Use the current DISPLAY instead of spawning Xvfb
+  --use-display                  Use the current DISPLAY instead of spawning xvfb-run
   --interactive                  Launch an isolated interactive VS Code window on the current display
                                  with the workspace's Lake artifact-cache environment and wait until closed
-  --no-lake-cache                Do not populate LAKE_* variables via scripts/with-blueprint-lake-cache
+  --no-lake-cache                Do not wrap launches with scripts/with-blueprint-lake-cache
 `;
 
-class UsageError extends Error {
+export class UsageError extends Error {
   constructor(message) {
     super(message);
     this.exitCode = 2;
   }
 }
 
-class PreflightError extends Error {
+export class PreflightError extends Error {
   constructor(message) {
     super(message);
     this.exitCode = 1;
   }
 }
 
-function parsePositiveInt(raw, flag) {
+export function parsePositiveInt(raw, flag) {
   if (!/^[1-9]\d*$/.test(raw)) {
     throw new UsageError(`${flag} expects a positive integer, got: ${raw}`);
   }
-  return Number.parseInt(raw, 10);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new UsageError(`${flag} integer out of safe range: ${raw}`);
+  }
+  return n;
 }
 
-function parseLineRange(raw, flag) {
+export function parseLineRange(raw, flag) {
   const single = /^([1-9]\d*)$/.exec(raw);
   if (single) {
-    const line = Number.parseInt(single[1], 10);
+    const line = parsePositiveInt(single[1], flag);
     return { min: line, max: line };
   }
   const range = /^([1-9]\d*)-([1-9]\d*)$/.exec(raw);
   if (range) {
-    const min = Number.parseInt(range[1], 10);
-    const max = Number.parseInt(range[2], 10);
+    const min = parsePositiveInt(range[1], flag);
+    const max = parsePositiveInt(range[2], flag);
     if (min > max) {
       throw new UsageError(`${flag} range start (${min}) must be <= end (${max})`);
     }
@@ -96,7 +111,19 @@ function parseLineRange(raw, flag) {
   throw new UsageError(`${flag} expects N or MIN-MAX, got: ${raw}`);
 }
 
-function parseArgs(argv) {
+export function resolveDefaultFixtureSpec(filePath) {
+  const fallback = { startLine: 42, jumpRange: { min: 36, max: 38 } };
+  if (!existsSync(filePath)) return fallback;
+  const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
+  const informalIdx = lines.findIndex((line) => line.includes(DEFAULT_INFORMAL_MARKER));
+  const formalIdx = lines.findIndex((line) => line.includes(DEFAULT_FORMAL_MARKER));
+  return {
+    startLine: informalIdx >= 0 ? informalIdx + 1 : fallback.startLine,
+    jumpRange: formalIdx >= 0 ? { min: Math.max(1, formalIdx), max: formalIdx + 2 } : fallback.jumpRange,
+  };
+}
+
+export function parseArgs(argv) {
   const opts = {
     help: false,
     workspace: null,
@@ -107,22 +134,29 @@ function parseArgs(argv) {
     expectJumpLine: null,
     expectJumpTab: null,
     checkHops: true,
+    noCheckHopsExplicit: false,
     noWarnings: false,
     allowWarnings: false,
     screenshot: null,
     timeoutSec: 180,
+    timeoutExplicit: false,
     extensionsDir: null,
     codeBin: "code",
     useDisplay: false,
     interactive: false,
     useLakeCache: true,
+    usingDefaultFixture: false,
   };
 
   function nextValue(i, flag) {
     if (i + 1 >= argv.length) {
       throw new UsageError(`Missing value for ${flag}`);
     }
-    return argv[i + 1];
+    const val = argv[i + 1];
+    if (val === "" || val.startsWith("-")) {
+      throw new UsageError(`Missing or invalid value for ${flag}: ${JSON.stringify(val)}`);
+    }
+    return val;
   }
 
   for (let i = 0; i < argv.length; i++) {
@@ -155,6 +189,7 @@ function parseArgs(argv) {
         break;
       case "--no-check-hops":
         opts.checkHops = false;
+        opts.noCheckHopsExplicit = true;
         break;
       case "--no-warnings":
         opts.noWarnings = true;
@@ -167,6 +202,7 @@ function parseArgs(argv) {
         break;
       case "--timeout":
         opts.timeoutSec = parsePositiveInt(nextValue(i++, arg), arg);
+        opts.timeoutExplicit = true;
         break;
       case "--extensions-dir":
         opts.extensionsDir = nextValue(i++, arg);
@@ -190,19 +226,42 @@ function parseArgs(argv) {
 
   if (opts.help) return opts;
 
+  if (opts.noWarnings && opts.allowWarnings) {
+    throw new UsageError("--no-warnings and --allow-warnings cannot be combined");
+  }
+
+  if (opts.interactive) {
+    const forbidden = [];
+    if (opts.expectNodes.length > 0) forbidden.push("--expect-node");
+    if (opts.clickNode !== null) forbidden.push("--click-node");
+    if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
+    if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
+    if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
+    if (opts.noWarnings) forbidden.push("--no-warnings");
+    if (opts.allowWarnings) forbidden.push("--allow-warnings");
+    if (opts.screenshot !== null) forbidden.push("--screenshot");
+    if (opts.timeoutExplicit) forbidden.push("--timeout");
+    if (opts.useDisplay) forbidden.push("--use-display");
+    if (forbidden.length > 0) {
+      throw new UsageError(`Headless-only option(s) cannot be combined with --interactive: ${forbidden.join(", ")}`);
+    }
+  }
+
   const usingDefaultFixture = opts.workspace === null && opts.file === null;
+  opts.usingDefaultFixture = usingDefaultFixture;
   opts.workspace = resolve(opts.workspace ?? PACKAGE_ROOT);
 
   if (usingDefaultFixture) {
     opts.file = join(opts.workspace, DEFAULT_FIXTURE_REL);
-    opts.line ??= 42;
+    const fixtureSpec = resolveDefaultFixtureSpec(opts.file);
+    opts.line ??= fixtureSpec.startLine;
     if (!opts.interactive && opts.expectNodes.length === 0) {
       opts.expectNodes = ["widget.test.formal", "widget.test.informal"];
     }
     if (!opts.interactive && opts.clickNode === null) {
       opts.clickNode = "widget.test.formal";
       if (opts.expectJumpLine === null && opts.expectJumpTab === null) {
-        opts.expectJumpLine = { min: 36, max: 38 };
+        opts.expectJumpLine = fixtureSpec.jumpRange;
       }
     }
   } else {
@@ -226,15 +285,77 @@ function parseArgs(argv) {
   return opts;
 }
 
-function commandExists(cmd) {
+export function resolveExecutable(cmd, envPath = process.env.PATH ?? "") {
+  const isExecutableFile = (p) => {
+    try {
+      const st = statSync(p);
+      if (!st.isFile()) return false;
+      accessSync(p, fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   if (cmd.includes("/")) {
-    return existsSync(cmd);
+    const abs = resolve(cmd);
+    return isExecutableFile(abs) ? abs : null;
   }
-  const probe = spawnSync("which", [cmd], { stdio: "ignore" });
-  return probe.status === 0;
+  for (const dir of envPath.split(delimiter).filter(Boolean)) {
+    const candidate = join(dir, cmd);
+    if (isExecutableFile(candidate)) return candidate;
+  }
+  return null;
 }
 
-function findLeanExtension(explicitDir) {
+export function compareVersions(a, b) {
+  const parse = (v) => {
+    const [core, pre = ""] = String(v).split("-", 2);
+    const nums = core.split(".").map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : 0));
+    return { nums, pre };
+  };
+  const va = parse(a);
+  const vb = parse(b);
+  const len = Math.max(va.nums.length, vb.nums.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (va.nums[i] ?? 0) - (vb.nums[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  if (va.pre === vb.pre) return 0;
+  if (va.pre === "") return 1;
+  if (vb.pre === "") return -1;
+  return va.pre < vb.pre ? -1 : 1;
+}
+
+function readLeanExtensionCandidate(fullPath, fallbackName) {
+  let st;
+  try {
+    st = statSync(fullPath);
+  } catch {
+    return null;
+  }
+  if (!st.isDirectory()) return null;
+  const pkgPath = join(fullPath, "package.json");
+  if (!existsSync(pkgPath)) return null;
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (pkg.publisher !== "leanprover" || pkg.name !== "lean4") return null;
+    const version =
+      typeof pkg.version === "string" && pkg.version.length > 0
+        ? pkg.version
+        : fallbackName.replace(/^leanprover\.lean4-/, "");
+    return { name: fallbackName, fullPath, version };
+  } catch {
+    return null;
+  }
+}
+
+export function findLeanExtension(explicitDir) {
+  if (explicitDir) {
+    const resolved = resolve(explicitDir);
+    const direct = readLeanExtensionCandidate(resolved, resolved.split("/").at(-1) || "leanprover.lean4");
+    if (direct) return direct;
+  }
+
   const candidates = explicitDir
     ? [resolve(explicitDir)]
     : [
@@ -242,103 +363,164 @@ function findLeanExtension(explicitDir) {
         join(homedir(), ".vscode", "extensions"),
       ];
 
+  const found = [];
   for (const dir of candidates) {
     if (!existsSync(dir)) continue;
-    const matches = readdirSync(dir)
-      .filter((name) => name.startsWith("leanprover.lean4-"))
-      .sort();
-    const latest = matches.at(-1);
-    if (latest) {
-      return { dir, name: latest, fullPath: join(dir, latest) };
+    let st;
+    try {
+      st = statSync(dir);
+    } catch {
+      continue;
     }
-  }
-
-  throw new PreflightError(
-    `Could not find a leanprover.lean4-* VS Code extension in: ${candidates.join(", ")}. ` +
-      "Install the Lean 4 VS Code extension or pass --extensions-dir DIR."
-  );
-}
-
-function resolveLakeCacheEnv(workspace, enabled) {
-  if (!enabled) return {};
-  if (!existsSync(WITH_LAKE_CACHE)) {
-    throw new PreflightError(`Missing Lake cache helper script: ${WITH_LAKE_CACHE}`);
-  }
-  const stdout = execFileSync(WITH_LAKE_CACHE, ["--print-config"], {
-    cwd: workspace,
-    encoding: "utf8",
-  });
-  const env = {};
-  for (const line of stdout.split(/\r?\n/)) {
-    const idx = line.indexOf("=");
-    if (idx > 0) {
-      env[line.slice(0, idx)] = line.slice(idx + 1);
+    if (!st.isDirectory()) continue;
+    for (const entry of readdirSync(dir)) {
+      if (!entry.startsWith("leanprover.lean4-")) continue;
+      const cand = readLeanExtensionCandidate(join(dir, entry), entry);
+      if (cand) found.push(cand);
     }
+    if (found.length > 0) break;
   }
-  return env;
-}
 
-async function findFreePort() {
-  return await new Promise((resolvePort, rejectPort) => {
-    const server = net.createServer();
-    server.unref();
-    server.on("error", rejectPort);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close(() => resolvePort(port));
-    });
-  });
-}
-
-function pickFreeDisplay() {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const num = 100 + Math.floor(Math.random() * 800);
-    if (!existsSync(`/tmp/.X${num}-lock`) && !existsSync(`/tmp/.X11-unix/X${num}`)) {
-      return `:${num}`;
-    }
+  if (found.length === 0) {
+    throw new PreflightError(
+      `Could not find a valid leanprover.lean4-* VS Code extension (directory with package.json) in: ${candidates.join(", ")}. ` +
+        "Install the Lean 4 VS Code extension or pass --extensions-dir DIR."
+    );
   }
-  throw new PreflightError("Could not find a free X11 display number for Xvfb");
+
+  found.sort((a, b) => compareVersions(a.version, b.version) || (a.name < b.name ? -1 : 1));
+  return found.at(-1);
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (...args) => console.log(`[${(performance.now() / 1000).toFixed(1)}s]`, ...args);
 
-function createIsolatedProfile(leanExt) {
-  const scratch = mkdtempSync(join(tmpdir(), "vbp-widget-vscode-"));
+function remainingMs(deadlineMs) {
+  return Math.max(0, Math.floor(deadlineMs - performance.now()));
+}
+
+function listOwnedPidsByUserDataDir(userDataDir) {
+  const needle = `--user-data-dir=${userDataDir}`;
+  const pids = new Set();
+  if (!existsSync("/proc")) return pids;
+  for (const entry of readdirSync("/proc")) {
+    if (!/^\d+$/.test(entry)) continue;
+    const pid = Number.parseInt(entry, 10);
+    if (pid === process.pid) continue;
+    try {
+      const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      if (args.includes(needle)) {
+        pids.add(pid);
+      }
+    } catch {
+      // process exited or unreadable
+    }
+  }
+  return pids;
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signalOwnedProcesses(children, userDataDir, sig) {
+  for (const child of [...children].reverse()) {
+    if (!child.pid) continue;
+    try {
+      process.kill(-child.pid, sig);
+    } catch {
+      try {
+        process.kill(child.pid, sig);
+      } catch {
+        // already exited
+      }
+    }
+  }
+  if (userDataDir) {
+    for (const pid of listOwnedPidsByUserDataDir(userDataDir)) {
+      try {
+        process.kill(pid, sig);
+      } catch {
+        // already exited
+      }
+    }
+  }
+}
+
+function anyOwnedProcessAlive(children, userDataDir) {
+  for (const child of children) {
+    if (child.pid && child.exitCode === null && child.signalCode === null && isPidAlive(child.pid)) {
+      return true;
+    }
+  }
+  if (userDataDir && listOwnedPidsByUserDataDir(userDataDir).size > 0) {
+    return true;
+  }
+  return false;
+}
+
+function createIsolatedProfile(scratch, leanExt, { interactive }) {
   const userDataDir = join(scratch, "user");
   const extensionsDir = join(scratch, "extensions");
   mkdirSync(join(userDataDir, "User"), { recursive: true });
   mkdirSync(extensionsDir, { recursive: true });
   symlinkSync(leanExt.fullPath, join(extensionsDir, leanExt.name));
-  writeFileSync(
-    join(userDataDir, "User", "settings.json"),
-    JSON.stringify(
-      {
-        "files.autoSave": "off",
-        "files.hotExit": "off",
-        "workbench.startupEditor": "none",
-        "window.restoreWindows": "none",
-        "chat.disableAIFeatures": true,
-        "update.mode": "none",
-        "extensions.autoUpdate": false,
-        "security.workspace.trust.enabled": false,
-        "git.enabled": false,
-        "editor.editContext": false,
-      },
-      null,
-      2
-    )
-  );
-  return { scratch, userDataDir, extensionsDir };
+  const settings = {
+    "files.autoSave": "off",
+    "files.hotExit": "off",
+    "workbench.startupEditor": "none",
+    "window.restoreWindows": "none",
+    "chat.disableAIFeatures": true,
+    "update.mode": "none",
+    "extensions.autoUpdate": false,
+    "git.enabled": false,
+    "editor.editContext": false,
+  };
+  if (!interactive) {
+    settings["security.workspace.trust.enabled"] = false;
+  }
+  writeFileSync(join(userDataDir, "User", "settings.json"), JSON.stringify(settings, null, 2));
+  return { userDataDir, extensionsDir };
 }
 
-async function connectCdp(target) {
+export async function connectCdp(target, deadlineMs = performance.now() + 20000) {
+  const openBudget = Math.min(20000, remainingMs(deadlineMs));
+  if (openBudget <= 0) {
+    throw new Error(`Timed out before opening DevTools WebSocket for ${target.url}`);
+  }
   const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((done, fail) => {
-    socket.onopen = done;
-    socket.onerror = () => fail(new Error(`WebSocket connection failed for ${target.url}`));
-  });
+  try {
+    await new Promise((done, fail) => {
+      const timer = setTimeout(() => {
+        try {
+          socket.close();
+        } catch {
+          // ignore
+        }
+        fail(new Error(`DevTools WebSocket open timed out for ${target.url}`));
+      }, openBudget);
+      socket.onopen = () => {
+        clearTimeout(timer);
+        done();
+      };
+      socket.onerror = () => {
+        clearTimeout(timer);
+        fail(new Error(`WebSocket connection failed for ${target.url}`));
+      };
+    });
+  } catch (err) {
+    try {
+      socket.close();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
 
   const client = {
     next: 0,
@@ -346,6 +528,7 @@ async function connectCdp(target) {
     contexts: new Set(),
     errors: [],
     console: [],
+    closed: false,
   };
 
   socket.onmessage = (event) => {
@@ -355,7 +538,11 @@ async function connectCdp(target) {
       if (entry) {
         clearTimeout(entry.timer);
         client.pending.delete(message.id);
-        entry.resolve(message);
+        if (message.error) {
+          entry.reject(new Error(`DevTools ${entry.method} error: ${message.error.message ?? JSON.stringify(message.error)}`));
+        } else {
+          entry.resolve(message);
+        }
       }
       return;
     }
@@ -363,6 +550,8 @@ async function connectCdp(target) {
       client.contexts.add(message.params.context.id);
     } else if (message.method === "Runtime.executionContextDestroyed") {
       client.contexts.delete(message.params.executionContextId);
+    } else if (message.method === "Runtime.executionContextsCleared") {
+      client.contexts.clear();
     } else if (message.method === "Runtime.exceptionThrown") {
       const details = message.params.exceptionDetails;
       client.errors.push(details.exception?.description ?? details.text ?? "Unknown exception");
@@ -374,32 +563,51 @@ async function connectCdp(target) {
     }
   };
 
-  socket.onclose = () => {
+  const failPending = (reason) => {
+    client.closed = true;
     for (const { timer, reject } of client.pending.values()) {
       clearTimeout(timer);
-      reject(new Error("DevTools WebSocket closed"));
+      reject(new Error(reason));
     }
     client.pending.clear();
   };
 
-  client.send = (method, params = {}) =>
-    new Promise((resolveMsg, rejectMsg) => {
+  socket.onclose = () => failPending("DevTools WebSocket closed");
+  socket.onerror = () => failPending("DevTools WebSocket error");
+
+  client.send = (method, params = {}, timeoutMs = 20000) => {
+    if (client.closed) {
+      return Promise.reject(new Error(`DevTools ${method} failed: socket is closed`));
+    }
+    const effectiveTimeout = Math.max(100, timeoutMs);
+    return new Promise((resolveMsg, rejectMsg) => {
       const id = ++client.next;
       const timer = setTimeout(() => {
         client.pending.delete(id);
-        rejectMsg(new Error(`DevTools ${method} timed out`));
-      }, 20000);
-      client.pending.set(id, { resolve: resolveMsg, reject: rejectMsg, timer });
-      socket.send(JSON.stringify({ id, method, params }));
+        rejectMsg(new Error(`DevTools ${method} timed out after ${effectiveTimeout}ms`));
+      }, effectiveTimeout);
+      client.pending.set(id, { method, resolve: resolveMsg, reject: rejectMsg, timer });
+      try {
+        socket.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        client.pending.delete(id);
+        rejectMsg(err);
+      }
     });
+  };
 
-  client.eval = async (expression, contextId) => {
-    const reply = await client.send("Runtime.evaluate", {
-      expression,
-      contextId,
-      returnByValue: true,
-      awaitPromise: true,
-    });
+  client.eval = async (expression, contextId, timeoutMs = 20000) => {
+    const reply = await client.send(
+      "Runtime.evaluate",
+      {
+        expression,
+        contextId,
+        returnByValue: true,
+        awaitPromise: true,
+      },
+      timeoutMs
+    );
     if (reply.result?.exceptionDetails) {
       throw new Error(reply.result.exceptionDetails.exception?.description ?? "Runtime.evaluate failed");
     }
@@ -407,6 +615,7 @@ async function connectCdp(target) {
   };
 
   client.close = () => {
+    client.closed = true;
     try {
       socket.close();
     } catch {
@@ -414,109 +623,241 @@ async function connectCdp(target) {
     }
   };
 
-  await client.send("Runtime.enable");
-  await sleep(250);
-  return client;
+  try {
+    const enableBudget = Math.min(20000, remainingMs(deadlineMs));
+    if (enableBudget <= 0) {
+      throw new Error(`Timed out before Runtime.enable for ${target.url}`);
+    }
+    await client.send("Runtime.enable", {}, enableBudget);
+    await sleep(Math.min(250, Math.max(0, remainingMs(deadlineMs))));
+    return client;
+  } catch (err) {
+    client.close();
+    throw err;
+  }
 }
 
 async function saveScreenshot(workbench, outPath) {
-  if (!workbench || !outPath) return;
-  const shot = await workbench.send("Page.captureScreenshot", { format: "png" }).catch(() => null);
-  if (!shot?.result?.data) return;
+  if (!outPath) return false;
+  if (!workbench || workbench.closed) {
+    throw new Error("Cannot capture screenshot: VS Code workbench CDP session is not connected");
+  }
+  const shot = await workbench.send("Page.captureScreenshot", { format: "png" });
+  const data = shot?.result?.data;
+  if (typeof data !== "string" || data.length === 0) {
+    throw new Error("Page.captureScreenshot returned empty image data");
+  }
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, Buffer.from(shot.result.data, "base64"));
+  writeFileSync(outPath, Buffer.from(data, "base64"));
   log("Saved screenshot:", outPath);
+  return true;
 }
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+function buildWrappedLaunch(opts, codeExec, codeArgs, scratch) {
+  let command = codeExec;
+  let args = [...codeArgs];
+
+  if (opts.useLakeCache) {
+    args = [command, ...args];
+    command = WITH_LAKE_CACHE;
+  }
+
+  if (!opts.interactive && !opts.useDisplay) {
+    const xauthFile = join(scratch, "Xauthority");
+    args = ["-a", "-f", xauthFile, "-s", "-screen 0 1920x1200x24 -nolisten tcp", command, ...args];
+    command = resolveExecutable("xvfb-run");
+  }
+
+  return { command, args };
+}
+
+function attachProcessLifecycle(child, label) {
+  const stderrChunks = [];
+  let stderrBytes = 0;
+  if (child.stderr) {
+    child.stderr.on("data", (chunk) => {
+      if (stderrBytes < 8192) {
+        stderrChunks.push(chunk.toString("utf8"));
+        stderrBytes += chunk.length;
+      }
+    });
+  }
+  const state = {
+    spawnError: null,
+    exited: false,
+    exitCode: null,
+    signal: null,
+    stderr: () => stderrChunks.join("").trim(),
+  };
+  const settled = new Promise((resolveDone, rejectDone) => {
+    child.on("error", (err) => {
+      state.spawnError = err;
+      rejectDone(new Error(`${label} failed to spawn: ${err.message}`));
+    });
+    child.on("exit", (code, signal) => {
+      state.exited = true;
+      state.exitCode = code;
+      state.signal = signal;
+      resolveDone({ code, signal });
+    });
+  });
+  // Avoid unhandled rejections when checked lazily during polling.
+  settled.catch(() => {});
+  return { state, settled };
+}
+
+async function readDevToolsPort(userDataDir, deadlineMs, launcherState) {
+  const portFile = join(userDataDir, "DevToolsActivePort");
+  while (remainingMs(deadlineMs) > 0) {
+    if (launcherState.spawnError) {
+      throw new Error(`VS Code launcher failed to spawn: ${launcherState.spawnError.message}`);
+    }
+    if (launcherState.exited) {
+      const detail = launcherState.stderr();
+      throw new Error(
+        `VS Code launcher exited early (code=${launcherState.exitCode}, signal=${launcherState.signal})` +
+          (detail ? `:\n${detail}` : "")
+      );
+    }
+    if (existsSync(portFile)) {
+      const firstLine = readFileSync(portFile, "utf8").split(/\r?\n/)[0]?.trim() ?? "";
+      if (/^[1-9]\d*$/.test(firstLine)) {
+        return Number.parseInt(firstLine, 10);
+      }
+    }
+    await sleep(Math.min(250, remainingMs(deadlineMs)));
+  }
+  const detail = launcherState.stderr();
+  throw new Error(
+    `Timed out waiting for VS Code DevToolsActivePort file in ${userDataDir}` +
+      (detail ? `:\n${detail}` : "")
+  );
+}
+
+async function fetchJsonWithDeadline(url, deadlineMs) {
+  const budget = Math.min(5000, remainingMs(deadlineMs));
+  if (budget <= 0) return [];
+  const res = await fetch(url, { signal: AbortSignal.timeout(budget) });
+  return await res.json();
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const opts = parseArgs(argv);
   if (opts.help) {
     process.stdout.write(USAGE);
     return;
   }
 
-  if (!opts.interactive && (typeof globalThis.WebSocket !== "function" || typeof globalThis.fetch !== "function")) {
-    throw new PreflightError("Node.js >= 22 (with built-in WebSocket and fetch) is required");
+  if (!existsSync(opts.workspace) || !statSync(opts.workspace).isDirectory()) {
+    throw new PreflightError(`Workspace directory does not exist or is not a directory: ${opts.workspace}`);
   }
-  if (!existsSync(opts.workspace)) {
-    throw new PreflightError(`Workspace directory does not exist: ${opts.workspace}`);
+  if (opts.file !== null && (!existsSync(opts.file) || !statSync(opts.file).isFile())) {
+    throw new PreflightError(`Target Lean file does not exist or is not a regular file: ${opts.file}`);
   }
-  if (opts.file !== null && !existsSync(opts.file)) {
-    throw new PreflightError(`Target Lean file does not exist: ${opts.file}`);
-  }
-  if (!commandExists(opts.codeBin)) {
+  const codeExec = resolveExecutable(opts.codeBin);
+  if (!codeExec) {
     throw new PreflightError(
-      `VS Code executable not found: ${opts.codeBin}. Install VS Code or pass --code-bin PATH.`
+      `VS Code executable not found or not executable: ${opts.codeBin}. Install VS Code or pass --code-bin PATH.`
     );
   }
   const leanExt = findLeanExtension(opts.extensionsDir);
+  if (!opts.interactive && (typeof globalThis.WebSocket !== "function" || typeof globalThis.fetch !== "function")) {
+    throw new PreflightError("Node.js >= 22 (with built-in WebSocket and fetch) is required");
+  }
+  if (opts.useLakeCache && !resolveExecutable(WITH_LAKE_CACHE)) {
+    throw new PreflightError(`Missing or non-executable Lake cache helper script: ${WITH_LAKE_CACHE}`);
+  }
   const needsXvfb = !opts.interactive && !opts.useDisplay;
-  if (needsXvfb && !commandExists("Xvfb")) {
+  if (needsXvfb && !resolveExecutable("xvfb-run")) {
     throw new PreflightError(
-      "Xvfb executable not found. Install xvfb or pass --use-display to use an existing X11 display."
+      "xvfb-run executable not found. Install xvfb or pass --use-display to use an existing X11 display."
     );
   }
   if ((opts.interactive || opts.useDisplay) && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-    throw new PreflightError("DISPLAY/WAYLAND_DISPLAY is not set; omit --use-display/--interactive to run under Xvfb.");
+    throw new PreflightError("DISPLAY/WAYLAND_DISPLAY is not set; omit --use-display/--interactive to run under xvfb-run.");
   }
-
-  const lakeEnv = resolveLakeCacheEnv(opts.workspace, opts.useLakeCache);
-  const env = { ...process.env, ...lakeEnv };
 
   log("Workspace:", opts.workspace);
   if (opts.file) log("Target file:", `${opts.file}:${opts.line}`);
-  log("Lean extension:", leanExt.name);
-  if (lakeEnv.LAKE_CACHE_DIR) {
-    log("Lake cache dir:", lakeEnv.LAKE_CACHE_DIR);
-  }
+  log("Lean extension:", `${leanExt.name} (v${leanExt.version})`);
 
-  const profile = createIsolatedProfile(leanExt);
   const children = [];
+  let scratch = null;
+  let userDataDir = null;
   let workbench = null;
   let infoview = null;
   let cleanedUp = false;
   let screenshotSaved = false;
 
-  const captureScreenshotOnce = async () => {
-    if (screenshotSaved || !opts.screenshot || !workbench) return;
-    await saveScreenshot(workbench, opts.screenshot);
-    screenshotSaved = true;
-  };
-
-  const cleanup = () => {
+  const cleanupSyncForSignal = () => {
     if (cleanedUp) return;
     cleanedUp = true;
     workbench?.close();
     infoview?.close();
-    for (const child of children.reverse()) {
-      try {
-        process.kill(-child.pid, "SIGTERM");
-      } catch {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // ignore
-        }
+    signalOwnedProcesses(children, userDataDir, "SIGTERM");
+    signalOwnedProcesses(children, userDataDir, "SIGKILL");
+    if (scratch) {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  };
+
+  const cleanupAsync = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    workbench?.close();
+    infoview?.close();
+    signalOwnedProcesses(children, userDataDir, "SIGTERM");
+    const termDeadline = performance.now() + 5000;
+    while (performance.now() < termDeadline && anyOwnedProcessAlive(children, userDataDir)) {
+      await sleep(100);
+    }
+    if (anyOwnedProcessAlive(children, userDataDir)) {
+      signalOwnedProcesses(children, userDataDir, "SIGKILL");
+      const killDeadline = performance.now() + 1500;
+      while (performance.now() < killDeadline && anyOwnedProcessAlive(children, userDataDir)) {
+        await sleep(100);
       }
     }
-    spawnSync("pkill", ["-f", `user-data-dir=${profile.userDataDir}`], { stdio: "ignore" });
-    rmSync(profile.scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (scratch) {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   };
 
-  const handleSignal = (signal, code) => {
-    log(`Received ${signal}, cleaning up...`);
-    cleanup();
-    process.exit(code);
+  const onSigInt = () => {
+    log("Received SIGINT, cleaning up...");
+    cleanupSyncForSignal();
+    process.exit(130);
   };
-  process.on("SIGINT", () => handleSignal("SIGINT", 130));
-  process.on("SIGTERM", () => handleSignal("SIGTERM", 143));
+  const onSigTerm = () => {
+    log("Received SIGTERM, cleaning up...");
+    cleanupSyncForSignal();
+    process.exit(143);
+  };
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
+  const captureScreenshot = async ({ allowError }) => {
+    if (screenshotSaved || !opts.screenshot) return;
+    try {
+      screenshotSaved = await saveScreenshot(workbench, opts.screenshot);
+    } catch (err) {
+      if (allowError) {
+        log("Warning: failed to save failure screenshot:", err.message);
+      } else {
+        throw err;
+      }
+    }
+  };
 
   try {
+    scratch = mkdtempSync(join(tmpdir(), "vbp-widget-vscode-"));
+    const profile = createIsolatedProfile(scratch, leanExt, { interactive: opts.interactive });
+    userDataDir = profile.userDataDir;
+
     if (opts.interactive) {
       const codeArgs = [
         `--user-data-dir=${profile.userDataDir}`,
         `--extensions-dir=${profile.extensionsDir}`,
-        "--disable-workspace-trust",
         "--new-window",
         "--wait",
         opts.workspace,
@@ -524,76 +865,96 @@ async function main() {
       if (opts.file) {
         codeArgs.push("--goto", `${opts.file}:${opts.line}:1`);
       }
+      const launch = buildWrappedLaunch(opts, codeExec, codeArgs, scratch);
       log("Launching interactive VS Code (close the window or press Ctrl-C to exit)...");
-      const child = spawn(opts.codeBin, codeArgs, { stdio: "inherit", env, detached: true });
-      children.push(child);
-      await new Promise((done, fail) => {
-        child.on("exit", done);
-        child.on("error", fail);
+      const child = spawn(launch.command, launch.args, {
+        cwd: opts.workspace,
+        stdio: "inherit",
+        detached: true,
       });
+      children.push(child);
+      const { settled } = attachProcessLifecycle(child, "Interactive VS Code");
+      const { code, signal } = await settled;
+      if (signal) {
+        throw new Error(`Interactive VS Code terminated by signal ${signal}`);
+      }
+      if (code !== 0) {
+        throw new Error(`Interactive VS Code exited with status ${code}`);
+      }
       return;
     }
 
-    if (needsXvfb) {
-      const display = pickFreeDisplay();
-      const xvfb = spawn("Xvfb", [display, "-screen", "0", "1920x1200x24"], {
-        stdio: "ignore",
-        detached: true,
-      });
-      children.push(xvfb);
-      env.DISPLAY = display;
-      await sleep(1000);
-      if (xvfb.exitCode !== null) {
-        throw new Error(`Xvfb exited immediately with status ${xvfb.exitCode} on display ${display}`);
-      }
-      log("Started Xvfb on", display);
-    }
-
-    const port = await findFreePort();
+    const deadlineMs = performance.now() + opts.timeoutSec * 1000;
     const codeArgs = [
       `--user-data-dir=${profile.userDataDir}`,
       `--extensions-dir=${profile.extensionsDir}`,
-      `--remote-debugging-port=${port}`,
+      "--remote-debugging-port=0",
       "--disable-workspace-trust",
       "--new-window",
+      "--wait",
       opts.workspace,
       "--goto",
       `${opts.file}:${opts.line}:1`,
     ];
-    const codeProc = spawn(opts.codeBin, codeArgs, { stdio: "ignore", env, detached: true });
+    const launch = buildWrappedLaunch(opts, codeExec, codeArgs, scratch);
+    const codeProc = spawn(launch.command, launch.args, {
+      cwd: opts.workspace,
+      stdio: ["ignore", "ignore", "pipe"],
+      detached: true,
+    });
     children.push(codeProc);
-    log("Launched headless VS Code on CDP port", port);
+    const launcher = attachProcessLifecycle(codeProc, "Headless VS Code");
+
+    const port = await readDevToolsPort(profile.userDataDir, deadlineMs, launcher.state);
+    log("Connected DevTools port from isolated profile:", port);
 
     let context = null;
     let lastInfoviewSnapshot = null;
+    let lastProgressLog = performance.now();
 
-    for (let attempt = 0; attempt < opts.timeoutSec; attempt++) {
-      await sleep(1000);
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`)
-        .then((res) => res.json())
-        .catch(() => []);
+    while (remainingMs(deadlineMs) > 0) {
+      if (launcher.state.spawnError) {
+        throw new Error(`VS Code launcher failed: ${launcher.state.spawnError.message}`);
+      }
+      if (launcher.state.exited) {
+        const detail = launcher.state.stderr();
+        throw new Error(
+          `VS Code launcher exited unexpectedly (code=${launcher.state.exitCode}, signal=${launcher.state.signal})` +
+            (detail ? `:\n${detail}` : "")
+        );
+      }
+
+      const targets = await fetchJsonWithDeadline(`http://127.0.0.1:${port}/json/list`, deadlineMs).catch(() => []);
+      if (workbench?.closed) {
+        workbench = null;
+      }
       const page = targets.find((target) => target.type === "page" && target.url.includes("workbench"));
       if (page && !workbench) {
-        workbench = await connectCdp(page).catch(() => null);
+        workbench = await connectCdp(page, deadlineMs).catch(() => null);
         if (workbench) log("Connected to VS Code workbench");
       }
 
       for (const target of targets.filter((t) => t.type === "iframe")) {
-        const client = await connectCdp(target).catch(() => null);
+        if (remainingMs(deadlineMs) <= 0) break;
+        const client = await connectCdp(target, deadlineMs).catch(() => null);
         if (!client) continue;
-        for (const id of client.contexts) {
+        for (const id of [...client.contexts]) {
+          if (remainingMs(deadlineMs) <= 0) break;
+          const probeBudget = Math.min(5000, remainingMs(deadlineMs));
           const probe = await client
             .eval(
               `(() => {
                 const text = document.body?.innerText ?? '';
-                const nodes = [...document.querySelectorAll('svg g.node')].length;
-                const warnings = [...document.querySelectorAll('p.warning')].map(p => p.textContent);
-                const hasInfoview = text.includes('Lean Infoview') || text.includes('Tactic state') ||
+                const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
+                const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
+                const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
+                const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
                   text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
-                  text.includes('Imports are out of date') || nodes > 0 || warnings.length > 0;
-                return { hasInfoview, nodes, warnings, snippet: text.slice(0, 600) };
+                  text.includes('Imports are out of date');
+                return { hasInfoview, hasPanel, nodes, warnings, snippet: text.slice(0, 600) };
               })()`,
-              id
+              id,
+              probeBudget
             )
             .catch(() => null);
 
@@ -605,10 +966,9 @@ async function main() {
             };
             if (probe.snippet.includes("Imports are out of date")) {
               client.close();
-              await captureScreenshotOnce();
               throw new Error(
                 "Lean language server reported 'Imports are out of date and must be rebuilt'. " +
-                  "Build the target first with scripts/lean-low-priority lake build (using the same LAKE_CACHE_DIR)."
+                  "Build the target first with scripts/lean-low-priority lake build."
               );
             }
             if (probe.nodes > 0) {
@@ -621,62 +981,75 @@ async function main() {
         if (client !== infoview) client.close();
         if (context) break;
       }
-      if (context) break;
+      if (context && workbench && !workbench.closed) break;
 
-      if (attempt > 0 && attempt % 15 === 0) {
-        log(`Waiting (${attempt}s)... lastInfoview:`, JSON.stringify(lastInfoviewSnapshot?.probe ?? null));
+      if (performance.now() - lastProgressLog >= 15000) {
+        lastProgressLog = performance.now();
+        log("Waiting for widget... lastInfoview:", JSON.stringify(lastInfoviewSnapshot?.probe ?? null));
       }
+      await sleep(Math.min(500, remainingMs(deadlineMs)));
     }
 
-    if (!context) {
+    if (!context || !infoview || infoview.closed) {
       log("FAILED to find rendered graph nodes. Last snapshot:", JSON.stringify(lastInfoviewSnapshot, null, 2));
-      await captureScreenshotOnce();
       throw new Error(`BlueprintGraph SVG nodes did not render within ${opts.timeoutSec}s`);
+    }
+    if (!workbench || workbench.closed) {
+      throw new Error("Connected to Infoview widget, but VS Code workbench CDP target is unavailable");
     }
 
     // Allow d3-graphviz initial layout/centering to settle.
-    await sleep(2000);
+    await sleep(1500);
 
-    const initial = await infoview.eval(
-      `(() => {
-        const nodes = [...document.querySelectorAll('svg g.node')].map(g => {
-          const a = g.querySelector('a');
-          const href = a ? (a.getAttribute('href') ?? a.getAttributeNS('http://www.w3.org/1999/xlink', 'href')) : null;
-          return {
-            title: g.querySelector('title')?.textContent ?? '',
-            label: g.querySelector('text')?.textContent?.trim() ?? '',
-            cursor: g.getAttribute('cursor') ?? g.style?.cursor ?? '',
-            href,
-          };
-        });
-        const warnings = [...document.querySelectorAll('p.warning')].map(p => p.textContent);
-        const hopButtons = [...document.querySelectorAll('.vbp-live-graph-btn')].map(b => ({
-          label: b.textContent?.trim() ?? '',
-          pressed: b.getAttribute('aria-pressed'),
-        }));
-        const summary = document.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
-        const gTransform = document.querySelector('svg g.graph')?.getAttribute('transform') ?? '';
-        return { nodes, warnings, hopButtons, summary, gTransform };
-      })()`,
-      context
-    );
+    const readGraphState = () =>
+      infoview.eval(
+        `(() => {
+          const panel = document.querySelector('.vbp-live-graph-panel');
+          const nodes = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].map(g => {
+            const a = g.querySelector('a');
+            const href = a ? (a.getAttribute('href') ?? a.getAttributeNS('http://www.w3.org/1999/xlink', 'href')) : null;
+            return {
+              title: g.querySelector('title')?.textContent ?? '',
+              label: g.querySelector('text')?.textContent?.trim() ?? '',
+              cursor: g.getAttribute('cursor') ?? g.style?.cursor ?? '',
+              href,
+            };
+          });
+          const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
+          const errorTexts = [...document.querySelectorAll('.vbp-live-graph-panel p')]
+            .filter(p => !p.classList.contains('warning'))
+            .map(p => p.textContent?.trim() ?? '')
+            .filter(Boolean);
+          const hopButtons = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].map(b => ({
+            label: b.textContent?.trim() ?? '',
+            pressed: b.getAttribute('aria-pressed'),
+          }));
+          const summary = panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
+          const gTransform = document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? '';
+          return { nodes, warnings, errorTexts, hopButtons, summary, gTransform };
+        })()`,
+        context
+      );
+
+    const initial = await readGraphState();
     log("Initial graph state:", JSON.stringify({
       nodeCount: initial.nodes.length,
       summary: initial.summary,
       warnings: initial.warnings,
+      errorTexts: initial.errorTexts,
       hopButtons: initial.hopButtons,
       sampleTitles: initial.nodes.slice(0, 10).map((n) => n.title),
     }));
 
     assert.ok(initial.nodes.length > 0, "at least one BlueprintGraph SVG node rendered");
+    assert.deepEqual(initial.errorTexts, [], "expected zero widget error messages");
     assert.ok(
       initial.nodes.every((n) => !n.href),
       `expected zero href attributes on SVG nodes, found: ${JSON.stringify(initial.nodes.filter((n) => n.href))}`
     );
+
     if (!opts.allowWarnings) {
-      const hasDiskManifest = existsSync(
-        join(opts.workspace, "_out", "site", "html-multi", "-verso-data", "blueprint-manifest.json")
-      );
+      const hasDiskManifest = MANIFEST_REL_PATHS.some((rel) => existsSync(join(opts.workspace, rel)));
       if (opts.noWarnings || hasDiskManifest) {
         assert.deepEqual(initial.warnings, [], "expected zero Infoview p.warning banners");
       } else {
@@ -690,6 +1063,7 @@ async function main() {
         );
       }
     }
+
     for (const expected of opts.expectNodes) {
       const match = initial.nodes.find((n) => n.title.includes(expected));
       assert.ok(
@@ -703,10 +1077,13 @@ async function main() {
       for (const pill of ["1", "2", "3", "All"]) {
         assert.ok(labels.includes(pill), `expected k-hop button '${pill}', found: ${JSON.stringify(labels)}`);
       }
-      for (const targetPill of ["1", "All", "2"]) {
+      const summaryMatch = /\((\d+)\s*\/\s*(\d+)\s+nodes\)/.exec(initial.summary);
+      const totalNodesFromSummary = summaryMatch ? Number.parseInt(summaryMatch[2], 10) : null;
+
+      const clickHopAndWait = async (targetPill, predicate, description) => {
         const clickedPill = await infoview.eval(
           `(() => {
-            const btn = [...document.querySelectorAll('.vbp-live-graph-btn')].find(
+            const btn = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].find(
               b => (b.textContent?.trim() ?? '') === ${JSON.stringify(targetPill)}
             );
             if (!btn) return false;
@@ -716,38 +1093,74 @@ async function main() {
           context
         );
         assert.ok(clickedPill, `clicked k-hop button '${targetPill}'`);
-        await sleep(1000);
-        const hopState = await infoview.eval(
-          `(() => {
-            const nodes = document.querySelectorAll('svg g.node').length;
-            const active = [...document.querySelectorAll('.vbp-live-graph-btn')]
-              .filter(b => b.getAttribute('aria-pressed') === 'true')
-              .map(b => b.textContent?.trim() ?? '');
-            return { nodes, active };
-          })()`,
-          context
+
+        let state = null;
+        const pollDeadline = performance.now() + 10000;
+        while (performance.now() < pollDeadline) {
+          await sleep(250);
+          state = await readGraphState();
+          const active = state.hopButtons
+            .filter((b) => b.pressed === "true")
+            .map((b) => b.label);
+          if (active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
+            log(`After clicking hop '${targetPill}':`, JSON.stringify({
+              nodes: state.nodes.length,
+              summary: state.summary,
+              active,
+            }));
+            return state;
+          }
+        }
+        assert.fail(
+          `Hop '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
+            nodes: state?.nodes.length,
+            summary: state?.summary,
+            errorTexts: state?.errorTexts,
+            active: state?.hopButtons.filter((b) => b.pressed === "true").map((b) => b.label),
+          })}`
         );
-        log(`After clicking hop '${targetPill}':`, JSON.stringify(hopState));
-        assert.ok(hopState.nodes > 0, `SVG graph still rendered after clicking '${targetPill}'`);
-        assert.ok(
-          hopState.active.includes(targetPill),
-          `expected hop button '${targetPill}' to have aria-pressed=true, active: ${JSON.stringify(hopState.active)}`
-        );
-      }
+      };
+
+      await clickHopAndWait("1", (s) => s.nodes.length > 0, "rendered >= 1 node");
+      await clickHopAndWait("3", (s) => s.nodes.length > 0, "rendered >= 1 node");
+      await clickHopAndWait(
+        "All",
+        (s) =>
+          totalNodesFromSummary !== null
+            ? s.nodes.length === totalNodesFromSummary
+            : s.nodes.length >= initial.nodes.length,
+        totalNodesFromSummary !== null
+          ? `rendered all ${totalNodesFromSummary} nodes`
+          : `rendered >= ${initial.nodes.length} nodes`
+      );
+      await clickHopAndWait(
+        "2",
+        (s) =>
+          opts.usingDefaultFixture || totalNodesFromSummary !== null
+            ? s.nodes.length === initial.nodes.length
+            : s.nodes.length > 0,
+        `returned to initial 2-hop count (${initial.nodes.length})`
+      );
     }
 
     if (opts.clickNode !== null) {
-      const targetNode = initial.nodes.find((n) => n.title.includes(opts.clickNode));
+      const currentState = await readGraphState();
+      const targetNode = currentState.nodes.find((n) => n.title.includes(opts.clickNode));
       assert.ok(targetNode, `cannot click '${opts.clickNode}': node not found in SVG`);
       assert.equal(targetNode.cursor, "pointer", `clickable node '${opts.clickNode}' should have pointer cursor`);
 
-      const posBefore = await workbench.eval("document.getElementById('status.editor.selection')?.innerText ?? ''");
-      const tabBefore = await workbench.eval("document.querySelector('.tab.active .label-name')?.textContent ?? ''");
-      log("Before click:", { tabBefore, posBefore });
+      const readWorkbenchCursor = () =>
+        workbench.eval(`(() => ({
+          tab: document.querySelector('.tab.active .label-name')?.textContent ?? '',
+          selection: document.getElementById('status.editor.selection')?.innerText ?? '',
+        }))()`);
+
+      const before = await readWorkbenchCursor();
+      log("Before click:", before);
 
       const dispatched = await infoview.eval(
         `(() => {
-          const g = [...document.querySelectorAll('svg g.node')].find(
+          const g = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].find(
             el => (el.querySelector('title')?.textContent ?? '').includes(${JSON.stringify(opts.clickNode)})
           );
           if (!g) return false;
@@ -758,45 +1171,54 @@ async function main() {
       );
       assert.ok(dispatched, `dispatched click event on node '${opts.clickNode}'`);
 
-      let posAfter = posBefore;
-      let tabAfter = tabBefore;
+      const matchesJumpExpectations = (cur) => {
+        const changed = cur.tab !== before.tab || cur.selection !== before.selection;
+        if (!changed) return false;
+        if (opts.expectJumpTab !== null && cur.tab !== opts.expectJumpTab) return false;
+        if (opts.expectJumpLine !== null) {
+          const match = /Ln (\d+),/.exec(cur.selection);
+          if (!match) return false;
+          const actualLine = Number.parseInt(match[1], 10);
+          if (actualLine < opts.expectJumpLine.min || actualLine > opts.expectJumpLine.max) return false;
+        }
+        return true;
+      };
+
+      let after = before;
       for (let i = 0; i < 40; i++) {
         await sleep(250);
-        posAfter = await workbench.eval("document.getElementById('status.editor.selection')?.innerText ?? ''");
-        tabAfter = await workbench.eval("document.querySelector('.tab.active .label-name')?.textContent ?? ''");
-        if (opts.expectJumpTab !== null) {
-          if (tabAfter === opts.expectJumpTab) break;
-        } else if (posAfter !== posBefore) {
-          break;
-        }
+        after = await readWorkbenchCursor();
+        if (matchesJumpExpectations(after)) break;
       }
-      log("After click:", { tabAfter, posAfter });
+      log("After click:", after);
 
+      assert.ok(
+        after.tab !== before.tab || after.selection !== before.selection,
+        `clicking graph node '${opts.clickNode}' did not move editor cursor or active tab (stayed at ${JSON.stringify(after)})`
+      );
       if (opts.expectJumpTab !== null) {
-        assert.equal(tabAfter, opts.expectJumpTab, `expected active tab '${opts.expectJumpTab}', got '${tabAfter}'`);
+        assert.equal(after.tab, opts.expectJumpTab, `expected active tab '${opts.expectJumpTab}', got '${after.tab}'`);
       }
       if (opts.expectJumpLine !== null) {
-        const match = /Ln (\d+),/.exec(posAfter);
-        assert.ok(match, `could not parse line number from status bar selection: '${posAfter}'`);
+        const match = /Ln (\d+),/.exec(after.selection);
+        assert.ok(match, `could not parse line number from status bar selection: '${after.selection}'`);
         const actualLine = Number.parseInt(match[1], 10);
         assert.ok(
           actualLine >= opts.expectJumpLine.min && actualLine <= opts.expectJumpLine.max,
-          `expected cursor line in [${opts.expectJumpLine.min}, ${opts.expectJumpLine.max}], got Ln ${actualLine} ('${posAfter}')`
+          `expected cursor line in [${opts.expectJumpLine.min}, ${opts.expectJumpLine.max}], got Ln ${actualLine} ('${after.selection}')`
         );
-      } else if (opts.expectJumpTab === null) {
-        assert.notEqual(posAfter, posBefore, "clicking graph node moved editor cursor");
       }
 
       // Let centering animation settle before capturing screenshot.
       await sleep(1500);
       const gTransformAfter = await infoview.eval(
-        "document.querySelector('svg g.graph')?.getAttribute('transform') ?? ''",
+        `document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? ''`,
         context
       );
       log("Graph transform before -> after click:", initial.gTransform, "->", gTransformAfter);
     }
 
-    await captureScreenshotOnce();
+    await captureScreenshot({ allowError: false });
 
     log("Infoview exceptions:", infoview.errors);
     if (infoview.console.length > 0) {
@@ -805,22 +1227,29 @@ async function main() {
     assert.deepEqual(infoview.errors, [], "expected zero uncaught runtime exceptions in Infoview");
     console.log("VS CODE WIDGET SMOKE TEST: PASS");
   } catch (err) {
-    await captureScreenshotOnce();
+    await captureScreenshot({ allowError: true });
     throw err;
   } finally {
-    cleanup();
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+    await cleanupAsync();
   }
 }
 
-main().catch((err) => {
-  if (err instanceof UsageError) {
-    console.error(`Error: ${err.message}\n\nRun with --help for usage.`);
-    process.exit(err.exitCode);
-  }
-  if (err instanceof PreflightError) {
-    console.error(`Preflight error: ${err.message}`);
-    process.exit(err.exitCode);
-  }
-  console.error(err);
-  process.exit(1);
-});
+const isEntrypoint =
+  typeof process.argv[1] === "string" && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  main().catch((err) => {
+    if (err instanceof UsageError) {
+      console.error(`Error: ${err.message}\n\nRun with --help for usage.`);
+      process.exit(err.exitCode);
+    }
+    if (err instanceof PreflightError) {
+      console.error(`Preflight error: ${err.message}`);
+      process.exit(err.exitCode);
+    }
+    console.error(err);
+    process.exit(1);
+  });
+}

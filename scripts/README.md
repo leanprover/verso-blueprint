@@ -103,8 +103,8 @@ script map, not a second command reference.
   Thin wrapper for `python3 -m scripts.blueprint_reference_harness validate`.
 - `check-widget-vscode.sh`
   Thin wrapper for `tests/integration/check_widget_vscode.mjs` that runs an
-  isolated headless (Xvfb) or `--interactive` VS Code + Lean 4 Infoview check
-  for `BlueprintGraph` with `scripts/with-blueprint-lake-cache` pre-wired.
+  isolated headless (`xvfb-run`) or `--interactive` VS Code + Lean 4 Infoview
+  check for `BlueprintGraph` with `scripts/with-blueprint-lake-cache` pre-wired.
 - `lean-low-priority`
   Small wrapper that lowers scheduler priority for long Lean/Lake commands and
   runs them through the shared Blueprint Lake artifact-cache environment.

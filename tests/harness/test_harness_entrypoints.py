@@ -295,6 +295,10 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         cases = [
             (["--no-such-flag"], "Unknown argument"),
             (["--line", "0"], "positive integer"),
+            (["--line", "99999999999999999999"], "out of safe range"),
+            (["--expect-node", "--no-warnings"], "Missing or invalid value"),
+            (["--no-warnings", "--allow-warnings"], "cannot be combined"),
+            (["--interactive", "--screenshot", "/tmp/x.png"], "Headless-only option"),
             (["--workspace", str(PACKAGE_ROOT)], "--file is required"),
             (["--file", "tests/VersoBlueprintTests/BlueprintWidget.lean", "--expect-jump-line", "37"], "require --click-node"),
             (["--click-node", "foo", "--expect-jump-line", "40-30"], "must be <="),
@@ -305,18 +309,35 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, msg=result.stderr)
                 self.assertIn(expected_stderr, result.stderr)
 
-    def test_check_widget_vscode_preflight_reports_missing_prerequisites(self) -> None:
+    def test_check_widget_vscode_preflight_and_launcher_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
             missing_code = self.run_command(
                 [
                     "bash",
                     "scripts/check-widget-vscode.sh",
                     "--code-bin",
-                    str(Path(tmp) / "missing-code"),
+                    str(tmp_path / "missing-code"),
                 ]
             )
             self.assertEqual(missing_code.returncode, 1, msg=missing_code.stderr)
-            self.assertIn("VS Code executable not found", missing_code.stderr)
+            self.assertIn("not found or not executable", missing_code.stderr)
+
+            non_exec = tmp_path / "not-executable-code"
+            non_exec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            non_exec.chmod(0o644)
+            non_exec_res = self.run_command(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--code-bin",
+                    str(non_exec),
+                ],
+                env={**os.environ, "TMPDIR": str(tmp_path)},
+            )
+            self.assertEqual(non_exec_res.returncode, 1, msg=non_exec_res.stderr)
+            self.assertIn("not found or not executable", non_exec_res.stderr)
+            self.assertEqual(list(tmp_path.glob("vbp-widget-vscode-*")), [])
 
             missing_ext = self.run_command(
                 [
@@ -325,11 +346,111 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
                     "--code-bin",
                     "/bin/sh",
                     "--extensions-dir",
-                    tmp,
+                    str(tmp_path),
                 ]
             )
             self.assertEqual(missing_ext.returncode, 1, msg=missing_ext.stderr)
             self.assertIn("leanprover.lean4-", missing_ext.stderr)
+
+            # Interactive mode must propagate non-zero launcher exit codes and clean up temp profiles.
+            ext_root = tmp_path / "exts"
+            ext_dir = ext_root / "leanprover.lean4-0.0.100"
+            ext_dir.mkdir(parents=True)
+            (ext_dir / "package.json").write_text(
+                '{"publisher":"leanprover","name":"lean4","version":"0.0.100"}\n',
+                encoding="utf-8",
+            )
+            fail_interactive = self.run_command(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--interactive",
+                    "--no-lake-cache",
+                    "--code-bin",
+                    "/bin/false",
+                    "--extensions-dir",
+                    str(ext_root),
+                ],
+                env={**os.environ, "DISPLAY": ":0", "TMPDIR": str(tmp_path)},
+            )
+            self.assertNotEqual(fail_interactive.returncode, 0, msg=fail_interactive.stdout + fail_interactive.stderr)
+            self.assertIn("exited with status 1", fail_interactive.stderr)
+            self.assertEqual(list(tmp_path.glob("vbp-widget-vscode-*")), [])
+
+    def test_check_widget_vscode_extension_sorting_and_cdp_client(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_root = Path(tmp) / "exts"
+            for ver in ("0.0.99", "0.0.100", "0.0.10"):
+                d = ext_root / f"leanprover.lean4-{ver}"
+                d.mkdir(parents=True)
+                (d / "package.json").write_text(
+                    f'{{"publisher":"leanprover","name":"lean4","version":"{ver}"}}\n',
+                    encoding="utf-8",
+                )
+            # Non-extension file matching prefix should be ignored.
+            (ext_root / "leanprover.lean4-9.9.9").write_text("not a dir", encoding="utf-8")
+
+            script = r"""
+import assert from "node:assert/strict";
+import { findLeanExtension, connectCdp, resolveDefaultFixtureSpec } from "./tests/integration/check_widget_vscode.mjs";
+
+const ext = findLeanExtension(process.env.TEST_EXT_ROOT);
+assert.equal(ext.version, "0.0.100", `Expected numeric sort to pick 0.0.100, got ${ext.version}`);
+
+const spec = resolveDefaultFixtureSpec("./tests/VersoBlueprintTests/BlueprintWidget.lean");
+assert.ok(spec.startLine > 1 && spec.jumpRange.min <= spec.jumpRange.max);
+
+// Mock WebSocket transport to verify CDP protocol errors, context clearing, and socket cleanup.
+let closedSockets = 0;
+class FakeWebSocket {
+  constructor(url) {
+    this.url = url;
+    setTimeout(() => this.onopen?.(), 5);
+  }
+  send(raw) {
+    const msg = JSON.parse(raw);
+    if (this.url.includes("fail-enable")) {
+      setTimeout(() => this.onmessage?.({
+        data: JSON.stringify({ id: msg.id, error: { code: -32000, message: "enable rejected" } }),
+      }), 5);
+      return;
+    }
+    if (msg.method === "Runtime.enable") {
+      setTimeout(() => {
+        this.onmessage?.({ data: JSON.stringify({ method: "Runtime.executionContextCreated", params: { context: { id: 7 } } }) });
+        this.onmessage?.({ data: JSON.stringify({ id: msg.id, result: {} }) });
+      }, 5);
+    } else if (msg.method === "Runtime.evaluate") {
+      setTimeout(() => {
+        this.onmessage?.({ data: JSON.stringify({ id: msg.id, error: { code: -32000, message: "Cannot find context" } }) });
+      }, 5);
+    }
+  }
+  close() {
+    closedSockets += 1;
+    this.onclose?.();
+  }
+}
+globalThis.WebSocket = FakeWebSocket;
+
+await assert.rejects(
+  connectCdp({ url: "fail-enable", webSocketDebuggerUrl: "ws://fail-enable" }, performance.now() + 2000),
+  /DevTools Runtime\.enable error: enable rejected/
+);
+assert.ok(closedSockets >= 1, "Failed Runtime.enable must close socket");
+
+const client = await connectCdp({ url: "ok", webSocketDebuggerUrl: "ws://ok" }, performance.now() + 2000);
+assert.ok(client.contexts.has(7));
+await assert.rejects(client.eval("1+1", 7), /DevTools Runtime\.evaluate error: Cannot find context/);
+// Trigger executionContextsCleared directly through message handler check via close cleanup:
+client.close();
+assert.equal(client.closed, true);
+"""
+            result = self.run_command(
+                ["node", "--input-type=module", "-e", script],
+                env={**os.environ, "TEST_EXT_ROOT": str(ext_root)},
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
