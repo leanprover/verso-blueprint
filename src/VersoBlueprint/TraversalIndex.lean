@@ -17,6 +17,7 @@ import VersoBlueprint.PreviewCache
 import VersoBlueprint.Relation
 import VersoBlueprint.Resolve
 import VersoBlueprint.ForeignCode
+import VersoBlueprint.DeclSnippet
 import VersoBlueprint.Source.Data
 
 /-!
@@ -424,15 +425,38 @@ def lookup? (state : TraverseState) (decl : Name) : Option Informal.ExternalDecl
 
 end ExternalDeclHtml
 
+namespace ExternalDeclSnippets
+
+def stateKey : Name := `Informal.externalDeclSnippets
+
+/-- Replace the `ExternalDeclSnippets` state entry with `store`, clearing any
+entries left by a prior model (including when `store` is empty). -/
+def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternalDeclSnippets) :
+    TraverseState :=
+  state.set stateKey (toJson store) (by decide)
+
+def load (state : TraverseState) : Informal.DeclSnippet.RenderExternalDeclSnippets :=
+  match (state.get? (α := Lean.Json) stateKey).bind Except.toOption with
+  | some json => (fromJson? json).toOption.getD {}
+  | none => {}
+
+def lookupLocator? (state : TraverseState) (decl : Name) :
+    Option VersoBlueprint.DeclSnippet.DeclSnippetLocator :=
+  (load state).lookupLocator? decl
+
+end ExternalDeclSnippets
+
 /-- Install the shared rendering inputs for Manual documents and widget previews. -/
 def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderNode)
     (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
     (projectPreludeChunks : Array String)
-    (externalDeclHtml : Informal.RenderExternalDeclHtml := {}) : TraverseState :=
+    (externalDeclHtml : Informal.RenderExternalDeclHtml := {})
+    (externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}) : TraverseState :=
   let state := Informal.Math.installProjectPrelude state projectPreludeChunks
   let state := Nodes.install state nodes
   let state := DocstringBlocks.install state docstringBlocks
-  ExternalDeclHtml.install state externalDeclHtml
+  let state := ExternalDeclHtml.install state externalDeclHtml
+  ExternalDeclSnippets.install state externalDeclSnippets
 
 /- Project overviews captured alongside the shared rendering nodes. -/
 namespace RenderOverviews

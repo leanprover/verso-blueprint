@@ -599,6 +599,8 @@ def manifestFilename : String := "blueprint-manifest.json"
 
 def htmlCacheFilename : String := "blueprint-html-cache.json"
 
+def declSnippetSubdir : String := "snippets"
+
 /--
 Internal schema marker for generated Blueprint manifests.
 
@@ -606,7 +608,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 26
+def manifestInternalSchemaVersion : Nat := 27
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -877,6 +879,8 @@ structure Entry extends Informal.BlockMetadata where
   defaultPreview : Bool := false
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
+  /-- Locator for this external Lean declaration's revisioned snippet chunk, if captured. -/
+  declSnippet : Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := none
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
   The manifest builder populates it; `issueUrl` stays authoritative, and an entry
@@ -1014,6 +1018,8 @@ structure File where
   graphs : Array Informal.Graph.GraphData := #[]
   /-- Original source documents referenced by source provenance entries. -/
   sourceDocuments : Array Informal.Source.Document := #[]
+  /-- Project-wide TeX macro prelude shared by math formulas in this site. -/
+  texPrelude : String := ""
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-
@@ -1173,6 +1179,11 @@ structure Files where private mk ::
   this cache with `manifest` by preview key when they need presentation data.
   -/
   htmlCache : HtmlCache.File := {}
+  /--
+  Revisioned, VIR `json-safe-v1`-encoded declaration snippet chunks referenced
+  by `Entry.declSnippet` locators, written under `-verso-data/snippets/`.
+  -/
+  declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
 deriving Repr
 
 /--
@@ -2509,6 +2520,10 @@ private def leanCodePreviewManifestEntry
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
     codeData := (resolveManifestCodeRenderErrors state panel.facts).nonempty?
+    declSnippet :=
+      match entry.source with
+      | .inlineBlocks .. => none
+      | .externalDecl decl => Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical
   }
 
 private def buildLeanCodeEntries
@@ -2816,8 +2831,9 @@ def buildPreviewDataFiles
     else match TraversalIndex.RenderOverviews.required state `frontier with
       | .ok frontier => pure frontier
       | .error message => throw (IO.userError message)
+  let texPrelude := (Informal.Math.projectPrelude? state).getD ""
   let manifest : File := {
-    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier
+    nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
     groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
     match node.defaultKey? with
@@ -2854,9 +2870,15 @@ def buildPreviewDataFiles
   let htmlCache : HtmlCache.File := {
     entries := resolvedEntries
     hoverDocs := hoverDocs.qsort (fun a b => a.id < b.id)
-    texPrelude := (Informal.Math.projectPrelude? state).getD ""
+    texPrelude
   }
-  pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache
+  let referencedChunks := previews.foldl (init := ({} : Std.HashSet String)) fun acc entry =>
+    match entry.declSnippet with
+    | some loc => acc.insert loc.chunkName
+    | none => acc
+  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.load state).chunks.filter fun c =>
+    referencedChunks.contains c.chunkName
+  pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks
 
 private def dumpPreviewDataJson
     (select : Files → Json)
@@ -2948,6 +2970,7 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   let countSummary :=
     s!"{files.manifest.previews.size} previews, " ++
     s!"{files.htmlCache.entries.size} HTML cache entries, " ++
+    s!"{files.declSnippetChunks.size} declaration snippet chunks, " ++
     s!"{files.manifest.sourceDocuments.size} source documents, " ++
     s!"{files.manifest.graphs.size} graphs"
   logBuildProgress cfg.verbose s!"{modeDescription} preview data contains {countSummary}"
@@ -2957,6 +2980,11 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     IO.FS.createDirAll dataDir
     IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
     IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
+    if !files.declSnippetChunks.isEmpty then
+      let snippetDir := dataDir / declSnippetSubdir
+      IO.FS.createDirAll snippetDir
+      for chunk in files.declSnippetChunks do
+        IO.FS.writeFile (snippetDir / chunk.chunkName) chunk.json
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint runtime modules" <|
     writeBlueprintRuntimeModules dataDir
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|

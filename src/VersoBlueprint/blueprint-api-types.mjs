@@ -317,11 +317,22 @@
  */
 
 /**
+ * Manifest locator pointing an external Lean declaration to its revisioned
+ * VIR `json-safe-v1` snippet chunk under `-verso-data/snippets/`.
+ *
+ * @typedef {Object} BlueprintDeclSnippetLocator
+ * @property {string} chunkName Content-hashed chunk filename under `-verso-data/snippets/`.
+ * @property {string} revision Content revision hash (FNV-1a 64-bit hex) of the encoded chunk JSON.
+ * @property {string} recordKey Canonical declaration record key inside the chunk's `records` array.
+ */
+
+/**
  * Semantic manifest entry emitted for a rendered Blueprint preview or a
  * source-backed external-markup node.
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
+ * @property {BlueprintDeclSnippetLocator|null} declSnippet Locator for this external Lean declaration's revisioned snippet chunk, if captured.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.
@@ -646,13 +657,14 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {26} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {27} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.
  * @property {BlueprintGraphData[]} graphs Finalized dependency graph payloads.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
+ * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.
  */
 
 /**

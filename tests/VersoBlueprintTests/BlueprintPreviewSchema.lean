@@ -150,13 +150,15 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 26 &&
+        manifestInternalSchemaVersion == 27 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
         fileProps.contains "previews" &&
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&
+        fileProps.contains "texPrelude" &&
+        defs.contains "VersoBlueprint.DeclSnippet.DeclSnippetLocator" &&
         entryProps.contains "key" &&
         entryProps.contains "targetKind" &&
         entryProps.contains "label" &&
@@ -181,6 +183,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !useRefProps.contains "intents" &&
         entryProps.contains "leanCodePreviewKeys" &&
         entryProps.contains "codeData" &&
+        entryProps.contains "declSnippet" &&
         entryProps.contains "foldProofBlock" &&
         entryProps.contains "foldCodeBlock" &&
         entryProps.contains "externalMarkup" &&

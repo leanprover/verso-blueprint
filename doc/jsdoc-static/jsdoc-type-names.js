@@ -47,6 +47,7 @@
     "BlueprintRealizationView",
     "BlueprintRealizationDisplay",
     "BlueprintCodeData",
+    "BlueprintDeclSnippetLocator",
     "BlueprintManifestEntry",
     "BlueprintHtmlCacheEntry",
     "BlueprintFrontierAction",

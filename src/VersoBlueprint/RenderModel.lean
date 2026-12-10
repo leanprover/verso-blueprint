@@ -28,6 +28,7 @@ structure RenderModel where
   frontier : Frontier.Snapshot := {}
   docstringBlocks : Realizations.Capture.RenderDocstrings := {}
   externalDeclHtml : RenderExternalDeclHtml := {}
+  externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}
   projectTexPreludeChunks : Array String := #[]
 deriving Inhabited, FromJson, ToJson
 
@@ -43,6 +44,7 @@ def RenderModel.fromJsonString! (serialized : String) : RenderModel :=
 elab "blueprint_render_model%" : term => do
   Environment.reportImportedConflicts
   let externalDeclHtml ← checkedExternalDeclHtmlStore
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore
   let env ← getEnv
   let state := Environment.informalExt.getState env
   let snapshot ← Realizations.Capture.capture
@@ -71,6 +73,7 @@ elab "blueprint_render_model%" : term => do
     frontier := snapshot.frontier
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclHtml
+    externalDeclSnippets
     projectTexPreludeChunks }
   let serialized := (toJson model).compress
   Lean.Elab.Term.elabTerm (← `(RenderModel.fromJsonString! $(quote serialized))) none
@@ -83,7 +86,7 @@ def RenderModel.resolveStatementBlocks? (model : RenderModel) (ref : StatementBl
 /-- Initialize the same node registry later completed by document traversal. -/
 def RenderModel.install (model : RenderModel) (state : TraverseState) : TraverseState :=
   let state := TraversalIndex.installRenderSources state model.nodes model.docstringBlocks
-    model.projectTexPreludeChunks model.externalDeclHtml
+    model.projectTexPreludeChunks model.externalDeclHtml model.externalDeclSnippets
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
   TraversalIndex.RenderOverviews.saveData state `frontier model.frontier

@@ -4,7 +4,9 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint
 import VersoBlueprint.DeclSnippet
+import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.SorryImport.Provider
 
 namespace Verso.VersoBlueprintTests.DeclSnippet
@@ -250,6 +252,96 @@ private def declSnippetProducerTests : MetaM Unit := do
   if (validateManualChunk { chunk with records := #[("wrong.key", defSnip)] }).isOk then
     throwError "expected validateManualChunk to reject mismatched record key"
 
+  -- 11. Pure `mergeDeclPayloads` + `packDeclPayloads` equivalence & order-invariance
+  let mut singlePayloads : Array (Name × ManualDeclPayload) := #[]
+  for (n, ci) in batch do
+    let .ok p ← Informal.DeclSnippet.captureDeclPayload n ci
+      | throwError "single capture failed for {n}"
+    singlePayloads := singlePayloads.push (n, p)
+  let .ok mergedChunk := Informal.DeclSnippet.mergeDeclPayloads singlePayloads
+    | throwError "mergeDeclPayloads failed"
+  checkChunkRoundTrip "merged-decl-chunk" mergedChunk
+  unless mergedChunk.records.size == batchNames.size &&
+      mergedChunk.exports.tokens.size < sumSingleTokens do
+    throwError "expected mergeDeclPayloads deduplication ({mergedChunk.exports.tokens.size} < {sumSingleTokens})"
+  let .ok (pPackedA, pLocsA) := Informal.DeclSnippet.packDeclPayloads singlePayloads (maxDeclsPerChunk := 2)
+    | throwError "packDeclPayloads A failed"
+  let .ok (pPackedB, pLocsB) := Informal.DeclSnippet.packDeclPayloads singlePayloads.reverse (maxDeclsPerChunk := 2)
+    | throwError "packDeclPayloads B failed"
+  unless pPackedA.size == 3 && pLocsA.size == batchNames.size &&
+      pPackedA == pPackedB && pLocsA == pLocsB do
+    throwError "packDeclPayloads must be deterministic and order-invariant"
+  for (a, b) in pPackedA.zip packedA do
+    unless a.chunk.records.size == b.chunk.records.size &&
+        a.chunk.records.map (·.1) == b.chunk.records.map (·.1) do
+      throwError "packDeclPayloads chunk {a.chunkName} record keys differed from packDeclChunks"
+
+  -- 12. `ExternalDeclSnippetState` deduplicates matching modules and detects conflicts
+  let state0 : Informal.ExternalDeclSnippetState := {}
+  let state1 := state0.insert { decl := ``Fixtures.sampleDef, moduleName := `ModA, payload := defPayload }
+  let state2 := state1.insert { decl := ``Fixtures.sampleDef, moduleName := `ModB, payload := defPayload }
+  let state3 := state2.insert { decl := ``Fixtures.sampleDef, moduleName := `ModC, payload := defPayload }
+  unless (state3.groups.getD ``Fixtures.sampleDef #[]).size == 1 do
+    throwError "matching payloads across modules should collapse into one bucket"
+  let mutatedPayload : ManualDeclPayload := { defPayload with snippet := { defSnip with bodyHidden := !defSnip.bodyHidden } }
+  let conflicted := state2.insert { decl := ``Fixtures.sampleDef, moduleName := `ModZ, payload := mutatedPayload }
+  unless (conflicted.groups.getD ``Fixtures.sampleDef #[]).size == 2 do
+    throwError "conflicting payloads across modules should create a second bucket"
+
 #eval declSnippetProducerTests
+
+-- 13. End-to-end `registerExternalRef` → `RenderModel` → `PreviewManifest` chunk emission
+tex_prelude "\\newcommand{\\DeclSnipMacro}{\\mathbb{N}}"
+
+@[blueprint "decl_snippet_manifest_thm"]
+theorem declSnippetManifestThm : Fixtures.sampleDef = 0 := rfl
+
+section ManifestDoc
+open Informal
+
+#docs (Verso.Genre.Manual) declSnippetManifestDoc "Declaration snippet manifest test" :=
+:::::::
+
+:::theorem "decl_snippet_manifest_thm"
+Uses $\DeclSnipMacro$.
+:::
+
+:::::::
+
+end ManifestDoc
+
+def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
+
+#eval show IO Unit from do
+  let impls := declSnippetManifestModel.withExtensions extension_impls%
+  let (_, state) ← Informal.traverseManualBlocks declSnippetManifestDoc.toPart.content impls
+    (fun msg => throw <| IO.userError msg)
+  let files ← Informal.PreviewManifest.buildPreviewDataFiles impls
+    (fun msg => throw <| IO.userError msg)
+    (Informal.PreviewManifest.PreparedPreviewState.prepare state)
+  unless (files.manifest.texPrelude.splitOn "\\DeclSnipMacro").length > 1 do
+    throw <| IO.userError s!"expected manifest.texPrelude to contain \\DeclSnipMacro, got: {files.manifest.texPrelude}"
+  let expectedDecl := (``declSnippetManifestThm).toString
+  let declEntries := files.manifest.previews.filter (·.targetKind == .leanDecl)
+  let some declEntry := declEntries.find? (·.label == ``declSnippetManifestThm)
+    | throw <| IO.userError s!"missing .leanDecl manifest entry for {expectedDecl}"
+  let some loc := declEntry.declSnippet
+    | throw <| IO.userError s!"expected declSnippet locator on .leanDecl entry for {expectedDecl}"
+  unless loc.recordKey == expectedDecl && loc.chunkName.startsWith "decls-" && loc.chunkName.endsWith ".json" do
+    throw <| IO.userError s!"unexpected declSnippet locator: {repr loc}"
+  let blockEntries := files.manifest.previews.filter (·.targetKind == .block)
+  unless !blockEntries.isEmpty && blockEntries.all (·.declSnippet.isNone) do
+    throw <| IO.userError "expected .block manifest entries to have declSnippet = none"
+  let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
+    | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
+  unless emittedChunk.revision == loc.revision &&
+      contentRevisionHex emittedChunk.json == loc.revision do
+    throw <| IO.userError "emitted chunk revision mismatch"
+  unless (Json.parse emittedChunk.json).isOk && (emittedChunk.json.splitOn expectedDecl).length > 1 do
+    throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
+  -- Verify `files.declSnippetChunks` only contains chunks referenced by manifest entries
+  let referencedNames := files.manifest.previews.filterMap (·.declSnippet.map (·.chunkName))
+  unless files.declSnippetChunks.all (fun c => referencedNames.contains c.chunkName) do
+    throw <| IO.userError "unreferenced snippet chunk was emitted"
 
 end Verso.VersoBlueprintTests.DeclSnippet

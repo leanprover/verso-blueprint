@@ -8,6 +8,7 @@ import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.ProvedStatus
 import VersoBlueprint.ExternalDeclRender
+import VersoBlueprint.DeclSnippet
 import VersoBlueprint.ExternalModuleSource
 import VersoBlueprint.Git
 import VersoBlueprint.RuntimeCache
@@ -720,17 +721,38 @@ structure ExternalDeclHtmlState where
   groups : NameMap (Array (ExternalDeclRenderedHtml × Array Name)) := {}
 deriving Inhabited
 
+private def insertCanonicalDeclBucket [BEq α]
+    (groups : NameMap (Array (α × Array Name))) (decl moduleName : Name) (payload : α) :
+    NameMap (Array (α × Array Name)) := Id.run do
+  let decl := decl.eraseMacroScopes
+  let buckets := groups.getD decl #[]
+  for h : idx in [:buckets.size] do
+    let (existing, mods) := buckets[idx]
+    if existing == payload then
+      let mods := if mods.contains moduleName then mods else mods.push moduleName
+      return groups.insert decl (buckets.set idx (existing, mods))
+  return groups.insert decl (buckets.push (payload, #[moduleName]))
+
+private def collectCanonicalDeclConflicts
+    (groups : NameMap (Array (α × Array Name))) : Array ExternalDeclHtmlConflict := Id.run do
+  let mut conflicts : Array ExternalDeclHtmlConflict := #[]
+  for (decl, buckets) in groups.toArray do
+    if buckets.size > 1 then
+      let reps := buckets.filterMap (fun (_, mods) =>
+        (mods.qsort (fun a b => a.toString < b.toString))[0]?)
+        |>.qsort (fun a b => a.toString < b.toString)
+      if h : reps.size > 1 then
+        let anchor := reps[0]
+        for idx in [1:reps.size] do
+          conflicts := conflicts.push { decl, firstModule := anchor, secondModule := reps[idx]! }
+  return conflicts.qsort fun a b =>
+    if a.decl.toString != b.decl.toString then a.decl.toString < b.decl.toString
+    else if a.firstModule.toString != b.firstModule.toString then a.firstModule.toString < b.firstModule.toString
+    else a.secondModule.toString < b.secondModule.toString
+
 def ExternalDeclHtmlState.insert (state : ExternalDeclHtmlState)
-    (entry : ExternalDeclHtmlEntry) : ExternalDeclHtmlState := Id.run do
-  let decl := entry.decl.eraseMacroScopes
-  let buckets := state.groups.getD decl #[]
-  for idx in [:buckets.size] do
-    let (rendered, mods) := buckets[idx]!
-    if rendered == entry.rendered then
-      let mods := if mods.contains entry.moduleName then mods else mods.push entry.moduleName
-      return { state with groups := state.groups.insert decl (buckets.set! idx (rendered, mods)) }
-  return { state with
-    groups := state.groups.insert decl (buckets.push (entry.rendered, #[entry.moduleName])) }
+    (entry : ExternalDeclHtmlEntry) : ExternalDeclHtmlState :=
+  { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.rendered }
 
 initialize externalDeclHtmlExt :
     SimplePersistentEnvExtension ExternalDeclHtmlEntry ExternalDeclHtmlState ←
@@ -763,21 +785,8 @@ def externalDeclHtmlStore (env : Environment) : RenderExternalDeclHtml :=
   RenderExternalDeclHtml.ofEntries raw
 
 def ExternalDeclHtmlState.conflicts (state : ExternalDeclHtmlState) :
-    Array ExternalDeclHtmlConflict := Id.run do
-  let mut conflicts : Array ExternalDeclHtmlConflict := #[]
-  for (decl, buckets) in state.groups.toArray do
-    if buckets.size > 1 then
-      let reps := buckets.filterMap (fun (_, mods) =>
-        (mods.qsort (fun a b => a.toString < b.toString))[0]?)
-        |>.qsort (fun a b => a.toString < b.toString)
-      if h : reps.size > 1 then
-        let anchor := reps[0]
-        for idx in [1:reps.size] do
-          conflicts := conflicts.push { decl, firstModule := anchor, secondModule := reps[idx]! }
-  return conflicts.qsort fun a b =>
-    if a.decl.toString != b.decl.toString then a.decl.toString < b.decl.toString
-    else if a.firstModule.toString != b.firstModule.toString then a.firstModule.toString < b.firstModule.toString
-    else a.secondModule.toString < b.secondModule.toString
+    Array ExternalDeclHtmlConflict :=
+  collectCanonicalDeclConflicts state.groups
 
 def externalDeclHtmlConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
   (externalDeclHtmlExt.getState env).conflicts
@@ -794,6 +803,71 @@ def reportExternalDeclHtmlConflicts : CoreM Unit := do
 def checkedExternalDeclHtmlStore : CoreM RenderExternalDeclHtml := do
   reportExternalDeclHtmlConflicts
   return externalDeclHtmlStore (← getEnv)
+
+structure ExternalDeclSnippetEntry where
+  decl : Name
+  moduleName : Name
+  payload : VersoBlueprint.DeclSnippet.ManualDeclPayload
+deriving Inhabited
+
+structure ExternalDeclSnippetState where
+  groups : NameMap (Array (VersoBlueprint.DeclSnippet.ManualDeclPayload × Array Name)) := {}
+deriving Inhabited
+
+def ExternalDeclSnippetState.insert (state : ExternalDeclSnippetState)
+    (entry : ExternalDeclSnippetEntry) : ExternalDeclSnippetState :=
+  { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.payload }
+
+initialize externalDeclSnippetExt :
+    SimplePersistentEnvExtension ExternalDeclSnippetEntry ExternalDeclSnippetState ←
+  registerSimplePersistentEnvExtension {
+    name := `Informal.externalDeclSnippetExt
+    addEntryFn := ExternalDeclSnippetState.insert
+    addImportedFn := fun imported =>
+      imported.foldl (init := {}) fun acc modEntries =>
+        modEntries.foldl ExternalDeclSnippetState.insert acc
+  }
+
+def recordExternalDeclSnippet (decl : Name) (payload : VersoBlueprint.DeclSnippet.ManualDeclPayload) :
+    CoreM Unit := do
+  let env ← getEnv
+  let entry : ExternalDeclSnippetEntry := {
+    decl := decl.eraseMacroScopes
+    moduleName := env.mainModule
+    payload
+  }
+  modifyEnv fun env => externalDeclSnippetExt.addEntry env entry
+
+def externalDeclSnippetLookup? (env : Environment) (decl : Name) :
+    Option VersoBlueprint.DeclSnippet.ManualDeclPayload :=
+  match (externalDeclSnippetExt.getState env).groups.get? decl.eraseMacroScopes with
+  | some buckets =>
+    if buckets.size == 1 then some buckets[0]!.1 else none
+  | none => none
+
+def externalDeclSnippetPayloads (env : Environment) :
+    Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
+  (externalDeclSnippetExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
+    if buckets.size == 1 then some (decl, buckets[0]!.1) else none
+
+def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
+  collectCanonicalDeclConflicts (externalDeclSnippetExt.getState env).groups
+
+def reportExternalDeclSnippetConflicts : CoreM Unit := do
+  let conflicts := externalDeclSnippetConflicts (← getEnv)
+  unless conflicts.isEmpty do
+    let lines := conflicts.map fun conflict =>
+      s!"  - {conflict.decl}: differing declaration snippet payload between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
+    throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
+
+/-- Checked extraction and deterministic packing of canonical external declaration
+snippet chunks for `RenderModel` and `PreviewManifest`. -/
+def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
+  reportExternalDeclSnippetConflicts
+  let payloads := externalDeclSnippetPayloads (← getEnv)
+  match Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads payloads with
+  | .ok store => return store
+  | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"
 
 private def mkProvenance (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) : Data.ExternalDeclProvenance :=
@@ -858,6 +932,17 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           pure none
         | .error err =>
           pure (some err)
+    let snippetError? ←
+      if (externalDeclSnippetLookup? (← getEnv) canonical).isSome then
+        pure none
+      else do
+        match ← (Informal.DeclSnippet.captureDeclPayload canonical cinfo).run' with
+        | .ok payload =>
+          recordExternalDeclSnippet canonical payload
+          pure none
+        | .error err =>
+          pure (some err)
+    let renderError? := renderError? <|> snippetError?
     pure {
       ref with
       provenance

@@ -531,6 +531,243 @@ def captureDeclChunk (decls : Array (Name × ConstantInfo)) :
     | .ok () => return .ok chunk
     | .error msg => return .error (.exception .anonymous s!"invalid DeclChunk: {msg}")
 
+/-- Pre-encoded revisioned snippet chunk ready to write under `-verso-data/snippets/`. -/
+structure EmittedDeclChunk where
+  chunkName : String
+  revision : String
+  json : String
+deriving Repr, DecidableEq, Inhabited, BEq, ToJson, FromJson
+
+/-- Project-scoped bundle of packed declaration snippet chunks and their per-declaration locators. -/
+structure RenderExternalDeclSnippets where
+  locators : Array (Name × DeclSnippetLocator) := #[]
+  chunks : Array EmittedDeclChunk := #[]
+deriving Repr, DecidableEq, Inhabited, BEq, ToJson, FromJson
+
+def RenderExternalDeclSnippets.lookupLocator?
+    (store : RenderExternalDeclSnippets) (decl : Name) : Option DeclSnippetLocator :=
+  let key := decl.eraseMacroScopes
+  (store.locators.find? (·.1 == key)).map (·.2)
+
+private structure ChunkMergeState where
+  tokens : Array Token := #[]
+  tokenIds : Std.HashMap Token Nat := {}
+  messageContents : Array Export.MessageContents := #[]
+  msgIds : Std.HashMap Export.MessageContents Nat := {}
+  goals : Array Export.Goal := #[]
+  goalIds : Std.HashMap Export.Goal Nat := {}
+  code : Array Export.Highlighted := #[]
+  codeIds : Std.HashMap Export.Highlighted Nat := {}
+
+private abbrev ChunkMergeM := StateT ChunkMergeState (Except String)
+
+private def internToken (tok : Token) : ChunkMergeM Nat := do
+  let st ← get
+  if let some id := st.tokenIds.get? tok then
+    return id
+  let id := st.tokens.size
+  set { st with tokens := st.tokens.push tok, tokenIds := st.tokenIds.insert tok id }
+  return id
+
+private def internMsg (msg : Export.MessageContents) : ChunkMergeM Nat := do
+  let st ← get
+  if let some id := st.msgIds.get? msg then
+    return id
+  let id := st.messageContents.size
+  set { st with messageContents := st.messageContents.push msg, msgIds := st.msgIds.insert msg id }
+  return id
+
+private def internGoal (goal : Export.Goal) : ChunkMergeM Nat := do
+  let st ← get
+  if let some id := st.goalIds.get? goal then
+    return id
+  let id := st.goals.size
+  set { st with goals := st.goals.push goal, goalIds := st.goalIds.insert goal id }
+  return id
+
+private def internCode (hl : Export.Highlighted) : ChunkMergeM Nat := do
+  let st ← get
+  if let some id := st.codeIds.get? hl then
+    return id
+  let id := st.code.size
+  set { st with code := st.code.push hl, codeIds := st.codeIds.insert hl id }
+  return id
+
+private structure PayloadRemapCache where
+  tokens : Array (Option Nat)
+  msgs : Array (Option Nat)
+  goals : Array (Option Nat)
+  code : Array (Option Nat)
+
+private def PayloadRemapCache.empty (exp : DenseSubVersoExport) : PayloadRemapCache := {
+  tokens := Array.replicate exp.tokens.size none
+  msgs := Array.replicate exp.messageContents.size none
+  goals := Array.replicate exp.goals.size none
+  code := Array.replicate exp.code.size none
+}
+
+private abbrev PayloadMergeM := StateT PayloadRemapCache ChunkMergeM
+
+private def mergeToken (exp : DenseSubVersoExport) (idx : Nat) : PayloadMergeM Nat := do
+  let cache ← get
+  if let some (some mapped) := cache.tokens[idx]? then
+    return mapped
+  let some tok := exp.tokens[idx]?
+    | throw s!"mergeDeclPayloads: missing token index {idx}"
+  let mapped ← liftM <| internToken tok
+  modify fun c => { c with tokens := c.tokens.set! idx (some mapped) }
+  return mapped
+
+mutual
+  private def mergeMsg (exp : DenseSubVersoExport) : Nat → Nat → PayloadMergeM Nat
+    | 0, idx => throw s!"mergeDeclPayloads: cycle or depth overflow in message {idx}"
+    | fuel + 1, idx => do
+      let cache ← get
+      if let some (some mapped) := cache.msgs[idx]? then
+        return mapped
+      let some raw := exp.messageContents[idx]?
+        | throw s!"mergeDeclPayloads: missing messageContents index {idx}"
+      let remapped : Export.MessageContents ← match raw with
+        | .text s => pure (.text s)
+        | .goal g => .goal <$> mergeGoal exp fuel g
+        | .term c => .term <$> mergeCode exp fuel c
+        | .trace cls msg children collapsed =>
+          pure (.trace cls (← mergeMsg exp fuel msg)
+            (← children.mapM (mergeMsg exp fuel)) collapsed)
+        | .append parts => .append <$> parts.mapM (mergeMsg exp fuel)
+      let mapped ← liftM <| internMsg remapped
+      modify fun c => { c with msgs := c.msgs.set! idx (some mapped) }
+      return mapped
+
+  private def mergeGoal (exp : DenseSubVersoExport) : Nat → Nat → PayloadMergeM Nat
+    | 0, idx => throw s!"mergeDeclPayloads: cycle or depth overflow in goal {idx}"
+    | fuel + 1, idx => do
+      let cache ← get
+      if let some (some mapped) := cache.goals[idx]? then
+        return mapped
+      let some raw := exp.goals[idx]?
+        | throw s!"mergeDeclPayloads: missing goal index {idx}"
+      let hyps ← raw.hypotheses.mapM fun h => do
+        let names ← h.names.mapM (mergeToken exp)
+        let typeAndVal ← mergeCode exp fuel h.typeAndVal
+        pure ({ h with names, typeAndVal } : Export.Hypothesis)
+      let conclusion ← mergeCode exp fuel raw.conclusion
+      let mapped ← liftM <| internGoal { raw with hypotheses := hyps, conclusion }
+      modify fun c => { c with goals := c.goals.set! idx (some mapped) }
+      return mapped
+
+  private def mergeCode (exp : DenseSubVersoExport) : Nat → Nat → PayloadMergeM Nat
+    | 0, idx => throw s!"mergeDeclPayloads: cycle or depth overflow in code {idx}"
+    | fuel + 1, idx => do
+      let cache ← get
+      if let some (some mapped) := cache.code[idx]? then
+        return mapped
+      let some raw := exp.code[idx]?
+        | throw s!"mergeDeclPayloads: missing code index {idx}"
+      let remapped : Export.Highlighted ← match raw with
+        | .token t => .token <$> mergeToken exp t
+        | .text s => pure (.text s)
+        | .unparsed s => pure (.unparsed s)
+        | .seq parts => .seq <$> parts.mapM (mergeCode exp fuel)
+        | .span info body =>
+          let info ← info.mapM fun (k, m) => return (k, ← mergeMsg exp fuel m)
+          pure (.span info (← mergeCode exp fuel body))
+        | .tactics info s e body =>
+          let info ← info.mapM (mergeGoal exp fuel)
+          pure (.tactics info s e (← mergeCode exp fuel body))
+        | .point k m => .point k <$> mergeMsg exp fuel m
+      let mapped ← liftM <| internCode remapped
+      modify fun c => { c with code := c.code.set! idx (some mapped) }
+      return mapped
+end
+
+/-- Merge pre-captured single-declaration `ManualDeclPayload`s into one deduplicated,
+validated `ManualDeclChunk` without requiring `MetaM` or an `Environment`. -/
+def mergeDeclPayloads (payloads : Array (Name × ManualDeclPayload)) :
+    Except String ManualDeclChunk := do
+  let sorted := payloads.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
+  let (records, st) ← (go sorted).run {}
+  let exports : DenseSubVersoExport := {
+    tokens := st.tokens
+    messageContents := st.messageContents
+    goals := st.goals
+    code := st.code
+  }
+  let chunk : ManualDeclChunk := { exports, records }
+  validateManualChunk chunk
+  return chunk
+where
+  go (sorted : Array (Name × ManualDeclPayload)) :
+      ChunkMergeM (Array (String × ManualDeclSnippet)) := do
+    let mut records : Array (String × ManualDeclSnippet) := #[]
+    let mut seen : Std.HashSet String := {}
+    for (decl, payload) in sorted do
+      let key := decl.eraseMacroScopes.toString
+      if seen.contains key then
+        continue
+      seen := seen.insert key
+      let exp := payload.exports
+      let fuel := exp.code.size + exp.messageContents.size + exp.goals.size + 2
+      let (remapped, _) ← (remapSnippet exp fuel payload.snippet).run (PayloadRemapCache.empty exp)
+      records := records.push (key, remapped)
+    return records
+
+  remapSnippet (exp : DenseSubVersoExport) (fuel : Nat) (snippet : ManualDeclSnippet) :
+      PayloadMergeM ManualDeclSnippet := do
+    let signatureWide ← mergeCode exp fuel snippet.signatureWide
+    let signatureNarrow? ← snippet.signatureNarrow?.mapM (mergeCode exp fuel)
+    let sections ← snippet.sections.mapM fun sec => do
+      let parents ← sec.parents.mapM (mergeCode exp fuel)
+      let members ← sec.members.mapM fun m => do
+        return { m with signature := ← mergeCode exp fuel m.signature }
+      return { sec with parents, members }
+    return { snippet with signatureWide, signatureNarrow?, sections }
+
+/-- Deterministically pack pre-captured `ManualDeclPayload`s into bounded,
+content-hashed, VIR `json-safe-v1`-encoded chunks and manifest locators. -/
+def packDeclPayloads (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPerChunk : Nat := 32) :
+    Except String (Array PackedDeclChunk × Array (Name × DeclSnippetLocator)) := do
+  let limit := max 1 maxDeclsPerChunk
+  let sorted := payloads.qsort fun a b => a.1.eraseMacroScopes.toString < b.1.eraseMacroScopes.toString
+  let mut deduped : Array (Name × ManualDeclPayload) := #[]
+  let mut seen : Std.HashSet String := {}
+  for (decl, payload) in sorted do
+    let canonical := decl.eraseMacroScopes
+    let key := canonical.toString
+    if !seen.contains key then
+      seen := seen.insert key
+      deduped := deduped.push (canonical, payload)
+  let mut chunks : Array PackedDeclChunk := #[]
+  let mut locators : Array (Name × DeclSnippetLocator) := #[]
+  let mut start := 0
+  let mut chunkIdx := 0
+  while start < deduped.size do
+    let stop := min deduped.size (start + limit)
+    let slice := deduped.extract start stop
+    let chunk ← mergeDeclPayloads slice
+    let json := encodeDeclChunk chunk
+    let revision := contentRevisionHex json
+    let chunkName := s!"decls-{chunkIdx}-{revision}.json"
+    chunks := chunks.push { chunkName, revision, json, chunk }
+    for (decl, _) in slice do
+      let key := decl.toString
+      locators := locators.push (decl, { chunkName, revision, recordKey := key })
+    start := stop
+    chunkIdx := chunkIdx + 1
+  return (chunks, locators)
+
+/-- Build a `RenderExternalDeclSnippets` bundle from pre-captured declaration payloads. -/
+def RenderExternalDeclSnippets.ofPayloads
+    (payloads : Array (Name × ManualDeclPayload)) (maxDeclsPerChunk : Nat := 32) :
+    Except String RenderExternalDeclSnippets := do
+  let (packed, locators) ← packDeclPayloads payloads maxDeclsPerChunk
+  let chunks := packed.map fun c => {
+    chunkName := c.chunkName
+    revision := c.revision
+    json := c.json
+  }
+  return { locators, chunks }
+
 /-- Partition declarations deterministically into bounded, content-hashed `PackedDeclChunk`s
 (encoded via VIR `encodeDeclChunk`) and return the corresponding manifest locators. -/
 def packDeclChunks (decls : Array (Name × ConstantInfo)) (maxDeclsPerChunk : Nat := 32) :
