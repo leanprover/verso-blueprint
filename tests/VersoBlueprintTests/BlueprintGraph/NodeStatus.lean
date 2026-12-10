@@ -115,7 +115,9 @@ run_cmd liftTermElabM do
       "The exact native proof requirement must be blocked by the captured validation cycle"
 
   let missing := label "capture.absent"
-  let missingGraph := Graph.buildModel snapshot #[label "capture.missing"] |>.finish "missing-use" {}
+  let stageMap := snapshot.frontier.actionableStageMap.insert missing "implementation"
+  let missingGraph := Graph.buildModel snapshot #[label "capture.missing"] (actionableStages := stageMap)
+    |>.finish "missing-use" {}
   ensure (missingGraph.nodes.any fun node => node.label == missing && node.warnings.unknownRef &&
     node.statementStatus == .unassessed && node.proofStatus == .unassessed && node.actionableStage.isNone)
     "A missing target stays an unresolved graph endpoint without a fabricated assessment"

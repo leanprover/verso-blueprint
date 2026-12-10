@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 29 &&
+        manifestInternalSchemaVersion == 30 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -470,7 +470,19 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     throw <| IO.userError "Custom-graph grouped node metadata and manifest.groups disagreed"
   if files.manifest.index.nodesByLabel.contains `custom_unresolved then
     throw <| IO.userError "Unexpected manifest.nodes row for unassessed unresolved endpoint"
+  let realization : Informal.Realizations.RealizationKey := ⟨`custom_assessed, `example, `lean, `proof⟩
+  let declaration : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `example⟩, "customLemma"⟩
+  let statement := { realization with role := `statement }
+  let completed : Informal.Frontier.RequirementRow := {
+    key := ⟨.declaration statement declaration, `statement⟩, prerequisites := #[],
+    status := .complete, ordinaryNative := true }
+  let requirement : Informal.Frontier.RequirementRow := {
+    key := ⟨.declaration realization declaration, `proof⟩, prerequisites := #[completed.key],
+    status := .pending, ordinaryNative := true }
+  let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
+  let frontier : Informal.Frontier.Snapshot := { requirements := #[completed, requirement], actions := #[action] }
   let capturedState := state
+    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
     |> (Informal.TraversalIndex.Nodes.saveNode · {
       label := `custom_assessed, parent := some `custom_demo_group, assessment := some customAssessment })
     |> (Informal.TraversalIndex.Nodes.saveNode · { label := `custom_prose, assessment := some {} })
@@ -488,7 +500,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
   let incoherentModel : Informal.Graph.GraphModel := { readyModel with nodes := readyModel.nodes.map fun node =>
     if node.label == `custom_assessed then { node with actionableStage := some "proof" } else node }
   let incoherentState := Informal.GraphApi.saveData state graphId (some incoherentModel) {}
-  expectManifestError s!"graph '{graphKey}', node custom_assessed: actionable proof requires a formalized statement" do
+  expectManifestError s!"graph '{graphKey}', node custom_assessed: actionable proof requires an incomplete proof" do
     discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
       (PreparedPreviewState.prepare incoherentState)
   IO.FS.withTempDir fun dir => do
@@ -497,15 +509,105 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       IO.FS.writeFile path (toJson manifest).compress
       readFile path
     discard <| readFixture files.manifest
+    let primary : Entry := {
+      key := "informal:custom_assessed:statement", label := `custom_assessed,
+      targetKind := .block, facet := .statement, title := "Rendered node" }
+    let rendered := { files.manifest with
+      previews := #[primary], nodes := collectNodeRows #[primary] (fun _ => none) }
+    expectManifestError "graph occurrence has assessed status for uncaptured site node custom_assessed" do
+      discard <| readFixture rendered
     let loaded ← readFixture captured.manifest
+    let helper := { realization with node := `offsite_helper }
+    let helperKey := { requirement.key with subject := .declaration helper declaration }
+    let withHelper := { frontier with
+      requirements := frontier.requirements.push { requirement with key := helperKey }
+      actions := frontier.actions.push { action := .finishNative helperKey, anchors := #[helper] } }
+    let setAssessment (assessment : Option Informal.Realizations.NodeAssessment) :=
+      captured.manifest.nodes.map fun row =>
+        if row.label == realization.node then { row with assessment } else row
+    let withFrontier (replacement : Informal.Frontier.Snapshot) := { captured.manifest with frontier := replacement }
+    let alternative := { realization with origin := `editorial, role := `implementation }
+    let alternativeKey : Informal.Realizations.RequirementKey := ⟨.declaration alternative declaration, `implementation⟩
+    let withAlternative (frontier : Informal.Frontier.Snapshot) : Informal.Frontier.Snapshot :=
+      { frontier with
+        requirements := frontier.requirements.push { requirement with key := alternativeKey, ordinaryNative := false }
+        actions := frontier.actions.push { action := .finishNative alternativeKey, anchors := #[alternative] } }
+    let blocked := { customAssessment with nativeBodyComplete := true, proofRoleComplete := some true }
+    let blockedFrontier := { frontier with
+      requirements := #[completed, { requirement with status := .blocked }], actions := #[] }
+    let sibling := { statement with origin := `sibling }
+    let siblingDecl := { declaration with context := ⟨some `lean, `sibling⟩, native := "siblingLemma" }
+    let siblingKey : Informal.Realizations.RequirementKey := ⟨.declaration sibling siblingDecl, `statement⟩
+    let statementAction : Informal.Frontier.ActionRow := { action := .finishNative siblingKey, anchors := #[sibling] }
+    let siblingRequirement := { completed with key := siblingKey, status := .pending }
+    let siblingActions := { frontier with
+      requirements := frontier.requirements.push siblingRequirement
+      actions := #[statementAction, action] }
+    let siblingAssessment := { customAssessment with nativeStatementComplete := false, proofRoleComplete := some true }
+    discard <| readFixture {
+      withFrontier { requirements := #[completed, siblingRequirement], actions := #[statementAction] } with
+      nodes := setAssessment (some siblingAssessment), graphs := #[] }
+    for graphs in #[#[], captured.manifest.graphs] do
+      for read in #[readFile, readFileWithoutGraphs] do
+        let readFixture (manifest : File) := do
+          IO.FS.writeFile path (toJson { manifest with graphs }).compress
+          read path
+        let loaded ← readFixture (withFrontier withHelper)
+        unless !loaded.index.nodesByLabel.contains helper.node &&
+            loaded.frontier.actions.any (·.action == .finishNative helperKey) do
+          throw <| IO.userError "Manifest dropped a pending off-site native action"
+        let badRole := { requirement.key with name := `statement }
+        let noDecl := { requirement.key with subject := .realization realization }
+        for (invalid, diagnostic) in #[
+            (withFrontier { frontier with requirements := #[completed, { requirement with status := .complete }] },
+              "requires an existing pending requirement"),
+            (withFrontier { frontier with requirements := #[completed] }, "requires an existing pending requirement"),
+            (withFrontier { frontier with requirements := frontier.requirements.push requirement },
+              "duplicate frontier requirement"),
+            (withFrontier { frontier with actions := frontier.actions.push action },
+              "duplicate finishNative action for requirement"),
+            (withFrontier { frontier with actions := #[] },
+              "missing finishNative action for pending ordinary requirement"),
+            (withFrontier { withHelper with actions := frontier.actions },
+              s!"missing finishNative action for pending ordinary requirement: {(toJson helperKey).compress}"),
+            (withFrontier { frontier with requirements := #[completed,
+                { requirement with prerequisites := requirement.prerequisites.push requirement.key }] },
+              "prerequisite cycle"),
+            (withFrontier { frontier with requirements := #[
+                { completed with prerequisites := #[requirement.key] }, requirement] },
+              "prerequisite cycle"),
+            (withFrontier { frontier with requirements := #[
+                { completed with prerequisites := #[completed.key] }, requirement] },
+              "prerequisite cycle"),
+            (withFrontier { frontier with requirements := #[requirement] },
+              "requires completed prerequisite"),
+            (withFrontier { frontier with requirements := #[{ completed with status := .blocked }, requirement] },
+              "requires completed prerequisite"),
+            (withFrontier { frontier with actions := #[{ action with anchors := #[helper] }] },
+              "lacks its declaration's realization anchor"),
+            (withFrontier { frontier with actions := #[{ action with action := .finishNative badRole }] },
+              "must match its declaration's native role"),
+            (withFrontier { frontier with actions := #[{ action with action := .finishNative noDecl }] },
+              "must name a declaration requirement"),
+            ({ captured.manifest with nodes := setAssessment (some {}) },
+              "requires an unfinished native assessment"),
+            ({ captured.manifest with nodes := setAssessment none },
+              "requires an unfinished native assessment"),
+            ({ captured.manifest with nodes := setAssessment (some { customAssessment with requiredComplete := true }) },
+              "requires an unfinished native assessment"),
+            (withFrontier (withAlternative frontier), "pending requirement for an ordinary native declaration"),
+            ({ withFrontier (withAlternative blockedFrontier) with nodes := setAssessment (some blocked) },
+              "pending requirement for an ordinary native declaration"),
+            ({ withFrontier siblingActions with nodes := setAssessment (some siblingAssessment) },
+              "finishNative proof action disagrees with the native assessment")] do
+          expectManifestError diagnostic (discard <| readFixture invalid)
+    expectManifestError "graph occurrence disagrees with the node assessment or frontier for custom_assessed" do
+      discard <| readFixture { captured.manifest with frontier := {} }
     unless (loaded.index.nodesByLabel.get? `custom_assessed).bind (·.assessment) == some customAssessment do
       throw <| IO.userError "Round-tripped manifest lost the captured custom-graph assessment"
     unless (loaded.index.nodesByLabel.get? `custom_prose).any (fun row =>
         row.assessment == some {} && row.bodyless.isSome) do
       throw <| IO.userError "Round-tripped manifest lost the graph-only captured prose row"
-    let mismatchedRows := captured.manifest.nodes.map fun row => { row with assessment := some {} }
-    expectManifestError "graph occurrence disagrees with the node assessment for custom_assessed" do
-      discard <| readFixture { captured.manifest with nodes := mismatchedRows }
     expectManifestError "assessed graph node custom_assessed is missing from the manifest node catalog" do
       discard <| readFixture { files.manifest with nodes := #[] }
     let matching ← IO.ofExcept <| Informal.GraphApi.finishData state "matching-status" customModel {}
@@ -626,7 +728,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     unless plainBadCode != 0 &&
         plainBadOut.contains "graph '" &&
         plainBadOut.contains "custom_assessed" &&
-        plainBadOut.contains "actionable proof requires a formalized statement" do
+        plainBadOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Plain blueprintMain failed to reject incoherent graph: code={plainBadCode}, out={plainBadOut}"
     let plainBadHtml ← IO.FS.readFile (plainBadCfg.destination / "html-single" / "index.html")
@@ -639,7 +741,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
         previewBadOut.contains "custom_assessed" &&
-        previewBadOut.contains "actionable proof requires a formalized statement" do
+        previewBadOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData failed to reject incoherent graph: code={previewBadCode}, out={previewBadOut}"
     let previewBadHtml ← IO.FS.readFile (previewBadCfg.destination / "html-single" / "index.html")
@@ -732,7 +834,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       blueprintMain (mkSingleGraphDoc dupInvalidFirst) (extensionImpls := impls) (options := [])
         (config := plainDupInvalidCfg) (model := emptyRenderModel)
     unless plainDupInvalidCode != 0 &&
-        plainDupInvalidOut.contains "actionable proof requires a formalized statement" do
+        plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Plain blueprintMain accepted invalid-first duplicate: code={plainDupInvalidCode}, out={plainDupInvalidOut}"
     let plainDupInvalidHtml ← IO.FS.readFile (plainDupInvalidCfg.destination / "html-single" / "index.html")
@@ -743,7 +845,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       blueprintMainWithPreviewData (mkSingleGraphDoc dupInvalidFirst) ["--external-markup-render", "none"]
         impls (config := previewDupInvalidCfg) (model := emptyRenderModel)
     unless previewDupInvalidCode != 0 &&
-        previewDupInvalidOut.contains "actionable proof requires a formalized statement" do
+        previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData accepted invalid-first duplicate: code={previewDupInvalidCode}, out={previewDupInvalidOut}"
     let previewDupInvalidHtml ← IO.FS.readFile (previewDupInvalidCfg.destination / "html-single" / "index.html")

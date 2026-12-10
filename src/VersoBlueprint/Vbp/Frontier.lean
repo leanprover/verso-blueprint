@@ -19,7 +19,8 @@ def validNodeStates : List String := [
   "uncaptured"
 ]
 
-def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessment) : String :=
+def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessment)
+    (actionableStage? : Option String) : String :=
   match assessment? with
   | none => "uncaptured"
   | some assessment =>
@@ -29,7 +30,7 @@ def nodeAssessmentState (assessment? : Option Informal.Realizations.NodeAssessme
         "complete"
       else if assessment.nativeLocallyComplete then
         "locally-complete-blocked"
-      else if (Informal.Graph.actionableStageForAssessment? assessment).isSome then
+      else if actionableStage?.isSome then
         "native-actionable"
       else
         "native-blocked"
@@ -124,7 +125,7 @@ private def compactDeclarationsJson (manifest : ManifestFile) (label : String) :
   return declarations
 
 private def compactAssessmentJson (display : Informal.RealizationDisplay.Node)
-    (assessment? : Option Informal.Realizations.NodeAssessment) : Json :=
+    (assessment? : Option Informal.Realizations.NodeAssessment) (actionableStage? : Option String) : Json :=
   match assessment? with
   | none =>
       Json.mkObj [
@@ -133,10 +134,9 @@ private def compactAssessmentJson (display : Informal.RealizationDisplay.Node)
       ]
   | some assessment =>
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
-      let actionableStage := Informal.Graph.actionableStageForAssessment? assessment
       Json.mkObj [
         ("captured", Json.bool true),
-        ("state", Json.str (nodeAssessmentState (some assessment))),
+        ("state", Json.str (nodeAssessmentState (some assessment) actionableStage?)),
         ("hasNativeDeclarations", Json.bool assessment.hasNativeDeclarations),
         ("hasAxiomLike", Json.bool assessment.hasAxiomLike),
         ("nativeStatementComplete", Json.bool assessment.nativeStatementComplete),
@@ -148,7 +148,7 @@ private def compactAssessmentJson (display : Informal.RealizationDisplay.Node)
         ("selectedLeanUseCount", Json.num assessment.selectedLeanUseCount),
         ("statementDependenciesComplete", Json.bool assessment.statementDependenciesComplete),
         ("proofDependenciesComplete", Json.bool assessment.proofDependenciesComplete),
-        ("actionableStage", optionStringJson actionableStage),
+        ("actionableStage", optionStringJson actionableStage?),
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText),
         ("proseCorrespondence", proseCorrespondenceJson display)
@@ -181,7 +181,8 @@ def nodeCompactJson (manifest : ManifestFile) (row : NodeRow)
     ("usedByLabels", Json.arr usedByLabels),
     ("declarations", Json.arr (compactDeclarationsJson manifest labelStr)),
     ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
-    ("status", compactAssessmentJson row.realizations row.assessment)
+    ("status", compactAssessmentJson row.realizations row.assessment
+      (manifest.frontier.actionableStageMap.get? row.label))
   ]
 
 private structure FrontierIndex where
@@ -392,7 +393,7 @@ private def formalizationWork (data : Snapshot) (site : ManifestIndex) : Formali
   { targets := groupBy (targets.map fun target => (target.node, target)), citations
     ready := readyTargets.foldl (fun out target => out.insert target.node) {} }
 
-private def failedSelectionExplanation? (index : ManifestIndex) (edge : UseEdge)
+private def failedSelectionExplanation? (index : ManifestIndex) (stageMap : NameMap String) (edge : UseEdge)
     (issue : Diagnostic) : Option String :=
   if !edge.defaultVisible then
     none
@@ -403,7 +404,7 @@ private def failedSelectionExplanation? (index : ManifestIndex) (edge : UseEdge)
       (issue.code == DiagnosticCode.missingRealization ||
         issue.code == DiagnosticCode.plannedRealization) &&
       (index.nodesByLabel[edge.authoredSelector.node]?).any
-        (fun row => nodeAssessmentState row.assessment == "prose-only") then
+        (fun row => nodeAssessmentState row.assessment (stageMap.get? row.label) == "prose-only") then
     some "prose-only-target"
   else
     none
@@ -426,6 +427,7 @@ private def activeSourceDiagnostics (manifest : ManifestFile) (index : ManifestI
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
   let frontier := FrontierIndex.build manifest
   let work := formalizationWork manifest.frontier index
+  let stageMap := manifest.frontier.actionableStageMap
   let mut byState := {}
   let mut capturedNodeCount := 0
   let mut failedSelectionsByCode := {}
@@ -433,7 +435,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
   let mut failedNativeSelectionCount := 0
   let mut unresolvedReferenceCount := 0
   for row in manifest.nodes do
-    byState := incrementCount byState (nodeAssessmentState row.assessment)
+    byState := incrementCount byState (nodeAssessmentState row.assessment (stageMap.get? row.label))
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
   let sourceDiagnosticCount := (activeSourceDiagnostics manifest index).size
@@ -448,7 +450,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
         failedNativeSelectionCount := failedNativeSelectionCount + 1
   return {
     capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byState
-    actionableCount := manifest.workQueueItems.size
+    actionableCount := manifest.nodes.countP (fun row => (workQueueAssessment? stageMap row).isSome)
     proseOnlyCount := (manifest.nodes.filter fun row =>
       row.realizations.realizations.any (fun model => !model.planned && isProseFormat model.key.format) &&
       !(row.assessment.any (·.hasNativeDeclarations))).size
@@ -458,6 +460,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
 
 def diagnosticsJson (manifest : ManifestFile) : Json := Id.run do
   let index := manifest.index
+  let stageMap := manifest.frontier.actionableStageMap
   let mut capturedNodeCount : Nat := 0
   let mut failedSelectionCount : Nat := 0
   let mut failedNativeSelectionCount : Nat := 0
@@ -479,7 +482,7 @@ def diagnosticsJson (manifest : ManifestFile) : Json := Id.run do
     let (labelJson, authoredLabelJson, sourceStateJson, sourceLocationJson) := match row? with
       | some row =>
         (nameJson row.label, Json.str (authoredLabelOf row),
-         Json.str (nodeAssessmentState row.assessment),
+         Json.str (nodeAssessmentState row.assessment (stageMap.get? row.label)),
          (index.primaryEntry? row).map (toJson ·.sourceLocation) |>.getD .null)
       | none => (.null, .null, .null, .null)
     sourceDiagnostics := sourceDiagnostics.push <| Json.mkObj [
@@ -499,16 +502,16 @@ def diagnosticsJson (manifest : ManifestFile) : Json := Id.run do
     failedSelectionsByCode := incrementCount failedSelectionsByCode issue.code
     if edge.ordinaryNative then
       failedNativeSelectionCount := failedNativeSelectionCount + 1
-    let explainedBy? := failedSelectionExplanation? index edge issue
+    let explainedBy? := failedSelectionExplanation? index stageMap edge issue
     if explainedBy?.isNone then
       unexplainedFailedSelectionCount := unexplainedFailedSelectionCount + 1
     let targetState? := (index.nodesByLabel[edge.authoredSelector.node]?).map
-      (fun targetRow => nodeAssessmentState targetRow.assessment)
+      (fun targetRow => nodeAssessmentState targetRow.assessment (stageMap.get? targetRow.label))
     let sourceLocation := (index.primaryEntry? row).map (toJson ·.sourceLocation) |>.getD .null
     failedSelections := failedSelections.push <| Json.mkObj [
       ("label", nameJson row.label),
       ("authoredLabel", Json.str (authoredLabelOf row)),
-      ("sourceState", Json.str (nodeAssessmentState row.assessment)),
+      ("sourceState", Json.str (nodeAssessmentState row.assessment (stageMap.get? row.label))),
       ("sourceLocation", sourceLocation),
       ("targetLabel", Json.str (Informal.PreviewManifest.labelString edge.authoredSelector.node)),
       ("targetState", optionStringJson targetState?),
@@ -619,7 +622,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         nextActions := nextActions.push (actionJson action (walk.path vertex) (some key.node))
   let metadata := Json.mkObj (nodeSummaryFields rootNode rootEntry ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
-    ("assessment", compactAssessmentJson rootRow.realizations rootRow.assessment),
+    ("assessment", compactAssessmentJson rootRow.realizations rootRow.assessment
+      (manifest.frontier.actionableStageMap.get? rootRow.label)),
     ("declarations", Json.arr (compactDeclarationsJson manifest (Informal.PreviewManifest.labelString rootRow.label)))])
   return responseJson [
     ("label", nameJson rootRow.label),

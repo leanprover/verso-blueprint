@@ -209,11 +209,11 @@ private def metadataEntryItem (state : Environment.State) (label : Name)
   }
 
 private def mkActionableItem? (state : Environment.State)
-    (assessment : Realizations.NodeAssessment)
+    (assessment : Realizations.NodeAssessment) (stage? : Option String)
     (usageMap : NameMap UsageCounts) (reverseMap : NameMap (Array Name))
     (label : Name) (node : Realizations.Node) (leanObjects : List Name) : Option PriorityItem :=
   let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
-  match Informal.Graph.actionableStageForAssessment? assessment with
+  match stage? with
   | Option.none => Option.none
   | Option.some stage =>
     let usage := usageMap.getD label {}
@@ -253,6 +253,7 @@ deriving Inhabited
 private structure SummaryBuildContext where
   state : Environment.State
   snapshot : Realizations.Capture.Snapshot
+  actionableStages : NameMap String
   entries : Array (Name × Realizations.Node)
   nodeDetails : Std.HashMap Name SummaryNodeDetails
   parentChildren : NameMap (Array Name)
@@ -261,7 +262,8 @@ private structure SummaryBuildContext where
   reverseMap : NameMap (Array Name)
 
 private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realizations.Capture.Snapshot)
-    (assessmentFor : Name → Realizations.NodeAssessment) : SummaryBuildContext :=
+    (assessmentFor : Name → Realizations.NodeAssessment)
+    (actionableStages : NameMap String) : SummaryBuildContext :=
   let entries := snapshot.registry.nodes.map fun node => (node.label, node)
   let nodeDetails := entries.foldl (init := ({} : Std.HashMap Name SummaryNodeDetails)) fun acc (label, node) =>
     acc.insert label {
@@ -275,6 +277,7 @@ private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realiz
   {
     state
     snapshot
+    actionableStages
     entries
     nodeDetails
     parentChildren
@@ -297,7 +300,7 @@ private def SummaryBuildContext.leanSummaryFor (ctx : SummaryBuildContext) (labe
 
 private def SummaryBuildContext.actionableItem? (ctx : SummaryBuildContext)
     (label : Name) (node : Realizations.Node) : Option PriorityItem :=
-  mkActionableItem? ctx.state (ctx.assessmentFor label)
+  mkActionableItem? ctx.state (ctx.assessmentFor label) (ctx.actionableStages.get? label)
     ctx.usageMap ctx.reverseMap label node (ctx.leanSummaryFor label).leanObjects
 
 private def SummaryBuildContext.childEntries (ctx : SummaryBuildContext) (children : Array Name) :
@@ -501,7 +504,7 @@ private def GroupHealthCounts.addEntry (counts : GroupHealthCounts)
     (ctx : SummaryBuildContext) (child : Name) : GroupHealthCounts :=
   let assessment := ctx.assessmentFor child
   let statusFlags := entryStatusFlags assessment
-  let readyNow := (Informal.Graph.actionableStageForAssessment? assessment).isSome
+  let readyNow := (ctx.actionableStages.get? child).isSome
   let blockedNow := assessment.hasNativeDeclarations && !statusFlags.completed &&
     !statusFlags.completedDepsNo && !readyNow
   let incompleteLeanNow := assessment.hasNativeDeclarations &&
@@ -557,7 +560,7 @@ private def collectCoverageSplit (ctx : SummaryBuildContext) : CoverageSplit :=
       { acc with requirementsComplete := acc.requirementsComplete + 1 }
     else if assessment.nativeLocallyComplete then
       { acc with nativeCompleteRequirementsPending := acc.nativeCompleteRequirementsPending + 1 }
-    else if (Informal.Graph.actionableStageForAssessment? assessment).isSome then
+    else if (ctx.actionableStages.get? label).isSome then
       { acc with readyToFormalize := acc.readyToFormalize + 1 }
     else
       { acc with blockedOrIncomplete := acc.blockedOrIncomplete + 1 }
@@ -668,7 +671,8 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
   (sortTagRollupItems (rollups.toArray.map fun pair => pair.2)).toList
 
 def buildSummary (snapshot : Realizations.Capture.Snapshot)
-    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor) : CoreM Summary := do
+    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor)
+    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : CoreM Summary := do
   reportImportedConflicts
   let showDebugDiagnostics :=
     (← getOptions).get
@@ -676,7 +680,7 @@ def buildSummary (snapshot : Realizations.Capture.Snapshot)
       verso.blueprint.summary.debugDiagnostics.defValue
   let env ← getEnv
   let state := informalExt.getState env
-  let ctx := mkSummaryBuildContext state snapshot assessmentFor
+  let ctx := mkSummaryBuildContext state snapshot assessmentFor actionableStages
   let summary := collectSummaryOverview ctx
   let actionableItems := collectActionableItems ctx
   let actionablePriorities := actionableItems.filter (·.downstreamUses > 0)

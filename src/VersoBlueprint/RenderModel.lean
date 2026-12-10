@@ -51,6 +51,8 @@ elab "blueprint_render_model%" : term => do
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
+  let frontier := snapshot.frontier
+  let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) :=
     match assessments.get? label with
@@ -65,12 +67,12 @@ elab "blueprint_render_model%" : term => do
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       pure { node with externalRefs, proofExternalRefs }
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
-    (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor)
-  let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
+    (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor) (actionableStages := actionableStages)
+  let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor) (actionableStages := actionableStages)
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
   let model : RenderModel := {
     nodes, graph, summary
-    frontier := snapshot.frontier
+    frontier
     docstringBlocks := snapshot.renderDocstringBlocks
     externalDeclHtml
     externalDeclSnippets

@@ -106,7 +106,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 29,
+  vbpInternalSchemaVersion: 30,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -118,7 +118,11 @@ const manifestFile: BlueprintManifestFile = {
         destination: { node: leanKey.node, origin: leanKey.origin, format: leanKey.format },
         outstanding: [{ ...leanKey, role: "proof" }],
       }],
-    }], requirements: [],
+    }],
+    requirements: [{
+      key: { subject: { realization: { key: leanKey } }, name: "coverage" },
+      prerequisites: [], status: "pending", ordinaryNative: false,
+    }],
     relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey] }],
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
@@ -138,10 +142,10 @@ if (frontierAction && "createTarget" in frontierAction) {
   void [role, invalidDestinationRole];
 }
 for (const graph of await loadGraphs()) {
-  const schemaVersion: 10 = graph.schemaVersion;
+  const schemaVersion: 11 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
-  const stage: "statement" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;
+  const stage: "statement" | "implementation" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;
   void [schemaVersion, legends, tooltip, stage];
 }
 const rowAssessment: BlueprintNodeAssessment | null = row.assessment;

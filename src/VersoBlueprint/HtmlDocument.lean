@@ -55,6 +55,8 @@ private def check (mode : Mode) (config : RenderConfig)
   let captured : Except String Unit := do
     let _ ← TraversalIndex.RenderOverviews.required (α := Graph.GraphModel) state `graph
     let _ ← TraversalIndex.RenderOverviews.required (α := Commands.Summary) state `summary
+    let frontier ← TraversalIndex.RenderOverviews.required (α := Frontier.Snapshot) state `frontier
+    frontier.validateNativeActions
   if let .error error := captured then
     reportError error
     return none
@@ -109,6 +111,8 @@ def traverse (mode : Mode) (config : RenderConfig) (text : Part Manual) :
       pure (text, state)
   check mode config text state
 
+private def checkpointVersion : Nat := 2
+
 private structure Checkpoint where
   version : Nat
   singlePage : Bool
@@ -121,7 +125,7 @@ captured project model are authoritative on resume; current model initializers
 are not run over them. -/
 def save (document : HtmlDocument) (path : System.FilePath) : IO Unit := do
   let checkpoint : Checkpoint := {
-    version := 1
+    version := checkpointVersion
     singlePage := match document.mode with | .single => true | .multi => false
     config := bindingConfig (effectiveConfig document.mode document.config)
     saved := { text := document.text, traverseState := document.state }
@@ -139,7 +143,7 @@ def load (mode : Mode) (config : RenderConfig) (path : System.FilePath) :
     | .error error =>
       reportError s!"Invalid Blueprint HTML checkpoint {path}: {error}; regenerate the saved traversal"
       return none
-  unless checkpoint.version == 1 do
+  unless checkpoint.version == checkpointVersion do
     reportError s!"Unsupported Blueprint HTML checkpoint version {checkpoint.version}; regenerate the saved traversal"
     return none
   let singlePage := match mode with | .single => true | .multi => false

@@ -21,7 +21,7 @@ run_cmd liftTermElabM do
   let some foundationAssessment := assessment (Lean.Name.mkSimple "def:triage.01") | throwError "Missing foundation assessment"
   unless foundationAssessment.hasNativeDeclarations && !foundationAssessment.requiredComplete &&
       !foundationAssessment.nativeBodyComplete && foundationAssessment.statementDependenciesComplete &&
-      foundationAssessment.proofDependenciesComplete && foundation.actionableStage?.isSome do
+      foundationAssessment.proofDependenciesComplete && foundation.actionableStage? == some "proof" do
     throwError "Native debt on triage.01 should be actionable after its selected prerequisites pass"
   let some main := node (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing dependent theorem node"
   let some mainAssessment := assessment (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing theorem assessment"
@@ -41,6 +41,13 @@ run_cmd liftTermElabM do
   let some leaf := node leafLabel | throwError "Missing actionable native leaf"
   unless summary.quickWins.any (·.label == leafLabel) do
     throwError "An actionable native leaf remains a quick win without downstream dependents"
+  let missing := Name.mkSimple "def:blocker.missing"
+  let blockers := summaryBlockersDocBlueprint.model
+  unless (blockers.graph.nodes.find? (·.label == missing)).any (·.actionableStage?.isNone) &&
+      blockers.summary.missingLeanDecls.any (·.label == missing) &&
+      blockers.summary.coverageSplit.readyToFormalize == 1 &&
+      blockers.summary.coverageSplit.blockedOrIncomplete == 1 do
+    throwError "A missing external declaration must be diagnosed and blocked in summary coverage"
   let readyCount := model.graph.nodes.countP (·.actionableStage?.isSome)
   unless summary.coverageSplit.readyToFormalize == readyCount do
     throwError "Summary ready count must agree with the captured graph work queue"

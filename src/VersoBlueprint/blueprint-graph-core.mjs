@@ -145,7 +145,8 @@ export function readGraphJsonScript(root, selector) {
   }
 }
 
-const graphDataSchemaVersion = 10;
+const graphDataSchemaVersion = 11;
+const actionableStages = ["statement", "implementation", "proof"];
 const statementStatuses = Object.freeze(/** @type {const} */ (["unassessed", "blocked", "ready", "formalized"]));
 const proofStatuses = Object.freeze(/** @type {const} */ (
   ["unassessed", "none", "incomplete", "formalized", "formalizedWithAncestors"]
@@ -268,12 +269,13 @@ function isGraphNode(value) {
   if (!Array.isArray(value.statementUses) || !value.statementUses.every(isUseRef) ||
       !Array.isArray(value.proofUses) || !value.proofUses.every(isUseRef) || !isNodeVisual(value.visual)) return false;
   if (!isChoice(value.statementStatus, statementStatuses) || !isChoice(value.proofStatus, proofStatuses)) return false;
-  if (value.actionableStage !== null &&
-      value.actionableStage !== "statement" && value.actionableStage !== "proof") return false;
-  if (value.statementStatus === "unassessed" &&
-      (value.proofStatus !== "unassessed" || value.actionableStage !== null)) return false;
-  if (value.actionableStage === "statement" && value.statementStatus !== "ready") return false;
-  if (value.actionableStage === "proof" && value.statementStatus !== "formalized") return false;
+  if (value.actionableStage !== null && !isChoice(value.actionableStage, actionableStages)) return false;
+  if ((value.statementStatus === "unassessed") !== (value.proofStatus === "unassessed")) return false;
+  if (value.statementStatus === "unassessed" && value.actionableStage !== null) return false;
+  if (value.statementStatus === "blocked" && value.proofStatus === "formalizedWithAncestors") return false;
+  if (value.actionableStage === "statement" &&
+      value.statementStatus !== "ready" && value.statementStatus !== "blocked") return false;
+  if (value.actionableStage === "proof" && value.proofStatus !== "incomplete") return false;
   return Object.prototype.hasOwnProperty.call(value, "warnings") &&
     isRecord(value.warnings) && hasExactOwnKeys(value.warnings, ["unknownRef"]) &&
     typeof value.warnings.unknownRef === "boolean";

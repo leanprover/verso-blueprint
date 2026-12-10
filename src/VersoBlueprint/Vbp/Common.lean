@@ -20,7 +20,6 @@ abbrev RelatedEntry := Informal.PreviewManifest.RelatedEntry
 abbrev GroupRelation := Informal.PreviewManifest.GroupRelation
 abbrev PreviewArtifactIndex := Informal.PreviewManifest.PreviewArtifactIndex
 abbrev PersistedGeneratedData := Informal.PreviewManifest.PersistedFiles
-abbrev WorkQueueItem := Informal.PreviewManifest.WorkQueueItem
 abbrev NodeRow := Informal.PreviewManifest.NodeRow
 abbrev NodeOccurrenceMetadata := Informal.PreviewManifest.NodeOccurrenceMetadata
 abbrev ManifestIndex := Informal.PreviewManifest.Index
@@ -50,6 +49,11 @@ def htmlCachePathForSite (site : FilePath) : IO FilePath := do
   pure ((← dataDirForSite site) / Informal.PreviewManifest.htmlCacheFilename)
 
 namespace Internal
+
+/-- Only included nodes with captured assessments enter the native work queue. -/
+def workQueueAssessment? (stageMap : NameMap String) (row : NodeRow) :
+    Option (Informal.Realizations.NodeAssessment × String) := do
+  return (← row.assessment, ← stageMap.get? row.label)
 
 def nameJson (name : Name) : Json :=
   Json.str (Informal.PreviewManifest.labelString name)

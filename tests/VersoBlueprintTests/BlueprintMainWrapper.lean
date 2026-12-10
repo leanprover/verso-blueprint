@@ -318,6 +318,10 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     | throw <| IO.userError "Could not resume with the saved project capture"
   unless errors.isEmpty && restored.text == document.text && restored.state == document.state do
     throw <| IO.userError "Checkpoint round trip changed the completed document/state"
+  let overview := Informal.TraversalIndex.RenderOverviews.spec.name
+  unless (restored.state.getDomainObject? overview "frontier").any (fun row =>
+      row.data == Lean.toJson ({} : Informal.Frontier.Snapshot)) do
+    throw <| IO.userError "Round-tripped checkpoint did not preserve the explicit empty frontier"
   for maxTraversals in #[0, 1, cfg.maxTraversals + 1] do
     let (some resumed, errors) ← runHtmlCheck
       (Informal.HtmlDocument.load .multi { cfg with maxTraversals } path)
@@ -334,16 +338,30 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       throw <| IO.userError "Resume accepted an incompatible layout/configuration"
   let checkpoint ← IO.FS.readFile path
   let .ok json := Lean.Json.parse checkpoint | throw <| IO.userError "Malformed test checkpoint"
+  unless (json.getObjValAs? Nat "version").toOption == some 2 do
+    throw <| IO.userError "Current checkpoint did not use version 2"
   for (contents, diagnostic) in #[
       ("{", "Invalid Blueprint HTML checkpoint"),
-      ((json.setObjVal! "version" (Lean.toJson (2 : Nat))).compress,
-        "Unsupported Blueprint HTML checkpoint version 2")] do
+      ((json.setObjVal! "version" (Lean.toJson (1 : Nat))).compress,
+        "Unsupported Blueprint HTML checkpoint version 1")] do
     IO.FS.writeFile path contents
     let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
     unless result.isNone && errors.any (hasSubstr · diagnostic) &&
         errors.any (hasSubstr · "regenerate") do
       throw <| IO.userError "Invalid checkpoint was accepted or lost its recovery diagnostic"
   let .ok saved := json.getObjVal? "saved" | throw <| IO.userError "Missing saved traversal"
+  let missingFrontier ← IO.ofExcept do
+    let state ← saved.getObjVal? "traverseState"
+    let domains ← state.getObjVal? "domains"
+    let overviews ← domains.getObjVal? overview.toString
+    let objects ← (← overviews.getObjVal? "objects").getObj?
+    let overviews := overviews.setObjVal! "objects" (.obj (objects.erase "frontier"))
+    let domains := domains.setObjVal! overview.toString overviews
+    return saved.setObjVal! "traverseState" (state.setObjVal! "domains" domains)
+  IO.FS.writeFile path (json.setObjVal! "saved" missingFrontier).compress
+  let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
+  unless result.isNone && errors.any (hasSubstr · "Missing captured Blueprint frontier") do
+    throw <| IO.userError "Resume accepted a checkpoint missing its captured frontier"
   let corrupt := saved.setObjVal! "text" (Lean.toJson pdfSmokeDoc.toPart)
   IO.FS.writeFile path (json.setObjVal! "saved" corrupt).compress
   let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)
@@ -422,5 +440,113 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
     unless code != 0 && hasSubstr messages "has not converged" &&
         !hasSubstr messages "\"previews\"" && !hasSubstr messages "\"entries\"" do
       throw <| IO.userError "CLI dump exported an incomplete traversal"
+
+private theorem checkpointPendingProof : True := by sorry
+
+#docs (Manual) checkpointPendingDoc "Pending checkpoint" :=
+:::::::
+:::theorem "checkpoint.pending" (lean := "checkpointPendingProof")
+This statement has a pending native proof.
+:::
+:::::::
+
+#eval show IO Unit from do
+  let cfg : RenderConfig := { features := {}, emitHtmlSingle := .no }
+  let text := checkpointPendingDoc.toPart
+  let model : RenderModel := blueprint_render_model%
+  let label := Lean.Name.mkSimple "checkpoint.pending"
+  let some key := model.frontier.actions.findSome? (fun row =>
+    match row.action with
+    | .finishNative key =>
+      if key.subject.realization?.any (·.node == label) then some key else none
+    | _ => none)
+    | throw <| IO.userError "Checkpoint fixture must have a pending native action"
+  let (some document, errors) ← runHtmlCheck (HtmlDocument.traverse .multi cfg text)
+    (model.withExtensions extension_impls%)
+    | throw <| IO.userError "Could not traverse the pending checkpoint fixture"
+  unless errors.isEmpty do throw <| IO.userError s!"Unexpected traversal errors: {errors}"
+  IO.FS.withTempFile fun _ path => do
+    document.save path
+    let (result, errors) ← runHtmlCheck (HtmlDocument.load .multi cfg path) extension_impls%
+    unless result.isSome && errors.isEmpty do
+      throw <| IO.userError s!"A valid pending checkpoint could not resume: {errors}"
+    let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path))
+    let rewriteFrontier (change : Lean.Json → Except String Lean.Json) := IO.ofExcept do
+      let saved ← json.getObjVal? "saved"
+      let state ← saved.getObjVal? "traverseState"
+      let domains ← state.getObjVal? "domains"
+      let overview := TraversalIndex.RenderOverviews.spec.name.toString
+      let overviews ← domains.getObjVal? overview
+      let objects ← overviews.getObjVal? "objects"
+      let object ← objects.getObjVal? "frontier"
+      let frontier ← object.getObjVal? "data"
+      let frontier ← change frontier
+      let objects := objects.setObjVal! "frontier" (object.setObjVal! "data" frontier)
+      let domains := domains.setObjVal! overview (overviews.setObjVal! "objects" objects)
+      let saved := saved.setObjVal! "traverseState" (state.setObjVal! "domains" domains)
+      return json.setObjVal! "saved" saved
+    let completed ← rewriteFrontier fun frontier => do
+      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
+      let some i := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
+        | throw "Saved checkpoint is missing the exact action requirement"
+      unless (requirements[i]!.getObjValAs? String "status").toOption == some "pending" do
+        throw "Expected a pending saved requirement"
+      let requirements := requirements.modify i (·.setObjVal! "status" (.str "complete"))
+      return frontier.setObjVal! "requirements" (.arr requirements)
+    let missing ← rewriteFrontier fun frontier => do
+      let actions ← frontier.getObjValAs? (Array Lean.Json) "actions"
+      let action := Lean.toJson (Frontier.Action.finishNative key)
+      let retained := actions.filter (fun row => (row.getObjVal? "action").toOption != some action)
+      unless retained.size + 1 == actions.size do
+        throw "Expected to remove exactly one saved action"
+      return frontier.setObjVal! "actions" (.arr retained)
+    let twoCycle ← rewriteFrontier fun frontier => do
+      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
+      let some pi := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
+        | throw "Saved checkpoint is missing the exact action requirement"
+      let prereqs ← requirements[pi]!.getObjValAs? (Array Lean.Json) "prerequisites"
+      let some stmtKey := prereqs[0]?
+        | throw "Saved proof requirement must have a completed statement prerequisite"
+      let some si := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some stmtKey)
+        | throw "Saved checkpoint is missing the statement prerequisite row"
+      let stmtPrereqs ← requirements[si]!.getObjValAs? (Array Lean.Json) "prerequisites"
+      let requirements := requirements.modify si (·.setObjVal! "prerequisites" (.arr (stmtPrereqs.push (Lean.toJson key))))
+      return frontier.setObjVal! "requirements" (.arr requirements)
+    let stmtSelfCycle ← rewriteFrontier fun frontier => do
+      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
+      let some pi := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
+        | throw "Saved checkpoint is missing the exact action requirement"
+      let prereqs ← requirements[pi]!.getObjValAs? (Array Lean.Json) "prerequisites"
+      let some stmtKey := prereqs[0]?
+        | throw "Saved proof requirement must have a completed statement prerequisite"
+      let some si := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some stmtKey)
+        | throw "Saved checkpoint is missing the statement prerequisite row"
+      let stmtPrereqs ← requirements[si]!.getObjValAs? (Array Lean.Json) "prerequisites"
+      let requirements := requirements.modify si (·.setObjVal! "prerequisites" (.arr (stmtPrereqs.push stmtKey)))
+      return frontier.setObjVal! "requirements" (.arr requirements)
+    for (corrupted, diagnostic) in #[
+        (completed, "requires an existing pending requirement"),
+        (missing, "missing finishNative action for pending ordinary requirement"),
+        (twoCycle, "finishNative action prerequisite cycle"),
+        (stmtSelfCycle, "finishNative action prerequisite cycle")] do
+      IO.FS.writeFile path corrupted.compress
+      let (result, errors) ← runHtmlCheck (HtmlDocument.load .multi cfg path) extension_impls%
+      unless result.isNone && errors.any (hasSubstr · diagnostic) do
+        throw <| IO.userError s!"Load did not reject invalid saved native work with '{diagnostic}': {errors}"
+
+  -- The frontier alone is valid. The prepared catalog must reject the action
+  -- once it sees the inconsistent node assessment, before either output path.
+  let inconsistent := { model with nodes := model.nodes.map fun node =>
+    if node.label == label then
+      { node with assessment := node.assessment.map (fun a => { a with proofRoleComplete := some true }) }
+    else node }
+  let destination ← freshBlueprintMainWrapperRoot "invalid-prepared-manifest"
+  for options in #[[], ["--dump-manifest"]] do
+    let (messages, code) ← IO.FS.withIsolatedStreams <|
+      PreviewManifest.blueprintMainWithPreviewData text options extension_impls%
+        (config := { cfg with destination }) (model := inconsistent)
+    unless code != 0 && hasSubstr messages "Invalid Blueprint manifest: finishNative proof action" &&
+        !(← destination.pathExists) && !hasSubstr messages "\"previews\"" do
+      throw <| IO.userError s!"An invalid prepared catalog produced output: {messages}"
 
 end Verso.VersoBlueprintTests.BlueprintMainWrapper

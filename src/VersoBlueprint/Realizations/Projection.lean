@@ -135,16 +135,4 @@ def statusesForAssessment (assessment : Realizations.NodeAssessment) :
       .none
   return (statement, proof)
 
-/-- A next step is available only after its captured prerequisites are complete.
-Prose/cross-language realizations without an authored native check remain
-unassessed and do not create an automatic task. -/
-def actionableStageForAssessment? (assessment : Realizations.NodeAssessment) : Option String :=
-  if !assessment.hasNativeDeclarations then none
-  else if !assessment.nativeStatementComplete then
-    if assessment.statementDependenciesComplete then some "statement" else none
-  else if assessment.hasNativeBodyRequirement && !assessment.nativeBodyComplete then
-    if assessment.proofDependenciesComplete then some "proof" else none
-  else
-    none
-
 end Informal.Graph

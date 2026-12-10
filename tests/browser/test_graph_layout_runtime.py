@@ -362,7 +362,7 @@ class TestGraphLayoutRuntime:
                     sampleOmitsAssessment: !!sample && !Object.hasOwn(sample, "assessment"),
                     sampleHasActionableStage: !!sample &&
                         Object.prototype.hasOwnProperty.call(sample, "actionableStage") &&
-                        (sample.actionableStage === null || ["statement", "proof"].includes(sample.actionableStage)),
+                        (sample.actionableStage === null || ["statement", "implementation", "proof"].includes(sample.actionableStage)),
                     dataMatches: manifestGraph
                         ? JSON.stringify(pageGraph) === JSON.stringify(manifestGraph)
                         : false,
@@ -393,8 +393,8 @@ class TestGraphLayoutRuntime:
         assert graph_data["manifestNodes"] == graph_data["pageNodes"]
         assert graph_data["manifestEdges"] == graph_data["pageEdges"]
         assert graph_data["manifestGroups"] == graph_data["pageGroups"]
-        assert graph_data["pageSchemaVersion"] == 10
-        assert graph_data["manifestSchemaVersion"] == 10
+        assert graph_data["pageSchemaVersion"] == 11
+        assert graph_data["manifestSchemaVersion"] == 11
         assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
         assert graph_data["topologyMatches"]
@@ -449,7 +449,7 @@ class TestGraphLayoutRuntime:
                     hoverOnNodeId: [],
                     previewKeyByNodeId: []
                 };
-                const schemaVersion = 10;
+                const schemaVersion = 11;
                 const completeRecord = (key, variants) => ({
                     schemaVersion,
                     key,
@@ -485,7 +485,7 @@ class TestGraphLayoutRuntime:
                         fetchJson: () => ({
                             graphs: [
                                 completeRecord("graph:current", [fullVariant]),
-                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 9 },
+                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 10 },
                                 withNode("graph:finalized-status"),
                                 withNode("graph:unassessed", {
                                     actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"
@@ -496,7 +496,9 @@ class TestGraphLayoutRuntime:
                                 withNode("graph:unassessed-with-proof", {
                                     statementStatus: "unassessed", actionableStage: null
                                 }),
-                                withNode("graph:proof-before-statement", { statementStatus: "ready" }),
+                                withNode("graph:mixed-role-proof", { statementStatus: "ready" }),
+                                withNode("graph:implementation", { actionableStage: "implementation", proofStatus: "none" }),
+                                withNode("graph:proof-already-complete", { proofStatus: "formalized" }),
                                 withNode("graph:statement-already-complete", { actionableStage: "statement" }),
                                 withNode("graph:legacy-warning", {
                                     warnings: { unknownRef: false, missingExternalDecl: false }
@@ -577,7 +579,10 @@ class TestGraphLayoutRuntime:
             )
         )
 
-        assert keys["keys"] == ["graph:current", "graph:finalized-status", "graph:unassessed"]
+        assert keys["keys"] == [
+            "graph:current", "graph:finalized-status", "graph:unassessed",
+            "graph:mixed-role-proof", "graph:implementation",
+        ]
         assert keys["actionableStage"] == "proof"
 
     def test_public_graph_api_can_render_copied_graph_block(self, server: str, page: Page):
