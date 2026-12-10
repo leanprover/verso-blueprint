@@ -31,6 +31,7 @@ import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Git
 import VersoBlueprint.Html
 import VersoBlueprint.HtmlDocument
+import VersoBlueprint.HtmlRoutes
 import VersoBlueprint.Process
 import VersoBlueprint.Resolve
 import VersoBlueprint.Rosetta
@@ -3035,7 +3036,8 @@ private def emitBlueprintHtml
     (how : EmitHtml)
     (mode : Mode)
     (cfg : RenderConfig)
-    (text : Part Manual) : EmitM Unit := do
+    (text : Part Manual)
+    (multiEmittedRef? : Option (IO.Ref Bool) := none) : EmitM Unit := do
   if let .no := how then return
   let modeDescription := htmlModeDescription mode
   let document? ← match how with
@@ -3058,8 +3060,9 @@ private def emitBlueprintHtml
       let files ← buildPreviewDataFiles (← read) logger.reportError
         prepared.previewState previewConfig (verbose := cfg.verbose)
       pure { prepared with previewFiles? := some files }
+  let htmlRoot := outDirForMode prepared.config.toConfig prepared.mode
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
-    emitXrefsJson (outDirForMode prepared.config.toConfig prepared.mode) prepared.state
+    emitXrefsJson htmlRoot prepared.state
   let impls ← read
   let pageImpls := match prepared.previewFiles? with
     | none => impls
@@ -3070,6 +3073,9 @@ private def emitBlueprintHtml
     emitBlueprintPreviewData prepared
   for step in extraSteps do
     step prepared
+  if let .multi := mode then
+    if let some ref := multiEmittedRef? then
+      ref.set true
 
 private def blueprintMainCore (text : Part Manual)
     (extensionImpls : ExtensionImpls := by exact extension_impls%)
@@ -3087,22 +3093,63 @@ where
     let cfg := if pdfOptions.enabled then { cfg with emitTeX := true } else cfg
     let buildMetadata ← readBuildMetadata
     let extraSteps := emitBuildMetadata buildMetadata :: extraSteps
+    let canonicalDest ← VersoBlueprint.HtmlRoutes.resolveCanonicalOutputPath cfg.destination
+    let cfg := { cfg with destination := canonicalDest }
+    let mayEmitMulti := match cfg.emitHtmlMulti with
+      | .no | .delay _ => false
+      | _ => true
+    let runEmission : IO (UInt32 × Bool) := do
+      let multiEmittedRef ← IO.mkRef false
+      let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
+        if cfg.emitTeX then
+          withTimedBuildProgress cfg.verbose "TeX emission" <| do
+            emitTeX cfg.toConfig text
+            Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
 
-    let action : ReaderT ExtensionImpls (BuildLogT IO) Unit := do
-      if cfg.emitTeX then
-        withTimedBuildProgress cfg.verbose "TeX emission" <| do
-          emitTeX cfg.toConfig text
-          Informal.TeX.Cleanup.patchFile cfg.toConfig projectPreludeChunks
+        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
+        emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
+          (multiEmittedRef? := some multiEmittedRef)
 
-      emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlSingle .single cfg text
-      emitBlueprintHtml extraSteps previewConfig? cfg.emitHtmlMulti .multi cfg text
-
-      if let some wcFile := cfg.wordCount then
-        withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
-          wordCount wcFile cfg.toConfig text
-      if pdfOptions.enabled then
-        Informal.TeX.Pdf.compile pdfOptions cfg.toConfig
-    Verso.runWithLogger (action.run extensionImpls)
+        if let some wcFile := cfg.wordCount then
+          withTimedBuildProgress cfg.verbose s!"word count emission to {wcFile}" <|
+            wordCount wcFile cfg.toConfig text
+        if pdfOptions.enabled then
+          Informal.TeX.Pdf.compile pdfOptions cfg.toConfig
+      let code ← Verso.runWithLogger (action.run extensionImpls)
+      return (code, ← multiEmittedRef.get)
+    match ← IO.getEnv VersoBlueprint.HtmlRoutes.routeHandoffEnvVar with
+    | some raw =>
+        -- When `VBP_ROUTE_HANDOFF_FILE` is advertised by a parent `vbp build` that
+        -- already holds the output lock, an empty, unreadable, malformed, or
+        -- destination-mismatched handoff must fail promptly instead of falling back
+        -- to standalone locking (which could deadlock against the parent) or writing
+        -- HTML into a different directory than the parent's receipt destination.
+        let trimmed := raw.trimAscii.toString
+        if trimmed.isEmpty then
+          throw <| IO.userError s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} is set but empty"
+        let handoffPath := System.FilePath.mk trimmed
+        let handoff ← VersoBlueprint.HtmlRoutes.readRouteHandoff handoffPath
+        if handoff.lockedDestination != canonicalDest.toString then
+          throw <| IO.userError
+            s!"{VersoBlueprint.HtmlRoutes.routeHandoffEnvVar} locks '{handoff.lockedDestination}', not '{canonicalDest}'"
+        if mayEmitMulti && handoff.emittedMultiHtml then
+          VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath { handoff with emittedMultiHtml := false }
+        let (code, multiEmitted) ← runEmission
+        if code == 0 && multiEmitted then
+          VersoBlueprint.HtmlRoutes.writeRouteHandoff handoffPath
+            { handoff with emittedMultiHtml := true }
+        pure code
+    | none =>
+        let lockDir ← VersoBlueprint.HtmlRoutes.defaultBuildLockDir
+        VersoBlueprint.HtmlRoutes.withBuildOutputLock lockDir canonicalDest do
+          let (code, multiEmitted) ← runEmission
+          if code == 0 && multiEmitted then
+            let previousRoutes ← VersoBlueprint.HtmlRoutes.loadCommittedOwnedHtmlRoutes canonicalDest
+            let pruned ← VersoBlueprint.HtmlRoutes.commitRetiredAndOwnedHtmlRoutes
+              canonicalDest (canonicalDest / "html-multi") previousRoutes
+            if cfg.verbose && !pruned.isEmpty then
+              IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
+          pure code
 
 /-- Generate a document using semantic data captured after all generator imports. -/
 def blueprintMain (text : Part Manual)

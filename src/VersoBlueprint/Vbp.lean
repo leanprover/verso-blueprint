@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
-import VersoBlueprint.Util.SHA256
+import VersoBlueprint.HtmlRoutes
 import VersoBlueprint.Vbp.Common
 import VersoBlueprint.Vbp.Frontier
 
@@ -640,356 +640,36 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   let errors := checkDefaultPreviews index manifest.previews errors
   manifest.graphs.foldl (fun errors graph => checkGraphPreviewKeys index graph errors) errors
 
-/-- Check that a single Verso section route segment is strictly relative and
-cannot escape or redirect `FilePath.join` on POSIX or Windows (rejects empty,
-`.`, `..`, path separators, `:` drive/stream qualifiers, NUL bytes, and any
-segment that Lean considers absolute). -/
-private def isSafeRouteSegment (seg : String) : Bool :=
-  !seg.isEmpty &&
-  seg != "." &&
-  seg != ".." &&
-  !seg.contains '/' &&
-  !seg.contains '\\' &&
-  !seg.contains ':' &&
-  !seg.contains '\x00' &&
-  !(FilePath.mk seg).isAbsolute
-
-/-- Parse a Verso section route address into safe relative path segments and its
-canonical `/seg1/seg2/` form. Rejects non-rooted addresses, `..`, backslashes,
-drive-qualified or absolute components, and NUL bytes so raw `xref.json`
-strings cannot escape the HTML root or misclassify equivalent routes like
-`/./Current-Chapter/`. -/
-private def canonicalizeRoute? (address : String) : Option (Array String × String) := Id.run do
-  if !address.startsWith "/" || address.contains '\\' || address.contains '\x00' then
-    return none
-  let mut segments : Array String := #[]
-  for rawPart in address.splitOn "/" do
-    if rawPart.isEmpty || rawPart == "." then
-      continue
-    if !isSafeRouteSegment rawPart then
-      return none
-    segments := segments.push rawPart
-  let canonical :=
-    if segments.isEmpty then "/"
-    else "/" ++ String.intercalate "/" segments.toList ++ "/"
-  return some (segments, canonical)
-
-/-- Current Verso section routes (canonicalized) also cover pages with no
-Blueprint previews. Rejects any address that cannot be safely canonicalized. -/
-private def currentSectionRouteEntries (xref : Json) : Except String (Array (Array String × String)) := do
-  let domain ← xref.getObjVal? Verso.Genre.Manual.sectionDomain.toString
-  let contents ← (← domain.getObjVal? "contents").getObj?
-  let mut seen : Std.HashSet String := {}
-  let mut entries : Array (Array String × String) := #[]
-  for (_, targets) in contents.toList do
-    for target in ← targets.getArr? do
-      let raw ← target.getObjValAs? String "address"
-      let some (segments, canonical) := canonicalizeRoute? raw
-        | throw s!"unsafe or invalid Verso section route address: {raw}"
-      unless seen.contains canonical do
-        seen := seen.insert canonical
-        entries := entries.push (segments, canonical)
-  return entries
-
-private def currentSectionRoutes (xref : Json) : Except String (Std.HashSet String) := do
-  let entries ← currentSectionRouteEntries xref
-  return entries.foldl (init := {}) fun acc (_, canonical) => acc.insert canonical
-
-/-- Read symlink metadata for `path`, returning `none` only when the path does
-not exist and propagating permission or other I/O errors. -/
-private def symlinkMetadataIfExists (path : FilePath) : IO (Option IO.FS.Metadata) := do
-  try
-    return some (← path.symlinkMetadata)
-  catch
-    | .noFileOrDirectory .. => return none
-    | err => throw err
-
-/-- Walk `segments` from `htmlRoot`, verifying that every segment is a safe
-relative component and that `htmlRoot` and every intermediate directory are
-real directories (never symlinks). Missing paths return `none`; permission and
-other I/O errors propagate. -/
-private def resolveContainedDir? (htmlRoot : FilePath) (segments : Array String) :
-    IO (Option FilePath) := do
-  if segments.any (!isSafeRouteSegment ·) then return none
-  let some rootMeta ← symlinkMetadataIfExists htmlRoot | return none
-  unless rootMeta.type == .dir do return none
-  let mut current := htmlRoot
-  for seg in segments do
-    current := current / seg
-    let some segMeta ← symlinkMetadataIfExists current | return none
-    unless segMeta.type == .dir do return none
-  return some current
-
-/-- Identify a stock Verso manual page from its head and the relative base it
-uses to address this site. Recognizes both current (`Lean.Html.render`) and
-previous (`Verso.Output.Html`) stock headers so obsolete pages left across a
-toolchain upgrade are still audited. The read is bounded, including for user HTML. -/
-private def hasVersoPageHeader (path : FilePath) (depth : Nat) : IO Bool := do
-  let header ← IO.FS.withFile path .read (·.read 4096)
-  let relativeRoot := "./" ++ String.join (List.replicate depth "../")
-  let variants : Array (String × String) := #[
-    ("<!DOCTYPE html>\n<html><head><script>(function () {\n" ++
-      "    const {\n        protocol: proto,\n        host: hostName,\n" ++
-      "        pathname: path,\n        search: srch,\n        hash: hsh,\n" ++
-      "    } = window.location;",
-     s!"<base href=\"{relativeRoot}\"/>"),
-    ("<!DOCTYPE html>\n<html><head><script>(function(){\n" ++
-      "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
-     s!"<base href=\"{relativeRoot}\"/>"),
-    ("<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
-      "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
-     s!"<base href=\"{relativeRoot}\">")
-  ]
-  for (sigStr, baseStr) in variants do
-    let signature := sigStr.toUTF8
-    if header.size >= signature.size && (header.extract 0 signature.size).data == signature.data then
-      let base := baseStr.toUTF8
-      if header.size >= signature.size + base.size then
-        for offset in [signature.size:header.size - base.size + 1] do
-          if header[offset]? == some '<'.toUInt8 &&
-              (header.extract offset (offset + base.size)).data == base.data then
-            return true
-  return false
-
-/-- Verified stock Verso page owned by a previous build's `xref.json`. -/
-structure OwnedHtmlRoute where
-  route : String
-  segments : Array String
-  byteSize : UInt64
-  modifiedSec : Int
-  modifiedNsec : UInt32
-  contentSha256 : String
-  deriving Repr, BEq
-
-instance : ToJson OwnedHtmlRoute where
-  toJson item := Json.mkObj [
-    ("route", toJson item.route),
-    ("segments", toJson item.segments),
-    ("byteSize", toJson item.byteSize.toNat),
-    ("modifiedSec", toJson item.modifiedSec),
-    ("modifiedNsec", toJson item.modifiedNsec.toNat),
-    ("contentSha256", toJson item.contentSha256)
-  ]
-
-instance : FromJson OwnedHtmlRoute where
-  fromJson? json := do
-    let route ← json.getObjValAs? String "route"
-    let segments ← json.getObjValAs? (Array String) "segments"
-    let some (canonSegments, canonRoute) := canonicalizeRoute? route
-      | throw s!"invalid owned HTML route: {route}"
-    unless canonRoute == route && canonSegments == segments &&
-        !segments.isEmpty && route != "/find/" && route != "/search/" do
-      throw s!"non-canonical or reserved owned HTML route: {route}"
-    let byteSizeNat ← json.getObjValAs? Nat "byteSize"
-    let modifiedSec ← json.getObjValAs? Int "modifiedSec"
-    let modifiedNsecNat ← json.getObjValAs? Nat "modifiedNsec"
-    unless byteSizeNat <= UInt64.size - 1 && modifiedNsecNat <= UInt32.size - 1 do
-      throw s!"out-of-range metadata in owned HTML route: {route}"
-    let contentSha256 ← json.getObjValAs? String "contentSha256"
-    return {
-      route, segments
-      byteSize := byteSizeNat.toUInt64
-      modifiedSec
-      modifiedNsec := modifiedNsecNat.toUInt32
-      contentSha256
-    }
-
-/-- Internal lock file serializing concurrent `vbp build` invocations targeting
-the same output directory. -/
-def buildLockFilename : String := ".vbp-build.lock"
-
-/-- Internal snapshot file preserving owned HTML routes across failed builds
-and pruning retries until cleanup succeeds. -/
-def pendingOwnedRoutesFilename : String := ".vbp-owned-html-routes.json"
+export VersoBlueprint.HtmlRoutes (
+  OwnedHtmlRoute
+  committedOwnedRoutesFilename
+  snapshotOwnedHtmlRoutes
+  pruneRetiredHtmlRoutes
+  validateOutputPathSyntax
+  splitAbsolutePathRoot
+  resolveCanonicalOutputPath
+  canonicalOutputPathKey
+  defaultBuildLockDir
+  buildNonAsciiBarrierLockPath
+  buildLockPath
+  withBuildOutputLock
+  tryWithBuildOutputLock
+  routeHandoffEnvVar
+  RouteHandoff
+  writeRouteHandoff
+  readRouteHandoff
+  removeRouteHandoffIfExists
+  loadCommittedOwnedHtmlRoutes
+  commitRetiredAndOwnedHtmlRoutes
+)
 
 /-- Report known Verso manual pages outside the current section routes. This
 audit reads regular index files in the selected HTML tree and leaves the tree
 untouched. Artifact-only directories have no Verso cross-reference table. -/
 def checkHtmlRoutes (site : FilePath) : IO (Array String) := do
-  let html ← htmlDirForSite site
-  let .ok rootMeta ← html.symlinkMetadata.toBaseIO | return #[]
-  unless rootMeta.type == .dir do return #[]
-  let xrefPath := html / "xref.json"
-  let .ok metadata ← xrefPath.symlinkMetadata.toBaseIO | return #[]
-  unless metadata.type == .file do return #[]
-  let .ok routes := Json.parse (← IO.FS.readFile xrefPath) >>= currentSectionRoutes
-    | throw <| IO.userError s!"cannot read Verso section routes from {xrefPath}"
-  -- A current root entry distinguishes a manual from an unrelated xref table.
-  unless routes.contains "/" do return #[]
-  let mut pending := #[(html, "/", 0)]
-  let mut stale : Array String := #[]
-  repeat
-    let some (directory, route, depth) := pending.back? | break
-    pending := pending.pop
-    for entry in ← directory.readDir do
-      if depth == 0 && #["-verso-data", "-verso-search"].contains entry.fileName then continue
-      let fileType := (← entry.path.symlinkMetadata).type
-      if fileType == .dir then
-        pending := pending.push (entry.path, route ++ entry.fileName ++ "/", depth + 1)
-      else if fileType == .file && entry.fileName == "index.html" &&
-          !routes.contains route && route != "/find/" && route != "/search/" then
-        if ← hasVersoPageHeader entry.path depth then
-          stale := stale.push s!"stale generated HTML route: {route}"
-  return stale.qsort (· < ·)
+  VersoBlueprint.HtmlRoutes.checkHtmlRoutesInDir (← htmlDirForSite site)
 
-/-- Snapshot the verified stock Verso `index.html` pages currently listed in
-`htmlRoot / "xref.json"` before a rebuild. Fresh builds (missing `htmlRoot` or
-`xref.json`) and symlinked HTML roots return `#[]`. -/
-def snapshotOwnedHtmlRoutes (htmlRoot : FilePath) : IO (Array OwnedHtmlRoute) := do
-  let some rootMeta ← symlinkMetadataIfExists htmlRoot | return #[]
-  unless rootMeta.type == .dir do return #[]
-  let xrefPath := htmlRoot / "xref.json"
-  let some xrefMeta ← symlinkMetadataIfExists xrefPath | return #[]
-  unless xrefMeta.type == .file do return #[]
-  let .ok entries := Json.parse (← IO.FS.readFile xrefPath) >>= currentSectionRouteEntries
-    | throw <| IO.userError s!"cannot read Verso section routes from {xrefPath}"
-  unless entries.any (·.2 == "/") do return #[]
-  let mut owned : Array OwnedHtmlRoute := #[]
-  for (segments, route) in entries do
-    if segments.isEmpty || route == "/find/" || route == "/search/" then continue
-    let some dir ← resolveContainedDir? htmlRoot segments | continue
-    let indexPath := dir / "index.html"
-    let some fileMeta ← symlinkMetadataIfExists indexPath | continue
-    unless fileMeta.type == .file do continue
-    if ← hasVersoPageHeader indexPath segments.size then
-      let bytes ← IO.FS.readBinFile indexPath
-      owned := owned.push {
-        route, segments
-        byteSize := fileMeta.byteSize
-        modifiedSec := fileMeta.modified.sec
-        modifiedNsec := fileMeta.modified.nsec
-        contentSha256 := Informal.SHA256.digest bytes
-      }
-  return owned.qsort (·.route < ·.route)
 
-/-- Compare `previous` against `htmlRoot / "xref.json"` and remove only verified
-previous-build Verso `index.html` pages that were retired by the current build
-(present in `previous`, absent from the new `xref.json`, still contained under
-real non-symlink directories, and untouched by the current build), then remove
-strictly empty ancestor directories up to (never including) `htmlRoot`.
-
-Returns `some pruned` when cleanup completed (including when `previous` is
-empty), and `none` when `previous` is non-empty but `htmlRoot` or a valid root
-section table in `xref.json` is unavailable so callers can retain a pending
-retry journal. -/
-private def pruneRetiredHtmlRoutesCore
-    (htmlRoot : FilePath) (previous : Array OwnedHtmlRoute) : IO (Option (Array String)) := do
-  if previous.isEmpty then return some #[]
-  let some rootMeta ← symlinkMetadataIfExists htmlRoot | return none
-  unless rootMeta.type == .dir do return none
-  let xrefPath := htmlRoot / "xref.json"
-  let some xrefMeta ← symlinkMetadataIfExists xrefPath | return none
-  unless xrefMeta.type == .file do return none
-  let .ok currentRoutes := Json.parse (← IO.FS.readFile xrefPath) >>= currentSectionRoutes
-    | throw <| IO.userError s!"cannot read Verso section routes from {xrefPath}"
-  unless currentRoutes.contains "/" do return none
-  let retired := previous.filter fun item => !currentRoutes.contains item.route
-  let deepestFirst := retired.qsort fun a b =>
-    a.segments.size > b.segments.size || (a.segments.size == b.segments.size && a.route < b.route)
-  let mut pruned : Array String := #[]
-  for item in deepestFirst do
-    let some dir ← resolveContainedDir? htmlRoot item.segments | continue
-    let indexPath := dir / "index.html"
-    let some fileMeta ← symlinkMetadataIfExists indexPath | continue
-    unless fileMeta.type == .file do continue
-    unless fileMeta.byteSize == item.byteSize &&
-        fileMeta.modified.sec == item.modifiedSec &&
-        fileMeta.modified.nsec == item.modifiedNsec do continue
-    let bytes ← IO.FS.readBinFile indexPath
-    unless Informal.SHA256.digest bytes == item.contentSha256 do continue
-    IO.FS.removeFile indexPath
-    pruned := pruned.push item.route
-    let mut remaining := item.segments.size
-    while remaining > 0 do
-      let some ancestorDir ← resolveContainedDir? htmlRoot (item.segments.extract 0 remaining) | break
-      let .ok entries ← ancestorDir.readDir.toBaseIO | break
-      if !entries.isEmpty then break
-      let .ok () ← (IO.FS.removeDir ancestorDir).toBaseIO | break
-      remaining := remaining - 1
-  return some (pruned.qsort (· < ·))
-
-/-- Remove only verified previous-build Verso `index.html` pages that were
-retired by the current build, returning the pruned canonical routes. -/
-def pruneRetiredHtmlRoutes (htmlRoot : FilePath) (previous : Array OwnedHtmlRoute) : IO (Array String) := do
-  return (← pruneRetiredHtmlRoutesCore htmlRoot previous).getD #[]
-
-private def writeNewRegularFile (path : FilePath) (content : String) : IO Unit := do
-  let handle ← IO.FS.Handle.mk path .writeNew
-  handle.putStr content
-  handle.flush
-
-private def loadPendingOwnedHtmlRoutes (outputDir : FilePath) : IO (Option (Array OwnedHtmlRoute)) := do
-  let path := outputDir / pendingOwnedRoutesFilename
-  let some fileMeta ← symlinkMetadataIfExists path | return none
-  unless fileMeta.type == .file do
-    throw <| IO.userError s!"refusing to read non-regular pending route snapshot: {path}"
-  let text ← IO.FS.readFile path
-  match Json.parse text >>= fromJson? with
-  | .ok routes => pure (some routes)
-  | .error err =>
-      throw <| IO.userError s!"cannot read pending owned HTML routes from {path}: {err}"
-
-private def savePendingOwnedHtmlRoutes (outputDir : FilePath) (routes : Array OwnedHtmlRoute) : IO Unit := do
-  IO.FS.createDirAll outputDir
-  let target := outputDir / pendingOwnedRoutesFilename
-  if let some fileMeta ← symlinkMetadataIfExists target then
-    unless fileMeta.type == .file do
-      throw <| IO.userError s!"refusing to overwrite non-regular pending route snapshot: {target}"
-  let pid ← IO.Process.getPID
-  let tmp := outputDir / s!"{pendingOwnedRoutesFilename}.{pid}.tmp"
-  if let some tmpMeta ← symlinkMetadataIfExists tmp then
-    unless tmpMeta.type == .file do
-      throw <| IO.userError s!"refusing to overwrite non-regular temporary route snapshot: {tmp}"
-    IO.FS.removeFile tmp
-  writeNewRegularFile tmp (toJson routes).compress
-  IO.FS.rename tmp target
-
-private def clearPendingOwnedHtmlRoutes (outputDir : FilePath) : IO Unit := do
-  let path := outputDir / pendingOwnedRoutesFilename
-  let some fileMeta ← symlinkMetadataIfExists path | return
-  unless fileMeta.type == .file do
-    throw <| IO.userError s!"refusing to remove non-regular pending route snapshot: {path}"
-  IO.FS.removeFile path
-
-/-- Acquire an exclusive OS file lock for `outputDir` across snapshot, build,
-and retired-route pruning so concurrent builds targeting the same output do not
-race on `xref.json` or generated pages. -/
-def withBuildOutputLock (outputDir : FilePath) (act : IO α) : IO α := do
-  IO.FS.createDirAll outputDir
-  let lockPath := outputDir / buildLockFilename
-  if let some lockMeta ← symlinkMetadataIfExists lockPath then
-    unless lockMeta.type == .file do
-      throw <| IO.userError s!"refusing to lock non-regular build lock path: {lockPath}"
-  let handle ← IO.FS.Handle.mk lockPath .append
-  handle.lock (exclusive := true)
-  try
-    act
-  finally
-    let _ ← handle.unlock.toBaseIO
-
-/-- Load the authoritative pre-build ownership journal if an earlier build or
-cleanup did not complete (including when that journal is empty), or otherwise
-snapshot `htmlRoot / "xref.json"` and persist the journal under `outputDir`
-before generation starts. Retries never adopt routes from a failed build's
-unverified `xref.json`, and unexpected I/O errors propagate before writing a
-journal or starting generation. -/
-def prepareOwnedHtmlRoutes (outputDir htmlRoot : FilePath) : IO (Array OwnedHtmlRoute) := do
-  if let some persisted ← loadPendingOwnedHtmlRoutes outputDir then
-    return persisted
-  let current ← snapshotOwnedHtmlRoutes htmlRoot
-  savePendingOwnedHtmlRoutes outputDir current
-  return current
-
-/-- Prune retired routes after a successful build and retire the persisted
-ownership journal only once a route-table comparison actually completes. -/
-def finishRetiredHtmlRoutes
-    (outputDir htmlRoot : FilePath) (owned : Array OwnedHtmlRoute) : IO (Array String) := do
-  match ← pruneRetiredHtmlRoutesCore htmlRoot owned with
-  | some pruned =>
-      clearPendingOwnedHtmlRoutes outputDir
-      return pruned
-  | none =>
-      return #[]
 
 def checkJsonFromErrors (data : PersistedGeneratedData) (errors : Array String) : Json :=
   responseJson [

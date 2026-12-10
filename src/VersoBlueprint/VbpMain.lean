@@ -431,22 +431,11 @@ private def runAttached (cmd : String) (args : Array String) : IO UInt32 := do
   let child ← IO.Process.spawn { cmd, args }
   child.wait
 
-private def runGenerator
-    (context : GeneratorContext) (args : Array String) : IO UInt32 := do
-  try
-    let code ← context.workspace.evalLeanFile context.generatorFile args
-    unless code == 0 do
-      IO.eprintln s!"vbp build: generator run failed with exit code {code}: {context.generatorFile}"
-    pure code
-  catch err =>
-    IO.eprintln s!"vbp build: generator run failed: {err}"
-    pure 1
-
 /--
 Run a generator through Lake's Lean setup.
 
 The raw environment-wrapped Lean interpreter form does not load package native
-libraries such as MD4Lean. `Lake.Workspace.evalLeanFile` is the implementation
+libraries such as MD4Lean. `Lake.prepareLeanCommand` is the preparation step
 behind `lake lean`; it builds the generator's imports, constructs the required
 module setup, and loads package native libraries while reusing the workspace
 that VBP already loaded for project discovery.
@@ -468,7 +457,8 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | some runs => args ++ #[Informal.PreviewManifest.pdfRunsFlag, toString runs]
   | none => args
 
-private def generateSiteWithContext (context : GeneratorContext) (opts : BuildOptions) : IO UInt32 := do
+private def prepareGeneratorCommand
+    (context : GeneratorContext) (opts : BuildOptions) : IO IO.Process.SpawnArgs := do
   let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
   let args ← match opts.rosettaBundle? with
     | some bundle => do
@@ -480,7 +470,21 @@ private def generateSiteWithContext (context : GeneratorContext) (opts : BuildOp
           extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
         pure (args ++ extra)
     | none => pure args
-  runGenerator context args
+  context.workspace.runBuild do
+    Lake.prepareLeanCommand context.generatorFile args
+
+private def runPreparedGenerator
+    (generatorFile : FilePath) (spawnArgs : IO.Process.SpawnArgs)
+    (extraEnv : Array (String × Option String) := #[]) : IO UInt32 := do
+  try
+    let child ← IO.Process.spawn { spawnArgs with env := spawnArgs.env ++ extraEnv }
+    let code ← child.wait
+    unless code == 0 do
+      IO.eprintln s!"vbp build: generator run failed with exit code {code}: {generatorFile}"
+    pure code
+  catch err =>
+    IO.eprintln s!"vbp build: generator run failed: {err}"
+    pure 1
 
 private def serveScript : String := String.intercalate "\n" [
   "import functools, http.server, socketserver, sys",
@@ -535,26 +539,55 @@ def build (args : List String) : IO UInt32 := do
             IO.eprintln err
             pure 1
         | .ok context =>
-            let htmlRoot := opts.output / "html-multi"
-            let code ←
+            let (canonicalOutput, code) ←
               try
-                VersoBlueprint.Vbp.withBuildOutputLock opts.output do
-                  let previousRoutes ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes opts.output htmlRoot
-                  let code ← generateSiteWithContext context opts
-                  if code != 0 then
-                    pure code
-                  else
-                    let pruned ← VersoBlueprint.Vbp.finishRetiredHtmlRoutes opts.output htmlRoot previousRoutes
-                    if opts.verbose && !pruned.isEmpty then
-                      IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
-                    pure 0
+                let canonicalOutput ← VersoBlueprint.Vbp.resolveCanonicalOutputPath opts.output
+                -- Prepare the Lean command (building generator imports) before acquiring
+                -- the output lock so compilation cannot deadlock against an import that
+                -- acquires a build lock for an unrelated destination.
+                let spawnArgs? ←
+                  try
+                    pure (some (← prepareGeneratorCommand context { opts with output := canonicalOutput }))
+                  catch err =>
+                    IO.eprintln s!"vbp build: generator run failed: {err}"
+                    pure none
+                let some spawnArgs := spawnArgs?
+                  | pure (canonicalOutput, 1)
+                let lockDir ← VersoBlueprint.Vbp.defaultBuildLockDir
+                let code ← VersoBlueprint.Vbp.withBuildOutputLock lockDir canonicalOutput do
+                  let destKey ← VersoBlueprint.Vbp.canonicalOutputPathKey canonicalOutput
+                  let pid ← IO.Process.getPID
+                  let handoffPath := lockDir / s!"{destKey}.{pid}.handoff.json"
+                  VersoBlueprint.Vbp.writeRouteHandoff handoffPath {
+                    lockedDestination := canonicalOutput.toString
+                  }
+                  try
+                    let code ← runPreparedGenerator context.generatorFile spawnArgs
+                      #[(VersoBlueprint.Vbp.routeHandoffEnvVar, some handoffPath.toString)]
+                    if code != 0 then
+                      pure code
+                    else
+                      let handoff ← VersoBlueprint.Vbp.readRouteHandoff handoffPath
+                      if handoff.lockedDestination != canonicalOutput.toString then
+                        throw <| IO.userError
+                          s!"route handoff destination mismatch: expected '{canonicalOutput}', got '{handoff.lockedDestination}'"
+                      if handoff.emittedMultiHtml then
+                        let previousRoutes ← VersoBlueprint.Vbp.loadCommittedOwnedHtmlRoutes canonicalOutput
+                        let pruned ← VersoBlueprint.Vbp.commitRetiredAndOwnedHtmlRoutes
+                          canonicalOutput (canonicalOutput / "html-multi") previousRoutes
+                        if opts.verbose && !pruned.isEmpty then
+                          IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
+                      pure 0
+                  finally
+                    let _ ← (VersoBlueprint.Vbp.removeRouteHandoffIfExists handoffPath).toBaseIO
+                pure (canonicalOutput, code)
               catch err =>
                 IO.eprintln s!"vbp build: {err.toString}"
-                pure 1
+                pure (opts.output, 1)
             if code != 0 then
               pure code
             else if opts.serve then
-              serveDirectory htmlRoot opts.port?
+              serveDirectory (canonicalOutput / "html-multi") opts.port?
                 "build did not produce html-multi output"
             else
               pure 0
