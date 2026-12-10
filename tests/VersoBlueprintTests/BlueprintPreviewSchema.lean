@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 27 &&
+        manifestInternalSchemaVersion == 28 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -263,6 +263,21 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
   ("bodyless", schemaHasRefNull "#/$defs/Informal.PreviewManifest.NodeOccurrenceMetadata"),
   ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.NodeAssessment")
 ]
+
+private def standingSchema (schema : Json) : Bool :=
+  (schema.getObjVal? "enum").toOption == some (toJson Informal.Validation.Standing.all)
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.RealizationDisplay.Realization" #[
+  ("key", refSchema "#/$defs/Informal.Realizations.RealizationKey"), ("standing", standingSchema)
+] #["status", "localComplete"]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.RealizationDisplay.Link" #[
+  ("standing", standingSchema),
+  ("coverageResult", schemaHasRefNull "#/$defs/Informal.Validation.Status"),
+  ("correspondenceResult", schemaHasRefNull "#/$defs/Informal.Validation.Status")
+] #["correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Graph.NodeData" #[

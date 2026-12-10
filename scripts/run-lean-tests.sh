@@ -15,8 +15,9 @@ python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_native_reattachment.py
 if command -v node >/dev/null; then
   node tests/integration/check_graph_contract.mjs
+  node tests/integration/check_realization_display_contract.mjs
 else
-  echo "Skipping the browser graph contract check because Node.js is unavailable"
+  echo "Skipping the graph and realization display contract checks because Node.js is unavailable"
 fi
 python3 tests/integration/check_lean_run_external_markup.py
 python3 tests/integration/check_embedded_asset_cache.py

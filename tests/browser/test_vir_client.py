@@ -627,8 +627,8 @@ def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostic
                 ],
                 groups: [],
                 nodes: [
-                    { label: 'site_node_proof_only' },
-                    { label: '«external-spec»' },
+                    { label: 'site_node_proof_only', realizations: { realizations: [], links: [], views: [], prerequisites: [] } },
+                    { label: '«external-spec»', realizations: { realizations: [], links: [], views: [], prerequisites: [] } },
                 ],
                 graphs: [],
                 sourceDocuments: [],

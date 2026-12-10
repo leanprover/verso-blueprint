@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintRealizationSemantics.Owner
-import VersoBlueprint.Realizations.Report
+import VersoBlueprint.Informal.RealizationDisplay
 
 /-! Ordinary import/build semantic invalidation control. Native observations are
 real. Review observations below are explicitly MOCK test reviews, never persisted
@@ -75,9 +75,10 @@ run_cmd liftTermElabM do
     else
       unless result.complete do
         throwError s!"Exact current inputs should accept the MOCK test review for {repr key}: {repr result}"
-  let report := toJson (Report.ofRegistry reviewed)
-  ensure (!(report.compress.contains "providerSources") && !(report.compress.contains "semanticInputs"))
-    "Reports must not export private semantic/build inputs"
+  let some model := proofKey.subject.realization? | throwError "Missing native proof realization"
+  let exported := (toJson ((Informal.RealizationDisplay.Index.build reviewed).node model.node)).compress
+  ensure (!exported.contains "providerSources" && !exported.contains "semanticInputs")
+    "The realization display must not export private semantic/build inputs"
   if mode == "proof-hole" then
     ensure (!(reviewed.resultFor (.translation correspondence)).complete &&
       keys.all (fun key => !(reviewed.resultForRequirement key).complete))

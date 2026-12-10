@@ -335,3 +335,14 @@ the typed payload of `create-target`, `finish-native`, and
 `review-correspondence`. Creation actions identify their exact target.
 `path` steps identify realizations or requirements, and
 `cycles[*].requirements` identifies exact validation contracts. A node's presentation status still describes native Lean completion.
+
+## Registry standing in realization displays
+
+Rebuild generated manifests for internal schema 28. Realizations, links, claims,
+views, and explanations now carry `standing`. Requirements retain `status`,
+`localStatus`, and `reviewOutOfDate`. Links expose coverage and correspondence as
+nullable status values. Use `.correspondenceResult == some .complete` in Lean
+or `correspondenceResult === "complete"` in JavaScript to check correspondence.
+Use `Translations.Registry` for exact results and evidence, and
+`RealizationDisplay.Index` to build node display rows. The intermediate registry
+report has been removed.

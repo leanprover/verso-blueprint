@@ -189,9 +189,12 @@ const validCatalogAssessment = {
   statementDependenciesComplete: true,
   proofDependenciesComplete: true,
 };
+const emptyRealizations = { realizations: [], links: [], views: [], prerequisites: [] };
 const manifestWithNodeAssessment = (assessment) => ({
   ...fixture.manifest,
-  nodes: [...fixture.manifest.nodes, { label: "assessed_row", primaryKey: null, bodyless: null, assessment }],
+  nodes: [...fixture.manifest.nodes, {
+    label: "assessed_row", primaryKey: null, bodyless: null, realizations: emptyRealizations, assessment,
+  }],
 });
 const decodedValidAssessment = decodeBlueprintManifestFile(manifestWithNodeAssessment(validCatalogAssessment));
 assert.equal(decodedValidAssessment.nodesByLabel.get("assessed_row")?.assessment?.requiredComplete, true);
@@ -200,7 +203,7 @@ assert.equal(
   null,
 );
 const omittedRowWithProto = JSON.parse(
-  '{"label":"omitted_assessment_row","primaryKey":null,"bodyless":null,"__proto__":{"polluted":true}}',
+  '{"label":"omitted_assessment_row","primaryKey":null,"bodyless":null,"realizations":{"realizations":[],"links":[],"views":[],"prerequisites":[]},"__proto__":{"polluted":true}}',
 );
 const manifestWithOmittedAssessment = {
   ...fixture.manifest,

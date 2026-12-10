@@ -608,7 +608,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 27
+def manifestInternalSchemaVersion : Nat := 28
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1934,6 +1934,8 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
   | .const ``Translations.EndpointRole _ =>
       pure <| Json.mkObj [("type", Json.str "string"),
         ("enum", toJson (#[Translations.EndpointRole.semantic, .context]))]
+  | .const ``Validation.Standing _ =>
+      pure <| Json.mkObj [("type", Json.str "string"), ("enum", toJson Validation.Standing.all)]
   | .const name _ =>
       let st ← get
       if st.seen.contains name then

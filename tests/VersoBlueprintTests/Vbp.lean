@@ -600,14 +600,15 @@ private def waitingDisplay : Node :=
   let specRef : RequirementRef :=
     { node := "addition_spec", kind := "declaration", subject := "lean.proof", declaration := "spec", name := "proof" }
   let proof : Requirement :=
-    { ref := proofRef, name := "proof", kind := "check", status := "blocked", localStatus := "complete",
+    { ref := proofRef, name := "proof", kind := "check", status := .blocked, localStatus := .complete,
       waitsOn := #[specRef] }
   let spec : Requirement :=
-    { ref := specRef, name := "proof", kind := "check", status := "pending", localStatus := "pending",
+    { ref := specRef, name := "proof", kind := "check", status := .pending, localStatus := .pending,
       reasons := #[{ code := "check-not-passed", message := "Lean found sorry in its proof." }] }
   let realization : Realization :=
-    { slug := "lean.proof", language := "lean", project := "P", role := "proof", status := "blocked",
-      localComplete := true, requirements := #[proof] }
+    { key := ⟨`addition_assoc, `P, `lean, `proof⟩,
+      slug := "lean.proof", language := "lean", project := "P", role := "proof", standing := .waiting,
+      requirements := #[proof] }
   { realizations := #[realization], prerequisites := #[spec] }
 
 -- `why-not-complete` follows what a requirement waits on to where it ends, and starts there.
@@ -623,7 +624,7 @@ private def waitingDisplay : Node :=
       match (json.getObjValAs? (Array Json) "explanations").toOption with
       | some #[explanation] =>
         (explanation.getObjValAs? String "name").toOption == some "lean.proof" &&
-        (explanation.getObjValAs? Bool "localComplete").toOption == some true &&
+        (explanation.getObjValAs? String "standing").toOption == some "waiting" &&
         ((explanation.getObjValD "causes").getArrVal? 0 |>.toOption |>.bind fun cause =>
           ((cause.getObjValD "ref").getObjValAs? String "node").toOption) == some "addition_spec" &&
         ((explanation.getObjValD "start").getObjValAs? String "node").toOption == some "addition_spec"
@@ -2358,19 +2359,18 @@ open Verso Genre Manual in
   let fixture : ManifestFile := { previews := #[{
     key := "informal:public_wire:statement", targetKind := .block, label := node,
     facet := .statement, title := "Public wire fixture", kind := some .theorem }] }
-  let mut reports := #[]
+  let mut selections := #[]
   for format in #[`verso, `markdown, `tex, `rust] do
     let snapshot ← IO.ofExcept (capture #[source key.origin format] |>.mapError reprStr)
-    let report := Informal.Realizations.Report.ofNode snapshot.registry node
-    reports := reports.push report
     let key : Informal.Realizations.RealizationKey := { key with format }
+    let some selected := snapshot.registry.realization? key | throw <| IO.userError "Missing exact realization"
+    selections := selections.push (key, selected.documents)
     let display := (Informal.RealizationDisplay.Index.build snapshot.registry).node node
     let links : Array Informal.RealizationDisplay.Link := #[{
-      key := ⟨`P, `correspondence⟩, name := "correspondence", kind := "correspondence", status := "complete"
+      key := ⟨`P, `correspondence⟩, name := "correspondence", kind := "correspondence", standing := .complete
       source := #[{ key, node := node.toString, slug := "prose.statement" }]
       target := #[{ key := leanKey, system := some `lean, node := node.toString, slug := "lean.proof" }]
-      hasCorrespondenceContract := true, correspondenceComplete := true
-      correspondenceResult := some ⟨.complete, true, 0⟩ }]
+      hasCorrespondenceContract := true, correspondenceResult := some .complete }]
     let manifest := withNodeRows fixture (fun _ => some {})
     let manifest := { manifest with nodes := manifest.nodes.map fun row =>
       { row with realizations := { display with links } } }
@@ -2383,18 +2383,15 @@ open Verso Genre Manual in
           (·.any (fun row => jsonStringField? row "address" == some key.address &&
             jsonArrayField? row "formats" == some #[toJson format])) do
       throw <| IO.userError s!"Incorrect CLI correspondence for {format}: {result}"
-  let some verso := reports[0]? | throw <| IO.userError "Missing Verso report"
-  let some markdown := reports[1]? | throw <| IO.userError "Missing Markdown report"
-  unless verso.realizations.map (·.value.key) != markdown.realizations.map (·.value.key) &&
-      verso.documents.map (·.key) != markdown.documents.map (·.key) &&
-      (verso.realizations[0]?.map (·.documents.map (·.format))) == some #[`verso] &&
-      (markdown.realizations[0]?.map (·.documents.map (·.format))) == some #[`markdown] do
-    throw <| IO.userError "The report must distinguish identical document keys by their format"
+  let some (verso, versoDocs) := selections[0]? | throw <| IO.userError "Missing Verso selection"
+  let some (markdown, markdownDocs) := selections[1]? | throw <| IO.userError "Missing Markdown selection"
+  unless verso.format == `verso && markdown.format == `markdown && verso != markdown && versoDocs != markdownDocs do
+    throw <| IO.userError "Registry selection must distinguish document identities by format"
 
   for format in #[`verso, `markdown, `docstring, `versodocstring] do
     let model : Informal.RealizationDisplay.Realization := {
       key := { key with format }, slug := "prose.statement", project := "P", language := format.toString
-      role := "statement", planned := true, status := "unassessed" }
+      role := "statement", planned := true, standing := .stub }
     let manifest := withNodeRows fixture (fun _ => some {})
     let manifest := { manifest with nodes := manifest.nodes.map fun row =>
       { row with realizations := { realizations := #[model] } } }
@@ -2413,7 +2410,7 @@ open Verso Genre Manual in
       (!firstKey.hasLosslessPublicWire || !secondKey.hasLosslessPublicWire) do
     throw <| IO.userError "Invalid collision control"
   let .error issues := capture #[source first `verso, source second `verso]
-    | throw <| IO.userError "Capture published colliding typed keys to the report"
+    | throw <| IO.userError "Capture published colliding typed keys"
   unless issues.any (·.code == Informal.Realizations.DiagnosticCode.unsupportedPublicRealizationKey) &&
       issues.all (·.code == Informal.Realizations.DiagnosticCode.unsupportedPublicRealizationKey) do
     throw <| IO.userError s!"Wrong collision diagnostic: {repr issues}"
@@ -2568,11 +2565,11 @@ open Informal.Realizations Informal.Translations
       (targetReviewed, #[], false), (targetReviewedAfterEdit, #[], false),
       (reviewed, #[relation], true), (claimed, #[relation], true), (colliding, #[contextKey], false)] do
     let r ← registry candidate
-    let report := Report.ofNode r node
     expect "Every formalization in the CLI control reports complete target coverage"
-      (report.translations.size == candidate.translations.size && report.translations.all (·.result.complete))
+      (r.translations.size == candidate.translations.size &&
+        r.translations.all (fun value => (r.coverageResult value.key).any (·.complete)))
     expect "Only the exact translation with a required review or attached claim has a contract"
-      ((report.translations.filter (·.hasCorrespondenceContract)).map (·.value.key) == contracted)
+      ((r.translations.filter r.hasCorrespondenceContract).map (·.key) == contracted)
     let occurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
       label := node, title := "Coverage and correspondence" }
     let row : Informal.PreviewManifest.NodeRow := {
@@ -2589,10 +2586,9 @@ open Informal.Realizations Informal.Translations
          (correspondence >>= (jsonArrayField? · "otherTranslations")).any
            (·.size == candidate.translations.size - correspondenceCount))
   let editedRegistry ← registry reviewedAfterEdit
-  let editedReport := Report.ofNode editedRegistry node
   expect "Editing prose stales a relation-owned correspondence review"
-    ((editedReport.translations.filter (·.hasCorrespondenceContract)).map (·.value.key) == #[relation] &&
-      editedReport.translations.all (! ·.result.complete))
+    ((editedRegistry.translations.filter editedRegistry.hasCorrespondenceContract).map (·.key) == #[relation] &&
+      editedRegistry.standingFor (.translation relation) == .reviewOutOfDate)
   let editedOccurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
     label := node, title := "Coverage and correspondence" }
   let editedRow : Informal.PreviewManifest.NodeRow := {

@@ -377,6 +377,10 @@
  */
 
 /**
+ * @typedef {"missing" | "stub" | "unfinished" | "unassessed" | "review-out-of-date" | "awaiting-review" | "waiting" | "linked" | "complete"} BlueprintValidationStanding
+ */
+
+/**
  * One realization of a node, as the registry evaluated it.
  *
  * @typedef {Object} BlueprintRealization
@@ -389,8 +393,7 @@
  * @property {string} role Mathematical role, such as `statement` or `proof`.
  * @property {string[]} declarations Native names of the selected declarations.
  * @property {BlueprintRealizationDocument[]} documents The selected documents.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
- * @property {boolean} localComplete Whether local evidence passed, whatever the prerequisites' state.
+ * @property {BlueprintValidationStanding} standing Registry standing.
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
  * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
@@ -444,8 +447,8 @@
  * @property {string} criterion Criterion of a `review`.
  * @property {string} reviewer Reviewer of a `review`.
  * @property {string} witness Declaration proving a `proof` or `proves` requirement.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result, with its prerequisites.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} localStatus Result on its own evidence, whatever its prerequisites' state.
+ * @property {BlueprintFrontierStatus} status Registry result, with its prerequisites.
+ * @property {BlueprintFrontierStatus} localStatus Result on its own evidence, whatever its prerequisites' state.
  * @property {boolean} reviewOutOfDate Whether the selected review was made for different content.
  * @property {BlueprintRequirementReason[]} reasons Why its own evidence does not meet it.
  * @property {BlueprintRequirementRef[]} waitsOn Unfinished prerequisites it waits on, and the other members of its cycle.
@@ -460,8 +463,7 @@
  * @property {string} name Claim name within its link.
  * @property {string} interpretation What the claim asserts.
  * @property {string[]} assumptions Stated assumptions.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
- * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
+ * @property {BlueprintValidationStanding} standing Registry standing.
  * @property {string[]} reviewers Reviewers named by the claim's required reviews.
  * @property {BlueprintRealizationRequirement[]} requirements The claim's requirements.
  */
@@ -471,18 +473,14 @@
  *
  * @typedef {Object} BlueprintRealizationLink
  * @property {BlueprintFrontierTranslationKey} key Exact translation key.
- * @property {BlueprintFrontierResult | null} coverageResult Independent coverage status, when applicable.
- * @property {BlueprintFrontierResult | null} correspondenceResult Independent correspondence status, when applicable.
- * @property {number} blockedByCount Number of blocking prerequisites.
+ * @property {BlueprintFrontierStatus | null} coverageResult Independent coverage status, when applicable.
+ * @property {BlueprintFrontierStatus | null} correspondenceResult Independent correspondence status, when applicable.
  * @property {string} name Link name.
  * @property {string} kind Link kind, such as `proves` or `correspondence`.
  * @property {BlueprintRealizationAddress[]} source Source realizations.
  * @property {BlueprintRealizationAddress[]} target Target realizations.
- * @property {"complete"|"pending"|"blocked"|"unassessed"} status Registry result.
- * @property {boolean} localComplete Whether local evidence passed, with only prerequisites open.
+ * @property {BlueprintValidationStanding} standing Registry standing.
  * @property {boolean} hasCorrespondenceContract Whether the link has an attached claim or a required correspondence review.
- * @property {boolean} correspondenceComplete Whether correspondence is complete, independently of target coverage.
- * @property {boolean} reviewOutOfDate Whether a selected review was made for different content.
  * @property {string[]} reviewers Reviewers named by the link's own required reviews.
  * @property {BlueprintRealizationClaim[]} claims The link's claims.
  * @property {BlueprintRealizationRequirement[]} requirements The link's own requirements; its claims hold theirs.
@@ -495,8 +493,8 @@
  * @typedef {Object} BlueprintRealizationView
  * @property {string} language Realization language, such as `lean` or `rocq`.
  * @property {string[]} realizations Slugs of the node's realizations in this language, in key order.
- * @property {"complete"|"unfinished"|"waiting"|"unassessed"|"linked"} status The least finished of these realizations; `waiting` means local evidence passed and prerequisites are open; `linked` means nothing checks them, but complete links tie them to checked content.
- * @property {string} role Role of the realization `status` names, when the realizations disagree; otherwise empty.
+ * @property {BlueprintValidationStanding} standing Minimum registry standing of the realizations in this view.
+ * @property {string} role Role of the realization with the minimum standing when the realizations disagree.
  * @property {string[]} through For a `linked` view, the links tying its realizations to checked content; otherwise empty.
  */
 
@@ -625,10 +623,6 @@
  */
 
 /**
- * @typedef {{status: BlueprintFrontierStatus, localComplete: boolean, blockedByCount: number}} BlueprintFrontierResult
- */
-
-/**
  * @typedef {Object} BlueprintFrontierUse
  * @property {BlueprintFrontierKey} source Exact realizing source.
  * @property {BlueprintFrontierSelector} authoredSelector Recorded target selection.
@@ -657,7 +651,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {27} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {28} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

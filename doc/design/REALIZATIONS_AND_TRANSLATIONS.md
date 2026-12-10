@@ -224,13 +224,12 @@ for the current capture. Uses are validated after the complete ordinary and auth
 realization inventory is available, so forward/imported references are not rejected
 merely because their producer was collected later.
 
-`Realizations.Report.ofNode` and `ofRegistry` return a typed `SnapshotReport`.
-Its entries expose realizations, relations, requirements, local and final
-results, review selections and evidence suitability. Use `toJson` to serialize
-the report at the wire boundary.
-They omit raw source text and bindings. Provider success and current-binding
-suitability are distinct. Reports describe the represented contracts, not omitted
-obligations or project readiness.
+The admitted `Translations.Registry` exposes exact requirements, local and
+prerequisite-aware results, review selections, and evidence. The node display
+projects subject `Validation.Standing`, requirement `Validation.Status`, and
+correspondence witnesses from that registry. Use `RealizationDisplay.Index` for
+the display projection. Provider success and current-binding suitability remain
+separate.
 
 `Snapshot.assessmentFor` supplies the ten-field `NodeAssessment` native summary
 shared by graphs, summaries, and CLI status. Full labeled realization and link

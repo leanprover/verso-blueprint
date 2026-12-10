@@ -258,8 +258,9 @@ run_cmd liftTermElabM do
     label == groupedLabel && diagnostic.code == "native-role-disagreement" &&
       diagnostic.subject == admittedCheck.declaration.native)
     "Replay disagreement lost its precise declaration and node diagnostic"
-  ensure (!(Report.ofNode snapshot.registry (Name.mkSimple "capture.complete")).requirements.isEmpty)
-    "Node report omitted exact subjects and contracts"
+  ensure (snapshot.registry.requirements.any fun req =>
+    req.key.subject.realization?.any (·.node == Name.mkSimple "capture.complete"))
+    "Registry omitted the captured exact native contracts"
   ensure ((fromJson? (α := NodeAssessment) (toJson completeView)).toOption == some completeView)
     "Serializable captured assessment did not round-trip"
   ensure (completeView.selectedLeanUseCount == 0 &&

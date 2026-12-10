@@ -134,6 +134,13 @@ structure Input where
   baseClassifications : Array (RealizationBase × Array Name) := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
+/-- Ordinary native models grouped by concept, retaining their producer selections. -/
+def Input.ordinaryNativeByNode (input : Input) : Std.HashMap Name (Array Realization) :=
+  input.realizations.foldl (init := {}) fun out record =>
+    if record.isOrdinaryNativeRealization then
+      out.alter record.value.key.node fun found => some ((found.getD #[]).push record.value)
+    else out
+
 /-- Exact keys referenced by definitions, relation endpoints, requirement subjects,
 and binding-input subjects. Keys appearing only inside a requirement's `prerequisites`
 are covered once that prerequisite requirement is itself declared (otherwise admission
@@ -173,6 +180,8 @@ structure Registry where
   private documentIndex : Std.HashMap DocumentKey Document
   private objectIndex : Std.HashMap ObjectKey ObjectObservation
   private realizationIndex : Std.HashMap RealizationKey Realization
+  private ordinaryNativeByNode : Std.HashMap Name (Array Realization)
+  private ordinaryNativeKeys : Std.HashSet RealizationKey
   private declarationSubjectIndex : Std.HashSet (RealizationKey × ObjectKey)
   private effectiveVocab : Vocab
   private vocabIndex : Std.HashMap (Name × Name) (Array Name)
@@ -194,7 +203,7 @@ structure Registry where
   private subjectResults : Std.HashMap Subject Result := {}
   private coverageResults : Std.HashMap TranslationKey Result := {}
   private correspondenceResults : Std.HashMap TranslationKey Result := {}
-  private linkedKeys : Std.HashSet RealizationKey := {}
+  private linkedWitnesses : Std.HashMap RealizationKey (Array TranslationKey) := {}
   deriving Repr
 
 private def values [BEq α] [Ord α] (records : Array (Contribution α)) : Array α :=
@@ -227,6 +236,13 @@ def Registry.object? (r : Registry) (key : ObjectKey) : Option ObjectObservation
 def Registry.document? (r : Registry) (key : DocumentKey) : Option Document := r.documentIndex[key]?
 
 def Registry.realization? (r : Registry) (key : RealizationKey) : Option Realization := r.realizationIndex[key]?
+/-- The selected ordinary native models of a concept. -/
+def Registry.ordinaryNativeRealizationsFor (r : Registry) (label : Name) : Array Realization :=
+  r.ordinaryNativeByNode.getD label #[]
+
+def Registry.isOrdinaryNativeRealization (r : Registry) (key : RealizationKey) : Bool :=
+  r.ordinaryNativeKeys.contains key
+
 def Registry.translation? (r : Registry) (key : TranslationKey) : Option Translation := r.translationIndex[key]?
 def Registry.requirement? (r : Registry) (key : RequirementKey) : Option Requirement := r.requirementIndex[key]?
 def Registry.claim? (r : Registry) (key : ClaimKey) : Option Claim := r.claimIndex[key]?
@@ -1163,8 +1179,9 @@ semantic endpoints, subject to assessment. -/
 def Registry.isCorrespondenceEligible (r : Registry) (relation : Translation) : Bool :=
   attestsCorrespondence relation.kind (r.hasCorrespondenceContract relation)
 
-private def Registry.computeLinkedRealizations (r : Registry) : Std.HashSet RealizationKey := Id.run do
-  let mut linked := {}
+private def Registry.computeLinkedWitnesses (r : Registry) :
+    Std.HashMap RealizationKey (Array TranslationKey) := Id.run do
+  let mut linked : Std.HashMap RealizationKey (Array TranslationKey) := {}
   let completeNodes (endpoints : Array Endpoint) : Std.HashSet Name :=
     endpoints.foldl (init := {}) fun nodes ep =>
       if ep.role == .semantic && (r.resultFor (.realization ep.realization)).complete then
@@ -1178,18 +1195,23 @@ private def Registry.computeLinkedRealizations (r : Registry) : Std.HashSet Real
     let targets := completeNodes relation.target
     for ep in relation.source do
       if ep.role == .semantic && targets.contains ep.realization.node then
-        linked := linked.insert ep.realization
+        linked := linked.alter ep.realization fun found => some ((found.getD #[]).push relation.key)
     for ep in relation.target do
       if ep.role == .semantic && sources.contains ep.realization.node then
-        linked := linked.insert ep.realization
+        linked := linked.alter ep.realization fun found => some ((found.getD #[]).push relation.key)
   return linked
 
 /-- Realizations vouched for by a completed correspondence and an independently
 complete same-node peer on its opposite side. -/
-def Registry.linkedRealizations (r : Registry) : Std.HashSet RealizationKey := r.linkedKeys
+def Registry.linkedRealizations (r : Registry) : Std.HashSet RealizationKey :=
+  Std.HashSet.ofArray r.linkedWitnesses.keysArray
 
 def Registry.isLinkedRealization (r : Registry) (key : RealizationKey) : Bool :=
-  r.linkedKeys.contains key
+  r.linkedWitnesses.contains key
+
+/-- Completed correspondence witnesses in canonical translation order. -/
+def Registry.linkedWitnessesFor (r : Registry) (key : RealizationKey) : Array TranslationKey :=
+  r.linkedWitnesses.getD key #[]
 
 private def Registry.deriveSubjectResults (r : Registry) (subjects : Array Subject) : Registry := Id.run do
   let independent := subjects.foldl (init := ({} : Std.HashMap Subject Result)) fun out subject =>
@@ -1217,7 +1239,7 @@ private def Registry.deriveSubjectResults (r : Registry) (subjects : Array Subje
       subjectResults := subjectResults.insert subject
         (conjunct (#[coverage, correspondence].filterMap id))
   let r := { r with subjectResults, coverageResults, correspondenceResults }
-  return { r with linkedKeys := r.computeLinkedRealizations }
+  return { r with linkedWitnesses := r.computeLinkedWitnesses }
 
 /-- Validate the input and derive its structural bindings once. The pure
 callback can only read those bindings; its evidence is validated together
@@ -1256,8 +1278,11 @@ private def admitCore (input : Input) (demandDriven : Bool)
     retiredByHolder := retiredByHolder.alter (blocker.holder, blocker.requirement) fun found =>
       some ((found.getD #[]).push blocker)
     retiredKeys := retiredKeys.insert blocker.retired
+  let ordinaryNativeByNode := input.ordinaryNativeByNode
+  let ordinaryNativeKeys := ordinaryNativeByNode.fold (fun keys _ models =>
+    models.foldl (fun keys model => keys.insert model.key) keys) ({} : Std.HashSet RealizationKey)
   let r : Registry := {
-    input, effectiveVocab, vocabIndex := effectiveVocab.index
+    input, ordinaryNativeByNode, ordinaryNativeKeys, effectiveVocab, vocabIndex := effectiveVocab.index
     retiredByHolder, retiredKeys, baseClassificationIndex, reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
     nodeValues := nodes, documentValues := documents, objectValues := objects
     realizationValues := realizations, translationValues := translations
@@ -1347,7 +1372,7 @@ def Registry.reviewStandingFor (r : Registry) (key : RequirementKey) : Standing 
     if evidence.isApplicableNegative req binding then return .unfinished
     return .unassessed
 
-/-- Pure derived standing for a subject using a precomputed `linked` predicate.
+/-- Pure derived standing for a subject in the admitted registry.
 Never stored in content bindings. Precedence (highest → lowest):
 1. `missing`  2. `stub`  3. `unfinished` (current applicable negative finding,
 rejected review, or requirement cycle)  4. `unassessed` (unavailable, absent,
@@ -1356,7 +1381,7 @@ stale-only, or partial non-review evidence, or unavailable review inputs)
 is missing)  8. `linked` (zero own requirements + complete correspondence to an
 opposite-side checked peer on the same node)  9. `unassessed` (unchecked or
 missing local contract)  10. `complete`. -/
-def Registry.standingForWith (r : Registry) (isLinked : RealizationKey → Bool) (subject : Subject) : Standing := Id.run do
+def Registry.standingFor (r : Registry) (subject : Subject) : Standing := Id.run do
   -- 1. Missing subject, endpoint, or provider-confirmed missing declaration.
   if !r.hasSubject subject then return .missing
   let relation? : Option Translation := subject.translation?.bind r.translation?
@@ -1443,14 +1468,10 @@ def Registry.standingForWith (r : Registry) (isLinked : RealizationKey → Bool)
     return .waiting
   -- 8. Linked (zero own requirements + complete correspondence to opposite-side checked peer).
   if let .realization key := subject then
-    if result.status == .unassessed && keys.isEmpty && isLinked key then
+    if result.status == .unassessed && keys.isEmpty && r.isLinkedRealization key then
       return .linked
   -- 9. Unchecked / unassessed.
   return .unassessed
-
-/-- Pure derived standing for a subject in the admitted registry. -/
-def Registry.standingFor (r : Registry) (subject : Subject) : Standing :=
-  r.standingForWith r.isLinkedRealization subject
 
 /-- Select by identity and validation name, never by which alternative is complete.
 Selectors can restrict the origin, format, role, or compilation namespace. -/

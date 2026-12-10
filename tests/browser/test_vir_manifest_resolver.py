@@ -108,7 +108,7 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
             const resetPreparedOnce = (calls.label + calls.declaration) === beforeReset + 2;
             const replacementEntry = {...manifest.previews[0], key: 'beta--statement', label: 'beta',
                 authoredLabel: 'beta', parent: null, parentTitle: null};
-            const replacement = {previews: [replacementEntry], groups: [], nodes: [{label: 'beta'}], sourceDocuments: []};
+            const replacement = {previews: [replacementEntry], groups: [], nodes: [{label: 'beta', realizations: {realizations: [], links: [], views: [], prerequisites: []}}], sourceDocuments: []};
             let finishOld;
             const changing = createBlueprintDataApi({fetchJson: () => new Promise(resolve => {finishOld = resolve;})});
             const oldLookup = changing.resolveLabel('alpha');
@@ -160,13 +160,13 @@ def test_data_api_reset_during_runtime_startup_uses_current_manifest(page, vir_c
             const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
             const entry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
                 facet: 'statement', href: '#old', sourceLocation: {ok: false}};
-            window.changingData = createBlueprintDataApi({fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]})});
+            window.changingData = createBlueprintDataApi({fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})});
             window.oldLookup = changingData.resolveLabel('alpha');
         }""")
     page.evaluate("""async () => {
         window.currentEntry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#current', sourceLocation: {ok: false}};
-        changingData.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha'}]}));
+        changingData.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]}));
         window.newLookup = changingData.resolveLabel('alpha');
         await changingData.loadManifest();
     }""")
@@ -196,7 +196,7 @@ def test_data_api_discards_obsolete_preparation_errors_and_retries_current_error
         const oldEntry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#old', sourceLocation: {ok: false}};
         const currentEntry = {...oldEntry, href: '#current'};
-        const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha'}]})});
+        const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})});
         let lookupCalls = 0;
         try {
             // Fault injection at the lookup boundary: current failures reject cleanly
@@ -212,7 +212,7 @@ def test_data_api_discards_obsolete_preparation_errors_and_retries_current_error
             catch (error) { currentRejected = error.message === 'transient lookup failure'; }
             const retried = await data.resolveLabel('alpha');
             const retryWorks = retried.manifestEntry === oldEntry && lookupCalls === 2;
-            data.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha'}]}));
+            data.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]}));
             const replaced = await data.resolveLabel('alpha');
             return {
                 currentRejected,
@@ -329,14 +329,14 @@ def test_data_api_reset_while_warm_lookup_is_pending_returns_replacement(page, v
             facet: 'statement', href: '#replacement', sourceLocation: {ok: false}};
         let replacementFetches = 0;
         const data = createBlueprintDataApi({
-            fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'n'}]})
+            fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})
         });
         try {
             const warmed = await data.resolveLabel('n');
             const pending = data.resolveLabel('n');
             data.setFetchJson(async () => {
                 replacementFetches++;
-                return {previews: [replacementEntry], groups: [], nodes: [{label: 'n'}]};
+                return {previews: [replacementEntry], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
             });
             const resolved = await pending;
             const after = await data.resolveLabel('n');
@@ -375,8 +375,8 @@ def test_data_api_nested_microtask_reset_on_warm_label_and_declaration_lookups(p
             targetKind: 'leanDecl', facet: 'statement', href: '#old-decl', sourceLocation: {ok: false}};
         const newDecl = {key: 'Informal.LeanCodePreview.Foo', label: 'Foo', authoredLabel: 'Foo',
             targetKind: 'leanDecl', facet: 'statement', href: '#new-decl', sourceLocation: {ok: false}};
-        const oldManifest = {previews: [oldBlock, oldDecl], groups: [], nodes: [{label: 'n'}]};
-        const newManifest = {previews: [newBlock, newDecl], groups: [], nodes: [{label: 'n'}]};
+        const oldManifest = {previews: [oldBlock, oldDecl], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
+        const newManifest = {previews: [newBlock, newDecl], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
         const runCase = async (kind, depth) => {
             const trace = [];
             let trackingLookup = false;
@@ -462,7 +462,7 @@ def test_data_api_rejects_invalid_lookup_response(page, vir_client_site):
         const entry = {key: 'alpha--statement', label: 'alpha', authoredLabel: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#alpha', sourceLocation: {ok: false}};
         const data = createBlueprintDataApi({
-            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]})
+            fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})
         });
         try {
             ready.program = {call(target, ...args) {
@@ -502,7 +502,7 @@ def test_source_metadata_preserves_own_manifest_entry_guard(page, vir_client_sit
         const manifest = {
             previews: [indexedEntry],
             groups: [],
-            nodes: [{label: 'alpha'}],
+            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
             sourceDocuments: [
                 {id: 'paper', title: 'Paper'},
                 {id: 'wrong', title: 'Wrong'},
@@ -570,7 +570,7 @@ def test_source_metadata_snapshots_input_across_deferred_fetch(page, vir_client_
         const manifest = {
             previews: [alphaEntry, betaEntry],
             groups: [],
-            nodes: [{label: 'alpha'}, {label: 'beta'}],
+            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}, {label: 'beta', realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
             sourceDocuments: [alphaDoc, betaDoc],
         };
         let releaseFetch;
@@ -688,7 +688,7 @@ def test_source_metadata_honors_own_enumerable_fields_and_sparse_sources(page, v
         const manifest = {
             previews: [indexedEntry],
             groups: [],
-            nodes: [{label: 'alpha'}],
+            nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
             sourceDocuments: [paperDoc, otherDoc],
         };
         const data = createBlueprintDataApi({fetchJson: async () => manifest});
@@ -782,7 +782,7 @@ def test_prewarm_failure_recovers_on_first_explicit_lookup(page, vir_client_site
             shared,
             entry,
             data: createBlueprintDataApi({
-                fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha'}]}),
+                fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]}),
             }),
         };
         shared.prewarmBlueprintProgram();
@@ -847,7 +847,15 @@ def test_data_api_large_manifest_stays_instant_with_zero_copy_handles(page, vir_
                     statementDependenciesComplete: true,
                     proofDependenciesComplete: true,
                 },
-                realizations: {realizations: [{summary: heavyBlob}], links: []},
+                realizations: {
+                    realizations: [{
+                        key: {node: label, origin: 'bench', format: 'rocq', role: 'statement'},
+                        system: 'rocq', planned: false, slug: 'rocq.statement', language: 'rocq', project: 'bench',
+                        role: 'statement', declarations: [], documents: [{format: 'rocq', name: 'Source.v', text: heavyBlob}],
+                        standing: 'unassessed', requirements: [], reasons: [], checkedThrough: [],
+                    }],
+                    links: [], views: [], prerequisites: [],
+                },
             });
             previews.push({
                 key: `${label}--statement`,

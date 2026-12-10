@@ -285,7 +285,16 @@ inductive Status where
   | pending
   | blocked
   | complete
-  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, FromJson, Quote
+  deriving Ord, Repr, Inhabited, BEq, DecidableEq, ToJson, Quote
+
+instance : FromJson Status where
+  fromJson? json := do
+    match ← json.getStr? with
+    | "unassessed" => pure .unassessed
+    | "pending" => pure .pending
+    | "blocked" => pure .blocked
+    | "complete" => pure .complete
+    | status => throw s!"unknown Validation.Status: {status}"
 
 /-- Derived reader/CLI classification for an assessed subject, computed purely
 from the admitted registry outside content bindings. -/
@@ -299,7 +308,7 @@ inductive Standing where
   | waiting
   | linked
   | complete
-  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq
+  deriving Ord, Repr, Inhabited, BEq, ReflBEq, LawfulBEq, DecidableEq, Quote
 
 def Standing.wireName : Standing → String
   | .missing => "missing"
@@ -312,17 +321,12 @@ def Standing.wireName : Standing → String
   | .linked => "linked"
   | .complete => "complete"
 
-def Standing.ofWireName? : String → Option Standing
-  | "missing" => some .missing
-  | "stub" => some .stub
-  | "unfinished" => some .unfinished
-  | "unassessed" => some .unassessed
-  | "review-out-of-date" => some .reviewOutOfDate
-  | "awaiting-review" => some .awaitingReview
-  | "waiting" => some .waiting
-  | "linked" => some .linked
-  | "complete" => some .complete
-  | _ => none
+/-- All subject standings, in display order. -/
+def Standing.all : Array Standing :=
+  #[.missing, .stub, .unfinished, .unassessed, .reviewOutOfDate, .awaitingReview, .waiting, .linked, .complete]
+
+def Standing.ofWireName? (text : String) : Option Standing :=
+  Standing.all.find? (·.wireName == text)
 
 instance : ToJson Standing where
   toJson s := Json.str s.wireName

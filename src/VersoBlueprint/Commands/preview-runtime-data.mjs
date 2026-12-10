@@ -843,6 +843,91 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     };
   }
 
+  const displayStandings = new Set([
+    "missing", "stub", "unfinished", "unassessed", "review-out-of-date",
+    "awaiting-review", "waiting", "linked", "complete"
+  ]);
+  const displayStatuses = new Set(["unassessed", "pending", "blocked", "complete"]);
+  const realizationKeyFields = ["node", "origin", "format", "role"];
+  const translationKeyFields = ["project", "name"];
+
+  /** @param {unknown} value @returns {value is Record<string, unknown>} */
+  function isDisplayRecord(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  /** @param {unknown} rows @param {(row: unknown) => boolean} valid */
+  function displayRowsMatch(rows, valid) {
+    if (!Array.isArray(rows)) return false;
+    for (const row of rows) if (!valid(row)) return false;
+    return true;
+  }
+
+  /** @param {Record<string, unknown>} row @param {string[]} fields */
+  function hasDisplayKey(row, fields) {
+    const key = row.key;
+    return Object.hasOwn(row, "key") && isDisplayRecord(key) &&
+      fields.every(field => Object.hasOwn(key, field) && typeof key[field] === "string");
+  }
+
+  /** @param {unknown} row @returns {row is Record<string, unknown>} */
+  function hasDisplayStanding(row) {
+    return isDisplayRecord(row) && Object.hasOwn(row, "standing") &&
+      typeof row.standing === "string" && displayStandings.has(row.standing);
+  }
+
+  /** @param {unknown} rows */
+  function validDisplayRequirements(rows) {
+    return displayRowsMatch(rows, row => isDisplayRecord(row) && ["status", "localStatus"].every(field => {
+      const status = row[field];
+      return Object.hasOwn(row, field) && typeof status === "string" && displayStatuses.has(status);
+    }));
+  }
+
+  /** @param {unknown} row */
+  function isDisplayAddress(row) {
+    return isDisplayRecord(row) && hasDisplayKey(row, realizationKeyFields);
+  }
+
+  /** @param {unknown} row */
+  function isDisplayLink(row) {
+    return hasDisplayStanding(row) && hasDisplayKey(row, translationKeyFields) &&
+      ["coverageResult", "correspondenceResult"].every(field => {
+        const status = row[field];
+        return Object.hasOwn(row, field) &&
+          (status === null || (typeof status === "string" && displayStatuses.has(status)));
+      }) && displayRowsMatch(row.source, isDisplayAddress) && displayRowsMatch(row.target, isDisplayAddress) &&
+      displayRowsMatch(row.claims, claim => hasDisplayStanding(claim) && validDisplayRequirements(claim.requirements)) &&
+      validDisplayRequirements(row.requirements);
+  }
+
+  /** @param {unknown} rows */
+  function isDisplayStringArray(rows) {
+    return displayRowsMatch(rows, item => typeof item === "string");
+  }
+
+  /** @param {unknown} row */
+  function isDisplayView(row) {
+    return hasDisplayStanding(row) &&
+      Object.hasOwn(row, "language") && typeof row.language === "string" &&
+      Object.hasOwn(row, "realizations") && isDisplayStringArray(row.realizations) &&
+      Object.hasOwn(row, "role") && typeof row.role === "string" &&
+      Object.hasOwn(row, "through") && isDisplayStringArray(row.through);
+  }
+
+  /** @param {unknown} display */
+  function isRealizationDisplay(display) {
+    return isDisplayRecord(display) &&
+      Object.hasOwn(display, "realizations") &&
+      Object.hasOwn(display, "links") &&
+      Object.hasOwn(display, "views") &&
+      Object.hasOwn(display, "prerequisites") &&
+      displayRowsMatch(display.realizations, row =>
+        isDisplayAddress(row) && hasDisplayStanding(row) && validDisplayRequirements(row.requirements)
+      ) && displayRowsMatch(display.links, isDisplayLink) &&
+      displayRowsMatch(display.views, isDisplayView) && validDisplayRequirements(display.prerequisites);
+  }
+
   export function decodeBlueprintManifestFile(data, previews) {
     const previewMap = previews instanceof Map ? previews : decodeBlueprintManifest(data);
     const groupData = decodeBlueprintGroups(data);
@@ -896,6 +981,9 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       if (!row || typeof row !== "object") continue;
       const label = typeof row.label === "string" ? row.label.trim() : "";
       if (!label) continue;
+      if (!Object.hasOwn(row, "realizations") || !isRealizationDisplay(row.realizations)) {
+        throw new Error("Blueprint manifest node " + label + " has invalid realizations display");
+      }
       if (row.assessment === undefined) {
         nodesByLabel.set(label, { ...row, assessment: null });
         continue;

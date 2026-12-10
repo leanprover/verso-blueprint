@@ -124,8 +124,8 @@
     ],
     "graphs": [],
     "nodes": [
-      { "label": "alpha" },
-      { "label": "unsourced" }
+      { "label": "alpha", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } },
+      { "label": "unsourced", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }
     ],
     "sourceDocuments": [
       {
@@ -327,8 +327,8 @@
         "previews": [],
         "groups": [{ "label": "g", "title": "G", "entries": [{ "label": "a", "previewKey": null }, { "label": "b" }] }],
         "nodes": [
-          { "label": "a", "bodyless": { "parent": "g", "parentTitle": "G" } },
-          { "label": "b", "bodyless": { "parent": "g", "parentTitle": "G" } }
+          { "label": "a", "bodyless": { "parent": "g", "parentTitle": "G" }, "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } },
+          { "label": "b", "bodyless": { "parent": "g", "parentTitle": "G" }, "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }
         ]
       },
       "requests": [{ "id": "group", "kind": "group", "value": "g" }],
@@ -344,20 +344,20 @@
       "manifest": {
         "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "statement", "parent": "g", "parentTitle": " G ", "sourceLocation": { "ok": false } }],
         "groups": [{ "label": "g", "title": " G ", "entries": [{ "label": "a", "previewKey": "a--statement" }] }],
-        "nodes": [{ "label": "a" }]
+        "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }]
       },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }],
       "expected": [{ "ok": true, "key": "a--statement", "facet": "statement" }]
     },
     {
       "id": "empty-facet",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }],
       "expected": [{ "ok": true, "key": "a--statement", "facet": "" }]
     },
     {
       "id": "padded-preview-key",
-      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
+      "manifest": { "previews": [{ "key": " a--statement ", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "preview", "kind": "preview", "value": "a--statement" }, { "id": "source", "kind": "sourceMetadata", "value": "a--statement" }],
       "expected": [{ "ok": true, "key": " a--statement " }, { "ok": true, "key": "a--statement" }, { "ok": false, "key": "a--statement", "reason": "source-missing" }]
     },
@@ -369,13 +369,13 @@
     },
     {
       "id": "missing-facet-and-label-fields",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "sourceLocation": { "ok": false } }, { "key": "Informal.LeanCodePreview.Foo", "targetKind": "leanDecl", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "sourceLocation": { "ok": false } }, { "key": "Informal.LeanCodePreview.Foo", "targetKind": "leanDecl", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }] },
       "requests": [{ "id": "label", "kind": "label", "value": "a" }, { "id": "decl", "kind": "declaration", "value": "Foo" }],
       "expected": [{ "ok": true, "facet": "statement" }, { "ok": true, "declaration": "Foo" }]
     },
     {
       "id": "unicode-trim-request",
-      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a" }] },
+      "manifest": { "previews": [{ "key": "a--statement", "targetKind": "block", "label": "a", "facet": "statement", "sourceLocation": { "ok": false } }], "groups": [], "nodes": [{ "label": "a", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }] },
       "requests": [{ "id": "label", "kind": "label", "value": "\u00a0\u202fa\ufeff", "facet": "\u3000statement\u2028" }],
       "expected": [{ "ok": true, "label": "a", "facet": "statement" }]
     },
@@ -388,7 +388,7 @@
           { "key": "externalMarkup:ext", "targetKind": "externalMarkup", "label": "ext", "authoredLabel": "Ch1:Ext", "facet": "statement", "sourceLocation": { "ok": false } }
         ],
         "groups": [],
-        "nodes": [{ "label": "real" }, { "label": "ext" }]
+        "nodes": [{ "label": "real", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }, { "label": "ext", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }]
       },
       "requests": [
         { "id": "default-by-label", "kind": "label", "value": "real" },

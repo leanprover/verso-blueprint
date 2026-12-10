@@ -77,12 +77,9 @@ run_cmd liftTermElabM do
     "An independent expected proposition must not change native proof status or actionability"
   let expectedKey := { (nativeProofCheck wrongExpected `RealizationCaptureFixture.wrongExpected) with
     name := `expectedProof }
-  let some requirement := registry.requirement? expectedKey
-    | throwError "Missing independently authored expected proposition requirement"
-  let report := Realizations.Report.ofNode registry wrongExpected
-  ensure (report.requirements.any fun row =>
-    row.value == requirement && (toJson row.result).compress.contains "wrong-proposition")
-    "The captured node report must expose the wrong-proposition result on its own expected proof contract"
+  ensure ((registry.requirement? expectedKey).isSome &&
+    (registry.resultForRequirement expectedKey).diagnostics.any (·.message.contains "wrong-proposition"))
+    "The registry must expose the wrong-proposition result on its own expected proof contract"
   let some statementNode := graph.nodes.find? (·.label == statementOnly)
     | throwError "Missing statement-only native proposition"
   ensure (statementNode.assessment.any (fun view => view.requiredComplete && !view.hasNativeBodyRequirement &&
