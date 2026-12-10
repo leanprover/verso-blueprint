@@ -274,6 +274,23 @@ Harnessed browser validation runs pytest-xdist in parallel by default (up to 4
 workers). Override the worker count with `VBP_BROWSER_WORKERS` (for example
 `VBP_BROWSER_WORKERS=1` to run serially) or pass `-n <count>` directly.
 
+For changes to the live Lean Infoview `BlueprintGraph` widget, run the
+maintainer VS Code smoke harness (requires local `code`, the `leanprover.lean4`
+extension, and `Xvfb` for headless runs):
+
+```bash
+scripts/lean-low-priority lake build VersoBlueprintTests.BlueprintWidget
+./scripts/check-widget-vscode.sh
+```
+
+The harness runs VS Code in an isolated temporary profile with
+`scripts/with-blueprint-lake-cache` resolved for the target `--workspace` so
+`lake serve` reuses the worktree's shared artifact cache instead of reporting
+out-of-date imports. Use `--workspace` / `--file` / `--line` / `--screenshot`
+to check a local reference blueprint checkout, or pass `--interactive` to open
+a real VS Code window on the current display with the same cache environment.
+Run `./scripts/check-widget-vscode.sh --help` for the full option list.
+
 ### Cover Feature Intersections
 
 User-facing authoring behavior should be tested through its final rendered

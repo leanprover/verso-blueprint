@@ -35,6 +35,10 @@ Use the shell wrappers for day-to-day maintenance:
   Rebuild and validate reference projects.
 - `./scripts/validate-test-blueprints.sh`
   Rebuild and validate local test-blueprint fixtures.
+- `./scripts/check-widget-vscode.sh`
+  Run an isolated VS Code + Lean 4 Infoview smoke check for the live
+  `BlueprintGraph` widget (or pass `--interactive` to open a VS Code window
+  with the workspace's Lake artifact-cache environment pre-wired).
 
 Use the Python CLIs when you need selection, status, lifecycle, or worktree
 operations:
@@ -97,6 +101,10 @@ script map, not a second command reference.
   Full pre-merge validation entry point: all tests plus both artifact families.
 - `validate-reference-blueprints.sh`
   Thin wrapper for `python3 -m scripts.blueprint_reference_harness validate`.
+- `check-widget-vscode.sh`
+  Thin wrapper for `tests/integration/check_widget_vscode.mjs` that runs an
+  isolated headless (Xvfb) or `--interactive` VS Code + Lean 4 Infoview check
+  for `BlueprintGraph` with `scripts/with-blueprint-lake-cache` pre-wired.
 - `lean-low-priority`
   Small wrapper that lowers scheduler priority for long Lean/Lake commands and
   runs them through the shared Blueprint Lake artifact-cache environment.

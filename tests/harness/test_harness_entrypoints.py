@@ -277,6 +277,60 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertIn("paired backport", result.stdout)
 
+    def test_check_widget_vscode_wrapper_help(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root = Path(tmp) / "cache"
+            result = self.run_command(
+                ["bash", "scripts/check-widget-vscode.sh", "--help"],
+                env=self.cache_environment(BP_LAKE_ARTIFACT_CACHE_ROOT=str(cache_root)),
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            self.assertIn("--workspace", result.stdout)
+            self.assertIn("--interactive", result.stdout)
+            self.assertIn("--screenshot", result.stdout)
+            self.assertIn("--expect-node", result.stdout)
+            self.assertFalse(cache_root.exists())
+
+    def test_check_widget_vscode_rejects_invalid_arguments(self) -> None:
+        cases = [
+            (["--no-such-flag"], "Unknown argument"),
+            (["--line", "0"], "positive integer"),
+            (["--workspace", str(PACKAGE_ROOT)], "--file is required"),
+            (["--file", "tests/VersoBlueprintTests/BlueprintWidget.lean", "--expect-jump-line", "37"], "require --click-node"),
+            (["--click-node", "foo", "--expect-jump-line", "40-30"], "must be <="),
+        ]
+        for args, expected_stderr in cases:
+            with self.subTest(args=args):
+                result = self.run_command(["bash", "scripts/check-widget-vscode.sh", *args])
+                self.assertEqual(result.returncode, 2, msg=result.stderr)
+                self.assertIn(expected_stderr, result.stderr)
+
+    def test_check_widget_vscode_preflight_reports_missing_prerequisites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_code = self.run_command(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--code-bin",
+                    str(Path(tmp) / "missing-code"),
+                ]
+            )
+            self.assertEqual(missing_code.returncode, 1, msg=missing_code.stderr)
+            self.assertIn("VS Code executable not found", missing_code.stderr)
+
+            missing_ext = self.run_command(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--code-bin",
+                    "/bin/sh",
+                    "--extensions-dir",
+                    tmp,
+                ]
+            )
+            self.assertEqual(missing_ext.returncode, 1, msg=missing_ext.stderr)
+            self.assertIn("leanprover.lean4-", missing_ext.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
