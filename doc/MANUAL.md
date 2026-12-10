@@ -2400,11 +2400,12 @@ preferring live source locations for navigation, then supplements the graph
 with generated data from `_out/site/html-multi/-verso-data/blueprint-manifest.json`
 (falling back to `html-single` when present) for nodes outside the current
 import closure. Run `lake exe vbp build` to refresh the generated site data
-after changing the Blueprint. The generated site must contain exactly one
-`blueprint_graph` command: if generated data is missing, unreadable, or
-contains zero or multiple dependency graphs, the panel retains the live graph
-and displays a warning instead of choosing a generated graph arbitrarily. Files with no Blueprint nodes, no generated data, and no
-warnings hide the panel completely without running capture.
+after changing the Blueprint. When the generated site contains zero or multiple
+`blueprint_graph` blocks, the panel reconstructs the project-wide graph directly
+from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If generated
+data is missing or unreadable, the panel retains the live graph and displays a
+warning. Files with no Blueprint nodes, no generated data, and no warnings hide
+the panel completely without running capture.
 
 ## Current Limits
 

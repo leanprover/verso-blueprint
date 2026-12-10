@@ -1382,6 +1382,57 @@ def File.groupForEntry? (file : File) (entry : Entry) : Option GroupRelation := 
   pure (group.withoutMember entry.label)
 
 /--
+Derive the project-wide semantic `GraphModel` directly from manifest nodes,
+groups, and default-visible `frontier.uses` edges.
+
+This projection is independent of rendered `{blueprint_graph}` blocks, so
+consumers such as the editor Infoview widget and CLI tooling can reconstruct
+the full project graph even when a Blueprint has zero or multiple graph blocks.
+-/
+def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
+  let index := file.index
+  let mut stmtUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
+  let mut proofUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
+  let mut unknownTargets : Array Name := #[]
+  let mut unknownSeen : NameSet := {}
+  for edge in file.frontier.uses do
+    if !edge.defaultVisible || !index.nodesByLabel.contains edge.source.node then
+      continue
+    if edge.source.role != `statement && edge.source.role != `proof then
+      continue
+    let target := edge.authoredSelector.node
+    let useRef : Informal.Data.UseRef :=
+      { label := target, origin := edge.origin, intent := edge.intent }
+    if !index.nodesByLabel.contains target && !unknownSeen.contains target then
+      unknownTargets := unknownTargets.push target
+      unknownSeen := unknownSeen.insert target
+    if edge.source.role == `statement then
+      stmtUses := stmtUses.insert edge.source.node ((stmtUses.getD edge.source.node #[]).push useRef)
+    else
+      proofUses := proofUses.insert edge.source.node ((proofUses.getD edge.source.node #[]).push useRef)
+  let nodes := file.nodes.map fun row =>
+    let entry? := index.primaryEntry? row
+    let nodeMeta? := index.nodeMetadata? row
+    let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
+    let title := if rawTitle.isEmpty then row.label.toString else rawTitle
+    let rawDisplay := ((entry?.bind (·.displayLabel)).getD title).trimAscii.toString
+    let displayLabel := if rawDisplay.isEmpty then title else rawDisplay
+    Informal.Graph.NodeData.ofMetadata row.label title
+      (displayLabel := displayLabel)
+      (kind := nodeMeta?.bind (·.kind))
+      (parent := nodeMeta?.bind (·.parent))
+      (href := nodeMeta?.bind (·.href))
+      (previewKey := row.primaryKey.bind Informal.PreviewKey.ofString?)
+      (statementUses := stmtUses.getD row.label #[])
+      (proofUses := proofUses.getD row.label #[])
+      (assessment := row.assessment)
+  let unknownNodes := unknownTargets.map fun label =>
+    Informal.Graph.NodeData.ofMetadata label label.toString (warnings := { unknownRef := true })
+  let groupMetadata := file.groups.map fun group =>
+    ({ label := group.label, title := group.title, declared := group.declared } : Informal.Graph.GroupMetadata)
+  return ({ nodes := nodes ++ unknownNodes, groupMetadata } : Informal.Graph.GraphModel).canonicalize
+
+/--
 Indexes over the generated manifest/cache pair used to decide whether a
 serialized preview reference can render.
 -/

@@ -933,7 +933,10 @@ inferred from the projections being discarded.
 
 `GraphModel.canonicalize` is safe before caching: it retains the first complete
 node record for each label, canonicalizes repeated dependency refs, and merges
-group metadata. For scoped projections on the semantic model, `GraphModel.induce`
+group metadata. `Informal.PreviewManifest.File.toGraphModel` reconstructs a
+project-wide `GraphModel` directly from persisted manifest `nodes`, `groups`,
+and default-visible `frontier.uses` edges without requiring a single rendered
+`{blueprint_graph}` block. For scoped projections on the semantic model, `GraphModel.induce`
 retains only nodes in a `NameSet` plus their referenced group metadata, while
 `GraphModel.neighborhood` and `GraphModel.neighborhoodOf` select directed
 upstream/downstream k-hop cones around one or more seed labels without hub
