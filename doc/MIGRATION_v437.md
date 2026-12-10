@@ -138,9 +138,13 @@ Note the difference between **source** and **target** roles for proposition defi
 After upgrading, `lake exe vbp query work-queue` can shrink even when the same theorems remain proved. Under the realization model, the native work queue reflects concrete actionable native work rather than counting every informal node equally:
 
 - **Prose-only nodes** without an attached Lean declaration are omitted from the native work queue until a declaration is attached.
-- **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue`, while their blocker remains visible on the node's own status report.
+- **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
+- **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
+The internal manifest schema is now **30** and the finalized graph schema is **11**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 2 because their graph and summary overviews carry these actionability rules. Regenerate version-1 checkpoints before resuming.
+
+For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` exposes `entries[].nextStep`. Update clients to accept `"implementation"` alongside `"statement"` and `"proof"`. When a node has several ready checks, the queue prefers `statement`, then `implementation`, then `proof`. To inspect why any specific node (including one omitted from the work queue) is complete or blocked, run `lake exe vbp query status <label> --site _out/site-v437` alongside `lake exe vbp query why-not-complete <label> --site _out/site-v437`, `lake exe vbp query frontier <label> --site _out/site-v437`, and `lake exe vbp query diagnostics --site _out/site-v437`. `vbp check` continues to check artifact integrity (`ok`/`errors`) independently of formalization completeness.
 
 
 ## 7. Custom Clients, Stylesheets, and Popup Scripts

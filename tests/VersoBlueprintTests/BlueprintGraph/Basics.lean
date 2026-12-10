@@ -384,23 +384,12 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
   let inherited : ProvedStatus := .incomplete { knownSorry := #[{ location := .proof, origin := .dependency }] }
   let mixed := empty.mergeConservative inherited
   let unassessed : NodeAssessment := {}
-  let blockedProof : NodeAssessment := {
-    hasNativeDeclarations := true
-    hasNativeBodyRequirement := true
-    nativeStatementComplete := true
-    nativeBodyComplete := false
-    statementDependenciesComplete := true
-    proofDependenciesComplete := false
-  }
-  let readyProof := { blockedProof with proofDependenciesComplete := true }
   defaultStatus.isUnverified && !defaultStatus.hasKnownSorry &&
     empty.sorryRefCounts == (0, 0) && !empty.isProved &&
     empty.blocksStatementCompletion .theorem && empty.blocksProofCompletion &&
     mixed.hasKnownSorry && mixed.hasUnverifiedCoverage &&
     mixed.mergeConservative .proved == mixed &&
-    Graph.statusesForAssessment unassessed == (.unassessed, .unassessed) &&
-    Graph.actionableStageForAssessment? blockedProof == none &&
-    Graph.actionableStageForAssessment? readyProof == some "proof"
+    Graph.statusesForAssessment unassessed == (.unassessed, .unassessed)
 
 -- Provider status aggregation preserves independent blocker observations.
 /-- info: true -/

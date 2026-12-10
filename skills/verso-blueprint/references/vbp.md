@@ -118,13 +118,12 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `used-by <label>`: reverse dependencies for one label.
 - `group <label>`: group metadata and sibling entries for one label, when present.
 - `owners` and `tags`: distinct values across included Blueprint nodes.
-- `work-queue`: included node labels whose captured native assessment has an
-  actionable `nextStep` (`statement` or `proof`), with `statementStatus` and
-  `proofStatus`. The queue is available in documents with or without a graph
-  block. Because it reflects actionable captured Lean checks only, both
-  prose-only nodes (`hasNativeDeclarations: false`) and dependency-blocked
-  native nodes are omitted; use `prose-backlog` and `frontier <label>` for
-  those views.
+- `work-queue`: included node labels with a ready native frontier check.
+  `nextStep` is `statement`, `implementation`, or `proof`, in that priority order.
+  Each entry also includes `statementStatus` and `proofStatus`. The queue is
+  available with or without a graph block. Use `prose-backlog` for prose-only
+  nodes and `frontier <label>` for blocked prerequisites. Missing or unusable
+  external declarations appear in `diagnostics`.
 - `prose-backlog`: included nodes with policy-driven formalization
   candidates. Each entry lists `targetCandidates` with exact targets and
   citation statuses, and `readyForFormalization` indicates that a creation

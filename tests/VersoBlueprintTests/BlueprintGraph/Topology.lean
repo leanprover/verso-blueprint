@@ -48,7 +48,7 @@ private def topologyNode
     !(decode (encoded.setObjVal! "statementStatus" (.str "mathlib"))).isOk &&
     (#[{ node with statementStatus := .unassessed, actionableStage := none },
        { node with statementStatus := .unassessed, proofStatus := .unassessed },
-       { node with statementStatus := .ready },
+       { node with proofStatus := .formalized },
        { node with actionableStage := some "statement" },
        { node with actionableStage := some "spurious" }]).all fun invalid =>
       !(decode (toJson invalid)).isOk
@@ -333,7 +333,7 @@ private def nestedGroupModel : GraphModel := {
   let finalized := nestedGroupModel.finish "strict-schema" {}
   let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 4)
   let noVariants := (toJson finalized).setObjVal! "variants" (toJson (#[] : Array GraphRenderVariant))
-  finalized.schemaVersion == 10 &&
+  finalized.schemaVersion == 11 &&
   (match fromJson? (α := GraphData) obsoleteSchema with
     | .error _ => true
     | .ok _ => false) &&

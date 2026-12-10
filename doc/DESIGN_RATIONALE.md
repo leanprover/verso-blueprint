@@ -1541,9 +1541,9 @@ The generated graph uses these proof fill states:
 
 An associated theorem with an unfinished body check uses the `Lean code incomplete`
 fill even when its prerequisites pass. `actionableStage` independently records
-whether there is a next formalization step. Warning markers identify unresolved
-Blueprint references. Missing declarations and unavailable sources appear in
-assessment diagnostics.
+the highest-priority ready native check in the frontier. Warning markers
+identify unresolved Blueprint references. Missing declarations and unavailable
+sources appear in frontier source diagnostics.
 
 ### Completion Policy
 

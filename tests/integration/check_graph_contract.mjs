@@ -31,8 +31,8 @@ try {
   assert.ok(graph.nodes.every((node) => !Object.hasOwn(node, "assessment")));
 
   const singleNodeGraph = (node) => ({ ...wireGraph, nodes: [node] });
-  assert.equal(wireCases.length, statementStatuses.length * proofStatuses.length * 4);
-  assert.equal(wireCases.filter(({ accepted }) => accepted).length, 26);
+  assert.equal(wireCases.length, statementStatuses.length * proofStatuses.length * 5);
+  assert.equal(wireCases.filter(({ accepted }) => accepted).length, 33);
   for (const { node, accepted } of wireCases) {
     assert.equal(decodeGraphData(singleNodeGraph(node)) !== null, accepted,
       `JS disagrees with Lean on ${node.statementStatus}/${node.proofStatus}/${node.actionableStage}`);

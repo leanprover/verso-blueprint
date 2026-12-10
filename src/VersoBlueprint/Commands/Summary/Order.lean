@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import Lean
 import VersoBlueprint.Commands.Summary.Data
+import VersoBlueprint.Realizations.Frontier
 
 /-!
 Shared ordering helpers for Blueprint summary collection and rendering.
@@ -16,7 +17,7 @@ namespace Informal.Commands
 open Lean
 
 private def priorityStageRank (stage : String) : Nat :=
-  if stage == "proof" then 0 else if stage == "statement" then 1 else 2
+  (Frontier.actionableStages.findIdx? (· == stage)).getD Frontier.actionableStages.size
 
 private def explicitPriorityRank (priority? : Option String) : Nat :=
   match priority? with

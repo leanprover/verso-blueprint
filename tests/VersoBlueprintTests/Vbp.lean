@@ -53,6 +53,7 @@ private def withNodeRows (file : ManifestFile)
 
 private def metadataAssessment (name : Name) : Option Informal.Realizations.NodeAssessment :=
   if name == label "zeta_statement" then some { hasNativeDeclarations := true, statementDependenciesComplete := true }
+  else if name == label "alpha_statement" then some { hasNativeDeclarations := true }
   else if name == label "proof_statement" then some {
     hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
     proofRoleComplete := some false, proofDependenciesComplete := true }
@@ -395,6 +396,11 @@ private def sampleCache : HtmlCacheFile := {
   ]
 }
 
+private def finishNative (node role : Name) : Informal.Frontier.ActionRow :=
+  let realization : Informal.Realizations.RealizationKey := ⟨node, `blueprintFixtures, `lean, role⟩
+  let object : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `blueprintFixtures⟩, "testDeclaration"⟩
+  { action := .finishNative ⟨.declaration realization object, role⟩, anchors := #[realization] }
+
 private def sampleMetadataManifest : ManifestFile := withNodeRows {
   previews := #[
     {
@@ -424,6 +430,11 @@ private def sampleMetadataManifest : ManifestFile := withNodeRows {
       title := "Proof statement"
     }
   ]
+  frontier := { actions := #[
+    finishNative (label "zeta_statement") `statement,
+    finishNative (label "proof_statement") `proof,
+    finishNative (label "unrendered_helper") `implementation
+  ] }
   graphs := #[finishedGraph "metadata-status" #[
       {
         label := label "zeta_statement"
@@ -441,6 +452,7 @@ private def sampleMetadataManifest : ManifestFile := withNodeRows {
         displayLabel := "Alpha"
         kind := some .definition
         statementStatus := .blocked
+        proofStatus := .none
         visual := { fillcolor := "#ffffff" }
       },
       {
@@ -731,7 +743,7 @@ private def graphNodePreviewKeys
 #guard_msgs in
 #eval
   show Bool from
-    sampleManifest.graphs.isEmpty && sampleManifest.workQueueItems.isEmpty
+    sampleManifest.graphs.isEmpty && sampleManifest.frontier.actionableStageMap.isEmpty
 
 /-- info: true -/
 #guard_msgs in
@@ -761,9 +773,17 @@ private def graphNodePreviewKeys
 #guard_msgs in
 #eval
   show Bool from
-    let items := sampleMetadataManifest.workQueueItems
-    items.map (fun item => (item.node.label, item.nextStep)) ==
-        #[(label "zeta_statement", "statement"), (label "proof_statement", "proof")]
+    let node := label "ranked"
+    let statement := finishNative node `statement
+    let implementation := finishNative node `implementation
+    let proof := finishNative node `proof
+    let unknown := finishNative node (Name.mkSimple "unknown")
+    let stage (actions : Array Informal.Frontier.ActionRow) :=
+      ({ actions } : Informal.Frontier.Snapshot).actionableStageMap.get? node
+    stage #[unknown] == none &&
+      stage #[proof, implementation] == some "implementation" &&
+      stage #[proof, implementation, statement] == some "statement" &&
+      stage #[statement, implementation, proof] == some "statement"
 
 /-- info: true -/
 #guard_msgs in
@@ -773,10 +793,12 @@ private def graphNodePreviewKeys
     let noGraph := { fixture with graphs := #[] }
     let duplicate := { fixture.previews[0]! with key := "external:zeta", targetKind := .externalMarkup }
     let duplicateResource := withNodeRows { noGraph with previews := noGraph.previews.push duplicate } metadataAssessment
-    let result (file : ManifestFile) := file.workQueueItems.map fun item => (item.node.label, item.nextStep)
-    result fixture == result noGraph && result noGraph == result duplicateResource &&
+    let queue (file : ManifestFile) := (executeQuery file ["work-queue"]).toOption
+    let entries := queue fixture >>= (jsonArrayField? · "entries")
+    let count := (executeQuery fixture ["stats"]).toOption >>= (jsonNatField? · "actionableCount")
+    queue fixture == queue noGraph && queue noGraph == queue duplicateResource &&
       duplicateResource.nodeEntries.size == noGraph.nodeEntries.size &&
-      result noGraph == #[(label "zeta_statement", "statement"), (label "proof_statement", "proof")]
+      entries.any (fun rows => rows.size == 2) && count == some 2
 
 /-- info: true -/
 #guard_msgs in
@@ -2517,14 +2539,16 @@ open Verso Genre Manual in
   unless missingThrew do
     throw <| IO.userError "readRouteHandoff must throw after removal"
 
+private def queryImplementation : Nat := by sorry
+
 open Verso Genre Manual Informal in
 #docs (Manual) resourceFreeDoc "Included node catalog" :=
 :::::::
 :::theorem "query-bodyless"
 :::
 
-:::theorem "query-actionable" (lean := "MissingQueryWitness")
-This theorem needs a native statement.
+:::definition "query-actionable" (lean := "queryImplementation")
+This definition needs a native implementation.
 :::
 :::::::
 
@@ -2569,6 +2593,7 @@ open Verso Genre Manual in
     let backlog ← query ["prose-backlog"]
     let frontierBodyless ← query ["frontier", "query-bodyless"]
     let compactActionable ← query ["node-compact", "query-actionable"]
+    let actionableStatus ← query ["status", "query-actionable"]
     let items := (jsonArrayField? queue "entries").getD #[]
     unless jsonArrayField? labels "labels" |>.any (fun rows => rows.size == 2 &&
         jsonArrayHasStringField rows "label" "query-bodyless") do
@@ -2578,9 +2603,9 @@ open Verso Genre Manual in
         (jsonField? status "validation").any (fun validation => jsonBoolField? validation "captured" == some true) do
       throw <| IO.userError s!"Included occurrence is missing from stats, node details, or captured status: {stats} {node} {status}"
     unless items.any (fun item => jsonStringField? item "label" == some "query-actionable" &&
-        jsonStringField? item "nextStep" == some "statement" &&
+        jsonStringField? item "nextStep" == some "implementation" &&
         jsonStringField? item "proofStatus" == some "no proof status") do
-      throw <| IO.userError s!"Captured statement work is absent from the queue: {queue}"
+      throw <| IO.userError s!"Captured implementation is absent from the queue: {queue}"
     unless jsonStringField? backlog "asOf" == some "captured-build" &&
         jsonNatField? backlog "uncapturedNodeCount" == some 0 &&
         (jsonArrayField? backlog "entries").any (·.isEmpty) do
@@ -2591,9 +2616,66 @@ open Verso Genre Manual in
     unless jsonStringField? compactActionable "label" == some "query-actionable" &&
         (jsonField? compactActionable "codeData").isNone &&
         (jsonField? compactActionable "group").isNone &&
-        (jsonField? compactActionable "status" >>= (jsonStringField? · "actionableStage")) == some "statement" do
+        (jsonField? compactActionable "status" >>= (jsonStringField? · "actionableStage")) == some "implementation" &&
+        (jsonField? actionableStatus "validation" >>= (jsonStringField? · "actionableStage")) == some "implementation" do
       throw <| IO.userError s!"Live node-compact disagreed with captured node: {compactActionable}"
     queues := queues.push queue
+    let some nativeAction := manifest.frontier.actions.findSome? (fun row =>
+      match row.action with
+      | .finishNative key =>
+        if key.subject.realization?.any (·.node == label "query-actionable") then some key else none
+      | _ => none)
+      | throw <| IO.userError "Generated site has no action for its pending implementation"
+    let frontier := manifest.frontier
+    unless frontier.requirements.any (fun row =>
+        row.key == nativeAction && row.status == .pending && row.ordinaryNative) do
+      throw <| IO.userError "Generated implementation action lacks a pending ordinary requirement"
+    let withFrontier (replacement : Informal.Frontier.Snapshot) := { manifest with frontier := replacement }
+    let withAssessment (update : Informal.Realizations.NodeAssessment → Informal.Realizations.NodeAssessment) :=
+      { manifest with nodes := manifest.nodes.map fun current =>
+        if current.label == label "query-actionable" then
+          { current with assessment := current.assessment.map update }
+        else current }
+    let withAction (key : Informal.Realizations.RequirementKey) :
+        Informal.Frontier.Snapshot := {
+      frontier with
+      requirements := frontier.requirements.push { key, prerequisites := #[], status := .pending, ordinaryNative := true }
+      actions := frontier.actions.push { action := .finishNative key, anchors := key.subject.realization?.toArray } }
+    let .declaration key object := nativeAction.subject
+      | throw <| IO.userError "Expected a native declaration action"
+    let retarget (node : Lean.Name) : Informal.Realizations.RequirementKey :=
+      { nativeAction with subject := .declaration { key with node } object }
+    let cli (command : List String → IO UInt32) (args : List String) :=
+      IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
+    let offsite := retarget (label "query-offsite-helper")
+    writeRawManifestOnlySite site (toJson (withFrontier (withAction offsite)))
+    let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
+    let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
+    let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
+    unless checkCode == 0 && queueCode == 0 && statusCode == 0 &&
+        (Json.parse queueOut).toOption == some queue &&
+        (Json.parse statusOut).toOption == some actionableStatus do
+      throw <| IO.userError s!"An off-site pending action changed the CLI results: {checkOut} {queueOut} {statusOut}"
+    for (invalid, diagnostic) in #[
+        (withFrontier { frontier with requirements := frontier.requirements.map fun req =>
+          if req.key == nativeAction then { req with status := .complete } else req },
+          "requires an existing pending requirement"),
+        (withFrontier { frontier with requirements := frontier.requirements.filter (·.key != nativeAction) },
+          "requires an existing pending requirement"),
+        (withFrontier (withAction (retarget row.label)), "requires an unfinished native assessment"),
+        (withAssessment (fun a => { a with hasNativeBodyRequirement := false }),
+          "finishNative implementation action disagrees with the native assessment"),
+        (withAssessment (fun a => { a with nativeStatementComplete := true }),
+          "finishNative implementation action disagrees with the native assessment"),
+        (withAssessment (fun a => { a with nativeBodyComplete := true }),
+          "finishNative implementation action disagrees with the native assessment")] do
+      writeRawManifestOnlySite site (toJson invalid)
+      let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
+      let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
+      let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
+      unless checkCode == 1 && queueCode == 1 && statusCode == 1 &&
+          [checkOut, queueOut, statusOut].all (·.contains diagnostic) do
+        throw <| IO.userError s!"CLI accepted inconsistent persisted work: {checkOut} {queueOut} {statusOut}"
     let corrupted := { manifest with nodes := manifest.nodes.map fun (current : Informal.PreviewManifest.NodeRow) =>
       if current.label == row.label then { current with primaryKey := some "not-a-resource" } else current }
     writeRawManifestOnlySite site (toJson corrupted)
@@ -2905,6 +2987,49 @@ open Verso Genre Manual in
   unless jsonNatField? stats "capturedNodeCount" == some manifest.nodes.size &&
       (jsonNatField? stats "failedSelectionCount").any (· > 0) do
     throw <| IO.userError s!"Stats lost captured selection failures: {stats.compress}"
+
+  let frontier := manifest.frontier
+  let some proof := frontier.actions.findSome? (fun row =>
+    match row.action with
+    | .finishNative key =>
+      if key.name == `proof && key.subject.realization?.any (·.node == label "live-audit-gap") then some key else none
+    | _ => none)
+    | throw <| IO.userError "Missing the proof action for the persisted validation control"
+  let .declaration realization object := proof.subject
+    | throw <| IO.userError "Expected a declaration proof requirement"
+  let statement : Informal.Realizations.RequirementKey :=
+    ⟨.declaration { realization with role := `statement } object, `statement⟩
+  unless frontier.requirements.any (fun row =>
+      row.key == proof && row.ordinaryNative && row.status == .pending && row.prerequisites.contains statement) &&
+      frontier.requirements.any (fun row => row.key == statement && row.status == .complete) do
+    throw <| IO.userError "Expected a pending ordinary proof with its completed statement prerequisite"
+  let cli (command : List String → IO UInt32) (args : List String) :=
+    IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
+  let (out, code) ← cli VersoBlueprint.Vbp.Main.check []
+  unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed vbp check: {out}"
+  let actions := frontier.actions.filter (·.action != .finishNative proof)
+  let cyclic := frontier.requirements.map fun row =>
+    if row.key == proof then { row with prerequisites := row.prerequisites.push proof } else row
+  let some stmtKey := frontier.requirements.findSome? (fun row =>
+    if row.key == proof then row.prerequisites[0]? else none)
+    | throw <| IO.userError "Proof requirement fixture must have a completed statement prerequisite"
+  let twoCycle := frontier.requirements.map fun row =>
+    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push proof } else row
+  let stmtSelfCycle := frontier.requirements.map fun row =>
+    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push stmtKey } else row
+  for (invalid, selector, diagnostic) in #[
+      ({ frontier with actions }, ["work-queue"], "missing finishNative action for pending ordinary requirement"),
+      ({ frontier with requirements := cyclic }, ["frontier", "live-audit-gap"],
+        "finishNative action prerequisite cycle"),
+      ({ frontier with requirements := twoCycle }, ["frontier", "live-audit-gap"],
+        "finishNative action prerequisite cycle"),
+      ({ frontier with requirements := stmtSelfCycle }, ["frontier", "live-audit-gap"],
+        "finishNative action prerequisite cycle")] do
+    writeRawManifestOnlySite site (toJson { manifest with frontier := invalid })
+    let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
+    let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query selector
+    unless checkCode == 1 && queryCode == 1 && checkOut.contains diagnostic && queryOut.contains diagnostic do
+      throw <| IO.userError s!"CLI accepted invalid persisted proof work: {checkOut} {queryOut}"
 
 -- Exercise real capture and report JSON through the compact CLI, while keeping
 -- the external translation's completed verdict fixed across document formats.
@@ -3620,9 +3745,10 @@ run_cmd liftTermElabM do
       requirements := #[{ key := optionalAudit, expected := .check NativeLean.statementValidator
                           coverage := .dependencyClosure }] }
     let .ok snapshot ← Capture.capture | throwError "Could not capture the optional native audit"
+    let frontier := snapshot.frontier
     unless (snapshot.assessmentFor node).requiredComplete &&
-        (snapshot.registry.resultForRequirement optionalAudit).status == .pending &&
-        !snapshot.frontier.actions.any (·.action == .finishNative optionalAudit) do
+        frontier.requirements.any (fun row => row.key == optionalAudit && row.status == .pending && !row.ordinaryNative) &&
+        !frontier.actions.any (·.action == .finishNative optionalAudit) do
       throwError "An unattached authored audit appeared as ordinary native work"
   finally
     setEnv before
@@ -3991,6 +4117,7 @@ end TypedFrontier
       mkRow "uncaptured_node" (some .theorem) none,
       mkRow "bodyless_unknown_kind" none none
     ]
+    frontier := { actions := #[finishNative (label "actionable_thm") `proof] }
   }
   let labelNames (json : Json) : Array String :=
     ((jsonArrayField? json "labels").getD #[]).filterMap (jsonStringField? · "label")

@@ -24,14 +24,6 @@ private def nodeSummaries (manifest : ManifestFile)
     guard (includeNode row node entry)
     return Json.mkObj (nodeSummaryFields node entry)
 
-private def workQueueItemJson (index : ManifestIndex) (item : WorkQueueItem) : Option Json := do
-  let node ← index.nodeMetadata? item.node
-  return Json.mkObj <| nodeSummaryFields node (index.primaryEntry? item.node) ++ [
-    ("nextStep", Json.str item.nextStep),
-    ("statementStatus", Json.str item.statementStatus.toText),
-    ("proofStatus", Json.str item.proofStatus.toText)
-  ]
-
 private def nodeGroupJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
   ((manifest.index.groupForNode? node).map groupRelationJson).getD Json.null
 
@@ -90,7 +82,8 @@ private def bodylessResponseJson (manifest : ManifestFile) (node : NodeOccurrenc
 
 /-- Read captured checks and node assessment alongside the per-facet declaration
 inventory observed at registration. -/
-private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow) : Json := Id.run do
+private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
+    (actionableStage? : Option String) : Json := Id.run do
   let facets := manifest.findQueryableEntriesByLabel (Informal.PreviewManifest.labelString row.label)
   let assessment? := row.assessment
   let mut declarations : Array Json := #[]
@@ -123,7 +116,8 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow) : Json := I
         | .obj fields => fields.toList
         | _ => []
       Json.mkObj ([("captured", toJson true)] ++ assessmentFields ++
-        [("sourceDiagnostics", Json.arr sourceDiagnostics),
+        [("actionableStage", optionStringJson actionableStage?),
+         ("sourceDiagnostics", Json.arr sourceDiagnostics),
          ("externalDeclarationChecks", Json.arr nativeDeclarations)])
   return responseJson [
     ("label", nameJson row.label),
@@ -225,8 +219,8 @@ private partial def parseLabelFilter : List String → LabelFilter → Except St
   | arg :: _, _ => .error s!"unknown labels option '{arg}'"
 
 private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
-    (node : NodeOccurrenceMetadata) : Bool :=
-  filter.state?.all (fun state => nodeAssessmentState row.assessment == state) &&
+    (node : NodeOccurrenceMetadata) (actionableStage? : Option String) : Bool :=
+  filter.state?.all (fun state => nodeAssessmentState row.assessment actionableStage? == state) &&
   filter.owner?.all (fun owner =>
     node.ownerDisplayName == some owner ||
       node.owner.any (fun n => Informal.PreviewManifest.labelString n == owner)) &&
@@ -276,8 +270,10 @@ private def querySelectors : List QuerySelector := [
       let filter ← parseLabelFilter args {}
       return {
         run := fun manifest =>
+          let stageMap := manifest.frontier.actionableStageMap
           responseJson [
-            ("labels", Json.arr (nodeSummaries manifest fun row node _ => filter.matches row node))
+            ("labels", Json.arr (nodeSummaries manifest fun row node _ =>
+              filter.matches row node (stageMap.get? row.label)))
           ]
       },
   QuerySelector.oneArg "node" "label" fun label manifest =>
@@ -288,7 +284,8 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.oneArg "node-compact" "label" fun label manifest =>
     withNode manifest label fun row node entry => nodeCompactJson manifest row node entry,
   QuerySelector.oneArg "status" "label" fun label manifest =>
-    withNode manifest label fun row _ _ => nodeStatusJson manifest row,
+    withNode manifest label fun row _ _ =>
+      nodeStatusJson manifest row (manifest.frontier.actionableStageMap.get? row.label),
   QuerySelector.oneArg "frontier" "label" fun label manifest =>
     withNode manifest label fun row node entry => frontierJson manifest row node entry,
   -- The records a card's realizations section, popups and link pages render.
@@ -332,9 +329,17 @@ private def querySelectors : List QuerySelector := [
   QuerySelector.noArg "tags" fun manifest =>
     responseJson [("tags", stringArrayJson manifest.tagValues)],
   QuerySelector.noArg "work-queue" fun manifest =>
-    responseJson [
-      ("entries", Json.arr (manifest.workQueueItems.filterMap (workQueueItemJson manifest.index)))
-    ],
+    let stageMap := manifest.frontier.actionableStageMap
+    let index := manifest.index
+    let entries := manifest.nodes.filterMap fun row => do
+      let (assessment, nextStep) ← workQueueAssessment? stageMap row
+      let node ← index.nodeMetadata? row
+      let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
+      return Json.mkObj <| nodeSummaryFields node (index.primaryEntry? row) ++ [
+        ("nextStep", Json.str nextStep),
+        ("statementStatus", Json.str statementStatus.toText),
+        ("proofStatus", Json.str proofStatus.toText)]
+    responseJson [("entries", Json.arr entries)],
   QuerySelector.noArg "prose-backlog" proseBacklogJson,
   QuerySelector.noArg "diagnostics" diagnosticsJson,
   QuerySelector.noArg "metadata" fun manifest =>

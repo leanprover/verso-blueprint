@@ -1248,12 +1248,13 @@ run_cmd liftTermElabM do
     let dependent := Name.mkSimple "capture.groupedDependent"
     let absentName := `RealizationCaptureFixture.absentNative
     let absent : ObjectKey := ⟨⟨some `lean, `blueprintFixtures⟩, absentName.toString⟩
-    for placement in #[`statement, `proof] do
+    for (replaced, placement) in #[(``groupedAdmitted, `statement), (``groupedAdmitted, `proof),
+        (``groupedComplete, `proof)] do
       setEnv env
       Environment.modify fun state => Id.run do
         let some node := state.inventory.get? target | return state
         let associations := node.nativeAssociations.map fun association =>
-          if association.reference.canonical == ``groupedAdmitted then
+          if association.reference.canonical == replaced then
             { association with placement, reference := { association.reference with canonical := absentName } }
           else association
         return { state with inventory := state.inventory.insert target { node with nativeAssociations := associations } }
@@ -1263,16 +1264,28 @@ run_cmd liftTermElabM do
       ensure (missingResult.status == .blocked && missingResult.diagnostics.any (·.code == "missing-declaration") &&
         (snapshot.registry.resultFor (.realization missingRole)).status == .blocked)
         "The missing declaration and its enclosing realization must retain blocked availability"
-      ensure ((snapshot.registry.resultForRequirement (key "capture.grouped" ``groupedComplete)).complete)
-        "The checked sibling must retain its precise passed proof"
+      if replaced == ``groupedAdmitted then
+        ensure ((snapshot.registry.resultForRequirement (key "capture.grouped" ``groupedComplete)).complete)
+          "The checked sibling must retain its precise passed proof"
       let mixed := snapshot.assessmentFor target
       ensure (mixed.hasNativeDeclarations && mixed.hasNativeBodyRequirement &&
         !mixed.nativeStatementComplete && !mixed.nativeBodyComplete &&
         !mixed.nativeLocallyComplete && !mixed.requiredComplete && mixed.proofRoleComplete == some false &&
         (Graph.statusesForAssessment mixed).2 == .incomplete)
         "The aggregate cannot count an unclassified declaration as a completed sibling or statement-only proposition"
-      ensure (Graph.actionableStageForAssessment? mixed == some "statement")
-        "The incomplete native statement must remain visible in the graph work queue"
+      let frontier := snapshot.frontier
+      let stageMap := frontier.actionableStageMap
+      let expectedStage := if replaced == ``groupedComplete then some "proof" else none
+      ensure (stageMap.get? target == expectedStage && frontier.sourceDiagnostics.any (fun row =>
+        row.node == target && row.diagnostic.code == DiagnosticCode.missingDeclaration &&
+          row.diagnostic.subject == absent.native))
+        "Missing declarations must yield diagnostics while a sibling's ready proof remains actionable"
+      let graph := (Graph.buildModel snapshot #[target] (actionableStages := stageMap)).finish "mixed" {}
+      ensure (graph.nodes.any (fun node =>
+        node.label == target && node.actionableStage == expectedStage &&
+        (node.statementStatus == .ready || node.statementStatus == .blocked) && node.proofStatus == .incomplete) &&
+        (fromJson? (α := Graph.GraphData) (toJson graph)).isOk)
+        "The mixed graph node must preserve the exact ready proof action in its wire data"
       let selected := snapshot.uses.filter fun use => use.source == dependent && use.reference.label == target
       ensure (selected.size == 2 && selected.all (fun use =>
         match use.selected with
@@ -1288,7 +1301,7 @@ run_cmd liftTermElabM do
       ensure (proposition.hasNativeDeclarations && proposition.nativeStatementComplete &&
         !proposition.hasNativeBodyRequirement && !proposition.nativeBodyComplete &&
         proposition.nativeLocallyComplete && proposition.requiredComplete &&
-        (Graph.actionableStageForAssessment? proposition).isNone)
+        (stageMap.get? (Name.mkSimple "capture.propositionOnly")).isNone)
         "A classified proposition definition must retain its legitimate statement-only completion"
   finally setEnv env
 
@@ -1423,6 +1436,7 @@ run_cmd liftTermElabM do
   let plan := Capture.plan (Capture.Raw.ofState state)
   let observations ← obtain (← Capture.observe plan)
   let snapshot ← obtain (Capture.evaluate plan observations)
+  let stageMap := snapshot.frontier.actionableStageMap
 
   let mixedLabel := Name.mkSimple "capture.statementWithMissingProof"
   let context : Realizations.Context := ⟨some `lean, `blueprintFixtures⟩
@@ -1451,7 +1465,7 @@ run_cmd liftTermElabM do
   ensure ((snapshot.registry.localResult typeOnly).complete && implementationView.selectedLeanUseCount == 1 &&
     !implementationView.nativeStatementComplete && !implementationView.statementDependenciesComplete &&
     !implementationView.proofDependenciesComplete && (Graph.statusesForAssessment implementationView).1 == .blocked &&
-    (Graph.actionableStageForAssessment? implementationView).isNone)
+    (stageMap.get? implementationLabel).isNone)
     "The graph must keep an implementation with an unfinished proof-axis prerequisite blocked"
 
   let localTypeLabel := Name.mkSimple "capture.localType"
@@ -1464,7 +1478,7 @@ run_cmd liftTermElabM do
     (snapshot.registry.resultForRequirement localImplementation).blockedBy == #[localType] &&
     localTypeView.selectedLeanUseCount == 0 && !localTypeView.nativeStatementComplete &&
     localTypeView.statementDependenciesComplete &&
-    (Graph.actionableStageForAssessment? localTypeView) == some "statement")
+    stageMap.get? localTypeLabel == some "statement")
     "A local type hole must stay actionable even when it blocks the implementation"
 
   let forwardLabel := Name.mkSimple "capture.forwardNative"
@@ -1809,5 +1823,33 @@ run_cmd liftTermElabM do
   let wrongBase := { model with key.origin := `different }
   ensure ((source.issues label wrongBase).any (·.code == "source-role-mismatch"))
     "A role-less inline registration must still match the realization base"
+
+-- A mixed-origin label with one ready statement hole and one blocked sibling
+-- produces `(blocked, incomplete, "statement")`, which graph finalization accepts.
+run_cmd Environment.modify fun state => { state with authoringProject? := none }
+
+set_option verso.blueprint.project "QueueA" in
+@[blueprint "capture-mixed-origin-statement" (docstring := false) (autoDeps := false)]
+theorem mixedOriginStatementPending : ((sorry : Nat) = 0) := by sorry
+
+set_option verso.blueprint.project "QueueB" in
+@[blueprint "capture-mixed-origin-statement" (docstring := false) (autoDeps := false)]
+theorem mixedOriginStatementBlocked : True := trivial
+
+set_option verso.blueprint.project "QueueB" in
+set_option verso.blueprint.policies "[]" in
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "capture-mixed-origin-statement"
+  let some _ ← Environment.contribute label { uses := #[{
+    source := ⟨label, `QueueB, `lean, `statement⟩
+    target := .reachedBase ⟨Name.mkSimple "capture-mixed-origin-missing", `QueueB, `lean⟩ .complete
+  }] } | throwError "could not register mixed-origin dependency"
+  let snapshot ← obtain (← Capture.capture)
+  let frontier := snapshot.frontier
+  let model := (Graph.buildModel snapshot #[label] (actionableStages := frontier.actionableStageMap)).canonicalize
+  let some node := model.nodes.find? (·.label == label) | throwError "missing mixed-origin graph node"
+  ensure (node.statementStatus == .blocked && node.proofStatus == .incomplete &&
+      node.actionableStage == some "statement" && node.statusCoherenceError?.isNone)
+    s!"unexpected mixed-origin graph status: {repr (node.statementStatus, node.proofStatus, node.actionableStage, node.statusCoherenceError?)}"
 
 end RealizationCaptureFixture

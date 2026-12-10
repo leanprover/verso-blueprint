@@ -2,7 +2,7 @@ import VersoBlueprint.PreviewManifest
 
 open Lean Informal
 
-/-- Emit finalized graph rows covering every input to the status and actionability projections. -/
+/-- Emit finalized graph rows covering every input to the status projections. -/
 def main (args : List String) : IO Unit := do
   let [output] := args
     | throw <| IO.userError "Usage: GraphContractMain.lean OUTPUT.json"
@@ -23,8 +23,7 @@ def main (args : List String) : IO Unit := do
       nodes := nodes.push {
         label := Name.mkSimple label, title := label, displayLabel := label
         visual := { fillcolor := "#fff" }
-        statementStatus, proofStatus
-        actionableStage := Graph.actionableStageForAssessment? assessment }
+        statementStatus, proofStatus }
   let graph := toJson (({ nodes } : Graph.GraphModel).finish "graph-contract" {})
   let .ok (_ : Graph.GraphData) := fromJson? graph
     | throw <| IO.userError "Lean rejected its own assessment projections"
@@ -38,7 +37,7 @@ def main (args : List String) : IO Unit := do
   let mut wireCases := #[]
   for statementStatus in statements do
     for proofStatus in proofs do
-      for actionableStage in #[none, some "statement", some "proof", some "invalid"] do
+      for actionableStage in #[none, some "statement", some "implementation", some "proof", some "invalid"] do
         let raw := toJson { node with statementStatus, proofStatus, actionableStage }
         let accepted := (fromJson? (α := Graph.GraphData) (wireGraph.setObjVal! "nodes" (.arr #[raw]))).isOk
         wireCases := wireCases.push (Json.mkObj [("node", raw), ("accepted", toJson accepted)])

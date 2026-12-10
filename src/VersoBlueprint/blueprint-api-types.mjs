@@ -639,7 +639,7 @@
  *
  * @typedef {Object} BlueprintFrontierSnapshot
  * @property {BlueprintFrontierUse[]} uses Source-owned incidences.
- * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus}>} requirements Direct validation graph.
+ * @property {Array.<{key: BlueprintFrontierRequirementKey, prerequisites: BlueprintFrontierRequirementKey[], status: BlueprintFrontierStatus, ordinaryNative: boolean}>} requirements Direct validation graph with ordinary native contract membership.
  * @property {Array.<{key: BlueprintFrontierTranslationKey, kind: "correspondence" | "proves" | "formalization" | "informalization", source: BlueprintFrontierKey[], target: BlueprintFrontierKey[]}>} relations Exact semantic relation incidences, including off-site links.
  * @property {Array.<{action: BlueprintFrontierAction, anchors: BlueprintFrontierKey[]}>} actions Registry-computed actionable work and its exact anchors.
  * @property {Array.<{node: string, document: {context: {system: string | null, project: string}, path: string} | null, diagnostic: BlueprintFrontierDiagnostic}>} sourceDiagnostics Source and provider diagnostics associated with admitted concepts, site-level checks, or unattached source documents.
@@ -649,7 +649,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {29} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {30} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
@@ -723,7 +723,7 @@
  * @property {string | null} previewKey Preview key advertised by this graph record, when available.
  * @property {BlueprintUseRef[]} statementUses Deduplicated statement-axis graph topology.
  * @property {BlueprintUseRef[]} proofUses Deduplicated proof-axis graph topology.
- * @property {"statement" | "proof" | null} actionableStage Canonical next step, absent when its selected prerequisites block work.
+ * @property {"statement" | "implementation" | "proof" | null} actionableStage Canonical next step, absent when its selected prerequisites block work.
  * @property {"unassessed" | "blocked" | "ready" | "formalized"} statementStatus Statement-track projection.
  * @property {"unassessed" | "none" | "incomplete" | "formalized" | "formalizedWithAncestors"} proofStatus Proof-track projection.
  * @property {BlueprintGraphWarningFlags} warnings Graph warning flags.
@@ -775,7 +775,7 @@
  * from that topology at the graph finalization boundary.
  *
  * @typedef {Object} BlueprintGraphData
- * @property {10} schemaVersion Current finalized graph payload schema version.
+ * @property {11} schemaVersion Current finalized graph payload schema version.
  * @property {string} key Stable graph/block key.
  * @property {BlueprintGraphNode[]} nodes Graph node payloads.
  * @property {BlueprintGraphEdge[]} edges Derived, deduplicated graph edge payloads with dangling sources omitted.

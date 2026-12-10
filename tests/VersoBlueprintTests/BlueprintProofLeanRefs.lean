@@ -421,7 +421,7 @@ run_cmd liftTermElabM do
   let some mixed := graph.nodes.find? (·.label == mixedLabel)
     | throwError "Mixed proof is missing from the dependency graph"
   unless mixed.statementStatus == .ready && mixed.proofStatus == .incomplete &&
-      mixed.actionableStage == some "statement" do
+      mixed.actionableStage == some "proof" do
     throwError "Graph treated the missing mixed member as complete"
   let assessment := snapshot.assessmentFor dependent
   unless assessment.nativeLocallyComplete && assessment.statementDependenciesComplete && assessment.requiredComplete &&
@@ -429,7 +429,7 @@ run_cmd liftTermElabM do
     throwError "A prose citation must leave the dependent Lean theorem assessed independently"
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   unless summary.missingLeanDecls.countP (·.label == mixedLabel) == 1 &&
-      summary.actionablePriorities.any (fun item => item.label == mixedLabel && item.stage == "statement") do
+      summary.actionablePriorities.any (fun item => item.label == mixedLabel && item.stage == "proof") do
     throwError "Summary lost the missing declaration or counted the mixed node as closed"
 
 /--

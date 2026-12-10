@@ -260,18 +260,27 @@ def NodeData.actionableStage? (node : NodeData) : Option String := do
   node.actionableStage
 
 /-- Check that the finalized status and actionability fields agree. -/
-def NodeData.statusCoherenceError? (node : NodeData) : Option String := Id.run do
-  if let some stage := node.actionableStage then
-    unless stage == "statement" || stage == "proof" do
+def statusCoherenceError? (statementStatus : StatementStatus) (proofStatus : ProofStatus)
+    (actionableStage : Option String) : Option String := Id.run do
+  if let some stage := actionableStage then
+    unless Frontier.actionableStages.contains stage do
       return some s!"invalid actionable stage {stage}"
-  if node.statementStatus == .unassessed &&
-      (node.proofStatus != .unassessed || node.actionableStage.isSome) then
-    return some "unassessed statement requires unassessed proof and no actionable stage"
-  if node.actionableStage == some "statement" && node.statementStatus != .ready then
-    return some "actionable statement requires a ready statement"
-  if node.actionableStage == some "proof" && node.statementStatus != .formalized then
-    return some "actionable proof requires a formalized statement"
+  if (statementStatus == .unassessed) != (proofStatus == .unassessed) then
+    return some "statement and proof must agree on whether the node is unassessed"
+  if statementStatus == .unassessed && actionableStage.isSome then
+    return some "unassessed node cannot have an actionable stage"
+  if statementStatus == .blocked && proofStatus == .formalizedWithAncestors then
+    return some "blocked statement cannot have a proof formalized with its ancestors"
+  if actionableStage == some "statement" &&
+      statementStatus != .ready && statementStatus != .blocked then
+    return some "actionable statement requires an incomplete statement"
+  if actionableStage == some "proof" && proofStatus != .incomplete then
+    return some "actionable proof requires an incomplete proof"
   return none
+
+/-- Check the status fields carried by this finalized graph node. -/
+def NodeData.statusCoherenceError? (node : NodeData) : Option String :=
+  Graph.statusCoherenceError? node.statementStatus node.proofStatus node.actionableStage
 
 /-- Canonicalize duplicate dependency refs on each dependency axis. -/
 private def NodeData.normalizeDependencies (node : NodeData) : NodeData :=
@@ -296,7 +305,7 @@ structure GraphModel where
   groupMetadata : Array GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
-private def graphDataSchemaVersion : Nat := 10
+private def graphDataSchemaVersion : Nat := 11
 
 structure LegendSwatch where
   background : String := "#ffffff"
@@ -892,7 +901,8 @@ private def nodeTitle (resolveTitle? : Name → Option String) (label : Name) (f
     let fallback := fallback.trimAscii.toString
     if fallback.isEmpty then label.toString else fallback
 
-/-- Build a styled `NodeData` record from semantic metadata, dependencies, and optional assessment. -/
+/-- Build a styled `NodeData` record from semantic metadata, dependencies, optional assessment,
+and frontier-derived actionable stage. -/
 def NodeData.ofMetadata
     (label : Name)
     (title : String)
@@ -904,10 +914,10 @@ def NodeData.ofMetadata
     (statementUses : Array Data.UseRef := #[])
     (proofUses : Array Data.UseRef := #[])
     (assessment : Option Realizations.NodeAssessment := none)
+    (actionableStage : Option String := none)
     (warnings : WarningFlags := {}) : NodeData :=
   let (statementStatus, proofStatus) :=
     (assessment.map statusesForAssessment).getD (.unassessed, .unassessed)
-  let actionableStage := assessment.bind actionableStageForAssessment?
   let visualKind := kind.getD .definition
   {
     label
@@ -929,6 +939,7 @@ def NodeData.ofMetadata
 private def capturedNodeData
     (snapshot : Realizations.Capture.Snapshot)
     (assessmentFor : Name → Realizations.NodeAssessment)
+    (actionableStages : NameMap String)
     (resolveHref? : Name → Option String)
     (resolveTitle? : Name → Option String)
     (label : Name) : NodeData :=
@@ -945,6 +956,7 @@ private def capturedNodeData
       (statementUses := capturedUses snapshot label `statement)
       (proofUses := capturedUses snapshot label `proof)
       (assessment := some assessment)
+      (actionableStage := actionableStages.get? label)
   | none =>
     NodeData.ofMetadata label (nodeTitle resolveTitle? label label.toString)
       (displayLabel := label.toString)
@@ -958,9 +970,10 @@ def buildModel
     (resolveHref? : Name → Option String := fun _ => none)
     (resolveTitle? : Name → Option String := fun _ => none)
     (groupTitles : Array (Name × String) := #[])
-    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor) : GraphModel :=
+    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor)
+    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : GraphModel :=
   {
-    nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor resolveHref? resolveTitle?)
+    nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)
     groupMetadata := groupMetadataFromTitles groupTitles
   }
 

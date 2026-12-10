@@ -534,7 +534,7 @@ unavailable until captured. Declaration-panel snapshots are display inventory.
 
 The generated manifest (`manifest.nodes`) records one node per included label. A bodyless node can still have an actionable proof. A second rendered view of a label does not increase its count.
 
-The graph payload uses schema version 10. Use `statementStatus`, `proofStatus`,
+The graph payload uses schema version 11. Use `statementStatus`, `proofStatus`,
 and `actionableStage` for graph readiness. Captured assessments live in
 `manifest.nodes`. The status query's `complete` and `declarations` are
 replaced by `validation` and `sourceDeclarationSnapshots`; the latter
@@ -1738,10 +1738,13 @@ Read the proof fill states as:
 - `Locally formalized + dependencies complete`: the local native proof or
   implementation and its selected Blueprint prerequisite closure pass
 
-`actionableStage` reports the next available native formalization step. A theorem
-with `sorry` keeps its `Lean code incomplete` fill when its prerequisites pass
-and the next step becomes `proof`. A prose-only node stays unassessed and has no
-automatic native work item.
+`actionableStage` reports the next ready native check from the captured frontier.
+If several declaration checks on a node are ready, the order is `statement`,
+`implementation`, then `proof`. A theorem with `sorry` keeps its
+`Lean code incomplete` fill when its prerequisites pass and the next step becomes
+`proof`. A computational definition with an unfinished body can have an
+`implementation` step. Prose-only nodes have no native work item. Missing or
+unusable external declarations appear in diagnostics and do not create work items.
 
 Each dependency on a label with Lean declarations requires Lean checks of that
 target. All ordinary Lean declarations associated with the target label form one

@@ -609,7 +609,7 @@ This is a VBP stale-artifact diagnostic marker, not a public interchange
 version. It may change whenever the generated-data reader needs a clean
 validation boundary.
 -/
-def manifestInternalSchemaVersion : Nat := 29
+def manifestInternalSchemaVersion : Nat := 30
 
 def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 
@@ -1391,6 +1391,7 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 -/
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let index := file.index
+  let stageMap := file.frontier.actionableStageMap
   let mut stmtUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
   let mut proofUses : Lean.NameMap (Array Informal.Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
@@ -1426,6 +1427,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (statementUses := stmtUses.getD row.label #[])
       (proofUses := proofUses.getD row.label #[])
       (assessment := row.assessment)
+      (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>
     Informal.Graph.NodeData.ofMetadata label label.toString (warnings := { unknownRef := true })
   let groupMetadata := file.groups.map fun group =>
@@ -1787,20 +1789,6 @@ def NodeOccurrenceMetadata.hasTriageMetadata (node : NodeOccurrenceMetadata) : B
   node.ownerDisplayName.isSome || node.priority.isSome ||
     node.effort.isSome || !node.tags.isEmpty
 
-/-- Captured actionable work for one included semantic label. -/
-structure WorkQueueItem where
-  node : NodeRow
-  statementStatus : Graph.StatementStatus
-  proofStatus : Graph.ProofStatus
-  nextStep : String
-
-def File.workQueueItems (file : File) : Array WorkQueueItem :=
-  file.nodes.filterMap fun row => do
-    let assessment ← row.assessment
-    let nextStep ← Graph.actionableStageForAssessment? assessment
-    let (statementStatus, proofStatus) := Graph.statusesForAssessment assessment
-    return { node := row, statementStatus, proofStatus, nextStep }
-
 private def containsSearchText (text value : String) : Bool :=
   value.toLower.contains text
 
@@ -1861,13 +1849,15 @@ private def unassessedGraphStatus : GraphStatus := (.unassessed, .unassessed, no
 private def graphNodeStatus (node : Graph.NodeData) : GraphStatus :=
   (node.statementStatus, node.proofStatus, node.actionableStage)
 
-private def assessmentGraphStatus (assessment : Realizations.NodeAssessment) : GraphStatus :=
+private def assessmentGraphStatus (assessment : Realizations.NodeAssessment)
+    (stage : Option String) : GraphStatus :=
   let (statement, proof) := Graph.statusesForAssessment assessment
-  (statement, proof, Graph.actionableStageForAssessment? assessment)
+  (statement, proof, stage)
 
 /-- A persisted catalog has exactly one row per included label. Its primary key
 must name that label's preferred resource. Graph occurrences must agree with
-one another and with the assessment used by queries when present. -/
+one another and with the validated native actions and assessment used by queries
+when present. -/
 private def File.validateNodes (file : File) : Except String Unit := do
   let expected := collectNodeRows file.previews (fun _ => none)
   let index := file.index
@@ -1878,6 +1868,25 @@ private def File.validateNodes (file : File) : Except String Unit := do
   for row in expected do
     unless (index.nodesByLabel.get? row.label).any (·.primaryKey == row.primaryKey) do
       throw s!"incorrect primary resource for Blueprint node {row.label}"
+  file.frontier.validateNativeActions
+  for row in file.frontier.actions do
+    let .finishNative key := row.action | continue
+    let .declaration realization _ := key.subject | continue
+    let some catalogRow := index.nodesByLabel[realization.node]? | continue
+    let some assessment := catalogRow.assessment.filter (fun assessment =>
+        assessment.hasNativeDeclarations && !assessment.requiredComplete)
+      | throw s!"finishNative action requires an unfinished native assessment for {realization.node}"
+    -- Validate every role before the stage projection chooses the highest priority.
+    let consistent := match key.name with
+      | `statement => !assessment.nativeStatementComplete
+      | `implementation => assessment.hasNativeBodyRequirement &&
+          !assessment.nativeStatementComplete && !assessment.nativeBodyComplete
+      | `proof => assessment.hasNativeBodyRequirement &&
+          !assessment.nativeBodyComplete && assessment.proofRoleComplete == some false
+      | _ => false
+    unless consistent do
+      throw s!"finishNative {key.name} action disagrees with the native assessment for {realization.node}"
+  let stageMap := file.frontier.actionableStageMap
   for row in file.nodes do
     match row.primaryKey, row.bodyless with
     | some key, none =>
@@ -1888,6 +1897,10 @@ private def File.validateNodes (file : File) : Except String Unit := do
           !(primary.contains row.label) do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
+    if let some assessment := row.assessment then
+      let (statement, proof) := Graph.statusesForAssessment assessment
+      if let some error := Graph.statusCoherenceError? statement proof (stageMap.get? row.label) then
+        throw s!"incoherent status for Blueprint node {row.label}: {error}"
   let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
   for graph in file.graphs do
     for node in graph.nodes do
@@ -1900,8 +1913,10 @@ private def File.validateNodes (file : File) : Except String Unit := do
       match index.nodesByLabel.get? node.label with
       | some row =>
         if let some assessment := row.assessment then
-          unless status == assessmentGraphStatus assessment do
-            throw s!"graph occurrence disagrees with the node assessment for {node.label}"
+          unless status == assessmentGraphStatus assessment (stageMap.get? node.label) do
+            throw s!"graph occurrence disagrees with the node assessment or frontier for {node.label}"
+        else if row.primaryKey.isSome && status != unassessedGraphStatus then
+          throw s!"graph occurrence has assessed status for uncaptured site node {node.label}"
       | none =>
         unless status == unassessedGraphStatus do
           throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
@@ -2770,6 +2785,7 @@ private def mergeCustomGraphCatalog
     (logError : String → IO Unit)
     (siteNodes : Array NodeRow)
     (siteGroups : Array GroupRelation)
+    (stageMap : Lean.NameMap String)
     (graphs : Array Informal.Graph.GraphData) : IO (Array NodeRow × Array GroupRelation) := do
   let customGroups : Lean.NameMap (String × Bool) :=
     graphs.foldl (init := {}) fun acc graph =>
@@ -2790,7 +2806,8 @@ private def mergeCustomGraphCatalog
     groupIndexes := groupIndexes.insert groups[idx]!.label idx
   let mut recorded : Lean.NameMap (String × GraphStatus) :=
     siteNodes.foldl (init := {}) fun acc row =>
-      acc.insert row.label ("site node catalog", (row.assessment.map assessmentGraphStatus).getD unassessedGraphStatus)
+      let status := row.assessment.map (assessmentGraphStatus · (stageMap.get? row.label))
+      acc.insert row.label ("site node catalog", status.getD unassessedGraphStatus)
   let checkStatus (label : Name) (firstOwner graphKey : String) (expected actual : GraphStatus) : IO Unit := do
     unless expected == actual do
       logError s!"Blueprint manifest: conflicting graph status for {label} between {firstOwner} and graph '{graphKey}'"
@@ -2804,7 +2821,8 @@ private def mergeCustomGraphCatalog
         let captured? := TraversalIndex.Nodes.capturedData? state node.label
         let assessment := captured?.bind (·.assessment)
         let (owner, expectedStatus) := match assessment with
-          | some value => (s!"captured assessment for {node.label}", assessmentGraphStatus value)
+          | some value =>
+            (s!"captured assessment for {node.label}", assessmentGraphStatus value (stageMap.get? node.label))
           | none => (s!"graph '{graph.key}'", status)
         checkStatus node.label owner graph.key expectedStatus status
         recorded := recorded.insert node.label (owner, expectedStatus)
@@ -2925,7 +2943,8 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let (nodes, groups) ← mergeCustomGraphCatalog state logError manifest.nodes manifest.groups graphs
+  let (nodes, groups) ← mergeCustomGraphCatalog state logError manifest.nodes manifest.groups
+    manifest.frontier.actionableStageMap graphs
   let manifest := { manifest with nodes, groups, graphs }
   let defaultAvailable := index.defaultMembership
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
@@ -2986,6 +3005,9 @@ private def dumpPreviewDataJson
   let traverseState := preparedState.state
   let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
     (verbose := cfg.verbose)
+  if let .error err := files.manifest.validateNodes then
+    logError s!"Invalid Blueprint manifest: {err}"
+    return 1
   let logger := callbackLogger logError
   reportPreviewMetadataLossWarnings logger traverseState files.manifest
   IO.println <| jsonPretty <| select files
@@ -3166,6 +3188,11 @@ private def emitBlueprintHtml
       let files ← buildPreviewDataFiles (← read) logger.reportError
         prepared.previewState previewConfig (verbose := cfg.verbose)
       pure { prepared with previewFiles? := some files }
+  if let some files := prepared.previewFiles? then
+    if let .error err := files.manifest.validateNodes then
+      let logger ← readThe (Verso.Logger IO)
+      logger.reportError s!"Invalid Blueprint manifest: {err}"
+      return
   let htmlRoot := outDirForMode prepared.config.toConfig prepared.mode
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
     emitXrefsJson htmlRoot prepared.state

@@ -75,6 +75,7 @@ private def capturedAssessment? (label : String) : Option Realizations.NodeAsses
 #guard_msgs in
 #eval
   let model := statusCaptureBlueprint.model
+  let stageMap := model.frontier.actionableStageMap
   let graphNode? (label : String) :=
     model.graph.nodes.find? (·.label == Name.mkSimple label)
   let summaryStatus (label : String) :=
@@ -84,7 +85,7 @@ private def capturedAssessment? (label : String) : Option Realizations.NodeAsses
     let some graphNode := graphNode? label | return false
     let some assessment := renderNode.assessment | return false
     (graphNode.statementStatus, graphNode.proofStatus) == Graph.statusesForAssessment assessment &&
-      graphNode.actionableStage == Graph.actionableStageForAssessment? assessment
+      graphNode.actionableStage == stageMap.get? graphNode.label
   let checks : Array (String × Bool) := #[
     ("graph projects the captured native status", ["sorry.capture.type-only", "sorry.capture.both",
       "sorry.capture.proof-only", "sorry.capture.inline", "sorry.capture.complete"].all graphMatchesAssessment),

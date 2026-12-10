@@ -35,7 +35,7 @@ const display = {
   prerequisites: [{ ...requirement }],
 };
 const manifest = {
-  vbpInternalSchemaVersion: 29,
+  vbpInternalSchemaVersion: 30,
   graphs: [], groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
   nodes: [{

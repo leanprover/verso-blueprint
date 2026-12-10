@@ -203,6 +203,8 @@ run_cmd liftTermElabM do
   let mixedImplementation := contract "mixed" ``mixedValue `implementation
 
   let assessment (label : String) := snapshot.assessmentFor (Name.mkSimple ("dependencies." ++ label))
+  let stageMap := snapshot.frontier.actionableStageMap
+  let stage (label : String) := stageMap.get? (Name.mkSimple ("dependencies." ++ label))
   let unfinishedStatement := contract "unfinishedTarget" ``unfinishedTarget `statement
   let unfinishedProof := contract "unfinishedTarget" ``unfinishedTarget `proof
   for label in #["autoBoth", "explicitBoth", "inlineBoth", "externalBoth"] do
@@ -240,12 +242,12 @@ run_cmd liftTermElabM do
     let result := assessment label
     ensure (result.nativeStatementComplete && result.requiredComplete && result.nativeLocallyComplete &&
       !result.hasNativeBodyRequirement && !result.nativeBodyComplete &&
-      (Graph.actionableStageForAssessment? result).isNone)
+      (stage label).isNone)
       s!"Statement-only {label} acquired native proof work"
   ensure ((assessment "lateOwner").selectedLeanUseCount == 0 &&
       (assessment "orphan").selectedLeanUseCount == 0)
     "A shared proof dependency was attributed to a native proposition definition"
-  ensure (Graph.actionableStageForAssessment? (assessment "admitted") == some "proof")
+  ensure (stage "admitted" == some "proof")
     "An actual unfinished proof disappeared from the work queue"
 
   -- A proof-axis use requires each target declaration to be done.
