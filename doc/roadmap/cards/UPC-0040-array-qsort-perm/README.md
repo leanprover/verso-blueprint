@@ -26,7 +26,7 @@ Track the theorem in Lean core's `Init.Data.Array.QSort` API. Keep the local pro
 
 ## Reproduction Status
 
-The installed Lean `v4.37.0-rc1` source matching both Blueprint references, and the root's `v4.35.0` Array library, lack a `qsort_perm` theorem. In `v4.37.0-rc1`, `Init/Data/Array/QSort.lean` only re-exports `QSort.Basic`. The latter defines `Array.qpartition`, its local partition loop, and `Array.qsort` with a local recursive sort. `Init/Data/Array/Sort/Lemmas.lean` already exposes `Array.mergeSort_perm` for a different algorithm. The downstream proof is ported from the audited verification checkpoint `2cb4148e` onto `91ea923c`. This card targets the pinned toolchain; it does not claim a survey of later upstream revisions.
+The installed Lean `v4.37.0-rc1` source matching both Blueprint references, and the root's `v4.35.0` Array library, lack a `qsort_perm` theorem. In `v4.37.0-rc1`, `Init/Data/Array/QSort.lean` only re-exports `QSort.Basic`. The latter defines `Array.qpartition`, its local partition loop, and `Array.qsort` with a local recursive sort. `Init/Data/Array/Sort/Lemmas.lean` already exposes `Array.mergeSort_perm` for a different algorithm. This card targets the pinned toolchain; it does not claim a survey of later upstream revisions.
 
 ## Preliminary Analysis
 
