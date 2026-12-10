@@ -61,7 +61,14 @@ lake lean <GeneratorMain>.lean -- --run <GeneratorMain>.lean --output <output>
 ```
 
 `build --verbose` passes `--verbose` through to the generator run, enabling
-Blueprint generation phase progress.
+Blueprint generation phase progress. `build` serializes concurrent runs
+targeting the same `<output>` directory via `<output>/.vbp-build.lock`. Before
+running the generator, it snapshots verified stock Verso section pages owned by
+the previous `<output>/html-multi/xref.json` (preserving the pending snapshot
+across failed rebuilds or pruning retries); after a successful rebuild, it
+prunes only unchanged pages retired by the new `xref.json` (and removes empty
+directories left behind), leaving fresh builds, `extraFilesHtml` assets,
+user-authored files, and symlinks untouched.
 Pass `--pdf` to build `_out/site/pdf/main.pdf` from the generated TeX output.
 `--pdf-engine <cmd>` and `--pdf-runs <n>` are forwarded to the generator when
 the local project's `vbp` binary supports them; run `lake exe vbp --help` for the

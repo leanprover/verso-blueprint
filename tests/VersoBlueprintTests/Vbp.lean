@@ -1934,6 +1934,323 @@ open Verso Genre Manual in
       (← (html / "Old-Chapter" / "index.html").pathExists) &&
       (← (html / "Removed-Chapter" / "index.html").pathExists) do
     throw <| IO.userError "Route audit modified site content"
+  -- Snapshot-diff pruning: record previous build's owned Verso pages before rebuild,
+  -- then verify only unchanged pages retired by the rebuild are deleted.
+  -- 1. Fresh-build control: empty pre-build snapshot never deletes anything (including
+  --    stock Verso pages installed via `extraFilesHtml`).
+  let extraFile := html / "Supplement" / "index.html"
+  IO.FS.createDirAll (html / "Supplement")
+  IO.FS.writeFile extraFile legacyV436Html
+  unless (← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html #[]).isEmpty &&
+      (← extraFile.pathExists) do
+    throw <| IO.userError "Fresh-build pruning must not delete any files"
+  -- 2. Re-generate original doc into a fresh fixture to test full pre/post rebuild pruning,
+  --    including `./Current-Chapter` canonicalization, `extraFilesHtml`, overwritten retired
+  --    paths, non-dangling symlinks, symlinked html-multi root, and outer manifest isolation.
+  let site2 ← freshVbpFixtureRoot
+  let html2 := site2 / "html-multi"
+  let config2 : Verso.Genre.Manual.RenderConfig := {
+    destination := site2, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
+  let generate2 text := Informal.PreviewManifest.blueprintMainWithPreviewData text []
+    (by exact extension_impls%) (config := config2)
+  let (_, c1) ← IO.FS.withIsolatedStreams <| generate2 originalRouteDoc.toPart
+  unless c1 == 0 do throw <| IO.userError "Second route fixture failed initial render"
+  -- Add a `file := "./Current-Chapter"` style non-canonical address to xref.json to verify
+  -- canonical route normalization in both snapshot/prune and checkHtmlRoutes.
+  let extraHtml2 := html2 / "Supplement" / "index.html"
+  IO.FS.createDirAll (html2 / "Supplement")
+  IO.FS.writeFile extraHtml2 legacyV436Html
+  let userNote := html2 / "Old-Chapter" / "notes.txt"
+  IO.FS.writeFile userNote "keep user file"
+  let absSite2 ← IO.FS.realPath site2
+  let externalTarget := absSite2 / "external-symlink-target"
+  IO.FS.createDirAll externalTarget
+  IO.FS.writeFile (externalTarget / "index.html") legacyV436Html
+  let lnDirOut ← IO.Process.output {
+    cmd := "ln", args := #["-s", externalTarget.toString, (html2 / "Linked-Chapter").toString] }
+  unless lnDirOut.exitCode == 0 do
+    throw <| IO.userError s!"Failed to create Linked-Chapter symlink: {lnDirOut.stderr}"
+  let symlinkIndexDir := html2 / "Linked-Index"
+  IO.FS.createDirAll symlinkIndexDir
+  let lnIdxOut ← IO.Process.output {
+    cmd := "ln", args := #["-s", (externalTarget / "index.html").toString, (symlinkIndexDir / "index.html").toString] }
+  unless lnIdxOut.exitCode == 0 do
+    throw <| IO.userError s!"Failed to create Linked-Index symlink: {lnIdxOut.stderr}"
+  -- Verify both symlinks actually resolve (not dangling) before pruning.
+  unless (← (html2 / "Linked-Chapter" / "index.html").pathExists) &&
+      (← (symlinkIndexDir / "index.html").pathExists) do
+    throw <| IO.userError "Symlink test fixtures must resolve before pruning"
+  -- Snapshot previous build's owned routes BEFORE rebuild.
+  let preSnapshot ← VersoBlueprint.Vbp.snapshotOwnedHtmlRoutes html2
+  unless preSnapshot.map (·.route) == #[
+      "/Old-Chapter/",
+      "/Old-Chapter/Old-Section/",
+      "/Removed-Chapter/"] do
+    throw <| IO.userError s!"Unexpected pre-build owned route snapshot: {repr (preSnapshot.map (·.route))}"
+  -- Rebuild with renamed chapter, plus simulate `extraFilesHtml` overwriting `/Removed-Chapter/index.html`
+  -- with fresh content during the current build (must NOT be pruned).
+  let (_, c2) ← IO.FS.withIsolatedStreams <| generate2 rebuiltRouteDoc.toPart
+  unless c2 == 0 do throw <| IO.userError "Second route fixture failed rebuild"
+  let replacedHtml := legacyV436Html ++ "<!-- replaced by current build -->\n"
+  IO.FS.writeFile (html2 / "Removed-Chapter" / "index.html") replacedHtml
+  -- Rewrite `/Renamed-Chapter/` in xref.json to `/./Renamed-Chapter/` to verify canonical matching.
+  let xref2Path := html2 / "xref.json"
+  let xref2Text ← IO.FS.readFile xref2Path
+  IO.FS.writeFile xref2Path (xref2Text.replace "\"/Renamed-Chapter/\"" "\"/./Renamed-Chapter/\"")
+  -- Put a decoy outer manifest at `site2/-verso-data/blueprint-manifest.json` + outer `Old-Chapter/index.html`
+  -- to verify pruning `<output>/html-multi` never touches an outer site.
+  IO.FS.createDirAll (site2 / "-verso-data")
+  IO.FS.writeFile (site2 / "-verso-data" / Informal.PreviewManifest.manifestFilename) "{}"
+  IO.FS.createDirAll (site2 / "Old-Chapter")
+  IO.FS.writeFile (site2 / "Old-Chapter" / "index.html") legacyV436Html
+  -- Prune retired routes on `html2` only.
+  let pruned ← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html2 preSnapshot
+  unless pruned == #["/Old-Chapter/", "/Old-Chapter/Old-Section/"] do
+    throw <| IO.userError s!"Unexpected pruned retired routes: {repr pruned}"
+  unless !(← (html2 / "Old-Chapter" / "Old-Section").pathExists) &&
+      !(← (html2 / "Old-Chapter" / "index.html").pathExists) &&
+      (← IO.FS.readFile userNote) == "keep user file" &&
+      (← (html2 / "Renamed-Chapter" / "index.html").pathExists) &&
+      (← IO.FS.readFile extraHtml2) == legacyV436Html &&
+      (← IO.FS.readFile (html2 / "Removed-Chapter" / "index.html")) == replacedHtml &&
+      (← IO.FS.readFile (site2 / "Old-Chapter" / "index.html")) == legacyV436Html &&
+      (← (html2 / "Linked-Chapter" / "index.html").pathExists) &&
+      (← (symlinkIndexDir / "index.html").pathExists) &&
+      (← (externalTarget / "index.html").pathExists) do
+    throw <| IO.userError "Retired route pruning removed preserved content or missed retired routes"
+  -- Verify `checkHtmlRoutes` canonicalizes `/./Renamed-Chapter/` and does NOT flag it stale.
+  let remainingAudit ← VersoBlueprint.Vbp.checkHtmlRoutes html2
+  unless !remainingAudit.any (·.contains "Renamed-Chapter") &&
+      !remainingAudit.any (·.contains "Old-Chapter") do
+    throw <| IO.userError s!"Canonicalized current route or pruned route appeared in audit: {repr remainingAudit}"
+  -- Verify symlinked `html-multi` root is skipped safely with zero deletions.
+  let symlinkRoot := site2 / "linked-html-multi"
+  let lnRootOut ← IO.Process.output {
+    cmd := "ln", args := #["-s", (absSite2 / "html-multi").toString, symlinkRoot.toString] }
+  unless lnRootOut.exitCode == 0 do
+    throw <| IO.userError s!"Failed to create linked-html-multi symlink: {lnRootOut.stderr}"
+  unless (← VersoBlueprint.Vbp.snapshotOwnedHtmlRoutes symlinkRoot).isEmpty &&
+      (← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes symlinkRoot preSnapshot).isEmpty do
+    throw <| IO.userError "Symlinked html-multi root must be skipped safely"
+  -- Verify unsafe `..` and drive-qualified `C:` routes in xref.json abort pruning
+  -- before any deletion, and direct drive-qualified segments are rejected by containment.
+  for badRoute in #["/../Escape/", "/C:Escape/", "/C:/Escape/"] do
+    IO.FS.writeFile xref2Path (xref2Text.replace "\"/Renamed-Chapter/\"" s!"\"{badRoute}\"")
+    let rejectedUnsafe ←
+      try
+        discard <| VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html2 preSnapshot
+        pure false
+      catch _ =>
+        pure true
+    unless rejectedUnsafe do
+      throw <| IO.userError s!"Unsafe route '{badRoute}' in xref.json must abort pruning"
+  IO.FS.writeFile xref2Path xref2Text
+  -- Test direct drive-qualified route rejection purely in memory/input without ever
+  -- calling `FilePath.join` on a drive-qualified string in the test fixture.
+  let driveOwned : VersoBlueprint.Vbp.OwnedHtmlRoute := {
+    route := "/C:Escape/"
+    segments := #["C:Escape"]
+    byteSize := 0
+    modifiedSec := 0
+    modifiedNsec := 0
+    contentSha256 := ""
+  }
+  unless (← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html2 #[driveOwned]).isEmpty do
+    throw <| IO.userError "Direct drive-qualified OwnedHtmlRoute must be rejected by containment"
+  match (Lean.fromJson? (Lean.toJson driveOwned) : Except String VersoBlueprint.Vbp.OwnedHtmlRoute) with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "FromJson OwnedHtmlRoute must reject drive-qualified routes"
+  -- Idempotence on valid xref.json: second prune returns empty.
+  unless (← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html2 preSnapshot).isEmpty do
+    throw <| IO.userError "Second prune with same snapshot must be idempotent"
+  -- 3. Owned routes replaced by symlinks between snapshot and prune must be visited and
+  --    skipped without deleting either the symlinks or their external targets.
+  let site3 ← freshVbpFixtureRoot
+  let html3 := site3 / "html-multi"
+  let config3 : Verso.Genre.Manual.RenderConfig := {
+    destination := site3, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
+  let generate3 text := Informal.PreviewManifest.blueprintMainWithPreviewData text []
+    (by exact extension_impls%) (config := config3)
+  let (_, c3a) ← IO.FS.withIsolatedStreams <| generate3 originalRouteDoc.toPart
+  unless c3a == 0 do throw <| IO.userError "Third route fixture failed initial render"
+  let preOwned3 ← VersoBlueprint.Vbp.snapshotOwnedHtmlRoutes html3
+  let absSite3 ← IO.FS.realPath site3
+  let extOwnedDir := absSite3 / "ext-owned-dir"
+  IO.FS.createDirAll extOwnedDir
+  let extOwnedFile := absSite3 / "ext-owned-index.html"
+  -- Copy the exact owned bytes (preserving metadata would not even be needed if symlink is rejected).
+  IO.FS.writeBinFile (extOwnedDir / "index.html") (← IO.FS.readBinFile (html3 / "Old-Chapter" / "index.html"))
+  IO.FS.writeBinFile extOwnedFile (← IO.FS.readBinFile (html3 / "Removed-Chapter" / "index.html"))
+  -- Replace owned `/Old-Chapter/` directory and owned `/Removed-Chapter/index.html` with symlinks.
+  IO.FS.removeDirAll (html3 / "Old-Chapter")
+  let lnOwnedDir ← IO.Process.output {
+    cmd := "ln", args := #["-s", extOwnedDir.toString, (html3 / "Old-Chapter").toString] }
+  unless lnOwnedDir.exitCode == 0 do
+    throw <| IO.userError s!"Failed to replace owned directory with symlink: {lnOwnedDir.stderr}"
+  IO.FS.removeFile (html3 / "Removed-Chapter" / "index.html")
+  let lnOwnedIdx ← IO.Process.output {
+    cmd := "ln", args := #["-s", extOwnedFile.toString, (html3 / "Removed-Chapter" / "index.html").toString] }
+  unless lnOwnedIdx.exitCode == 0 do
+    throw <| IO.userError s!"Failed to replace owned index.html with symlink: {lnOwnedIdx.stderr}"
+  let (_, c3b) ← IO.FS.withIsolatedStreams <| generate3 rebuiltRouteDoc.toPart
+  unless c3b == 0 do throw <| IO.userError "Third route fixture failed rebuild"
+  let pruned3 ← VersoBlueprint.Vbp.pruneRetiredHtmlRoutes html3 preOwned3
+  unless pruned3.isEmpty &&
+      (← (html3 / "Old-Chapter" / "index.html").pathExists) &&
+      (← (html3 / "Removed-Chapter" / "index.html").pathExists) &&
+      (← (extOwnedDir / "index.html").pathExists) &&
+      (← extOwnedFile.pathExists) do
+    throw <| IO.userError s!"Pruning deleted an owned route replaced by a symlink: {repr pruned3}"
+  -- 4. Failed-rebuild retry & build output lock: persist ownership snapshot across a build
+  --    that overwrites `xref.json` and then fails, and also across a pruning failure, retiring
+  --    the persisted snapshot only once cleanup succeeds.
+  let site4 ← freshVbpFixtureRoot
+  let html4 := site4 / "html-multi"
+  let config4 : Verso.Genre.Manual.RenderConfig := {
+    destination := site4, htmlDepth := 2, emitHtmlSingle := .no, features := {} }
+  let generate4 text := Informal.PreviewManifest.blueprintMainWithPreviewData text []
+    (by exact extension_impls%) (config := config4)
+  let (_, c4a) ← IO.FS.withIsolatedStreams <| generate4 originalRouteDoc.toPart
+  unless c4a == 0 do throw <| IO.userError "Fourth route fixture failed initial render"
+  let pendingFile4 := site4 / VersoBlueprint.Vbp.pendingOwnedRoutesFilename
+  -- First attempt snapshots and persists ownership, then simulates a generator failure
+  -- after `emitXrefsJson` has already overwritten `xref.json` with the rebuilt routes.
+  let prepared1 ← VersoBlueprint.Vbp.withBuildOutputLock site4 do
+    let lockPath := site4 / VersoBlueprint.Vbp.buildLockFilename
+    let probe ← IO.FS.Handle.mk lockPath .append
+    if (← probe.tryLock (exclusive := true)) then
+      let _ ← probe.unlock.toBaseIO
+      throw <| IO.userError "withBuildOutputLock failed to hold exclusive lock"
+    VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site4 html4
+  unless prepared1.map (·.route) == #["/Old-Chapter/", "/Old-Chapter/Old-Section/", "/Removed-Chapter/"] &&
+      (← pendingFile4.pathExists) do
+    throw <| IO.userError "prepareOwnedHtmlRoutes did not persist pre-build ownership snapshot"
+  -- Verify lock is released after `withBuildOutputLock` exits.
+  let postLockProbe ← IO.FS.Handle.mk (site4 / VersoBlueprint.Vbp.buildLockFilename) .append
+  unless (← postLockProbe.tryLock (exclusive := true)) do
+    throw <| IO.userError "withBuildOutputLock did not release lock on exit"
+  postLockProbe.unlock
+  -- Overwrite xref.json with rebuilt routes plus a failed-build `/Supplement/` route
+  -- pointing at a pre-existing stock-format supplement page (must NOT be adopted on retry).
+  let supplement4 := html4 / "Supplement" / "index.html"
+  IO.FS.createDirAll (html4 / "Supplement")
+  IO.FS.writeFile supplement4 legacyV436Html
+  IO.FS.writeFile (html4 / "xref.json")
+    (xref2Text.replace "\"/Renamed-Chapter/\"" "\"/Supplement/\"")
+  -- Verify retry uses the pending journal as authoritative (does NOT adopt `/Supplement/`).
+  let prepared2 ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site4 html4
+  unless prepared2.map (·.route) == #["/Old-Chapter/", "/Old-Chapter/Old-Section/", "/Removed-Chapter/"] do
+    throw <| IO.userError s!"Retry must keep pending journal authoritative: {repr (prepared2.map (·.route))}"
+  -- Verify missing xref.json AND missing root section retain the pending journal when cleanup skips.
+  IO.FS.removeFile (html4 / "xref.json")
+  unless (← VersoBlueprint.Vbp.finishRetiredHtmlRoutes site4 html4 prepared2).isEmpty &&
+      (← pendingFile4.pathExists) do
+    throw <| IO.userError "Skipped cleanup on missing xref.json must retain pending journal"
+  IO.FS.writeFile (html4 / "xref.json")
+    "{\"Verso.Genre.Manual.section\":{\"contents\":{\"only\":[{\"address\":\"/Renamed-Chapter/\"}]}}}"
+  unless (← VersoBlueprint.Vbp.finishRetiredHtmlRoutes site4 html4 prepared2).isEmpty &&
+      (← pendingFile4.pathExists) do
+    throw <| IO.userError "Skipped cleanup on xref.json without root '/' must retain pending journal"
+  -- Verify corrupt xref.json failure also preserves the pending journal.
+  IO.FS.writeFile (html4 / "xref.json") "{broken"
+  let pruneFailed ←
+    try
+      discard <| VersoBlueprint.Vbp.finishRetiredHtmlRoutes site4 html4 prepared2
+      pure false
+    catch _ =>
+      pure true
+  unless pruneFailed && (← pendingFile4.pathExists) do
+    throw <| IO.userError "Pruning failure must preserve pending ownership snapshot"
+  -- Now run a successful retry rebuild and finish pruning: `/Old-Chapter/` etc. are pruned,
+  -- `/Supplement/` is preserved, and the pending journal is retired.
+  let (_, c4b) ← IO.FS.withIsolatedStreams <| generate4 rebuiltRouteDoc.toPart
+  unless c4b == 0 do throw <| IO.userError "Fourth route fixture failed retry rebuild"
+  let pruned4 ← VersoBlueprint.Vbp.finishRetiredHtmlRoutes site4 html4 prepared2
+  unless pruned4 == #["/Old-Chapter/", "/Old-Chapter/Old-Section/", "/Removed-Chapter/"] &&
+      !(← pendingFile4.pathExists) &&
+      (← IO.FS.readFile supplement4) == legacyV436Html do
+    throw <| IO.userError s!"Retry cleanup failed: pruned={repr pruned4}, pendingExists={← pendingFile4.pathExists}"
+  -- 5. Empty fresh-build journal is also authoritative across a failed initial build:
+  --    a stock-format supplement listed in a failed build's xref.json must not be adopted on retry.
+  let site5 ← freshVbpFixtureRoot
+  let html5 := site5 / "html-multi"
+  IO.FS.createDirAll (html5 / "Supplement")
+  IO.FS.writeFile (html5 / "Supplement" / "index.html") legacyV436Html
+  let freshPrep1 ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site5 html5
+  unless freshPrep1.isEmpty && (← (site5 / VersoBlueprint.Vbp.pendingOwnedRoutesFilename).pathExists) do
+    throw <| IO.userError "Fresh build must persist an empty authoritative ownership journal"
+  IO.FS.writeFile (html5 / "xref.json")
+    "{\"Verso.Genre.Manual.section\":{\"contents\":{\"s\":[{\"address\":\"/\"},{\"address\":\"/Supplement/\"}]}}}"
+  let freshPrep2 ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site5 html5
+  unless freshPrep2.isEmpty do
+    throw <| IO.userError s!"Empty pending journal must stay authoritative on retry: {repr (freshPrep2.map (·.route))}"
+  let freshPruned ← VersoBlueprint.Vbp.finishRetiredHtmlRoutes site5 html5 freshPrep2
+  unless freshPruned.isEmpty &&
+      !(← (site5 / VersoBlueprint.Vbp.pendingOwnedRoutesFilename).pathExists) &&
+      (← (html5 / "Supplement" / "index.html").pathExists) do
+    throw <| IO.userError "Fresh-build retry must retire empty journal without deleting supplement"
+  -- 6. Permission errors during snapshot or pruning must propagate and never discard ownership
+  --    (skipped only when running as root, which bypasses POSIX mode 000).
+  if let .ok idOut ← (IO.Process.output { cmd := "id", args := #["-u"] }).toBaseIO then
+    if idOut.exitCode == 0 && idOut.stdout.trimAscii.toString != "0" then
+    let chmod (mode : String) (p : System.FilePath) : IO Unit := do
+      let out ← IO.Process.output { cmd := "chmod", args := #[mode, p.toString] }
+      unless out.exitCode == 0 do
+        throw <| IO.userError s!"chmod {mode} {p} failed: {out.stderr}"
+    let routeTable (urls : List String) : String :=
+      let items := String.intercalate "," (urls.map fun u => s!"\{\"address\":\"{u}\"}")
+      "{\"Verso.Genre.Manual.section\":{\"contents\":{\"t\":[" ++ items ++ "]}}}"
+    -- 6a. Unreadable index.html during prepareOwnedHtmlRoutes throws without writing a journal.
+    let site6a ← freshVbpFixtureRoot
+    let html6a := site6a / "html-multi"
+    for name in #["Old", "Other"] do
+      IO.FS.createDirAll (html6a / name)
+      IO.FS.writeFile (html6a / name / "index.html") legacyV436Html
+    IO.FS.writeFile (html6a / "xref.json") (routeTable ["/", "/Old/", "/Other/"])
+    let blockedFile := html6a / "Other" / "index.html"
+    try
+      chmod "000" blockedFile
+      let threw ←
+        try
+          discard <| VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site6a html6a
+          pure false
+        catch _ =>
+          pure true
+      unless threw && !(← (site6a / VersoBlueprint.Vbp.pendingOwnedRoutesFilename).pathExists) do
+        throw <| IO.userError "Unreadable index.html during prepare must throw without writing a journal"
+    finally
+      let _ ← (chmod "644" blockedFile).toBaseIO
+    let recovered6a ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site6a html6a
+    unless recovered6a.map (·.route) == #["/Old/", "/Other/"] do
+      throw <| IO.userError s!"Expected both routes after restoring permissions: {repr (recovered6a.map (·.route))}"
+    -- 6b. Inaccessible route directory during finishRetiredHtmlRoutes throws and retains the journal.
+    let site6b ← freshVbpFixtureRoot
+    let html6b := site6b / "html-multi"
+    for name in #["Old", "Other"] do
+      IO.FS.createDirAll (html6b / name)
+      IO.FS.writeFile (html6b / name / "index.html") legacyV436Html
+    IO.FS.writeFile (html6b / "xref.json") (routeTable ["/", "/Old/", "/Other/"])
+    let prep6b ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site6b html6b
+    IO.FS.writeFile (html6b / "xref.json") (routeTable ["/"])
+    let blockedDir := html6b / "Other"
+    try
+      chmod "000" blockedDir
+      let threw ←
+        try
+          discard <| VersoBlueprint.Vbp.finishRetiredHtmlRoutes site6b html6b prep6b
+          pure false
+        catch _ =>
+          pure true
+      unless threw && (← (site6b / VersoBlueprint.Vbp.pendingOwnedRoutesFilename).pathExists) do
+        throw <| IO.userError "Inaccessible route dir during finish must throw and retain journal"
+    finally
+      let _ ← (chmod "700" blockedDir).toBaseIO
+    let retryPrep6b ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes site6b html6b
+    let retryPruned6b ← VersoBlueprint.Vbp.finishRetiredHtmlRoutes site6b html6b retryPrep6b
+    unless retryPruned6b == #["/Other/"] &&
+        !(← (site6b / VersoBlueprint.Vbp.pendingOwnedRoutesFilename).pathExists) &&
+        (← VersoBlueprint.Vbp.checkHtmlRoutes site6b).isEmpty do
+      throw <| IO.userError s!"Expected /Other/ pruned on retry after restoring permissions: {repr retryPruned6b}"
 
 open Verso Genre Manual Informal in
 #docs (Manual) resourceFreeDoc "Included node catalog" :=

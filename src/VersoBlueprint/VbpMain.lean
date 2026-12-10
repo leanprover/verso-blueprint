@@ -468,24 +468,19 @@ private def pdfGeneratorArgs (opts : BuildOptions) : Array String :=
   | some runs => args ++ #[Informal.PreviewManifest.pdfRunsFlag, toString runs]
   | none => args
 
-private def generateSite (opts : BuildOptions) : IO UInt32 := do
-  match ← generatorContext with
-  | .error err =>
-      IO.eprintln err
-      pure 1
-  | .ok context =>
-      let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
-      let args ← match opts.rosettaBundle? with
-        | some bundle => do
-            let mut extra := #[Informal.PreviewManifest.rosettaBundleFlag, bundle.toString]
-            for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace context.workspace do
-              extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
-            for target in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
-                context.workspace (activeExeFile? := some context.generatorFile) do
-              extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
-            pure (args ++ extra)
-        | none => pure args
-      runGenerator context args
+private def generateSiteWithContext (context : GeneratorContext) (opts : BuildOptions) : IO UInt32 := do
+  let args := generatorLeanArgs context.generatorFile opts.output opts.verbose ++ pdfGeneratorArgs opts
+  let args ← match opts.rosettaBundle? with
+    | some bundle => do
+        let mut extra := #[Informal.PreviewManifest.rosettaBundleFlag, bundle.toString]
+        for dir in ← VersoBlueprint.LakeWorkspace.sourceDirsOfWorkspace context.workspace do
+          extra := extra ++ #[Informal.PreviewManifest.rosettaSourceDirFlag, dir.toString]
+        for target in ← VersoBlueprint.LakeWorkspace.packageTargetsOfWorkspace
+            context.workspace (activeExeFile? := some context.generatorFile) do
+          extra := extra ++ #[Informal.PreviewManifest.rosettaPackageTargetFlag, (toJson target).compress]
+        pure (args ++ extra)
+    | none => pure args
+  runGenerator context args
 
 private def serveScript : String := String.intercalate "\n" [
   "import functools, http.server, socketserver, sys",
@@ -535,14 +530,34 @@ def build (args : List String) : IO UInt32 := do
         IO.eprintln err
         pure 2
     | .ok opts =>
-        let code ← generateSite opts
-        if code != 0 then
-          pure code
-        else if opts.serve then
-          serveDirectory (opts.output / "html-multi") opts.port?
-            "build did not produce html-multi output"
-        else
-          pure 0
+        match ← generatorContext with
+        | .error err =>
+            IO.eprintln err
+            pure 1
+        | .ok context =>
+            let htmlRoot := opts.output / "html-multi"
+            let code ←
+              try
+                VersoBlueprint.Vbp.withBuildOutputLock opts.output do
+                  let previousRoutes ← VersoBlueprint.Vbp.prepareOwnedHtmlRoutes opts.output htmlRoot
+                  let code ← generateSiteWithContext context opts
+                  if code != 0 then
+                    pure code
+                  else
+                    let pruned ← VersoBlueprint.Vbp.finishRetiredHtmlRoutes opts.output htmlRoot previousRoutes
+                    if opts.verbose && !pruned.isEmpty then
+                      IO.eprintln s!"Pruned {pruned.size} retired generated HTML route(s): {String.intercalate ", " pruned.toList}"
+                    pure 0
+              catch err =>
+                IO.eprintln s!"vbp build: {err.toString}"
+                pure 1
+            if code != 0 then
+              pure code
+            else if opts.serve then
+              serveDirectory htmlRoot opts.port?
+                "build did not produce html-multi output"
+            else
+              pure 0
 
 def serveSite (args : List String) : IO UInt32 := do
   if isHelpArgs args then
