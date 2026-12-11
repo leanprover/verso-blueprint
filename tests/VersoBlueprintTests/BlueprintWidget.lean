@@ -208,15 +208,23 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure ((merged.groupMetadata.find? (·.label == groupLabel)).map (·.title) == some "Live Group Title")
     "Live group metadata must take precedence over disk group metadata"
 
-  -- Empty live + missing manifest: quiet empty state (no warnings, no graph).
+  -- Empty live + missing manifest: quiet empty state (no warnings, no notes, no graph).
   let emptyModel ← Widget.computeGraphModel {} importedMods none none
-    (.error (IO.userError "no such file"))
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
   let emptyPayload := Widget.projectGraphView emptyModel { pos := { line := 0, character := 0 } }
-  ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.dot.isEmpty)
+  ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.notes.isEmpty && emptyPayload.dot.isEmpty)
     s!"Empty non-Blueprint file with missing manifest must be quiet; got warnings={emptyPayload.warnings}"
 
-  -- Empty live + existing unreadable manifest: must surface the error warning.
+  -- Missing manifest on a Blueprint-active check: informational note (not a warning).
   let dummyStamp : Widget.ManifestStamp := { modified := { sec := 1, nsec := 0 }, byteSize := 42 }
+  let missingManifestModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
+  let missingManifestPayload := Widget.projectGraphView missingManifestModel { pos := { line := 0, character := 0 } }
+  ensure (missingManifestPayload.warnings.isEmpty && missingManifestPayload.notes.size == 1 &&
+      missingManifestPayload.notes.any (fun n => hasSubstr n.message "Showing live nodes only"))
+    s!"Missing manifest must emit a muted note rather than a warning; got warnings={missingManifestPayload.warnings}, notes={missingManifestPayload.notes.size}"
+
+  -- Empty live + existing unreadable manifest: must surface the error warning.
   let corruptModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.error (IO.userError "invalid JSON"))
   let corruptPayload := Widget.projectGraphView corruptModel { pos := { line := 0, character := 0 } }
@@ -675,5 +683,33 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   unless !Widget.widgetEnabled (Widget.effectiveOptionsAt scopedTree disabledCmdState synthMap uncoveredPos) do
     throwError "Expected `effectiveOptionsAt` to fall back to `cmdState.scopes` when no InfoTree node covers cursor"
   pure ()
+
+-- Verify base64 encoding, embedded VIR widget manifest/bundle extraction, and Manual detection.
+#eval show IO Unit from do
+  ensure (Widget.base64Encode ByteArray.empty == "") "Expected empty base64Encode"
+  ensure (Widget.base64Encode "f".toUTF8 == "Zg==") "Expected 1-byte base64Encode"
+  ensure (Widget.base64Encode "fo".toUTF8 == "Zm8=") "Expected 2-byte base64Encode"
+  ensure (Widget.base64Encode "foo".toUTF8 == "Zm9v") "Expected 3-byte base64Encode"
+  ensure (Widget.base64Encode "foobar".toUTF8 == "Zm9vYmFy") "Expected 6-byte base64Encode"
+
+  let manifest ← match Widget.embeddedVirWidgetManifest () with
+    | .ok m => pure m
+    | .error err => throw (IO.userError s!"embeddedVirWidgetManifest failed: {err}")
+  ensure (manifest.runtimeContentId.length == 64 && manifest.programContentId.length == 64)
+    s!"Expected 64-char SHA-256 contentIds, got runtime={manifest.runtimeContentId} program={manifest.programContentId}"
+
+  let bundle ← match Widget.buildEmbeddedVirWidgetBundle () with
+    | .ok b => pure b
+    | .error err => throw (IO.userError s!"buildEmbeddedVirWidgetBundle failed: {err}")
+  ensure (bundle.runtimeContentId == manifest.runtimeContentId &&
+      bundle.programContentId == manifest.programContentId)
+    "Expected VirWidgetBundle contentIds to match VirWidgetManifest"
+  ensure (!bundle.wasmBase64.isEmpty && !bundle.irPackagesBase64.isEmpty)
+    "Expected non-empty embedded WASM and IR package payloads"
+  let parsedManifest ← match Json.parse bundle.runtimeManifestJson with
+    | .ok j => pure j
+    | .error err => throw (IO.userError s!"Invalid runtimeManifestJson: {err}")
+  ensure ((parsedManifest.getObjValAs? String "contentId").toOption == some bundle.runtimeContentId)
+    "Expected runtimeManifestJson.contentId to match runtimeContentId"
 
 end Verso.VersoBlueprintTests.BlueprintWidget

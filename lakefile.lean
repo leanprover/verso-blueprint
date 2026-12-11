@@ -76,6 +76,20 @@ lean_lib VersoBlueprintVirResources where
   roots := #[`VersoBlueprintVir.Resources]
   needs := #[`+VersoBlueprintVir.Program:virResourcePack]
 
+lean_lib VersoBlueprintVirWidgetProgram where
+  srcDir := "src"
+  roots := #[
+    `VersoBlueprintVir.Widget.Renderer,
+    `VersoBlueprintVir.Widget.GraphPanel,
+    `VersoBlueprintVir.Widget.PreviewPanel,
+    `VersoBlueprintVir.Widget.Program
+  ]
+
+lean_lib VersoBlueprintVirWidgetResources where
+  srcDir := "src"
+  roots := #[`VersoBlueprintVir.Widget.Resources]
+  needs := #[`+VersoBlueprintVir.Widget.Program:virResourcePack]
+
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
   roots := #[
@@ -222,6 +236,7 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintPreviewSchema,
     `VersoBlueprintTests.BlueprintPreviewSource,
     `VersoBlueprintTests.BlueprintWidget,
+    `VersoBlueprintTests.BlueprintWidgetPreview,
     `VersoBlueprintTests.BlueprintPreviewWiring,
     `VersoBlueprintTests.BlueprintSource,
     `VersoBlueprintTests.SorryImport.Provider,
