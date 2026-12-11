@@ -141,7 +141,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The internal manifest schema is now **32** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The internal manifest schema is now **34** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 3 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 Status consumers should read `validation.standing` with nullable
@@ -306,11 +306,31 @@ carries `correspondenceComplete`, and `Report.TranslationReport` exports
 `coverageResult` and `correspondenceResult` independently. Existing schema 24
 sites receive the standard rebuild instruction from `lake exe vbp`.
 
+## Removed persisted `manifest.graphs` and manifest graph rendering APIs
+
+Rebuild generated manifests for internal schema 34. `blueprint-manifest.json` no
+longer persists `graphs[]` (DOT render variants stay private to `{blueprint_graph}`
+page-embedded `<script class="bp-graph-data">` payloads and `Widget.lean`).
+- **Lean:** `PreviewManifest.File.graphs`, `PreviewManifest.readFileWithoutGraphs`,
+  `Vbp.readManifestForQuery`, `GraphData.toModel`, `FromJson GraphData`, and the
+  VIR `VersoBlueprint.HtmlId.encode` export have been removed. In-memory
+  `PreviewManifest.Files.graphs` continues to feed page and deferred graph emission.
+- **JavaScript (`api/graph.mjs`):** `loadGraphs`, `loadManifestGraphs`,
+  `createGraphBlock`, `renderGraphData`, and `getGraphVariants` have been removed.
+  Use `api/graph.mjs` (`getGraphData`, `renderGraphBlock`, `renderGraphs`) for
+  generated `{blueprint_graph}` markup, and fetch `manifestUrl()` from `api/data.mjs`
+  (`manifest.nodes`, `manifest.groups`, `manifest.frontier`) for standalone topology
+  dashboards and audits.
+
 ## Retired `assessment.details` and unified `NodeAssessment`
 
-Rebuild generated manifests for internal schema 32. The manifest node catalog
+Rebuild generated manifests for internal schema 33. The manifest node catalog
 carries the four-field `Validation.NodeAssessment` / `BlueprintNodeAssessment`.
-Finalized graph nodes carry projected statuses and a frontier-selected stage.
+`frontier.requirements[*]` carries `key`, `prerequisites`, and `status` (the
+read-validator-only `ordinaryNative` witness field has been removed), and
+`GraphBlockData` always renders the captured project graph (`graphModel` and
+`CachedGraphData` have been removed). Finalized graph nodes carry projected
+statuses and a frontier-selected stage.
 Per-node source and provider diagnostics live in
 `manifest.frontier.sourceDiagnostics` and are available through
 `vbp query diagnostics`, `vbp query stats`, and `validation.sourceDiagnostics`

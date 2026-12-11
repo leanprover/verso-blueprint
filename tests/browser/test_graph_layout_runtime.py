@@ -278,7 +278,7 @@ def preview_node_by_label(page: Page, label: str):
 
 
 class TestGraphLayoutRuntime:
-    def test_public_graph_api_exposes_rendered_page_and_manifest_data(self, server: str, page: Page):
+    def test_public_graph_api_exposes_rendered_page_data(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
 
@@ -288,13 +288,7 @@ class TestGraphLayoutRuntime:
                 const block = document.querySelector(".bp_graph_fullwidth");
                 const graphModule = await import(api.graphApiModuleUrl());
                 const pageGraph = graphModule.getGraphData(block);
-                const manifestGraphs = await graphModule.loadGraphs();
-                const manifestGraph = manifestGraphs.find((graph) => graph.key === pageGraph.key) || null;
-                const variants = graphModule.getGraphVariants(block);
                 const sample = pageGraph.nodes.find((node) => node.label === "used_target") || null;
-                const manifestSample = manifestGraph
-                    ? manifestGraph.nodes.find((node) => node.label === "used_target") || null
-                    : null;
                 const rawManifest = await (await fetch(api.manifestUrl())).json();
                 const manifestNodesByLabel = new Map(
                     (rawManifest.nodes || []).map((row) => [row.label, row])
@@ -322,55 +316,30 @@ class TestGraphLayoutRuntime:
                     "panel_external_theorem",
                     "panel_external_warning"
                 ].map((label) => [label, nativeAssessment(label)]));
-                const topologySnapshot = (graph) => JSON.stringify({
-                    nodes: graph.nodes.map((node) => ({
-                        label: node.label,
-                        parent: node.parent,
-                        statementUses: node.statementUses,
-                        proofUses: node.proofUses
-                    })),
-                    edges: graph.edges,
-                    groups: graph.groups,
-                    variants: graph.variants.map((variant) => ({
-                        key: variant.key,
-                        label: variant.label,
-                        dot: variant.dot,
-                        options: variant.options,
-                        selectOnNodeId: variant.selectOnNodeId,
-                        hoverOnNodeId: variant.hoverOnNodeId
-                    }))
-                });
                 return {
                     hasLegacyGlobal: typeof window.bpGraphApi !== "undefined",
                     previewHasGraphData: typeof api.getGraphData === "function",
-                    previewHasLoadGraphs: typeof api.loadGraphs === "function",
                     previewHasGraphApiModuleUrl: typeof api.graphApiModuleUrl === "function",
+                    removedGraphExports: [
+                        "loadGraphs",
+                        "loadManifestGraphs",
+                        "createGraphBlock",
+                        "renderGraphData",
+                        "getGraphVariants"
+                    ].filter((name) => typeof graphModule[name] !== "undefined"),
+                    manifestHasGraphsField: Object.hasOwn(rawManifest, "graphs"),
                     pageKey: pageGraph.key,
-                    manifestGraphs: manifestGraphs.length,
-                    manifestKey: manifestGraph ? manifestGraph.key : "",
                     pageNodes: pageGraph.nodes.length,
                     pageEdges: pageGraph.edges.length,
                     pageGroups: pageGraph.groups.length,
-                    manifestNodes: manifestGraph ? manifestGraph.nodes.length : 0,
-                    manifestEdges: manifestGraph ? manifestGraph.edges.length : 0,
-                    manifestGroups: manifestGraph ? manifestGraph.groups.length : 0,
                     pageSchemaVersion: pageGraph.schemaVersion,
-                    manifestSchemaVersion: manifestGraph ? manifestGraph.schemaVersion : 0,
                     sampleOmitsAssessment: !!sample && !Object.hasOwn(sample, "assessment"),
                     sampleHasActionableStage: !!sample &&
                         Object.prototype.hasOwnProperty.call(sample, "actionableStage") &&
                         (sample.actionableStage === null || ["statement", "implementation", "proof"].includes(sample.actionableStage)),
-                    dataMatches: manifestGraph
-                        ? JSON.stringify(pageGraph) === JSON.stringify(manifestGraph)
-                        : false,
-                    topologyMatches: manifestGraph
-                        ? topologySnapshot(pageGraph) === topologySnapshot(manifestGraph)
-                        : false,
-                    variantKeys: variants.map((variant) => variant.key),
+                    variantKeys: pageGraph.variants.map((variant) => variant.key),
                     sampleTitle: sample ? sample.title : "",
                     sampleHref: sample ? sample.href : "",
-                    manifestSampleTitle: manifestSample ? manifestSample.title : "",
-                    manifestSampleHref: manifestSample ? manifestSample.href : "",
                     fixtureAssessments
                 };
                 """
@@ -379,28 +348,19 @@ class TestGraphLayoutRuntime:
 
         assert graph_data["hasLegacyGlobal"] is False
         assert graph_data["previewHasGraphData"] is False
-        assert graph_data["previewHasLoadGraphs"] is False
         assert graph_data["previewHasGraphApiModuleUrl"] is True
+        assert graph_data["removedGraphExports"] == []
+        assert graph_data["manifestHasGraphsField"] is False
         assert graph_data["pageKey"].startswith("graph:#<")
-        assert graph_data["manifestGraphs"] == 1
-        assert graph_data["manifestKey"] == graph_data["pageKey"]
         assert graph_data["pageNodes"] >= 55
         assert graph_data["pageEdges"] >= 13
         assert graph_data["pageGroups"] >= 3
-        assert graph_data["manifestNodes"] == graph_data["pageNodes"]
-        assert graph_data["manifestEdges"] == graph_data["pageEdges"]
-        assert graph_data["manifestGroups"] == graph_data["pageGroups"]
         assert graph_data["pageSchemaVersion"] == 12
-        assert graph_data["manifestSchemaVersion"] == 12
         assert graph_data["sampleOmitsAssessment"]
         assert graph_data["sampleHasActionableStage"]
-        assert graph_data["topologyMatches"]
-        assert graph_data["dataMatches"], "page and manifest graph data must agree, including preview availability"
         assert {"full", "group"}.issubset(set(graph_data["variantKeys"]))
         assert graph_data["sampleTitle"].startswith("Definition")
         assert graph_data["sampleHref"] == "Preview-Relationships/#--informal-preview-used_target--statement"
-        assert graph_data["manifestSampleTitle"] == graph_data["sampleTitle"]
-        assert graph_data["manifestSampleHref"] == graph_data["sampleHref"]
         for label in ("panel_external_definition", "panel_external_theorem"):
             assessment = graph_data["fixtureAssessments"][label]
             assert assessment is not None, f"missing captured assessment for {label}"
@@ -421,160 +381,48 @@ class TestGraphLayoutRuntime:
         assert admitted["actionableStage"] == "proof"
         assert admitted["sourceParseFailed"] is False
 
-    def test_public_graph_api_rejects_obsolete_or_malformed_records(
+    def test_public_graph_api_rejects_obsolete_or_missing_embedded_payloads(
         self, server: str, page: Page
     ):
         goto_graph_page(page, f"{server}/Dependency-Graph/")
 
-        keys = page.evaluate(
+        result = page.evaluate(
             blueprint_render_api_script(
                 """
                 const graphModule = await import(api.graphApiModuleUrl());
-                const fullLegend = graphModule.getGraphData(document).legends[0];
-                const fullVariant = {
-                    key: "full",
-                    label: "Full Graph",
-                    dot: "strict digraph {}",
-                    options: { direction: "TB", pack: false },
-                    selectOnNodeId: [],
-                    hoverOnNodeId: [],
-                    previewKeyByNodeId: []
-                };
-                const schemaVersion = 12;
-                const completeRecord = (key, variants) => ({
-                    schemaVersion,
-                    key,
-                    nodes: [],
-                    edges: [],
-                    groups: [],
-                    legends: [fullLegend],
-                    variants
-                });
-                const node = {
-                    label: "node",
-                    title: "Node",
-                    displayLabel: "Node",
-                    kind: "theorem",
-                    parent: null,
-                    href: null,
-                    previewKey: null,
-                    statementUses: [],
-                    proofUses: [],
-                    actionableStage: "proof",
-                    statementStatus: "formalized",
-                    proofStatus: "incomplete",
-                    warnings: { unknownRef: false },
-                    visual: { shape: "ellipse", style: "filled", fillcolor: "#fff", color: "#000",
-                        penwidth: "1", fontcolor: "#000", peripheries: 1 }
-                };
-                const withNode = (key, changes = {}) => ({
-                    ...completeRecord(key, [fullVariant]), nodes: [{ ...node, ...changes }]
-                });
-                const graphs = await graphModule.loadManifestGraphs(
-                    "https://example.invalid/blueprint-manifest.json",
-                    {
-                        fetchJson: () => ({
-                            graphs: [
-                                completeRecord("graph:current", [fullVariant]),
-                                { ...completeRecord("graph:old-schema", [fullVariant]), schemaVersion: 11 },
-                                withNode("graph:finalized-status"),
-                                withNode("graph:unassessed", {
-                                    actionableStage: null, statementStatus: "unassessed", proofStatus: "unassessed"
-                                }),
-                                withNode("graph:unassessed-actionable", {
-                                    statementStatus: "unassessed", proofStatus: "unassessed"
-                                }),
-                                withNode("graph:unassessed-with-proof", {
-                                    statementStatus: "unassessed", actionableStage: null
-                                }),
-                                withNode("graph:mixed-role-proof", { statementStatus: "blocked" }),
-                                withNode("graph:implementation", { statementStatus: "ready", actionableStage: "implementation", proofStatus: "none" }),
-                                withNode("graph:proof-already-complete", { proofStatus: "formalized" }),
-                                withNode("graph:statement-already-complete", { actionableStage: "statement" }),
-                                withNode("graph:legacy-warning", {
-                                    warnings: { unknownRef: false, missingExternalDecl: false }
-                                }),
-                                withNode("graph:invalid-actionable-stage", { actionableStage: "ready" }),
-                                withNode("graph:missing-actionable-stage", { actionableStage: undefined }),
-                                ...[
-                                    { label: undefined },
-                                    { statementStatus: undefined },
-                                    { statementStatus: { toString: () => "formalized" } },
-                                    { proofStatus: "invalid" },
-                                    { kind: "invalid" },
-                                    { proofUses: [{ label: "other", origin: "manual", intent: 3 }] },
-                                    { visual: { ...node.visual, gradientangle: 90 } },
-                                    { visual: { ...node.visual, peripheries: -1 } }
-                                ].map((change, index) => ({
-                                    ...completeRecord(`graph:invalid-node-${index}`, [fullVariant]),
-                                    nodes: [{ ...node, ...change }]
-                                })),
-                                {
-                                    ...completeRecord("graph:invalid-edge", [fullVariant]),
-                                    edges: [{ source: "a", target: "b", axes: ["implementation"] }]
-                                },
-                                {
-                                    ...completeRecord("graph:invalid-group", [fullVariant]),
-                                    groups: [{ label: "group", title: "Group", declared: true, children: [0] }]
-                                },
-                                {
-                                    ...completeRecord("graph:invalid-legend", [fullVariant]),
-                                    legends: [{ ...fullLegend, groups: [] }]
-                                },
-                                completeRecord("graph:no-variants", []),
-                                completeRecord("graph:blank-dot", [
-                                    { ...fullVariant, dot: " " }
-                                ]),
-                                completeRecord("graph:invalid-options", [
-                                    { ...fullVariant, options: { direction: "sideways", pack: false } }
-                                ]),
-                                completeRecord("graph:invalid-pair", [
-                                    { ...fullVariant, previewKeyByNodeId: [["node-only"]] }
-                                ]),
-                                completeRecord("graph:duplicate-variant", [
-                                    fullVariant,
-                                    { ...fullVariant, label: "Duplicate Full Graph" }
-                                ]),
-                                completeRecord("graph:missing-full", [
-                                    { ...fullVariant, key: "group", label: "Group View" }
-                                ]),
-                                completeRecord("graph:unknown-variant-target", [
-                                    { ...fullVariant, selectOnNodeId: [["node-id", "missing"]] }
-                                ]),
-                                completeRecord("graph:duplicate-node-mapping", [
-                                    {
-                                        ...fullVariant,
-                                        previewKeyByNodeId: [
-                                            ["node-id", "preview:first"],
-                                            ["node-id", "preview:second"]
-                                        ]
-                                    }
-                                ]),
-                                {
-                                    schemaVersion,
-                                    key: "graph:incomplete-record",
-                                    nodes: [],
-                                    edges: [],
-                                    groups: []
-                                }
-                            ]
-                        })
+                const makeHost = (payload) => {
+                    const wrap = document.createElement("div");
+                    const canvas = document.createElement("div");
+                    canvas.className = "bp_graph_canvas";
+                    if (payload !== undefined) {
+                        const script = document.createElement("script");
+                        script.type = "application/json";
+                        script.className = "bp-graph-data";
+                        script.textContent = typeof payload === "string" ? payload : JSON.stringify(payload);
+                        canvas.appendChild(script);
                     }
-                );
+                    wrap.appendChild(canvas);
+                    return wrap;
+                };
+                const current = graphModule.getGraphData(document);
                 return {
-                    keys: graphs.map((graph) => graph.key),
-                    actionableStage: graphs.find((graph) => graph.key === "graph:finalized-status")
-                        .nodes[0].actionableStage
+                    missingScript: graphModule.getGraphData(makeHost(undefined)),
+                    badJson: graphModule.getGraphData(makeHost("{not-json")),
+                    oldSchema: graphModule.getGraphData(makeHost({ ...current, schemaVersion: 11 })),
+                    noVariants: graphModule.getGraphData(makeHost({ ...current, variants: [] })),
+                    blankKey: graphModule.getGraphData(makeHost({ ...current, key: "  " })),
+                    validRoundTrip: graphModule.getGraphData(makeHost(current))?.key || ""
                 };
                 """
             )
         )
 
-        assert keys["keys"] == [
-            "graph:current", "graph:finalized-status", "graph:unassessed",
-            "graph:mixed-role-proof", "graph:implementation",
-        ]
-        assert keys["actionableStage"] == "proof"
+        assert result["missingScript"] is None
+        assert result["badJson"] is None
+        assert result["oldSchema"] is None
+        assert result["noVariants"] is None
+        assert result["blankKey"] is None
+        assert result["validRoundTrip"].startswith("graph:#<")
 
     def test_public_graph_api_can_render_copied_graph_block(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
@@ -654,136 +502,6 @@ class TestGraphLayoutRuntime:
         assert result["hasSvg"]
         assert result["activeVariant"] == "full"
 
-    def test_public_graph_api_can_render_manifest_graph_data(self, server: str, page: Page):
-        page.set_viewport_size({"width": 1400, "height": 900})
-        goto_graph_page(page, f"{server}/Dependency-Graph/")
-        wait_for_graph(page)
-
-        result = page.evaluate(
-            blueprint_render_api_script(
-                """
-                const graphModule = await import(api.graphApiModuleUrl());
-                const graphs = await graphModule.loadGraphs();
-                const graph = graphs[0] || null;
-                if (!graph) return { ok: false, reason: "missing manifest graph" };
-                const manifestVariantKeys = Array.isArray(graph.variants)
-                    ? graph.variants.map((variant) => variant.key)
-                    : [];
-
-                const detached = await graphModule.createGraphBlock(graph, {
-                    layout: "fill",
-                    graphOptions: { direction: "LR", pack: true }
-                });
-                const detachedData = graphModule.getGraphData(detached);
-                const detachedVariants = graphModule.getGraphVariants(detached);
-                const legendMatches = (root) => graph.legends.every((legend) => {
-                    const section = root?.querySelector(`.bp_graph_legend[data-bp-legend-kind="${legend.kind}"]`);
-                    const note = section?.querySelector(".bp_graph_legend_note")?.textContent.trim();
-                    const groups = Array.from(section?.querySelectorAll(".bp_graph_legend_group") ?? []);
-                    return note === legend.note && groups.length === legend.groups.length &&
-                        groups.every((group, i) =>
-                            group.querySelector(".bp_graph_legend_group_title")?.textContent.trim() ===
-                                legend.groups[i].title &&
-                            JSON.stringify(Array.from(group.querySelectorAll(".bp_graph_legend_item"),
-                                (item) => item.textContent.trim())) ===
-                                JSON.stringify(legend.groups[i].items.map((item) => item.label)));
-                });
-                const copiedLegend = structuredClone(graph);
-                copiedLegend.legends[0].groups[0].items[0].label = "<img data-test-legend>";
-                const escaped = await graphModule.createGraphBlock(copiedLegend);
-
-                const host = document.createElement("section");
-                host.id = "manifest-graph-host";
-                host.style.height = "520px";
-                host.style.marginTop = "24px";
-                document.body.appendChild(host);
-
-                const controller = await graphModule.renderGraphData(host, graph, {
-                    previewUtils: api,
-                    layout: "fill",
-                    graphOptions: { direction: "LR", pack: true }
-                });
-                const block = host.querySelector(".bp_graph_fullwidth");
-                await new Promise((resolve, reject) => {
-                    const startedAt = performance.now();
-                    const check = () => {
-                        const canvas = block ? block.querySelector(".bp_graph_canvas") : null;
-                        const svg = canvas ? canvas.querySelector("svg") : null;
-                        const state = block ? block.__bpGraphState || null : null;
-                        if (
-                            canvas &&
-                            svg &&
-                            state &&
-                            state.renderFinalizedToken === state.renderToken
-                        ) {
-                            resolve();
-                            return;
-                        }
-                        if (performance.now() - startedAt > 5000) {
-                            reject(new Error("manifest graph data did not render"));
-                            return;
-                        }
-                        setTimeout(check, 50);
-                    };
-                    check();
-                });
-                const canvas = block ? block.querySelector(".bp_graph_canvas") : null;
-                const svg = canvas ? canvas.querySelector("svg") : null;
-                const state = block ? block.__bpGraphState || null : null;
-                const select = block ? block.querySelector(".bp_graph_view_select") : null;
-                const directionSelect = block ? block.querySelector(".bp_graph_direction_select") : null;
-                const packInput = block ? block.querySelector(".bp_graph_pack_input") : null;
-                return {
-                    ok: true,
-                    moduleCreateGraphBlock: typeof graphModule.createGraphBlock === "function",
-                    moduleRenderGraphData: typeof graphModule.renderGraphData === "function",
-                    runtimeCreateGraphBlock: typeof api.createGraphBlock === "function",
-                    runtimeRenderGraphData: typeof api.renderGraphData === "function",
-                    manifestVariantKeys,
-                    detachedBlock: !!detached && detached.matches(".bp_graph_fullwidth"),
-                    detachedKey: detachedData ? detachedData.key : "",
-                    detachedVariantKeys: detachedVariants.map((variant) => variant.key),
-                    detachedLegendMatches: legendMatches(detached),
-                    pageLegendMatches: legendMatches(document.querySelector(".bp_graph_fullwidth")),
-                    legendLiteralText: escaped?.querySelector(".bp_graph_legend_item")?.textContent,
-                    legendInjectedMarkup: !!escaped?.querySelector("[data-test-legend]"),
-                    hostChildCount: host.children.length,
-                    controller: !!controller && !!block && controller === block.__bpGraphController,
-                    layout: block ? (block.getAttribute("data-bp-graph-layout") || "") : "",
-                    canvasLayout: canvas ? (canvas.getAttribute("data-bp-graph-layout") || "") : "",
-                    hasSvg: !!svg,
-                    activeVariant: state ? state.renderedVariantKey : "",
-                    viewCount: select ? select.options.length : 0,
-                    direction: directionSelect ? directionSelect.value : "",
-                    pack: packInput ? packInput.checked : false
-                };
-                """
-            )
-        )
-
-        assert result["ok"], result
-        assert result["moduleCreateGraphBlock"]
-        assert result["moduleRenderGraphData"]
-        assert result["runtimeCreateGraphBlock"]
-        assert result["runtimeRenderGraphData"]
-        assert {"full", "group"}.issubset(set(result["manifestVariantKeys"]))
-        assert result["detachedBlock"]
-        assert result["detachedKey"].startswith("graph:#<")
-        assert {"full", "group"}.issubset(set(result["detachedVariantKeys"]))
-        assert result["detachedLegendMatches"]
-        assert result["pageLegendMatches"]
-        assert result["legendLiteralText"] == "<img data-test-legend>"
-        assert result["legendInjectedMarkup"] is False
-        assert result["hostChildCount"] == 1
-        assert result["controller"]
-        assert result["layout"] == "fill"
-        assert result["canvasLayout"] == "fill"
-        assert result["hasSvg"]
-        assert result["activeVariant"] == "full"
-        assert result["viewCount"] >= 2
-        assert result["direction"] == "LR"
-        assert result["pack"] is True
-
     def test_single_page_graph_canvas_does_not_collapse(
         self,
         preview_runtime_showcase_root_server: str,
@@ -836,13 +554,12 @@ class TestGraphLayoutRuntime:
 
         graph_card = page.locator("[data-bp-custom-client-graph]").first
         expect(graph_card).to_have_attribute("data-bp-graph-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-count", "1")
+        expect(graph_card).to_have_attribute("data-bp-data-module-ok", "true")
         graph_data = page.locator(".bp_graph_fullwidth script.bp-graph-data").first
         graph_nodes = json.loads(graph_data.text_content())["nodes"]
         assert any(node["label"] == "used_target" for node in graph_nodes)
         expect(graph_card).to_have_attribute("data-bp-graph-node-count", str(len(graph_nodes)))
+        expect(graph_card).to_have_attribute("data-bp-data-module-node-count", str(len(graph_nodes)))
         expect(graph_card.locator("[data-bp-custom-client-graph-summary]").first).to_contain_text(
             f"Nodes {len(graph_nodes)}"
         )

@@ -158,12 +158,7 @@ def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
-  let model :=
-    match file.graphs with
-    | #[single] =>
-      let m := single.toModel
-      if m.nodes.isEmpty then file.toGraphModel else m
-    | _ => file.toGraphModel
+  let model := file.toGraphModel
   { model, locationsByKey, locationsByLabel }
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
@@ -431,7 +426,7 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
     let locs := viewModel.nodes.filterMap fun node =>
       (cached.locations.get? node.label).map fun loc => (node.label, loc)
     let dot := viewModel.toDotWith { direction := .TB }
-      (style := { bgcolor := "transparent" }) (includeLinks := false)
+      (bgcolor := "transparent") (includeLinks := false)
     {
       dot
       locs

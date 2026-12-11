@@ -10,7 +10,7 @@ Start from the kind of client you are writing:
 | --- | --- | --- |
 | Render Blueprint previews or generated nodes in the browser | `./-verso-data/api/preview.mjs` | `createPreview()` |
 | Read manifest/cache data without DOM rendering | `./-verso-data/api/data.mjs` | `createPreviewData()` |
-| Read or render graph data | `./-verso-data/api/graph.mjs` | `loadGraphs()` or `renderGraphData()` |
+| Read or initialize embedded graph blocks | `./-verso-data/api/graph.mjs` | `getGraphData()` or `renderGraphBlock()` |
 
 Use the preview API for most custom browser clients. It owns manifest/cache
 loading, rendered-fragment insertion, canonical generated-node loading, math
@@ -92,26 +92,24 @@ if (entry) {
 }
 ```
 
-Use the graph API when you need finalized graph records, when you want to render
-manifest graph data, or when you already have graph-block markup and want the
-same interactive graph renderer used by generated Blueprint pages:
+Use the graph API when a page already contains generated `{blueprint_graph}`
+markup and you want to read its embedded payload or initialize the same
+interactive graph renderer used by generated Blueprint pages:
 
 ```js
 // Graph rendering still needs the preview renderer for popovers and hydration.
 import { createPreview } from "./-verso-data/api/preview.mjs";
-import { loadGraphs, renderGraphData } from "./-verso-data/api/graph.mjs";
+import { getGraphData, renderGraphBlock } from "./-verso-data/api/graph.mjs";
 
-// Read graph records from the manifest without rendering them.
-const graphs = await loadGraphs();
-
-// Render manifest graph data with the interactive graph runtime. The graph
-// record should carry Lean-emitted `variants`; embedded page scripts are only
-// for graph blocks that already exist in generated markup.
-const previewUtils = createPreview();
-await renderGraphData(document.querySelector("#graph-host"), graphs[0], {
-  previewUtils,
-  layout: "fill"
-});
+const block = document.querySelector(".bp_graph_fullwidth");
+const graph = getGraphData(block);
+if (block && graph) {
+  const previewUtils = createPreview();
+  await renderGraphBlock(block, {
+    previewUtils,
+    layout: "fill"
+  });
+}
 ```
 
 ## Modules

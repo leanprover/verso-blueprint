@@ -192,39 +192,65 @@
     const nodesTarget = card.querySelector("[data-bp-custom-client-graph-nodes]");
     if (summary) summary.replaceChildren();
     if (nodesTarget) nodesTarget.replaceChildren();
-    const graphModuleUrl =
-      api && typeof api.graphApiModuleUrl === "function"
-        ? api.graphApiModuleUrl()
+    const dataModuleUrl =
+      api && typeof api.dataApiModuleUrl === "function"
+        ? api.dataApiModuleUrl()
         : api && typeof api.dataUrl === "function"
-          ? api.dataUrl("api/graph.mjs")
-        : blueprintDataUrl("api/graph.mjs");
-    const graphModule = await import(graphModuleUrl);
-    const graphs = typeof graphModule.loadGraphs === "function" ? await graphModule.loadGraphs() : [];
-    const graph = graphs[0] || null;
-    card.dataset.bpGraphOk = graph ? "true" : "false";
-    card.dataset.bpGraphCount = String(graphs.length);
-    card.dataset.bpGraphKey = graph && graph.key ? graph.key : "";
-    card.dataset.bpGraphNodeCount = graph && Array.isArray(graph.nodes) ? String(graph.nodes.length) : "0";
-    card.dataset.bpGraphEdgeCount = graph && Array.isArray(graph.edges) ? String(graph.edges.length) : "0";
-    card.dataset.bpGraphGroupCount = graph && Array.isArray(graph.groups) ? String(graph.groups.length) : "0";
-    if (!graph) {
-      if (summary) appendFact(summary, "Status", "no graph data");
+          ? api.dataUrl("api/data.mjs")
+        : blueprintDataUrl("api/data.mjs");
+    const dataModule = await import(dataModuleUrl);
+    const manifestUrl = typeof dataModule.manifestUrl === "function"
+      ? dataModule.manifestUrl()
+      : blueprintDataUrl("blueprint-manifest.json");
+    const response = await fetch(manifestUrl);
+    const manifest = response.ok ? await response.json() : null;
+    const rawNodes = manifest && Array.isArray(manifest.nodes) ? manifest.nodes : [];
+    const previewsByKey = new Map(
+      (manifest && Array.isArray(manifest.previews) ? manifest.previews : []).map(function (entry) {
+        return [entry.key, entry];
+      })
+    );
+    const nodes = rawNodes.map(function (row) {
+      const primary = row && row.primaryKey ? previewsByKey.get(row.primaryKey) : null;
+      const meta = primary || (row && row.bodyless) || null;
+      return {
+        label: row.label,
+        title: (meta && meta.title) || row.label,
+        href: (meta && meta.href) || null
+      };
+    });
+    const nodeLabels = new Set(nodes.map(function (node) { return node.label; }));
+    const frontierUses = manifest && manifest.frontier && Array.isArray(manifest.frontier.uses)
+      ? manifest.frontier.uses
+      : [];
+    const visibleUses = frontierUses.filter(function (edge) {
+      const src = edge && edge.source && edge.source.node;
+      const sel = edge && edge.authoredSelector;
+      const dst = sel && ((sel.bare && sel.bare.label) || (sel.reachedBase && sel.reachedBase.base && sel.reachedBase.base.node) || (sel.exact && sel.exact.key && sel.exact.key.node));
+      return !!(edge && edge.defaultVisible && src && dst && src !== dst && nodeLabels.has(src));
+    });
+    const groups = manifest && Array.isArray(manifest.groups) ? manifest.groups : [];
+    const ok = nodes.length > 0;
+    card.dataset.bpGraphOk = ok ? "true" : "false";
+    card.dataset.bpGraphNodeCount = String(nodes.length);
+    card.dataset.bpGraphEdgeCount = String(visibleUses.length);
+    card.dataset.bpGraphGroupCount = String(groups.length);
+    if (!ok) {
+      if (summary) appendFact(summary, "Status", "no manifest topology");
       return { ok: false };
     }
     if (summary) {
       const facts = appendTextNode(summary, "div", "bp_custom_render_client_facts", "");
-      appendFact(facts, "Graphs", graphs.length);
-      appendFact(facts, "Key", graph.key);
-      appendFact(facts, "Nodes", graph.nodes.length);
-      appendFact(facts, "Edges", graph.edges.length);
-      appendFact(facts, "Groups", graph.groups.length);
+      appendFact(facts, "Nodes", nodes.length);
+      appendFact(facts, "Uses", visibleUses.length);
+      appendFact(facts, "Groups", groups.length);
     }
     if (nodesTarget) {
-      graphSampleNodes(graph).forEach(function (node) {
+      graphSampleNodes({ nodes: nodes }).forEach(function (node) {
         renderGraphNodeLink(nodesTarget, node);
       });
     }
-    return { ok: true, graph: graph, graphs: graphs };
+    return { ok: true, nodes: nodes, uses: visibleUses, groups: groups };
   }
 
   async function renderExample(api, example) {

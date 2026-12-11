@@ -136,11 +136,6 @@ def main() -> int:
     invalid = deepcopy(manifest)
     invalid["sourceDocuments"][0] = {"toDocumentMetadata": invalid["sourceDocuments"][0]}
     reject("nested inherited document fields", invalid)
-    # Graph visuals use Lean's omitted-field convention, not explicit nulls.
-    for field, value in (("tooltip?", "obsolete key"), ("tooltip", None), ("gradientangle", 90)):
-        invalid = deepcopy(manifest)
-        invalid["graphs"][0]["nodes"][0]["visual"][field] = value
-        reject(f"invalid graph visual {field}={value!r}", invalid)
     invalid = deepcopy(manifest)
     invalid["previews"][primary_index]["codeData"]["externalDecls"][0]["provedStatus"] = "unknown"
     reject("unknown formalization status", invalid)

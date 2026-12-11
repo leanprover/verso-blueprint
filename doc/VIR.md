@@ -144,23 +144,6 @@ This changes resource publication and the external-fallback execution path,
 not the native-preview path. Serve the complete generated output over HTTP.
 It is an integration and deduplication change, not a performance claim.
 
-## Runtime graph IDs
-
-Creating a graph from runtime data uses the same program to call
-`VersoBlueprint.HtmlId.encode : String → String`, which delegates to the existing
-native `Informal.HtmlId.key`. The browser encodes the graph key once, then composes
-its seven control IDs with browser-owned monotonic counters. No JSON encoding or
-per-character/per-control VIR calls are needed for this export. Graphviz, DOT
-options, DOM construction and layout remain in JavaScript.
-
-The public graph APIs remain asynchronous. Pre-generated page graphs already
-carry their native IDs and do not initialize VIR just to bind their controls.
-Runtime graph keys must contain valid Unicode scalar values: a JS string with a
-lone UTF-16 surrogate is rejected before the call rather than silently replaced
-by the UTF-8 boundary. Ordinary Unicode, astral characters and empty strings are
-covered by native/browser encoder tests; empty graph-data keys remain invalid
-under the graph schema.
-
 ## External-markup application example
 
 The published `index.html` is an interactive external-markup preview. It uses

@@ -29,9 +29,9 @@ private def mkNode (label : Name) (title : String) (parent? : Option Name := non
   visual := { fillcolor := "#ffffff" }
 }
 
-private def mkDiskGraph (nodes : Array Graph.NodeData)
-    (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphData :=
-  ({ nodes, groupMetadata := groups } : Graph.GraphModel).finish "disk-graph" {}
+private def mkDiskModel (nodes : Array Graph.NodeData)
+    (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphModel :=
+  { nodes, groupMetadata := groups }
 
 /-- Formal declaration tagged with `@[blueprint]` to test InfoTree and range centering. -/
 @[blueprint "widget.test.formal"]
@@ -47,6 +47,93 @@ Informal statement for widget testing.
 Informal proof for widget testing.
 :::
 :::::::
+
+@[blueprint "widget.parity.offsite"]
+private theorem parityOffsite : True := trivial
+
+private theorem parityCodeStmt : True := trivial
+
+#docs (Manual) parityTestDoc "Parity Test" :=
+:::::::
+:::group "widget.parity.group"
+Parity Group
+:::
+
+:::definition "widget.parity.base" (parent := "widget.parity.group")
+Base definition for manifest-to-graph parity.
+:::
+
+:::theorem "widget.parity.thm" (parent := "widget.parity.group") (uses := "widget.parity.base, widget.parity.thm, widget.parity.offsite, widget.parity.ghost")
+Main theorem referencing a rendered node, itself, a captured-but-unrendered node, and an unknown node.
+:::
+
+:::theorem "widget.parity.code_stmt" (parent := "widget.parity.group") (lean := "parityCodeStmt")
+:::
+
+:::proof "widget.parity.code_stmt"
+Prose proof makes the proof facet the default preview when the statement is code-only.
+:::
+
+{blueprint_graph}
+:::::::
+
+-- End-to-end built-manifest parity: `File.toGraphModel` matches the finalized project graph
+-- across every semantic, visual, and group field (including numbered displayLabel, defaultPreview
+-- proof fallback, captured-but-unrendered exclusion, and true unknownRef preservation).
+#eval show IO Unit from do
+  let model : Informal.RenderModel := blueprint_render_model%
+  let impls := model.withExtensions extension_impls%
+  let (_, state) ← traverseManualDocBlocksAndState impls parityTestDoc
+  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
+    (PreviewManifest.PreparedPreviewState.prepare state)
+  let some graph := files.graphs[0]?
+    | throw <| IO.userError "Parity fixture did not emit a finalized project graph"
+  let projected := files.manifest.toGraphModel
+  let sortNames (names : Array Name) := names.qsort (fun a b => a.toString < b.toString)
+  let graphLabels := sortNames (graph.nodes.map (·.label))
+  let projLabels := sortNames (projected.nodes.map (·.label))
+  ensure (projLabels == graphLabels)
+    s!"File.toGraphModel node set diverged from project graph: projected={projLabels}, graph={graphLabels}"
+  let offsiteLabel := Name.mkSimple "widget.parity.offsite"
+  let ghostLabel := Name.mkSimple "widget.parity.ghost"
+  let baseLabel := Name.mkSimple "widget.parity.base"
+  let codeStmtLabel := Name.mkSimple "widget.parity.code_stmt"
+  ensure (!projLabels.contains offsiteLabel && projLabels.contains ghostLabel)
+    s!"Expected captured-but-unrendered offsite node omitted and ghost kept; got {projLabels}"
+  for gNode in graph.nodes do
+    let some pNode := projected.nodes.find? (·.label == gNode.label)
+      | throw <| IO.userError s!"Missing projected node {gNode.label}"
+    ensure (pNode.displayLabel == gNode.displayLabel &&
+        pNode.title == gNode.title &&
+        pNode.kind == gNode.kind &&
+        pNode.parent == gNode.parent &&
+        pNode.href == gNode.href &&
+        pNode.previewKey == gNode.previewKey &&
+        pNode.statementUses == gNode.statementUses &&
+        pNode.proofUses == gNode.proofUses &&
+        pNode.statementStatus == gNode.statementStatus &&
+        pNode.proofStatus == gNode.proofStatus &&
+        pNode.actionableStage == gNode.actionableStage &&
+        pNode.warnings == gNode.warnings &&
+        pNode.visual == gNode.visual)
+      s!"Parity mismatch for {gNode.label}:\n  projected={repr pNode}\n  graph={repr gNode}"
+  let some baseNode := projected.nodes.find? (·.label == baseLabel)
+    | throw <| IO.userError "Missing widget.parity.base"
+  ensure (baseNode.displayLabel == "widget.parity.base")
+    s!"Expected displayLabel to be public label (not heading number); got {repr baseNode.displayLabel}"
+  let some codeStmtNode := projected.nodes.find? (·.label == codeStmtLabel)
+    | throw <| IO.userError "Missing widget.parity.code_stmt"
+  ensure (codeStmtNode.previewKey == PreviewKey.ofString? (PreviewCache.proofKey codeStmtLabel))
+    s!"Expected code-only statement + prose proof to select proof previewKey; got {repr codeStmtNode.previewKey}"
+  let graphGroups := graph.groups.map (fun g => (g.label, g.title, g.declared))
+    |>.qsort (fun a b => a.1.toString < b.1.toString)
+  let usedParents : NameSet := projected.nodes.foldl (init := {}) fun acc n =>
+    match n.parent with | some p => acc.insert p | none => acc
+  let projGroups := projected.groupMetadata.filter (fun g => usedParents.contains g.label)
+    |>.map (fun g => (g.label, g.title, g.declared))
+    |>.qsort (fun a b => a.1.toString < b.1.toString)
+  ensure (projGroups == graphGroups)
+    s!"In-use groupMetadata mismatch: projected={repr projGroups}, graph={repr graphGroups}"
 
 private def withCapturedInfoTrees (action : CommandElabM α) : CommandElabM (α × Array InfoTree) := do
   let prevTrees := (← getInfoState).trees
@@ -182,7 +269,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ]
     groupMetadata := #[{ label := groupLabel, title := "Live Group Title", declared := true }]
   }
-  let diskGraph := mkDiskGraph #[
+  let diskModel := mkDiskModel #[
     mkNode liveLabel "Stale Disk Title" (parent? := some groupLabel),
     mkNode forwardLabel "Complete Disk Forward" (previewKey? := some "statement:widget.forward"),
     mkNode diskOnlyLabel "Disk Only Node" (previewKey? := some "statement:widget.diskOnly"),
@@ -195,7 +282,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     else if node.label == forwardLabel || node.label == diskOnlyLabel then pure (some `OtherMod)
     else pure none
 
-  let merged ← Widget.mergeGraphModelWith diskGraph.toModel liveModel importedMods modOfNode?
+  let merged ← Widget.mergeGraphModelWith diskModel liveModel importedMods modOfNode?
   let titleOf (label : Name) := (merged.nodes.find? (·.label == label)).map (·.title)
   ensure (titleOf liveLabel == some "Live Title")
     s!"Live node in imported closure must beat disk copy; got {titleOf liveLabel}"
@@ -224,10 +311,19 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       hasSubstr corruptPayload.warnings[0]! "invalid JSON")
     "Corrupt manifest on disk must surface an explicit warning"
 
-  -- Failed live capture + valid single-graph disk manifest: degrades cleanly to disk graph + warning,
+  -- Failed live capture + valid disk manifest: degrades cleanly to disk graph + warning,
   -- and omits web-page `URL=` hrefs via `toDotWith (includeLinks := false)`.
-  let linkedDiskGraph := mkDiskGraph #[{ mkNode diskOnlyLabel "Linked Disk" with href := some "chap.html#disk" }]
-  let manifestFile : PreviewManifest.File := { graphs := #[linkedDiskGraph] }
+  let linkedModel := mkDiskModel #[{ mkNode diskOnlyLabel "Linked Disk" with href := some "chap.html#disk" }]
+  let manifestFile : PreviewManifest.File := {
+    nodes := #[{
+      label := diskOnlyLabel
+      assessment := none
+      bodyless := some {
+        label := diskOnlyLabel, authoredLabel := PreviewManifest.labelString diskOnlyLabel
+        title := "Linked Disk", href := some "chap.html#disk"
+      }
+    }]
+  }
   let degradedModel ← Widget.computeGraphModel {} importedMods
     (some (.error #[{ code := "capture-failed", subject := "widget.test", message := "broken source" }]))
     (some dummyStamp) (.ok (Widget.DiskGraphSnapshot.ofFile manifestFile))
@@ -238,28 +334,43 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     "Failed live capture must degrade to disk graph (without web URL= links) with capture diagnostic warning"
 
   -- Verify `GraphModel.toDotWith` keeps links by default and omits them when `includeLinks := false`.
-  let linkedModel := linkedDiskGraph.toModel
   ensure (hasSubstr (linkedModel.toDotWith { direction := .TB }) "URL=\"chap.html#disk\"")
     "Expected GraphModel.toDotWith to emit URL= links by default"
   ensure (!hasSubstr (linkedModel.toDotWith { direction := .TB } (includeLinks := false)) "URL=")
     "Expected GraphModel.toDotWith (includeLinks := false) to omit URL= links"
 
-  -- Manifest with 0 graphs derives the full project GraphModel from `nodes`, `groups`, and `frontier.uses`,
-  -- including statement/proof edges, bodyless nodes, group metadata, and unknown-reference placeholders.
+  -- Manifest projection derives the full project GraphModel from `nodes`, `groups`, and `frontier.uses`,
+  -- including statement/proof/implementation edges, self-loop filtering, bodyless nodes,
+  -- defaultPreview selection, group metadata, captured-but-unrendered exclusion, and missing-node placeholders.
   let mfDef := Name.mkSimple "manifest.def"
   let mfThm := Name.mkSimple "manifest.thm"
   let mfMissing := Name.mkSimple "manifest.missing"
+  let mfOffsite := Name.mkSimple "manifest.offsite"
   let mfGroup := Name.mkSimple "manifest.group"
-  let mkFrontierEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true) :
-      Informal.Frontier.UseEdge := {
+  let mkFrontierEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true)
+      (missingNode : Bool := false) : Informal.Frontier.UseEdge := {
     source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
     authoredSelector := .bare dstNode
-    selectedTargets := #[]
+    selectedTargets := #[{ node := dstNode, origin := `verso, format := `verso, role := `statement }]
     edgePurpose := .validation
-    resolutionOutcome := {}
+    resolutionOutcome := {
+      diagnostic := if missingNode then some {
+        code := Informal.Realizations.DiagnosticCode.missingNode
+        subject := dstNode.toString
+        message := "Endpoint node does not exist"
+      } else none
+    }
     origin := .manual
     intent := .regular
     defaultVisible
+  }
+  let defStmtLoc : Data.SourceLocation := {
+    path := "/tmp/ManifestDefStmt.lean"
+    range := { start := { line := 1, character := 0 }, «end» := { line := 1, character := 5 } }
+  }
+  let defProofLoc : Data.SourceLocation := {
+    path := "/tmp/ManifestDefProof.lean"
+    range := { start := { line := 9, character := 0 }, «end» := { line := 9, character := 5 } }
   }
   let zeroGraphManifest : PreviewManifest.File := {
     nodes := #[
@@ -287,51 +398,64 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         label := mfDef
         facet := .statement
         title := "Manifest Def"
-        displayLabel := some "Definition 1"
+        displayLabel := some "1.1"
         kind := some .definition
         parent := some mfGroup
+        codeOnlyPreview := true
+        defaultPreview := false
+        sourceLocation := .found defStmtLoc
+      },
+      {
+        key := "proof:manifest.def"
+        targetKind := .block
+        label := mfDef
+        facet := .proof
+        title := "Proof of Manifest Def"
+        defaultPreview := true
+        sourceLocation := .found defProofLoc
       }
     ]
     groups := #[{ label := mfGroup, title := "Manifest Group", declared := true }]
     frontier := {
       uses := #[
-        mkFrontierEdge mfThm `statement mfDef true,
-        mkFrontierEdge mfThm `proof mfMissing true,
-        mkFrontierEdge mfThm `statement (Name.mkSimple "manifest.hidden") false
+        mkFrontierEdge mfThm `statement mfDef true false,
+        mkFrontierEdge mfThm `statement mfThm true false,
+        mkFrontierEdge mfThm `proof mfMissing true true,
+        mkFrontierEdge mfThm `proof mfOffsite true false,
+        mkFrontierEdge mfDef `implementation mfThm true false,
+        mkFrontierEdge mfThm `statement (Name.mkSimple "manifest.hidden") false true
       ]
     }
-    graphs := #[]
   }
   let derivedModel := zeroGraphManifest.toGraphModel
   ensure (derivedModel.nodes.size == 3)
-    s!"Expected 0-graph manifest projection to produce 3 nodes (def, thm, unknownRef); got {derivedModel.nodes.map (·.label)}"
+    s!"Expected manifest projection to produce 3 nodes (def, thm, unknownRef; excluding offsite); got {derivedModel.nodes.map (·.label)}"
+  let some defNode := derivedModel.nodes.find? (·.label == mfDef)
+    | throw (IO.userError "Missing def node in File.toGraphModel")
+  ensure (defNode.displayLabel == "manifest.def" &&
+      defNode.previewKey == PreviewKey.ofString? "proof:manifest.def" &&
+      defNode.proofUses.map (·.label) == #[mfThm])
+    s!"Unexpected def projection from manifest: {repr defNode}"
   let some thmNode := derivedModel.nodes.find? (·.label == mfThm)
     | throw (IO.userError "Missing bodyless theorem in File.toGraphModel")
   ensure (thmNode.title == "Bodyless Theorem" && thmNode.parent == some mfGroup &&
       thmNode.statementUses.map (·.label) == #[mfDef] &&
-      thmNode.proofUses.map (·.label) == #[mfMissing])
-    s!"Unexpected theorem projection from 0-graph manifest: {repr thmNode}"
+      thmNode.proofUses.map (·.label) == #[mfMissing, mfOffsite])
+    s!"Unexpected theorem projection from manifest: {repr thmNode}"
   let some missingNode := derivedModel.nodes.find? (·.label == mfMissing)
     | throw (IO.userError "Expected unknownRef placeholder for unresolved frontier target")
   ensure missingNode.warnings.unknownRef
     "Expected unresolved frontier target to carry unknownRef warning flag"
   ensure (derivedModel.groupMetadata.map (·.label) == #[mfGroup])
     "Expected group metadata to carry through File.toGraphModel"
+  let zeroSnap := Widget.DiskGraphSnapshot.ofFile zeroGraphManifest
+  ensure (Widget.diskSourceLocation? zeroSnap defNode == some defProofLoc)
+    s!"Expected defaultPreview proof key to drive widget disk click location; got {repr (Widget.diskSourceLocation? zeroSnap defNode)}"
 
-  let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
-    (.ok (Widget.DiskGraphSnapshot.ofFile zeroGraphManifest))
+  let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp) (.ok zeroSnap)
   let zeroGraphPayload := Widget.projectGraphView zeroGraphModel { pos := { line := 0, character := 0 } }
   ensure (zeroGraphPayload.hasNodes && zeroGraphPayload.totalNodes == 3 && zeroGraphPayload.warnings.isEmpty)
-    s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
-
-  -- Multi-graph manifests derive the authoritative project graph from `File.toGraphModel`.
-  let multiGraphWithNodes : PreviewManifest.File := {
-    zeroGraphManifest with
-      graphs := #[mkDiskGraph #[mkNode mfDef "Chap1"], mkDiskGraph #[mkNode mfThm "Chap2"]]
-  }
-  let multiWithNodesSnap := Widget.DiskGraphSnapshot.ofFile multiGraphWithNodes
-  ensure (multiWithNodesSnap.model.nodes.size == 3)
-    s!"Expected multi-graph manifest with nodes catalog to derive 3 nodes; got {multiWithNodesSnap.model.nodes.size}"
+    s!"Manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
 
   -- Live source location takes precedence over stale manifest location; disk-only falls back to projected snapshot.
   let liveLoc : Data.SourceLocation := {
@@ -407,7 +531,15 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let multiManifest := tmpDir / "html-multi.json"
   let singleManifest := tmpDir / "html-single.json"
   try
-    let file1 : PreviewManifest.File := { graphs := #[mkDiskGraph #[mkNode liveLabel "First"]] }
+    let file1 : PreviewManifest.File := {
+      nodes := #[{
+        label := liveLabel
+        assessment := none
+        bodyless := some {
+          label := liveLabel, authoredLabel := PreviewManifest.labelString liveLabel, title := "First"
+        }
+      }]
+    }
     IO.FS.writeFile singleManifest (toJson file1).compress
     let chosen1 ← Widget.resolveManifestPath #[multiManifest, singleManifest]
     ensure (chosen1 == singleManifest)
@@ -418,7 +550,18 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let (stamp2, res2) ← Widget.readDiskGraphCached singleManifest
     ensure (stamp2 == stamp1 && res2.isOk) "Expected second cached disk graph read to hit cache"
     let file2 : PreviewManifest.File := {
-      graphs := #[mkDiskGraph #[mkNode liveLabel "Second", mkNode diskOnlyLabel "Added"]]
+      nodes := #[
+        { label := liveLabel
+          assessment := none
+          bodyless := some {
+            label := liveLabel, authoredLabel := PreviewManifest.labelString liveLabel, title := "Second"
+          } },
+        { label := diskOnlyLabel
+          assessment := none
+          bodyless := some {
+            label := diskOnlyLabel, authoredLabel := PreviewManifest.labelString diskOnlyLabel, title := "Added"
+          } }
+      ]
     }
     IO.FS.writeFile singleManifest (toJson file2).compress
     let (stamp3, res3) ← Widget.readDiskGraphCached singleManifest
@@ -440,7 +583,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let themePayload := Widget.projectGraphView themeModel { pos := { line := 0, character := 0 } }
     ensure (hasSubstr themePayload.dot "bgcolor=\"transparent\"")
       s!"Expected widget DOT to emit transparent bgcolor; got:\n{themePayload.dot}"
-    let defaultDot := (mkDiskGraph #[mkNode liveLabel "First"]).toModel.toDotWith {}
+    let defaultDot := (mkDiskModel #[mkNode liveLabel "First"]).toDotWith {}
     ensure (hasSubstr defaultDot "bgcolor=\"white\"")
       s!"Expected default web DOT to retain white bgcolor; got:\n{defaultDot}"
 
@@ -557,22 +700,24 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         hasSubstr vAll.dot "khop.isolated")
       s!"Expected fullGraph=true view to include all 7 nodes (including disconnected component); got shown={vAll.shownNodes}, locs={vAll.locs.size}"
 
-    -- Verify `GraphNode.displayLabel` uses readable `Label.publicString` on fallback (`none`)
-    -- while preserving explicit authored display labels verbatim.
+    -- Verify `buildModel` uses readable `Label.publicString` for colon labels while
+    -- `toDotWith` preserves explicit authored display labels verbatim and honors `bgcolor`.
     let colonLabel := Name.mkSimple "thm:Cohn-Elkies-periodic"
-    let fallbackNode : Graph.GraphNode String := {
-      label := colonLabel, displayLabel? := none, deps := #[], fillcolor := "#ffffff"
-    }
+    let .ok emptyRegistry := Translations.admit {}
+      | throw <| IO.userError "Failed to compile empty registry"
+    let fallbackModel := Graph.buildModel { registry := emptyRegistry, uses := #[] } #[colonLabel]
+    let some fallbackNode := fallbackModel.nodes.find? (·.label == colonLabel)
+      | throw <| IO.userError "Expected buildModel to retain root colon label"
     ensure (fallbackNode.displayLabel == "thm:Cohn-Elkies-periodic")
-      s!"Expected displayLabel fallback to strip guillemets; got {repr fallbackNode.displayLabel}"
-    let explicitNode : Graph.GraphNode String := {
-      label := colonLabel
-      displayLabel? := some "  «thm:Cohn-Elkies-periodic»  "
-      deps := #[]
-      fillcolor := "#ffffff"
+      s!"Expected buildModel displayLabel to strip guillemets; got {repr fallbackNode.displayLabel}"
+    let explicitNode : Graph.NodeData := {
+      fallbackNode with displayLabel := "  «thm:Cohn-Elkies-periodic»  "
     }
-    ensure (explicitNode.displayLabel == "  «thm:Cohn-Elkies-periodic»  ")
-      s!"Expected explicit displayLabel? override to be preserved verbatim; got {repr explicitNode.displayLabel}"
+    let explicitDot := ({ nodes := #[explicitNode] } : Graph.GraphModel).toDotWith
+      { direction := .TB } (bgcolor := "transparent") (includeLinks := false)
+    ensure (hasSubstr explicitDot "bgcolor=\"transparent\";" &&
+        hasSubstr explicitDot "label=\"  «thm:Cohn-Elkies-periodic»  \"")
+      s!"Expected explicit displayLabel and transparent bgcolor in DOT; got:\n{explicitDot}"
 
     -- Verify undeclared group titles use readable `Label.publicString` in both `toDotWith` and `finish`.
     let undeclaredGroup := Name.mkSimple "grp:examples"

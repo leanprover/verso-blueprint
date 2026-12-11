@@ -171,8 +171,8 @@ requireMatches(
 requireMatches(
   graphDeclaration,
   declarations[graphDeclaration],
-  /export function loadGraphs\(options\?: BlueprintDataApiOptions\): Promise<BlueprintGraphData\[]>;/,
-  "typed graph loadGraphs export"
+  /export function getGraphData\(root\?: ParentNode \| Element \| Document \| DocumentFragment\): BlueprintGraphData \| null;/,
+  "typed graph getGraphData export"
 );
 requireMatches(
   graphDeclaration,
@@ -182,8 +182,6 @@ requireMatches(
 );
 
 const graphApiNames = [
-  "decodeGraphData",
-  "graphsFromManifest",
   ...publicApiContract.exports.graph.filter(
     (name) => !["dataUrl", "graphApiModuleUrl", "renderGraphBlock", "renderGraphs", "version"].includes(name)
   )
@@ -192,11 +190,8 @@ const graphInternalApiNames = [
   "ensureGraphRuntimeLibraries",
   "getGraphRenderApi",
   "graphCanvasFor",
-  "decodeGraphData",
-  "graphsFromManifest",
   "initGraphBlock",
   "installGraphRenderApi",
-  "loadJson",
   "readGraphJsonScript"
 ];
 

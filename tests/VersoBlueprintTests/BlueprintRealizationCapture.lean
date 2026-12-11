@@ -1268,8 +1268,7 @@ run_cmd liftTermElabM do
       ensure (graph.nodes.any (fun node =>
         node.label == target && node.actionableStage == expectedStage &&
         node.statementStatus == (if mixed.statementLocallyComplete then .formalized else .blocked) &&
-        node.proofStatus == (if placement == `statement then .formalized else .incomplete)) &&
-        (fromJson? (α := Graph.GraphData) (toJson graph)).isOk)
+        node.proofStatus == (if placement == `statement then .formalized else .incomplete)))
         "The mixed graph node must preserve the exact ready proof action in its wire data"
       let selected := snapshot.uses.filter fun use => use.source == dependent && use.reference.label == target
       ensure (selected.size == 2 && selected.all (fun use =>
@@ -1779,17 +1778,31 @@ run_cmd liftTermElabM do
     document := ⟨context, "foreign.v"⟩
     source := .unavailable "Synthetic fixture has no physical source"
     payload := .text "Example foreign source." }
-  let use : AuthoredUse := {
+  let existingTarget := `foreignExistingDependency
+  let missingUse : AuthoredUse := {
     source := base.keyFor `implementation, target := .bare `foreignDependency .complete }
+  let existingUse : AuthoredUse := {
+    source := base.keyFor `implementation, target := .bare existingTarget .complete }
   let raw : Capture.Raw := {
-    nodes := #[(label, { sources := #[source], uses := #[use] })]
-    registered := ({} : NameSet).insert label
+    nodes := #[(label, { sources := #[source], uses := #[missingUse, existingUse] }),
+      (existingTarget, {})]
+    registered := (({} : NameSet).insert label).insert existingTarget
     facts := [], authored := #[], initialIssues := #[] }
   let snapshot ← obtain (Capture.evaluate (Capture.plan raw) {})
   ensure ((snapshot.registry.realization? (base.keyFor `implementation)).any (·.context == context) &&
-    snapshot.uses.size == 1 && snapshot.uses.all (fun edge => edge.context == some context &&
+    snapshot.uses.size == 2 && snapshot.uses.all (fun edge => edge.context == some context &&
       edge.selected.isOk == false))
     "A foreign-only realization must not synthesize a Lean dependency target"
+  ensure ((snapshot.uses.find? (·.use.target.node == `foreignDependency)).any (fun edge =>
+      match edge.selected with
+      | .error diag => diag.code == DiagnosticCode.missingNode
+      | .ok _ => false))
+    "A foreign dependency targeting a nonexistent node must emit missing-node"
+  ensure ((snapshot.uses.find? (·.use.target.node == existingTarget)).any (fun edge =>
+      match edge.selected with
+      | .error diag => diag.code == DiagnosticCode.unavailableNativeContract
+      | .ok _ => false))
+    "A foreign dependency targeting an existing node must emit unavailable-native-contract"
 
 run_cmd liftTermElabM do
   let label := `inlineRoleCheck

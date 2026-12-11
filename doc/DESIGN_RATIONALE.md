@@ -354,9 +354,9 @@ The same flow can be read as four contracts:
    occurrence selection remain traversal responsibilities. Captured nodes without
    a rendered occurrence keep their authored labels as preview titles rather than
    acquiring synthetic numbered headings. The model's captured
-   graph and summary live in `RenderOverviews`, and custom overview blocks can
-   select their own explicitly supplied data. Graph occurrences store only their
-   selection and options, resolving the shared project topology at finalization.
+   graph and summary live in `RenderOverviews`, while summary blocks can still
+   supply custom data. Graph occurrences store only their render options,
+   resolving the shared project topology at finalization.
    Overview commands do not build and discard a second project model.
 
    `RenderingResolution` supplies pure queries over these stores. `occurrence`
@@ -492,7 +492,7 @@ that owner.
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal | `TraverseState` and `TraversalIndex` domains, projected into semantic preview entries where rendering needs them | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
-| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence selection/options in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
+| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus per-occurrence `GraphOptions` in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
@@ -510,13 +510,15 @@ Graph topology follows the same ownership rule. Before traversal completes,
 `statementUses`, `proofUses`, and `parent`; `groupMetadata` has no child list.
 Selection, filtering, and live/disk overlay happen only on this semantic type.
 `GraphModel.mergePreferLeft` selects one complete node record per label, and
-the traversal cache stores only that model plus render options.
+the traversal cache stores only per-block render options while the shared project
+model lives once in `RenderOverviews`.
 
 ```mermaid
 flowchart LR
   environment["Environment.State"] --> model["GraphModel<br/>authoritative nodes + group metadata"]
-  model --> cache["Traversal cache<br/>model + options"]
-  cache --> finish["GraphApi.finishData"]
+  model --> overview["RenderOverviews<br/>shared project model"]
+  cache["Traversal cache<br/>block options"] --> finish["GraphApi.finishData"]
+  overview --> finish
   finish --> data["GraphData<br/>derived edges + groups + variants"]
   data --> page["Page JSON"]
   data --> previewRefs["Preview artifact<br/>reference resolution"]
@@ -709,12 +711,12 @@ hydration.
 | Manifest/cache-backed block shell assembly | `Informal.PreviewManifest.BlockRender.renderWithRenderedContent` | Slides, grafts, and custom generated consumers | single manifest-backed assembly owner; callers only supply config and content |
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
 | Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` shared by the page runtime, `api/data.mjs`, and `api/preview.mjs` | browser runtime, ESM data/preview clients, custom generated pages | single ESM owner for generated-data URL construction and preview-key formatting; runtime stores and ESM helpers delegate to it instead of reimplementing the same string rules |
-| Browser graph JSON discovery and graph manifest loading | `blueprint-graph-core.mjs` shared by the page runtime and `api/graph.mjs` | graph command runtime, graph dashboards, custom browser clients | single ESM owner for current-schema, top-level, and render-variant validation plus graph JSON/script discovery; Lean remains the semantic-topology owner, and runtime code reaches the shared reader through the render API rather than compatibility globals |
+| Browser embedded graph JSON discovery | `blueprint-graph-core.mjs` shared by the page runtime and `api/graph.mjs` | graph command runtime, custom browser widgets beside `{blueprint_graph}` blocks | single ESM owner for embedded graph-script discovery and schema-marker check; site-wide topology lives in `blueprint-manifest.json` (`nodes`, `groups`, `frontier`) via `api/data.mjs` |
 | Browser manifest/cache loading and body-fragment insertion | `Commands/preview-runtime-data.mjs` factory-backed data/cache loading exposed through `api/data.mjs`, plus `Commands/preview-runtime-render.mjs` `resolvePreview`, `renderPreviewInto`, and `resolvePreviewHtml` | graph, summary, relation panels, inline previews, custom browser clients | ESM data/cache and render owners; each data API instance owns its stores, delegates URL/key primitives to preview core and graph data to graph core, while the render chunk consumes the supplied data API and joins entries with rendered fragments |
 | Browser canonical generated-node insertion | `Commands/preview-runtime-render.mjs` `resolveCanonicalPreview` and `renderCanonicalPreviewInto` | standalone/custom browser clients that want regular Blueprint node visuals | single ESM canonical-preview owner; source-page loading accepts renderer-local `fetchText`, `loadDocument`, `canonicalBaseUrl`, and cache options |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | single Lean `DomM` shell and lifecycle owner; feature scripts pass only role classes and configuration instead of owning panel slots, trigger lifetimes, dismissal binding, or close-button wiring |
 | Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
-| Browser graph preview, group-hover, popover, dismiss, and reposition behavior | `Commands/graph-runtime-core.mjs` for graph runtime utilities plus `Commands/graph.mjs` configured with runtime surfaces and popover helpers | graph command output, generated graph ESM render helpers, manifest-data graph rendering, and Slides graph refresh hooks | feature-owned graph state; canvas sizing, script loading, state slots, graph-block construction from finalized public graph data, and graph-specific positioning are shared by the graph runtime, while graph rendering and UI event orchestration stay in the graph feature script and are surfaced to custom clients through `api/graph.mjs` rather than direct support-file imports |
+| Browser graph preview, group-hover, popover, dismiss, and reposition behavior | `Commands/graph-runtime-core.mjs` for graph runtime utilities plus `Commands/graph.mjs` configured with runtime surfaces and popover helpers | graph command output, generated graph ESM render helpers, and Slides graph refresh hooks | feature-owned graph state; canvas sizing, script loading, state slots, and graph-specific positioning are shared by the graph runtime, while graph rendering and UI event orchestration stay in the graph feature script and are surfaced to custom clients through `api/graph.mjs` rather than direct support-file imports |
 | Browser summary and code-summary preview binders | `Informal.HoverRender.templatePreviewDescriptorAttrs` emitted by Lean and bound by `VersoBlueprintVir.PageUi.Template` via `Commands/page-ui-vir.mjs` | summary page labels and code-summary triggers in Manual pages, grafted nodes, and Slides | selector configuration is data on the rendered root; no per-feature JS binder owns this path |
 
 When adding node UI, use this checklist before introducing a renderer or

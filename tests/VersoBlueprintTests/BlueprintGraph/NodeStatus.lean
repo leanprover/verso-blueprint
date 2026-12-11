@@ -47,12 +47,12 @@ run_cmd liftTermElabM do
     | throwError "Missing admitted node"
   ensure (admittedNode.statementStatus == .formalized && admittedNode.proofStatus == .incomplete &&
     admittedNode.visual.fillcolor == proofBackgroundIncompleteColor &&
-    admittedNode.actionableStage? == some "proof")
+    admittedNode.actionableStage == some "proof")
     "An admitted native proof remains visually incomplete even while completing it is actionable"
   let dependentGraph := Graph.buildModel snapshot #[label "capture.dependent"] |>.finish "dependent" {}
   let some dependentNode := dependentGraph.nodes.find? (·.label == label "capture.dependent")
     | throwError "Missing dependent node"
-  ensure dependentNode.actionableStage?.isNone
+  ensure dependentNode.actionableStage.isNone
     "A locally complete proof is not presented as actionable while its prerequisite is unfinished"
   let dependentTooltip := dependentNode.visual.tooltip?.getD ""
   ensure (dependentTooltip.contains "Proof: locally formalized" &&
@@ -66,7 +66,7 @@ run_cmd liftTermElabM do
   let some wrongNode := graph.nodes.find? (·.label == wrongExpected)
     | throwError "Missing theorem with a separate expected proposition"
   ensure (wrongAssessment.proof == some .unfinished && wrongNode.statementStatus == .formalized &&
-    wrongNode.proofStatus == .incomplete && wrongNode.actionableStage?.isNone)
+    wrongNode.proofStatus == .incomplete && wrongNode.actionableStage.isNone)
     "A failed expected proposition belongs to the proof standing without creating ordinary native work"
   let expectedKey := { (nativeProofCheck wrongExpected `RealizationCaptureFixture.wrongExpected) with
     name := `expectedProof }
@@ -78,7 +78,7 @@ run_cmd liftTermElabM do
   let statementAssessment := snapshot.assessmentFor statementOnly
   ensure (statementAssessment.isComplete && !statementAssessment.hasBodyRequirement &&
       statementNode.statementStatus == .formalized &&
-      statementNode.proofStatus == .none && statementNode.actionableStage?.isNone &&
+      statementNode.proofStatus == .none && statementNode.actionableStage.isNone &&
       (statementNode.visual.tooltip?.getD "").contains "no native body check")
     "A checked statement-only proposition must not acquire a pending proof or proof-writing task"
 
@@ -97,7 +97,7 @@ run_cmd liftTermElabM do
     let some node := graph.nodes.find? (·.label == name) | throwError "Missing cycle graph node"
     ensure (node.statementStatus == .formalized && node.proofStatus == .formalized)
       "A local proof remains visible while selected cyclic prerequisites block closure"
-    ensure node.actionableStage?.isNone
+    ensure node.actionableStage.isNone
       "Cyclic prerequisites block next-step actionability"
   let cycleAProof := nativeProofCheck cycleA `RealizationCaptureFixture.cycleA
   let cycleBProof := nativeProofCheck cycleB `RealizationCaptureFixture.cycleB

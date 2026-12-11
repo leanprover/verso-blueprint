@@ -127,7 +127,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
 
 #eval show IO Unit from do
   let baseline ← render originalSource
-  unless !baseline.files.manifest.graphs.isEmpty do
+  unless !baseline.files.graphs.isEmpty do
     throw <| IO.userError "Identity fixture must exercise a finalized graph"
   let some primary := baseline.files.manifest.findEntry? "source_identity_primary--statement"
     | throw <| IO.userError "Identity fixture has no primary statement"
@@ -144,7 +144,7 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
       snapshot.files.manifest.previews.map fun entry => { entry with sources := #[] }
     let targets ← IO.ofExcept (xrefTargets result.state)
     unless identities result == identities baseline &&
-        toJson result.files.manifest.graphs == toJson baseline.files.manifest.graphs &&
+        toJson result.files.graphs == toJson baseline.files.graphs &&
         targets == baselineTargets do
       throw <| IO.userError s!"{name}: provenance changed semantic identity, graph status, or cross-references"
     for label in #[`source_identity_primary, `source_identity_secondary] do

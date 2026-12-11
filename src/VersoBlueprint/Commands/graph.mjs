@@ -1,10 +1,6 @@
 import * as graphRuntimeCoreModule from "./graph-runtime-core.mjs";
-import { encodeGraphKey } from "./graph-runtime-id.mjs";
 import { ensurePageUiMounted } from "./page-ui-vir.mjs";
-import {
-  getGraphData,
-  decodeGraphData
-} from "../blueprint-graph-core.mjs";
+import { getGraphData } from "../blueprint-graph-core.mjs";
 
 const {
   debounce,
@@ -47,212 +43,6 @@ function dotWithGraphOptions(dot, options) {
 function dotForVariantOptions(variant, options) {
   if (!variant || typeof variant !== "object") return "";
   return dotWithGraphOptions(variant.dot, options);
-}
-
-// Runtime graph-data rendering consumes Lean-computed variants from public GraphData,
-// then feeds the generated block into the same initializer used by page graphs.
-let runtimeGraphIdCounter = 0;
-
-function graphOptionsFromRenderOptions(options, variants) {
-  const opts = options && typeof options === "object" ? options : {};
-  const rawOptions =
-    opts.graphOptions && typeof opts.graphOptions === "object"
-      ? opts.graphOptions
-      : variants[0] && variants[0].options;
-  return normalizeGraphOptions(rawOptions);
-}
-
-function createEl(doc, tagName, attrs, text) {
-  const el = doc.createElement(tagName);
-  Object.entries(attrs || {}).forEach(function (entry) {
-    const name = entry[0];
-    const value = entry[1];
-    if (value === null || typeof value === "undefined" || value === false) return;
-    if (value === true) {
-      el.setAttribute(name, name);
-    } else {
-      el.setAttribute(name, String(value));
-    }
-  });
-  if (typeof text === "string") el.textContent = text;
-  return el;
-}
-
-function appendSelectOption(doc, select, value, label, selected) {
-  const option = createEl(doc, "option", { value: value }, label);
-  if (selected) option.selected = true;
-  select.appendChild(option);
-  return option;
-}
-
-function appendJsonScript(doc, parent, className, value) {
-  const script = createEl(doc, "script", {
-    type: "application/json",
-    class: className
-  });
-  script.textContent = JSON.stringify(value || null);
-  parent.appendChild(script);
-  return script;
-}
-
-function graphControlId(encodedKey, suffix) {
-  runtimeGraphIdCounter += 1;
-  // ASCII digits and the doubled hyphen compose with the encoded graph key.
-  return "bp-runtime-graph-" + encodedKey + "--" + runtimeGraphIdCounter + suffix;
-}
-
-function createLegendSection(doc, legend) {
-  const section = createEl(doc, "div", {
-    class: "bp_graph_legend",
-    "data-bp-legend-kind": legend.kind,
-    hidden: legend.kind !== "full"
-  });
-  section.appendChild(createEl(doc, "p", { class: "bp_graph_legend_note" }, legend.note));
-  for (const group of legend.groups) {
-    const body = createEl(doc, "section", { class: "bp_graph_legend_group" });
-    const header = createEl(doc, "div", { class: "bp_graph_legend_group_header" });
-    header.appendChild(createEl(doc, "span", { class: "bp_graph_legend_group_title" }, group.title));
-    if (group.summary != null) {
-      header.appendChild(createEl(doc, "p", { class: "bp_graph_legend_group_summary" }, group.summary));
-    }
-    body.appendChild(header);
-    const items = createEl(doc, "div", { class: "bp_graph_legend_items" });
-    for (const item of group.items) {
-      const label = createEl(doc, "span", { class: "bp_graph_legend_item" });
-      if (item.swatch) {
-        const swatch = createEl(doc, "span", { class: "bp_graph_legend_swatch" });
-        swatch.style.backgroundColor = item.swatch.background;
-        swatch.style.borderColor = item.swatch.borderColor;
-        swatch.style.borderWidth = String(item.swatch.borderWidth) + "px";
-        swatch.style.borderStyle = item.swatch.borderStyle;
-        swatch.style.borderRadius = item.swatch.borderRadius;
-        label.appendChild(swatch);
-      }
-      label.appendChild(doc.createTextNode(item.label));
-      items.appendChild(label);
-    }
-    body.appendChild(items);
-    section.appendChild(body);
-  }
-  return section;
-}
-
-export async function createGraphBlock(graphData, options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const data = decodeGraphData(graphData);
-  if (!data) return null;
-  const encodedKey = await encodeGraphKey(data.key);
-  const doc = opts.document && typeof opts.document.createElement === "function" ? opts.document : document;
-  const variants = data.variants;
-  const graphOptions = graphOptionsFromRenderOptions(opts, variants);
-  const block = createEl(doc, "div", { class: "bp_graph_fullwidth", "data-bp-graph-source": "runtime" });
-  if (opts.layout) block.setAttribute("data-bp-graph-layout", graphLayoutMode(block, opts));
-  const graphViewSelectId = graphControlId(encodedKey, "--view");
-  const graphDirectionSelectId = graphControlId(encodedKey, "--direction");
-  const graphPackInputId = graphControlId(encodedKey, "--pack");
-  const graphPreviewModeSelectId = graphControlId(encodedKey, "--preview-mode");
-  const graphPreviewPlacementSelectId = graphControlId(encodedKey, "--preview-placement");
-  const graphLegendPanelId = graphControlId(encodedKey, "--legend");
-  const graphOptionsPanelId = graphControlId(encodedKey, "--options");
-  const previewMode = String(opts.previewMode || "pinned");
-  const previewPlacement = String(opts.previewPlacement || "docked");
-
-  const controls = createEl(doc, "div", { class: "bp_graph_controls" });
-  const primary = createEl(doc, "div", { class: "bp_graph_controls_primary" });
-  primary.appendChild(createEl(doc, "button", {
-    type: "button",
-    class: "bp_graph_controls_button bp_graph_legend_button",
-    "aria-haspopup": "dialog",
-    "aria-expanded": "false",
-    "aria-controls": graphLegendPanelId
-  }, "Legend"));
-  primary.appendChild(createEl(doc, "label", { class: "bp_graph_controls_label", for: graphViewSelectId }, "View"));
-  const viewSelect = createEl(doc, "select", { id: graphViewSelectId, class: "bp_graph_controls_select bp_graph_view_select" });
-  variants.forEach(function (variant, index) {
-    appendSelectOption(doc, viewSelect, variant.key, variant.label || variant.key, index === 0);
-  });
-  primary.appendChild(viewSelect);
-  controls.appendChild(primary);
-  const actions = createEl(doc, "div", { class: "bp_graph_controls_actions" });
-  actions.appendChild(createEl(doc, "button", {
-    type: "button",
-    class: "bp_graph_controls_button bp_graph_options_button",
-    "aria-haspopup": "dialog",
-    "aria-expanded": "false",
-    "aria-controls": graphOptionsPanelId
-  }, "Graph options"));
-  controls.appendChild(actions);
-  block.appendChild(controls);
-
-  const legendPopover = createEl(doc, "div", { id: graphLegendPanelId, class: "bp_graph_legend_popover", hidden: true });
-  const legendHeader = createEl(doc, "div", { class: "bp_graph_legend_popover_header" });
-  legendHeader.appendChild(createEl(doc, "span", { class: "bp_graph_legend_popover_title" }, "Legend"));
-  legendHeader.appendChild(createEl(doc, "button", { type: "button", class: "bp_graph_legend_popover_close", "aria-label": "Close legend" }, "Close"));
-  legendPopover.appendChild(legendHeader);
-  const legendBody = createEl(doc, "div", { class: "bp_graph_legend_popover_body" });
-  for (const legend of data.legends) {
-    legendBody.appendChild(createLegendSection(doc, legend));
-  }
-  legendPopover.appendChild(legendBody);
-  block.appendChild(legendPopover);
-
-  const optionsPopover = createEl(doc, "div", { id: graphOptionsPanelId, class: "bp_graph_options_popover", hidden: true });
-  const optionsHeader = createEl(doc, "div", { class: "bp_graph_options_popover_header" });
-  optionsHeader.appendChild(createEl(doc, "span", { class: "bp_graph_options_popover_title" }, "Graph options"));
-  optionsHeader.appendChild(createEl(doc, "button", { type: "button", class: "bp_graph_options_popover_close", "aria-label": "Close graph options" }, "Close"));
-  optionsPopover.appendChild(optionsHeader);
-  const optionsBody = createEl(doc, "div", { class: "bp_graph_options_popover_body" });
-  optionsBody.appendChild(createEl(doc, "label", { class: "bp_graph_controls_label", for: graphDirectionSelectId }, "Direction"));
-  const directionSelect = createEl(doc, "select", {
-    id: graphDirectionSelectId,
-    class: "bp_graph_controls_select bp_graph_direction_select",
-    "data-bp-graph-default-direction": graphOptions.direction
-  });
-  ["TB", "LR", "RL", "BT"].forEach(function (direction) {
-    appendSelectOption(doc, directionSelect, direction, direction, direction === graphOptions.direction);
-  });
-  optionsBody.appendChild(directionSelect);
-  const packLabel = createEl(doc, "label", { class: "bp_graph_option_toggle", for: graphPackInputId });
-  const packInput = createEl(doc, "input", {
-    id: graphPackInputId,
-    type: "checkbox",
-    class: "bp_graph_pack_input",
-    "data-bp-graph-default-pack": graphPackAttr(graphOptions.pack),
-    checked: graphOptions.pack
-  });
-  packInput.checked = !!graphOptions.pack;
-  packLabel.appendChild(packInput);
-  packLabel.appendChild(createEl(doc, "span", {}, "Pack disconnected components"));
-  optionsBody.appendChild(packLabel);
-  optionsBody.appendChild(createEl(doc, "label", { class: "bp_graph_controls_label", for: graphPreviewModeSelectId }, "Preview"));
-  const previewModeSelect = createEl(doc, "select", {
-    id: graphPreviewModeSelectId,
-    class: "bp_graph_controls_select bp_graph_preview_mode_select",
-    "data-bp-graph-default-preview-mode": previewMode
-  });
-  appendSelectOption(doc, previewModeSelect, "pinned", "Click to pin", previewMode !== "hover");
-  appendSelectOption(doc, previewModeSelect, "hover", "Hover", previewMode === "hover");
-  optionsBody.appendChild(previewModeSelect);
-  optionsBody.appendChild(createEl(doc, "label", { class: "bp_graph_controls_label", for: graphPreviewPlacementSelectId }, "Position"));
-  const previewPlacementSelect = createEl(doc, "select", {
-    id: graphPreviewPlacementSelectId,
-    class: "bp_graph_controls_select bp_graph_preview_placement_select",
-    "data-bp-graph-default-preview-placement": previewPlacement
-  });
-  appendSelectOption(doc, previewPlacementSelect, "docked", "Docked", previewPlacement !== "anchored");
-  appendSelectOption(doc, previewPlacementSelect, "anchored", "Near node", previewPlacement === "anchored");
-  optionsBody.appendChild(previewPlacementSelect);
-  optionsPopover.appendChild(optionsBody);
-  block.appendChild(optionsPopover);
-
-  const canvas = createEl(doc, "div", {
-    class: "bp_graph_canvas",
-    "data-bp-graph-direction": graphOptions.direction,
-    "data-bp-graph-pack": graphPackAttr(graphOptions.pack)
-  });
-  appendJsonScript(doc, canvas, "bp-graph-data", Object.assign({}, data, { variants: variants }));
-  block.appendChild(canvas);
-  return block;
 }
 
 function readGraphNodeSvgHref(node) {
@@ -1305,29 +1095,10 @@ export async function renderGraphs(root, options) {
     .filter(function (controller) { return !!controller; });
 }
 
-export async function renderGraphData(host, graphData, options) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (!(host instanceof Element)) return null;
-  const block = await createGraphBlock(graphData, Object.assign({}, opts, { document: host.ownerDocument || document }));
-  if (!block) return null;
-  if (opts.replace === false) {
-    host.appendChild(block);
-  } else {
-    host.replaceChildren(block);
-  }
-  return renderGraphBlock(block, opts);
-}
-
 export function installGraphRenderApi(previewUtils, options) {
   if (!previewUtils || typeof previewUtils !== "object") return {};
   const installed = {
     ensureGraphRuntimeLibraries: ensureGraphRuntimeLibraries,
-    createGraphBlock: function (graphData, nextOptions) {
-      return createGraphBlock(
-        graphData,
-        Object.assign({}, options || {}, nextOptions || {})
-      );
-    },
     initGraphBlock: function (graphBlock, nextOptions) {
       return initGraphBlock(
         previewUtils,
@@ -1349,13 +1120,6 @@ export function installGraphRenderApi(previewUtils, options) {
       }
       return renderGraphs(
         root,
-        Object.assign({}, options || {}, nextOptions || {}, { previewUtils: previewUtils })
-      );
-    },
-    renderGraphData: function (host, graphData, nextOptions) {
-      return renderGraphData(
-        host,
-        graphData,
         Object.assign({}, options || {}, nextOptions || {}, { previewUtils: previewUtils })
       );
     }
@@ -1398,11 +1162,9 @@ export function startGraphRuntime(previewUtils, options) {
 export const graphRuntime = {
   ensureGraphRuntimeLibraries,
   getGraphRenderApi,
-  createGraphBlock,
   initGraphBlock,
   renderGraphBlock,
   renderGraphs,
-  renderGraphData,
   installGraphRenderApi,
   bindGraphs,
   startGraphRuntime

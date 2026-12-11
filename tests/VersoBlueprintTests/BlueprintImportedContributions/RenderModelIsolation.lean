@@ -76,11 +76,21 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
   unless beforeTraversal.nodes.isEmpty do
     throw <| IO.userError "Captured nodes counted as rendered graph nodes"
   let (blocks, _) ← traverseManualDocBlocksAndState extension_impls% isolatedDocument
-  let graph : Doc.Block Manual := .other (Commands.Block.graph {}) #[]
-  let (_, state) ← traverseManualBlocks (blocks ++ #[graph, graph]) (model.withExtensions extension_impls%)
+  let graphDefault : Doc.Block Manual := .other (Commands.Block.graph {}) #[]
+  let graphLr : Doc.Block Manual :=
+    .other (Commands.Block.graph { options := { direction := .LR, pack := true } }) #[]
+  let (_, state) ← traverseManualBlocks (blocks ++ #[graphDefault, graphLr])
+    (model.withExtensions extension_impls%)
   let cached := TraversalIndex.Graphs.entries state
-  unless cached.size == 2 && cached.all (fun entry => entry.toOption.any (·.data.model.isNone)) do
-    throw <| IO.userError "Project graph occurrences copied the captured topology"
+  let some domain := state.domains.get? TraversalIndex.Graphs.domainName
+    | throw <| IO.userError "Missing graph traversal domain"
+  let expectedOptions : Array Graph.GraphOptions := #[{}, { direction := .LR, pack := true }]
+  let rawPayloads := domain.objects.toArray.map (·.2.data)
+  unless cached.size == 2 &&
+      expectedOptions.all (fun opts =>
+        cached.any (fun entry => entry.toOption.any (·.data == opts)) &&
+        rawPayloads.contains (toJson opts)) do
+    throw <| IO.userError "Project graph occurrences copied topology or lost per-block options"
   for result in GraphApi.cachedEntries state do
     let .ok entry := result | throw <| IO.userError "Could not finish a captured graph"
     unless entry.data.nodes.size == 1 && entry.data.nodes.all (fun node =>
@@ -101,15 +111,13 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
   unless (← errors.get).any (·.contains "Missing captured Blueprint graph") &&
       (← errors.get).any (·.contains "Missing captured Blueprint summary") do
     throw <| IO.userError "Missing project overviews silently became empty data"
-  let customGraph : Commands.GraphBlockData := { graphModel := some {} }
   let customSummary : Commands.SummaryBlockData := { summary := some {} }
-  unless (customGraph.resolveModel state).toOption.any (·.nodes.isEmpty) &&
-      (customSummary.resolve state).toOption.any (·.totalEntries == 0) do
+  unless (customSummary.resolve state).toOption.any (·.totalEntries == 0) do
     throw <| IO.userError "Explicitly empty overview data required a project context"
   let malformed := TraversalIndex.RenderOverviews.saveData state `graph (Json.str "invalid")
     |> fun state => TraversalIndex.RenderOverviews.saveData state `summary (Json.str "invalid")
   for result in #[
-      (({} : Commands.GraphBlockData).resolveModel malformed).map (fun _ => ()),
+      (GraphApi.projectModel malformed).map (fun _ => ()),
       (({} : Commands.SummaryBlockData).resolve malformed).map (fun _ => ())] do
     let .error message := result
       | throw <| IO.userError "A malformed captured overview silently became empty data"

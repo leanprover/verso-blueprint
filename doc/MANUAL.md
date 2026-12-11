@@ -2116,7 +2116,7 @@ the generated ESM modules under `-verso-data/`; use `createPreview()` from
 `api/preview.mjs` when the client needs the render API object. Use
 `renderPreviewInto` for body fragments,
 `renderCanonicalPreviewInto` for the full generated Blueprint node wrapper, and
-`loadGraphs` for standalone graph-data clients.
+`api/data.mjs` (`manifestUrl()` / `loadManifest()`) for standalone manifest and topology clients.
 
 Use [`API.md#choosing-an-api`](./API.md#choosing-an-api) when deciding between
 the generated ESM modules and Lean-side graft helpers.

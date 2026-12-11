@@ -262,8 +262,8 @@ requireIncludes(
 requireMatches(
   graphPage,
   pages[graphPage],
-  /id="\.loadGraphs"[\s\S]*?Load finalized graph records from this generated site's default manifest\./,
-  "loadGraphs documentation"
+  /id="\.getGraphData"[\s\S]*?Read embedded graph data from a generated graph block/,
+  "getGraphData documentation"
 );
 requireIncludes(
   graphPage,

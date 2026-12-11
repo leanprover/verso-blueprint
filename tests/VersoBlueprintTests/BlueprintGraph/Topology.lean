@@ -32,66 +32,25 @@ private def topologyNode
   visual := { fillcolor := "#ffffff" }
 }
 
-/- Finalization preserves the projected fields, and decoding checks their coherence. -/
+/- Finalization preserves the projected fields, and statusCoherenceError? checks their coherence. -/
 /-- info: true -/
 #guard_msgs in
 #eval show Bool from Id.run do
   let node := { topologyNode `checked with
     statementStatus := .formalized, proofStatus := .incomplete, actionableStage := some "proof" }
   let graph := ({ nodes := #[node] } : GraphModel).finish "finalized-status" {}
-  let wire := toJson graph
-  let decode (raw : Json) := fromJson? (α := GraphData) (wire.setObjVal! "nodes" (.arr #[raw]))
   let encoded := toJson node
   let .ok fields := encoded.getObj? | return false
-  return toJson graph.nodes == toJson #[node] && (decode encoded).isOk && !fields.contains "assessment" &&
-    !(decode (.obj (fields.erase "actionableStage"))).isOk &&
-    !(decode (encoded.setObjVal! "statementStatus" (.str "mathlib"))).isOk &&
+  return toJson graph.nodes == toJson #[node] &&
+    node.statusCoherenceError?.isNone &&
+    !fields.contains "assessment" &&
+    fields.contains "actionableStage" &&
     (#[{ node with statementStatus := .unassessed, actionableStage := none },
        { node with statementStatus := .unassessed, proofStatus := .unassessed },
        { node with proofStatus := .formalized },
        { node with actionableStage := some "statement" },
        { node with actionableStage := some "spurious" }]).all fun invalid =>
-      !(decode (toJson invalid)).isOk
-
-/- A wire edge cannot introduce a dependency absent from its target node. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let finalized :=
-    ({ nodes := #[topologyNode `edge_source, topologyNode `edge_target] } : GraphModel)
-      |>.finish "inconsistent-edge" {}
-  let inconsistent := (toJson finalized).setObjVal! "edges" (toJson #[({
-    source := `edge_source
-    target := `edge_target
-    axes := #[EdgeAxis.statement]
-  } : EdgeData)])
-  match fromJson? (α := GraphData) inconsistent with
-  | .error _ => true
-  | .ok _ => false
-
-/- A variant preview mapping cannot disagree with its authoritative node. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let previewKey := "informal:variant_preview_source:statement"
-  let source := {
-    topologyNode `variant_preview_source with
-      previewKey := PreviewKey.ofString? previewKey
-  }
-  let finalized := ({ nodes := #[source] } : GraphModel).finish "inconsistent-preview" {}
-  match finalized.variants[0]? with
-  | none => false
-  | some variant =>
-      let corrupted := {
-        variant with
-          previewKeyByNodeId :=
-            #[(graphNodeSvgId `variant_preview_source, "informal:wrong_preview:statement")]
-      }
-      let variants := finalized.variants.set! 0 corrupted
-      let inconsistent := (toJson finalized).setObjVal! "variants" (toJson variants)
-      match fromJson? (α := GraphData) inconsistent with
-      | .error _ => true
-      | .ok _ => false
+      invalid.statusCoherenceError?.isSome
 
 /- Repeated live/disk-equivalent refs collapse to one semantic mixed-axis edge. -/
 /-- info: true -/
@@ -162,11 +121,10 @@ private def diskGroupModel : GraphModel := {
 /-- info: true -/
 #guard_msgs in
 #eval
-  let disk := diskGroupModel.finish "disk" {}
   let live : GraphModel := {
     nodes := #[topologyNode `moved_node (parent := some `live_group)]
   }
-  let merged := live.mergePreferLeft disk.toModel |>.finish "merged" {}
+  let merged := live.mergePreferLeft diskGroupModel |>.finish "merged" {}
   match
       merged.groups.find? (·.label == `disk_group),
       merged.groups.find? (·.label == `live_group) with
@@ -242,31 +200,6 @@ private def nestedGroupModel : GraphModel := {
         variant.dot.contains "\"new_source\" -> \"variant_target\"" &&
         !variant.dot.contains "\"old_source\" -> \"variant_target\"")
 
-/- A stale serialized variant cannot cross the public GraphData decode boundary. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let original : GraphModel := {
-    nodes := #[
-      topologyNode `old_source,
-      topologyNode `new_source,
-      topologyNode `variant_target #[topologyUse `old_source]
-    ]
-  }
-  let changed : GraphModel := {
-    nodes := #[
-      topologyNode `old_source,
-      topologyNode `new_source,
-      topologyNode `variant_target #[topologyUse `new_source]
-    ]
-  }
-  let oldFinished := original.finish "variants" {}
-  let changedFinished := changed.finish "variants" {}
-  let stale := (toJson changedFinished).setObjVal! "variants" (toJson oldFinished.variants)
-  match fromJson? (α := GraphData) stale with
-  | .error _ => true
-  | .ok _ => false
-
 /- Preview filtering cannot reopen or rewrite finalized topology. -/
 /-- info: true -/
 #guard_msgs in
@@ -326,36 +259,6 @@ private def nestedGroupModel : GraphModel := {
     filtered.variants.all fun variant =>
       variant.previewKeyByNodeId.all fun (_, key) => key == retainedKey
 
-/- Finalized decoding has no obsolete-schema or variant-less compatibility path. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let finalized := nestedGroupModel.finish "strict-schema" {}
-  let obsoleteSchema := (toJson finalized).setObjVal! "schemaVersion" (toJson 4)
-  let noVariants := (toJson finalized).setObjVal! "variants" (toJson (#[] : Array GraphRenderVariant))
-  finalized.schemaVersion == 12 &&
-  (match fromJson? (α := GraphData) obsoleteSchema with
-    | .error _ => true
-    | .ok _ => false) &&
-  (match fromJson? (α := GraphData) noVariants with
-    | .error _ => true
-    | .ok _ => false)
-
-/- Custom graph occurrences contain their canonical model and options. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let cached : CachedGraphData := {
-    model := some nestedGroupModel.canonicalize
-    options := { direction := .LR, pack := true }
-  }
-  let json := Json.compress (toJson cached)
-  json.contains "\"model\"" &&
-    json.contains "\"groupMetadata\"" &&
-    !json.contains "\"edges\"" &&
-    !json.contains "\"children\"" &&
-    !json.contains "\"variants\""
-
 private def edgeMatchesAuthoritativeNode (data : GraphData) (edge : EdgeData) : Bool :=
   data.nodes.any (·.label == edge.source) &&
     match data.nodes.find? (·.label == edge.target) with
@@ -374,28 +277,20 @@ private def groupsMatchAuthoritativeParents (data : GraphData) : Bool :=
     group.children.all fun child =>
       data.nodes.any fun node => node.label == child && node.parent == some group.label
 
-/- JSON round-trip preserves a finalized record whose public projections agree exactly. -/
+/- Finalized graph projections agree with authoritative nodes, parents, and schema marker. -/
 /-- info: true -/
 #guard_msgs in
 #eval
   let finalized := nestedGroupModel.finish "nested" {}
-  match Lean.fromJson? (α := GraphData) (Lean.toJson finalized) with
-  | .error _ => false
-  | .ok decoded =>
-    match decoded.variants[0]? with
-    | none => false
-    | some firstVariant =>
-      let expected := decoded.toModel.finish decoded.key firstVariant.options
-      decoded.edges == expected.edges &&
-        decoded.groups == expected.groups &&
-        decoded.variants == expected.variants &&
-        decoded.edges.all (edgeMatchesAuthoritativeNode decoded) &&
-        groupsMatchAuthoritativeParents decoded &&
-        decoded.nodes.all fun node =>
-          match node.parent with
-          | none => true
-          | some parent =>
-            decoded.groups.any fun group =>
-              group.label == parent && group.children.contains node.label
+  finalized.schemaVersion == graphDataSchemaVersion &&
+    !finalized.variants.isEmpty &&
+    finalized.edges.all (edgeMatchesAuthoritativeNode finalized) &&
+    groupsMatchAuthoritativeParents finalized &&
+    finalized.nodes.all fun node =>
+      match node.parent with
+      | none => true
+      | some parent =>
+        finalized.groups.any fun group =>
+          group.label == parent && group.children.contains node.label
 
 end Verso.VersoBlueprintTests.BlueprintGraph.Topology

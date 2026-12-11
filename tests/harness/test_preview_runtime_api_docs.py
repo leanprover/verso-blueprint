@@ -52,23 +52,13 @@ GRAPH_CORE_HELPERS = {
     "dataUrl",
     "graphCanvasFor",
     "readGraphJsonScript",
-    "decodeGraphData",
-    "graphsFromManifest",
     "getGraphData",
-    "getGraphVariants",
-    "loadJson",
-    "loadManifestGraphs",
-    "loadGraphs",
 }
 GRAPH_CORE_IMPLEMENTATION_HELPERS = {
     "dataUrl",
     "graphCanvasFor",
     "readGraphJsonScript",
-    "decodeGraphData",
-    "graphsFromManifest",
     "getGraphData",
-    "getGraphVariants",
-    "loadJson",
 }
 PREVIEW_CORE_HELPERS = {
     "dataUrl",
@@ -488,7 +478,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertNotIn("window.bpGraphApi", runtime_data)
         for helper in GRAPH_CORE_HELPERS:
             self.assertIn(f"function {helper}", core)
-        for helper in GRAPH_CORE_HELPERS - {"getGraphData", "getGraphVariants"}:
+        for helper in GRAPH_CORE_HELPERS - {"getGraphData"}:
             self.assertNotIn(f"function {helper}", graph_esm)
         for helper in GRAPH_CORE_IMPLEMENTATION_HELPERS:
             self.assertNotIn(f"function {helper}", graph_runtime)

@@ -13,7 +13,7 @@ open Lean Verso Doc Genre Manual
 namespace Informal.PreviewManifest
 
 /-- Internal format marker for generated manifests and saved HTML checkpoints. -/
-def manifestInternalSchemaVersion : Nat := 32
+def manifestInternalSchemaVersion : Nat := 34
 
 end Informal.PreviewManifest
 
@@ -62,8 +62,7 @@ private def check (mode : Mode) (config : RenderConfig)
   let captured : Except String Unit := do
     let _ ← TraversalIndex.RenderOverviews.required (α := Graph.GraphModel) state `graph
     let _ ← TraversalIndex.RenderOverviews.required (α := Commands.Summary) state `summary
-    let frontier ← TraversalIndex.RenderOverviews.required (α := Frontier.Snapshot) state `frontier
-    frontier.validateNativeActions
+    let _ ← TraversalIndex.RenderOverviews.required (α := Frontier.Snapshot) state `frontier
   if let .error error := captured then
     reportError error
     return none

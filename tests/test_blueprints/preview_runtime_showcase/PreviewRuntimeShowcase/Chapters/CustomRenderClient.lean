@@ -256,7 +256,7 @@ private def graphDataExample : Verso.Output.Html :=
     clientTag "h3" #[("data-bp-custom-client-title", "true")] (clientText "Graph manifest data")
   let noteNode :=
     clientTag "p" #[("class", "bp_custom_render_client_note")]
-      (clientText "Standalone manifest access with api/graph.mjs loadGraphs; no rendered graph block is required on this page.")
+      (clientText "Standalone manifest topology access via api/data.mjs manifestUrl(); no rendered graph block is required on this page.")
   let summaryNode :=
     clientTag "div"
       #[("class", "bp_custom_render_client_summary"), ("data-bp-custom-client-graph-summary", "true")]
@@ -342,34 +342,32 @@ private def graphModuleExampleScript : Verso.Output.Html :=
   clientTag "script" #[("type", "module")] <| Lean.Html.raw r##"
 const { loadPreviewApi } = createBlueprintPreviewApiLoader(window);
 
-// Find the showcase card that already displays graph manifest data.
+// Find the showcase card that already displays manifest topology data.
 const card = document.querySelector("[data-bp-custom-client-graph]");
 if (card) {
   try {
     // Import the generated preview/render ESM API for this output layout.
     const api = await loadPreviewApi();
-    const graphApiUrl =
-      typeof api.graphApiModuleUrl === "function"
-        ? api.graphApiModuleUrl()
-        : api.dataUrl("api/graph.mjs");
+    const dataApiUrl =
+      typeof api.dataApiModuleUrl === "function"
+        ? api.dataApiModuleUrl()
+        : api.dataUrl("api/data.mjs");
 
-    // Import the generated graph-data ESM API.
-    const graphModule = await import(graphApiUrl);
+    // Import the generated data-only ESM API.
+    const dataModule = await import(dataApiUrl);
 
-    // Load every finalized graph record from blueprint-manifest.json.graphs.
-    const graphs = await graphModule.loadGraphs();
-
-    // Use the first graph in this small fixture.
-    const graph = graphs[0] || null;
+    // Load the raw semantic manifest without requiring a rendered graph block.
+    const response = await fetch(dataModule.manifestUrl());
+    const manifest = response.ok ? await response.json() : null;
+    const nodes = Array.isArray(manifest && manifest.nodes) ? manifest.nodes : [];
 
     // Store test-visible attributes that prove the ESM module loaded data.
-    card.dataset.bpGraphModuleOk = graph ? "true" : "false";
-    card.dataset.bpGraphModuleCount = String(graphs.length);
-    card.dataset.bpGraphModuleKey = graph && graph.key ? graph.key : "";
+    card.dataset.bpDataModuleOk = nodes.length > 0 ? "true" : "false";
+    card.dataset.bpDataModuleNodeCount = String(nodes.length);
   } catch (err) {
     // Preserve any import/load error for the browser regression test.
-    card.dataset.bpGraphModuleOk = "false";
-    card.dataset.bpGraphModuleError = err && err.message ? err.message : String(err);
+    card.dataset.bpDataModuleOk = "false";
+    card.dataset.bpDataModuleError = err && err.message ? err.message : String(err);
   }
 }
 "##
