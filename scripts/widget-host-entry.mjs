@@ -123,6 +123,54 @@ function toDotDecodedKey(name) {
     .replace(/\\+$/g, (m) => "\\".repeat(m.length * 2));
 }
 
+function findPreviewCardByLabel(section, publicLabel) {
+  if (!section || !publicLabel) return null;
+  let fallback = null;
+  for (const el of section.querySelectorAll("[data-bp-label]")) {
+    if (el.getAttribute("data-bp-label") !== publicLabel) continue;
+    if (el.classList.contains("vbp-card-statement")) return el;
+    if (!fallback) fallback = el;
+  }
+  return fallback;
+}
+
+const PANEL_OPEN_STORAGE_KEY = "vbp.widget.panelOpen";
+const DOC_TAB_STORAGE_KEY = "vbp.widget.docTab";
+let persistedPanelOpen = true;
+let persistedDocTab = null;
+
+function readPersistedPanelOpen() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(PANEL_OPEN_STORAGE_KEY);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch (_err) {}
+  return persistedPanelOpen;
+}
+
+function writePersistedPanelOpen(next) {
+  persistedPanelOpen = Boolean(next);
+  try {
+    globalThis.sessionStorage?.setItem(PANEL_OPEN_STORAGE_KEY, persistedPanelOpen ? "true" : "false");
+  } catch (_err) {}
+}
+
+function readPersistedDocTab() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(DOC_TAB_STORAGE_KEY);
+    if (raw === "preview" || raw === "graph") return raw;
+  } catch (_err) {}
+  return persistedDocTab;
+}
+
+function writePersistedDocTab(next) {
+  const normalized = next === "graph" ? "graph" : "preview";
+  persistedDocTab = normalized;
+  try {
+    globalThis.sessionStorage?.setItem(DOC_TAB_STORAGE_KEY, normalized);
+  } catch (_err) {}
+}
+
 // Per-content-ID ref-counted VIR runtime cache.
 // Each concrete `program` instance gets a unique `instanceId` so recreating a failed
 // program from identical content IDs never shares `JSL` handles across instances.
@@ -475,6 +523,12 @@ export default function BlueprintWidgetHost(props) {
   });
   const [hops, setHops] = React.useState(DEFAULT_HOPS);
   const [cone, setCone] = React.useState("both");
+  const [panelOpen, setPanelOpen] = React.useState(readPersistedPanelOpen);
+  const [docTab, setDocTab] = React.useState(readPersistedDocTab);
+  const [linkedCard, setLinkedCard] = React.useState(null);
+  const linkedCardSeqRef = React.useRef(0);
+  const consumedLinkSeqRef = React.useRef(0);
+  const pendingLinkRef = React.useRef(false);
   const graphTheme = useVscodeTheme();
   const [renderedGraphTheme, setRenderedGraphTheme] = React.useState(graphTheme);
   const [refreshSeq, setRefreshSeq] = React.useState(0);
@@ -499,6 +553,7 @@ export default function BlueprintWidgetHost(props) {
     cursorDocVersionRef.current = undefined;
     lastFetchedGraphKeyRef.current = null;
     lastFetchedDocKeyRef.current = null;
+    pendingLinkRef.current = false;
   }
 
   // Per-URI processing and expected-version maps so events for A while viewing B are never dropped.
@@ -518,15 +573,19 @@ export default function BlueprintWidgetHost(props) {
     uri: "",
     serverGen: -1,
     programInstanceId: 0,
+    resolved: false,
     loading: true,
     error: null,
     view: null,
     theme: "light",
+    docVersion: -1,
+    selectionToken: -1,
   });
   const [previewState, setPreviewState] = React.useState({
     uri: "",
     serverGen: -1,
     programInstanceId: 0,
+    resolved: false,
     hasManualDoc: false,
     texPrelude: "",
     lastGood: null,
@@ -551,6 +610,7 @@ export default function BlueprintWidgetHost(props) {
 
   const invalidatePreviewSelection = React.useCallback(() => {
     selectionTokenRef.current += 1;
+    lastFetchedGraphKeyRef.current = null;
     setPreviewState((prev) =>
       prev.matchesSelection ? { ...prev, matchesSelection: false } : prev,
     );
@@ -562,6 +622,8 @@ export default function BlueprintWidgetHost(props) {
 
   React.useEffect(() => {
     editedAtRef.current = undefined;
+    pendingLinkRef.current = false;
+    setLinkedCard(null);
   }, [uri]);
 
   useClientNotificationEffect(
@@ -842,6 +904,16 @@ export default function BlueprintWidgetHost(props) {
   const activeVirError = currentVir ? virState.error : null;
 
   // 3. Document-level graph fetch (`graphView`).
+  const verifiedCursorVersion =
+    cursorState.ready && cursorState.uri === uri ? cursorState.docVersion : undefined;
+  cursorDocVersionRef.current = verifiedCursorVersion;
+  const targetDocVersion =
+    recordedExpectedVersion !== undefined && verifiedCursorVersion !== undefined
+      ? Math.max(recordedExpectedVersion, verifiedCursorVersion)
+      : recordedExpectedVersion !== undefined
+        ? recordedExpectedVersion
+        : verifiedCursorVersion;
+
   const fullGraph = hops === null;
   const effectiveFocus = fullGraph ? null : cursorState.focusLabel;
   const upstreamHops = fullGraph ? null : cone === "down" ? 0 : hops;
@@ -850,7 +922,7 @@ export default function BlueprintWidgetHost(props) {
     uri,
     serverGen,
     activeInstanceId,
-    cursorState.docVersion,
+    targetDocVersion ?? cursorState.docVersion,
     effectiveFocus,
     fullGraph,
     upstreamHops,
@@ -860,29 +932,33 @@ export default function BlueprintWidgetHost(props) {
   ]);
 
   React.useEffect(() => {
-    if (!optionVerified || activeInstanceId === 0) return;
+    if (!optionVerified || activeInstanceId === 0 || processing || stopped) return;
     if (lastFetchedGraphKeyRef.current === graphRequestKey) return;
     const ac = new AbortController();
+    const requestToken = selectionTokenRef.current;
+    // Clear cached key before starting a replacement fetch so aborting an in-flight
+    // transition (e.g. hops 2 -> 1 -> 2) never returns early with `loading: true`.
+    lastFetchedGraphKeyRef.current = null;
     setGraphState((prev) => {
       const sameScope =
         prev.uri === uri &&
         prev.serverGen === serverGen &&
         prev.programInstanceId === activeInstanceId;
-      if (!sameScope) {
-        // Clear last-fetched key alongside state so returning to a prior file always refetches.
-        lastFetchedGraphKeyRef.current = null;
-      }
       return {
         uri,
         serverGen,
         programInstanceId: activeInstanceId,
-        loading: !sameScope || prev.view === null,
+        resolved: sameScope ? prev.resolved : false,
+        loading: true,
         error: null,
         view: sameScope ? prev.view : null,
         theme: sameScope ? prev.theme : graphTheme,
+        docVersion: sameScope ? prev.docVersion : -1,
+        selectionToken: sameScope ? prev.selectionToken : -1,
       };
     });
     const requestedTheme = graphTheme;
+    const requestedVersion = targetDocVersion;
     rsRef.current
       .call(
         GRAPH_VIEW_RPC,
@@ -898,15 +974,25 @@ export default function BlueprintWidgetHost(props) {
       )
       .then((view) => {
         if (ac.signal.aborted) return;
-        lastFetchedGraphKeyRef.current = graphRequestKey;
+        const selectionStillLive = selectionTokenRef.current === requestToken;
+        const viewVersion = Number.isSafeInteger(view?.docVersion)
+          ? view.docVersion
+          : requestedVersion ?? cursorState.docVersion;
+        const versionMatches = requestedVersion === undefined || viewVersion === requestedVersion;
+        if (selectionStillLive && versionMatches) {
+          lastFetchedGraphKeyRef.current = graphRequestKey;
+        }
         setGraphState({
           uri,
           serverGen,
           programInstanceId: activeInstanceId,
+          resolved: true,
           loading: false,
           error: null,
           view,
           theme: requestedTheme,
+          docVersion: viewVersion,
+          selectionToken: selectionStillLive && versionMatches ? requestToken : -1,
         });
       })
       .catch((err) => {
@@ -921,38 +1007,43 @@ export default function BlueprintWidgetHost(props) {
             uri,
             serverGen,
             programInstanceId: activeInstanceId,
+            resolved: true,
             loading: false,
             error: mapRpcError(err).message,
             view: sameScope ? prev.view : null,
             theme: sameScope ? prev.theme : requestedTheme,
+            docVersion: sameScope ? prev.docVersion : -1,
+            selectionToken: -1,
           };
         });
       });
     return () => ac.abort();
-  }, [optionVerified, activeInstanceId, graphRequestKey]);
+  }, [optionVerified, activeInstanceId, processing, stopped, docEventSeq, graphRequestKey]);
 
   const scopedGraph =
     activeInstanceId !== 0 &&
     graphState.uri === uri &&
     graphState.serverGen === serverGen &&
     graphState.programInstanceId === activeInstanceId;
+  const graphSettled = stopped || (scopedGraph && graphState.resolved);
   const view = scopedGraph ? graphState.view : null;
   const viewTheme = scopedGraph ? graphState.theme : graphTheme;
   const viewThemeRef = React.useRef(viewTheme);
   viewThemeRef.current = viewTheme;
   const hasGraphNodes = view?.hasNodes === true;
-  React.useEffect(() => {
-    if (!hasGraphNodes) {
-      setRenderedGraphTheme((prev) => (prev === viewTheme ? prev : viewTheme));
-    }
-  }, [hasGraphNodes, viewTheme]);
-  const legendTheme = hasGraphNodes ? renderedGraphTheme : viewTheme;
   const graphError = scopedGraph ? graphState.error : null;
   const locs = view?.locs ?? EMPTY_LOCS;
   const locMap = React.useMemo(() => {
     const m = new Map();
-    for (const [label, loc] of locs) {
-      m.set(toDotDecodedKey(label), loc);
+    for (const loc of locs) {
+      if (!loc || typeof loc !== "object") continue;
+      if (typeof loc.label !== "string" || typeof loc.uri !== "string" || !loc.range) continue;
+      m.set(toDotDecodedKey(loc.label), {
+        label: loc.label,
+        publicLabel: typeof loc.publicLabel === "string" ? loc.publicLabel : loc.label,
+        uri: loc.uri,
+        range: loc.range,
+      });
     }
     return m;
   }, [locs]);
@@ -981,14 +1072,41 @@ export default function BlueprintWidgetHost(props) {
     [locMap],
   );
 
-  const onClickNode = React.useCallback(
-    (_ev, d) => {
-      if (!d || typeof d !== "object" || !("key" in d) || !locMap.has(d.key)) return;
-      const [targetUri, range] = locMap.get(d.key);
-      ec.revealLocation({ uri: targetUri, range });
-    },
-    [ec, locMap],
-  );
+  const handleTogglePanelOpen = React.useCallback((ev) => {
+    if (ev && ev.target !== ev.currentTarget) return;
+    const next = Boolean(ev?.currentTarget?.open);
+    writePersistedPanelOpen(next);
+    setPanelOpen(next);
+  }, []);
+  const handleSelectPreviewTab = React.useCallback(() => {
+    writePersistedDocTab("preview");
+    setDocTab("preview");
+  }, []);
+  const handleSelectGraphTab = React.useCallback(() => {
+    writePersistedDocTab("graph");
+    setDocTab("graph");
+  }, []);
+  const handleTabKeyDown = React.useCallback((ev) => {
+    const key = ev?.key;
+    const currentTab =
+      ev?.currentTarget?.getAttribute?.("data-vbp-tab") === "graph" ? "graph" : "preview";
+    let targetTab = null;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      targetTab = currentTab === "preview" ? "graph" : "preview";
+    } else if (key === "Home") {
+      targetTab = "preview";
+    } else if (key === "End") {
+      targetTab = "graph";
+    } else {
+      return;
+    }
+    ev.preventDefault?.();
+    writePersistedDocTab(targetTab);
+    setDocTab(targetTab);
+    const tablist = ev.currentTarget?.parentElement;
+    const nextBtn = tablist?.querySelector?.(`[data-vbp-tab="${targetTab}"]`);
+    nextBtn?.focus?.();
+  }, []);
 
   const handleSelectHops = React.useCallback((nextHops) => {
     setHops(nextHops === null || nextHops === undefined ? null : Number(nextHops));
@@ -1017,17 +1135,6 @@ export default function BlueprintWidgetHost(props) {
   }, []);
 
   // 4. Live Cast Manual preview fetch (`BlueprintWidget.previewDocument`).
-  // Reconcile edit-derived expected version with the verified cursor version so neither
-  // newer edits nor background version advances can become stale.
-  const verifiedCursorVersion =
-    cursorState.ready && cursorState.uri === uri ? cursorState.docVersion : undefined;
-  cursorDocVersionRef.current = verifiedCursorVersion;
-  const targetDocVersion =
-    recordedExpectedVersion !== undefined && verifiedCursorVersion !== undefined
-      ? Math.max(recordedExpectedVersion, verifiedCursorVersion)
-      : recordedExpectedVersion !== undefined
-        ? recordedExpectedVersion
-        : verifiedCursorVersion;
   const docRequestKey = JSON.stringify([
     uri,
     serverGen,
@@ -1063,6 +1170,7 @@ export default function BlueprintWidgetHost(props) {
         uri,
         serverGen,
         programInstanceId: activeInstanceId,
+        resolved: false,
         hasManualDoc: false,
         texPrelude: "",
         lastGood: null,
@@ -1111,6 +1219,7 @@ export default function BlueprintWidgetHost(props) {
             uri,
             serverGen,
             programInstanceId: activeInstanceId,
+            resolved: true,
             hasManualDoc: false,
             texPrelude: "",
             lastGood: null,
@@ -1139,6 +1248,7 @@ export default function BlueprintWidgetHost(props) {
               uri,
               serverGen,
               programInstanceId: activeInstanceId,
+              resolved: true,
               hasManualDoc: true,
               texPrelude: sameScope ? prev.texPrelude : "",
               lastGood: sameScope ? prev.lastGood : null,
@@ -1166,6 +1276,7 @@ export default function BlueprintWidgetHost(props) {
               uri,
               serverGen,
               programInstanceId: activeInstanceId,
+              resolved: true,
               hasManualDoc: true,
               texPrelude: sameScope ? prev.texPrelude : "",
               lastGood: sameScope ? prev.lastGood : null,
@@ -1240,6 +1351,7 @@ export default function BlueprintWidgetHost(props) {
             uri,
             serverGen,
             programInstanceId: activeInstanceId,
+            resolved: true,
             hasManualDoc: true,
             texPrelude: nextPrelude,
             lastGood,
@@ -1265,6 +1377,7 @@ export default function BlueprintWidgetHost(props) {
           if (!sameScope) return prev;
           return {
             ...prev,
+            resolved: true,
             status: prev.hasManualDoc
               ? { kind: "error", message: msg || "Could not load Blueprint preview." }
               : prev.status,
@@ -1301,7 +1414,24 @@ export default function BlueprintWidgetHost(props) {
     previewState.uri === uri &&
     previewState.serverGen === serverGen &&
     previewState.programInstanceId === activeInstanceId;
-  const hasManualDoc = scopedPreview && previewState.hasManualDoc;
+  const previewSettled = stopped || (scopedPreview && previewState.resolved);
+  const layoutSettled = previewSettled && graphSettled;
+  const hasManualDoc = layoutSettled && scopedPreview && previewState.hasManualDoc;
+  const graphWarnings = view?.warnings ?? EMPTY_WARNINGS;
+  const graphNotes = view?.notes ?? EMPTY_NOTES;
+  const showGraph =
+    layoutSettled &&
+    ((view !== null && (hasGraphNodes || graphWarnings.length > 0 || graphNotes.length > 0)) ||
+      graphError !== null);
+  const activeTab = hasManualDoc && showGraph ? (docTab ?? "preview") : "preview";
+  const graphMounted = panelOpen && showGraph && (!hasManualDoc || activeTab === "graph");
+
+  React.useEffect(() => {
+    if (!hasGraphNodes || !graphMounted) {
+      setRenderedGraphTheme((prev) => (prev === viewTheme ? prev : viewTheme));
+    }
+  }, [hasGraphNodes, graphMounted, viewTheme]);
+  const legendTheme = hasGraphNodes && graphMounted ? renderedGraphTheme : viewTheme;
 
   // 5. Cursor-local Blueprint Statement card for plain `.lean` files (`BlueprintWidget.cursorCard`).
   // Strictly bound to `(uri, serverGen, programInstanceId, label, snapEndPos, targetDocVersion, selectionToken)`
@@ -1457,6 +1587,7 @@ export default function BlueprintWidgetHost(props) {
   // cursor verification runs within the same declaration so user-collapsed disclosure state
   // is preserved, while gating interactive reveal and TeX prelude on `optionVerified`.
   const mountedCursorCard =
+    layoutSettled &&
     activeInstanceId !== 0 &&
     !hasManualDoc &&
     !processing &&
@@ -1516,6 +1647,48 @@ export default function BlueprintWidgetHost(props) {
     ],
   );
 
+  const onClickNode = React.useCallback(
+    (_ev, d) => {
+      if (!d || typeof d !== "object" || !("key" in d) || !locMap.has(d.key)) return;
+      if (processing || stopped || !optionVerified) return;
+      if (!scopedGraph || !view || graphState.loading) return;
+      if (graphState.selectionToken !== selectionTokenRef.current) return;
+      if (targetDocVersion !== undefined && graphState.docVersion !== targetDocVersion) return;
+      const entry = locMap.get(d.key);
+      if (
+        hasManualDoc &&
+        previewCurrent &&
+        previewLastGood &&
+        previewLastGood.selectionToken === selectionTokenRef.current &&
+        entry.uri === uri &&
+        findPreviewCardByLabel(sectionRef.current, entry.publicLabel)
+      ) {
+        pendingLinkRef.current = true;
+        writePersistedDocTab("preview");
+        setDocTab("preview");
+        setLinkedCard({ uri, label: entry.publicLabel, seq: ++linkedCardSeqRef.current });
+      }
+      ec.revealLocation({ uri: entry.uri, range: entry.range }).catch(() => {});
+    },
+    [
+      ec,
+      locMap,
+      processing,
+      stopped,
+      optionVerified,
+      scopedGraph,
+      view,
+      graphState.loading,
+      graphState.selectionToken,
+      graphState.docVersion,
+      targetDocVersion,
+      hasManualDoc,
+      previewCurrent,
+      previewLastGood,
+      uri,
+    ],
+  );
+
   React.useEffect(() => {
     if (!scopedPreview) return;
     const update = previewState.lastUpdate;
@@ -1537,6 +1710,11 @@ export default function BlueprintWidgetHost(props) {
   }, [scopedPreview, previewState.lastUpdate]);
 
   React.useEffect(() => {
+    if (!hasManualDoc || activeTab !== "preview") {
+      followedNodeRef.current = null;
+      return;
+    }
+    if (pendingLinkRef.current) return;
     const node = sectionRef.current?.querySelector("article .vir-verso-block-focused") ?? null;
     if (node === followedNodeRef.current) return;
     followedNodeRef.current = node;
@@ -1547,6 +1725,56 @@ export default function BlueprintWidgetHost(props) {
     );
     node.scrollIntoView({ block: "nearest" });
   });
+
+  React.useEffect(() => {
+    if (!linkedCard || linkedCard.uri !== uri || !hasManualDoc || activeTab !== "preview") {
+      pendingLinkRef.current = false;
+      return;
+    }
+    if (linkedCard.seq <= consumedLinkSeqRef.current) {
+      pendingLinkRef.current = false;
+      return;
+    }
+    const section = sectionRef.current;
+    if (!section) {
+      pendingLinkRef.current = false;
+      return;
+    }
+    const reqSeq = linkedCard.seq;
+    consumedLinkSeqRef.current = reqSeq;
+    pendingLinkRef.current = false;
+    const card = findPreviewCardByLabel(section, linkedCard.label);
+    if (!card) {
+      setLinkedCard((prev) => (prev?.seq === reqSeq ? null : prev));
+      return;
+    }
+    section.style.setProperty(
+      "--cast-shell-height",
+      `${headerRef.current?.offsetHeight ?? 0}px`,
+    );
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.setAttribute("data-vbp-linked", "true");
+    const addedTabIndex = !card.hasAttribute("tabindex");
+    if (addedTabIndex) {
+      card.setAttribute("tabindex", "-1");
+    }
+    card.focus?.({ preventScroll: true });
+    const clearHighlight = () => {
+      card.removeAttribute("data-vbp-linked");
+      if (addedTabIndex) {
+        card.removeAttribute("tabindex");
+      }
+    };
+    const timer = setTimeout(() => {
+      clearHighlight();
+      setLinkedCard((prev) => (prev?.seq === reqSeq ? null : prev));
+    }, 1800);
+    return () => {
+      clearTimeout(timer);
+      clearHighlight();
+      pendingLinkRef.current = false;
+    };
+  }, [linkedCard, uri, hasManualDoc, activeTab]);
 
   const handlePreviewDoubleClick = React.useCallback(
     (event) => {
@@ -1616,7 +1844,8 @@ export default function BlueprintWidgetHost(props) {
   }
 
   const activeSvgId = cursorState.currSvgId ?? cursorState.focusSvgId;
-  const centerOnVertex = cursorState.currLabel ? toDotDecodedKey(cursorState.currLabel) : undefined;
+  const centerLabel = cursorState.currLabel ?? cursorState.focusLabel;
+  const centerOnVertex = centerLabel ? toDotDecodedKey(centerLabel) : undefined;
   const reportJson = debug ? JSON.stringify(timingReport) : null;
   const previewStatusKind = stopped
     ? "error"
@@ -1633,6 +1862,60 @@ export default function BlueprintWidgetHost(props) {
         ? previewState.status.message
         : "";
 
+  const graphProps = {
+    panelId,
+    embedded: true,
+    optionVerified,
+    ready: cursorState.ready,
+    enabled: cursorState.enabled,
+    hops,
+    cone,
+    theme: legendTheme,
+    focusLabel: cursorState.focusLabel,
+    activeSvgId,
+    dot: view?.dot ?? "",
+    hasView: view !== null,
+    hasNodes: hasGraphNodes,
+    totalNodes: view?.totalNodes ?? 0,
+    shownNodes: view?.shownNodes ?? 0,
+    warnings: graphWarnings,
+    notes: graphNotes,
+    error: graphError,
+    centerOnVertex,
+    onSelectHops: handleSelectHops,
+    onSelectCone: handleSelectCone,
+    onRefresh: handleRefresh,
+    attributer,
+    onClickNode,
+    GraphvizDisplay,
+    Maximizable,
+  };
+  const previewProps = {
+    embedded: true,
+    optionVerified,
+    hasManualDoc,
+    cursorCard: mountedCursorCard ? cursorCardState.card : null,
+    onRevealLocation: handleRevealLocation,
+    statusKind: previewStatusKind,
+    statusMessage: previewStatusMessage,
+    onRetry: handleRefresh,
+    matchesSelection: previewCurrent,
+    followCursor,
+    debug,
+    highlightChanges,
+    onToggleFollowCursor: handleToggleFollowCursor,
+    onToggleDebug: handleToggleDebug,
+    onToggleHighlightChanges: handleToggleHighlightChanges,
+    onDoubleClick: handlePreviewDoubleClick,
+    sectionRef,
+    headerRef,
+    data: previewLastGood?.value ?? null,
+    previous: previewPreviousGood?.value ?? null,
+    cursorLine: followedCursor?.line ?? -1,
+    cursorCharacter: followedCursor?.character ?? -1,
+    reportJson,
+  };
+
   return e(
     WidgetErrorBoundary,
     { resetKey: `${uri}:${serverGen}:${activeInstanceId}` },
@@ -1645,56 +1928,24 @@ export default function BlueprintWidgetHost(props) {
             ? cursorCardState.texPrelude
             : "",
       },
-      e(activeShell.graphPanel, {
+      e(activeShell.blueprintPanel, {
         panelId,
         optionVerified,
-        ready: cursorState.ready,
-        enabled: cursorState.enabled,
-        hops,
-        cone,
-        theme: legendTheme,
-        focusLabel: cursorState.focusLabel,
-        activeSvgId,
-        dot: view?.dot ?? "",
-        hasView: view !== null,
-        hasNodes: view?.hasNodes === true,
-        totalNodes: view?.totalNodes ?? 0,
-        shownNodes: view?.shownNodes ?? 0,
-        warnings: view?.warnings ?? EMPTY_WARNINGS,
-        notes: view?.notes ?? EMPTY_NOTES,
-        error: graphError,
-        centerOnVertex,
-        onSelectHops: handleSelectHops,
-        onSelectCone: handleSelectCone,
-        onRefresh: handleRefresh,
-        attributer,
-        onClickNode,
-        GraphvizDisplay,
-        Maximizable,
-      }),
-      e(activeShell.previewPanel, {
-        optionVerified,
+        isOpen: panelOpen,
+        onToggleOpen: handleTogglePanelOpen,
         hasManualDoc,
-        cursorCard: mountedCursorCard ? cursorCardState.card : null,
-        onRevealLocation: handleRevealLocation,
-        statusKind: previewStatusKind,
-        statusMessage: previewStatusMessage,
-        onRetry: handleRefresh,
-        matchesSelection: previewCurrent,
-        followCursor,
-        debug,
-        highlightChanges,
-        onToggleFollowCursor: handleToggleFollowCursor,
-        onToggleDebug: handleToggleDebug,
-        onToggleHighlightChanges: handleToggleHighlightChanges,
-        onDoubleClick: handlePreviewDoubleClick,
-        sectionRef,
-        headerRef,
-        data: previewLastGood?.value ?? null,
-        previous: previewPreviousGood?.value ?? null,
-        cursorLine: followedCursor?.line ?? -1,
-        cursorCharacter: followedCursor?.character ?? -1,
-        reportJson,
+        showGraph,
+        hasCursorCard: mountedCursorCard,
+        hasGraphNodes,
+        shownNodes: view?.shownNodes ?? 0,
+        totalNodes: view?.totalNodes ?? 0,
+        focusLabel: cursorState.focusLabel,
+        activeTab,
+        onSelectPreview: handleSelectPreviewTab,
+        onSelectGraph: handleSelectGraphTab,
+        onTabKeyDown: handleTabKeyDown,
+        graphProps,
+        previewProps,
       }),
     ),
   );

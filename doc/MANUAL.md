@@ -2377,16 +2377,25 @@ prefixes with document-order block counts.
 
 ## Editor Infoview Graph and Live Preview
 
-Importing `VersoBlueprint` registers the collapsible Blueprint Infoview panels
-(`VersoBlueprint.Widget`), powered by Lean/VIR (`VersoBlueprintVir.Widget`) and
-`VersoCast`:
+Importing `VersoBlueprint` registers a single collapsible **Blueprint** Infoview
+panel (`VersoBlueprint.Widget`), powered by Lean/VIR (`VersoBlueprintVir.Widget`)
+and `VersoCast`:
 
+- **Unified Tabbed Panel**: On Verso `#doc (Manual)` Blueprint files with graph
+  nodes, the panel provides a `Preview | Graph` tab bar defaulting to `Preview`,
+  and persists both collapsed/expanded state and the selected tab across file
+  switches. On plain `.lean` files, the panel shows the local dependency graph
+  together with the cursor-local **Blueprint Statement** card whenever the cursor
+  sits on a `@[blueprint]` declaration.
 - **Blueprint Graph**: Moving the cursor inside an informal Blueprint block or
   a declaration marked with `@[blueprint]` focuses, highlights, and centers the
   corresponding node. Nodes with live or generated source locations are
-  clickable and reveal their source in the editor, node fills, edges, cluster
-  labels, and a collapsible legend adapt automatically to Light, Dark, and High
-  Contrast VS Code themes, and the panel can be maximized to the full viewport.
+  clickable and reveal their source in the editor; on `#doc (Manual)` files,
+  clicking a graph node whose statement or proof card lives in the current
+  document also switches to the `Preview` tab and scrolls to and highlights that
+  card. Node fills, edges, cluster labels, and a collapsible legend adapt
+  automatically to Light, Dark, and High Contrast VS Code themes, and the graph
+  can be maximized to the full viewport.
 - **Blueprint Preview & Statement Card**: On Verso `#doc (Manual)` Blueprint files, a live
   `VersoCast` preview panel renders the checked document directly in the
   Infoview with shared Blueprint statement/proof headers (kind, number when built,

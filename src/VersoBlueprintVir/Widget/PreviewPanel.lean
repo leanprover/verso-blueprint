@@ -133,6 +133,11 @@ def previewPanelCss : String := r#"
   border-left-color: var(--vscode-focusBorder, #007fd4);
   background: var(--vscode-editor-inactiveSelectionBackground, rgba(55, 148, 255, 0.14));
 }
+.vbp-live-preview-panel .vbp-card[data-vbp-linked="true"] {
+  border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, #007fd4));
+  box-shadow: 0 0 0 2px var(--vscode-focusBorder, #007fd4);
+  transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
 .vbp-card-header {
   display: flex;
   flex-wrap: wrap;
@@ -280,6 +285,7 @@ private def renderToggle
 def createPreviewPanel
     (bridge : PreviewBridge)
     (debugPanel : FunctionComponent Props) : RuntimeM (FunctionComponent Props) := do
+  let embeddedKey ← js#"embedded"
   let optionVerifiedKey ← js#"optionVerified"
   let hasManualDocKey ← js#"hasManualDoc"
   let statusKindKey ← js#"statusKind"
@@ -304,6 +310,7 @@ def createPreviewPanel
   let reportJsonKey ← js#"reportJson"
 
   FunctionComponent.ofLean fun props => do
+    let embedded ← readBool props embeddedKey false
     let hasManualDoc ← readBool props hasManualDocKey
     let optionVerified ← readBool props optionVerifiedKey
     let onRevealLocation ← Js.Object.get props onRevealLocationKey
@@ -317,6 +324,17 @@ def createPreviewPanel
         "onRevealLocation" := onRevealLocation
       }
       let cardEl ← Node.functionComponent (JsHandleView.unsafeCast bridge.cursorCardView) cardViewProps (← Js.Array.empty)
+      if embedded then
+        let containerProps ← js%{
+          "className" := (← js#"vbp-live-preview-panel vbp-cursor-card-panel vbp-live-preview-embedded")
+        }
+        return ← jsx%{
+          <div @props={containerProps}>
+            <style key="preview-css">{Node.text (← JsValue.ofString previewPanelCss)}</style>
+            <div key="cursor-heading" className="vbp-cursor-card-heading">{ProofWidgets.Html.text "Blueprint Statement"}</div>
+            {pure cardEl}
+          </div>
+        }
       let detailsProps ← js%{
         "open" := (← JsValue.ofBool true),
         "hidden" := (← JsValue.ofBool (!optionVerified)),
@@ -421,6 +439,16 @@ def createPreviewPanel
       "data-cast-preview-current" := (← JsValue.ofBool matchesSelection),
       "onDoubleClick" := (← Js.Object.get props onDoubleClickKey)
     }
+    if embedded then
+      let containerProps ← js%{
+        "className" := (← js#"vbp-live-preview-panel vbp-live-preview-embedded")
+      }
+      return ← jsx%{
+        <div @props={containerProps}>
+          <style key="preview-css">{Node.text (← JsValue.ofString previewPanelCss)}</style>
+          <section @props={sectionProps}>{Js.Array.ofArray sectionChildren}</section>
+        </div>
+      }
     let detailsProps ← js%{
       "open" := (← JsValue.ofBool true),
       "hidden" := (← JsValue.ofBool (!optionVerified)),

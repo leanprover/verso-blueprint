@@ -82,6 +82,7 @@ lean_lib VersoBlueprintVirWidgetProgram where
     `VersoBlueprintVir.Widget.Renderer,
     `VersoBlueprintVir.Widget.GraphPanel,
     `VersoBlueprintVir.Widget.PreviewPanel,
+    `VersoBlueprintVir.Widget.BlueprintPanel,
     `VersoBlueprintVir.Widget.Program
   ]
 

@@ -933,6 +933,253 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
     assert.doesNotMatch(unsafeHtml, /display:none/, "unsafe SVG id must be rejected from CSS");
     assert.match(unsafeHtml, /aria-label="Dependency direction"[^>]*><button[^>]*disabled=""/, "All mode disables direction buttons instead of reflowing");
     assert.match(unsafeHtml, /data-stub-height="200px"/, "expected 2-node graph height of 200px");
+
+    // Unified BlueprintPanel tests: `#doc` tabbed mode (Preview default + Graph tab),
+    // `#doc` without graph, plain `.lean` Graph + Statement card, and collapsed state.
+    assert.equal(typeof shell.blueprintPanel, "function");
+    const decodedDoc = shell.decodePreview({
+      uri: "file:///tmp/TabbedDoc.lean",
+      version: 1,
+      hasErrors: false,
+      documentJson: JSON.stringify(sampleBlueprintPart),
+      sourceMapJson: JSON.stringify({ entries: [] }),
+      nodeHeadersJson: "[]",
+    });
+    assert.equal(decodedDoc.ok, true);
+    const decodedCard = shell.decodeCursorCard({
+      uri: "file:///tmp/Plain.lean",
+      version: 1,
+      headerJson: JSON.stringify({
+        label: "thm:sample",
+        kind: "theorem",
+        numberText: "1.2",
+        captionText: null,
+        proofOf: null,
+        statementLocation: null,
+        decls: [],
+        proofDecls: [],
+      }),
+      statementDocumentJson: null,
+    });
+    assert.equal(decodedCard.ok, true);
+
+    const commonGraphProps = {
+      panelId: "vbp-lg-tab",
+      embedded: true,
+      optionVerified: true,
+      ready: true,
+      enabled: true,
+      hops: 2,
+      cone: "both",
+      theme: "dark",
+      focusLabel: "«thm:sample»",
+      activeSvgId: "bp_node_1",
+      dot: "digraph { a -> b }",
+      hasView: true,
+      hasNodes: true,
+      totalNodes: 4,
+      shownNodes: 2,
+      warnings: [],
+      notes: [],
+      error: null,
+      centerOnVertex: undefined,
+      onSelectHops: () => {},
+      onSelectCone: () => {},
+      onRefresh: () => {},
+      attributer: () => {},
+      onClickNode: () => {},
+      GraphvizDisplay: StubGraphviz,
+      Maximizable: StubMaximizable,
+    };
+    const commonPreviewProps = {
+      embedded: true,
+      optionVerified: true,
+      hasManualDoc: true,
+      cursorCard: null,
+      onRevealLocation: () => {},
+      statusKind: "ready",
+      statusMessage: "",
+      onRetry: () => {},
+      matchesSelection: true,
+      followCursor: true,
+      debug: false,
+      highlightChanges: false,
+      onToggleFollowCursor: () => {},
+      onToggleDebug: () => {},
+      onToggleHighlightChanges: () => {},
+      onDoubleClick: () => {},
+      sectionRef: null,
+      headerRef: null,
+      data: decodedDoc.value,
+      previous: null,
+      cursorLine: -1,
+      cursorCharacter: -1,
+      reportJson: null,
+    };
+
+    const docPreviewDefaultHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-1",
+        optionVerified: true,
+        isOpen: true,
+        onToggleOpen: () => {},
+        hasManualDoc: true,
+        showGraph: true,
+        hasCursorCard: false,
+        hasGraphNodes: true,
+        shownNodes: 2,
+        totalNodes: 4,
+        focusLabel: "«thm:sample»",
+        activeTab: "preview",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: commonPreviewProps,
+      }),
+    );
+    assert.match(docPreviewDefaultHtml, /class="vbp-blueprint-panel"/);
+    assert.match(docPreviewDefaultHtml, /role="tablist"/);
+    assert.match(docPreviewDefaultHtml, /data-vbp-tab="preview"[^>]*>Preview<\/button>/);
+    assert.match(docPreviewDefaultHtml, /aria-selected="true"[^>]*data-vbp-tab="preview"/);
+    assert.match(docPreviewDefaultHtml, /aria-selected="false"[^>]*data-vbp-tab="graph"[^>]*>Graph \(2\/4\)<\/button>/);
+    assert.match(docPreviewDefaultHtml, /id="vbp-bp-1-panel-graph" role="tabpanel" aria-labelledby="vbp-bp-1-tab-graph" hidden=""/, "Graph tabpanel wrapper stays mounted so aria-controls is always valid");
+    assert.match(docPreviewDefaultHtml, /\[data-vbp-linked="true"\]/, "PreviewPanel CSS must style data-vbp-linked attribute directly");
+    assert.match(docPreviewDefaultHtml, /◎ thm:sample/);
+    assert.match(docPreviewDefaultHtml, /Test Blueprint Chapter/);
+    assert.doesNotMatch(docPreviewDefaultHtml, /data-stub-dot="digraph/, "GraphvizDisplay must not mount while Preview tab is active");
+
+    const docGraphTabHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-2",
+        optionVerified: true,
+        isOpen: true,
+        onToggleOpen: () => {},
+        hasManualDoc: true,
+        showGraph: true,
+        hasCursorCard: false,
+        hasGraphNodes: true,
+        shownNodes: 2,
+        totalNodes: 4,
+        focusLabel: "«thm:sample»",
+        activeTab: "graph",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: commonPreviewProps,
+      }),
+    );
+    assert.match(docGraphTabHtml, /aria-selected="true"[^>]*data-vbp-tab="graph"/);
+    assert.match(docGraphTabHtml, /aria-labelledby="vbp-bp-2-tab-preview" hidden=""/, "Preview tabpanel stays mounted while hidden");
+    assert.match(docGraphTabHtml, /class="vbp-live-graph-panel vbp-live-graph-embedded"/);
+    assert.match(docGraphTabHtml, /data-vbp-graph-summary="Blueprint Graph \(2 \/ 4 nodes\)"/);
+    assert.match(docGraphTabHtml, /data-stub-dot="digraph/);
+
+    const docNoGraphHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-3",
+        optionVerified: true,
+        isOpen: true,
+        onToggleOpen: () => {},
+        hasManualDoc: true,
+        showGraph: false,
+        hasCursorCard: false,
+        hasGraphNodes: false,
+        shownNodes: 0,
+        totalNodes: 0,
+        focusLabel: null,
+        activeTab: "preview",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: commonPreviewProps,
+      }),
+    );
+    assert.doesNotMatch(docNoGraphHtml, /role="tablist"/, "#doc without graph omits redundant tab bar");
+    assert.match(docNoGraphHtml, /Blueprint Preview/);
+
+    const docGraphCollapsedHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-2c",
+        optionVerified: true,
+        isOpen: false,
+        onToggleOpen: () => {},
+        hasManualDoc: true,
+        showGraph: true,
+        hasCursorCard: false,
+        hasGraphNodes: true,
+        shownNodes: 2,
+        totalNodes: 4,
+        focusLabel: "«thm:sample»",
+        activeTab: "graph",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: commonPreviewProps,
+      }),
+    );
+    assert.doesNotMatch(docGraphCollapsedHtml, /data-stub-dot="digraph/, "collapsed tabbed panel must not mount GraphvizDisplay");
+
+    const plainLeanOpenHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-4-open",
+        optionVerified: true,
+        isOpen: true,
+        onToggleOpen: () => {},
+        hasManualDoc: false,
+        showGraph: true,
+        hasCursorCard: true,
+        hasGraphNodes: true,
+        shownNodes: 2,
+        totalNodes: 4,
+        focusLabel: "«thm:sample»",
+        activeTab: "preview",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: {
+          ...commonPreviewProps,
+          hasManualDoc: false,
+          cursorCard: decodedCard.value,
+        },
+      }),
+    );
+    assert.doesNotMatch(plainLeanOpenHtml, /role="tablist"/, "plain .lean mode shows Graph and Statement card together without tabs");
+    assert.match(plainLeanOpenHtml, /data-stub-dot="digraph/, "open plain .lean mode mounts embedded Graph");
+    assert.match(plainLeanOpenHtml, /class="vbp-cursor-card-heading">Blueprint Statement<\/div>/, "open plain .lean mode mounts embedded Statement card");
+
+    const plainLeanCollapsedHtml = renderToStaticMarkup(
+      React.createElement(shell.blueprintPanel, {
+        panelId: "vbp-bp-4",
+        optionVerified: true,
+        isOpen: false,
+        onToggleOpen: () => {},
+        hasManualDoc: false,
+        showGraph: true,
+        hasCursorCard: true,
+        hasGraphNodes: true,
+        shownNodes: 2,
+        totalNodes: 4,
+        focusLabel: "«thm:sample»",
+        activeTab: "preview",
+        onSelectPreview: () => {},
+        onSelectGraph: () => {},
+        onTabKeyDown: () => {},
+        graphProps: commonGraphProps,
+        previewProps: {
+          ...commonPreviewProps,
+          hasManualDoc: false,
+          cursorCard: decodedCard.value,
+        },
+      }),
+    );
+    assert.doesNotMatch(plainLeanCollapsedHtml, /<details open="" class="vbp-blueprint-panel"/, "collapsed state omits open attribute");
+    assert.doesNotMatch(plainLeanCollapsedHtml, /data-stub-dot="digraph/, "collapsed plain .lean mode must not mount GraphvizDisplay");
+    assert.match(plainLeanCollapsedHtml, /class="vbp-cursor-card-heading">Blueprint Statement<\/div>/, "plain .lean mode keeps Statement card");
   } finally {
     program.dispose();
   }

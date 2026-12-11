@@ -364,6 +364,7 @@ private def renderGraphLegend (theme : VersoBlueprint.GraphTheme) : ReactM Node 
 /-- Native React `FunctionComponent` rendering the full `BlueprintGraph` Infoview panel. -/
 def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let panelIdKey ← js#"panelId"
+  let embeddedKey ← js#"embedded"
   let optionVerifiedKey ← js#"optionVerified"
   let readyKey ← js#"ready"
   let enabledKey ← js#"enabled"
@@ -560,6 +561,18 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
 
     let css := graphPanelCss ++ scopedFocusCss panelId activeSvgId?
     let summaryText := if countStr.isEmpty then "Blueprint Graph" else s!"Blueprint Graph ({countStr})"
+    let embedded ← readBoolProp props embeddedKey false
+    if embedded then
+      let containerProps ← js%{
+        "className" := (← js#"vbp-live-graph-panel vbp-live-graph-embedded"),
+        "data-vbp-graph-summary" := (← JsValue.ofString summaryText)
+      }
+      return ← jsx%{
+        <div @props={containerProps}>
+          <style key="css">{Node.text (← JsValue.ofString css)}</style>
+          {Js.Array.ofArray bodyChildren}
+        </div>
+      }
     let detailsProps ← js%{
       "open" := (← JsValue.ofBool true),
       "hidden" := (← JsValue.ofBool (!optionVerified)),

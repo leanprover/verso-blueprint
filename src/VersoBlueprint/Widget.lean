@@ -97,7 +97,7 @@ private def findCursorLabelCore (env : Lean.Environment) (infoTree : Elab.InfoTr
       | .ofCustomInfo ⟨stx, data⟩ => do
         let nodeInfo ← data.get? Data.NodeInfo
         guard (!requireDecl || nodeInfo.decl?.isSome)
-        guard (stx.getRange?.map (·.contains utf8Pos) |>.getD false)
+        guard (stx.getRange?.map (fun r => r.start ≤ utf8Pos && utf8Pos ≤ r.stop) |>.getD false)
         pure nodeInfo
       | _ => none).head?
   /- Info nodes for a `@[blueprint]` attribute are placed on the attribute's syntax only,
@@ -393,16 +393,33 @@ structure GraphViewParams where
   theme : Option VersoBlueprint.GraphTheme := none
 deriving FromJson, ToJson
 
+/-- Canonical public display label for a Blueprint node `Name`, matching `Renderer.lean`. -/
+def publicNodeLabel (label : Name) : String :=
+  let raw := label.toString (escape := false)
+  if raw.startsWith "«" && raw.endsWith "»" && raw.length ≥ 2 then
+    ((raw.drop 1).dropEnd 1).toString
+  else
+    raw
+
+/-- Clickable node location entry returned by `BlueprintGraph.graphView`. -/
+structure GraphNodeLoc where
+  label : Name
+  publicLabel : String
+  uri : Lsp.DocumentUri
+  range : Lsp.Range
+deriving FromJson, ToJson
+
 /-- Rendered Blueprint graph view returned by `BlueprintGraph.graphView`. -/
 structure GraphView where
   dot : String := ""
-  locs : Array (Name × (Lsp.DocumentUri × Lsp.Range)) := #[]
+  locs : Array GraphNodeLoc := #[]
   warnings : Array String := #[]
   notes : Array GraphNote := #[]
   hasNodes : Bool := false
   totalNodes : Nat := 0
   shownNodes : Nat := 0
   focusInGraph : Bool := false
+  docVersion : Nat := 0
 deriving FromJson, ToJson
 
 private structure GraphCacheKey where
@@ -505,7 +522,8 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
           else
             cached.model
     let locs := viewModel.nodes.filterMap fun node =>
-      (cached.locations.get? node.label).map fun loc => (node.label, loc)
+      (cached.locations.get? node.label).map fun (uri, range) =>
+        { label := node.label, publicLabel := publicNodeLabel node.label, uri, range }
     let dot := viewModel.toDotWith { direction := .TB }
       (style := { bgcolor := "transparent", theme := params.theme.getD .light }) (includeLinks := false)
     {
@@ -519,12 +537,27 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
       focusInGraph
     }
 
+/-- Snapshot selection predicate for cursor-anchored widget RPCs:
+- Inside the document (`utf8Pos < sourceEndPos`), require strict `snapEndPos > utf8Pos` so cursor
+  position `(line, 0)` at the start of a command/block selects that command's snapshot instead of
+  the preceding command's trailing boundary.
+- At exact EOF (`utf8Pos ≥ sourceEndPos`), use inclusive `snapEndPos ≥ utf8Pos` so files without a
+  trailing newline select the final substantive declaration/block snapshot instead of the empty
+  terminal EOI snapshot. -/
+def snapshotMatchesCursor
+    (sourceEndPos utf8Pos snapEndPos : String.Pos.Raw) (isAtEnd : Bool) : Bool :=
+  if utf8Pos ≥ sourceEndPos then
+    snapEndPos ≥ utf8Pos || isAtEnd
+  else
+    snapEndPos > utf8Pos || isAtEnd
+
 /-- Fast cursor-local RPC: resolves the Blueprint label at `pos` using only `snapHere`. -/
 @[server_rpc_method]
 def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTask CursorInfo) := do
   let doc ← RequestM.readDoc
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     let enabled := widgetEnabled opts
@@ -543,7 +576,8 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
 def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask GraphView) := do
   let doc ← RequestM.readDoc
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     if !widgetEnabled opts then
@@ -594,7 +628,7 @@ def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask 
             liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
               graphCacheRef.set (some (key, model))
             pure model
-        return projectGraphView cached params
+        return { projectGraphView cached params with docVersion := doc.meta.version }
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
 structure VirWidgetManifest where
@@ -1245,7 +1279,8 @@ def BlueprintWidget.previewDocument (params : PreviewDocumentParams) :
     unless expected == doc.meta.version do
       throw .fileChanged
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     if !widgetEnabled opts then
@@ -1318,7 +1353,8 @@ def BlueprintWidget.cursorCard (params : CursorCardParams) :
     unless expected == doc.meta.version do
       throw .fileChanged
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     if !widgetEnabled opts then
