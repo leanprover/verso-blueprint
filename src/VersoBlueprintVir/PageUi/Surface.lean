@@ -7,6 +7,7 @@ module
 
 public import VersoBlueprintRuntime.PopupState
 public import VersoBlueprintVir.PageUi.Placement
+public import Vir.React
 
 public section
 
@@ -253,6 +254,7 @@ structure PreviewSurface where
   defaultBehavior : PanelBehavior
   placementOpts : PlacementOptions
   behaviorRef : RuntimeRef PanelBehavior
+  reactRootRef : RuntimeRef (Option Lean.Vir.React.Root)
   onClose : DomM Unit
 
 def PreviewSurface.isOpen (s : PreviewSurface) : DomM Bool :=
@@ -278,7 +280,13 @@ def PreviewSurface.setSource (s : PreviewSurface) (source? : Option Element) : D
 def PreviewSurface.clearChrome (s : PreviewSurface) : DomM Unit :=
   s.setSource none
 
+def PreviewSurface.unmountReact (s : PreviewSurface) : DomM Unit := do
+  if let some root ← s.reactRootRef.get then
+    s.reactRootRef.set none
+    Lean.Vir.React.Root.unmount root
+
 def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
+  s.unmountReact
   setHidden s.panel true
   setText s.title ""
   clearChildren s.body
@@ -311,6 +319,7 @@ def PreviewSurface.showContent (s : PreviewSurface)
   if html.isEmpty then
     s.hideContent
     return false
+  s.unmountReact
   setText s.title heading
   s.setSource (source? <|> anchor?)
   let opts ← match renderOpts? with
@@ -321,11 +330,53 @@ def PreviewSurface.showContent (s : PreviewSurface)
   s.position anchor? (some behavior)
   return true
 
+def PreviewSurface.showReactNode (s : PreviewSurface)
+    (heading : String)
+    (node : @& Lean.Vir.React.Node)
+    (anchor? : Option Element)
+    (source? : Option Element := none)
+    (behavior? : Option PanelBehavior := none) : DomM Bool := do
+  let behavior ← match behavior? with
+    | some b => s.setBehavior b
+    | none => s.behaviorRef.get
+  setText s.title heading
+  s.setSource (source? <|> anchor?)
+  let root ← match ← s.reactRootRef.get with
+    | some existing => pure existing
+    | none =>
+      clearChildren s.body
+      let created ← Lean.Vir.React.Root.create s.body
+      s.reactRootRef.set (some created)
+      pure created
+  Lean.Vir.React.Root.render root node
+  setHidden s.panel false
+  s.position anchor? (some behavior)
+  return true
+
+def PreviewSurface.replaceBodyReact (s : PreviewSurface)
+    (heading : String)
+    (node : @& Lean.Vir.React.Node)
+    (source? : Option Element := none)
+    (updateSource : Bool := false) : DomM Unit := do
+  setText s.title heading
+  if updateSource then
+    s.setSource source?
+  let root ← match ← s.reactRootRef.get with
+    | some existing => pure existing
+    | none =>
+      clearChildren s.body
+      let created ← Lean.Vir.React.Root.create s.body
+      s.reactRootRef.set (some created)
+      pure created
+  Lean.Vir.React.Root.render root node
+  setHidden s.panel false
+
 def PreviewSurface.replaceBody (s : PreviewSurface)
     (heading html : String)
     (source? : Option Element := none)
     (updateSource : Bool := false)
     (renderOpts? : Option Js.Any := none) : DomM Unit := do
+  s.unmountReact
   setText s.title heading
   if updateSource then
     s.setSource source?
@@ -359,6 +410,7 @@ def createPreviewSurface
   let rawPlacement ← getAttrTrimmed panel "data-bp-preview-placement"
   let initialBehavior := PanelBehavior.make rawMode rawPlacement defaultBehavior.mode defaultBehavior.placement
   let behaviorRef ← RuntimeRef.new initialBehavior
+  let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
   let surfaceRef ← RuntimeRef.new (none : Option PreviewSurface)
   let dismissAction : DomM Unit := do
     match onClose? with
@@ -368,7 +420,7 @@ def createPreviewSurface
         surf.hideContent
   let surf : PreviewSurface := {
     bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
-    defaultEyebrow, defaultBehavior, placementOpts, behaviorRef
+    defaultEyebrow, defaultBehavior, placementOpts, behaviorRef, reactRootRef
     onClose := dismissAction
   }
   surfaceRef.set (some surf)

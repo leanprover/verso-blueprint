@@ -404,7 +404,7 @@ Reference to an external declaration mentioned by a blueprint node.
 {lit}`written` preserves the user spelling, while {lit}`canonical` is scope-erased for
 environment lookup and duplicate detection. Declaration names are Lean-owned;
 Blueprint label policies must not rewrite them. Rendered HTML fragments live in the
-canonical `RenderExternalDeclHtml` store keyed by `canonical`, not on this record.
+canonical `RenderExternalDeclSnippets` store keyed by `canonical`, not on this record.
 -/
 structure ExternalRef where
   written : Name
@@ -438,7 +438,7 @@ structure ExternalRef where
   /--
   Snapshot of any external declaration rendering error observed at registration.
   `none` means rendering succeeded (or has not failed); the rendered fragment
-  itself lives in the canonical `RenderExternalDeclHtml` store keyed by `canonical`.
+  itself lives in the canonical `RenderExternalDeclSnippets` store keyed by `canonical`.
   -/
   renderError? : Option Informal.ExternalDeclRenderError := none
 deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote

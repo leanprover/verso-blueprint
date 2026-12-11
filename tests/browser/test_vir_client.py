@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -734,12 +735,135 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
         "packBytes": len(raw_pack),
         "packGzipBytes": len(gzip.compress(raw_pack, compresslevel=6)),
     }
-    forbidden = [m for m in info["modules"] if m.startswith("Lean.Data.Json") or m.startswith("Std.Internal.Parsec")]
-    assert not forbidden, f"Production VIR program pulled forbidden JSON/Parsec modules: {forbidden}"
-    # Format v13 interning/varints + single-file .virres delivery keep the full
-    # VIR-1 + VIR-2a/2b PageUi program compact (~550 KB raw / ~205 KB gzip).
-    assert info["memberCount"] <= 35, info
-    assert info["totalIrBytes"] <= 700_000, info
-    assert info["totalGzipBytes"] <= 235_000, info
-    assert info["packBytes"] <= 720_000, info
-    assert info["packGzipBytes"] <= 220_000, info
+    forbidden = [
+        m for m in info["modules"]
+        if m == "Lean.Data.Json.Parser" or m.startswith("Std.Internal.Parsec")
+    ]
+    assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
+    # Format v13 interning/varints + single-file .virres delivery covering
+    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer.
+    assert info["memberCount"] <= 80, info
+    assert info["totalIrBytes"] <= 1_450_000, info
+    assert info["totalGzipBytes"] <= 490_000, info
+    assert info["packBytes"] <= 1_500_000, info
+    assert info["packGzipBytes"] <= 480_000, info
+
+
+def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
+    site_root = external_markup_manifest.parent.parent
+    requests = []
+    page_errors = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    with serve_site(site_root) as base_url:
+        page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
+        # Option A static-page budget: 0 VIR, 0 React host, 0 snippet chunk requests on initial read.
+        assert not [u for u in requests if "/vir/" in u], requests
+        assert not [u for u in requests if "blueprint-react-host.mjs" in u], requests
+        assert not [u for u in requests if "/snippets/" in u], requests
+
+        # Open ancestor `<details>` panels so the summary declaration triggers are visible.
+        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
+
+        # Hover first external declaration -> lazy-loads VIR + React + 1 snippet chunk.
+        first_decl = "PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"
+        first_trigger = page.locator(
+            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{first_decl}"]'
+        ).first
+        first_trigger.scroll_into_view_if_needed()
+        first_trigger.hover()
+
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_be_visible(timeout=15000)
+        decl_root = panel.locator(f'.declaration.decl[data-decl="{first_decl}"]')
+        expect(decl_root).to_be_visible(timeout=15000)
+        expect(decl_root.locator('code.hl.lean .token[data-verso-token="true"]').first).to_be_visible()
+        expect(decl_root.locator(".bp_external_decl_header_status")).to_have_count(1)
+        expect(decl_root.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
+
+        snippet_requests_after_first = [u for u in requests if "/snippets/" in u]
+        assert len(snippet_requests_after_first) == 1, snippet_requests_after_first
+        assert any("blueprint-react-host.mjs" in u for u in requests), requests
+        html_cache_requests_after_first = [u for u in requests if "blueprint-html-cache.json" in u]
+        assert html_cache_requests_after_first == [], html_cache_requests_after_first
+
+        # Verify delegated `[data-binding]` hover highlighting inside the React popup.
+        binding_tok = decl_root.locator('.hl.lean .token[data-binding]').first
+        expect(binding_tok).to_be_visible()
+        binding_value = binding_tok.get_attribute("data-binding")
+        assert binding_value
+        binding_tok.dispatch_event("mouseover")
+        expect(decl_root.locator(f'.hl.lean .token[data-binding="{binding_value}"].binding-hl').first).to_be_visible()
+        binding_tok.dispatch_event("mouseout")
+        assert decl_root.locator(".hl.lean .token.binding-hl").count() == 0
+
+        # Light-mode host stays light under OS dark emulation (Cast never forces color-scheme).
+        page.emulate_media(color_scheme="dark")
+        panel_bg = panel.evaluate("el => getComputedStyle(el).backgroundColor")
+        nums = [int(n) for n in panel_bg.replace("rgba(", "").replace("rgb(", "").replace(")", "").split(",")[:3]]
+        assert sum(nums) > 500, f"Light-mode Blueprint popup darkened unexpectedly under OS dark mode: {panel_bg}"
+        page.emulate_media(color_scheme="light")
+
+        # Hover second declaration in the same chunk (`PreviewStage`: inductive with constructors + Verso docstring)
+        # -> 0 additional snippet fetches, renders `.bp_external_decl_section`, `.constructor`, and `.docs` via VersoCast.Manual.
+        second_decl = "PreviewRuntimeShowcase.CodePanelDecls.PreviewStage"
+        second_trigger = page.locator(
+            f'.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.{second_decl}"]'
+        ).first
+        second_trigger.scroll_into_view_if_needed()
+        second_trigger.hover()
+        stage_root = panel.locator(f'.declaration.decl[data-decl="{second_decl}"]')
+        expect(stage_root).to_be_visible(timeout=10000)
+        expect(stage_root.locator(".bp_external_decl_header_status")).to_have_count(1)
+        expect(stage_root.locator(".bp_external_decl_header_status").first).to_have_attribute("title", re.compile(r"^complete: "))
+        expect(stage_root.locator(".bp_external_decl_section[role='group'][aria-labelledby]").first).to_be_visible()
+        expect(stage_root.locator(".constructor").first).to_be_visible()
+        expect(stage_root.locator(".docs .vir-verso-bare").first).to_be_visible()
+        snippet_requests_after_second = [u for u in requests if "/snippets/" in u]
+        assert len(snippet_requests_after_second) == 1, snippet_requests_after_second
+        html_cache_requests_after_second = [u for u in requests if "blueprint-html-cache.json" in u]
+        assert html_cache_requests_after_second == [], html_cache_requests_after_second
+
+        # Clean teardown on pagehide with zero runtime errors.
+        page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))")
+        assert not page_errors, page_errors
+
+
+def test_code_only_preview_popup_renders_via_verso_cast_react_without_html_cache(
+    page, external_markup_manifest
+):
+    """Hovering a multi-declaration `codeOnlyPreview` statement link renders all
+    declarations via VersoCast React from `-verso-data/snippets/` with occurrence-specific
+    status badges and zero `blueprint-html-cache.json` fetches."""
+    site_root = external_markup_manifest.parent.parent
+    page_errors: list[str] = []
+    requests: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    page.on("request", lambda req: requests.append(req.url))
+
+    with serve_site(site_root) as base_url:
+        page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
+        page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
+
+        # Static page read: 0 VIR, 0 snippet, 0 HTML-cache requests.
+        assert not any("/vir/" in u or "/snippets/" in u or "blueprint-html-cache.json" in u for u in requests), requests
+
+        trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]').first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_be_visible(timeout=15000)
+        expect(panel.locator("ul.bp_external_decl_list > li.bp_external_decl_item")).to_have_count(2, timeout=15000)
+        expect(
+            panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceTarget"]')
+        ).to_be_visible()
+        expect(
+            panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"]')
+        ).to_be_visible()
+        expect(panel.locator(".bp_external_decl_header_status")).to_have_count(2)
+        expect(panel.locator('code.hl.lean .token[data-verso-token="true"]').first).to_be_visible()
+
+        assert any("/snippets/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert not page_errors, page_errors

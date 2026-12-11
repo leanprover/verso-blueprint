@@ -70,7 +70,11 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     Informal.registerExternalRef {} (System.FilePath.mk ".") { written := name, canonical := name }
   let htmlOf (env : Environment) (ref : ExternalRef) : String :=
     if ref.renderError?.isSome then ""
-    else (Informal.externalDeclHtmlLookup? env ref.canonical).map (·.html) |>.getD ""
+    else
+      match Informal.externalDeclSnippetPairLookup? env ref.canonical with
+      | some (exports, snippet) =>
+        (Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet).render
+      | none => ""
   let thmRef ← register `PrivateSorryBoundary.completeBridge
   let defRef ← register `PrivateSorryBoundary.hiddenDef
   let opaqueRef ← register `PrivateSorryBoundary.hiddenOpaque
@@ -137,7 +141,11 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
   let envAfter ← getEnv
   let opaqueHtml :=
     if opaqueRef.renderError?.isSome then ""
-    else (Informal.externalDeclHtmlLookup? envAfter opaqueRef.canonical).map (·.html) |>.getD ""
+    else
+      match Informal.externalDeclSnippetPairLookup? envAfter opaqueRef.canonical with
+      | some (exports, snippet) =>
+        (Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet).render
+      | none => ""
   return isOpaque &&
     ConstantInfo.originalKind env opaqueInfo == some .opaque &&
     (match ConstantInfo.blueprintBodyAccess env opaqueInfo with | .available _ => true | _ => false) &&

@@ -700,6 +700,10 @@ private def externalMarkupModuleMjs : String := include_str "Commands/preview-ru
 
 private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-client.mjs"
 
+private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
+
+private def previewRuntimeSnippetsModuleMjs : String := include_str "Commands/preview-runtime-snippets.mjs"
+
 private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
 
 private def previewRuntimeModules : Array (String × String) := #[
@@ -709,9 +713,11 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
+  ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
+  ("blueprint-react-host.mjs", reactHostModuleMjs),
   ("manifest-resolver.mjs", manifestResolverModuleMjs)
 ]
 
@@ -2249,13 +2255,13 @@ private def externalDeclsFromLeanPreviewKeys
     | some { source := .externalDecl decl, .. } => some decl
     | _ => none
 
-/-- Resolve missing canonical external-declaration HTML fragments into explicit
+/-- Resolve missing canonical external-declaration snippet payloads into explicit
 render-error diagnostics before emitting manifest `codeData`. -/
 private def resolveManifestCodeRenderErrors (state : TraverseState)
     (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
-  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+  let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state
   { code with
-    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError lookupHtml) }
+    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError hasSnippet) }
 
 private def blockCodeData?
     (state : TraverseState)
