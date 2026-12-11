@@ -10,10 +10,12 @@ while keeping live language-server execution in the optional
 
 ## Current workflow
 
-1. Compile `lspCode` blocks, `lspRef` roles, or Blueprint foreign code blocks
-   (`rust`, `rocq`, `c`, `isabelle`, `foreign` with `(context := ...)`) into
-   relocatable `VersoRosetta.PendingRequest` values. Compilation starts no server
-   and does not require an installed foreign toolchain.
+1. Compile `lspCode` blocks, `lspRef` roles, `Block.lspSource` external source
+   excerpts, or Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
+   `foreign` with `(context := ...)`) into relocatable
+   `VersoRosetta.PendingRequest` / `Rosetta.SourceExcerptRequest` values.
+   Compilation starts no server during batch builds and does not require an
+   installed foreign toolchain.
 2. In an offline or live analysis runner importing
    `VersoBlueprint.Rosetta.Analysis`, configure one `ContextProfile` per context
    (or use `Rosetta.ProverProfiles.IsabelleSessionConfig` and
@@ -32,10 +34,11 @@ while keeping live language-server execution in the optional
 Without `--rosetta-bundle`, `blueprintMainWithPreviewData` runs the standard
 Blueprint build and renders unanalyzed foreign panels with their lexical/plain
 fallback. Supplying `--rosetta-bundle` validates the bundle, resolves authored
-Lean modules through explicit `--rosetta-source-dir`, `--rosetta-package-src-dir`,
-or `--rosetta-package-target` entries (`lake exe vbp build` forwards
-`--rosetta-source-dir` and target-scoped `--rosetta-package-target` automatically
-from Lake's workspace metadata), verifies
+Lean modules (`--rosetta-source-dir` alone suffices for standalone Rosetta
+requests; package-owned Blueprint foreign panels require
+`--rosetta-package-src-dir` or `--rosetta-package-target`, which
+`lake exe vbp build` forwards automatically from Lake's workspace metadata),
+verifies
 declared foreign languages against the bundle's `languageId`, strips host
 filesystem paths from rendered diagnostics and external definition locations, and
 enriches the document before traversal. Use a fresh traversal when supplying a
@@ -50,9 +53,14 @@ the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
 
 `lspCode` and Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
 `foreign`) analyze authored snippets. `lspRef` queries a written symbol in that
-context's composed scope using a profile-supplied language wrapper. Workspace
-symbol discovery and existing-source excerpts are separate core APIs; a server's
-display container name is not a compiler's qualified-name resolver.
+context's composed scope using a profile-supplied language wrapper.
+`Block.lspSource` (`VersoRosetta.pendingSourceExcerpt` / `Rosetta.SourceTarget`)
+captures existing-workspace or external-library declaration excerpts
+(`SourceSnapshot`) into `Bundle.excerpts` and replays them with sanitized
+`data-rosetta-location` provenance via `collectRosettaExcerpts` and
+`VersoRosetta.enrich`. Workspace symbol discovery and existing-source excerpts
+remain separate core APIs; a server's display container name is not a
+compiler's qualified-name resolver.
 
 Results describe evidence with explicit diagnostic coverage. They do not certify
 foreign proofs or change Blueprint proof progress. Unsupported features, valid

@@ -16,7 +16,8 @@ def main (args : List String) : IO UInt32 := do
       (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")])
       (model? := some doc.model))
     let reqs ← IO.ofExcept (collectRosettaRequests resolve doc.text (model? := some doc.model))
-    IO.FS.writeFile output (toJson reqs).pretty
+    let excerpts ← IO.ofExcept (collectRosettaExcerpts doc.text (model? := some doc.model))
+    IO.FS.writeFile output (Json.mkObj [("requests", toJson reqs), ("excerpts", toJson excerpts)]).pretty
     return 0
   | "analyze" :: output :: rest =>
     let cfg : Rosetta.ProverProfiles.IsabelleSessionConfig := match rest with
@@ -29,7 +30,7 @@ def main (args : List String) : IO UInt32 := do
     let doc := IsabelleBlueprint.document
     let bundle ← IO.ofExcept (← analyzeIsabelleBlueprint doc.text cfg (model? := some doc.model))
     IO.ofExcept (← saveRosettaBundle output bundle)
-    IO.println s!"Analyzed {bundle.requests.size} Isabelle requests in {bundle.contexts.size} contexts"
+    IO.println s!"Analyzed {bundle.requests.size} Isabelle requests and {bundle.excerpts.size} excerpts in {bundle.contexts.size} contexts"
     return 0
   | ["render", bundle, output] =>
     let doc := IsabelleBlueprint.document

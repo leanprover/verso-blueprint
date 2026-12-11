@@ -82,6 +82,16 @@ def check_bundle(bundle: dict) -> None:
     assert "ok" in q_term["definitions"]
     assert any(t["uri"].endswith("/src/HOL/Nat.thy") for t in q_term["definitions"]["ok"]["value"]), q_term
 
+    excerpts = bundle.get("excerpts", [])
+    assert len(excerpts) == 1, excerpts
+    ex = excerpts[0]
+    assert ex["key"] == key_of("isabelle", "hol-if-true-excerpt"), ex
+    assert ex["context"] == "isabelle", ex
+    snap = ex["snapshot"]
+    assert snap["languageId"] == "isabelle", snap
+    assert snap["uri"].endswith("/src/HOL/HOL.thy"), snap["uri"]
+    assert "if_True" in snap["text"], snap["text"]
+
 
 def check_rendered_html(out_dir: Path) -> None:
     baseline_html = (out_dir / "baseline/html-single/index.html").read_text()
@@ -91,12 +101,15 @@ def check_rendered_html(out_dir: Path) -> None:
 
     assert "bp_code_panel" in baseline_html
     assert "bp_foreign_code" in baseline_html
-    assert 'class="lsp-panel"' not in baseline_html
+    assert 'data-rosetta-pending="true"' in baseline_html
+    assert 'data-rosetta-location="' not in baseline_html
 
     for label, html in [("single", enriched_html), ("multi", enriched_multi)]:
         assert "bp_code_panel" in html, label
         assert 'class="lsp-panel"' in html, label
         assert 'class="hl lsp lsp-reference"' in html, label
+        assert 'data-rosetta-pending="true"' not in html, label
+        assert 'data-rosetta-location="HOL.thy:' in html, label
         # Never leak absolute filesystem paths into rendered HTML.
         assert "/home/" not in html, label
         assert 'class="lsp-keyword"' in html, label
@@ -105,12 +118,14 @@ def check_rendered_html(out_dir: Path) -> None:
         assert "rosetta_step" in html, label
         assert "rosetta_identity" in html, label
         assert "HOL.if_True" in html, label
+        assert "if_True" in html, label
         assert "Nat.Suc" in html or "Suc" in html, label
         assert "isabelle.arith.step" in html, label
         assert "isabelle.arith.identity" in html, label
 
     assert "rosetta_step" in enriched_tex
     assert "rosetta_identity" in enriched_tex
+    assert "if_True" in enriched_tex or "if\\_True" in enriched_tex or "if\\symbol{95}True" in enriched_tex
     assert "HOL.if\\symbol{95}True" in enriched_tex or "HOL.if\\_True" in enriched_tex or "HOL.if_True" in enriched_tex
     assert "/home/" not in enriched_tex
 

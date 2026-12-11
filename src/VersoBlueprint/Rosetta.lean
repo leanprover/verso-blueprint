@@ -336,10 +336,20 @@ def collectRosettaRequests (resolveSource : VersoRosetta.SourceResolver) (part :
   let attached ← materializePendingForeignBlocks expanded
   VersoRosetta.collect resolveSource attached
 
+/-- Collect all compiled `VersoRosetta.Block.lspSource` external source excerpt
+requests from a Manual or Blueprint part (including any reachable spliced
+statements from `model?`) in document order. -/
+def collectRosettaExcerpts (part : Part Manual)
+    (model? : Option Informal.RenderModel := none) :
+    Except String (Array Rosetta.SourceExcerptRequest) := do
+  let expanded := partWithModelStatements part model?
+  let attached ← materializePendingForeignBlocks expanded
+  VersoRosetta.collectExcerpts attached
+
 /-- Replay a validated Rosetta `Bundle` into standalone `lspCode`/`lspRef`
-nodes and Rosetta-tagged Blueprint foreign code panels, verifying declared
-foreign languages and delegating per-context ordering, sanitization, and
-enrichment to `VersoRosetta.enrich`. -/
+nodes, `lspSource` excerpts, and Rosetta-tagged Blueprint foreign code panels,
+verifying declared foreign languages and delegating per-context ordering,
+sanitization, and enrichment to `VersoRosetta.enrich`. -/
 def enrichWithRosetta (resolveSource : VersoRosetta.SourceResolver)
     (bundle : Rosetta.Bundle) (part : Part Manual) : Except String (Part Manual) := do
   bundle.validate
