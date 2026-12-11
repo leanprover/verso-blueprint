@@ -1345,10 +1345,15 @@ export async function main(argv = process.argv.slice(2)) {
     console.log("VS CODE WIDGET SMOKE TEST: PASS");
   } catch (err) {
     if (launcher && !(err instanceof LauncherExitError)) {
-      // Give a launcher crash/exit precedence over secondary CDP disconnect/screenshot errors.
+      if (!launcher.state.exited) {
+        await Promise.race([launcher.settled, sleep(250)]);
+      }
       assertLauncherRunning(launcher.state, "runtime");
     }
     await captureScreenshot({ allowError: true });
+    if (launcher && !(err instanceof LauncherExitError)) {
+      assertLauncherRunning(launcher.state, "runtime");
+    }
     throw err;
   } finally {
     await cleanupAsync();
