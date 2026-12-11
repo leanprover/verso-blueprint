@@ -645,7 +645,9 @@ def layers (owner : String) (node : Node) (previews : Previews) (group : String)
   if others.isEmpty || !node.views.any (·.language == "lean") then return lean
   let choice (view : View) (checked : Bool) : Html :=
     let status := standingText view.standing "complete"
-    let attrs := #[("type", "radio"), ("name", group), ("value", view.language)] ++
+    -- `#bp-view=<owner>/<language>` addresses the layer.
+    let attrs := #[("type", "radio"), ("name", group), ("value", view.language),
+        ("id", s!"bp-view={owner}/{view.language}")] ++
       (if checked then #[("checked", "checked")] else #[])
     .element "label" #[("class", s!"bp_layer_choice bp_realization_status_{status.classSuffix}"), ("title", status.text)]
       {{ {{.element "input" attrs .empty}}{{.text (languageName view.language)}} }}

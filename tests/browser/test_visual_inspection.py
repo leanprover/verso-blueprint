@@ -734,6 +734,18 @@ def test_lean_code_panel_switches_between_realization_layers(named_site, page: P
     assert_no_runtime_errors(errors)
 
 
+def test_layer_address_opens_that_layer(named_site, page: Page):
+    """`#bp-view=<node>/<language>` opens the card's code panel on that layer, with its text."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]').first
+    expect(layers.locator('input[value="rocq"]')).to_be_checked()
+    rocq = layers.locator('.bp_layer[data-bp-layer="rocq"]')
+    expect(rocq).to_be_visible()
+    expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+    assert_no_runtime_errors(errors)
+
+
 def test_popups_stay_below_the_site_header(named_site, page: Page):
     """A popup near the top of the page keeps its title and close button below the fixed header."""
     errors = record_runtime_errors(page)

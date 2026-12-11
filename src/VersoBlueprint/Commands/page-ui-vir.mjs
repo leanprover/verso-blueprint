@@ -28,6 +28,14 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
+  // A layer's address shows that layer; its text loads once the page UI mounts.
+  if (target.matches(".bp_layer_choice > input")) {
+    target.checked = true;
+    const fill = () => target.dispatchEvent(new Event("change", { bubbles: true }));
+    if (mountedController) fill();
+    else ensurePageUiMounted(activePreview).then(fill).catch(() => {});
+    return;
+  }
   // A realization popup's address: the page UI opens it once mounted.
   if (target.matches("button[data-bp-popup]")) {
     if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
