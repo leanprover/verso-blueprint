@@ -149,7 +149,7 @@ public def slidesMainWithBlueprintPreviews
   let config := withBlueprintSlidesAssets config
   let htmlCachePath? := previewHtmlCache? <|> previewManifest?.map (fun path =>
     path.parent.getD "." / Informal.PreviewManifest.htmlCacheFilename)
-  let manifest? ← previewManifest?.mapM Informal.Graft.readBlueprintManifest
+  let manifest? ← previewManifest?.mapM Informal.PreviewManifest.readFileWithoutGraphs
   let htmlCache? ← htmlCachePath?.mapM Informal.Graft.readBlueprintHtmlCache
   let rc ← slidesMainWithBlueprintRenderer config manifest? htmlCache? doc (quiet := quiet)
   if rc == 0 then

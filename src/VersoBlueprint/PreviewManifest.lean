@@ -238,12 +238,6 @@ private def logBuildProgress (verbose : Bool) (message : String) : IO Unit := do
   if verbose then
     writeBuildProgress message
 
-private def storedEntryCountText (count : Nat) : String :=
-  if count == 1 then
-    "1 stored entry"
-  else
-    s!"{count} stored entries"
-
 private def withTimedBuildProgress
     {m : Type → Type} [Monad m] [MonadLiftT BaseIO m] [MonadLiftT IO m] {α : Type}
     (verbose : Bool) (label : String) (action : m α) : m α := do
@@ -257,68 +251,6 @@ private def withTimedBuildProgress
     liftM (m := m) <|
       writeBuildProgress s!"finished {label} in {elapsedMsText (finish - start)}"
     pure result
-
-private structure LeanCodePreviewTiming where
-  key : String
-  kind : String
-  totalMs : Nat
-  renderMs : Nat
-  blankCheckMs : Nat
-  metadataMs : Nat
-  storeMs : Nat
-
-private structure LeanCodePreviewTimingTotals where
-  count : Nat := 0
-  totalMs : Nat := 0
-  renderMs : Nat := 0
-  blankCheckMs : Nat := 0
-  metadataMs : Nat := 0
-  storeMs : Nat := 0
-
-private def LeanCodePreviewTimingTotals.push
-    (totals : LeanCodePreviewTimingTotals) (timing : LeanCodePreviewTiming) :
-    LeanCodePreviewTimingTotals :=
-  { count := totals.count + 1
-    totalMs := totals.totalMs + timing.totalMs
-    renderMs := totals.renderMs + timing.renderMs
-    blankCheckMs := totals.blankCheckMs + timing.blankCheckMs
-    metadataMs := totals.metadataMs + timing.metadataMs
-    storeMs := totals.storeMs + timing.storeMs }
-
-private def leanCodePreviewTimingKind (entry : Informal.LeanCodePreview.Entry) : String :=
-  match entry.source with
-  | .inlineBlocks .. => "inline"
-  | .externalDecl .. => "external"
-
-private def describeLeanCodePreviewTiming
-    (label : String) (totals : LeanCodePreviewTimingTotals) : String :=
-  s!"{label}: {totals.count} entries, total {elapsedMsText totals.totalMs} " ++
-    s!"(render {elapsedMsText totals.renderMs}, blank {elapsedMsText totals.blankCheckMs}, " ++
-    s!"metadata {elapsedMsText totals.metadataMs}, store {elapsedMsText totals.storeMs})"
-
-private def logLeanCodePreviewTimings
-    (verbose : Bool) (timings : Array LeanCodePreviewTiming) : IO Unit := do
-  if !verbose then
-    return
-  let (inlineTotals, externalTotals) :=
-    timings.foldl
-      (init := (({} : LeanCodePreviewTimingTotals), ({} : LeanCodePreviewTimingTotals)))
-      fun (inlineTotals, externalTotals) timing =>
-        if timing.kind == "inline" then
-          (inlineTotals.push timing, externalTotals)
-        else
-          (inlineTotals, externalTotals.push timing)
-  logBuildProgress true <|
-    "Lean code preview preparation: " ++
-      describeLeanCodePreviewTiming "inline" inlineTotals ++ "; " ++
-      describeLeanCodePreviewTiming "external" externalTotals
-  let slowest := timings.qsort (fun a b => a.totalMs > b.totalMs)
-  for timing in slowest.extract 0 (Nat.min 5 slowest.size) do
-    logBuildProgress true <|
-      s!"slow Lean code preview: {timing.totalMs}ms " ++
-      s!"(render {timing.renderMs}ms, blank {timing.blankCheckMs}ms, " ++
-      s!"metadata {timing.metadataMs}ms, store {timing.storeMs}ms), " ++
-      s!"{timing.kind}, {timing.key}"
 
 /--
 Non-visual cache body for a semantic block whose only visible payload is an
@@ -1716,22 +1648,6 @@ def File.entriesForSourceDocument (file : File) (id : String) : Array Entry :=
 def File.blockStatementEntries (file : File) : Array Entry :=
   file.previews.filter (fun entry => entry.isBlock && entry.isStatement)
 
-/-- Give each included label one row. A block statement supplies its primary metadata
-ahead of an external markup statement or a proof-only resource. -/
-def collectNodeRows (entries : Array Entry) (assessmentFor : Name → Option Validation.NodeAssessment) :
-    Array NodeRow := Id.run do
-  let mut order := #[]
-  let mut primary : Std.HashMap Name (Nat × String) := {}
-  for entry in entries do
-    unless entry.isBlock || entry.isExternalMarkup do continue
-    let rank := if entry.isBlock && entry.isStatement then 0 else if entry.isExternalMarkup then 1 else 2
-    match primary.get? entry.label with
-    | none => order := order.push entry.label
-    | some (oldRank, _) => if oldRank ≤ rank then continue
-    primary := primary.insert entry.label (rank, entry.key)
-  return order.map fun label => {
-    label, primaryKey := (primary.get? label).map (·.2), assessment := assessmentFor label }
-
 /-- One primary metadata resource per included semantic label. -/
 def File.nodeEntries (file : File) : Array Entry :=
   let index := file.index
@@ -1853,94 +1769,12 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
     .error <| unsupportedManifestSchemaMessage
       s!"found `{manifestInternalSchemaVersionField}` {version}, expected {manifestInternalSchemaVersion}"
 
-private abbrev GraphStatus := Graph.StatementStatus × Graph.ProofStatus × Option String
-
-private def unassessedGraphStatus : GraphStatus := (.unassessed, .unassessed, none)
-
-private def graphNodeStatus (node : Graph.NodeData) : GraphStatus :=
-  (node.statementStatus, node.proofStatus, node.actionableStage)
-
-private def assessmentGraphStatus (assessment : Validation.NodeAssessment)
-    (stage : Option String) : GraphStatus :=
-  let (statement, proof) := Graph.statusesForAssessment assessment stage
-  (statement, proof, stage)
-
-/-- A persisted catalog has exactly one row per included label. Its primary key
-must name that label's preferred resource. Graph occurrences must agree with
-one another and with the validated native actions and assessment used by queries
-when present. -/
-private def File.validateNodes (file : File) : Except String Unit := do
-  let expected := collectNodeRows file.previews (fun _ => none)
-  let index := file.index
-  unless index.nodesByLabel.size == file.nodes.size do
-    throw "missing or duplicate Blueprint node rows"
-  let primary := expected.foldl (init := ({} : Std.HashMap Name String)) fun rows row =>
-    row.primaryKey.elim rows (fun key => rows.insert row.label key)
-  for row in expected do
-    unless (index.nodesByLabel.get? row.label).any (·.primaryKey == row.primaryKey) do
-      throw s!"incorrect primary resource for Blueprint node {row.label}"
-  file.frontier.validateNativeActions
-  -- Check every action role before the stage projection chooses the highest priority.
-  for row in file.frontier.actions do
-    let .finishNative key := row.action | continue
-    let .declaration realization _ := key.subject | continue
-    let some catalogRow := index.nodesByLabel[realization.node]? | continue
-    let some assessment := catalogRow.assessment.filter (fun assessment =>
-        assessment.hasNative && !assessment.isComplete)
-      | throw s!"finishNative action requires an unfinished native assessment for {realization.node}"
-    let consistent : Bool := match realization.role with
-      | `statement => assessment.statement.any (!·.isLocallyComplete)
-      | `implementation => assessment.implementation.any (!·.isLocallyComplete)
-      | `proof => assessment.proof.any (!·.isLocallyComplete)
-      | _ => false
-    unless consistent do
-      throw s!"finishNative {realization.role} action disagrees with the native assessment for {realization.node}"
-  let stageMap := file.frontier.actionableStageMap
-  for row in file.nodes do
-    match row.primaryKey, row.bodyless with
-    | some key, none =>
-      unless primary.get? row.label == some key do
-        throw s!"incorrect primary resource for Blueprint node {row.label}"
-    | none, some data =>
-      unless data.label == row.label && data.authoredLabel == labelString row.label &&
-          !(primary.contains row.label) do
-        throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
-    | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
-    if let some assessment := row.assessment then
-      if assessment.axiomLike && !assessment.hasNative then
-        throw s!"prose-only node {row.label} cannot set axiomLike"
-      let stage := stageMap.get? row.label
-      let (statement, proof) := Graph.statusesForAssessment assessment stage
-      if let some error := Graph.statusCoherenceError? statement proof stage then
-        throw s!"incoherent status for Blueprint node {row.label}: {error}"
-  let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
-  for graph in file.graphs do
-    for node in graph.nodes do
-      let status := graphNodeStatus node
-      if let some previous := seenGraphStatuses[node.label]? then
-        unless previous == status do
-          throw s!"conflicting graph status for {node.label} in graph '{graph.key}'"
-      else
-        seenGraphStatuses := seenGraphStatuses.insert node.label status
-      match index.nodesByLabel.get? node.label with
-      | some row =>
-        if let some assessment := row.assessment then
-          unless status == assessmentGraphStatus assessment (stageMap.get? node.label) do
-            throw s!"graph occurrence disagrees with the node assessment or frontier for {node.label}"
-        else if row.primaryKey.isSome && status != unassessedGraphStatus then
-          throw s!"graph occurrence has assessed status for uncaptured site node {node.label}"
-      | none =>
-        unless status == unassessedGraphStatus do
-          throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
-
 private def readManifest (path : System.FilePath) (includeGraphs : Bool) : IO File := do
   let json ← readJsonFile path "Blueprint manifest"
   let result : Except String File := do
     checkManifestInternalSchema json
     discard <| json.getObjVal? "nodes"
-    let file : File ← fromJson? (if includeGraphs then json else json.setObjVal! "graphs" (Json.arr #[]))
-    file.validateNodes
-    return file
+    fromJson? (if includeGraphs then json else json.setObjVal! "graphs" (Json.arr #[]))
   match result with
   | .ok file => return file
   | .error err => throw <| IO.userError s!"could not decode Blueprint manifest {path}: {err}"
@@ -2631,35 +2465,13 @@ private def buildLeanCodeEntries
     (logError : String → IO Unit)
     (state : TraverseState)
     (inputs : Array SiteInput)
-    (hoverState : Verso.Code.Hover.State Output.Html)
-    (verbose : Bool := false) :
+    (hoverState : Verso.Code.Hover.State Output.Html) :
     IO (Array Entry × Array RenderedResource × Verso.Code.Hover.State Output.Html) := do
   let mut entries := #[]
   let mut htmlEntries := #[]
   let mut hoverState := hoverState
-  let mut timings := #[]
-  let sourceRefs ←
-    if verbose then
-      let sourceRefsStart ← IO.monoMsNow
-      let sourceRefs := leanCodePreviewSourceRefs state inputs
-      let sourceRefsFinish ← IO.monoMsNow
-      logBuildProgress true
-        s!"Lean code preview source refs built in {elapsedMsText (sourceRefsFinish - sourceRefsStart)}"
-      pure sourceRefs
-    else
-      pure <| leanCodePreviewSourceRefs state inputs
-  let decodedEntries ←
-    if verbose then
-      let decodeStart ← IO.monoMsNow
-      let decodedEntries := Informal.TraversalIndex.LeanCodePreviews.entries state
-      let decodeFinish ← IO.monoMsNow
-      logBuildProgress true <|
-        s!"Lean code preview entries: {storedEntryCountText decodedEntries.size}; " ++
-        s!"decoded in {elapsedMsText (decodeFinish - decodeStart)}"
-      pure decodedEntries
-    else
-      pure <| Informal.TraversalIndex.LeanCodePreviews.entries state
-  for decoded in decodedEntries do
+  let sourceRefs := leanCodePreviewSourceRefs state inputs
+  for decoded in Informal.TraversalIndex.LeanCodePreviews.entries state do
     match decoded with
     | .error err =>
       logError s!"Blueprint manifest: malformed Lean-code preview entry {err.canonicalName}: {err.message}"
@@ -2671,34 +2483,13 @@ private def buildLeanCodeEntries
         | .error error =>
           logError s!"Blueprint manifest: {error}"
           continue
-      let start ← if verbose then IO.monoMsNow else pure 0
       let rendered ← Informal.LeanCodePreview.renderWithState panel.preview impls state
         (logError := logError) (hoverState := hoverState)
-      let renderFinish ← if verbose then IO.monoMsNow else pure 0
       hoverState := rendered.hoverState
-      let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
-      let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
-      let manifestEntry? := if htmlIsEmpty then none else
-        some (leanCodePreviewManifestEntry state sourceRefs key panel)
-      let metadataFinish ← if verbose then IO.monoMsNow else pure 0
-      if let some manifestEntry := manifestEntry? then
+      unless PreviewResources.htmlIsBlank rendered.html do
+        let manifestEntry := leanCodePreviewManifestEntry state sourceRefs key panel
         entries := entries.push manifestEntry
         htmlEntries := htmlEntries.push { key := manifestEntry.key, html := rendered.html }
-      if verbose then
-        let storeFinish ← IO.monoMsNow
-        timings := timings.push {
-          key
-          kind := leanCodePreviewTimingKind entry
-          totalMs := storeFinish - start
-          renderMs := renderFinish - start
-          blankCheckMs := blankCheckFinish - renderFinish
-          metadataMs := if htmlIsEmpty then 0 else metadataFinish - blankCheckFinish
-          storeMs := if htmlIsEmpty then 0 else storeFinish - metadataFinish
-        }
-  if verbose then
-    logBuildProgress true <|
-      s!"Lean code preview emitted {entries.size} manifest entries"
-  logLeanCodePreviewTimings verbose timings
   pure (entries, htmlEntries, hoverState)
 
 private def renderCitationEntryHtml
@@ -2789,112 +2580,6 @@ private def validateSourceRefs
             if let some range := span.text then
               validateTextSpan logError projectRoot key document range
 
-/-- Merge graph-only nodes with capture or finalized statuses into the
-manifest node and group catalogs, and report any finalized status conflicts
-across site rows and custom graphs regardless of graph order. -/
-private def mergeCustomGraphCatalog
-    (state : TraverseState)
-    (logError : String → IO Unit)
-    (siteNodes : Array NodeRow)
-    (siteGroups : Array GroupRelation)
-    (stageMap : Lean.NameMap String)
-    (graphs : Array Informal.Graph.GraphData) : IO (Array NodeRow × Array GroupRelation) := do
-  let customGroups : Lean.NameMap (String × Bool) :=
-    graphs.foldl (init := {}) fun acc graph =>
-      graph.groups.foldl (init := acc) fun acc group =>
-        let title := group.title.trimAscii.toString
-        let title := if title.isEmpty then labelString group.label else title
-        match acc.get? group.label with
-        | none => acc.insert group.label (title, group.declared)
-        | some (_, existingDeclared) =>
-          if !existingDeclared && group.declared then
-            acc.insert group.label (title, true)
-          else
-            acc
-  let mut nodes := siteNodes
-  let mut groups := siteGroups
-  let mut groupIndexes : Lean.NameMap Nat := {}
-  for idx in [:groups.size] do
-    groupIndexes := groupIndexes.insert groups[idx]!.label idx
-  let mut recorded : Lean.NameMap (String × GraphStatus) :=
-    siteNodes.foldl (init := {}) fun acc row =>
-      let status := row.assessment.map (assessmentGraphStatus · (stageMap.get? row.label))
-      acc.insert row.label ("site node catalog", status.getD unassessedGraphStatus)
-  let checkStatus (label : Name) (firstOwner graphKey : String) (expected actual : GraphStatus) : IO Unit := do
-    unless expected == actual do
-      logError s!"Blueprint manifest: conflicting graph status for {label} between {firstOwner} and graph '{graphKey}'"
-  for graph in graphs do
-    for node in graph.nodes do
-      let status := graphNodeStatus node
-      match recorded.get? node.label with
-      | some (firstOwner, existingStatus) =>
-        checkStatus node.label firstOwner graph.key existingStatus status
-      | none =>
-        let captured? := TraversalIndex.Nodes.capturedData? state node.label
-        let assessment := captured?.bind (·.assessment)
-        let (owner, expectedStatus) := match assessment with
-          | some value =>
-            (s!"captured assessment for {node.label}", assessmentGraphStatus value (stageMap.get? node.label))
-          | none => (s!"graph '{graph.key}'", status)
-        checkStatus node.label owner graph.key expectedStatus status
-        recorded := recorded.insert node.label (owner, expectedStatus)
-        if assessment.isSome || status != unassessedGraphStatus then
-          let baseMeta : NodeOccurrenceMetadata :=
-            match captured? with
-            | some data =>
-              let reference := RenderingResolution.referenceOfData state data
-              { toBlockMetadata := data.toBlockMetadata
-                kind := some data.kind
-                title := reference.title
-                href := reference.href <|> node.href
-                uses := buildUsesRelations state data
-                usedBy := buildUsedByRelations state data }
-            | none =>
-              { label := node.label
-                parent := node.parent
-                authoredLabel := labelString node.label
-                kind := node.kind
-                title := node.title
-                href := node.href }
-          let (parentTitle, nextGroups, nextGroupIndexes) :=
-            match baseMeta.parent with
-            | none => (none, groups, groupIndexes)
-            | some parent =>
-              let member : RelatedEntry := {
-                label := node.label
-                title := baseMeta.title
-                href := baseMeta.href
-                previewKey := none
-              }
-              match groupIndexes.get? parent with
-              | some idx =>
-                let title := groups[idx]!.title
-                let groups := groups.modify idx fun group =>
-                  { group with entries := group.entries.push member }
-                (some title, groups, groupIndexes)
-              | none =>
-                let (title, declared) :=
-                  match Informal.TraversalIndex.Groups.data? state parent with
-                  | some groupData =>
-                    let header := groupData.header.trimAscii.toString
-                    (if header.isEmpty then labelString parent else header, true)
-                  | none =>
-                    customGroups.getD parent (labelString parent, false)
-                let idx := groups.size
-                let groups := groups.push { label := parent, title, declared, entries := #[member] }
-                let groupIndexes := groupIndexes.insert parent idx
-                (some title, groups, groupIndexes)
-          groups := nextGroups
-          groupIndexes := nextGroupIndexes
-          nodes := nodes.push {
-            label := node.label
-            assessment
-            realizations := (captured?.map (·.realizations)).getD {}
-            primaryKey := none
-            bodyless := some { baseMeta with parentTitle }
-          }
-  return (nodes, groups)
-
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
 completed Manual traversal state.
@@ -2921,7 +2606,7 @@ def buildPreviewDataFiles
   let hoverState := HtmlCache.initialHoverState
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError state inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError state inputs hoverState
   let (citationPreviews, citationHtml, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -2956,9 +2641,7 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let (nodes, groups) ← mergeCustomGraphCatalog state logError manifest.nodes manifest.groups
-    manifest.frontier.actionableStageMap graphs
-  let manifest := { manifest with nodes, groups, graphs }
+  let manifest := { manifest with graphs }
   let defaultAvailable := index.defaultMembership
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
@@ -3018,9 +2701,6 @@ private def dumpPreviewDataJson
   let traverseState := preparedState.state
   let files ← buildPreviewDataFiles extensionImpls logError preparedState externalMarkupConfig
     (verbose := cfg.verbose)
-  if let .error err := files.manifest.validateNodes then
-    logError s!"Invalid Blueprint manifest: {err}"
-    return 1
   let logger := callbackLogger logError
   reportPreviewMetadataLossWarnings logger traverseState files.manifest
   IO.println <| jsonPretty <| select files
@@ -3201,11 +2881,6 @@ private def emitBlueprintHtml
       let files ← buildPreviewDataFiles (← read) logger.reportError
         prepared.previewState previewConfig (verbose := cfg.verbose)
       pure { prepared with previewFiles? := some files }
-  if let some files := prepared.previewFiles? then
-    if let .error err := files.manifest.validateNodes then
-      let logger ← readThe (Verso.Logger IO)
-      logger.reportError s!"Invalid Blueprint manifest: {err}"
-      return
   let htmlRoot := outDirForMode prepared.config.toConfig prepared.mode
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} xrefs" <|
     emitXrefsJson htmlRoot prepared.state

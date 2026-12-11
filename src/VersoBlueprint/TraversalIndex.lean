@@ -657,8 +657,8 @@ def spec : StoreSpec := {
   name := Resolve.graphDomainName
   kind := .runtimeCache
   key := "graph block key"
-  value := "semantic GraphModel, render options, and graph block anchor ids"
-  summary := "Traversal-cached Blueprint graph data finalized by GraphApi for manifest and browser consumers."
+  value := "graph render options and graph block anchor ids"
+  summary := "Traversal-cached Blueprint graph block options finalized by GraphApi for manifest and browser consumers."
 }
 
 def domainName : Name := spec.name
@@ -667,13 +667,13 @@ def saveId
     (state : TraverseState) (key : String) (id : Verso.Multi.InternalId) : TraverseState :=
   saveObjectId state domainName key id
 
-def saveData (state : TraverseState) (key : String) (data : Informal.Graph.CachedGraphData) :
+def saveData (state : TraverseState) (key : String) (options : Informal.Graph.GraphOptions) :
     TraverseState :=
-  saveObjectData state domainName key (toJson data)
+  saveObjectData state domainName key (toJson options)
 
 /-- Decode every cached graph entry, preserving per-entry decode errors. -/
 def entries (state : TraverseState) :
-    Array (Except DecodeError (StoredEntry Informal.Graph.CachedGraphData)) :=
+    Array (Except DecodeError (StoredEntry Informal.Graph.GraphOptions)) :=
   decodeStoreEntries state domainName
 
 end Graphs
