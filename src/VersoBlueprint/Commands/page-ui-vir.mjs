@@ -61,13 +61,6 @@ function buildHostBridge(preview) {
       } else {
         hydrateRenderedPreview(root, opts);
       }
-    },
-    parseJson(raw) {
-      try {
-        return JSON.parse(raw);
-      } catch (_err) {
-        return null;
-      }
     }
   };
 }

@@ -186,7 +186,7 @@ private def PlacementTracker.repositionAll (tracker : PlacementTracker) : DomM U
 private def PlacementTracker.ensureObserver (tracker : PlacementTracker) : DomM ResizeObserver := do
   if let some obs ← tracker.observerRef.get then
     return obs
-  let cb ← Js.Function.ofLean2Void fun (entries : Js.Array ResizeObserverEntry) _ => DomM.toRuntime do
+  let cb ← domFn2Void fun (entries : Js.Array ResizeObserverEntry) _ => do
     for entry in ← Js.Array.toLeanArray entries do
       tracker.repositionOne (← entry.getTarget)
   let obs ← ResizeObserver.create cb
@@ -291,10 +291,10 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
   let owner? := (← jsElementField? opts "owner") <|> trigger? <|> root?
   let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-dismiss-bound"
   let outsideEvent ← jsStringFieldD opts "outsideEvent" "click"
-  let openCb? := (← jsFieldOpt opts "open").map (JsHandleView.unsafeCast : Js.Any → Js.Function1 Js.Any Unit)
-  let closeCb? := (← jsFieldOpt opts "close").map (JsHandleView.unsafeCast : Js.Any → Js.Function1 Js.Any Unit)
-  let isOpenCb? := (← jsFieldOpt opts "isOpen").map (JsHandleView.unsafeCast : Js.Any → Js.Function0 Js.Any)
-  let toggleCb? := (← jsFieldOpt opts "toggle").map (JsHandleView.unsafeCast : Js.Any → Js.Function1 Js.Any Unit)
+  let openCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "open"
+  let closeCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "close"
+  let isOpenCb? : Option (Js.Function0 Js.Any) ← jsFnField? opts "isOpen"
+  let toggleCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "toggle"
   let bindTrigger := (← jsBoolFieldD opts "bindTrigger" true) && trigger?.isSome
   let bindOutside := (← jsBoolFieldD opts "bindOutside" true) && root?.isSome
   let bindEscape ← jsBoolFieldD opts "bindEscape" false
@@ -306,29 +306,30 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
 
   let runIsOpen : DomM Bool := do
     match isOpenCb? with
-    | some fn => jsTruthy (← Js.Function.call0 fn)
+    | some fn => jsTruthy (← fn.call)
     | none =>
       match panel? with
       | some p => return !(← isHidden p)
       | none => return true
   let runOpen (ev : Js.Any) : DomM Unit := do
-    if let some fn := openCb? then Js.Function.callVoid fn ev
+    if let some fn := openCb? then fn.callVoid ev
   let runClose (ev : Js.Any) : DomM Unit := do
-    if let some fn := closeCb? then Js.Function.callVoid fn ev
+    if let some fn := closeCb? then fn.callVoid ev
   let runToggle (ev : Js.Any) : DomM Unit := do
     match toggleCb? with
-    | some fn => Js.Function.callVoid fn ev
+    | some fn => fn.callVoid ev
     | none => if ← runIsOpen then runClose ev else runOpen ev
 
-  let ctrl ← Js.Object.empty
-  jsSetOpt ctrl "root" root?
-  jsSetOpt ctrl "trigger" trigger?
-  jsSetOpt ctrl "panel" panel?
-  jsSetOpt ctrl "closeButton" closeButton?
-  jsSet ctrl "isOpen" (← Js.Function.ofLean0 (DomM.toRuntime do JsValue.ofBool (← runIsOpen)))
-  jsSet ctrl "open" (← Js.Function.ofLeanVoid fun ev => DomM.toRuntime (runOpen ev))
-  jsSet ctrl "close" (← Js.Function.ofLeanVoid fun ev => DomM.toRuntime (runClose ev))
-  jsSet ctrl "toggle" (← Js.Function.ofLeanVoid fun ev => DomM.toRuntime (runToggle ev))
+  let ctrl ← js%{
+    "root" := ← Js.Nullable.ofOption root?,
+    "trigger" := ← Js.Nullable.ofOption trigger?,
+    "panel" := ← Js.Nullable.ofOption panel?,
+    "closeButton" := ← Js.Nullable.ofOption closeButton?,
+    "isOpen" := ← domFn0 do JsValue.ofBool (← runIsOpen),
+    "open" := ← domFn1Void runOpen,
+    "close" := ← domFn1Void runClose,
+    "toggle" := ← domFn1Void runToggle
+  }
 
   let some owner := owner? | return ctrl
   if (← getAttr owner boundAttr) == "1" then return ctrl
@@ -367,39 +368,36 @@ def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
 /-- Bind window `resize` and capture `scroll` repositioning in `DomScope`. -/
 def bindPanelRepositioner (scope : DomScope) (opts : Js.Any)
     (defaultOwner? : Option Element := none) : DomM Js.Any := do
-  let some repRaw ← jsFieldOpt opts "reposition"
-    | return toAny (← Js.Nullable.null (α := Js.Any))
-  let repFn : Js.Function0 Unit := JsHandleView.unsafeCast repRaw
+  let some (repFn : Js.Function0 Unit) ← jsFnField? opts "reposition"
+    | return ← jsNull
   let owner? := (← jsElementField? opts "owner") <|> defaultOwner?
   let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-panel-reposition-bound"
-  let ctrl ← Js.Object.empty
-  jsSet ctrl "reposition" repFn
+  let ctrl ← js%{ "reposition" := repFn }
   if let some owner := owner? then
     if (← getAttr owner boundAttr) == "1" then return toAny ctrl
     setAttr owner boundAttr "1"
   let win ← Window.current
-  scope.on win "resize" fun _ => Js.Function.call0Void repFn
-  scope.on win "scroll" (fun _ => Js.Function.call0Void repFn) (capture := true)
+  scope.on win "resize" fun _ => repFn.callVoid
+  scope.on win "scroll" (fun _ => repFn.callVoid) (capture := true)
   return toAny ctrl
 
 /-- Bind an anchored popover (used by `graph.mjs` for graph legend/options popovers). -/
 def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   let some root ← jsElementField? opts "root"
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let some trigger ← jsElementField? opts "trigger"
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let some panel ← jsElementField? opts "panel"
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let closeButton? ← jsElementField? opts "close"
   let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-popover-bound"
   let offset := (← jsFloatField? opts "offset").getD (8 : Float)
   let responsive ← jsBoolFieldD opts "responsive" false
-  let customPos? := (← jsFieldOpt opts "position").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function3 Element Element Element Unit)
+  let customPos? : Option (Js.Function3 Element Element Element Unit) ← jsFnField? opts "position"
 
   let position : DomM Unit := do
     match customPos? with
-    | some fn => Js.Function.call3Void fn root trigger panel
+    | some fn => fn.callVoid root trigger panel
     | none =>
       let rootRect ← readElementRect root
       let triggerRect ← readElementRect trigger
@@ -419,37 +417,39 @@ def bindAnchoredPopover (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
     setHidden panel (!openFlag)
     setAttr trigger "aria-expanded" (if openFlag then "true" else "false")
 
-  let isOpenFn ← Js.Function.ofLean0 (DomM.toRuntime do JsValue.ofBool (!(← isHidden panel)))
-  let openFn ← Js.Function.ofLean0Void (DomM.toRuntime (setOpen true))
-  let closeFn ← Js.Function.ofLean0Void (DomM.toRuntime (setOpen false))
-  let toggleFn ← Js.Function.ofLean0Void (DomM.toRuntime do setOpen (← isHidden panel))
-  let posFn ← Js.Function.ofLean0Void (DomM.toRuntime position)
-  let setOpenFn ← Js.Function.ofLeanVoid fun v => DomM.toRuntime do setOpen (← jsTruthy v)
+  let isOpenFn ← domFn0 do JsValue.ofBool (!(← isHidden panel))
+  let openFn ← domFn0Void (setOpen true)
+  let closeFn ← domFn0Void (setOpen false)
+  let toggleFn ← domFn0Void do setOpen (← isHidden panel)
+  let posFn ← domFn0Void position
+  let setOpenFn ← domFn1Void fun v => do setOpen (← jsTruthy v)
 
-  let ctrl ← Js.Object.empty
-  jsSet ctrl "root" root
-  jsSet ctrl "trigger" trigger
-  jsSet ctrl "panel" panel
-  jsSetOpt ctrl "closeButton" closeButton?
-  jsSet ctrl "isOpen" isOpenFn
-  jsSet ctrl "open" openFn
-  jsSet ctrl "close" closeFn
-  jsSet ctrl "toggle" toggleFn
-  jsSet ctrl "position" posFn
-  jsSet ctrl "setOpen" setOpenFn
+  let ctrl ← js%{
+    "root" := root,
+    "trigger" := trigger,
+    "panel" := panel,
+    "closeButton" := ← Js.Nullable.ofOption closeButton?,
+    "isOpen" := isOpenFn,
+    "open" := openFn,
+    "close" := closeFn,
+    "toggle" := toggleFn,
+    "position" := posFn,
+    "setOpen" := setOpenFn
+  }
 
   setOpen false
-  let dismissOpts ← Js.Object.empty
-  jsSet dismissOpts "owner" trigger
-  jsSet dismissOpts "root" root
-  jsSet dismissOpts "trigger" trigger
-  jsSet dismissOpts "panel" panel
-  jsSet dismissOpts "close" closeFn
-  jsSetOpt dismissOpts "closeButton" closeButton?
-  jsSet dismissOpts "isOpen" isOpenFn
-  jsSet dismissOpts "toggle" toggleFn
-  jsSet dismissOpts "boundAttr" (← jsStr boundAttr)
-  jsSet dismissOpts "outsideEvent" (← js#"pointerdown")
+  let dismissOpts ← js%{
+    "owner" := trigger,
+    "root" := root,
+    "trigger" := trigger,
+    "panel" := panel,
+    "close" := closeFn,
+    "closeButton" := ← Js.Nullable.ofOption closeButton?,
+    "isOpen" := isOpenFn,
+    "toggle" := toggleFn,
+    "boundAttr" := ← jsStr boundAttr,
+    "outsideEvent" := js#"pointerdown"
+  }
   let _ ← bindDismissHandlers scope (toAny dismissOpts)
   return toAny ctrl
 
@@ -463,16 +463,11 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   let triggerSelector ← jsStringFieldD opts "triggerSelector" ""
   let eventRootBoundAttr ← jsStringFieldD opts "eventRootBoundAttr" "data-bp-preview-events-bound"
   let panelBoundAttr ← jsStringFieldD opts "panelBoundAttr" "data-bp-preview-panel-lifetime-bound"
-  let filterCb? := (← jsFieldOpt opts "filterTrigger").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function3 Element Js.Any Js.Any Js.Any)
-  let showCb? := (← jsFieldOpt opts "show").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function3 Element Js.Any Js.Any Unit)
-  let hideCb? := (← jsFieldOpt opts "hide").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function0 Unit)
-  let getActiveCb? := (← jsFieldOpt opts "getActiveTrigger").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function0 Js.Any)
-  let getBehaviorCb? := ((← jsFieldOpt opts "getBehavior").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function0 Js.Any)) <|> defaultGetBehavior?
+  let filterCb? : Option (Js.Function3 Element Js.Any Js.Any Js.Any) ← jsFnField? opts "filterTrigger"
+  let showCb? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "show"
+  let hideCb? : Option (Js.Function0 Unit) ← jsFnField? opts "hide"
+  let getActiveCb? : Option (Js.Function0 Js.Any) ← jsFnField? opts "getActiveTrigger"
+  let getBehaviorCb? := (← jsFnField? opts "getBehavior") <|> defaultGetBehavior?
   let activateOnClick ← jsBoolFieldD opts "activateOnClick" false
   let activateOnKeydown ← jsBoolFieldD opts "activateOnKeydown" false
   let enterRequiresHover ← jsBoolFieldD opts "enterRequiresHover" false
@@ -492,7 +487,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
   let readBehavior : DomM (Bool × Bool) := do
     match getBehaviorCb? with
     | some fn =>
-      let b ← Js.Function.call0 fn
+      let b ← fn.call
       if ← jsIsPresent b then
         pure (← jsBoolField b "isHover", ← jsBoolField b "isPinned")
       else
@@ -500,7 +495,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     | none => pure (true, false)
   let hideNow : DomM Unit := do
     cancelHide
-    if let some fn := hideCb? then Js.Function.call0Void fn
+    if let some fn := hideCb? then fn.callVoid
   let scheduleHide : DomM Unit := do
     cancelHide
     let (isHover, _) ← readBehavior
@@ -514,7 +509,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
 
   let passesFilter (trigger : Element) (ev : Js.Any) : DomM Bool := do
     match filterCb? with
-    | some fn => jsTruthy (← Js.Function.call3 fn trigger ev (toAny controls))
+    | some fn => jsTruthy (← fn.call trigger ev (toAny controls))
     | none => return true
   let resolveTrig (ev : @& Event) : DomM (Option Element) := do
     let some target ← ev.targetOption | return none
@@ -526,7 +521,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     let (isHover, _) ← readBehavior
     if !force && enterRequiresHover && !isHover then return ()
     cancelHide
-    if let some fn := showCb? then Js.Function.call3Void fn trigger ev (toAny controls)
+    if let some fn := showCb? then fn.callVoid trigger ev (toAny controls)
   let leaveTrigger (trigger : Element) (ev : Event) : DomM Unit := do
     if !(← passesFilter trigger (toAny ev)) then return ()
     let (isHover, _) ← readBehavior
@@ -540,13 +535,13 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
     showTrigger trigger (toAny ev) true
     ev.preventDefault
 
-  jsSet controls "cancelHide" (← Js.Function.ofLean0Void (DomM.toRuntime cancelHide))
-  jsSet controls "scheduleHide" (← Js.Function.ofLean0Void (DomM.toRuntime scheduleHide))
-  jsSet controls "hide" (← Js.Function.ofLean0Void (DomM.toRuntime hideNow))
-  jsSet controls "showTrigger" (← Js.Function.ofLean3Void fun t ev force => DomM.toRuntime do
+  jsSet controls "cancelHide" (← domFn0Void cancelHide)
+  jsSet controls "scheduleHide" (← domFn0Void scheduleHide)
+  jsSet controls "hide" (← domFn0Void hideNow)
+  jsSet controls "showTrigger" (← domFn3Void fun t ev force => do
     if let some el ← Element.fromAny t then
       showTrigger el ev (← jsTruthy force))
-  jsSet controls "refresh" (← Js.Function.ofLean0Void (DomM.toRuntime (pure ())))
+  jsSet controls "refresh" (← domFn0Void (pure ()))
   if let some fn := getBehaviorCb? then jsSet controls "behavior" fn
 
   if bindPanel then
@@ -559,7 +554,7 @@ def bindPreviewTriggers (scope : DomScope) (opts : Js.Any)
           let (isHover, _) ← readBehavior
           if !isHover then return ()
           let active? ← match getActiveCb? with
-            | some fn => Element.fromAny (← Js.Function.call0 fn)
+            | some fn => Element.fromAny (← fn.call)
             | none => pure none
           if ← shouldKeepOpen (← eventRelatedTarget? ev) active? (some panel) then return ()
           scheduleHide

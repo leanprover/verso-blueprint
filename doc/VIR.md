@@ -53,7 +53,7 @@ below. It uses the repository's existing Playwright dependencies and a Chromium
 browser; no widget, React or npm dependencies are involved.
 
 Applications own their published resources and call `dispose()` when finished.
-The [VIR client guide](https://github.com/leanprover/lean-vir/blob/2212add396decd54d35de7a77233b0794c883237/docs/guides/EMBEDDED_RESOURCES.md)
+The [VIR client guide](https://github.com/leanprover/lean-vir/blob/v4.37.0-rc2/docs/guides/EMBEDDED_RESOURCES.md)
 describes the upstream API. This example is a repository fixture, not a document
 generator or a replacement for `lake exe vbp build`.
 

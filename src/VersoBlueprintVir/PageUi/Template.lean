@@ -102,27 +102,24 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
     | none => ctx.hidePanel
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  let emptyOpts ← Js.Object.empty
-  let prom ← Js.Function.call2 ctx.bridge.resolvePreview (← jsStr lookupKey) (toAny emptyOpts)
-  let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-    if (← ctx.reqTokenRef.get) != token then return ()
-    let ok ← jsBoolField res "ok"
-    let html ← if ok then jsStringField res "html" else jsStringField res "diagnosticHtml"
-    if html.isEmpty then
-      ctx.hidePanel
-      return ()
-    let resTitle ← do
-      let entry ← Js.Object.get res (← js#"manifestEntry")
-      if ← jsIsPresent entry then
-        pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-      else
-        pure ""
-    let heading := if resTitle.isEmpty then fallbackTitle else resTitle
-    ctx.activeTriggerRef.set (some trigger)
-    let _ ← surface.showContent heading html (some trigger) (some trigger)
-  let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-    if (← ctx.reqTokenRef.get) == token then ctx.hidePanel
-  let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+  ctx.bridge.resolvePreviewAsync lookupKey
+    (fun res => do
+      if (← ctx.reqTokenRef.get) != token then return ()
+      let ok ← jsBoolField res "ok"
+      let html ← if ok then jsStringField res "html" else jsStringField res "diagnosticHtml"
+      if html.isEmpty then
+        ctx.hidePanel
+        return ()
+      let resTitle ← do
+        let entry ← Js.Object.get res (← js#"manifestEntry")
+        if ← jsIsPresent entry then
+          pure (Informal.BrowserString.trim (← jsStringField entry "title"))
+        else
+          pure ""
+      let heading := if resTitle.isEmpty then fallbackTitle else resTitle
+      ctx.activeTriggerRef.set (some trigger)
+      let _ ← surface.showContent heading html (some trigger) (some trigger))
+    (do if (← ctx.reqTokenRef.get) == token then ctx.hidePanel)
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do

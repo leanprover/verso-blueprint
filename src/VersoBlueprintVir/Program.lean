@@ -28,62 +28,30 @@ public def VersoBlueprint.ExternalMarkup.selectMarkup
 public def VersoBlueprint.HtmlId.encode (key : String) : String :=
   Informal.HtmlId.key key
 
-private def jsIsPresent (value : Lean.Vir.Js.Any) : Lean.Vir.RuntimeM Bool := do
-  if ← Lean.Vir.Js.UndefinedOr.isUndefined (Lean.Vir.Js.UndefinedOr.ofJs value) then
-    return false
-  return !(Lean.Vir.Js.Nullable.ofJs value).isNull
-
-private def jsStringField? (obj : Lean.Vir.Js.Any) (field : String) :
-    Lean.Vir.RuntimeM (Option String) := do
-  let raw ← Lean.Vir.Js.Object.get obj (← Lean.Vir.JsValue.ofString field)
-  match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js.String) raw with
-  | some s => return some (← Lean.Vir.JsValue.toString s)
-  | none => return none
-
-private def jsStringField (obj : Lean.Vir.Js.Any) (field : String) :
-    Lean.Vir.RuntimeM String :=
-  return (← jsStringField? obj field).getD ""
-
-private def jsBoolField (obj : Lean.Vir.Js.Any) (field : String) :
-    Lean.Vir.RuntimeM Bool := do
-  let raw ← Lean.Vir.Js.Object.get obj (← Lean.Vir.JsValue.ofString field)
-  match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js Bool) raw with
-  | some b => Lean.Vir.JsValue.toBool b
-  | none => return false
-
 private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
     Lean.Vir.RuntimeM (Option EntryMeta) := do
-  if !(← jsIsPresent obj) then return none
-  let key ← jsStringField obj "key"
+  if !(← VersoBlueprint.Vir.PageUi.jsIsPresent obj) then return none
+  let key ← VersoBlueprint.Vir.PageUi.jsStringField obj "key"
   if (trim key).isEmpty then return none
   return some {
     key
-    targetKind := ← jsStringField obj "targetKind"
-    label := ← jsStringField? obj "label"
-    authoredLabel := ← jsStringField obj "authoredLabel"
-    facet := ← jsStringField? obj "facet"
-    defaultPreview := ← jsBoolField obj "defaultPreview"
-    href := ← jsStringField obj "href"
+    targetKind := ← VersoBlueprint.Vir.PageUi.jsStringField obj "targetKind"
+    label := ← VersoBlueprint.Vir.PageUi.jsStringField? obj "label"
+    authoredLabel := ← VersoBlueprint.Vir.PageUi.jsStringField obj "authoredLabel"
+    facet := ← VersoBlueprint.Vir.PageUi.jsStringField? obj "facet"
+    defaultPreview := ← VersoBlueprint.Vir.PageUi.jsBoolField obj "defaultPreview"
+    href := ← VersoBlueprint.Vir.PageUi.jsStringField obj "href"
   }
 
 private def readIndexedEntry? (indexObj : @& Lean.Vir.Js.Object) (key : String) :
     Lean.Vir.RuntimeM (Option EntryMeta) := do
-  readEntryMeta? (← Lean.Vir.Js.Object.get indexObj (← Lean.Vir.JsValue.ofString key))
+  readEntryMeta? (← VersoBlueprint.Vir.PageUi.jsField indexObj key)
 
 private def readCandidateArray (indexObj : @& Lean.Vir.Js.Object) (key : String) :
     Lean.Vir.RuntimeM (Array EntryMeta) := do
-  let raw ← Lean.Vir.Js.Object.get indexObj (← Lean.Vir.JsValue.ofString key)
-  if !(← jsIsPresent raw) then return #[]
-  let lenRaw ← Lean.Vir.Js.Object.get raw (← js#"length")
-  let len ← match ← Lean.Vir.Js.cast? (target := Lean.Vir.Js Float) lenRaw with
-    | some f => pure (← Lean.Vir.JsValue.toFloat f).toUInt32.toNat
-    | none => return #[]
-  let mut out : Array EntryMeta := Array.mkEmpty len
-  for i in [:len] do
-    let item ← Lean.Vir.Js.Object.get raw (← Lean.Vir.JsValue.ofString (toString i))
-    if let some entry ← readEntryMeta? item then
-      out := out.push entry
-  return out
+  let raw ← VersoBlueprint.Vir.PageUi.jsField indexObj key
+  let some arr ← VersoBlueprint.Vir.PageUi.jsAsArray? raw | return #[]
+  (← arr.toLeanArray).filterMapM readEntryMeta?
 
 /-- Zero-copy lazy label resolution via Js.Object handles (0 ms VIR prep, zero JSON). -/
 @[vir_export]
@@ -163,44 +131,36 @@ public def VersoBlueprint.PageUi.mountPage
     (bridge : @& Lean.Vir.Js.Object) :
     Lean.Vir.Browser.DomM Lean.Vir.Js.Object := do
   let ctrl ← VersoBlueprint.Vir.PageUi.mountPageController bridge
-  let hideAllFn ← Lean.Vir.Js.Function.ofLeanVoid fun (rootVal : Lean.Vir.Js.Any) => Lean.Vir.Browser.DomM.toRuntime do
-    let root? ← Lean.Vir.Browser.Element.fromAny rootVal
-    ctrl.hideAllPopups root?
-  let refreshTemplatesFn ← Lean.Vir.Js.Function.ofLeanVoid fun (rootVal : Lean.Vir.Js.Any) => Lean.Vir.Browser.DomM.toRuntime do
-    let root? ← Lean.Vir.Browser.Element.fromAny rootVal
-    let _ ← ctrl.refreshTemplates root?
-  let placeFn ← Lean.Vir.Js.Function.ofLean3 fun (panelVal anchorVal optsVal : Lean.Vir.Js.Any) => Lean.Vir.Browser.DomM.toRuntime do
+  let hideAllFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
+    ctrl.hideAllPopups (← Lean.Vir.Browser.Element.fromAny rootVal)
+  let refreshTemplatesFn ← VersoBlueprint.Vir.PageUi.domFn1Void fun rootVal => do
+    let _ ← ctrl.refreshTemplates (← Lean.Vir.Browser.Element.fromAny rootVal)
+  let placeFn ← VersoBlueprint.Vir.PageUi.domFn3 fun panelVal anchorVal optsVal => do
     let some panel ← Lean.Vir.Browser.Element.fromAny panelVal
-      | return Lean.Vir.Js.erase (← Lean.Vir.Js.Nullable.null (α := Lean.Vir.Js.Any))
+      | return ← VersoBlueprint.Vir.PageUi.jsNull
     let (vertical, margin, offset, boundary?) ←
       if ← VersoBlueprint.Vir.PageUi.jsIsPresent optsVal then
         let sideStr ← VersoBlueprint.Vir.PageUi.jsStringField optsVal "side"
         let margin := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "margin").getD (12 : Float)
         let offset := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "offset").getD (8 : Float)
-        let boundaryRaw ← Lean.Vir.Js.Object.get optsVal (← js#"boundary")
-        let boundary? ← Lean.Vir.Browser.Element.fromAny boundaryRaw
+        let boundary? ← VersoBlueprint.Vir.PageUi.jsElementField? optsVal "boundary"
         pure (sideStr != "beside", margin, offset, boundary?)
       else
         pure (true, (12 : Float), (8 : Float), none)
     match ← ctrl.tracker.placeAnchoredPanel panel anchorVal { vertical, margin, offset } boundary? with
-    | none =>
-      return Lean.Vir.Js.erase (← Lean.Vir.Js.Nullable.null (α := Lean.Vir.Js.Any))
+    | none => return ← VersoBlueprint.Vir.PageUi.jsNull
     | some placed =>
-      let resObj ← Lean.Vir.Js.Object.empty
-      VersoBlueprint.Vir.PageUi.jsSet resObj "left" (← Lean.Vir.JsValue.ofFloat placed.left)
-      VersoBlueprint.Vir.PageUi.jsSet resObj "top" (← Lean.Vir.JsValue.ofFloat placed.top)
-      VersoBlueprint.Vir.PageUi.jsSet resObj "side" (← Lean.Vir.JsValue.ofString placed.side)
+      let resObj ← js%{
+        "left" := ← Lean.Vir.JsValue.ofFloat placed.left,
+        "top" := ← Lean.Vir.JsValue.ofFloat placed.top,
+        "side" := ← Lean.Vir.JsValue.ofString placed.side
+      }
       return Lean.Vir.Js.erase resObj
-  let createSurfaceFn ← Lean.Vir.Js.Function.ofLean fun (optsVal : Lean.Vir.Js.Any) =>
-    Lean.Vir.Browser.DomM.toRuntime (ctrl.createSurface optsVal)
-  let bindPopoverFn ← Lean.Vir.Js.Function.ofLean fun (optsVal : Lean.Vir.Js.Any) =>
-    Lean.Vir.Browser.DomM.toRuntime (ctrl.bindAnchoredPopover optsVal)
-  let disposeFn ← Lean.Vir.Js.Function.ofLean0Void (Lean.Vir.Browser.DomM.toRuntime ctrl.dispose)
-  let obj ← Lean.Vir.Js.Object.empty
-  VersoBlueprint.Vir.PageUi.jsSet obj "hideAll" hideAllFn
-  VersoBlueprint.Vir.PageUi.jsSet obj "refreshTemplates" refreshTemplatesFn
-  VersoBlueprint.Vir.PageUi.jsSet obj "placeAnchoredPanel" placeFn
-  VersoBlueprint.Vir.PageUi.jsSet obj "createSurface" createSurfaceFn
-  VersoBlueprint.Vir.PageUi.jsSet obj "bindAnchoredPopover" bindPopoverFn
-  VersoBlueprint.Vir.PageUi.jsSet obj "dispose" disposeFn
-  return obj
+  return ← js%{
+    "hideAll" := hideAllFn,
+    "refreshTemplates" := refreshTemplatesFn,
+    "placeAnchoredPanel" := placeFn,
+    "createSurface" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.createSurface,
+    "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
+    "dispose" := ← VersoBlueprint.Vir.PageUi.domFn0Void ctrl.dispose
+  }

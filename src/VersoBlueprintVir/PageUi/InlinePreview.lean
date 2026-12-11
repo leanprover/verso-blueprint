@@ -184,27 +184,23 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginChildShow
     (t, next)
-  let emptyOpts ← Js.Object.empty
-  let prom ← Js.Function.call2 ctx.bridge.resolvePreview (← jsStr lookupKey) (toAny emptyOpts)
-  let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-    let html ← readResolvedPreviewHtml res
-    let committed ← ctx.stateRef.modifyGet fun s =>
-      let (next, ok) := s.commitChildShow token
-      (ok, next)
-    if !committed then return ()
-    if html.isEmpty then
-      ctx.hideChild
-      return ()
-    cancelTimerRef ctx.mainHideTimerRef
-    cancelTimerRef ctx.childHideTimerRef
-    let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-    let heading := if rawTitle.isEmpty then key else rawTitle
-    ctx.childActiveTriggerRef.set (some trigger)
-    let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {})
-  let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-    if (← ctx.stateRef.get).isChildRequestCurrent token then
-      ctx.hideChild
-  let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+  ctx.bridge.resolvePreviewAsync lookupKey
+    (fun res => do
+      let html ← readResolvedPreviewHtml res
+      let committed ← ctx.stateRef.modifyGet fun s =>
+        let (next, ok) := s.commitChildShow token
+        (ok, next)
+      if !committed then return ()
+      if html.isEmpty then
+        ctx.hideChild
+        return ()
+      cancelTimerRef ctx.mainHideTimerRef
+      cancelTimerRef ctx.childHideTimerRef
+      let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
+      let heading := if rawTitle.isEmpty then key else rawTitle
+      ctx.childActiveTriggerRef.set (some trigger)
+      let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {}))
+    (do if (← ctx.stateRef.get).isChildRequestCurrent token then ctx.hideChild)
 
 private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   if ← ctx.triggerInsidePanels trigger then
@@ -223,48 +219,44 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginMainShow
     (t, next)
-  let emptyOpts ← Js.Object.empty
-  let prom ← Js.Function.call2 ctx.bridge.resolvePreview (← jsStr lookupKey) (toAny emptyOpts)
-  let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-    let html ← readResolvedPreviewHtml res
-    if !(← ctx.stateRef.get).isMainRequestCurrent token then return ()
-    if html.isEmpty then
-      ctx.hideMain
-      return ()
-    let inPanel ← elContains mainSurface.panel trigger
-    let host? ←
+  ctx.bridge.resolvePreviewAsync lookupKey
+    (fun res => do
+      let html ← readResolvedPreviewHtml res
+      if !(← ctx.stateRef.get).isMainRequestCurrent token then return ()
+      if html.isEmpty then
+        ctx.hideMain
+        return ()
+      let inPanel ← elContains mainSurface.panel trigger
+      let host? ←
+        if inPanel then
+          let prevKind := (← ctx.stateRef.get).hostKind
+          pure ((← ctx.activeHostRef.get).map fun h => (h, prevKind))
+        else
+          readInlinePreviewHost trigger mainSurface.panel
+      let hostKind := (host?.map (·.2)).getD ""
+      let nextBehavior : PanelBehavior := {}
+      let committed ← ctx.stateRef.modifyGet fun s =>
+        let (next, ok) := s.commitMainShow token key hostKind nextBehavior inPanel
+        (ok, next)
+      if !committed then return ()
+      cancelTimerRef ctx.mainHideTimerRef
+      let _ ← mainSurface.setBehavior nextBehavior
+      ctx.applyHostKind mainSurface.panel host?
+      let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
+      let heading := if rawTitle.isEmpty then key else rawTitle
       if inPanel then
-        let prevKind := (← ctx.stateRef.get).hostKind
-        pure ((← ctx.activeHostRef.get).map fun h => (h, prevKind))
+        lockPanelSizeToCurrentRect mainSurface.panel
+        ctx.activeTriggerRef.set none
+        mainSurface.replaceBody heading html (some trigger) (updateSource := true)
+        cancelTimerRef ctx.updateTimerRef
+        let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
+        ctx.updateTimerRef.set (some tok)
       else
-        readInlinePreviewHost trigger mainSurface.panel
-    let hostKind := (host?.map (·.2)).getD ""
-    let nextBehavior : PanelBehavior := {}
-    let committed ← ctx.stateRef.modifyGet fun s =>
-      let (next, ok) := s.commitMainShow token key hostKind nextBehavior inPanel
-      (ok, next)
-    if !committed then return ()
-    cancelTimerRef ctx.mainHideTimerRef
-    let _ ← mainSurface.setBehavior nextBehavior
-    ctx.applyHostKind mainSurface.panel host?
-    let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-    let heading := if rawTitle.isEmpty then key else rawTitle
-    if inPanel then
-      lockPanelSizeToCurrentRect mainSurface.panel
-      ctx.activeTriggerRef.set none
-      mainSurface.replaceBody heading html (some trigger) (updateSource := true)
-      cancelTimerRef ctx.updateTimerRef
-      let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
-      ctx.updateTimerRef.set (some tok)
-    else
-      ctx.hideChild
-      clearPanelSizeLock mainSurface.panel
-      ctx.activeTriggerRef.set (some trigger)
-      let _ ← mainSurface.showContent heading html (some trigger) (some trigger) (some nextBehavior)
-  let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-    if (← ctx.stateRef.get).isMainRequestCurrent token then
-      ctx.hideMain
-  let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+        ctx.hideChild
+        clearPanelSizeLock mainSurface.panel
+        ctx.activeTriggerRef.set (some trigger)
+        let _ ← mainSurface.showContent heading html (some trigger) (some trigger) (some nextBehavior))
+    (do if (← ctx.stateRef.get).isMainRequestCurrent token then ctx.hideMain)
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()

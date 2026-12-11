@@ -35,45 +35,92 @@ structure HostBridge where
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
-  /-- `parseJson(raw)` -> parsed JS value or `null` -/
-  parseJson : Js.Function1 Js.String Js.Any
 
-def jsStr (s : String) : DomM Js.String :=
+def jsStr (s : String) : RuntimeM Js.String :=
   JsValue.ofString s
 
-def jsNullStr (s : String) : DomM (Js.Nullable Js.String) := do
+def jsNullStr (s : String) : RuntimeM (Js.Nullable Js.String) := do
   return Js.Nullable.ofJs (← jsStr s)
 
 @[inline] def toAny {α : Type} [JsHandleView α] (v : α) : Js.Any :=
   Js.erase v
 
-def jsIsPresent (value : Js.Any) : DomM Bool := do
+@[inline] def jsNull : RuntimeM Js.Any :=
+  toAny <$> Js.Nullable.null (α := Js.Any)
+
+@[inline] def domFn0 {α : Type} [JsHandleView α] (f : DomM α) : DomM (Js.Function0 α) :=
+  Js.Function.ofLean0 f.toRuntime
+
+@[inline] def domFn0Void (f : DomM Unit) : DomM (Js.Function0 Unit) :=
+  Js.Function.ofLean0Void f.toRuntime
+
+@[inline] def domFn1 {α β : Type} [JsHandleView α] [JsHandleView β] (f : α → DomM β) :
+    DomM (Js.Function1 α β) :=
+  Js.Function.ofLean fun a => (f a).toRuntime
+
+@[inline] def domFn1Void {α : Type} [JsHandleView α] (f : α → DomM Unit) :
+    DomM (Js.Function1 α Unit) :=
+  Js.Function.ofLeanVoid fun a => (f a).toRuntime
+
+@[inline] def domFn2 {α β γ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ]
+    (f : α → β → DomM γ) : DomM (Js.Function2 α β γ) :=
+  Js.Function.ofLean2 fun a b => (f a b).toRuntime
+
+@[inline] def domFn2Void {α β : Type} [JsHandleView α] [JsHandleView β]
+    (f : α → β → DomM Unit) : DomM (Js.Function2 α β Unit) :=
+  Js.Function.ofLean2Void fun a b => (f a b).toRuntime
+
+@[inline] def domFn3 {α β γ δ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ] [JsHandleView δ]
+    (f : α → β → γ → DomM δ) : DomM (Js.Function3 α β γ δ) :=
+  Js.Function.ofLean3 fun a b c => (f a b c).toRuntime
+
+@[inline] def domFn3Void {α β γ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ]
+    (f : α → β → γ → DomM Unit) : DomM (Js.Function3 α β γ Unit) :=
+  Js.Function.ofLean3Void fun a b c => (f a b c).toRuntime
+
+def jsIsPresent (value : Js.Any) : RuntimeM Bool := do
   if ← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs value) then
     return false
   return !(Js.Nullable.ofJs value).isNull
 
-def jsField (obj : @& Js.Object) (name : String) : DomM Js.Any := do
-  Js.Object.get obj (← jsStr name)
+def jsAsString? (v : Js.Any) : RuntimeM (Option String) := do
+  match ← Js.cast? (target := Js.String) v with
+  | some s => some <$> JsValue.toString s
+  | none => return none
 
-def jsStringField (obj : Js.Any) (name : String) : DomM String := do
-  let raw ← Js.Object.get obj (← jsStr name)
-  match ← Js.cast? (target := Js.String) raw with
-  | some s => JsValue.toString s
-  | none => return ""
+def jsAsString (v : Js.Any) : RuntimeM String :=
+  return (← jsAsString? v).getD ""
 
-def jsBoolField (obj : Js.Any) (name : String) : DomM Bool := do
-  let raw ← Js.Object.get obj (← jsStr name)
-  match ← Js.cast? (target := Js Bool) raw with
+def jsAsBool (v : Js.Any) : RuntimeM Bool := do
+  match ← Js.cast? (target := Js Bool) v with
   | some b => JsValue.toBool b
   | none => return false
 
-def jsFloatField (obj : Js.Any) (name : String) : DomM Float := do
+def jsAsArray? (v : @& Js.Any) : RuntimeM (Option (Js.Array Js.Any)) := do
+  if ← Js.Array.isArray v then
+    return some (JsHandleView.unsafeCast v)
+  else
+    return none
+
+def jsField (obj : @& Js.Object) (name : String) : RuntimeM Js.Any := do
+  Js.Object.get obj (← jsStr name)
+
+def jsStringField? (obj : Js.Any) (name : String) : RuntimeM (Option String) := do
+  jsAsString? (← Js.Object.get obj (← jsStr name))
+
+def jsStringField (obj : Js.Any) (name : String) : RuntimeM String :=
+  return (← jsStringField? obj name).getD ""
+
+def jsBoolField (obj : Js.Any) (name : String) : RuntimeM Bool := do
+  jsAsBool (← Js.Object.get obj (← jsStr name))
+
+def jsFloatField (obj : Js.Any) (name : String) : RuntimeM Float := do
   let raw ← Js.Object.get obj (← jsStr name)
   match ← Js.cast? (target := Js Float) raw with
   | some f => JsValue.toFloat f
   | none => return (0 : Float)
 
-def jsFloatField? (obj : Js.Any) (name : String) : DomM (Option Float) := do
+def jsFloatField? (obj : Js.Any) (name : String) : RuntimeM (Option Float) := do
   let raw ← Js.Object.get obj (← jsStr name)
   match ← Js.cast? (target := Js Float) raw with
   | some f =>
@@ -81,17 +128,26 @@ def jsFloatField? (obj : Js.Any) (name : String) : DomM (Option Float) := do
     if v.isFinite then return some v else return none
   | none => return none
 
-def jsFieldOpt (obj : Js.Any) (name : String) : DomM (Option Js.Any) := do
+def jsFieldOpt (obj : Js.Any) (name : String) : RuntimeM (Option Js.Any) := do
   if !(← jsIsPresent obj) then return none
   let raw ← Js.Object.get obj (← jsStr name)
   if ← jsIsPresent raw then return some raw else return none
 
-def jsStringFieldD (obj : Js.Any) (name default : String) : DomM String := do
+def jsFnField? {α : Type} [JsHandleView α] (obj : Js.Any) (name : String) : RuntimeM (Option α) := do
+  match ← jsFieldOpt obj name with
+  | some raw =>
+    if ← (← Js.typeof raw).equal (← js#"function") then
+      return some (JsHandleView.unsafeCast raw)
+    else
+      return none
+  | none => return none
+
+def jsStringFieldD (obj : Js.Any) (name default : String) : RuntimeM String := do
   if !(← jsIsPresent obj) then return default
   let v ← jsStringField obj name
   return if v.isEmpty then default else v
 
-def jsBoolFieldD (obj : Js.Any) (name : String) (default : Bool) : DomM Bool := do
+def jsBoolFieldD (obj : Js.Any) (name : String) (default : Bool) : RuntimeM Bool := do
   if !(← jsIsPresent obj) then return default
   let raw ← Js.Object.get obj (← jsStr name)
   match ← Js.cast? (target := Js Bool) raw with
@@ -103,7 +159,7 @@ def jsElementField? (obj : Js.Any) (name : String) : DomM (Option Element) := do
   | some raw => Element.fromAny raw
   | none => return none
 
-def jsTruthy (v : Js.Any) : DomM Bool := do
+def jsTruthy (v : Js.Any) : RuntimeM Bool := do
   if !(← jsIsPresent v) then return false
   if let some b ← Js.cast? (target := Js Bool) v then
     return ← JsValue.toBool b
@@ -114,10 +170,10 @@ def jsTruthy (v : Js.Any) : DomM Bool := do
     return n != (0 : Float) && !n.isNaN
   return true
 
-def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : DomM Unit := do
+def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : RuntimeM Unit := do
   Js.Object.set obj (← jsStr name) (toAny val)
 
-def jsSetOpt {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val? : Option α) : DomM Unit := do
+def jsSetOpt {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val? : Option α) : RuntimeM Unit := do
   match val? with
   | some v => jsSet obj name v
   | none => Js.Object.set obj (← jsStr name) (toAny (← Js.Nullable.null (α := Js.Any)))
@@ -130,8 +186,14 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
-    parseJson := ← getFn "parseJson"
   }
+
+def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)
+    (onFulfilled : Js.Any → DomM Unit) (onRejected : DomM Unit) : DomM Unit := do
+  let prom ← bridge.resolvePreview.call (← jsStr lookupKey) (toAny (← js%{}))
+  let okCb ← Js.Function.ofLeanVoid fun res => (onFulfilled res).toRuntime
+  let errCb ← Js.Function.ofLeanVoid fun _ => onRejected.toRuntime
+  discard <| Js.Promise.thenVoidWithRejection prom okCb errCb
 
 def setAttr (el : @& Element) (name value : String) : DomM Unit := do
   el.setAttribute (← jsStr name) (← jsStr value)
@@ -205,8 +267,7 @@ def createEl (doc : @& Document) (tag : String) (cls : String := "")
   return el
 
 def clearChildren (el : @& Element) : DomM Unit := do
-  let emptyArr ← Js.Array.empty
-  el.replaceChildren emptyArr
+  el.replaceChildren (← js#[])
 
 def addClass (el : @& Element) (cls : String) : DomM Unit := do
   (← el.getClassList).add (← jsStr cls)
