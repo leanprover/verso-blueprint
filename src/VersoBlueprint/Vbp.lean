@@ -22,7 +22,7 @@ private def nodeSummaries (manifest : ManifestFile)
     let node ← index.nodeMetadata? row
     let entry := index.primaryEntry? row
     guard (includeNode row node entry)
-    return Json.mkObj (nodeSummaryFields node entry)
+    return Json.mkObj (compactNodeSummaryFields node entry)
 
 private def nodeGroupJson (manifest : ManifestFile) (node : NodeOccurrenceMetadata) : Json :=
   ((manifest.index.groupForNode? node).map groupRelationJson).getD Json.null
@@ -222,6 +222,21 @@ private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
   filter.tags.all (fun tag => node.tags.contains tag) &&
   filter.kind?.all (fun kind => kindString node.kind == kind)
 
+private partial def parseProseBacklogOptions :
+    List String → ProseBacklogOptions → Except String ProseBacklogOptions
+  | [], opts => .ok opts
+  | "--ready-only" :: rest, opts =>
+      if opts.readyOnly then
+        .error "duplicate --ready-only option"
+      else
+        parseProseBacklogOptions rest { opts with readyOnly := true }
+  | "--full" :: rest, opts =>
+      if opts.full then
+        .error "duplicate --full option"
+      else
+        parseProseBacklogOptions rest { opts with full := true }
+  | arg :: _, _ => .error s!"unknown prose-backlog option '{arg}'"
+
 /-- A validated query of the semantic manifest. -/
 structure QueryPlan where
   run : ManifestFile → Json
@@ -355,14 +370,17 @@ private def querySelectors : List QuerySelector := [
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
       let node ← index.nodeMetadata? row
       let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
-      return Json.mkObj <| nodeSummaryFields node (index.primaryEntry? row) ++ [
+      return Json.mkObj <| compactNodeSummaryFields node (index.primaryEntry? row) ++ [
         ("nextStep", Json.str nextStep),
         ("statementStatus", Json.str statementStatus.toText),
         ("proofStatus", Json.str proofStatus.toText)]
     responseJson [("entries", Json.arr entries)],
-  QuerySelector.custom "prose-backlog" "prose-backlog [--full]" [] fun args => do
-    let full ← parseOptionalFullFlag "prose-backlog" args
-    return { run := fun manifest => proseBacklogJson manifest (full := full) },
+  QuerySelector.custom "prose-backlog"
+    "prose-backlog [--ready-only] [--full]"
+    []
+    fun args => do
+      let opts ← parseProseBacklogOptions args {}
+      return { run := fun manifest => proseBacklogJson manifest opts },
   QuerySelector.custom "diagnostics" "diagnostics [--full]" [] fun args => do
     let full ← parseOptionalFullFlag "diagnostics" args
     return { run := fun manifest => diagnosticsJson manifest (full := full) },

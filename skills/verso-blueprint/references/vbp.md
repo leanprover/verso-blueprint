@@ -31,7 +31,7 @@ group <label>
 owners
 tags
 work-queue
-prose-backlog [--full]
+prose-backlog [--ready-only] [--full]
 diagnostics [--full]
 metadata
 search <text>
@@ -93,7 +93,7 @@ generated data also prints an error to stderr and exits nonzero.
 All query commands print compact JSON for agent consumption. The JSON shape is fully unstable today; do not treat it as a compatibility contract. Top-level query objects include `"apiStability":"unstable"`. Query arguments are validated before generated data is read, so unknown or malformed selectors do not require a built site. Query reads the semantic manifest only for valid selectors; use `check` when you need to validate the rendered HTML cache as well.
 
 - `selectors`: query selector forms supported by this `vbp` binary. This selector does not require generated Blueprint data.
-- `labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Optional filters combine as logical AND and are validated before reading the manifest:
+- `labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: compact node summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Multi-node list queries (`labels`, `work-queue`, default `prose-backlog`, `metadata`, `search`, `code`) emit compact node summary fields (`label`, `title`, optional `kind`, non-default `facet`, distinct `authoredLabel`, and populated triage fields only, omitting null/empty triage fields, `key`, `href`, and `leanCodePreviewKeys`; inspect a single node with `node <label>` or `node-compact <label>`). Optional filters combine as logical AND and are validated before reading the manifest:
   - `--state <state>`: one of `complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`.
   - `--owner <owner>`: exact match against `ownerDisplayName` or authored `owner` label.
   - `--tag <tag>`: exact tag match (may be repeated to require multiple tags).
@@ -120,16 +120,28 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `work-queue`: included node labels with a ready native frontier check.
   `nextStep` is `statement`, `implementation`, or `proof`, in that priority order.
   Each entry also includes `statementStatus` and `proofStatus`. The queue is
-  available with or without a graph block. Use `prose-backlog` for prose-only
-  nodes and `frontier <label>` for blocked prerequisites. Missing or unusable
-  external declarations appear in `diagnostics`.
-- `prose-backlog [--full]`: included nodes with policy-driven formalization
-  candidates. Each entry lists `targetCandidates` with exact targets and
-  compact citation summaries (`pendingCount`, `unassessedCount`, `outstanding`; pass `--full` for full `citations` arrays), and `readyForFormalization` indicates that a creation
-  action is available. The `readyCount` agrees with `stats.readyProseCount`.
-  Reverse Lean-to-Verso work appears in `frontier <label>`. The backlog also
-  reports `uncapturedNodeCount`, `unresolvedReferenceCount`, and
-  `unresolvedReferences` (compact by default; pass `--full` for the full captured `selection` edge).
+  available with or without a graph block. Use `prose-backlog` (or
+  `prose-backlog --ready-only`) for prose-only nodes and `frontier <label>` for
+  blocked prerequisites. Missing or unusable external declarations appear in
+  `diagnostics`.
+- `prose-backlog [--ready-only] [--full]`: included nodes with policy-driven
+  formalization candidates. By default, each entry uses compact node summary
+  fields and lists `targetCandidates` with compact `[node, origin, format, role]`
+  `target` tuples (matching `outstanding` tuples directly, including for
+  punctuated labels) and citation counts (`pendingCount`, `unassessedCount`, and
+  optional `outstanding` tuples; pass `--full` for full node summary fields,
+  typed `RealizationKey` targets, and full `citations` arrays), and
+  `readyForFormalization` indicates that a creation action is available. The
+  `readyCount` agrees with `stats.readyProseCount`, `totalCount` counts all
+  formalization backlog entries, and `readyOnly` indicates whether filtering
+  was requested. Pass `--ready-only` to return only entries with
+  `readyForFormalization: true` and an empty `unresolvedReferences` array while
+  keeping `totalCount`, `readyCount`, and `unresolvedReferenceCount` accurate
+  for the whole site. Reverse Lean-to-Verso work appears in `frontier <label>`.
+  The backlog also reports `uncapturedNodeCount`, `unresolvedReferenceCount`,
+  and (without `--ready-only`) `unresolvedReferences` (compact by default; pass
+  `--full` for the full captured `selection` edge). `--ready-only` and `--full`
+  may be combined in either order.
 - `diagnostics [--full]`: single-call site-wide inventory of captured dependency selection
   failures (`failedSelections`) and source/provider diagnostics
   (`sourceDiagnostics` — covering captured nodes, site-level diagnostics such as
