@@ -557,22 +557,24 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         hasSubstr vAll.dot "khop.isolated")
       s!"Expected fullGraph=true view to include all 7 nodes (including disconnected component); got shown={vAll.shownNodes}, locs={vAll.locs.size}"
 
-    -- Verify `GraphNode.displayLabel` uses readable `Label.publicString` on fallback (`none`)
-    -- while preserving explicit authored display labels verbatim.
+    -- Verify `buildModel` uses readable `Label.publicString` for colon labels while
+    -- `toDotWith` preserves explicit authored display labels verbatim and honors `bgcolor`.
     let colonLabel := Name.mkSimple "thm:Cohn-Elkies-periodic"
-    let fallbackNode : Graph.GraphNode String := {
-      label := colonLabel, displayLabel? := none, deps := #[], fillcolor := "#ffffff"
-    }
+    let .ok emptyRegistry := Translations.admit {}
+      | throw <| IO.userError "Failed to compile empty registry"
+    let fallbackModel := Graph.buildModel { registry := emptyRegistry, uses := #[] } #[colonLabel]
+    let some fallbackNode := fallbackModel.nodes.find? (·.label == colonLabel)
+      | throw <| IO.userError "Expected buildModel to retain root colon label"
     ensure (fallbackNode.displayLabel == "thm:Cohn-Elkies-periodic")
-      s!"Expected displayLabel fallback to strip guillemets; got {repr fallbackNode.displayLabel}"
-    let explicitNode : Graph.GraphNode String := {
-      label := colonLabel
-      displayLabel? := some "  «thm:Cohn-Elkies-periodic»  "
-      deps := #[]
-      fillcolor := "#ffffff"
+      s!"Expected buildModel displayLabel to strip guillemets; got {repr fallbackNode.displayLabel}"
+    let explicitNode : Graph.NodeData := {
+      fallbackNode with displayLabel := "  «thm:Cohn-Elkies-periodic»  "
     }
-    ensure (explicitNode.displayLabel == "  «thm:Cohn-Elkies-periodic»  ")
-      s!"Expected explicit displayLabel? override to be preserved verbatim; got {repr explicitNode.displayLabel}"
+    let explicitDot := ({ nodes := #[explicitNode] } : Graph.GraphModel).toDotWith
+      { direction := .TB } (bgcolor := "transparent") (includeLinks := false)
+    ensure (hasSubstr explicitDot "bgcolor=\"transparent\";" &&
+        hasSubstr explicitDot "label=\"  «thm:Cohn-Elkies-periodic»  \"")
+      s!"Expected explicit displayLabel and transparent bgcolor in DOT; got:\n{explicitDot}"
 
     -- Verify undeclared group titles use readable `Label.publicString` in both `toDotWith` and `finish`.
     let undeclaredGroup := Name.mkSimple "grp:examples"

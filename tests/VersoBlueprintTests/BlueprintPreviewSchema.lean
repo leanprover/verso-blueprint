@@ -348,7 +348,7 @@ private def standingSchema (schema : Json) : Bool :=
   let ordinary : Informal.Graph.GraphModel := { nodes := #[{ node with
     statementStatus := .unassessed, proofStatus := .unassessed }] }
   let graph := model.finish "legend" {}
-  model.legends == graph.legends && ordinary.legends == graph.legends &&
+  (ordinary.finish "ordinary" {}).legends == graph.legends &&
     graph.legends == #[Informal.Graph.GraphModel.fullLegend] &&
     (fromJson? (α := Informal.Graph.GraphData) (toJson graph)).isOk &&
     match (toJson graph).getObj? with

@@ -431,7 +431,7 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
     let locs := viewModel.nodes.filterMap fun node =>
       (cached.locations.get? node.label).map fun loc => (node.label, loc)
     let dot := viewModel.toDotWith { direction := .TB }
-      (style := { bgcolor := "transparent" }) (includeLinks := false)
+      (bgcolor := "transparent") (includeLinks := false)
     {
       dot
       locs
