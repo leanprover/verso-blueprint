@@ -979,8 +979,11 @@ def escapeDotString (s : String) : String :=
   let s := s.replace "\n" "\\n"
   s.replace "\r" ""
 
+/-- Quote a Graphviz DOT node identifier. In DOT quoted strings, only `"` is unescaped
+(`\"` → `"`); doubling `\` would alter the decoded SVG `<title>` / D3 node key. -/
 private def quoteDotId (label : Name) : String :=
-  s!"\"{escapeDotString label.toString}\""
+  let escaped := (label.toString.replace "\"" "\\\"").replace "\r" ""
+  s!"\"{escaped}\""
 
 def dotIndent (n : Nat) : String := String.ofList (List.replicate n ' ')
 

@@ -313,8 +313,8 @@ deriving FromJson, ToJson
 
 /-- Parameters for the document-level graph view RPC (`BlueprintGraph.graphView`). -/
 structure GraphViewParams where
-  /-- Cursor position used to check the effective `verso.blueprint.widget` option. -/
-  pos : Option Lsp.Position := none
+  /-- Cursor position used to check the effective `verso.blueprint.widget` option before EOF/capture. -/
+  pos : Lsp.Position
   /-- Focus node label for k-hop neighborhood filtering. -/
   focus : Option Name := none
   /-- When `true`, render the full graph (including disconnected components), ignoring hop bounds. -/
@@ -409,7 +409,7 @@ def computeGraphModel
   return { model, nodeSet, locations, fileNodes, warnings }
 
 /-- Project a cached full graph model into a k-hop neighborhood or full-graph view. -/
-def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams := {}) : GraphView :=
+def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : GraphView :=
   if cached.model.nodes.isEmpty then
     { warnings := cached.warnings, hasNodes := false }
   else
@@ -463,13 +463,14 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
 @[server_rpc_method]
 def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask GraphView) := do
   let doc ← RequestM.readDoc
-  let runAtEnd : RequestM (RequestTask GraphView) :=
+  let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
+  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+      (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
+    let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
+    if !widgetEnabled opts then
+      return ← RequestM.asTask (pure {})
     RequestM.bindWaitFindSnap doc (·.isAtEnd)
         (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
-      if params.pos.isNone then
-        let endOpts := (snapEnd.cmdState.scopes.head?.map (·.opts)).getD {}
-        if !widgetEnabled endOpts then
-          return ← RequestM.asTask (pure {})
       let manifestTask ← ServerTask.IO.asTask do
         let path ← resolveManifestPath
         let (stamp?, disk?) ← readDiskGraphCached path
@@ -515,16 +516,6 @@ def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask 
               graphCacheRef.set (some (key, model))
             pure model
         return projectGraphView cached params
-  match params.pos with
-  | some pos =>
-    let utf8Pos := doc.meta.text.lspPosToUtf8Pos pos
-    RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
-        (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {pos}"⟩) fun snapHere => do
-      let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text pos
-      if !widgetEnabled opts then
-        return ← RequestM.asTask (pure {})
-      runAtEnd
-  | none => runAtEnd
 
 structure BlueprintGraph.Props extends PanelWidgetProps where
   deriving Server.RpcEncodable
@@ -664,11 +655,13 @@ def BlueprintGraph : Component BlueprintGraph.Props where
       const uri = props.pos?.uri ?? ''
       const line = props.pos?.line ?? 0
       const character = props.pos?.character ?? 0
+      const posKey = `${uri}:${line}:${character}`
 
       const [cursorState, setCursorState] = React.useState({
         uri: '',
+        checkedPosKey: '',
         ready: false,
-        enabled: true,
+        enabled: false,
         docVersion: 0,
         currLabel: null,
         currSvgId: null,
@@ -729,13 +722,15 @@ def BlueprintGraph : Component BlueprintGraph.Props where
               const sameFile = prev.uri === uri
               const nextFocus = nextLabel !== null ? nextLabel : (sameFile && nextEnabled ? prev.focusLabel : null)
               const nextFocusSvgId = nextLabel !== null ? nextSvgId : (sameFile && nextEnabled ? prev.focusSvgId : null)
-              if (prev.ready && sameFile && prev.enabled === nextEnabled && prev.docVersion === nextVersion
+              if (prev.ready && sameFile && prev.checkedPosKey === posKey
+                  && prev.enabled === nextEnabled && prev.docVersion === nextVersion
                   && prev.currLabel === nextLabel && prev.currSvgId === nextSvgId
                   && prev.focusLabel === nextFocus && prev.focusSvgId === nextFocusSvgId) {
                 return prev
               }
               return {
                 uri,
+                checkedPosKey: posKey,
                 ready: true,
                 enabled: nextEnabled,
                 docVersion: nextVersion,
@@ -748,7 +743,17 @@ def BlueprintGraph : Component BlueprintGraph.Props where
           })
           .catch(() => {
             if (ac.signal.aborted) return
-            // Keep option state unknown on failure rather than assuming enabled; schedule bounded retry.
+            // Invalidate previous option/cursor state on lookup failure so neither rendering
+            // nor graphView proceeds for an unverified position; schedule bounded retry.
+            setCursorState(prev => ({
+              ...prev,
+              uri,
+              checkedPosKey: '',
+              ready: false,
+              enabled: false,
+              currLabel: null,
+              currSvgId: null,
+            }))
             if (cursorRetryCountRef.current < 3) {
               cursorRetryCountRef.current += 1
               retryTimer = setTimeout(() => setCursorRetrySeq(n => n + 1), 1000)
@@ -758,17 +763,18 @@ def BlueprintGraph : Component BlueprintGraph.Props where
           ac.abort()
           if (retryTimer !== null) clearTimeout(retryTimer)
         }
-      }, [rs, uri, line, character, refreshSeq, docEventSeq, cursorRetrySeq])
+      }, [rs, uri, line, character, posKey, refreshSeq, docEventSeq, cursorRetrySeq])
 
-      // Document-level graph fetch: only re-runs when enabled, file, docVersion, hop/cone scope, focus (in k-hop mode), or refresh changes.
+      // Document-level graph fetch: only re-runs when cursor option is verified enabled at the current position.
       const fullGraph = hops === null
       const effectiveFocus = fullGraph ? null : cursorState.focusLabel
       const upstreamHops = fullGraph ? null : (cone === 'down' ? 0 : hops)
       const downstreamHops = fullGraph ? null : (cone === 'up' ? 0 : hops)
       const posRef = React.useRef({ line, character })
       posRef.current = { line, character }
+      const optionVerified = cursorState.ready && cursorState.enabled && cursorState.uri === uri && cursorState.checkedPosKey === posKey
       React.useEffect(() => {
-        if (!cursorState.ready || !cursorState.enabled || cursorState.uri !== uri) return
+        if (!optionVerified) return
         const ac = new AbortController()
         setGraphState(prev => ({ ...prev, loading: prev.view === null, error: null }))
         rsRef.current.call(
@@ -785,7 +791,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
             setGraphState(prev => ({ loading: false, error: mapRpcError(err).message, view: prev.view }))
           })
         return () => ac.abort()
-      }, [uri, cursorState.ready, cursorState.enabled, cursorState.uri, cursorState.docVersion, effectiveFocus, fullGraph, upstreamHops, downstreamHops, refreshSeq])
+      }, [uri, optionVerified, cursorState.docVersion, effectiveFocus, fullGraph, upstreamHops, downstreamHops, refreshSeq])
 
       const view = graphState.view
       const locs = view?.locs ?? EMPTY_LOCS
@@ -833,7 +839,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
           )
         : null
 
-      if (!cursorState.enabled) {
+      if (!cursorState.ready || !cursorState.enabled) {
         return null
       }
       if (!view && !graphState.error) {

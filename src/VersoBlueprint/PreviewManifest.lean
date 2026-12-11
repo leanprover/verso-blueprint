@@ -2212,7 +2212,7 @@ private def groupTitle? (state : TraverseState) (parent : Name) : Option String 
 
 private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
   blockData.parent.map fun parent =>
-    (groupTitle? state parent).getD parent.toString
+    (groupTitle? state parent).getD (labelString parent)
 
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
@@ -2847,9 +2847,9 @@ private def mergeCustomGraphCatalog
                   match Informal.TraversalIndex.Groups.data? state parent with
                   | some groupData =>
                     let header := groupData.header.trimAscii.toString
-                    (if header.isEmpty then parent.toString else header, true)
+                    (if header.isEmpty then labelString parent else header, true)
                   | none =>
-                    customGroups.getD parent (parent.toString, false)
+                    customGroups.getD parent (labelString parent, false)
                 let idx := groups.size
                 let groups := groups.push { label := parent, title, declared, entries := #[member] }
                 let groupIndexes := groupIndexes.insert parent idx
