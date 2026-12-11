@@ -326,16 +326,18 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
-  declSnippetCache.clear();
-  cachedMathPrelude = null;
-  cachedMathComponent = null;
-  mountedCreateMathComponent = null;
+  // Strict LIFO teardown: unmount React roots and cancel controller state
+  // before releasing cached JSL snippet chunk handles.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;
     mountedProgram = null;
     try { ctrl.dispose(); } catch (_err) {}
   }
+  declSnippetCache.clear();
+  cachedMathPrelude = null;
+  cachedMathComponent = null;
+  mountedCreateMathComponent = null;
 }
 
 export function previewMessageHtmlViaVir(options) {

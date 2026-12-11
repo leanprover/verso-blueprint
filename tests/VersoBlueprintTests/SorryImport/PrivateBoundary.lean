@@ -107,15 +107,18 @@ private def hasRenderedDeclKind (html kind : String) : Bool :=
     (match ConstantInfo.blueprintBodyAccess env axInfo with | .absent => true | _ => false) &&
     (match ConstantInfo.blueprintBodyAccess env unknownAxiomInfo with | .unavailable => true | _ => false) &&
     ConstantInfo.externalBlueprintNodeKind? env unknownAxiomInfo .theorem == some .theorem &&
-    ConstantKind.exportedAxiomPresentation? .thm ==
-      some { kindClass := "theorem", kindMarker := "theorem", keywordText := "theorem" } &&
-    ConstantKind.exportedAxiomPresentation? .defn ==
-      some { kindClass := "def", kindMarker := "def", keywordText := "def" } &&
-    ConstantKind.exportedAxiomPresentation? .opaque ==
-      some { kindClass := "opaque", kindMarker := "opaque", keywordText := "opaque" } &&
-    ConstantKind.exportedAxiomPresentation? .axiom ==
-      some { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" } &&
-    ConstantKind.exportedAxiomPresentation? .induct == none &&
+    ({ decl := "T", declKind := .«axiom», originalKind? := some .«theorem», signatureWide := 0 :
+        VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
+      { kindClass := "theorem", kindMarker := "theorem", keywordText := "theorem" } &&
+    ({ decl := "D", declKind := .«axiom», originalKind? := some .«def», signatureWide := 0 :
+        VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
+      { kindClass := "def", kindMarker := "def", keywordText := "def" } &&
+    ({ decl := "O", declKind := .«axiom», originalKind? := some .«opaque», signatureWide := 0 :
+        VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
+      { kindClass := "opaque", kindMarker := "opaque", keywordText := "opaque" } &&
+    ({ decl := "A", declKind := .«axiom», originalKind? := some .«axiom», signatureWide := 0 :
+        VersoBlueprint.DeclSnippet.DeclSnippet Unit }).presentation ==
+      { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" } &&
     thmRef.present && thmRef.kind == .thm &&
     hasRenderedDeclKind thmHtml "theorem" &&
     defRef.present && defRef.kind == .defn &&
