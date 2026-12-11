@@ -1,0 +1,183 @@
+import { dataUrl } from "../blueprint-preview-core.mjs";
+
+const DEFAULT_MAX_CHUNKS = 8;
+
+/**
+ * Resolve a revisioned declaration snippet chunk URL under `-verso-data/snippets/`.
+ *
+ * @param {string} chunkName
+ * @param {string | URL} [baseUrl]
+ * @returns {string}
+ */
+export function snippetChunkUrl(chunkName, baseUrl) {
+  return dataUrl("snippets/" + chunkName, baseUrl);
+}
+
+/**
+ * Validate a manifest `declSnippet` locator before issuing a network fetch.
+ * Rejects path traversal or empty keys.
+ *
+ * @param {unknown} locator
+ * @returns {{ chunkName: string, revision: string, recordKey: string } | null}
+ */
+export function normalizeDeclSnippetLocator(locator) {
+  if (!locator || typeof locator !== "object") return null;
+  const obj = /** @type {Record<string, unknown>} */ (locator);
+  const chunkName = typeof obj.chunkName === "string" ? obj.chunkName.trim() : "";
+  const revision = typeof obj.revision === "string" ? obj.revision.trim() : "";
+  const recordKey = typeof obj.recordKey === "string" ? obj.recordKey.trim() : "";
+  if (!chunkName || !revision || !recordKey) return null;
+  if (chunkName.includes("/") || chunkName.includes("\\") || chunkName.includes("..")) {
+    return null;
+  }
+  return { chunkName, revision, recordKey };
+}
+
+/**
+ * Default JSON fetcher for browser snippet chunks.
+ *
+ * @param {string} url
+ * @returns {Promise<unknown>}
+ */
+async function defaultFetchSnippetJson(url) {
+  if (typeof fetch !== "function") {
+    throw new Error("fetch is unavailable for loading declaration snippet chunk: " + url);
+  }
+  const response = await fetch(url, { credentials: "same-origin" });
+  if (!response.ok) {
+    throw new Error("HTTP " + response.status + " while fetching " + url);
+  }
+  return response.json();
+}
+
+/**
+ * Create a bounded LRU declaration-snippet chunk cache with in-flight request
+ * deduplication and RAII eviction callbacks (so cached VIR handles are always
+ * released on eviction or page teardown).
+ *
+ * @param {{ maxEntries?: number, onEvict?: ((entry: { cacheKey: string, url: string, revision: string, value: unknown }) => void) | null }} [config]
+ */
+export function createDeclSnippetChunkCache(config) {
+  const maxEntries =
+    config && typeof config.maxEntries === "number" && config.maxEntries >= 1
+      ? Math.floor(config.maxEntries)
+      : DEFAULT_MAX_CHUNKS;
+  const onEvict = config && typeof config.onEvict === "function" ? config.onEvict : null;
+
+  /** @type {Map<string, { cacheKey: string, url: string, revision: string, value: unknown }>} */
+  const entries = new Map();
+  /** @type {Map<string, Promise<{ ok: true, cacheKey: string, url: string, revision: string, value: unknown } | { ok: false, url: string, error: string }>>} */
+  const inFlight = new Map();
+
+  /** @param {{ cacheKey: string, url: string, revision: string, value: unknown }} entry */
+  function safeEvict(entry) {
+    if (!onEvict) return;
+    try {
+      onEvict(entry);
+    } catch (_err) {}
+  }
+
+  /**
+   * @param {unknown} rawLocator
+   * @param {{ baseUrl?: string | URL, fetchJson?: (url: string) => Promise<unknown>, decode?: (rawJson: unknown, locator: { chunkName: string, revision: string, recordKey: string }) => unknown }} [options]
+   */
+  async function load(rawLocator, options) {
+    const locator = normalizeDeclSnippetLocator(rawLocator);
+    if (!locator) {
+      return { ok: false, url: "", error: "invalid declaration snippet locator" };
+    }
+    const baseUrl = options && options.baseUrl !== undefined ? options.baseUrl : undefined;
+    const url = snippetChunkUrl(locator.chunkName, baseUrl);
+    const cacheKey = url + "@" + locator.revision;
+
+    const existing = entries.get(cacheKey);
+    if (existing) {
+      // Refresh LRU recency.
+      entries.delete(cacheKey);
+      entries.set(cacheKey, existing);
+      return {
+        ok: true,
+        cacheKey: existing.cacheKey,
+        url: existing.url,
+        revision: existing.revision,
+        value: existing.value,
+      };
+    }
+
+    const pending = inFlight.get(cacheKey);
+    if (pending) {
+      return pending;
+    }
+
+    const fetchJson =
+      options && typeof options.fetchJson === "function"
+        ? options.fetchJson
+        : defaultFetchSnippetJson;
+    const decode = options && typeof options.decode === "function" ? options.decode : null;
+
+    /** @type {Promise<{ ok: true, cacheKey: string, url: string, revision: string, value: unknown } | { ok: false, url: string, error: string }>} */
+    const promise = (async () => {
+      try {
+        const rawJson = await fetchJson(url);
+        if (!rawJson || typeof rawJson !== "object") {
+          return /** @type {const} */ ({
+            ok: false,
+            url,
+            error: "malformed declaration snippet chunk payload",
+          });
+        }
+        const value = decode ? decode(rawJson, locator) : rawJson;
+        const record = { cacheKey, url, revision: locator.revision, value };
+        entries.set(cacheKey, record);
+        while (entries.size > maxEntries) {
+          const oldestKey = entries.keys().next().value;
+          if (oldestKey === undefined) break;
+          const oldest = entries.get(oldestKey);
+          entries.delete(oldestKey);
+          if (oldest) safeEvict(oldest);
+        }
+        return /** @type {const} */ ({
+          ok: true,
+          cacheKey,
+          url,
+          revision: locator.revision,
+          value,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error && typeof err.message === "string" && err.message.length > 0
+            ? err.message
+            : String(err);
+        return /** @type {const} */ ({ ok: false, url, error: message });
+      }
+    })();
+
+    inFlight.set(cacheKey, promise);
+    promise.finally(() => {
+      if (inFlight.get(cacheKey) === promise) {
+        inFlight.delete(cacheKey);
+      }
+    });
+    return promise;
+  }
+
+  function clear() {
+    inFlight.clear();
+    const all = [...entries.values()];
+    entries.clear();
+    for (const entry of all) {
+      safeEvict(entry);
+    }
+  }
+
+  function size() {
+    return entries.size;
+  }
+
+  /** @param {string} cacheKey */
+  function has(cacheKey) {
+    return entries.has(cacheKey);
+  }
+
+  return { load, clear, size, has };
+}

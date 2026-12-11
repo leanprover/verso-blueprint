@@ -1,15 +1,15 @@
 # UPC-0014 Portable Hover Fragment Transfer
 
-Status: open
+Status: resolved
 Kind: upstream-api
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-07-16
+Last reviewed: 2026-12-10
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: none
-Removal target: `ExternalDeclRenderedHtml` marker/rewrite machinery and `renderedHtmlWithHoverTable`
+Removal target: `ExternalDeclRenderedHtml` marker/rewrite machinery and `renderedHtmlWithHoverTable` (retired)
 Related cards: UPC-0017
 
 ## Summary
@@ -73,6 +73,11 @@ hover state and emit the fragment with final `data-verso-hover` ids.
 
 ## Current Workaround
 
-Blueprint templates isolated hover ids into custom marker attributes, carries
-the hover payloads beside the rendered HTML, and later rewrites those markers
-either to destination-table `data-verso-hover` ids or to inline hover HTML.
+Retired: Blueprint now captures canonical structured `ManualDeclPayload`
+(`DenseSubVersoExport` + Verso Manual docstring blocks) once per declaration,
+renders static page and cache HTML directly into the destination
+`Verso.Code.Hover.State` (`Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers`),
+and renders browser popups directly via `VersoCast` React from
+`-verso-data/snippets/`. `ExternalDeclRenderedHtml`,
+`data-bp-external-hover-local`, `data-bp-external-hover-inline-local`,
+`rewriteHovers`, and `renderedHtmlWithHoverTable` have been deleted.

@@ -88,9 +88,10 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           | some (selectedMarkup, _) => Informal.ExternalMarkupRender.sourceBackedAttrs selectedMarkup
           | none => #[]
         let attrs := s.htmlId id ++ sourceBackedAttrs
-        let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? s
+        let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet s
+        let lookupSnippet := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? s
         let codeHint? := data.codeData.map fun code =>
-          { code with externalDecls := code.externalDecls.map (ExternalCode.withResolvedRenderError lookupHtml) }
+          { code with externalDecls := code.externalDecls.map (ExternalCode.withResolvedRenderError hasSnippet) }
         let externalDecls := codeHint?.map (·.displayExternalDecls) |>.getD #[]
         let getDeclHref (decl : Name) : Option String :=
           Resolve.resolveInformalDeclHref? s data.label decl
@@ -119,7 +120,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               externalSummary.summaryTitle
               externalSummary.indicator
               externalDecls
-              lookupHtml
+              lookupSnippet
               getDeclHref
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)

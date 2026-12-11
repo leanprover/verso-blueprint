@@ -7,6 +7,7 @@ require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
 require lean_vir from git "https://github.com/leanprover/lean-vir"@"v4.37.0-rc2"
+require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"main"
 require rosetta from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576"
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576" / "verso"
 
@@ -58,6 +59,7 @@ lean_lib VersoBlueprintVir where
 lean_lib VersoBlueprintVirProgram where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintVir.DeclSnippet,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
     `VersoBlueprintVir.PageUi.Surface,

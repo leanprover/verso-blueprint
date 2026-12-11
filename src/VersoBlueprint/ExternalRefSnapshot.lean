@@ -702,24 +702,11 @@ def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.F
   let sourceHref? ← resolveExternalRefSourceHref? opts workspaceRoot ref
   return { ref with sourceHref? }
 
-structure ExternalDeclHtmlEntry where
-  decl : Name
-  moduleName : Name
-  rendered : ExternalDeclRenderedHtml
-deriving Repr, Inhabited, DecidableEq
-
-structure ExternalDeclHtmlConflict where
+structure ExternalDeclSnippetConflict where
   decl : Name
   firstModule : Name
   secondModule : Name
 deriving Repr, Inhabited, DecidableEq
-
-structure ExternalDeclHtmlState where
-  /-- Distinct rendered payloads for each declaration paired with every
-  contributing module name, so conflict diagnostics are independent of import order
-  even with three or more contributors. -/
-  groups : NameMap (Array (ExternalDeclRenderedHtml × Array Name)) := {}
-deriving Inhabited
 
 private def insertCanonicalDeclBucket [BEq α]
     (groups : NameMap (Array (α × Array Name))) (decl moduleName : Name) (payload : α) :
@@ -734,8 +721,8 @@ private def insertCanonicalDeclBucket [BEq α]
   return groups.insert decl (buckets.push (payload, #[moduleName]))
 
 private def collectCanonicalDeclConflicts
-    (groups : NameMap (Array (α × Array Name))) : Array ExternalDeclHtmlConflict := Id.run do
-  let mut conflicts : Array ExternalDeclHtmlConflict := #[]
+    (groups : NameMap (Array (α × Array Name))) : Array ExternalDeclSnippetConflict := Id.run do
+  let mut conflicts : Array ExternalDeclSnippetConflict := #[]
   for (decl, buckets) in groups.toArray do
     if buckets.size > 1 then
       let reps := buckets.filterMap (fun (_, mods) =>
@@ -750,60 +737,6 @@ private def collectCanonicalDeclConflicts
     else if a.firstModule.toString != b.firstModule.toString then a.firstModule.toString < b.firstModule.toString
     else a.secondModule.toString < b.secondModule.toString
 
-def ExternalDeclHtmlState.insert (state : ExternalDeclHtmlState)
-    (entry : ExternalDeclHtmlEntry) : ExternalDeclHtmlState :=
-  { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.rendered }
-
-initialize externalDeclHtmlExt :
-    SimplePersistentEnvExtension ExternalDeclHtmlEntry ExternalDeclHtmlState ←
-  registerSimplePersistentEnvExtension {
-    name := `Informal.externalDeclHtmlExt
-    addEntryFn := ExternalDeclHtmlState.insert
-    addImportedFn := fun imported =>
-      imported.foldl (init := {}) fun acc modEntries =>
-        modEntries.foldl ExternalDeclHtmlState.insert acc
-  }
-
-def recordExternalDeclHtml (decl : Name) (rendered : ExternalDeclRenderedHtml) : CoreM Unit := do
-  let env ← getEnv
-  let entry : ExternalDeclHtmlEntry := {
-    decl := decl.eraseMacroScopes
-    moduleName := env.mainModule
-    rendered
-  }
-  modifyEnv fun env => externalDeclHtmlExt.addEntry env entry
-
-def externalDeclHtmlLookup? (env : Environment) (decl : Name) : Option ExternalDeclRenderedHtml :=
-  match (externalDeclHtmlExt.getState env).groups.get? decl.eraseMacroScopes with
-  | some buckets =>
-    if buckets.size == 1 then some buckets[0]!.1 else none
-  | none => none
-
-def externalDeclHtmlStore (env : Environment) : RenderExternalDeclHtml :=
-  let raw := (externalDeclHtmlExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
-    if buckets.size == 1 then some (decl, buckets[0]!.1) else none
-  RenderExternalDeclHtml.ofEntries raw
-
-def ExternalDeclHtmlState.conflicts (state : ExternalDeclHtmlState) :
-    Array ExternalDeclHtmlConflict :=
-  collectCanonicalDeclConflicts state.groups
-
-def externalDeclHtmlConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
-  (externalDeclHtmlExt.getState env).conflicts
-
-def reportExternalDeclHtmlConflicts : CoreM Unit := do
-  let conflicts := externalDeclHtmlConflicts (← getEnv)
-  unless conflicts.isEmpty do
-    let lines := conflicts.map fun conflict =>
-      s!"  - {conflict.decl}: differing rendered HTML between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
-    throwError m!"Conflicting canonical external declaration HTML across imported modules:\n{String.intercalate "\n" lines.toList}"
-
-/-- Checked extraction of the canonical external-declaration HTML store shared by
-`RenderModel` and widget previews. Rejects any conflicting imported fragments. -/
-def checkedExternalDeclHtmlStore : CoreM RenderExternalDeclHtml := do
-  reportExternalDeclHtmlConflicts
-  return externalDeclHtmlStore (← getEnv)
-
 structure ExternalDeclSnippetEntry where
   decl : Name
   moduleName : Name
@@ -811,12 +744,19 @@ structure ExternalDeclSnippetEntry where
 deriving Inhabited
 
 structure ExternalDeclSnippetState where
+  /-- Distinct declaration snippet payloads for each declaration paired with every
+  contributing module name, so conflict diagnostics are independent of import order
+  even with three or more contributors. -/
   groups : NameMap (Array (VersoBlueprint.DeclSnippet.ManualDeclPayload × Array Name)) := {}
 deriving Inhabited
 
 def ExternalDeclSnippetState.insert (state : ExternalDeclSnippetState)
     (entry : ExternalDeclSnippetEntry) : ExternalDeclSnippetState :=
   { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.payload }
+
+def ExternalDeclSnippetState.conflicts (state : ExternalDeclSnippetState) :
+    Array ExternalDeclSnippetConflict :=
+  collectCanonicalDeclConflicts state.groups
 
 initialize externalDeclSnippetExt :
     SimplePersistentEnvExtension ExternalDeclSnippetEntry ExternalDeclSnippetState ←
@@ -845,13 +785,17 @@ def externalDeclSnippetLookup? (env : Environment) (decl : Name) :
     if buckets.size == 1 then some buckets[0]!.1 else none
   | none => none
 
+def externalDeclSnippetPairLookup? (env : Environment) (decl : Name) :
+    Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) :=
+  (externalDeclSnippetLookup? env decl).map fun p => (p.exports, p.snippet)
+
 def externalDeclSnippetPayloads (env : Environment) :
     Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
   (externalDeclSnippetExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
     if buckets.size == 1 then some (decl, buckets[0]!.1) else none
 
-def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
-  collectCanonicalDeclConflicts (externalDeclSnippetExt.getState env).groups
+def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclSnippetConflict :=
+  (externalDeclSnippetExt.getState env).conflicts
 
 def reportExternalDeclSnippetConflicts : CoreM Unit := do
   let conflicts := externalDeclSnippetConflicts (← getEnv)
@@ -861,7 +805,7 @@ def reportExternalDeclSnippetConflicts : CoreM Unit := do
     throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
 
 /-- Checked extraction and deterministic packing of canonical external declaration
-snippet chunks for `RenderModel` and `PreviewManifest`. -/
+snippet chunks for `RenderModel`, static page rendering, widget previews, and `PreviewManifest`. -/
 def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
   reportExternalDeclSnippetConflicts
   let payloads := externalDeclSnippetPayloads (← getEnv)
@@ -884,8 +828,8 @@ private def mkProvenance (workspaceRoot : System.FilePath)
       .outWorkspace moduleName none
 
 /-- Register source and presentation information for a native attachment.
-Canonical rendered HTML is stored once per declaration in `externalDeclHtmlExt`;
-current proof inspection belongs to capture. -/
+Canonical structured declaration snippets are stored once per declaration in
+`externalDeclSnippetExt`; current proof inspection belongs to capture. -/
 def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   let env ← getEnv
@@ -922,18 +866,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     let sourceHref? ←
       liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? (ranges?.map (fun r => r.range))
     let renderError? ←
-      if (externalDeclHtmlLookup? env canonical).isSome then
-        pure none
-      else do
-        match ← (renderDeclHtmlDirectFromInfoE canonical cinfo
-            (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run' with
-        | .ok rendered =>
-          recordExternalDeclHtml canonical rendered
-          pure none
-        | .error err =>
-          pure (some err)
-    let snippetError? ←
-      if (externalDeclSnippetLookup? (← getEnv) canonical).isSome then
+      if (externalDeclSnippetLookup? env canonical).isSome then
         pure none
       else do
         match ← (Informal.DeclSnippet.captureDeclPayload canonical cinfo).run' with
@@ -942,7 +875,6 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           pure none
         | .error err =>
           pure (some err)
-    let renderError? := renderError? <|> snippetError?
     pure {
       ref with
       provenance

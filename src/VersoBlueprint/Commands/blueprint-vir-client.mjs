@@ -20,17 +20,37 @@ export async function getBlueprintProgram() {
     const pending = (async () => {
       const configUrl = new URL("./blueprint-vir.mjs", import.meta.url);
       const { default: config } = await import(configUrl.href);
-      const { createProgram } = await import(new URL(config.runtimeModule, import.meta.url).href);
-      const opened = await createProgram({
-        runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
-        programPackUrl: new URL(config.programPack, import.meta.url),
-      });
+      const [{ createProgram }, reactHostModule] = await Promise.all([
+        import(new URL(config.runtimeModule, import.meta.url).href),
+        import(new URL("./blueprint-react-host.mjs", import.meta.url).href),
+      ]);
+      const reactHost = reactHostModule.createReactHostBindings();
+      let opened;
+      try {
+        opened = await createProgram({
+          runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
+          programPackUrl: new URL(config.programPack, import.meta.url),
+          hostBindings: reactHost.hostBindings,
+        });
+      } catch (err) {
+        reactHost.dispose();
+        throw err;
+      }
       if (disposed) {
-        opened.dispose();
+        try {
+          reactHost.dispose();
+        } finally {
+          opened.dispose();
+        }
         throw new Error("Blueprint VIR program is disposed");
       }
+      registerBeforeProgramDispose(() => reactHost.dispose());
       program = opened;
-      return {program, entries: config.entries};
+      return {
+        program,
+        entries: config.entries,
+        createMathComponent: reactHostModule.createMathComponent,
+      };
     })().catch(error => {
       if (readyPromise === pending) readyPromise = undefined;
       throw error;
