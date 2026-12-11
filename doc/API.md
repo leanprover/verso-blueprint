@@ -821,11 +821,16 @@ and expose full node summary,
 `RealizationKey`, `citations`, and `selection` payloads under `--full`. Pass
 `--ready-only` to `prose-backlog` to return only ready entries with an empty
 `unresolvedReferences` array while preserving site-wide `totalCount`,
-`readyCount`, and `unresolvedReferenceCount`.
+`readyCount`, `cyclicCount`, and `unresolvedReferenceCount`.
 A `create-target` action carries its exact `target`. A missing policy
 destination is `pending` for an on-site citation and `unassessed` for an
 off-site citation without evidence. A citation check's `outstanding` lists the
-exact destination roles that still need to complete.
+exact destination roles that still need to complete. Mutual or self-referential
+prose-citation cycles are detected over the unified `ObligationGraph` alongside
+requirement cycles: `vbp query frontier` reports them in `cycles` (with
+`realizations`) and marks affected uses as `policy-citation-cycle`, while
+`vbp query prose-backlog` marks cyclic candidates with `inCycle: true` and
+counts them in `cyclicCount`.
 
 ```lean
 import VersoBlueprint.PreviewManifest
@@ -2112,7 +2117,11 @@ on end: requirements whose own evidence fails or that sit in a cycle, possibly
 on other nodes. `start` is the reference to act on first: an open requirement
 whose own evidence fails, else the first cause, else the first open
 requirement. `note` is `no-requirements` when nothing checks the subject, or
-`unchecked-content` when some selected content has no check. Reasons a checker
+`unchecked-content` when some selected content has no check. When an
+unformalized prose node has pending formalization policy targets,
+`why-not-complete` also includes `policyObligations` reporting each target,
+`readyForFormalization`, `inCycle` (when deadlocked in a citation cycle), and
+any `outstanding` destination roles. Reasons a checker
 reports inside its explanation (dependencies it could not select, a Lean verdict)
 are read back into separate reasons, with the `node` they concern. This reading
 is temporary: once checkers record these details as data, the reasons come from

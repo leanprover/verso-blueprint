@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.Realizations.ObligationGraph
 import VersoBlueprint.Vbp.Common
 
 namespace VersoBlueprint.Vbp.Internal
@@ -232,10 +233,9 @@ def diagnosticsJson (manifest : ManifestFile) (full : Bool := false) : Json := I
   let index := manifest.index
   let stageMap := manifest.frontier.actionableStageMap
   let mut capturedNodeCount : Nat := 0
-  let mut failedSelectionCount : Nat := 0
-  let mut failedNativeSelectionCount : Nat := 0
+  let failed := (Informal.Frontier.ObligationGraph.ofSnapshot manifest.frontier).failedSelectionSummary
+    (fun node => index.nodesByLabel.contains node)
   let mut unexplainedFailedSelectionCount : Nat := 0
-  let mut failedSelectionsByCode : Std.HashMap String Nat := {}
   let mut failedSelections : Array Json := #[]
   let mut sourceDiagnosticCount : Nat := 0
   let mut sourceDiagnosticsByCode : Std.HashMap String Nat := {}
@@ -268,10 +268,6 @@ def diagnosticsJson (manifest : ManifestFile) (full : Bool := false) : Json := I
   for edge in manifest.frontier.uses do
     let some issue := edge.resolutionOutcome.diagnostic | continue
     let some row := index.nodesByLabel[edge.source.node]? | continue
-    failedSelectionCount := failedSelectionCount + 1
-    failedSelectionsByCode := incrementCount failedSelectionsByCode issue.code
-    if edge.ordinaryNative then
-      failedNativeSelectionCount := failedNativeSelectionCount + 1
     let explainedBy? := failedSelectionExplanation? index stageMap edge issue
     if explainedBy?.isNone then
       unexplainedFailedSelectionCount := unexplainedFailedSelectionCount + 1
@@ -298,10 +294,10 @@ def diagnosticsJson (manifest : ManifestFile) (full : Bool := false) : Json := I
     ("asOf", Json.str (if capturedNodeCount == 0 then "uncaptured" else "captured-build")),
     ("capturedNodeCount", Json.num capturedNodeCount),
     ("uncapturedNodeCount", Json.num (manifest.nodes.size - capturedNodeCount)),
-    ("failedSelectionCount", Json.num failedSelectionCount),
-    ("failedNativeSelectionCount", Json.num failedNativeSelectionCount),
+    ("failedSelectionCount", Json.num failed.failedCount),
+    ("failedNativeSelectionCount", Json.num failed.failedNativeCount),
     ("unexplainedFailedSelectionCount", Json.num unexplainedFailedSelectionCount),
-    ("failedSelectionsByCode", countsJson failedSelectionsByCode),
+    ("failedSelectionsByCode", countsJson failed.byCode),
     ("sourceDiagnosticCount", Json.num sourceDiagnosticCount),
     ("sourceDiagnosticsByCode", countsJson sourceDiagnosticsByCode),
     ("failedSelections", Json.arr failedSelections),
