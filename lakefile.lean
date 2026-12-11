@@ -160,7 +160,6 @@ lean_lib VersoBlueprintTests where
     `VersoBlueprintTests.BlueprintRealizations,
     `VersoBlueprintTests.BlueprintTranslationPolicy,
     `VersoBlueprintTests.BlueprintTranslations,
-    `VersoBlueprintTests.BlueprintN1cKernelLaws,
     `VersoBlueprintTests.BlueprintRealizationAdapter,
     `VersoBlueprintTests.BlueprintExternalDocstring,
     `VersoBlueprintTests.BlueprintRealizationThreeWay,

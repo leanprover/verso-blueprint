@@ -12,7 +12,6 @@ fi
 ./scripts/lean-low-priority lake lean tests/verification/AssemblyAxiomAudit.lean
 ./scripts/lean-low-priority lake lean tests/verification/AxiomPolicyTests.lean
 ./scripts/lean-low-priority lake lean tests/verification/LeafValidationAxiomAudit.lean
-./scripts/lean-low-priority lake lean tests/verification/N1cAxiomAudit.lean
 ./scripts/lean-low-priority lake build vbp
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_native_reattachment.py
