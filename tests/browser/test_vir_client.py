@@ -798,7 +798,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         assert decl_root.locator(".hl.lean .token.binding-hl").count() == 0
 
         # Verify live VersoCast token hover popovers (`Highlighter.codeExport`) inside the React popup.
-        hoverable_tok = decl_root.locator('code.hl.lean[data-verso-code] .token[data-verso-token-index]').first
+        hoverable_tok = decl_root.locator('code.hl.lean[data-verso-hovers="true"] .token[data-verso-token-index]').first
         expect(hoverable_tok).to_be_visible()
         hoverable_tok.hover()
         token_popover = decl_root.locator('[data-verso-hover-popover="true"]').first

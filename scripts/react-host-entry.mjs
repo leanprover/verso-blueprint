@@ -28,9 +28,8 @@ export function createReactHostBindings() {
 
   const hostBindings = {
     "react.root.create": (container) => {
-      // Unique identifierPrefix ensures React `useId()` (used by VersoCast
-      // token-hover CSS anchor names) never collides across multiple roots
-      // such as the main and child inline preview panels.
+      // Unique identifierPrefix keeps React `useId()` values isolated across
+      // multiple mounted roots (such as main and child inline preview panels).
       const root = createRoot(container, { identifierPrefix: `vbp-r${++nextRootId}-` });
       disposables.set(root, () => root.unmount());
       return root;

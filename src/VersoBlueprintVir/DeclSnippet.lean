@@ -64,12 +64,13 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
 
 /-- Extend `VersoCast.Manual.createRenderers` with Blueprint docstring inline
 extensions (`bpMath`, `bpExternalImage`, and `Informal.Inline.informal`),
-token hovers (`hooks := some {}`), and the project's KaTeX math leaf. -/
+a shared `VersoCast.Highlighting.Highlighter`, and the project's KaTeX math leaf. -/
 def createBlueprintManualRenderers
     (styles : VersoCast.Renderer.Styles)
+    (highlighter : VersoCast.Highlighting.Highlighter)
     (mathComponent? : Option (FunctionComponent Props)) :
     ReactM (VersoCast.Renderer.Renderers Verso.Genre.Manual) := do
-  let base ← VersoCast.Manual.createRenderers styles (hooks := some {})
+  let base ← VersoCast.Manual.createRenderers styles (highlighter := some highlighter)
   return { base with
     mathComponent?
     renderInline? := fun key ext children => do
@@ -121,7 +122,7 @@ private def getOrCreateCastState
   let styles ← VersoCast.Renderer.Styles.create
   let highlighter ← VersoCast.Highlighting.Highlighter.create {}
   let mathComponent? ← optionalMathComponent mathFn
-  let renderers ← createBlueprintManualRenderers styles mathComponent?
+  let renderers ← createBlueprintManualRenderers styles highlighter mathComponent?
   let state : CastRenderState := { styles, highlighter, renderers, mathFn }
   stateRef.set (some state)
   return state
