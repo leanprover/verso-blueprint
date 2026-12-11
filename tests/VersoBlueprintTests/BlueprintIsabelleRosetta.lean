@@ -459,12 +459,132 @@ private def runChecks : IO Unit := do
   let emptyBundle ← IO.ofExcept (← analyzeIsabelleBlueprint emptyDoc.toPart noSpawnCfg
     (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]))
   assertTrue "empty document returns empty bundle"
-    (emptyBundle.requests.isEmpty && emptyBundle.contexts.isEmpty)
+    (emptyBundle.requests.isEmpty && emptyBundle.contexts.isEmpty && emptyBundle.excerpts.isEmpty)
   let cancelToken ← Std.CancellationToken.new
   cancelToken.cancel
   assertTrue "pre-cancelled token fails before empty fast path"
     (!(← analyzeIsabelleBlueprint emptyDoc.toPart noSpawnCfg { cancel? := some cancelToken }
       (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")])).isOk)
+
+  -- 4b. `Block.lspSource` external source excerpts: collection, spliced-model
+  -- collection/enrichment, un-enriched pending marker, sanitized `data-rosetta-location`
+  -- replay into HTML/TeX without host paths, idempotency, and pre-spawn context rejection.
+  let holExcerptReq : Rosetta.SourceExcerptRequest := {
+    key := VersoRosetta.requestKey "isabelle" "unit-hol-excerpt"
+    context := "isabelle"
+    target := .definition "HOL.if_True" 1
+  }
+  let excerptPart : Part Verso.Genre.Manual := {
+    emptyDoc.toPart with
+    content := emptyDoc.toPart.content.push (.other (VersoRosetta.Block.lspSource holExcerptReq) #[])
+  }
+  let collectedExcerpts ← IO.ofExcept (collectRosettaExcerpts excerptPart)
+  assertTrue "collectRosettaExcerpts returns compiled Block.lspSource request"
+    (collectedExcerpts == #[holExcerptReq])
+  let excerptBundle : Rosetta.Bundle := {
+    requests := #[]
+    contexts := #[{
+      key := "isabelle", languageId := "isabelle", diagnosticCoverage := "excerpt-unit",
+      completion := .null, generatedDiagnostics := #[] }]
+    excerpts := #[{
+      key := holExcerptReq.key
+      context := holExcerptReq.context
+      target := holExcerptReq.target
+      snapshot := {
+        uri := "file:///secret/host/src/HOL/HOL.thy"
+        range := ⟨⟨1148, 0⟩, ⟨1150, 0⟩⟩
+        text := "lemma if_True [simp]: \"(if True then x else y) = x\"\n  by simp\n"
+        languageId := "isabelle"
+        tokens := .unsupported
+        diagnostics := #[{
+          range := ⟨⟨0, 0⟩, ⟨0, 5⟩⟩
+          severity? := some .warning
+          message := "Excerpt note from /home/secret-excerpt/HOL.thy:1149:1" }]
+        queries := #[] } }]
+  }
+  let emptyResolve : VersoRosetta.SourceResolver := fun mod => .error s!"unexpected lookup {mod}"
+  let excerptOnce ← IO.ofExcept (enrichWithRosetta emptyResolve excerptBundle excerptPart)
+  let excerptTwice ← IO.ofExcept (enrichWithRosetta emptyResolve excerptBundle excerptOnce)
+  assertTrue "Block.lspSource replay is idempotent" (toJson excerptOnce == toJson excerptTwice)
+  let excerptReqsAfter ← IO.ofExcept (collectRosettaExcerpts excerptOnce)
+  assertTrue "collectRosettaExcerpts is idempotent after replay"
+    (excerptReqsAfter == #[holExcerptReq])
+  -- Spliced `{blueprint_node}` statement carrying a `Block.lspSource` excerpt
+  -- is collected via `model?` and enriched idempotently via `enrichBlueprintWithRosetta`.
+  let placedLabel := Informal.LabelNameParsing.parse "unit.placed.probe"
+  let splicedExcerptModel : Informal.RenderModel := {
+    localIsabelleModel with
+    nodes := localIsabelleModel.nodes.map fun node =>
+      if node.label == placedLabel then
+        let prepared := Informal.Realizations.Capture.PreparedBlocks.ofBlocks
+          #[.other (VersoRosetta.Block.lspSource holExcerptReq) #[]]
+        { node with defaultStatement := .authored prepared }
+      else node
+  }
+  let splicedExcerpts ← IO.ofExcept
+    (collectRosettaExcerpts placedOnlyDoc.toPart (model? := some splicedExcerptModel))
+  assertTrue "collectRosettaExcerpts finds Block.lspSource inside spliced {blueprint_node}"
+    (splicedExcerpts == #[holExcerptReq])
+  let (splicedPart1, splicedModel1) ← IO.ofExcept
+    (enrichBlueprintWithRosetta emptyResolve excerptBundle placedOnlyDoc.toPart splicedExcerptModel)
+  let (splicedPart2, splicedModel2) ← IO.ofExcept
+    (enrichBlueprintWithRosetta emptyResolve excerptBundle splicedPart1 splicedModel1)
+  assertTrue "enrichBlueprintWithRosetta is idempotent for spliced Block.lspSource"
+    (toJson splicedPart1 == toJson splicedPart2 && toJson splicedModel1 == toJson splicedModel2)
+  let excerptTmpDir : System.FilePath :=
+    s!"/tmp/vbp-isabelle-excerpt-unit-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+  try
+    IO.FS.createDirAll excerptTmpDir
+    let exBundlePath := excerptTmpDir / "excerpt-bundle.json"
+    IO.FS.writeFile exBundlePath (toJson excerptBundle).pretty
+    let pendingDir := excerptTmpDir / "pending"
+    let (pendingOut, pendingCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        excerptPart
+        ["--output", pendingDir.toString, "--with-html-single", "--without-html-multi", "--without-tex"]
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"un-enriched excerpt render succeeded: {pendingOut}" (pendingCode == 0)
+    let pendingHtml ← IO.FS.readFile (pendingDir / "html-single" / "index.html")
+    assertTrue "un-enriched Block.lspSource emits data-rosetta-pending"
+      (pendingHtml.contains "data-rosetta-pending=\"true\"")
+    let replayedDir := excerptTmpDir / "replayed"
+    let (replayedOut, replayedCode) ← IO.FS.withIsolatedStreams <|
+      Informal.PreviewManifest.blueprintMainWithPreviewData
+        excerptPart
+        ["--output", replayedDir.toString, "--with-html-single", "--with-html-multi", "--with-tex",
+         "--rosetta-bundle", exBundlePath.toString, "--rosetta-source-dir", "tests"]
+        (extensionImpls := by exact extension_impls%)
+        (model := localIsabelleModel)
+    assertTrue s!"replayed excerpt render succeeded: {replayedOut}" (replayedCode == 0)
+    for (name, relPath) in #[("single", "html-single/index.html"), ("multi", "html-multi/index.html")] do
+      let html ← IO.FS.readFile (replayedDir / relPath)
+      assertTrue s!"{name} HTML renders sanitized excerpt location and body"
+        (html.contains "data-rosetta-location=\"HOL.thy:1149\"" &&
+          html.contains "if_True" &&
+          html.contains "HOL.thy:1149:1" &&
+          !html.contains "data-rosetta-pending=\"true\"")
+      assertTrue s!"{name} HTML never leaks host paths from excerpt URI or diagnostic"
+        (!html.contains "/secret/host" && !html.contains "/home/secret-excerpt")
+    let exTex ← IO.FS.readFile (replayedDir / "tex" / "main.tex")
+    assertTrue "excerpt TeX renders body and sanitized diagnostic without host paths"
+      (exTex.contains "lemma if_True" && exTex.contains "HOL.thy:1149:1" &&
+        !exTex.contains "/secret/host" && !exTex.contains "/home/secret-excerpt")
+  finally
+    try IO.FS.removeDirAll excerptTmpDir catch _ => pure ()
+  let badCtxExcerptPart : Part Verso.Genre.Manual := {
+    emptyDoc.toPart with
+    content := #[.other (VersoRosetta.Block.lspSource {
+      key := VersoRosetta.requestKey "rust-values" "bad-ctx-excerpt"
+      context := "rust-values"
+      target := .definition "HOL.if_True" 0 }) #[]]
+  }
+  match ← analyzeIsabelleBlueprint badCtxExcerptPart noSpawnCfg
+      (srcDirs? := some #["tests"]) (packageSrcDirs? := some #[("VersoBlueprint", "tests")]) with
+  | .ok _ => throw <| IO.userError "expected non-Isabelle excerpt context to be rejected before spawning Isabelle"
+  | .error err =>
+    assertTrue "unexpected excerpt context rejected before server startup"
+      (err.contains "unexpected Rosetta context 'rust-values'")
 
   -- 5. Unexpected non-Isabelle context is rejected explicitly before server startup.
   match ← analyzeIsabelleBlueprint rustOnlyDoc.toPart noSpawnCfg

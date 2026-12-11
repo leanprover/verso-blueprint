@@ -118,7 +118,8 @@ private def runValidatedAnalysis
     (packageSrcDirs? : Option (Array (String × System.FilePath)))
     (workspaceRoot? : Option System.FilePath)
     (model? : Option Informal.RenderModel)
-    (analyze : Array Rosetta.Request → EIO Rosetta.ClientError Rosetta.Bundle) :
+    (analyze : Array Rosetta.Request → Array Rosetta.SourceExcerptRequest →
+      EIO Rosetta.ClientError Rosetta.Bundle) :
     IO (Except String Rosetta.Bundle) :=
   ExceptT.run do
     if let some token := options.cancel? then
@@ -128,12 +129,13 @@ private def runValidatedAnalysis
     MonadExcept.ofExcept (validateForeignBlocks checkForeign part model?)
     let resolveSource ← ExceptT.mk (resolveSourceForPart part srcDirs? packageSrcDirs? workspaceRoot? model?)
     let requests ← MonadExcept.ofExcept (collectRosettaRequests resolveSource part model?)
-    MonadExcept.ofExcept ((← (analyze requests).toBaseIO).mapError toString)
+    let excerpts ← MonadExcept.ofExcept (collectRosettaExcerpts part model?)
+    MonadExcept.ofExcept ((← (analyze requests excerpts).toBaseIO).mapError toString)
 
-/-- Collect Rosetta analysis requests from a Manual or Blueprint `Part` and
-analyze them with caller-supplied `ContextProfile`s, checking declared foreign
-code panel languages against the selected profile `languageId` before starting
-any server. -/
+/-- Collect Rosetta analysis requests and `lspSource` excerpts from a Manual or
+Blueprint `Part` and analyze them with caller-supplied `ContextProfile`s,
+checking declared foreign code panel languages against the selected profile
+`languageId` before starting any server. -/
 def analyzeBlueprintWithRosetta (profiles : Array Rosetta.ContextProfile)
     (part : Part Manual)
     (options : Rosetta.AnalysisOptions := {})
@@ -144,10 +146,10 @@ def analyzeBlueprintWithRosetta (profiles : Array Rosetta.ContextProfile)
     IO (Except String Rosetta.Bundle) :=
   runValidatedAnalysis (.ok (validateForeignLanguageAgainstProfiles profiles))
     part options srcDirs? packageSrcDirs? workspaceRoot? model?
-    (fun requests => Rosetta.analyze profiles requests options)
+    (fun requests excerpts => Rosetta.analyze profiles requests options excerpts)
 
-/-- Collect and analyze Isabelle Rosetta requests from a Manual or Blueprint
-`Part` in a single `isabelle vscode_server` session via
+/-- Collect and analyze Isabelle Rosetta requests and `lspSource` excerpts from
+a Manual or Blueprint `Part` in a single `isabelle vscode_server` session via
 `Rosetta.ProverProfiles.analyzeIsabelleRequests`, checking declared Blueprint
 foreign languages before starting Isabelle. -/
 def analyzeIsabelleBlueprint (part : Part Manual)
@@ -166,6 +168,7 @@ def analyzeIsabelleBlueprint (part : Part Manual)
           throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta profile languageId 'isabelle' for context '{pending.context}'"
   runValidatedAnalysis validateIsabelleForeign
     part options srcDirs? packageSrcDirs? workspaceRoot? model?
-    (fun requests => Rosetta.ProverProfiles.analyzeIsabelleRequests requests cfg options workspaceRoot?)
+    (fun requests excerpts =>
+      Rosetta.ProverProfiles.analyzeIsabelleRequests requests cfg options workspaceRoot? excerpts)
 
 end Informal.RosettaAnalysis

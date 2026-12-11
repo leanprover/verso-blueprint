@@ -1162,9 +1162,11 @@ Current behavior:
   Blueprint code panel using built-in Rust highlighting or plain formatted text
 - adding `(context := "<ctx>")` (and optional `(key := "<key>")`) compiles a
   relocatable `VersoRosetta.PendingRequest` with zero live server dependency
-- standalone `lspCode` blocks and inline `{lspRef}` references from
-  `VersoRosetta` work directly inside Blueprint chapters alongside foreign code
-  panels
+- standalone `lspCode` blocks, inline `{lspRef}` references, and
+  `Block.lspSource` external source excerpts from `VersoRosetta` work directly
+  inside Blueprint chapters alongside foreign code panels (collected via
+  `collectRosettaRequests` / `collectRosettaExcerpts` and replayed from
+  `Bundle.excerpts`)
 - live analysis runs out of band through the optional
   `VersoBlueprint.Rosetta.Analysis` module (`analyzeBlueprintWithRosetta`,
   `analyzeIsabelleBlueprint`, `saveRosettaBundle`) and Rosetta's

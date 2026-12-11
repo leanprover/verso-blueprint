@@ -57,6 +57,15 @@ lemma rosetta_step_two: "rosetta_step (rosetta_step x) = Suc (Suc x)"
 ```
 :::::::
 
-def document : Informal.BlueprintDocument := .capture manual.toPart
+def holIfTrueExcerpt : Rosetta.SourceExcerptRequest := {
+  key := VersoRosetta.requestKey "isabelle" "hol-if-true-excerpt"
+  context := "isabelle"
+  target := .definition "HOL.if_True" 1
+}
+
+def document : Informal.BlueprintDocument :=
+  let base := manual.toPart
+  .capture { base with
+    content := base.content.push (.other (VersoRosetta.Block.lspSource holIfTrueExcerpt) #[]) }
 
 end IsabelleBlueprint
