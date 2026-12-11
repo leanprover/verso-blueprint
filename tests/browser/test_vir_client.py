@@ -240,7 +240,8 @@ def test_production_selector_disposes_a_pending_open(page, vir_client_site):
             runtimeModule: './pending-runtime.mjs', runtimeManifest: './runtime.json',
             programPack: './program.virres', entries: {externalMarkup: 'select'}};"""))
     page.route("**/Commands/pending-runtime.mjs", lambda route: route.fulfill(
-        content_type="text/javascript", body="""export async function createProgram() {
+        content_type="text/javascript", body="""export async function prepareProgramAssets() { return {}; }
+        export async function createProgram() {
             window.openCount = (window.openCount || 0) + 1;
             await new Promise(resolve => {window.finishOpen = resolve;});
             return {call() {throw new Error('must not call a disposed program');},

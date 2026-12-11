@@ -6,7 +6,7 @@ require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc2"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc2"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
-require lean_vir from git "https://github.com/leanprover/lean-vir"@"v4.37.0-rc2"
+require lean_vir from git "https://github.com/leanprover/lean-vir"@"6b79acac9fb0bb0acbaa874ca0d70a7766e3c98a"
 require rosetta from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d"
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d" / "verso"
 

@@ -17,7 +17,7 @@ must match. Lake acquires the exact precompiled runtime over HTTPS, requiring
 
 `VersoBlueprintVir.PageUi.Dom` holds the helpers page code shares: attribute and
 field access, `domFn0Void`, `domFn1Void` and their siblings to hand Lean actions to
-JavaScript, `onSettled` to handle a promise, and `HostBridge.resolvePreviewAsync`
+JavaScript, VIR's `DomM.onSettled` to handle a promise, and `HostBridge.resolvePreviewAsync`
 to look a key up in the preview cache. Use them rather than VIR's `Js.Function`
 and `Js.Promise` calls directly.
 

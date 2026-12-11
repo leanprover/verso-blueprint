@@ -729,6 +729,13 @@ def test_lean_code_panel_switches_between_realization_layers(named_site, page: P
     expect(lean).to_be_visible()
     expect(rocq).to_be_hidden()
 
+    # The address names the layer shown, without adding history entries.
+    expect(page).to_have_url(re.compile(r"#bp-view=realization_sort_perm/lean$"))
+    history_length = page.evaluate("history.length")
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    expect(page).to_have_url(re.compile(r"#bp-view=realization_sort_perm/rocq$"))
+    assert page.evaluate("history.length") == history_length
+
     # A card with nothing beyond Lean and its prose has no switcher.
     expect(page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_layer_bar')).to_have_count(0)
     assert_no_runtime_errors(errors)

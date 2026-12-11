@@ -14,23 +14,42 @@ export function registerBeforeProgramDispose(fn) {
   return () => { beforeDisposeHooks.delete(fn); };
 }
 
+let preparedPromise;
+
+// Download, verify and compile the runtime and program once; creating the program
+// from the result is then quick.
+function prepareBlueprintAssets() {
+  if (!preparedPromise) {
+    const pending = (async () => {
+      const configUrl = new URL("./blueprint-vir.mjs", import.meta.url);
+      const { default: config } = await import(configUrl.href);
+      const runtime = await import(new URL(config.runtimeModule, import.meta.url).href);
+      const prepared = await runtime.prepareProgramAssets({
+        runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
+        programPackUrl: new URL(config.programPack, import.meta.url),
+      });
+      return { runtime, prepared, entries: config.entries };
+    })().catch(error => {
+      if (preparedPromise === pending) preparedPromise = undefined;
+      throw error;
+    });
+    preparedPromise = pending;
+  }
+  return preparedPromise;
+}
+
 export async function getBlueprintProgram() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");
   if (!readyPromise) {
     const pending = (async () => {
-      const configUrl = new URL("./blueprint-vir.mjs", import.meta.url);
-      const { default: config } = await import(configUrl.href);
-      const { createProgram } = await import(new URL(config.runtimeModule, import.meta.url).href);
-      const opened = await createProgram({
-        runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
-        programPackUrl: new URL(config.programPack, import.meta.url),
-      });
+      const { runtime, prepared, entries } = await prepareBlueprintAssets();
+      const opened = await runtime.createProgram({ prepared });
       if (disposed) {
         opened.dispose();
         throw new Error("Blueprint VIR program is disposed");
       }
       program = opened;
-      return {program, entries: config.entries};
+      return {program, entries};
     })().catch(error => {
       if (readyPromise === pending) readyPromise = undefined;
       throw error;
@@ -42,15 +61,14 @@ export async function getBlueprintProgram() {
   return ready;
 }
 
-// Opt-in idle pre-warming for pages that expect VIR interactions; never called
-// automatically on native-only pages so zero Wasm/IR assets load unless requested.
+// Idle preparation for pages that expect VIR interactions: it downloads and compiles
+// the program but does not start it. Native-only pages never call it, so they load
+// no Wasm or IR.
 export function prewarmBlueprintProgram() {
-  if (disposed || readyPromise || prewarmCancel) return;
+  if (disposed || preparedPromise || prewarmCancel) return;
   const start = () => {
     prewarmCancel = null;
-    if (!disposed && !readyPromise) {
-      getBlueprintProgram().catch(() => {});
-    }
+    if (!disposed) prepareBlueprintAssets().catch(() => {});
   };
   if (typeof requestIdleCallback === "function") {
     const id = requestIdleCallback(start, { timeout: 2000 });

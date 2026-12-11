@@ -72,7 +72,8 @@ private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit 
         let _ ← pre.appendChild (← createEl (← Document.current) "code" "" (some text))
       | none => setText pre missing
     let file ← getAttr pre "data-bp-document-file"
-    onSettled (← Js.Function.call bridge.loadDocumentText (← jsStr file)) onLoaded fun _ => setText pre missing
+    discard <| DomM.onSettled (← Js.Function.call bridge.loadDocumentText (← jsStr file)) onLoaded
+      fun _ => setText pre missing
 
 private structure PopupView where
   panel : Element
@@ -233,10 +234,14 @@ def mountRealizationPopups
     else if (← closestEl target "a[href*=\"#bp-\"]").isSome then
       let _ ← Timer.setTimeout openAddressed 0
   scope.on (← Window.current) "hashchange" fun _ => openAddressed
+  -- The address names the layer shown, replacing the entry so switching adds no
+  -- history. The bootstrap checks the radio a `#bp-view=…` address targets.
   scope.on doc "change" fun ev => do
     let some target ← ev.targetOption | return ()
     if !(← matchesSel target ".bp_layer_choice > input") then return ()
     if let some layer ← layerOf? target then fillLayer layer
+    let history ← (← Window.current).getHistory
+    history.replaceState (← history.getState) (← jsStr "") (← jsNullStr s!"#{← getAttr target "id"}")
 
   let dispose : DomM Unit := do
     try
