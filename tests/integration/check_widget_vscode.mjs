@@ -1344,16 +1344,16 @@ export async function main(argv = process.argv.slice(2)) {
     assert.deepEqual(infoview.errors, [], "expected zero uncaught runtime exceptions in Infoview");
     console.log("VS CODE WIDGET SMOKE TEST: PASS");
   } catch (err) {
-    if (launcher && !(err instanceof LauncherExitError)) {
+    const checkLauncherWithGrace = async () => {
+      if (!launcher || err instanceof LauncherExitError) return;
       if (!launcher.state.exited) {
         await Promise.race([launcher.settled, sleep(250)]);
       }
       assertLauncherRunning(launcher.state, "runtime");
-    }
+    };
+    await checkLauncherWithGrace();
     await captureScreenshot({ allowError: true });
-    if (launcher && !(err instanceof LauncherExitError)) {
-      assertLauncherRunning(launcher.state, "runtime");
-    }
+    await checkLauncherWithGrace();
     throw err;
   } finally {
     await cleanupAsync();

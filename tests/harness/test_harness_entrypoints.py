@@ -453,6 +453,72 @@ exit 37
                     proc.kill()
                     proc.wait(timeout=5)
 
+            # A launcher exiting during failure-screenshot capture must still propagate its exit code.
+            shot_tmp = tmp_path / "shot-exit37"
+            shot_tmp.mkdir()
+            fake_cdp_code = shot_tmp / "fake-cdp-code.py"
+            fake_cdp_code.write_text(
+                """#!/usr/bin/env python3
+import base64, hashlib, json, os, struct, sys
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        if self.path == '/json/list':
+            data = json.dumps([dict(type='page', url='workbench', webSocketDebuggerUrl=f'ws://127.0.0.1:{self.server.server_port}/cdp')]).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(101)
+        self.send_header('Upgrade', 'websocket')
+        self.send_header('Connection', 'Upgrade')
+        key = self.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+        self.send_header('Sec-WebSocket-Accept', base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+        self.end_headers()
+        while True:
+            header = self.rfile.read(2)
+            if not header: return
+            size = header[1] & 127
+            if size == 126: size = struct.unpack('!H', self.rfile.read(2))[0]
+            mask = self.rfile.read(4)
+            payload = bytes(v ^ mask[i % 4] for i, v in enumerate(self.rfile.read(size)))
+            if header[0] & 15 == 8: return
+            req = json.loads(payload)
+            if req['method'] == 'Page.captureScreenshot':
+                os._exit(37)
+            resp = json.dumps(dict(id=req['id'], result={})).encode()
+            self.wfile.write(bytes([129, len(resp)]) + resp)
+server = HTTPServer(('127.0.0.1', 0), Handler)
+profile = Path(next(x.split('=', 1)[1] for x in sys.argv if x.startswith('--user-data-dir=')))
+(profile / 'DevToolsActivePort').write_text(str(server.server_port))
+server.serve_forever()
+""",
+                encoding="utf-8",
+            )
+            fake_cdp_code.chmod(0o755)
+            shot_res = self.run_command(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--use-display",
+                    "--no-lake-cache",
+                    "--extensions-dir",
+                    str(ext_root),
+                    "--code-bin",
+                    str(fake_cdp_code),
+                    "--timeout",
+                    "2",
+                    "--screenshot",
+                    str(shot_tmp / "shot.png"),
+                ],
+                env={**os.environ, "DISPLAY": ":0", "TMPDIR": str(shot_tmp)},
+            )
+            self.assertEqual(shot_res.returncode, 37, msg=shot_res.stdout + shot_res.stderr)
+            self.assertEqual(list(shot_tmp.glob("vbp-widget-vscode-*")), [])
+
     def test_check_widget_vscode_extension_sorting_and_cdp_client(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ext_root = Path(tmp) / "exts"
