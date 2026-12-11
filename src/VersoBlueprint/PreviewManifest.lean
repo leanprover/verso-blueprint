@@ -1415,7 +1415,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
     let entry? := index.primaryEntry? row
     let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
-    let title := if rawTitle.isEmpty then row.label.toString else rawTitle
+    let title := if rawTitle.isEmpty then labelString row.label else rawTitle
     let rawDisplay := ((entry?.bind (·.displayLabel)).getD title).trimAscii.toString
     let displayLabel := if rawDisplay.isEmpty then title else rawDisplay
     Informal.Graph.NodeData.ofMetadata row.label title
@@ -1429,7 +1429,7 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
       (assessment := row.assessment)
       (actionableStage := if row.assessment.isSome then stageMap.get? row.label else none)
   let unknownNodes := unknownTargets.map fun label =>
-    Informal.Graph.NodeData.ofMetadata label label.toString (warnings := { unknownRef := true })
+    Informal.Graph.NodeData.ofMetadata label (labelString label) (warnings := { unknownRef := true })
   let groupMetadata := file.groups.map fun group =>
     ({ label := group.label, title := group.title, declared := group.declared } : Informal.Graph.GroupMetadata)
   return ({ nodes := nodes ++ unknownNodes, groupMetadata } : Informal.Graph.GraphModel).canonicalize
@@ -2227,7 +2227,7 @@ private def groupTitle? (state : TraverseState) (parent : Name) : Option String 
 
 private def blockParentTitle? (state : TraverseState) (blockData : Informal.BlockData) : Option String :=
   blockData.parent.map fun parent =>
-    (groupTitle? state parent).getD parent.toString
+    (groupTitle? state parent).getD (labelString parent)
 
 private def externalDeclsFromLeanPreviewKeys
     (state : TraverseState)
@@ -2387,8 +2387,8 @@ private def groupRelationHeader
   match Informal.TraversalIndex.Groups.data? state parent with
   | some groupData =>
       let header := groupData.header.trimAscii.toString
-      (if header.isEmpty then parent.toString else header, true)
-  | none => (parent.toString, false)
+      (if header.isEmpty then labelString parent else header, true)
+  | none => (labelString parent, false)
 
 /--
 Resolve traversal-backed group metadata from the member index installed by the
@@ -2791,7 +2791,7 @@ private def mergeCustomGraphCatalog
     graphs.foldl (init := {}) fun acc graph =>
       graph.groups.foldl (init := acc) fun acc group =>
         let title := group.title.trimAscii.toString
-        let title := if title.isEmpty then group.label.toString else title
+        let title := if title.isEmpty then labelString group.label else title
         match acc.get? group.label with
         | none => acc.insert group.label (title, group.declared)
         | some (_, existingDeclared) =>
@@ -2865,9 +2865,9 @@ private def mergeCustomGraphCatalog
                   match Informal.TraversalIndex.Groups.data? state parent with
                   | some groupData =>
                     let header := groupData.header.trimAscii.toString
-                    (if header.isEmpty then parent.toString else header, true)
+                    (if header.isEmpty then labelString parent else header, true)
                   | none =>
-                    customGroups.getD parent (parent.toString, false)
+                    customGroups.getD parent (labelString parent, false)
                 let idx := groups.size
                 let groups := groups.push { label := parent, title, declared, entries := #[member] }
                 let groupIndexes := groupIndexes.insert parent idx

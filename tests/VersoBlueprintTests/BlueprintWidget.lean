@@ -211,7 +211,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   -- Empty live + missing manifest: quiet empty state (no warnings, no graph).
   let emptyModel ← Widget.computeGraphModel {} importedMods none none
     (.error (IO.userError "no such file"))
-  let emptyPayload := Widget.projectGraphView emptyModel
+  let emptyPayload := Widget.projectGraphView emptyModel { pos := { line := 0, character := 0 } }
   ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.dot.isEmpty)
     s!"Empty non-Blueprint file with missing manifest must be quiet; got warnings={emptyPayload.warnings}"
 
@@ -219,7 +219,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let dummyStamp : Widget.ManifestStamp := { modified := { sec := 1, nsec := 0 }, byteSize := 42 }
   let corruptModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.error (IO.userError "invalid JSON"))
-  let corruptPayload := Widget.projectGraphView corruptModel
+  let corruptPayload := Widget.projectGraphView corruptModel { pos := { line := 0, character := 0 } }
   ensure (!corruptPayload.hasNodes && corruptPayload.warnings.size == 1 &&
       hasSubstr corruptPayload.warnings[0]! "invalid JSON")
     "Corrupt manifest on disk must surface an explicit warning"
@@ -231,7 +231,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let degradedModel ← Widget.computeGraphModel {} importedMods
     (some (.error #[{ code := "capture-failed", subject := "widget.test", message := "broken source" }]))
     (some dummyStamp) (.ok (Widget.DiskGraphSnapshot.ofFile manifestFile))
-  let degradedPayload := Widget.projectGraphView degradedModel
+  let degradedPayload := Widget.projectGraphView degradedModel { pos := { line := 0, character := 0 } }
   ensure (degradedPayload.hasNodes && !degradedPayload.dot.isEmpty &&
       !hasSubstr degradedPayload.dot "URL=" &&
       degradedPayload.warnings.any (hasSubstr · "capture-failed"))
@@ -320,7 +320,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 
   let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.ok (Widget.DiskGraphSnapshot.ofFile zeroGraphManifest))
-  let zeroGraphPayload := Widget.projectGraphView zeroGraphModel
+  let zeroGraphPayload := Widget.projectGraphView zeroGraphModel { pos := { line := 0, character := 0 } }
   ensure (zeroGraphPayload.hasNodes && zeroGraphPayload.totalNodes == 3 && zeroGraphPayload.warnings.isEmpty)
     s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
 
@@ -437,7 +437,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 
     -- Editor widget DOT uses transparent background so VS Code theme controls the canvas.
     let themeModel ← Widget.computeGraphModel {} {} none none (.ok (Widget.DiskGraphSnapshot.ofFile file1))
-    let themePayload := Widget.projectGraphView themeModel
+    let themePayload := Widget.projectGraphView themeModel { pos := { line := 0, character := 0 } }
     ensure (hasSubstr themePayload.dot "bgcolor=\"transparent\"")
       s!"Expected widget DOT to emit transparent bgcolor; got:\n{themePayload.dot}"
     let defaultDot := (mkDiskGraph #[mkNode liveLabel "First"]).toModel.toDotWith {}
@@ -453,6 +453,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let nChild := Name.mkSimple "khop.child"
     let nGrand := Name.mkSimple "khop.grandchild"
     let nSibling := Name.mkSimple "khop.sibling"
+    let nIsolated := Name.mkSimple "khop.isolated"
     let gMain := Name.mkSimple "khop.group.main"
     let gSibling := Name.mkSimple "khop.group.sibling"
     let khopModel : Graph.GraphModel := {
@@ -462,7 +463,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         mkNode nFocus "Focus" (parent? := some gMain) (statementUses := #[{ label := nHub }]),
         { mkNode nChild "Child" (parent? := some gMain) with proofUses := #[{ label := nFocus }] },
         mkNode nGrand "Grandchild" (statementUses := #[{ label := nChild }]),
-        mkNode nSibling "Unrelated Sibling" (parent? := some gSibling) (statementUses := #[{ label := nHub }])
+        mkNode nSibling "Unrelated Sibling" (parent? := some gSibling) (statementUses := #[{ label := nHub }]),
+        mkNode nIsolated "Disconnected Component"
       ]
       groupMetadata := #[
         { label := gMain, title := "Main Group", declared := true },
@@ -499,7 +501,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure unknownSeed.nodes.isEmpty "Expected unknown focus seed to produce empty neighborhood"
 
     -- Verify `projectGraphView` slices both DOT and `locs` to the k-hop neighborhood,
-    -- falls back to `fileNodes` when `focus := none`, and returns all nodes when `hops := none`.
+    -- falls back to `fileNodes` when `focus := none`, distinguishes unbounded reachability
+    -- from `fullGraph := true`, and returns all components when `fullGraph := true`.
     let dummyRange : Lsp.Range :=
       { start := { line := 0, character := 0 }, «end» := { line := 0, character := 1 } }
     let locMap : Lean.NameMap (Lsp.DocumentUri × Lsp.Range) :=
@@ -511,22 +514,166 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       locations := locMap
       fileNodes := #[nFocus]
     }
-    let v1 := Widget.projectGraphView cachedKhop { focus := some nFocus, hops := some 1 }
-    ensure (v1.hasNodes && v1.totalNodes == 6 && v1.shownNodes == 3 && v1.locs.size == 3 && v1.focusInGraph)
-      s!"Expected 1-hop view to slice locs & nodes to 3/6; got shown={v1.shownNodes}, total={v1.totalNodes}, locs={v1.locs.size}"
-    ensure (!hasSubstr v1.dot "khop.sibling")
+    let zeroPos : Lsp.Position := { line := 0, character := 0 }
+    let v1 := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some nFocus, upstreamHops := some 1, downstreamHops := some 1
+    }
+    ensure (v1.hasNodes && v1.totalNodes == 7 && v1.shownNodes == 3 && v1.locs.size == 3 && v1.focusInGraph)
+      s!"Expected 1-hop view to slice locs & nodes to 3/7; got shown={v1.shownNodes}, total={v1.totalNodes}, locs={v1.locs.size}"
+    ensure (!hasSubstr v1.dot "khop.sibling" && !hasSubstr v1.dot "khop.isolated")
       "Expected 1-hop DOT to exclude nodes outside the neighborhood"
 
-    let vFileFallback := Widget.projectGraphView cachedKhop { focus := none, hops := some 1 }
+    let vUp := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some nFocus, upstreamHops := some 2, downstreamHops := some 0
+    }
+    ensure (vUp.shownNodes == 3 && vUp.locs.size == 3 &&
+        hasSubstr vUp.dot "khop.root" && !hasSubstr vUp.dot "khop.child")
+      s!"Expected upstream-only 2-hop view to contain root/hub/focus only; got shown={vUp.shownNodes}"
+
+    let vDown := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some nFocus, upstreamHops := some 0, downstreamHops := some 1
+    }
+    ensure (vDown.shownNodes == 2 && vDown.locs.size == 2 &&
+        hasSubstr vDown.dot "khop.child" && !hasSubstr vDown.dot "khop.hub")
+      s!"Expected downstream-only 1-hop view to contain focus/child only; got shown={vDown.shownNodes}"
+
+    let vUnboundedReach := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some nFocus, fullGraph := false, upstreamHops := none, downstreamHops := none
+    }
+    ensure (vUnboundedReach.totalNodes == 7 && vUnboundedReach.shownNodes == 5 &&
+        !hasSubstr vUnboundedReach.dot "khop.isolated" && !hasSubstr vUnboundedReach.dot "khop.sibling")
+      s!"Expected unbounded directed reachability (fullGraph=false) to exclude disconnected and sibling nodes (5/7); got shown={vUnboundedReach.shownNodes}"
+
+    let vFileFallback := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := none, upstreamHops := some 1, downstreamHops := some 1
+    }
     ensure (vFileFallback.shownNodes == 3 && !vFileFallback.focusInGraph)
       s!"Expected focus=none with fileNodes=[focus] to seed 1-hop neighborhood (3 nodes); got {vFileFallback.shownNodes}"
 
-    let vAll := Widget.projectGraphView cachedKhop { focus := some nFocus, hops := none }
-    ensure (vAll.totalNodes == 6 && vAll.shownNodes == 6 && vAll.locs.size == 6)
-      s!"Expected full view (hops=none) to include all 6 nodes and locs; got shown={vAll.shownNodes}, locs={vAll.locs.size}"
+    let vAll := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some nFocus, fullGraph := true, upstreamHops := none, downstreamHops := none
+    }
+    ensure (vAll.totalNodes == 7 && vAll.shownNodes == 7 && vAll.locs.size == 7 &&
+        hasSubstr vAll.dot "khop.isolated")
+      s!"Expected fullGraph=true view to include all 7 nodes (including disconnected component); got shown={vAll.shownNodes}, locs={vAll.locs.size}"
+
+    -- Verify `GraphNode.displayLabel` uses readable `Label.publicString` on fallback (`none`)
+    -- while preserving explicit authored display labels verbatim.
+    let colonLabel := Name.mkSimple "thm:Cohn-Elkies-periodic"
+    let fallbackNode : Graph.GraphNode String := {
+      label := colonLabel, displayLabel? := none, deps := #[], fillcolor := "#ffffff"
+    }
+    ensure (fallbackNode.displayLabel == "thm:Cohn-Elkies-periodic")
+      s!"Expected displayLabel fallback to strip guillemets; got {repr fallbackNode.displayLabel}"
+    let explicitNode : Graph.GraphNode String := {
+      label := colonLabel
+      displayLabel? := some "  «thm:Cohn-Elkies-periodic»  "
+      deps := #[]
+      fillcolor := "#ffffff"
+    }
+    ensure (explicitNode.displayLabel == "  «thm:Cohn-Elkies-periodic»  ")
+      s!"Expected explicit displayLabel? override to be preserved verbatim; got {repr explicitNode.displayLabel}"
+
+    -- Verify undeclared group titles use readable `Label.publicString` in both `toDotWith` and `finish`.
+    let undeclaredGroup := Name.mkSimple "grp:examples"
+    let gChildA := Name.mkSimple "thm:groupA"
+    let gChildB := Name.mkSimple "thm:groupB"
+    let undeclaredGroupModel : Graph.GraphModel := {
+      nodes := #[
+        mkNode gChildA "Group A" (parent? := some undeclaredGroup),
+        mkNode gChildB "Group B" (parent? := some undeclaredGroup)
+      ]
+    }
+    let undeclaredDot := undeclaredGroupModel.toDotWith { direction := .TB } (includeLinks := false)
+    ensure (hasSubstr undeclaredDot "label=\"grp:examples\"" && !hasSubstr undeclaredDot "label=\"«grp:examples»\"")
+      s!"Expected undeclared group cluster label to strip guillemets in toDotWith; got:\n{undeclaredDot}"
+    let undeclaredFinished := undeclaredGroupModel.finish "undeclared-group" {}
+    ensure (undeclaredFinished.groups.any fun g => g.label == undeclaredGroup && g.title == "grp:examples")
+      s!"Expected undeclared group metadata title to strip guillemets in finish; got {repr (undeclaredFinished.groups.map (·.title))}"
+
+    -- Verify DOT node identifiers escape embedded quotes, preserve ordinary backslashes,
+    -- and handle backslash-before-quote combinations without producing invalid DOT.
+    let quoteLabel := Name.mkSimple "thm:\"A\""
+    let slashLabel := Name.mkSimple "thm:a\\b"
+    let slashQuoteLabel := Name.mkSimple "thm:a\\\"b"
+    let doubleSlashQuoteLabel := Name.mkSimple "thm:a\\\\\"b"
+    let targetLabel := Name.mkSimple "thm:B"
+    let quoteModel : Graph.GraphModel := {
+      nodes := #[
+        mkNode quoteLabel "thm:\"A\"",
+        mkNode slashLabel "thm:a\\b",
+        mkNode slashQuoteLabel "thm:a\\\"b",
+        mkNode doubleSlashQuoteLabel "thm:a\\\\\"b",
+        mkNode targetLabel "thm:B"
+          (statementUses := #[
+            { label := quoteLabel }, { label := slashLabel },
+            { label := slashQuoteLabel }, { label := doubleSlashQuoteLabel }
+          ])
+      ]
+    }
+    let quoteDot := quoteModel.toDotWith { direction := .TB } (includeLinks := false)
+    let escapedQuoteId := "\"«thm:\\\"A\\\"»\""
+    let slashId := "\"«thm:a\\b»\""
+    let slashQuoteId := "\"«thm:a\\\\\\\"b»\""
+    let doubleSlashQuoteId := "\"«thm:a\\\\\\\\\\\"b»\""
+    ensure (hasSubstr quoteDot s!"{escapedQuoteId} [" &&
+        hasSubstr quoteDot s!"{escapedQuoteId} -> \"«thm:B»\"" &&
+        hasSubstr quoteDot s!"{slashId} [" &&
+        hasSubstr quoteDot s!"{slashId} -> \"«thm:B»\"" &&
+        hasSubstr quoteDot s!"{slashQuoteId} [" &&
+        hasSubstr quoteDot s!"{slashQuoteId} -> \"«thm:B»\"" &&
+        hasSubstr quoteDot s!"{doubleSlashQuoteId} [" &&
+        hasSubstr quoteDot s!"{doubleSlashQuoteId} -> \"«thm:B»\"")
+      s!"Expected DOT node IDs to quote quotes/backslashes validly; got:\n{quoteDot}"
+
+    -- Verify `verso.blueprint.widget` option defaults to true and respects opt-out.
+    ensure (Widget.widgetEnabled {}) "Expected verso.blueprint.widget to default to true"
+    ensure (!Widget.widgetEnabled (Widget.verso.blueprint.widget.set {} false))
+      "Expected verso.blueprint.widget := false to disable the widget"
   finally
     try IO.FS.removeFile multiManifest catch _ => pure ()
     try IO.FS.removeFile singleManifest catch _ => pure ()
     try IO.FS.removeDir tmpDir catch _ => pure ()
+
+-- Verify `effectiveOptionsAt` prefers the deepest `InfoTree` elaboration context covering
+-- the cursor (for scoped `set_option verso.blueprint.widget false in`) and falls back to
+-- `cmdState.scopes` when no info node covers the cursor.
+#eval show CommandElabM Unit from do
+  let cmdState ← get
+  let synthMap := FileMap.ofString (String.ofList (List.replicate 120 'a'))
+  let mkOriginalStx (start stop : Nat) (tok : String) : Syntax :=
+    Syntax.atom (.original "".toRawSubstring ⟨start⟩ "".toRawSubstring ⟨stop⟩) tok
+  let wrapOpts (opts : Options) (tree : InfoTree) : InfoTree :=
+    .context (.commandCtx {
+      env := cmdState.env
+      fileMap := synthMap
+      mctx := {}
+      currNamespace := .anonymous
+      openDecls := []
+      options := opts
+      ngen := {}
+    }) tree
+  let disabledOpts := Widget.verso.blueprint.widget.set {} false
+  let outerStx := mkOriginalStx 0 100 "outer"
+  let innerStx := mkOriginalStx 20 40 "inner"
+  let scopedTree := wrapOpts {} <| InfoTree.node
+    (.ofCommandInfo { elaborator := `test.outer, stx := outerStx })
+    (#[wrapOpts disabledOpts <| InfoTree.node
+      (.ofCommandInfo { elaborator := `test.inner, stx := innerStx })
+      PersistentArray.empty].toPArray')
+  let insidePos := synthMap.utf8PosToLspPos ⟨25⟩
+  let outsidePos := synthMap.utf8PosToLspPos ⟨5⟩
+  let uncoveredPos := synthMap.utf8PosToLspPos ⟨110⟩
+  unless !Widget.widgetEnabled (Widget.effectiveOptionsAt scopedTree cmdState synthMap insidePos) do
+    throwError "Expected `effectiveOptionsAt` to resolve `verso.blueprint.widget := false` inside scoped InfoTree node"
+  unless Widget.widgetEnabled (Widget.effectiveOptionsAt scopedTree cmdState synthMap outsidePos) do
+    throwError "Expected `effectiveOptionsAt` to resolve outer enabled option outside scoped inner node"
+  let disabledCmdState : Command.State := {
+    cmdState with
+    scopes := cmdState.scopes.map fun sc => { sc with opts := Widget.verso.blueprint.widget.set sc.opts false }
+  }
+  unless !Widget.widgetEnabled (Widget.effectiveOptionsAt scopedTree disabledCmdState synthMap uncoveredPos) do
+    throwError "Expected `effectiveOptionsAt` to fall back to `cmdState.scopes` when no InfoTree node covers cursor"
+  pure ()
 
 end Verso.VersoBlueprintTests.BlueprintWidget
