@@ -8,6 +8,7 @@ import Lean
 import Verso
 import VersoManual
 import VersoBlueprint.Lib.HtmlId
+import VersoBlueprintRuntime.DeclSnippet
 
 open Lean Meta
 
@@ -24,21 +25,6 @@ def ConstantInfo.originalKind (env : Environment) (info : ConstantInfo) : Option
     Lean.getOriginalConstKind? env info.name
   else
     some (ConstantKind.ofConstantInfo info)
-
-/-- The CSS class, kind marker and keyword shown for a Lean declaration. -/
-structure ExternalDeclPresentation where
-  kindClass : String
-  kindMarker : String
-  keywordText : String
-deriving Repr, DecidableEq, Inhabited
-
-/-- Recover the presentation of a declaration exported as an `.axiomInfo` view. -/
-def ConstantKind.exportedAxiomPresentation? : ConstantKind → Option ExternalDeclPresentation
-  | .thm => some { kindClass := "theorem", kindMarker := "theorem", keywordText := "theorem" }
-  | .defn => some { kindClass := "def", kindMarker := "def", keywordText := "def" }
-  | .opaque => some { kindClass := "opaque", kindMarker := "opaque", keywordText := "opaque" }
-  | .axiom => some { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" }
-  | _ => none
 
 end Data
 
@@ -110,14 +96,8 @@ def externalDeclSectionLabelId (decl : Name) (title : String) : String :=
   Informal.HtmlId.prefixed "bp-external-decl-section" s!"{decl.toString}:{title}"
 
 /-- A declaration row's status: its mark, as headings and the Lean code popup show it,
-and a tooltip saying what the mark means. -/
-structure ExternalDeclHeaderBadge where
-  /-- The declaration status class, such as `bp_external_decl_sorry`. -/
-  className : String
-  /-- The mark's status class suffix, such as `warning`. -/
-  markSuffix : String
-  symbol : String
-  title : String
+and a tooltip saying what the mark means. Shared with the VIR browser renderer. -/
+abbrev ExternalDeclHeaderBadge := VersoBlueprint.DeclSnippet.DeclHeaderBadge
 
 def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : ExternalDeclHtml :=
   .element "span" #[
@@ -152,14 +132,11 @@ def replaceExternalDeclHeaderBadge (html : String) (badge : ExternalDeclHeaderBa
           html.extract html.startPos startPos ++ badge.renderHtml.render ++
             html.extract afterEnd html.endPos
 
-/-- Where a declaration comes from: a short origin label, its source path and its link. -/
-structure ExternalDeclHeaderSource where
-  /-- "source" for this project's code, otherwise the package that defines it. -/
-  origin : String := "source"
-  /-- The source path, shown as the link's tooltip. -/
-  text : String
-  href? : Option String := none
-deriving Repr, Inhabited, DecidableEq, Lean.ToJson, Lean.FromJson
+/-- Where a declaration comes from: a short origin label, its source path and its link.
+Shared with the VIR browser renderer. -/
+abbrev ExternalDeclHeaderSource := VersoBlueprint.DeclSnippet.DeclHeaderOrigin
+
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.DeclSnippet.DeclHeaderOrigin
 
 /-- Where a piece of Lean code comes from, for the end of its first line: "source", a package
 name or "Lean core", linked to the pinned lines when there is a link, with the path in the

@@ -18,6 +18,7 @@ import { createRoot } from "react-dom/client";
 export function createReactHostBindings() {
   /** @type {Map<unknown, () => void>} */
   const disposables = new Map();
+  let nextRootId = 0;
 
   function releaseRoot(root) {
     if (!disposables.has(root)) return;
@@ -27,7 +28,10 @@ export function createReactHostBindings() {
 
   const hostBindings = {
     "react.root.create": (container) => {
-      const root = createRoot(container);
+      // Unique identifierPrefix ensures React `useId()` (used by VersoCast
+      // token-hover CSS anchor names) never collides across multiple roots
+      // such as the main and child inline preview panels.
+      const root = createRoot(container, { identifierPrefix: `vbp-r${++nextRootId}-` });
       disposables.set(root, () => root.unmount());
       return root;
     },

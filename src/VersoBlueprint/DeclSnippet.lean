@@ -44,7 +44,65 @@ abbrev ManualDeclPayload := DeclPayload DenseSubVersoExport (Verso.Doc.Block Ver
 abbrev ManualDeclChunk := DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
 
 deriving instance Lean.ToJson, Lean.FromJson for
-  DeclKind, Visibility, DeclModifier, DeclSectionKind, DeclSnippetLocator
+  DeclKind, Visibility, DeclModifier, DeclSectionKind, DeclSnippetLocator, DeclHeaderBadge
+
+run_elab do
+  Vir.Interface.JsonSafeWriter.generateJson
+    `VersoBlueprint.DeclSnippet.writeDeclPopupItemJson
+    (Lean.mkConst ``DeclPopupItem)
+
+private def fromJsonSafeOption [Lean.FromJson α] (j : Lean.Json) : Except String (Option α) := do
+  match ← j.getObjValAs? String "kind" with
+  | "none" => pure none
+  | "some" => some <$> j.getObjValAs? α "value"
+  | other => throw s!"unexpected json-safe Option kind: {other}"
+
+private def fromJsonSafeDeclHeaderOrigin (j : Lean.Json) : Except String DeclHeaderOrigin := do
+  let origin ← j.getObjValAs? String "origin"
+  let text ← j.getObjValAs? String "text"
+  let href? ← fromJsonSafeOption (α := String) (← j.getObjVal? "href?")
+  pure { origin, text, href? }
+
+/-- `DeclPopupItem` serializes directly in VIR `json-safe-v1` wire format via
+`Vir.Interface.JsonSafeWriter.generateJson`, so browser callers decode manifest
+entries with the matching auto-generated VIR decoder. -/
+instance : Lean.ToJson DeclPopupItem where
+  toJson := writeDeclPopupItemJson
+
+instance : Lean.FromJson DeclPopupItem where
+  fromJson? j := do
+    match ← j.getObjValAs? String "kind" with
+    | "snippet" =>
+      let fields ← j.getObjVal? "fields"
+      let locator ← fields.getObjValAs? DeclSnippetLocator "locator"
+      let badge ← fromJsonSafeOption (α := DeclHeaderBadge) (← fields.getObjVal? "badge")
+      let originJson ← fields.getObjVal? "origin"
+      let origin ← match ← originJson.getObjValAs? String "kind" with
+        | "none" => pure none
+        | "some" => some <$> fromJsonSafeDeclHeaderOrigin (← originJson.getObjVal? "value")
+        | other => throw s!"unexpected json-safe Option kind: {other}"
+      pure (.snippet locator badge origin)
+    | "missing" =>
+      pure (.missing (← j.getObjValAs? String "value"))
+    | "renderError" =>
+      let fields ← j.getObjVal? "fields"
+      let written ← fields.getObjValAs? String "written"
+      let message ← fields.getObjValAs? String "message"
+      let sourceHref ← fromJsonSafeOption (α := String) (← fields.getObjVal? "sourceHref")
+      pure (.renderError written message sourceHref)
+    | other => throw s!"unexpected DeclPopupItem kind: {other}"
+
+#guard
+  let samples : Array DeclPopupItem := #[
+    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
+      (some { className := "bp_external_decl_ok", markSuffix := "proved", symbol := "✓", title := "complete" })
+      (some { origin := "Lean core", text := "Init/Prelude.lean", href? := some "https://example.com" }),
+    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.baz" } none none,
+    .missing "MissingDecl",
+    .renderError "BrokenDecl" "exception" (some "https://example.com"),
+    .renderError "BrokenDecl2" "unavailable" none
+  ]
+  samples.all fun item => (Lean.fromJson? (α := DeclPopupItem) (Lean.toJson item)).toOption == some item
 
 instance [Lean.ToJson T] [Lean.ToJson M] [Lean.ToJson G] [Lean.ToJson C] :
     Lean.ToJson (DenseExport T M G C) where
@@ -898,25 +956,6 @@ private def highlightedRootToHtml [Monad m] [MonadStateOf (Verso.Code.Hover.Stat
     set hoverState
     pure html
 
-private def presentationOf (snippet : ManualDeclSnippet) : String × String × String :=
-  let effectiveKind := snippet.originalKind?.getD snippet.declKind
-  let safetyPrefix :=
-    if snippet.modifiers.contains .«unsafe» then "unsafe "
-    else if snippet.modifiers.contains .«partial» then "partial "
-    else ""
-  match effectiveKind with
-  | .«theorem» => ("theorem", "theorem", "theorem")
-  | .«abbrev» => ("def abbrev", "abbrev", s!"{safetyPrefix}abbrev")
-  | .«def» => ("def", "def", s!"{safetyPrefix}def")
-  | .«opaque» => ("opaque", "opaque", "opaque")
-  | .«axiom» => ("axiom", "axiom", "axiom")
-  | .«structure» => ("structure", "structure", "structure")
-  | .«class» => ("class", "class", "class")
-  | .«inductive» => ("inductive", "inductive", "inductive")
-  | .ctor => ("constructor", "constructor", "constructor")
-  | .recursor => ("recursor", "recursor", "recursor")
-  | .primitive => ("primitive", "primitive", "primitive")
-
 private def bpMathClasses (mode : Lean.Doc.MathMode) : String :=
   match mode with
   | .inline => "bp_math inline"
@@ -1067,8 +1106,8 @@ def renderDeclSnippetHtmlWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.St
     (badge? : Option Informal.ExternalDeclHeaderBadge := none)
     (origin? : Option Informal.ExternalDeclHeaderSource := none) : m Html := do
   let declName := snippet.decl.toName
-  let (kindClass, kindMarker, keywordText) := presentationOf snippet
-  let signatureHtml ← renderSignatureHtml exports declName keywordText snippet
+  let pres := snippet.presentation
+  let signatureHtml ← renderSignatureHtml exports declName pres.keywordText snippet
   let docstring := renderDocstringBlocksHtml snippet.docstring?
   let mut sections : Array Html := #[]
   for sec in snippet.sections do
@@ -1083,9 +1122,9 @@ def renderDeclSnippetHtmlWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.St
   let body : Html :=
     if sections.isEmpty then docstring else .seq (#[docstring] ++ sections)
   pure <| .element "div" #[
-      ("class", s!"declaration decl {kindClass}"),
+      ("class", s!"declaration decl {pres.kindClass}"),
       ("data-decl", snippet.decl),
-      ("data-kind", kindMarker)
+      ("data-kind", pres.kindMarker)
     ] <| .seq #[
       .element "div" #[("class", "bp_external_decl_line")] <| .seq #[
         signatureHtml,

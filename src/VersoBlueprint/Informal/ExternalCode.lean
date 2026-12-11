@@ -161,8 +161,7 @@ private def externalDeclStatusView (item : LinkedExternalDecl) : ExternalDeclSta
       headerText := statusView.externalHeaderText }
 
 private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
-  open Verso.Output.Html in
-  let declTxt := {{<code>{{.text s!"{item.decl.written}"}}</code>}}
+  let declTxt := html%{<code>{Lean.Html.text s!"{item.decl.written}"}</code>}
   if let some href := item.href then
     Informal.LeanCodeLink.renderResolved
       item.decl.canonical declTxt "" (some href)
@@ -171,12 +170,11 @@ private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
     declTxt
 
 private def externalDeclSourceRef? (item : LinkedExternalDecl) : Option Output.Html :=
-  open Verso.Output.Html in
   if !item.decl.present then
     none
   else
     item.decl.sourceHref?.map fun href =>
-      {{<a class="bp_code_link" href={{href}}>"open source"</a>}}
+      html%{<a class="bp_code_link" href={href}>open source</a>}
 
 private structure ExternalDeclRowData where
   liAttrs : Array (String × String) := #[]
@@ -185,32 +183,30 @@ private structure ExternalDeclRowData where
   footer : Output.Html := .empty
 
 private def externalDeclHead (item : LinkedExternalDecl) (status : ExternalDeclStatusView) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <div class="bp_external_decl_head">
-      {{externalDeclNode item}}
-      <span class={{status.className}}>{{.text status.panelText}}</span>
+      {externalDeclNode item}
+      <span class={status.className}>{Lean.Html.text status.panelText}</span>
     </div>
-  }}
+  }
 
 private def externalDeclRenderedMeta
     (item : LinkedExternalDecl) (status : ExternalDeclStatusView) : Output.Html :=
-  open Verso.Output.Html in
   let metaText := status.panelText
   let statusBadge : Output.Html :=
     if !metaText.isEmpty then
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_footer_status {status.className}"}}>{{.text metaText}}</span>}}
+      html%{<span class={s!"bp_external_status_badge bp_external_decl_footer_status {status.className}"}>{Lean.Html.text metaText}</span>}
     else
       .empty
   let sourceRef? := externalDeclSourceRef? item
-  {{
+  html%{
     <div class="bp_external_decl_meta bp_external_decl_rendered_meta">
-      {{statusBadge}}
-      {{if let some sourceRef := sourceRef? then
-        {{<span class="bp_external_decl_rendered_source">{{sourceRef}}</span>}}
-       else .empty}}
+      {statusBadge}
+      {if let some sourceRef := sourceRef? then
+        html%{<span class="bp_external_decl_rendered_source">{sourceRef}</span>}
+       else .empty}
     </div>
-  }}
+  }
 
 /-- Canonical snippet lookup `(exports, snippet)` keyed by declaration `Name`. -/
 abbrev DeclSnippetLookup :=
@@ -288,17 +284,15 @@ private def externalDeclRenderedWithHovers [Monad m]
     status item
 
 private def missingExternalDeclBody : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <pre class="bp_external_decl_stmt bp_code_hover_none">
-      {{.text s!"declaration not found ({Data.ExternalDeclLookupError.message .notPresentAtRegistration})"}}
+      {Lean.Html.text s!"declaration not found ({Data.ExternalDeclLookupError.message .notPresentAtRegistration})"}
     </pre>
-  }}
+  }
 
 /-- Said in place of a docstring that the block shows as its statement. -/
 private def adoptedDocstringNote : Output.Html :=
-  open Verso.Output.Html in
-  {{<p class="bp_external_decl_adopted_note">"Its docstring is the statement above."</p>}}
+  html%{<p class="bp_external_decl_adopted_note">Its docstring is the statement above.</p>}
 
 /-- A row renders its declaration's docstring unless the block adopted it as its
 statement (`adoptedDocstring?`), in which case a note stands in for it. -/
@@ -341,14 +335,13 @@ private def externalDeclRowDataWith [Monad m]
       }
 
 private def renderExternalDeclRow (row : ExternalDeclRowData) : Output.Html :=
-  open Verso.Output.Html in
-  {{
-    <li {{row.liAttrs}}>
-      {{row.head}}
-      {{row.body}}
-      {{row.footer}}
+  html%{
+    <li {...row.liAttrs}>
+      {row.head}
+      {row.body}
+      {row.footer}
     </li>
-  }}
+  }
 
 /--
 Render external declaration rows while leaving the declaration body strategy
@@ -376,8 +369,7 @@ private def renderExternalDeclRows
     linkedDecls adoptedDocstring?
 
 private def renderExternalDeclList (rows : Array Output.Html) : Output.Html :=
-  open Verso.Output.Html in
-  {{<ul class="bp_code_hover_list bp_external_decl_list">{{.seq rows}}</ul>}}
+  html%{<ul class="bp_code_hover_list bp_external_decl_list">{Output.Html.seq rows}</ul>}
 
 private abbrev ExternalDeclCacheHoverRender :=
   StateM (Verso.Code.Hover.State Output.Html)

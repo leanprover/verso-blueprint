@@ -797,6 +797,17 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         binding_tok.dispatch_event("mouseout")
         assert decl_root.locator(".hl.lean .token.binding-hl").count() == 0
 
+        # Verify live VersoCast token hover popovers (`Highlighter.codeExport`) inside the React popup.
+        hoverable_tok = decl_root.locator('code.hl.lean[data-verso-code] .token[data-verso-token-index]').first
+        expect(hoverable_tok).to_be_visible()
+        hoverable_tok.hover()
+        token_popover = decl_root.locator('[data-verso-hover-popover="true"]').first
+        expect(token_popover).to_be_visible(timeout=5000)
+        assert (token_popover.text_content() or "").strip() != ""
+        # Moving out of the code element closes the VersoCast token hover cleanly.
+        panel.locator(".bp_preview_panel_title").hover()
+        expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
+
         # Light-mode host stays light under OS dark emulation (Cast never forces color-scheme).
         page.emulate_media(color_scheme="dark")
         panel_bg = panel.evaluate("el => getComputedStyle(el).backgroundColor")
