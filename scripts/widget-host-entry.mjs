@@ -51,6 +51,39 @@ const EMPTY_TIMING_REPORT = Object.freeze({
   history: [],
 });
 
+/**
+ * Detect the active VS Code color theme from `document.body.classList` so Graphviz
+ * DOT colors and the compact legend stay legible in Light, Dark, and High Contrast themes.
+ */
+function detectVscodeTheme() {
+  if (typeof document === "undefined" || !document.body?.classList) {
+    return "light";
+  }
+  const cls = document.body.classList;
+  if (cls.contains("vscode-high-contrast-light")) return "light";
+  if (cls.contains("vscode-high-contrast")) return "hc";
+  if (cls.contains("vscode-dark")) return "dark";
+  return "light";
+}
+
+function useVscodeTheme() {
+  const [theme, setTheme] = React.useState(detectVscodeTheme);
+  React.useEffect(() => {
+    if (typeof document === "undefined" || !document.body || typeof MutationObserver === "undefined") {
+      return;
+    }
+    const sync = () => {
+      const next = detectVscodeTheme();
+      setTheme((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
 // Shared per-document TeX macro prelude so the singleton KaTeX math leaf created
 // inside `VersoBlueprint.Vir.Widget.createShell` tracks `tex_prelude` dynamically.
 const TexPreludeContext = React.createContext("");
@@ -442,6 +475,8 @@ export default function BlueprintWidgetHost(props) {
   });
   const [hops, setHops] = React.useState(DEFAULT_HOPS);
   const [cone, setCone] = React.useState("both");
+  const graphTheme = useVscodeTheme();
+  const [renderedGraphTheme, setRenderedGraphTheme] = React.useState(graphTheme);
   const [refreshSeq, setRefreshSeq] = React.useState(0);
   const [docEventSeq, setDocEventSeq] = React.useState(0);
   const [cursorRetrySeq, setCursorRetrySeq] = React.useState(0);
@@ -486,6 +521,7 @@ export default function BlueprintWidgetHost(props) {
     loading: true,
     error: null,
     view: null,
+    theme: "light",
   });
   const [previewState, setPreviewState] = React.useState({
     uri: "",
@@ -819,6 +855,7 @@ export default function BlueprintWidgetHost(props) {
     fullGraph,
     upstreamHops,
     downstreamHops,
+    graphTheme,
     refreshSeq,
   ]);
 
@@ -842,12 +879,21 @@ export default function BlueprintWidgetHost(props) {
         loading: !sameScope || prev.view === null,
         error: null,
         view: sameScope ? prev.view : null,
+        theme: sameScope ? prev.theme : graphTheme,
       };
     });
+    const requestedTheme = graphTheme;
     rsRef.current
       .call(
         GRAPH_VIEW_RPC,
-        { pos: posRef.current, focus: effectiveFocus, fullGraph, upstreamHops, downstreamHops },
+        {
+          pos: posRef.current,
+          focus: effectiveFocus,
+          fullGraph,
+          upstreamHops,
+          downstreamHops,
+          theme: requestedTheme,
+        },
         { abortSignal: ac.signal },
       )
       .then((view) => {
@@ -860,6 +906,7 @@ export default function BlueprintWidgetHost(props) {
           loading: false,
           error: null,
           view,
+          theme: requestedTheme,
         });
       })
       .catch((err) => {
@@ -877,6 +924,7 @@ export default function BlueprintWidgetHost(props) {
             loading: false,
             error: mapRpcError(err).message,
             view: sameScope ? prev.view : null,
+            theme: sameScope ? prev.theme : requestedTheme,
           };
         });
       });
@@ -889,6 +937,16 @@ export default function BlueprintWidgetHost(props) {
     graphState.serverGen === serverGen &&
     graphState.programInstanceId === activeInstanceId;
   const view = scopedGraph ? graphState.view : null;
+  const viewTheme = scopedGraph ? graphState.theme : graphTheme;
+  const viewThemeRef = React.useRef(viewTheme);
+  viewThemeRef.current = viewTheme;
+  const hasGraphNodes = view?.hasNodes === true;
+  React.useEffect(() => {
+    if (!hasGraphNodes) {
+      setRenderedGraphTheme((prev) => (prev === viewTheme ? prev : viewTheme));
+    }
+  }, [hasGraphNodes, viewTheme]);
+  const legendTheme = hasGraphNodes ? renderedGraphTheme : viewTheme;
   const graphError = scopedGraph ? graphState.error : null;
   const locs = view?.locs ?? EMPTY_LOCS;
   const locMap = React.useMemo(() => {
@@ -901,9 +959,13 @@ export default function BlueprintWidgetHost(props) {
 
   const attributer = React.useCallback(
     function (d) {
+      if (!d || typeof d !== "object") return;
+      if (d.tag === "svg") {
+        const nextTheme = viewThemeRef.current;
+        setRenderedGraphTheme((prev) => (prev === nextTheme ? prev : nextTheme));
+        return;
+      }
       if (
-        !d ||
-        typeof d !== "object" ||
         d.tag !== "g" ||
         !d.attributes ||
         !String(d.attributes.class ?? "")
@@ -1590,6 +1652,7 @@ export default function BlueprintWidgetHost(props) {
         enabled: cursorState.enabled,
         hops,
         cone,
+        theme: legendTheme,
         focusLabel: cursorState.focusLabel,
         activeSvgId,
         dot: view?.dot ?? "",

@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.GraphTheme
 public import VersoBlueprintVir.Widget.Renderer
 public import Vir.React
 public import Vir.ProofWidgets.Jsx
@@ -81,7 +82,8 @@ def graphPanelCss : String := r#"
 .vbp-live-graph-btn[aria-pressed="true"]:not(:disabled) {
   background: var(--vscode-button-background, #0e639c);
   color: var(--vscode-button-foreground, #ffffff);
-  border-color: var(--vscode-button-background, #0e639c);
+  border-color: var(--vscode-contrastActiveBorder, var(--vscode-button-background, #0e639c));
+  outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
 }
 .vbp-live-graph-refresh {
   margin-left: auto;
@@ -122,6 +124,41 @@ def graphPanelCss : String := r#"
 .vbp-live-graph svg g.edge > polygon {
   fill: var(--vscode-descriptionForeground, #6b7280);
   stroke: var(--vscode-descriptionForeground, #6b7280);
+}
+.vbp-live-graph-legend {
+  margin-top: 0.3rem;
+  font-size: 0.8em;
+  color: var(--vscode-descriptionForeground, inherit);
+}
+.vbp-live-graph-legend > summary {
+  cursor: pointer;
+  user-select: none;
+  opacity: 0.85;
+}
+.vbp-live-graph-legend-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+  padding: 0.35rem 0.45rem;
+  margin-top: 0.25rem;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+}
+.vbp-live-graph-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+.vbp-live-graph-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  border-style: solid;
+  border-width: 2px;
+  box-sizing: border-box;
+  flex-shrink: 0;
 }
 "#
 
@@ -291,6 +328,39 @@ private def renderConeButtonGroup
   }
   jsx%{<span @props={groupProps}>{Js.Array.ofArray buttons}</span>}
 
+private def renderLegendSwatch (key label bg border radius : String) : ReactM Node := do
+  let swatchStyle ← js%{
+    "background" := (← JsValue.ofString bg),
+    "borderColor" := (← JsValue.ofString border),
+    "borderRadius" := (← JsValue.ofString radius)
+  }
+  jsx%{
+    <span key={← JsValue.ofString key} className="vbp-live-graph-legend-item">
+      <span key="sw" className="vbp-live-graph-swatch" style={swatchStyle} aria-hidden="true"/>
+      <span key="lbl">{ProofWidgets.Html.text label}</span>
+    </span>
+  }
+
+/-- Compact collapsible legend reflecting the active `GraphTheme` palette. -/
+private def renderGraphLegend (theme : VersoBlueprint.GraphTheme) : ReactM Node := do
+  let p := VersoBlueprint.GraphPalette.ofTheme theme
+  let items : Array Node := #[
+    ← renderLegendSwatch "def" "Def (box)" p.definitionBg p.statementBorderUnassessed "2px",
+    ← renderLegendSwatch "thm" "Thm (oval)" p.proofBgNeutral p.statementBorderUnassessed "999px",
+    ← renderLegendSwatch "ready" "Stmt ready" p.proofBgNeutral p.statementBorderReady "999px",
+    ← renderLegendSwatch "blocked" "Stmt blocked" p.proofBgNeutral p.statementBorderBlocked "999px",
+    ← renderLegendSwatch "inc" "Incomplete" p.proofBgIncomplete p.statementBorderFormalized "999px",
+    ← renderLegendSwatch "form" "Formalized" p.proofBgFormalized p.statementBorderFormalized "999px",
+    ← renderLegendSwatch "anc" "All ancestors" p.proofBgFormalizedAnc p.statementBorderFormalized "999px",
+    ← renderLegendSwatch "unk" "Unknown ref" p.unresolvedFill p.unresolvedBorder "2px"
+  ]
+  jsx%{
+    <details key="legend" className="vbp-live-graph-legend" data-vbp-theme={← JsValue.ofString theme.toString}>
+      <summary key="sum">{ProofWidgets.Html.text "Legend"}</summary>
+      <div key="grid" className="vbp-live-graph-legend-grid">{Js.Array.ofArray items}</div>
+    </details>
+  }
+
 /-- Native React `FunctionComponent` rendering the full `BlueprintGraph` Infoview panel. -/
 def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let panelIdKey ← js#"panelId"
@@ -299,6 +369,7 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let enabledKey ← js#"enabled"
   let hopsKey ← js#"hops"
   let coneKey ← js#"cone"
+  let themeKey ← js#"theme"
   let focusLabelKey ← js#"focusLabel"
   let activeSvgIdKey ← js#"activeSvgId"
   let dotKey ← js#"dot"
@@ -368,6 +439,8 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
     let hops? ← readOptNatProp props hopsKey
     let fullGraph := hops?.isNone
     let cone ← readStringProp props coneKey "both"
+    let themeStr ← readStringProp props themeKey "light"
+    let theme := VersoBlueprint.GraphTheme.ofString? themeStr |>.getD .light
     let focusLabel? ← readOptStringProp props focusLabelKey
     let activeSvgId? ← readOptStringProp props activeSvgIdKey
     let dot ← readStringProp props dotKey ""
@@ -480,6 +553,7 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         if let some w := warningNode? then
           out := out.push w
         out := out.push maxEl
+        out := out.push (← renderGraphLegend theme)
         if let some e := errorNode? then
           out := out.push e
         pure out

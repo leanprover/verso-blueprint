@@ -443,11 +443,47 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure (chosen2 == multiManifest)
       s!"Expected first candidate as default when none exist; got {chosen2}"
 
-    -- Editor widget DOT uses transparent background so VS Code theme controls the canvas.
+    -- Editor widget DOT uses transparent background and respects light/dark/hc palettes.
     let themeModel ← Widget.computeGraphModel {} {} none none (.ok (Widget.DiskGraphSnapshot.ofFile file1))
     let themePayload := Widget.projectGraphView themeModel { pos := { line := 0, character := 0 } }
     ensure (hasSubstr themePayload.dot "bgcolor=\"transparent\"")
       s!"Expected widget DOT to emit transparent bgcolor; got:\n{themePayload.dot}"
+    let darkPayload := Widget.projectGraphView themeModel {
+      pos := { line := 0, character := 0 }, theme := some .dark
+    }
+    ensure (hasSubstr darkPayload.dot "fillcolor=\"#252a33\"" &&
+        hasSubstr darkPayload.dot "fontcolor=\"#e5e7eb\"" &&
+        !hasSubstr darkPayload.dot "fillcolor=\"#ffffff\"")
+      s!"Expected dark theme DOT to use glare-free dark palette; got:\n{darkPayload.dot}"
+    let hcPayload := Widget.projectGraphView themeModel {
+      pos := { line := 0, character := 0 }, theme := some .hc
+    }
+    ensure (hasSubstr hcPayload.dot "fillcolor=\"#0f172a\"" &&
+        hasSubstr hcPayload.dot "fontcolor=\"#ffffff\"")
+      s!"Expected high-contrast theme DOT to use hc palette; got:\n{hcPayload.dot}"
+    -- Custom gradient visuals must survive dark/hc theming, and dark group clusters get readable fontcolor.
+    let gradGroup := Name.mkSimple "grp:custom"
+    let gradNodeA : Graph.NodeData := {
+      mkNode (Name.mkSimple "custom.a") "Custom A" (parent? := some gradGroup) with
+      visual := {
+        fillcolor := "#123456:#abcdef"
+        color := "#ff00ff"
+        fontcolor := "#00ff00"
+        gradientangle? := some "45"
+      }
+    }
+    let gradNodeB := mkNode (Name.mkSimple "custom.b") "Custom B" (parent? := some gradGroup)
+    let gradModel : Graph.GraphModel := {
+      nodes := #[gradNodeA, gradNodeB]
+      groupMetadata := #[{ label := gradGroup, title := "Custom Group", declared := true }]
+    }
+    let gradDarkDot := gradModel.toDotWith { direction := .TB }
+      (style := { bgcolor := "transparent", theme := .dark }) (includeLinks := false)
+    ensure (hasSubstr gradDarkDot "fillcolor=\"#123456:#abcdef\"" &&
+        hasSubstr gradDarkDot "color=\"#ff00ff\"" &&
+        hasSubstr gradDarkDot "fontcolor=\"#00ff00\"" &&
+        hasSubstr gradDarkDot "    fontcolor=\"#e5e7eb\";")
+      s!"Expected dark theme to preserve custom gradient/colors and emit readable cluster fontcolor; got:\n{gradDarkDot}"
     let defaultDot := (mkDiskGraph #[mkNode liveLabel "First"]).toModel.toDotWith {}
     ensure (hasSubstr defaultDot "bgcolor=\"white\"")
       s!"Expected default web DOT to retain white bgcolor; got:\n{defaultDot}"
