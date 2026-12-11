@@ -91,13 +91,9 @@ def SourceSelection.format (source : SourceSelection) : Name :=
 def SourceSelection.isNamedDocstring (source : SourceSelection) : Bool :=
   source.payload matches .namedDocstring _
 
-def SourceSelection.adoptedPackageAgrees (source : SourceSelection) (selection : AdoptedDocstring) : Bool :=
-  source.isNamedDocstring || source.destination.realization.origin ==
-    (selection.package.map String.toName).getD source.context.project
-
 def SourceSelection.adoptedProjectIssue (source : SourceSelection) : Diagnostic :=
   { code := DiagnosticCode.docstringSourceProjectMismatch, subject := source.destination.address
-    message := "The attached docstring's origin must match its Lake package evidence" }
+    message := "The attached docstring's origin must match its selected native realization" }
 
 /-- Built-in prose, docstring, and native Lean formats that cannot be claimed as
 foreign code-block languages. -/
@@ -306,8 +302,6 @@ def SourceSelection.rawIssues (source : SourceSelection) (node : Name) : Array D
         (source.isNamedDocstring || source.destination.role == some `statement) do
       issues := issues.push (issue "invalid-docstring-adoption" subject
         "Docstring adoption requires a consumer and a canonical declaration; attached adoptions require the statement role")
-    unless source.adoptedPackageAgrees selection do
-      issues := issues.push source.adoptedProjectIssue
   match source.source.ok, source.source.location, source.source.error with
   | true, some location, none =>
     if blank location.path then

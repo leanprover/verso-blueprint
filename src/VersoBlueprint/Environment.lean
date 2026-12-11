@@ -457,26 +457,30 @@ def sourceProject : CoreM Name := do
     | throwError "Blueprint sources require an explicit canonical 'verso.blueprint.project' option; set 'leanOptions := #[⟨`weak.verso.blueprint.project, \"<ProjectName>\"⟩]' in 'lakefile.lean' (or 'set_option verso.blueprint.project \"<ProjectName>\"')"
   return project
 
-/-- Use the producer's logical namespace for local declarations and the owning
-Lake package for a new attachment to a foreign declaration. -/
-private def nativeProject (env : Lean.Environment) (project declaration : Name) : Name :=
-  match (env.getModuleIdxFor? declaration).bind env.getModulePackageByIdx? with
-  | some package => if env.getModulePackage? == some package then project else package.toName
-  | none => project
-
-/-- An additional placement of a registered declaration uses the same native
-contract and object namespace as its producer. -/
+/-- Reuse a producer's native contract and object namespace (`@[blueprint]` or
+compiled inline Lean fence); new directive attachments belong to `sourceProject`. -/
 def nativeOwner (label declaration : Name) : CoreM (Realizations.RealizationBase × Realizations.Context) := do
   let env ← getEnv
   let node := (informalExt.getState env).inventory.get? label
-  let attachments := node.toArray.flatMap (·.leanAttachments)
   let owners : Array (Realizations.RealizationBase × Realizations.Context) :=
-    attachments.filterMap fun (name, base, context) =>
-      if name == declaration then some (base, context) else none
+    node.toArray.flatMap fun node =>
+      let attrs := node.nativeAssociations.filterMap fun association =>
+        if association.reference.present && association.reference.origin == .blueprintAttr &&
+            association.reference.canonical == declaration then
+          some (association.realization, association.context)
+        else none
+      let inline := node.sources.filterMap fun source =>
+        match source.payload with
+        | .leanInline code =>
+          if code.definedDeclNames.contains declaration then
+            some (source.destination.realization, source.context)
+          else none
+        | _ => none
+      attrs ++ inline
   match owners.toList.eraseDups with
   | [(base, context)] => return (base, context)
   | [] =>
-    let project := nativeProject env (← sourceProject) declaration
+    let project ← sourceProject
     return (⟨label, project, `lean⟩, Realizations.Context.forSystem `lean project)
   | _ => throwError "Label {label} has several native owners for '{declaration}'"
 
@@ -638,7 +642,7 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
     pure source.roleKey?
   else pure none
   let adopted ← if let some (selection, format) := current.adoption then do
-    let origin := (selection.package.map String.toName).getD (← sourceProject)
+    let origin := (← nativeOwner current.label selection.canonical).1.origin
     let source ← sourceAt current.label origin (some current.role) none (Realizations.docstringFormat format)
       (.attachedDocstring selection) ref
     sources := sources.push source

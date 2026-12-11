@@ -735,15 +735,19 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "n1b.packages"
   let some node ← Environment.getNodeInventory? label | throwError "Missing the cross-package directive"
   let env ← getEnv
-  let mut origins : Std.HashSet Name := {}
+  let project ← Environment.sourceProject
+  let mut packages : Std.HashSet String := {}
+  let mut bases : Std.HashSet RealizationBase := {}
   for association in node.nativeAssociations do
     let name := association.reference.canonical
     let some package := (env.getModuleIdxFor? name).bind env.getModulePackageByIdx?
       | throwError "Expected imported Lake package metadata for {name}"
-    ensure (association.realization.origin == package.toName &&
-      association.realization.format == `lean && association.context == Context.forSystem `lean package.toName)
-      "A native attachment lost its declaration's Lake package origin or object context"
-    origins := origins.insert association.realization.origin
-  ensure (origins.size == 2) "One directive collapsed two distinct Lake package origins"
+    ensure (association.realization.origin == project &&
+      association.realization.format == `lean && association.context == Context.forSystem `lean project)
+      "A directive attachment to an unannotated foreign declaration must inherit the attaching project's logical origin"
+    packages := packages.insert package
+    bases := bases.insert association.realization
+  ensure (packages.size == 2 && bases.size == 1 && node.nativeAssociations.size == 2)
+    "Two unannotated foreign Lake packages attached by one directive must share one logical project base"
 
 end N1bOrigins

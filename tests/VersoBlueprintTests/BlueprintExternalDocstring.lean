@@ -36,7 +36,7 @@ private def unsupportedAdoptions : Array (Name × Name × String) := #[
     "<strong>snippet binder marker</strong>")]
 
 private def adoptedReview (label : Name) : RequirementKey :=
-  ⟨.realization ((⟨label, `VersoBlueprint, `versodocstring, `statement⟩ : RealizationKey)), `adoptedReview⟩
+  ⟨.realization ((⟨label, project, `versodocstring, `statement⟩ : RealizationKey)), `adoptedReview⟩
 
 private def ensure (condition : Bool) (failure : String) : TermElabM Unit :=
   unless condition do throwError failure
@@ -254,9 +254,7 @@ run_cmd liftTermElabM do
       match source.payload with
       | .attachedDocstring adoption =>
         let altered := alter adoption
-        { source with
-          destination.realization.origin := (altered.package.map String.toName).getD source.context.project
-          payload := .attachedDocstring altered }
+        { source with payload := .attachedDocstring altered }
       | _ => source }
     let wrongState := { state with inventory := state.inventory.insert one forged }
     let wrong ← capture (Capture.plan (Capture.Raw.ofState wrongState))
@@ -309,7 +307,7 @@ run_cmd liftTermElabM do
   let observations ← obtain (← Capture.observe plan)
   let valid ← obtain (Capture.evaluate plan observations)
   let versoKey := (⟨label, project, `verso, `statement⟩ : Realizations.RealizationKey)
-  let docKey := (⟨label, `VersoBlueprint, `docstring, `statement⟩ : Realizations.RealizationKey)
+  let docKey := (⟨label, project, `docstring, `statement⟩ : Realizations.RealizationKey)
   ensure ((valid.registry.realization? versoKey).isSome && (valid.registry.realization? docKey).isSome &&
       hasStatement valid label `verso "An independently authored statement." &&
       hasStatement valid label `docstring upstreamBody)
@@ -338,11 +336,17 @@ A later explicit consumer body.
 :::::::
 
 -- An adoption and a local docstring can share the format at distinct origins.
+run_cmd liftCoreM do
+  modifyEnv fun env => Environment.informalExt.modifyState env fun s => { s with authoringProject? := none }
+
+set_option verso.blueprint.project "externalDocstringAdoptionOrigin" in
 #docs (Manual) adoptionAfterAttribute "Attached docstring at a different origin" :=
 :::::::
 :::theorem "external.docstring.attribute" (lean := "ExternalDocstringFixture.selected") (leanDocstring := "ExternalDocstringFixture.selected")
 :::
 :::::::
+
+run_cmd liftCoreM <| Authoring.configureProject project
 
 -- Two directives occupying distinct destinations (`verso/statement` and `docstring/statement`)
 -- succeed in either order, while duplicate authored bodies and competing docstrings still fail.
@@ -376,7 +380,7 @@ Second manual statement.
 :::::::
 
 /--
-error: Label «external.docstring.order.manualFirst»: duplicate-source: realization '«external.docstring.order.manualFirst»/VersoBlueprint/docstring' already has a statement source
+error: Label «external.docstring.order.manualFirst»: duplicate-source: realization '«external.docstring.order.manualFirst»/externalDocstringFixture/docstring' already has a statement source
 -/
 #guard_msgs (error) in
 #docs (Manual) directiveOrderDupAdoption "Competing adoption after order test" :=
@@ -608,17 +612,15 @@ run_cmd liftTermElabM do
 
     let badProject := { source with destination.realization.origin := `OtherPackage }
     let state := Environment.informalExt.getState (← getEnv)
-    let .error mismatch := state.addNode one (← getMainModule) { sources := #[badProject] } []
-      | throwError "An explicitly wrong source project was accepted"
-    ensure (mismatch.any (·.contains DiagnosticCode.docstringSourceProjectMismatch))
-      s!"Wrong source-project registration rejection: {repr mismatch}"
     let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
     let plan := Capture.plan { raw with nodes := raw.nodes.map fun (name, node) =>
       if name == one then (name, { node with sources := #[badProject] }) else (name, node) }
-    let .error mismatch ← Capture.observe plan
-      | throwError "Capture accepted an explicitly wrong source project with a registered concept"
-    ensure (mismatch.any (·.code == DiagnosticCode.docstringSourceProjectMismatch))
-      s!"Wrong source-project capture rejection: {repr mismatch}"
+    let obs ← obtain (← Capture.observe plan)
+    let badSnap ← obtain (Capture.evaluate plan obs)
+    ensure (badSnap.sourceDiagnostics.nodes.any (fun (label, issue) =>
+        label == one && issue.code == DiagnosticCode.docstringSourceProjectMismatch) &&
+      (badSnap.verifiedDocstringBlocks? badProject.selectedDocumentKey).isNone)
+      s!"Wrong source-project capture diagnostic missing: {repr badSnap.sourceDiagnostics.nodes}"
 
     let root := `namedUseRoot
     let target := `namedUseTarget
@@ -860,7 +862,7 @@ run_cmd liftTermElabM do
     | throwError "Missing the alternative owned docstring"
   let setBase (source : SourceData.SourceSelection) (label base : Name) : SourceData.SourceSelection :=
     { source with destination.realization.node := label, destination.realization.origin := base }
-  let attachedAlternative := { attached with
+  let attachedAlternative := { (setBase attached one `alternate) with
     payload := .attachedDocstring { adoption with canonical := ``ExternalDocstringFixture.alternative } }
   let attached := { (setBase attached one attached.context.project) with
     payload := .attachedDocstring { adoption with package := none } }
@@ -870,7 +872,14 @@ run_cmd liftTermElabM do
     label := ownLabel
     nativeAssociations := fact.nativeAssociations.map fun association =>
       { association with realization.node := ownLabel } }
-  let importedFacts := fixture.factRecords.filter (·.label == one)
+  let importedFacts := (fixture.factRecords.filter (·.label == one)).map fun fact => {
+    fact with
+    nativeAssociations := fact.nativeAssociations.map fun association =>
+      if association.reference.canonical == ``ExternalDocstringFixture.alternative then
+        { association with
+          realization.origin := `alternate
+          context := Context.forSystem `lean `alternate }
+      else association }
   let moduleName ← getMainModule
   for (label, first, second, owner, facts) in #[
       (one, attached, attachedAlternative, adoption.consumerModule, importedFacts),

@@ -486,15 +486,15 @@ def plan (raw : Raw) : Plan := Id.run do
           ((owners.flatMap (·.nativeAssociations)).filter fun association =>
             association.reference.canonical == canonical && association.placement == `statement).toList.eraseDups.toArray
         if let some adoption := source.adoption then
-          if !source.adoptedPackageAgrees adoption then
-            documented := some (.error source.adoptedProjectIssue)
-          else if source.isNamedDocstring then
+          if source.isNamedDocstring then
             documented := some (.ok {
               context := ⟨some `lean, source.context.project⟩, name := adoption.canonical
               moduleName? := some adoption.moduleName, package? := adoption.package })
           else match selectedStatementAssociations `blueprint.directive adoption.consumerModule adoption.canonical with
           | #[association] =>
-            if association.reference.provenance.moduleName? != some adoption.moduleName then
+            if source.destination.realization.origin != association.realization.origin then
+              documented := some (.error source.adoptedProjectIssue)
+            else if association.reference.provenance.moduleName? != some adoption.moduleName then
               documented := some (.error {
                 code := DiagnosticCode.sourceAssociationUnavailable, subject := label.toString
                 message := "Adopted docstring and native attachment disagree on the owning module" })
