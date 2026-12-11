@@ -48,54 +48,41 @@ private structure RelationRow where
   current : Bool
   element : Element
 
-private def jsArrayLen (arr : Js.Any) : DomM Nat := do
-  if !(← jsIsPresent arr) then return 0
-  let raw ← Js.Object.get arr (← js#"length")
-  match ← Js.cast? (target := Js Float) raw with
-  | some f => return (← JsValue.toFloat f).toUInt32.toNat
-  | none => return 0
-
-private def jsArrayGet (arr : Js.Any) (idx : Nat) : DomM Js.Any := do
-  Js.Object.get arr (← jsStr (toString idx))
-
-private def jsAsString (v : Js.Any) : DomM String := do
-  match ← Js.cast? (target := Js.String) v with
-  | some s => JsValue.toString s
-  | none => return ""
-
-private def jsAsBool (v : Js.Any) : DomM Bool := do
-  match ← Js.cast? (target := Js Bool) v with
-  | some b => JsValue.toBool b
-  | none => return false
-
 private def createStatusMark (doc : @& Document) (statusVal : Js.Any) : DomM Element := do
   let mark ← createEl doc "span" "bp_relation_status"
   setAttr mark "aria-hidden" "true"
-  if (← jsArrayLen statusVal) >= 2 then
-    let sym ← jsAsString (← jsArrayGet statusVal 0)
-    let clsSuffix ← jsAsString (← jsArrayGet statusVal 1)
-    if !sym.isEmpty && !clsSuffix.isEmpty then
-      addClass mark s!"bp_code_link_status_{clsSuffix}"
-      let symEl ← createEl doc "span" "bp_code_status_symbol" (some sym)
-      let _ ← mark.appendChild symEl
-      if (← jsArrayLen statusVal) >= 3 then
-        let meaning ← jsAsString (← jsArrayGet statusVal 2)
-        if !meaning.isEmpty then setAttr mark "title" meaning
+  if let some arr ← jsAsArray? statusVal then
+    let items ← arr.toLeanArray
+    if h : 1 < items.size then
+      let sym ← jsAsString items[0]
+      let clsSuffix ← jsAsString items[1]
+      if !sym.isEmpty && !clsSuffix.isEmpty then
+        addClass mark s!"bp_code_link_status_{clsSuffix}"
+        let symEl ← createEl doc "span" "bp_code_status_symbol" (some sym)
+        let _ ← mark.appendChild symEl
+        if h2 : 2 < items.size then
+          let meaning ← jsAsString items[2]
+          if !meaning.isEmpty then setAttr mark "title" meaning
   return mark
 
 /-- Build one relation list `<li>` matching `RelatedPanel.panelEntryDataHtml`:
 `[title, previewKey?, label, href?, badgeCodes, active, status?, current]`. -/
 private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
     DomM (Option RelationRow) := do
-  if (← jsArrayLen entry) == 0 then return none
-  let title ← jsAsString (← jsArrayGet entry 0)
-  let previewKey ← jsAsString (← jsArrayGet entry 1)
-  let label ← jsAsString (← jsArrayGet entry 2)
-  let href ← jsAsString (← jsArrayGet entry 3)
-  let badgesVal ← jsArrayGet entry 4
-  let initialActive ← jsAsBool (← jsArrayGet entry 5)
-  let statusVal ← jsArrayGet entry 6
-  let current ← jsAsBool (← jsArrayGet entry 7)
+  let some arr ← jsAsArray? entry | return none
+  let items ← arr.toLeanArray
+  if items.isEmpty then return none
+  let itemAt (i : Nat) : DomM Js.Any := do
+    if h : i < items.size then pure items[i]
+    else toAny <$> Js.UndefinedOr.undefined (α := Js.Any)
+  let title ← jsAsString (← itemAt 0)
+  let previewKey ← jsAsString (← itemAt 1)
+  let label ← jsAsString (← itemAt 2)
+  let href ← jsAsString (← itemAt 3)
+  let badgesVal ← itemAt 4
+  let initialActive ← jsAsBool (← itemAt 5)
+  let statusVal ← itemAt 6
+  let current ← jsAsBool (← itemAt 7)
 
   let item ← createEl doc "li" "bp_relation_item"
   if current then addClass item "bp_relation_item_current"
@@ -112,29 +99,30 @@ private def createRelationRow (doc : @& Document) (idx : Nat) (entry : Js.Any) :
   let _ ← target.appendChild (← createEl doc "span" "bp_relation_target_name" (some nameText))
   if current then
     let _ ← target.appendChild (← createEl doc "span" "bp_relation_current_tag" (some "this block"))
-  let badgeCount ← jsArrayLen badgesVal
-  for bi in [:badgeCount] do
-    let code ← jsAsString (← jsArrayGet badgesVal bi)
-    if let some (cls, bTitle, bText) := relationBadgeSpec? code then
-      let badge ← createEl doc "span" s!"bp_relation_axis_badge {cls}" (some bText)
-      setAttr badge "title" bTitle
-      let _ ← target.appendChild badge
+  if let some badgesArr ← jsAsArray? badgesVal then
+    for badgeVal in ← badgesArr.toLeanArray do
+      let code ← jsAsString badgeVal
+      if let some (cls, bTitle, bText) := relationBadgeSpec? code then
+        let badge ← createEl doc "span" s!"bp_relation_axis_badge {cls}" (some bText)
+        setAttr badge "title" bTitle
+        let _ ← target.appendChild badge
   let _ ← item.appendChild target
   return some { index := idx, title, previewKey, label, href, initialActive, current, element := item }
 
-private def readRelationEntries (bridge : HostBridge) (wrap : @& Element) :
+private def readRelationEntries (wrap : @& Element) :
     DomM (Array RelationRow) := do
   let some script ← querySel wrap ":scope > script.bp-relation-entries"
     | return #[]
   let raw ← getTextTrimmed script
   script.remove
   if raw.isEmpty then return #[]
-  let parsed ← Js.Function.call bridge.parseJson (← jsStr raw)
-  let len ← jsArrayLen parsed
+  let parsed ← try Js.JSON.parse (← jsStr raw) catch _ => return #[]
+  let some arr ← jsAsArray? parsed | return #[]
+  let items ← arr.toLeanArray
   let doc ← Document.current
-  let mut rows := Array.mkEmpty len
-  for i in [:len] do
-    if let some row ← createRelationRow doc i (← jsArrayGet parsed i) then
+  let mut rows := Array.mkEmpty items.size
+  for h : i in [:items.size] do
+    if let some row ← createRelationRow doc i items[i] then
       rows := rows.push row
   return rows
 
@@ -254,9 +242,10 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
     (t, next)
   for other in v.rows do
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
-  let noHydrateOpts ← Js.Object.empty
-  Js.Object.set noHydrateOpts (← js#"hydrate") (toAny (← JsValue.ofBool false))
-  Js.Object.set noHydrateOpts (← js#"renderMath") (toAny (← JsValue.ofBool false))
+  let noHydrateOpts ← js%{
+    "hydrate" := ← JsValue.ofBool false,
+    "renderMath" := ← JsValue.ofBool false
+  }
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
     else relationDiagnosticHtml "This block has no rendered preview."
@@ -268,43 +257,41 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   if row.previewKey.isEmpty then
     if let some cb := onSettled? then cb
     return ()
-  let emptyOpts ← Js.Object.empty
-  let prom ← Js.Function.call2 ctx.bridge.resolvePreview (← jsStr row.previewKey) (toAny emptyOpts)
-  let onFulfilled ← Js.Function.ofLeanVoid fun res => DomM.toRuntime do
-    if !(← ctx.stateRef.get).shouldRenderRow token then
-      if let some cb := onSettled? then cb
-      return ()
-    let ok ← jsBoolField res "ok"
-    let resultTitle ← do
-      let entry ← Js.Object.get res (← js#"manifestEntry")
-      if ← jsIsPresent entry then
-        pure (Informal.BrowserString.trim (← jsStringField entry "title"))
+  ctx.bridge.resolvePreviewAsync row.previewKey
+    (fun res => do
+      if !(← ctx.stateRef.get).shouldRenderRow token then
+        if let some cb := onSettled? then cb
+        return ()
+      let ok ← jsBoolField res "ok"
+      let resultTitle ← do
+        let entry ← Js.Object.get res (← js#"manifestEntry")
+        if ← jsIsPresent entry then
+          pure (Informal.BrowserString.trim (← jsStringField entry "title"))
+        else
+          pure ""
+      let heading := if resultTitle.isEmpty then row.title else resultTitle
+      if ok then
+        let html ← jsStringField res "html"
+        v.surface.replaceBody heading html none (updateSource := false) (some (toAny (← js%{})))
       else
-        pure ""
-    let heading := if resultTitle.isEmpty then row.title else resultTitle
-    if ok then
-      let html ← jsStringField res "html"
-      v.surface.replaceBody heading html none (updateSource := false) (some (toAny emptyOpts))
-    else
-      let reason ← jsStringField res "reason"
-      let diag ← jsStringField res "diagnosticHtml"
-      let html :=
-        if reason == "semantic-preview-body-missing" then
-          relationDiagnosticHtml "This block has no rendered preview."
-        else if !diag.isEmpty then diag
-        else relationDiagnosticHtml ""
-      v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
-    if let some cb := onSettled? then cb
-  let onRejected ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
-    if (← ctx.stateRef.get).shouldRenderRow token then
-      v.surface.replaceBody row.title
-        (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
-        none (updateSource := false) (some (toAny noHydrateOpts))
-    if let some cb := onSettled? then cb
-  let _ ← Js.Promise.thenVoidWithRejection prom onFulfilled onRejected
+        let reason ← jsStringField res "reason"
+        let diag ← jsStringField res "diagnosticHtml"
+        let html :=
+          if reason == "semantic-preview-body-missing" then
+            relationDiagnosticHtml "This block has no rendered preview."
+          else if !diag.isEmpty then diag
+          else relationDiagnosticHtml ""
+        v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
+      if let some cb := onSettled? then cb)
+    (do
+      if (← ctx.stateRef.get).shouldRenderRow token then
+        v.surface.replaceBody row.title
+          (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
+          none (updateSource := false) (some (toAny noHydrateOpts))
+      if let some cb := onSettled? then cb)
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
-  let rows ← readRelationEntries ctx.bridge ctx.wrap
+  let rows ← readRelationEntries ctx.wrap
   let single := rows.size == 1
   let eyebrow ← getAttr ctx.wrap "data-bp-relation-eyebrow"
   let ownerTitle ← getAttr ctx.wrap "data-bp-relation-title"
@@ -352,9 +339,8 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let _ ← bodyEl.appendChild list
   let _ ← bodyEl.appendChild preview
 
-  let hydrateOpts ← Js.Object.empty
-  Js.Object.set hydrateOpts (← js#"renderMath") (toAny (← JsValue.ofBool false))
-  Js.Function.call2Void ctx.bridge.hydrate panel (toAny hydrateOpts)
+  let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
+  ctx.bridge.hydrate.callVoid panel (toAny hydrateOpts)
 
   let some surface ← createPreviewSurface ctx.bridge ctx.tracker ctx.registry panel
       (titleSelector := ".bp_relation_preview_title")

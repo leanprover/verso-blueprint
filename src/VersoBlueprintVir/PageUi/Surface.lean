@@ -151,8 +151,7 @@ def setPreviewTitleLabel (titleEl : @& Element) (source? : Option Element) : Dom
   let link ← doc.createElement (← js#"a")
   setAttr link "href" href
   setText link text
-  let children ← Js.Array.ofArray #[NodeOrText.ofNode link]
-  titleEl.replaceChildren children
+  titleEl.replaceChildren (← js#[NodeOrText.ofNode link])
 
 def setPreviewHeaderLink (label? : Option Element)
     (source? : Option Element) : DomM Unit := do
@@ -316,8 +315,8 @@ def PreviewSurface.showContent (s : PreviewSurface)
   s.setSource (source? <|> anchor?)
   let opts ← match renderOpts? with
     | some o => pure o
-    | none => toAny <$> Js.Object.empty
-  Js.Function.call3Void s.bridge.renderHtmlInto s.body (← jsStr html) opts
+    | none => toAny <$> js%{}
+  s.bridge.renderHtmlInto.callVoid s.body (← jsStr html) opts
   setHidden s.panel false
   s.position anchor? (some behavior)
   return true
@@ -332,8 +331,8 @@ def PreviewSurface.replaceBody (s : PreviewSurface)
     s.setSource source?
   let opts ← match renderOpts? with
     | some o => pure o
-    | none => toAny <$> Js.Object.empty
-  Js.Function.call3Void s.bridge.renderHtmlInto s.body (← jsStr html) opts
+    | none => toAny <$> js%{}
+  s.bridge.renderHtmlInto.callVoid s.body (← jsStr html) opts
   setHidden s.panel false
 
 def createPreviewSurface
@@ -377,15 +376,15 @@ def createPreviewSurface
   registerSurfaceDismisser registry panel dismissAction
   return some surf
 
-private def behaviorToJsObject (b : PanelBehavior) : DomM Js.Object := do
-  let obj ← Js.Object.empty
-  jsSet obj "mode" (← jsStr b.mode)
-  jsSet obj "placement" (← jsStr b.placement)
-  jsSet obj "isPinned" (← JsValue.ofBool b.isPinned)
-  jsSet obj "isHover" (← JsValue.ofBool b.isHover)
-  jsSet obj "isAnchored" (← JsValue.ofBool b.isAnchored)
-  jsSet obj "isDocked" (← JsValue.ofBool b.isDocked)
-  return obj
+private def behaviorToJsObject (b : PanelBehavior) : RuntimeM Js.Object :=
+  js%{
+    "mode" := ← jsStr b.mode,
+    "placement" := ← jsStr b.placement,
+    "isPinned" := ← JsValue.ofBool b.isPinned,
+    "isHover" := ← JsValue.ofBool b.isHover,
+    "isAnchored" := ← JsValue.ofBool b.isAnchored,
+    "isDocked" := ← JsValue.ofBool b.isDocked
+  }
 
 private def renderSurfaceTitle (titleEl : @& Element) (heading headingHref headingTitle : String) :
     DomM Unit := do
@@ -399,8 +398,7 @@ private def renderSurfaceTitle (titleEl : @& Element) (heading headingHref headi
   setAttr link "href" href
   if !titleAttr.isEmpty then setAttr link "title" titleAttr
   setText link heading
-  let children ← Js.Array.ofArray #[NodeOrText.ofNode link]
-  titleEl.replaceChildren children
+  titleEl.replaceChildren (← js#[NodeOrText.ofNode link])
 
 /-- Build an externally callable JS `PreviewSurface` object backed by Lean `DomM` state,
 `PlacementTracker`, `DismissRegistry`, and `DomScope` (used by `graph.mjs` and preview API). -/
@@ -408,13 +406,13 @@ def createExternalSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
     (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let titleSel ← jsStringFieldD opts "titleSelector" ".bp_preview_panel_title"
   let bodySel ← jsStringFieldD opts "bodySelector" ".bp_preview_panel_body"
   let some title ← querySel panel titleSel
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let some body ← querySel panel bodySel
-    | return toAny (← Js.Nullable.null (α := Js.Any))
+    | return ← jsNull
   let eyebrow? ← querySel panel (← jsStringFieldD opts "eyebrowSelector" ".bp_preview_panel_eyebrow")
   let status? ← querySel panel (← jsStringFieldD opts "statusSelector" ".bp_preview_panel_status")
   let headerLabelSel ← jsStringFieldD opts "headerLabelSelector" ""
@@ -438,16 +436,11 @@ def createExternalSurface
   let initialBehavior := PanelBehavior.make rawMode rawPlace defMode defPlace
   let behaviorRef ← RuntimeRef.new initialBehavior
 
-  let renderBodyCb? := (← jsFieldOpt opts "renderBody").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function3 Element Js.Any Js.Any Unit)
-  let positionPanelCb? := (← jsFieldOpt opts "positionPanel").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function3 Element Js.Any Js.Any Unit)
-  let clearBodyCb? := (← jsFieldOpt opts "clearBody").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function1 Element Unit)
-  let onCloseCb? := (← jsFieldOpt opts "onClose").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function2 Js.Any Js.Any Unit)
-  let onHideCb? := (← jsFieldOpt opts "onHide").map
-    (JsHandleView.unsafeCast : Js.Any → Js.Function1 Js.Any Unit)
+  let renderBodyCb? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
+  let positionPanelCb? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "positionPanel"
+  let clearBodyCb? : Option (Js.Function1 Element Unit) ← jsFnField? opts "clearBody"
+  let onCloseCb? : Option (Js.Function2 Js.Any Js.Any Unit) ← jsFnField? opts "onClose"
+  let onHideCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
 
   let jsSurf ← Js.Object.empty
 
@@ -463,18 +456,16 @@ def createExternalSurface
     setHidden panel true
     setText title ""
     match clearBodyCb? with
-    | some fn => Js.Function.callVoid fn body
+    | some fn => fn.callVoid body
     | none => clearChildren body
     setSource none
     tracker.untrack panel
     if let some fn := onHideCb? then
-      Js.Function.callVoid fn (toAny jsSurf)
+      fn.callVoid (toAny jsSurf)
 
   let closeAction : DomM Unit := do
     match onCloseCb? with
-    | some fn =>
-      let nullEv ← Js.Nullable.null (α := Js.Any)
-      Js.Function.call2Void fn (toAny jsSurf) (toAny nullEv)
+    | some fn => fn.callVoid (toAny jsSurf) (← jsNull)
     | none => hideContent
 
   let setBehavior (nextArg : Js.Any) : DomM Js.Object := do
@@ -501,7 +492,7 @@ def createExternalSurface
       else
         pure cur
     match positionPanelCb? with
-    | some fn => Js.Function.call3Void fn panel anchor (toAny jsSurf)
+    | some fn => fn.callVoid panel anchor (toAny jsSurf)
     | none =>
       if eff.isAnchored && (← readAnchorRect anchor).isSome then
         let _ ← tracker.placeAnchoredPanel panel anchor placementOpts
@@ -517,7 +508,7 @@ def createExternalSurface
           match ← jsFieldOpt content "html" with
           | some h => pure h
           | none => toAny <$> Js.UndefinedOr.undefined (α := Js.Any)
-      Js.Function.call3Void fn body payloadVal (toAny jsSurf)
+      fn.callVoid body payloadVal (toAny jsSurf)
       return true
     | none =>
       let rawHtml ← Js.Object.get content (← js#"html")
@@ -528,15 +519,15 @@ def createExternalSurface
         if html.isEmpty && !allowEmpty then return false
         let rOpts ← match ← jsFieldOpt content "renderOptions" with
           | some o => pure o
-          | none => toAny <$> Js.Object.empty
-        Js.Function.call3Void bridge.renderHtmlInto body jsHtml rOpts
+          | none => toAny <$> js%{}
+        bridge.renderHtmlInto.callVoid body jsHtml rOpts
         return true
       | none =>
         if !allowEmpty then return false
         let rOpts ← match ← jsFieldOpt content "renderOptions" with
           | some o => pure o
-          | none => toAny <$> Js.Object.empty
-        Js.Function.call3Void bridge.renderHtmlInto body (← js#"") rOpts
+          | none => toAny <$> js%{}
+        bridge.renderHtmlInto.callVoid body (← js#"") rOpts
         return true
 
   let showContent (content : Js.Any) : DomM Bool := do
@@ -547,10 +538,10 @@ def createExternalSurface
       | some b =>
         let _ ← setBehavior b
         pure b
-      | none => toAny <$> Js.Nullable.null (α := Js.Any)
+      | none => jsNull
     let anchorVal ← match ← jsFieldOpt content "anchor" with
       | some a => pure a
-      | none => toAny <$> Js.Nullable.null (α := Js.Any)
+      | none => jsNull
     let source? := (← jsElementField? content "source") <|> (← Element.fromAny anchorVal)
     let heading ← jsStringField content "heading"
     let headingHref ← jsStringField content "headingHref"
@@ -578,8 +569,7 @@ def createExternalSurface
     let _ ← renderBodyFrom content true
     setHidden panel false
 
-  let getBehaviorFn ← Js.Function.ofLean0 (DomM.toRuntime do
-    toAny <$> behaviorToJsObject (← behaviorRef.get))
+  let getBehaviorFn ← domFn0 do toAny <$> behaviorToJsObject (← behaviorRef.get)
 
   jsSet jsSurf "panel" panel
   jsSetOpt jsSurf "eyebrow" eyebrow?
@@ -587,46 +577,43 @@ def createExternalSurface
   jsSetOpt jsSurf "headerLabel" headerLabel?
   jsSet jsSurf "body" body
   jsSetOpt jsSurf "closeButton" closeButton?
-  jsSet jsSurf "isOpen" (← Js.Function.ofLean0 (DomM.toRuntime do JsValue.ofBool (!(← isHidden panel))))
-  jsSet jsSurf "setBehavior" (← Js.Function.ofLean fun b => DomM.toRuntime do toAny <$> setBehavior b)
-  jsSet jsSurf "setSource" (← Js.Function.ofLeanVoid fun s => DomM.toRuntime do setSource (← Element.fromAny s))
-  jsSet jsSurf "clearChrome" (← Js.Function.ofLean0Void (DomM.toRuntime (setSource none)))
-  jsSet jsSurf "hideContent" (← Js.Function.ofLean0Void (DomM.toRuntime hideContent))
-  jsSet jsSurf "hide" (← Js.Function.ofLean0Void (DomM.toRuntime hideContent))
-  jsSet jsSurf "showContent" (← Js.Function.ofLean fun c => DomM.toRuntime do JsValue.ofBool (← showContent c))
-  jsSet jsSurf "replaceBody" (← Js.Function.ofLeanVoid fun c => DomM.toRuntime (replaceBody c))
-  jsSet jsSurf "position" (← Js.Function.ofLean2Void fun a b => DomM.toRuntime (positionWith a b))
-  jsSet jsSurf "pointerWithin" (← Js.Function.ofLean fun (ev : Js.Any) => DomM.toRuntime do
+  jsSet jsSurf "isOpen" (← domFn0 do JsValue.ofBool (!(← isHidden panel)))
+  jsSet jsSurf "setBehavior" (← domFn1 fun b => do toAny <$> setBehavior b)
+  jsSet jsSurf "setSource" (← domFn1Void fun s => do setSource (← Element.fromAny s))
+  jsSet jsSurf "clearChrome" (← domFn0Void (setSource none))
+  jsSet jsSurf "hideContent" (← domFn0Void hideContent)
+  jsSet jsSurf "hide" (← domFn0Void hideContent)
+  jsSet jsSurf "showContent" (← domFn1 fun c => do JsValue.ofBool (← showContent c))
+  jsSet jsSurf "replaceBody" (← domFn1Void replaceBody)
+  jsSet jsSurf "position" (← domFn2Void positionWith)
+  jsSet jsSurf "pointerWithin" (← domFn1 fun (ev : Js.Any) => do
     if !(← jsIsPresent ev) then return ← JsValue.ofBool false
     let some (x, y) ← eventClientXY? (JsHandleView.unsafeCast ev) | return ← JsValue.ofBool false
     JsValue.ofBool ((← readElementRect panel).containsPoint x y))
-  jsSet jsSurf "shouldKeepOpen" (← Js.Function.ofLean2 fun nextT trig => DomM.toRuntime do
+  jsSet jsSurf "shouldKeepOpen" (← domFn2 fun nextT trig => do
     JsValue.ofBool (← shouldKeepOpen (← Element.fromAny nextT) (← Element.fromAny trig) (some panel)))
-  jsSet jsSurf "show" (← Js.Function.ofLean3 fun (headingVal payloadVal anchorVal : Js.Any) => DomM.toRuntime do
-    let content ← Js.Object.empty
+  jsSet jsSurf "show" (← domFn3 fun (headingVal payloadVal anchorVal : Js.Any) => do
     let heading ← match ← Js.cast? (target := Js.String) headingVal with
       | some s => pure s
       | none => js#""
-    jsSet content "heading" heading
-    jsSet content "anchor" anchorVal
-    match ← Js.cast? (target := Js.String) payloadVal with
-    | some htmlStr => jsSet content "html" htmlStr
-    | none => jsSet content "payload" payloadVal
+    let content ← match ← Js.cast? (target := Js.String) payloadVal with
+      | some htmlStr => js%{ "heading" := heading, "anchor" := anchorVal, "html" := htmlStr }
+      | none => js%{ "heading" := heading, "anchor" := anchorVal, "payload" := payloadVal }
     JsValue.ofBool (← showContent (toAny content)))
-  jsSet jsSurf "bindTriggers" (← Js.Function.ofLean fun rawOpts => DomM.toRuntime do
+  jsSet jsSurf "bindTriggers" (← domFn1 fun rawOpts => do
     let lc ← bindPreviewTriggers scope rawOpts (defaultPanel? := some panel) (defaultGetBehavior? := some getBehaviorFn)
     jsSet jsSurf "triggerLifecycle" lc
     return toAny lc)
-  jsSet jsSurf "bindRepositioner" (← Js.Function.ofLean fun rawOpts => DomM.toRuntime do
+  jsSet jsSurf "bindRepositioner" (← domFn1 fun rawOpts => do
     let lc ← bindPanelRepositioner scope rawOpts (defaultOwner? := some panel)
     jsSet jsSurf "repositionLifecycle" lc
     return lc)
-  jsSet jsSurf "bindDismissal" (← Js.Function.ofLean fun rawOpts => DomM.toRuntime do
+  jsSet jsSurf "bindDismissal" (← domFn1 fun rawOpts => do
     let lc ← bindDismissHandlers scope rawOpts (defaultPanel? := some panel) (defaultCloseButton? := closeButton?)
     jsSet jsSurf "dismissLifecycle" lc
     return toAny lc)
 
-  let _ ← setBehavior (toAny (← Js.Nullable.null (α := Js.Any)))
+  let _ ← setBehavior (← jsNull)
   registerSurfaceDismisser registry panel closeAction
   return toAny jsSurf
 
