@@ -811,9 +811,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
       const locMap = React.useMemo(() => {
         const m = new Map()
         for (const [label, loc] of locs) {
-          m.set(label, loc)
-          const decoded = toDotDecodedKey(label)
-          if (decoded !== label) m.set(decoded, loc)
+          m.set(toDotDecodedKey(label), loc)
         }
         return m
       }, [locs])

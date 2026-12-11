@@ -596,26 +596,34 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let quoteLabel := Name.mkSimple "thm:\"A\""
     let slashLabel := Name.mkSimple "thm:a\\b"
     let slashQuoteLabel := Name.mkSimple "thm:a\\\"b"
+    let doubleSlashQuoteLabel := Name.mkSimple "thm:a\\\\\"b"
     let targetLabel := Name.mkSimple "thm:B"
     let quoteModel : Graph.GraphModel := {
       nodes := #[
         mkNode quoteLabel "thm:\"A\"",
         mkNode slashLabel "thm:a\\b",
         mkNode slashQuoteLabel "thm:a\\\"b",
+        mkNode doubleSlashQuoteLabel "thm:a\\\\\"b",
         mkNode targetLabel "thm:B"
-          (statementUses := #[{ label := quoteLabel }, { label := slashLabel }, { label := slashQuoteLabel }])
+          (statementUses := #[
+            { label := quoteLabel }, { label := slashLabel },
+            { label := slashQuoteLabel }, { label := doubleSlashQuoteLabel }
+          ])
       ]
     }
     let quoteDot := quoteModel.toDotWith { direction := .TB } (includeLinks := false)
     let escapedQuoteId := "\"«thm:\\\"A\\\"»\""
     let slashId := "\"«thm:a\\b»\""
     let slashQuoteId := "\"«thm:a\\\\\\\"b»\""
+    let doubleSlashQuoteId := "\"«thm:a\\\\\\\\\\\"b»\""
     ensure (hasSubstr quoteDot s!"{escapedQuoteId} [" &&
         hasSubstr quoteDot s!"{escapedQuoteId} -> \"«thm:B»\"" &&
         hasSubstr quoteDot s!"{slashId} [" &&
         hasSubstr quoteDot s!"{slashId} -> \"«thm:B»\"" &&
         hasSubstr quoteDot s!"{slashQuoteId} [" &&
-        hasSubstr quoteDot s!"{slashQuoteId} -> \"«thm:B»\"")
+        hasSubstr quoteDot s!"{slashQuoteId} -> \"«thm:B»\"" &&
+        hasSubstr quoteDot s!"{doubleSlashQuoteId} [" &&
+        hasSubstr quoteDot s!"{doubleSlashQuoteId} -> \"«thm:B»\"")
       s!"Expected DOT node IDs to quote quotes/backslashes validly; got:\n{quoteDot}"
 
     -- Verify `verso.blueprint.widget` option defaults to true and respects opt-out.
