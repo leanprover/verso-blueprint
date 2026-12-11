@@ -208,9 +208,19 @@ Diagnostic and contribution records use `provenance`.
 
 Each role's origin kind and source project participate in the binding.
 
-Attached docstrings bind `sourceProject` from the supplying Lake package name.
-Renaming the package or vendoring it under a new Lake package name invalidates
-reviews of its attached docstrings.
+Directive attachments (`lean := ...`) and their adopted docstrings
+(`leanDocstring := ...`) use the attaching module's logical
+`verso.blueprint.project` origin for unannotated Lean declarations regardless
+of which Lake package compiled the declaration, while reusing the producer's
+origin when reattaching an already-registered `@[blueprint]` or inline Lean
+declaration. Adopted docstrings still record and verify the supplying Lake
+package name, so renaming or vendoring a supplying package still invalidates
+package-checked docstring adoptions. Because adopted docstrings now share the
+project's logical origin, a label cannot hold both an own `@[blueprint]`
+docstring and an adopted foreign docstring of the same format in the same
+project. Any saved reviews, `policyOptOuts`, or `exact` targets that
+previously referenced a foreign Lake package name for an unannotated directive
+attachment should be updated to the attaching manual's logical project.
 
 `Realization` JSON carries `origin` with `kind` and optional `sourceProject`.
 Realization report documents carry `format` alongside `key`.
