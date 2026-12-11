@@ -165,7 +165,7 @@ theorem omittedMixedSorry : True := by sorry
       if declaration == `omittedLiterateSorry then
         unless assessment.hasNative && assessment.statementLocallyComplete &&
             assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete &&
-            graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
+            graphNode.proofStatus == .incomplete && graphNode.actionableStage == some "proof" &&
             headingMark.title.contains "Statement: complete" &&
             headingMark.title.contains "Proof: unfinished" &&
             frontierText.contains declaration.toString &&
@@ -181,7 +181,7 @@ theorem omittedMixedSorry : True := by sorry
       else
         unless assessment.hasNative && assessment.statementLocallyComplete &&
             assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete &&
-            graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
+            graphNode.proofStatus == .incomplete && graphNode.actionableStage == some "proof" &&
             headingMark.title.contains "Statement: complete" &&
             headingMark.title.contains "Proof: unfinished" &&
             frontierText.contains "omittedExternalComplete" && frontierText.contains declaration.toString &&
