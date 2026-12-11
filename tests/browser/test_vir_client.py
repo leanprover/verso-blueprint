@@ -2,6 +2,7 @@ import gzip
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import urllib.request
@@ -72,7 +73,7 @@ def test_vir_client_matches_native_and_disposes(page, vir_client_site):
         const { createProgram } = await import(new URL(client.runtimeModule, location.href));
         const program = await createProgram({
             runtimeManifestUrl: new URL(client.runtimeManifest, location.href),
-            programManifestUrl: new URL(client.programManifest, location.href),
+            programPackUrl: new URL(client.programPack, location.href),
         });
         const rejects = f => { try { f(); return false; } catch { return true; } };
         const result = {};
@@ -159,7 +160,9 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     assert result["nativeAfterDisposal"] == "native"
     # Concurrent first requests open one program and one runtime, not eight.
     manifests = [url for url in requests if "/vir/" in url and url.endswith("/bundle.json")]
-    assert len(manifests) == len(set(manifests)) == 2
+    packs = [url for url in requests if "/vir/" in url and url.endswith(".virres")]
+    assert len(manifests) == len(set(manifests)) == 1
+    assert len(packs) == len(set(packs)) == 1
     assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
 
 
@@ -225,7 +228,9 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
     assert result["recovered"] == "a--b-002Ec"
     assert result["disposed"]
     manifests = [url for url in requests if "/vir/" in url and url.endswith("/bundle.json")]
-    assert len(manifests) == len(set(manifests)) == 2
+    packs = [url for url in requests if "/vir/" in url and url.endswith(".virres")]
+    assert len(manifests) == len(set(manifests)) == 1
+    assert len(packs) == len(set(packs)) == 1
     assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
 
 
@@ -233,7 +238,7 @@ def test_production_selector_disposes_a_pending_open(page, vir_client_site):
     page.route("**/Commands/blueprint-vir.mjs", lambda route: route.fulfill(
         content_type="text/javascript", body="""export default {
             runtimeModule: './pending-runtime.mjs', runtimeManifest: './runtime.json',
-            programManifest: './program.json', entries: {externalMarkup: 'select'}};"""))
+            programPack: './program.virres', entries: {externalMarkup: 'select'}};"""))
     page.route("**/Commands/pending-runtime.mjs", lambda route: route.fulfill(
         content_type="text/javascript", body="""export async function createProgram() {
             window.openCount = (window.openCount || 0) + 1;
@@ -287,7 +292,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const program = await createProgram({
             runtimeManifestUrl: new URL(config.runtimeManifest, moduleUrl),
-            programManifestUrl: new URL(config.programManifest, moduleUrl),
+            programPackUrl: new URL(config.programPack, moduleUrl),
         });
         const select = createExternalMarkupSelector(program, config.entries.externalMarkup);
         const summarize = (result, entry, preferences) => ({
@@ -700,33 +705,41 @@ def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostic
 
 def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
-    info = page.evaluate("""async () => {
+    pack_url = page.evaluate("""async () => {
         const configUrl = new URL('./-verso-data/Commands/blueprint-vir.mjs', location.href).href;
         const {default: config} = await import(configUrl);
-        const bundleUrl = new URL(config.programManifest, configUrl);
-        const bundle = await (await fetch(bundleUrl)).json();
-        const setEntry = bundle.descriptor.fileEntries.find(e => e.role === 'programSet');
-        const pkgSet = await (await fetch(new URL(setEntry.path, bundleUrl))).json();
-        const irFiles = bundle.descriptor.files.filter(f => f.path.endsWith('.irpkg'));
-        return {
-            modules: pkgSet.packages.map(m => m.module),
-            memberCount: pkgSet.packages.length,
-            totalIrBytes: irFiles.reduce((sum, f) => sum + f.byteLength, 0),
-            irUrls: irFiles.map(f => new URL(f.path, bundleUrl).href),
-        };
+        return new URL(config.programPack, configUrl).href;
     }""")
-    total_gzip_bytes = 0
-    for ir_url in info["irUrls"]:
-        with urllib.request.urlopen(ir_url) as resp:
-            total_gzip_bytes += len(gzip.compress(resp.read(), compresslevel=6))
-    info["totalGzipBytes"] = total_gzip_bytes
+    assert pack_url.endswith(".virres"), pack_url
+    with urllib.request.urlopen(pack_url) as resp:
+        raw_pack = resp.read()
+    assert raw_pack[:8] == b"VIRRES\x00\x01", "Unexpected .virres header magic"
+    desc_len = struct.unpack_from("<I", raw_pack, 8)[0]
+    descriptor = json.loads(raw_pack[12 : 12 + desc_len].decode("utf-8"))
+    offset = 12 + desc_len
+    payloads = {}
+    for entry in descriptor["files"]:
+        length = entry["byteLength"]
+        payloads[entry["path"]] = raw_pack[offset : offset + length]
+        offset += length
+    assert offset == len(raw_pack), f"Trailing bytes in .virres pack: {len(raw_pack) - offset}"
+    set_entry = next(e for e in descriptor["fileEntries"] if e["role"] == "programSet")
+    pkg_set = json.loads(payloads[set_entry["path"]].decode("utf-8"))
+    ir_files = [f for f in descriptor["files"] if f["path"].endswith(".irpkg")]
+    info = {
+        "modules": [m["module"] for m in pkg_set["packages"]],
+        "memberCount": len(pkg_set["packages"]),
+        "totalIrBytes": sum(f["byteLength"] for f in ir_files),
+        "totalGzipBytes": sum(len(gzip.compress(payloads[f["path"]], compresslevel=6)) for f in ir_files),
+        "packBytes": len(raw_pack),
+        "packGzipBytes": len(gzip.compress(raw_pack, compresslevel=6)),
+    }
     forbidden = [m for m in info["modules"] if m.startswith("Lean.Data.Json") or m.startswith("Std.Internal.Parsec")]
     assert not forbidden, f"Production VIR program pulled forbidden JSON/Parsec modules: {forbidden}"
-    # VIR-2a + VIR-2b.1 add the full Lean DomM PageUi subsystem (`Dom`, `Placement`,
-    # `Surface`, `InlinePreview`, `RelationPanel`, `Template`, plus the retired
-    # `preview-runtime-surface.mjs` and `preview-runtime-lifecycle.mjs` controllers)
-    # on top of VIR-1 manifest/markup exports.
-    # Tightened further once `lean-vir` lands format v13 name-interning/varints.
+    # Format v13 interning/varints + single-file .virres delivery keep the full
+    # VIR-1 + VIR-2a/2b PageUi program compact (~550 KB raw / ~205 KB gzip).
     assert info["memberCount"] <= 35, info
-    assert info["totalIrBytes"] <= 2_050_000, info
-    assert info["totalGzipBytes"] <= 300_000, info
+    assert info["totalIrBytes"] <= 700_000, info
+    assert info["totalGzipBytes"] <= 235_000, info
+    assert info["packBytes"] <= 720_000, info
+    assert info["packGzipBytes"] <= 220_000, info

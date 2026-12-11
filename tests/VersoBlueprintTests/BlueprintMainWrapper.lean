@@ -79,6 +79,13 @@ This tiny document exercises highlighted-code startup asset normalization.
 /-- info: true -/
 #guard_msgs in
 #eval
+  let cfg : RenderConfig := {}
+  let cfg := Informal.PreviewManifest.withBlueprintAssets cfg
+  cfg.toHtmlConfig.contentSecurityPolicy.allowWebAssemblyCompilation
+
+/-- info: true -/
+#guard_msgs in
+#eval
   let metadata : Informal.PreviewManifest.BuildMetadata := {
     compiledAt := "2026-05-05T00:00:00Z"
     commit := "abc123"

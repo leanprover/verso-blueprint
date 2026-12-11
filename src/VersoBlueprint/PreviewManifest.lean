@@ -146,11 +146,30 @@ private def blueprintPageRuntimeHead : Verso.Output.Html :=
   open Verso.Output.Html in
   {{<script type="module" src={{"-verso-data/" ++ pageRuntimeModuleFilename}}></script>}}
 
+private def blueprintCspExtraScriptSources :
+    Array Verso.Output.Html.ContentSecurityPolicy.Source :=
+  match Verso.Output.Html.ContentSecurityPolicy.Host.ofString "cdn.jsdelivr.net" with
+  | .ok host => #[{ scheme := some .https, host }]
+  | .error _ => #[]
+
+private def withBlueprintContentSecurityPolicy
+    (csp : Verso.Output.Html.ContentSecurityPolicy.Config) :
+    Verso.Output.Html.ContentSecurityPolicy.Config :=
+  let extra := blueprintCspExtraScriptSources.foldl (init := csp.extraScriptSources) fun acc src =>
+    if acc.contains src then acc else acc.push src
+  { csp with
+    allowWebAssemblyCompilation := true
+    extraScriptSources := extra }
+
 def withBuildMetadataAssets (config : RenderConfig := {}) : RenderConfig :=
   let htmlConfig := config.toHtmlConfig
   let htmlAssets := htmlConfig.toHtmlAssets.combine buildMetadataHtmlAssets
   { config with
-    toHtmlConfig := { htmlConfig with toHtmlAssets := htmlAssets }
+    toHtmlConfig := {
+      htmlConfig with
+      toHtmlAssets := htmlAssets
+      contentSecurityPolicy := withBlueprintContentSecurityPolicy htmlConfig.contentSecurityPolicy
+    }
   }
 
 def withBlueprintAssets (config : RenderConfig := {}) : RenderConfig :=
@@ -160,6 +179,7 @@ def withBlueprintAssets (config : RenderConfig := {}) : RenderConfig :=
     toHtmlConfig := {
       htmlConfig with
       toHtmlAssets := htmlAssets
+      contentSecurityPolicy := withBlueprintContentSecurityPolicy htmlConfig.contentSecurityPolicy
       extraHead := VersoBlueprint.Html.pushIfRenderedMissing htmlConfig.extraHead
         blueprintPageRuntimeHead
     }
@@ -744,7 +764,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
     (VersoBlueprintVir.resources.forSite "vir").mapError reprStr
-  unless site.programManifests.size == 1 do
+  unless site.programPacks.size == 1 do
     throw <| IO.userError "Blueprint clients require exactly one VIR program"
   for file in site.files do
     let path := dataDir / file.path
@@ -753,7 +773,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   let config := Json.mkObj [
     ("runtimeModule", toJson ("../" ++ site.runtimeModule)),
     ("runtimeManifest", toJson ("../" ++ site.runtimeManifest)),
-    ("programManifest", toJson ("../" ++ site.programManifests[0]!)),
+    ("programPack", toJson ("../" ++ site.programPacks[0]!)),
     ("entries", Json.mkObj [
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
       ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),

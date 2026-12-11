@@ -90,35 +90,48 @@ private def resolveContainedDir? (htmlRoot : FilePath) (segments : Array String)
     unless segMeta.type == .dir do return none
   return some current
 
+private def findBytesFrom (haystack needle : ByteArray) (start : Nat) : Option Nat := Id.run do
+  if needle.isEmpty then return some start
+  if haystack.size < start + needle.size then return none
+  let first := needle[0]!
+  for offset in [start:haystack.size - needle.size + 1] do
+    if haystack[offset]? == some first &&
+        (haystack.extract offset (offset + needle.size)).data == needle.data then
+      return some offset
+  return none
+
 /-- Identify a stock Verso manual page from its head and the relative base it
-uses to address this site. Recognizes both current (`Lean.Html.render`) and
-previous (`Verso.Output.Html`) stock headers so obsolete pages left across a
-toolchain upgrade are still audited. The read is bounded, including for user HTML. -/
+uses to address this site. Recognizes current (`v4.37.0-rc2+` with CSP meta tags),
+`v4.37.0-rc1` (`Lean.Html.render`), and previous (`Verso.Output.Html`) stock headers
+so obsolete pages left across a toolchain upgrade are still audited. The read is
+bounded, including for user HTML. -/
 private def hasVersoPageHeader (path : FilePath) (depth : Nat) : IO Bool := do
   let header ← IO.FS.withFile path .read (·.read 4096)
   let relativeRoot := "./" ++ String.join (List.replicate depth "../")
-  let variants : Array (String × String) := #[
-    ("<!DOCTYPE html>\n<html><head><script>(function () {\n" ++
+  let variants : Array (String × String × String) := #[
+    ("<!DOCTYPE html>\n<html><head>",
+     "<script>(function () {\n" ++
       "    const {\n        protocol: proto,\n        host: hostName,\n" ++
       "        pathname: path,\n        search: srch,\n        hash: hsh,\n" ++
       "    } = window.location;",
      s!"<base href=\"{relativeRoot}\"/>"),
-    ("<!DOCTYPE html>\n<html><head><script>(function(){\n" ++
+    ("<!DOCTYPE html>\n<html><head>",
+     "<script>(function(){\n" ++
       "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
      s!"<base href=\"{relativeRoot}\"/>"),
-    ("<!DOCTYPE html>\n<html>\n  <head>\n    <script>\n      (function(){\n" ++
+    ("<!DOCTYPE html>\n<html>\n  <head>\n    ",
+     "<script>\n      (function(){\n" ++
       "  const {protocol:proto, host:hostName, pathname:path, search:srch, hash:hsh} = window.location;",
      s!"<base href=\"{relativeRoot}\">")
   ]
-  for (sigStr, baseStr) in variants do
-    let signature := sigStr.toUTF8
-    if header.size >= signature.size && (header.extract 0 signature.size).data == signature.data then
-      let base := baseStr.toUTF8
-      if header.size >= signature.size + base.size then
-        for offset in [signature.size:header.size - base.size + 1] do
-          if header[offset]? == some '<'.toUInt8 &&
-              (header.extract offset (offset + base.size)).data == base.data then
-            return true
+  for (prefixStr, scriptStr, baseStr) in variants do
+    let pfx := prefixStr.toUTF8
+    if header.size >= pfx.size && (header.extract 0 pfx.size).data == pfx.data then
+      let script := scriptStr.toUTF8
+      if let some scriptPos := findBytesFrom header script pfx.size then
+        let base := baseStr.toUTF8
+        if (findBytesFrom header base (scriptPos + script.size)).isSome then
+          return true
   return false
 
 /-- Verified stock Verso page owned by a previous successful multi-page build. -/

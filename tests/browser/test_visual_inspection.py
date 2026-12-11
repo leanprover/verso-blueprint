@@ -71,7 +71,7 @@ def test_large_graph_opens_with_readable_labels(named_site, page: Page):
 
     toggle.click()
     expect(toggle).to_have_text("Zoom to readable size")
-    page.wait_for_function(f"({LABEL_PIXELS})() < 7.5")
+    page.wait_for_function(f"() => ({LABEL_PIXELS})() < 7.5")
 
     # Resizing re-renders the graph but keeps the reader's choice of view.
     size = page.viewport_size
@@ -82,7 +82,7 @@ def test_large_graph_opens_with_readable_labels(named_site, page: Page):
 
     toggle.click()
     expect(toggle).to_have_text("Show whole graph")
-    page.wait_for_function(f"({LABEL_PIXELS})() >= 7.5")
+    page.wait_for_function(f"() => ({LABEL_PIXELS})() >= 7.5")
 
     assert_no_runtime_errors(errors)
 
@@ -166,10 +166,12 @@ def test_block_popups_stay_inside_the_viewport(named_site, page: Page, width: in
             trigger.click()
         else:
             trigger.hover()
-        query = f"({VISIBLE_PANEL_RECT})({json.dumps(panel_selector)})"
-        page.wait_for_function(f"{query} !== null")
+        page.wait_for_function(
+            f"(selector) => ({VISIBLE_PANEL_RECT})(selector) !== null",
+            arg=panel_selector,
+        )
         page.wait_for_timeout(200)
-        rect = page.evaluate(query)
+        rect = page.evaluate(VISIBLE_PANEL_RECT, panel_selector)
         assert rect["left"] >= 0 and rect["top"] >= 0, (trigger_selector, rect)
         assert rect["right"] <= width and rect["bottom"] <= height, (trigger_selector, rect)
         box = trigger.bounding_box()
@@ -181,7 +183,10 @@ def test_block_popups_stay_inside_the_viewport(named_site, page: Page, width: in
         if click:
             page.keyboard.press("Escape")
         page.mouse.move(1, 1)
-        page.wait_for_function(f"{query} === null")
+        page.wait_for_function(
+            f"(selector) => ({VISIBLE_PANEL_RECT})(selector) === null",
+            arg=panel_selector,
+        )
     assert_no_runtime_errors(errors)
 
 

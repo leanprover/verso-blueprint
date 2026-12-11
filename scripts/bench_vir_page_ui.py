@@ -19,6 +19,7 @@ import argparse
 import gzip
 import json
 import re
+import struct
 import sys
 from pathlib import Path
 from typing import Any
@@ -47,25 +48,38 @@ def inspect_bundle(site_dir: Path) -> dict[str, Any]:
     data_dir = site_dir / "-verso-data"
     cfg_path = data_dir / "Commands" / "blueprint-vir.mjs"
     cfg = cfg_path.read_text(encoding="utf-8").strip()
-    match = re.search(r'"?programManifest"?\s*:\s*"([^"]+)"', cfg)
+    match = re.search(r'"?programPack"?\s*:\s*"([^"]+)"', cfg)
     if not match:
-        raise RuntimeError(f"Could not find programManifest in {cfg_path}")
-    manifest_path = (cfg_path.parent / match.group(1)).resolve()
-    bundle = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raise RuntimeError(f"Could not find programPack in {cfg_path}")
+    pack_path = (cfg_path.parent / match.group(1)).resolve()
+    raw_pack = pack_path.read_bytes()
+    if raw_pack[:8] != b"VIRRES\x00\x01":
+        raise RuntimeError(f"Unexpected .virres header in {pack_path}")
+    desc_len = struct.unpack_from("<I", raw_pack, 8)[0]
+    descriptor = json.loads(raw_pack[12 : 12 + desc_len].decode("utf-8"))
+    offset = 12 + desc_len
+    payloads: dict[str, bytes] = {}
+    for entry in descriptor["files"]:
+        length = entry["byteLength"]
+        payloads[entry["path"]] = raw_pack[offset : offset + length]
+        offset += length
     set_entry = next(
-        e for e in bundle["descriptor"]["fileEntries"] if e["role"] == "programSet"
+        e for e in descriptor["fileEntries"] if e["role"] == "programSet"
     )
-    pkg_set = json.loads((manifest_path.parent / set_entry["path"]).read_text(encoding="utf-8"))
+    pkg_set = json.loads(payloads[set_entry["path"]].decode("utf-8"))
     rows = []
     for pkg in pkg_set["packages"]:
-        raw = (manifest_path.parent / pkg["path"]).read_bytes()
+        raw = payloads[pkg["path"]]
         gz = gzip.compress(raw, compresslevel=6)
         rows.append((len(raw), len(gz), pkg["module"]))
     rows.sort(reverse=True)
     total_raw = sum(r[0] for r in rows)
     total_gz = sum(r[1] for r in rows)
+    pack_gz = len(gzip.compress(raw_pack, compresslevel=6))
     return {
         "memberCount": len(rows),
+        "packRawBytes": len(raw_pack),
+        "packGzipBytes": pack_gz,
         "totalRawBytes": total_raw,
         "totalGzipBytes": total_gz,
         "compressionRatio": round(total_raw / total_gz, 2) if total_gz else 0.0,
