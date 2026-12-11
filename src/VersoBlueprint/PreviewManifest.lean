@@ -2775,7 +2775,7 @@ private def mergeCustomGraphCatalog
     graphs.foldl (init := {}) fun acc graph =>
       graph.groups.foldl (init := acc) fun acc group =>
         let title := group.title.trimAscii.toString
-        let title := if title.isEmpty then group.label.toString else title
+        let title := if title.isEmpty then labelString group.label else title
         match acc.get? group.label with
         | none => acc.insert group.label (title, group.declared)
         | some (_, existingDeclared) =>

@@ -979,11 +979,26 @@ def escapeDotString (s : String) : String :=
   let s := s.replace "\n" "\\n"
   s.replace "\r" ""
 
-/-- Quote a Graphviz DOT node identifier. In DOT quoted strings, only `"` is unescaped
-(`\"` → `"`); doubling `\` would alter the decoded SVG `<title>` / D3 node key. -/
+/-- Quote a Graphviz DOT node identifier.
+In DOT quoted strings, Graphviz unescapes `\"` → `"` while leaving ordinary backslashes
+(such as `a\b`) literal; an even count of backslashes immediately before `"` or the closing
+quote is a lexer syntax error. Emit `2*bs + 1` backslashes before `"` and `2*bs` before
+end-of-string so every Lean `Name` yields valid DOT with a single node. -/
 private def quoteDotId (label : Name) : String :=
-  let escaped := (label.toString.replace "\"" "\\\"").replace "\r" ""
-  s!"\"{escaped}\""
+  let pushBackslashes (acc : String) (n : Nat) : String :=
+    acc ++ String.ofList (List.replicate n '\\')
+  let (body, trailingBs) :=
+    label.toString.toList.foldl (init := ("", 0)) fun (acc, bs) ch =>
+      if ch == '\\' then
+        (acc, bs + 1)
+      else if ch == '"' then
+        (pushBackslashes acc (2 * bs + 1) ++ "\"", 0)
+      else if ch == '\r' then
+        (acc, bs)
+      else
+        ((pushBackslashes acc bs).push ch, 0)
+  let body := if trailingBs == 0 then body else pushBackslashes body (2 * trailingBs)
+  s!"\"{body}\""
 
 def dotIndent (n : Nat) : String := String.ofList (List.replicate n ' ')
 

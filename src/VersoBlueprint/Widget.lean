@@ -625,6 +625,13 @@ def BlueprintGraph : Component BlueprintGraph.Props where
       return name.startsWith('«') && name.endsWith('»') ? name.slice(1, -1) : name
     }
 
+    function toDotDecodedKey(name) {
+      if (!name) return name
+      return name
+        .replace(/\\+"/g, m => '\\'.repeat((m.length - 1) * 2) + '"')
+        .replace(/\\+$/g, m => '\\'.repeat(m.length * 2))
+    }
+
     function renderButtonGroup(ariaLabel, options, activeValue, onSelect) {
       return React.createElement(
         'span',
@@ -765,16 +772,20 @@ def BlueprintGraph : Component BlueprintGraph.Props where
         }
       }, [rs, uri, line, character, posKey, refreshSeq, docEventSeq, cursorRetrySeq])
 
-      // Document-level graph fetch: only re-runs when cursor option is verified enabled at the current position.
+      // Document-level graph fetch: only re-runs when cursor option is verified enabled AND
+      // a graph-affecting input actually changed (ordinary cursor moves inside the same node skip graphView).
       const fullGraph = hops === null
       const effectiveFocus = fullGraph ? null : cursorState.focusLabel
       const upstreamHops = fullGraph ? null : (cone === 'down' ? 0 : hops)
       const downstreamHops = fullGraph ? null : (cone === 'up' ? 0 : hops)
       const posRef = React.useRef({ line, character })
       posRef.current = { line, character }
+      const lastFetchedKeyRef = React.useRef(null)
       const optionVerified = cursorState.ready && cursorState.enabled && cursorState.uri === uri && cursorState.checkedPosKey === posKey
+      const graphRequestKey = JSON.stringify([uri, cursorState.docVersion, effectiveFocus, fullGraph, upstreamHops, downstreamHops, refreshSeq])
       React.useEffect(() => {
         if (!optionVerified) return
+        if (lastFetchedKeyRef.current === graphRequestKey) return
         const ac = new AbortController()
         setGraphState(prev => ({ ...prev, loading: prev.view === null, error: null }))
         rsRef.current.call(
@@ -784,18 +795,28 @@ def BlueprintGraph : Component BlueprintGraph.Props where
         )
           .then(view => {
             if (ac.signal.aborted) return
+            lastFetchedKeyRef.current = graphRequestKey
             setGraphState({ loading: false, error: null, view })
           })
           .catch(err => {
             if (ac.signal.aborted) return
+            lastFetchedKeyRef.current = null
             setGraphState(prev => ({ loading: false, error: mapRpcError(err).message, view: prev.view }))
           })
         return () => ac.abort()
-      }, [uri, optionVerified, cursorState.docVersion, effectiveFocus, fullGraph, upstreamHops, downstreamHops, refreshSeq])
+      }, [optionVerified, graphRequestKey])
 
       const view = graphState.view
       const locs = view?.locs ?? EMPTY_LOCS
-      const locMap = React.useMemo(() => new Map(locs), [locs])
+      const locMap = React.useMemo(() => {
+        const m = new Map()
+        for (const [label, loc] of locs) {
+          m.set(label, loc)
+          const decoded = toDotDecodedKey(label)
+          if (decoded !== label) m.set(decoded, loc)
+        }
+        return m
+      }, [locs])
 
       // Scope focus highlight via CSS on Graphviz's emitted node id so it survives resizes and async re-renders.
       const activeSvgId = cursorState.currSvgId ?? cursorState.focusSvgId
@@ -906,7 +927,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
                 dot: view.dot,
                 options: GRAPHVIZ_OPTIONS,
                 renderDebounceMs: 200,
-                centerOnVertex: cursorState.currLabel ?? undefined,
+                centerOnVertex: cursorState.currLabel ? toDotDecodedKey(cursorState.currLabel) : undefined,
                 attributer,
                 onClickNode,
               }),
@@ -921,7 +942,7 @@ def BlueprintGraph : Component BlueprintGraph.Props where
 
       return React.createElement(
         'details',
-        { open: true, className: 'vbp-live-graph-panel' },
+        { open: true, hidden: !optionVerified, className: 'vbp-live-graph-panel' },
         React.createElement('style', null, WIDGET_CSS + focusCss),
         React.createElement(
           'summary',

@@ -591,26 +591,32 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure (undeclaredFinished.groups.any fun g => g.label == undeclaredGroup && g.title == "grp:examples")
       s!"Expected undeclared group metadata title to strip guillemets in finish; got {repr (undeclaredFinished.groups.map (·.title))}"
 
-    -- Verify DOT node identifiers escape embedded quotes while preserving backslashes verbatim
-    -- (DOT only unescapes `\"` in quoted IDs; doubling `\` would alter Graphviz/D3 node keys).
+    -- Verify DOT node identifiers escape embedded quotes, preserve ordinary backslashes,
+    -- and handle backslash-before-quote combinations without producing invalid DOT.
     let quoteLabel := Name.mkSimple "thm:\"A\""
     let slashLabel := Name.mkSimple "thm:a\\b"
+    let slashQuoteLabel := Name.mkSimple "thm:a\\\"b"
     let targetLabel := Name.mkSimple "thm:B"
     let quoteModel : Graph.GraphModel := {
       nodes := #[
         mkNode quoteLabel "thm:\"A\"",
         mkNode slashLabel "thm:a\\b",
-        mkNode targetLabel "thm:B" (statementUses := #[{ label := quoteLabel }, { label := slashLabel }])
+        mkNode slashQuoteLabel "thm:a\\\"b",
+        mkNode targetLabel "thm:B"
+          (statementUses := #[{ label := quoteLabel }, { label := slashLabel }, { label := slashQuoteLabel }])
       ]
     }
     let quoteDot := quoteModel.toDotWith { direction := .TB } (includeLinks := false)
     let escapedQuoteId := "\"«thm:\\\"A\\\"»\""
     let slashId := "\"«thm:a\\b»\""
+    let slashQuoteId := "\"«thm:a\\\\\\\"b»\""
     ensure (hasSubstr quoteDot s!"{escapedQuoteId} [" &&
         hasSubstr quoteDot s!"{escapedQuoteId} -> \"«thm:B»\"" &&
         hasSubstr quoteDot s!"{slashId} [" &&
-        hasSubstr quoteDot s!"{slashId} -> \"«thm:B»\"")
-      s!"Expected DOT node IDs to escape quotes and keep single backslashes; got:\n{quoteDot}"
+        hasSubstr quoteDot s!"{slashId} -> \"«thm:B»\"" &&
+        hasSubstr quoteDot s!"{slashQuoteId} [" &&
+        hasSubstr quoteDot s!"{slashQuoteId} -> \"«thm:B»\"")
+      s!"Expected DOT node IDs to quote quotes/backslashes validly; got:\n{quoteDot}"
 
     -- Verify `verso.blueprint.widget` option defaults to true and respects opt-out.
     ensure (Widget.widgetEnabled {}) "Expected verso.blueprint.widget to default to true"
