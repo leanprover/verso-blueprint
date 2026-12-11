@@ -595,6 +595,71 @@ def popupAnchors (owner : String) (node : Node) (previews : Previews) : Html := 
       (linkEnds owner node link) (comparison previews owner node link)
   return {{ <span class="bp_realization_popups">{{Html.seq (realizations ++ links)}}</span> }}
 
+/-- One layer: the node's realizations in one language. Realizations sharing content,
+such as a Rocq statement and proof in one file, share one heading, named together
+when their status agrees ("Rocq statement and proof"). The links touching them
+follow the headings, then the content. Names open the realizations' popups. -/
+private def layer (previews : Previews) (owner : String) (node : Node) (view : View) : Html := Id.run do
+  let rows := view.realizations.filterMap fun slug => node.realizations.find? (·.slug == slug)
+  let rows := rows.insertionSort fun a b => a.role == "statement" && b.role != "statement"
+  let mut parts : Array (String × Array Realization × Html) := #[]
+  for r in rows do
+    let (key, content) := sideContent previews owner node
+      { key := r.key, system := r.system, node := owner, slug := r.slug }
+    match parts.findIdx? (·.1 == key) with
+    | some i => parts := parts.modify i fun (key, shared, content) => (key, shared.push r, content)
+    | none => parts := parts.push (key, #[r], content)
+  let name (r : Realization) (text : String) : Html :=
+    opener true (realizationAddress owner r) "bp_inventory_name" (.text text)
+  let head (shared : Array Realization) : Html :=
+    let status := realizationStatus shared[0]!
+    if shared.size > 1 && shared.all (fun r => (realizationStatus r).text == status.text) then
+      let roles := " and ".intercalate (shared.map (·.role)).toList
+      -- One opener for the shared heading: the first realization's popup links to the others.
+      {{ <span class="bp_layer_part_name">{{name shared[0]! (s!"{languageName view.language} {roles}")}}{{statusBadge status}}</span> }}
+    else Html.seq <| shared.map fun r => {{
+      <span class="bp_layer_part_name">{{name r (realizationName r.language r.role)}}{{statusBadge (realizationStatus r)}}</span>
+    }}
+  let links := node.links.filter fun link => (link.source ++ link.target).any fun a => rows.any (names owner · a)
+  let linksHtml := if links.isEmpty then Html.empty else {{
+    <ul class="bp_layer_links">{{Html.seq <| links.map fun link => {{ <li>{{linkLine true owner node link}}</li> }}}}</ul>
+  }}
+  let partHtml := parts.mapIdx fun i (_, shared, content) => {{
+    <div class="bp_layer_part">
+      <div class="bp_layer_part_head">{{head shared}}</div>
+      {{if i == 0 then linksHtml else .empty}}
+      <div class="bp_comparison_side_body">{{content}}</div>
+    </div>
+  }}
+  return .element "section" #[("class", "bp_layer"),
+      ("data-bp-layer", view.language), ("aria-label", languageName view.language)]
+    (Html.seq partHtml)
+
+/-- The card's Lean code with its other formal realizations as layers a reader
+switches between, Lean first: radio buttons above, one layer shown at a time. Plain
+CSS does the switching; the page fills document text when a layer is first shown.
+`group` names the radio group, unique on the page. Informal text is the block itself,
+so it is no layer. Just `lean` when the node has nothing else to show. -/
+def layers (owner : String) (node : Node) (previews : Previews) (group : String) (lean : Html) : Html := Id.run do
+  let others := node.views.filter fun v => v.language != "lean" && !informalLanguage v.language
+  if others.isEmpty || !node.views.any (·.language == "lean") then return lean
+  let choice (view : View) (checked : Bool) : Html :=
+    let status := standingText view.standing "complete"
+    let attrs := #[("type", "radio"), ("name", group), ("value", view.language)] ++
+      (if checked then #[("checked", "checked")] else #[])
+    .element "label" #[("class", s!"bp_layer_choice bp_realization_status_{status.classSuffix}"), ("title", status.text)]
+      {{ {{.element "input" attrs .empty}}{{.text (languageName view.language)}} }}
+  let leanView := (node.views.find? (·.language == "lean")).get!
+  return {{
+    <div class="bp_layers" data-bp-owner={{owner}}>
+      <div class="bp_layer_bar" role="radiogroup" aria-label="Show this in">
+        {{choice leanView true}}{{Html.seq <| others.map (choice · false)}}
+      </div>
+      <section class="bp_layer" data-bp-layer="lean">{{lean}}</section>
+      {{Html.seq <| others.map (layer previews owner node)}}
+    </div>
+  }}
+
 /-- Where a link is listed in the inventory: under the realization of `owner` it
 vouches for, its first semantic source, else its first semantic target there. -/
 private def listedUnder? (owner : String) (rows : Array Realization) (link : Link) : Option String :=

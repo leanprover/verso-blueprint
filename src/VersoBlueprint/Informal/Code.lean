@@ -139,6 +139,11 @@ block_extension Block.informalCode (data : InlineCodeData) where
           <span class="bp_inline_code_end">{origin}</span>
         </div>
       }
+      let panelBody := match Informal.TraversalIndex.Nodes.node? s label with
+        | some node =>
+          RealizationsSection.layers (Data.Label.publicString label) node.realizations
+            (RealizationsSection.Previews.ofState s label) s!"bp-layers-{cdata.blockId}" panelBody
+        | none => panelBody
       pure <| mkCodePanel panelHeader panelSummary.summaryTitle panelSummary.indicator panelBody panelAttrs
         (folded := foldCodeBlock) (partJoin := Informal.TraversalIndex.BlockPartJoins.joinOf s id)
 

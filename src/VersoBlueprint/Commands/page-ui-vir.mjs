@@ -154,6 +154,7 @@ function installLazyBootstrap(preview) {
     document.removeEventListener("mouseover", onPointerOrFocus);
     document.removeEventListener("focusin", onPointerOrFocus);
     document.removeEventListener("click", onClick);
+    document.removeEventListener("change", onChange);
   };
   cleanupBootstrap = cleanup;
 
@@ -231,7 +232,18 @@ function installLazyBootstrap(preview) {
     });
   };
 
+  // A layer switches by CSS at once; its text loads once the page UI mounts.
+  const onChange = (ev) => {
+    if (mountedController) return;
+    const target = ev.target;
+    if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
+    wakeAnd(() => {
+      if (target.isConnected) target.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+
   document.addEventListener("mouseover", onPointerOrFocus);
+  document.addEventListener("change", onChange);
   document.addEventListener("focusin", onPointerOrFocus);
   document.addEventListener("click", onClick);
 }

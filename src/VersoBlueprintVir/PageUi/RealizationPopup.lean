@@ -214,6 +214,18 @@ def mountRealizationPopups
     let some popups ← closestEl ctx.button ".bp_realization_popups" | return ctx.button
     return (Js.Nullable.toOption (← popups.getParentElement)).getD ctx.button
 
+  -- A layer's previews and documents load the first time it shows.
+  let fillLayer (layer : Element) : DomM Unit := do
+    if (← getAttr layer "data-bp-filled") == "1" then return ()
+    setAttr layer "data-bp-filled" "1"
+    fillPreviewSlots bridge layer
+    fillDocuments bridge layer
+
+  -- The layer a layer radio shows. Layer names are language names, safe in a selector.
+  let layerOf? (choice : Element) : DomM (Option Element) := do
+    let some layers ← closestEl choice ".bp_layers" | return none
+    querySel layers s!":scope > .bp_layer[data-bp-layer=\"{← getAttr choice "value"}\"]"
+
   -- The browser decodes the hash into `:target`, so the program does not. Without a
   -- target, a popup the hash opened closes: the reader went back.
   let openAddressed : DomM Unit := do
@@ -243,6 +255,10 @@ def mountRealizationPopups
     else if (← closestEl target "a[href*=\"#bp-\"]").isSome then
       let _ ← Timer.setTimeout openAddressed 0
   scope.on (← Window.current) "hashchange" fun _ => openAddressed
+  scope.on doc "change" fun ev => do
+    let some target ← ev.targetOption | return ()
+    if !(← matchesSel target ".bp_layer_choice > input") then return ()
+    if let some layer ← layerOf? target then fillLayer layer
 
   let dispose : DomM Unit := do
     try

@@ -202,6 +202,17 @@ focus into it; going back closes it. A link's slug is its name with spaces and
 other punctuation made `-`, such as `formalization-statement` for a generated
 `formalization (statement)` link, numbered `-2`, `-3`… when two links share one.
 
+When a node has realizations in another formal language, its Lean code panel
+offers them as layers: buttons above the code (`Lean`, `Rocq`, …), Lean first and
+selected, show one language at a time in the panel. A layer lists the links
+touching its realizations, then each realization's content under its name and
+status; realizations sharing one file and one status, such as a Rocq statement and
+proof, share one heading. Names and links open their popups. Switching is plain
+CSS, so it works before the page script loads; a layer's files load from the
+manifest the first time it shows. Informal text is the card itself, so it is no
+layer. Today a non-Lean layer shows whole captured files: realizations outside Lean
+cannot yet select part of a document.
+
 A statement's Lean mark preview says why its Lean realizations are not complete
 ("Why not complete?"). It lists the requirements still open, with the place to
 act first marked "Start here": an open requirement whose own evidence fails,

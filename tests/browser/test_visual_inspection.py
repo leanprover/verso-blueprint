@@ -698,6 +698,42 @@ def test_open_claims_chip_pins_on_click_and_keyboard(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_lean_code_panel_switches_between_realization_layers(named_site, page: Page):
+    """A card with realizations in other languages switches its code panel between them."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]').first
+    lean = layers.locator('.bp_layer[data-bp-layer="lean"]')
+    rocq = layers.locator('.bp_layer[data-bp-layer="rocq"]')
+    expect(layers.locator(".bp_layer_choice")).to_have_text(["Lean", "Rocq"])
+    expect(layers.locator('input[value="lean"]')).to_be_checked()
+    expect(lean).to_be_visible()
+    expect(lean).to_contain_text("orderedInsert_perm")
+    expect(rocq).to_be_hidden()
+    # Prose is the card itself, not a layer.
+    expect(layers.locator('input[value="verso"]')).to_have_count(0)
+
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    expect(rocq).to_be_visible()
+    expect(lean).to_be_hidden()
+    # The statement and proof share one file and one status, so one heading.
+    head = rocq.locator(".bp_layer_part_head")
+    expect(head.locator(".bp_inventory_name")).to_have_text(["Rocq statement and proof"])
+    expect(head.locator(".bp_realization_status")).to_have_text(["not assessed"])
+    expect(rocq.locator(".bp_layer_links")).to_contain_text("Rocq statement → Lean statement")
+    expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+
+    # A radio group: arrow keys move between layers.
+    layers.locator('input[value="rocq"]').focus()
+    page.keyboard.press("ArrowLeft")
+    expect(lean).to_be_visible()
+    expect(rocq).to_be_hidden()
+
+    # A card with nothing beyond Lean and its prose has no switcher.
+    expect(page.locator('.bp_wrapper[data-bp-owner="realization_insertion_sort"] .bp_layer_bar')).to_have_count(0)
+    assert_no_runtime_errors(errors)
+
+
 def test_popups_stay_below_the_site_header(named_site, page: Page):
     """A popup near the top of the page keeps its title and close button below the fixed header."""
     errors = record_runtime_errors(page)

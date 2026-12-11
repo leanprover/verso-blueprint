@@ -948,6 +948,112 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   gap: 0.1rem 0.9rem;
 }
 
+/* Realization layers: the card's Lean code and its realizations in other languages,
+   one shown at a time. The n-th radio shows the n-th layer, so switching needs no
+   script and works before the page UI loads. */
+.bp_layer_bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  margin: 0.15rem 0 0.6rem;
+  border: 1px solid var(--bp-color-border);
+  border-radius: var(--bp-radius-md);
+  overflow: hidden;
+  font-size: 0.8rem;
+}
+
+.bp_layer_choice {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_layer_choice + .bp_layer_choice {
+  border-left: 1px solid var(--bp-color-border);
+}
+
+.bp_layer_choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bp_layer_choice:has(input:checked) {
+  background: var(--bp-color-focus-surface);
+  color: var(--bp-color-text-strong);
+  box-shadow: inset 0 -2px 0 var(--bp-color-focus-border);
+}
+
+.bp_layer_choice:has(input:focus-visible) {
+  outline: 2px solid var(--bp-color-focus-border);
+  outline-offset: -2px;
+}
+
+.bp_layers > .bp_layer {
+  display: none;
+}
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(1) > input:checked) > .bp_layer:nth-of-type(1),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(2) > input:checked) > .bp_layer:nth-of-type(2),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(3) > input:checked) > .bp_layer:nth-of-type(3),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(4) > input:checked) > .bp_layer:nth-of-type(4),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(5) > input:checked) > .bp_layer:nth-of-type(5),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(6) > input:checked) > .bp_layer:nth-of-type(6),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(7) > input:checked) > .bp_layer:nth-of-type(7),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(8) > input:checked) > .bp_layer:nth-of-type(8) {
+  display: block;
+}
+
+.bp_layer_part + .bp_layer_part {
+  margin-top: 0.8rem;
+}
+
+.bp_layer_part_head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.bp_layer_part_name {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+/* A layer's file scrolls rather than push the rest of the page down. */
+.bp_layer .bp_comparison_document pre {
+  max-height: min(28rem, 70vh);
+  overflow: auto;
+}
+
+.bp_layer_links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0 0 0.7rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.bp_layer_links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
 .bp_contract {
   display: grid;
   gap: 0.25rem;

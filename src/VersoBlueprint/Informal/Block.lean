@@ -125,6 +125,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
               (adoptedDocstring? := data.shownAdoptedDocstring?)
+              (wrapBody := RealizationsSection.layers (Data.Label.publicString data.label) data.realizations
+                (RealizationsSection.Previews.ofState s data.label) s!"bp-layers-{data.label}")
         let content ←
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
