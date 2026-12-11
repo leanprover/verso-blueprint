@@ -653,7 +653,12 @@ private def exportInBothModes (state : TraverseState) :
   let key := PreviewCache.statementKey label
   let .ok (some facet) := RenderingResolution.facetByKey? initial key
     | throw <| IO.userError "Missing export-input fixture facet"
-  let preview := { facet.preview with sourceRef := some { document := "missing-document" } }
+  let preview := { facet.preview with
+    sourceRef := some {
+      document := "missing-document"
+      spans := #[{ text := some { path := "paper.tex", startLine := 1, endLine := 1 } }]
+    }
+  }
   let state := TraversalIndex.TraversalPreviews.saveData initial key (Lean.toJson preview)
   let state := TraversalIndex.TraversalPreviews.saveData state "broken--statement" (Lean.Json.str "broken")
   let (quiet, errors) ← exportInBothModes state
@@ -714,6 +719,12 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   unless listMapEntries[0]!.codeData.any fun code =>
       code.externalDecls.map (·.written) == #[`List.map] do
     throw <| IO.userError "Shared canonical preview entry must use canonical `List.map` spelling"
+  unless listMapEntries[0]!.sourceLocation.ok &&
+      listMapEntries[0]!.sourceLocation.location.any fun loc =>
+        hasSubstr loc.path "Init/" && loc.path.endsWith ".lean" &&
+        !Informal.RuntimeCache.isHostAbsoluteOrFileUri loc.path do
+    throw <| IO.userError
+      s!"Expected out-of-workspace stdlib declaration `List.map` to publish portable module-relative sourceLocation, got {repr listMapEntries[0]!.sourceLocation}"
   let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
   let some qualEntry := files.manifest.findEntry? qualifiedKey
     | throw <| IO.userError "Missing qualified manifest entry"

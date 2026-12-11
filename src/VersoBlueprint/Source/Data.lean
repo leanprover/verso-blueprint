@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprint.RuntimeCache
 
 namespace Informal.Source
 
@@ -105,18 +106,29 @@ private def addMany {α : Type} (errors : Array ValidationError) (values : Array
     (validationErrors : α → Array ValidationError) : Array ValidationError :=
   values.foldl (fun errors value => errors ++ validationErrors value) errors
 
-/-- A non-empty relative path with no `..` component, so it stays inside its root. -/
+/-- A non-empty relative path with forward slashes and no `..` component, so it stays inside its root. -/
 private def relativePathField (field path : String) : Array ValidationError :=
-  if path.trimAscii.isEmpty then #[.emptyField field]
-  else if path.startsWith "/" || (path.splitOn "/").any (· == "..") then #[.pathNotRelative field path]
+  let trimmed := path.trimAscii.toString
+  if trimmed.isEmpty then #[.emptyField field]
+  else if RuntimeCache.isHostAbsoluteOrFileUri trimmed ||
+      trimmed.contains '\\' ||
+      (trimmed.splitOn "/").any (· == "..") then
+    #[.pathNotRelative field path]
   else #[]
+
+/-- A portable asset path or `http://`/`https://` URL, rejecting host filesystem paths and `file:` URIs. -/
+private def portableAssetPathField (field path : String) : Array ValidationError :=
+  let trimmed := path.trimAscii.toString
+  let lower := trimmed.toLower
+  if lower.startsWith "http://" || lower.startsWith "https://" then #[]
+  else relativePathField field path
 
 def Document.validationErrors (document : Document) : Array ValidationError :=
   let errors := nonEmptyField "source document id" document.id
-  let errors := addOptional errors document.pdf (nonEmptyField "source document pdf")
+  let errors := addOptional errors document.pdf (portableAssetPathField "source document pdf")
   let errors := addIf errors (document.kind == .pdf && document.pdf.isNone) .pdfDocumentMissingPath
-  let errors := addOptional errors document.pageRoot (nonEmptyField "source document pageRoot")
-  let errors := addOptional errors document.imageRoot (nonEmptyField "source document imageRoot")
+  let errors := addOptional errors document.pageRoot (portableAssetPathField "source document pageRoot")
+  let errors := addOptional errors document.imageRoot (portableAssetPathField "source document imageRoot")
   addOptional errors document.textRoot (relativePathField "source document textRoot")
 
 /-- Text-line range for a source span. Lines are 1-based and inclusive. -/
@@ -182,8 +194,8 @@ structure PdfSpan where
 deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson, Quote
 
 def PdfSpan.validationErrors (span : PdfSpan) : Array ValidationError :=
-  let errors := nonEmptyField "source PDF path" span.path
-  let errors := addOptional errors span.image (nonEmptyField "source PDF image")
+  let errors := portableAssetPathField "source PDF path" span.path
+  let errors := addOptional errors span.image (portableAssetPathField "source PDF image")
   addOptional errors span.box PdfBox.validationErrors
 
 /-- One source span attached to a Blueprint node. -/

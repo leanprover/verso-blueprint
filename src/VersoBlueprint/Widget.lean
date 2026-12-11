@@ -97,15 +97,37 @@ def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
       | _ => none).head?
   (nodeAtSyntax? <|> nodeAtDeclaration?).map (·.label)
 
-/-- Convert a recorded source location path into a canonical `file://` document URI. -/
+/-- Convert a recorded source location path into a canonical `file://` document URI,
+returning `none` when an explicit owning module is recorded and its source cannot be
+verified under that owner (avoiding fallback to an unrelated same-named file in `cwd`). -/
+def sourceLocationToUri? (srcLoc : Informal.Data.SourceLocation)
+    (moduleName? : Option Name := none) : IO (Option Lsp.DocumentUri) := do
+  let path : System.FilePath := srcLoc.path
+  if path.isAbsolute then
+    return some (System.Uri.pathToUri path)
+  match moduleName? with
+  | some mod =>
+      if mod.isAnonymous then
+        let joined := (← IO.currentDir) / path
+        let absPath ← try IO.FS.realPath joined catch _ => pure joined.normalize
+        return some (System.Uri.pathToUri absPath)
+      else
+        return (← Informal.RuntimeCache.resolveOwnedModuleSourceFile? mod path).map System.Uri.pathToUri
+  | none =>
+      let joined := (← IO.currentDir) / path
+      let absPath ← try IO.FS.realPath joined catch _ => pure joined.normalize
+      return some (System.Uri.pathToUri absPath)
+
+/-- Convert an unowned or local source location path into a canonical `file://` document URI. -/
 def sourceLocationToUri (srcLoc : Informal.Data.SourceLocation) : IO Lsp.DocumentUri := do
   let path : System.FilePath := srcLoc.path
   let absPath ←
     if path.isAbsolute then
       pure path
     else
-      pure ((← IO.currentDir) / path)
-  return System.Uri.pathToUri absPath.normalize
+      let joined := (← IO.currentDir) / path
+      try IO.FS.realPath joined catch _ => pure joined.normalize
+  return System.Uri.pathToUri absPath
 
 def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
   let uri ← sourceLocationToUri srcLoc
@@ -114,22 +136,66 @@ def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Opti
     return none
   return some moduleName
 
-/-- Index earliest recorded fact source locations by label in a single pass. -/
-def factSourceLocations (state : Environment.State) : NameMap Informal.Data.SourceLocation :=
+private def factSourceLocationsWithModule (state : Environment.State) :
+    NameMap (Informal.Data.SourceLocation × Option Name) :=
   -- `factRecords` is stored newest-first; folding left leaves the earliest record per label.
-  state.factRecords.foldl (init := ({} : NameMap Informal.Data.SourceLocation)) fun acc record =>
+  state.factRecords.foldl (init := ({} : NameMap (Informal.Data.SourceLocation × Option Name))) fun acc record =>
     match record.source with
-    | some loc => acc.insert record.label loc
+    | some loc =>
+        let mod? := if record.id.moduleName.isAnonymous then none else some record.id.moduleName
+        acc.insert record.label (loc, mod?)
     | none => acc
 
-private def inventorySourceLocation? (state : Environment.State) (label : Name) :
-    Option Informal.Data.SourceLocation := do
+/-- Index earliest recorded fact source locations by label in a single pass. -/
+def factSourceLocations (state : Environment.State) : NameMap Informal.Data.SourceLocation :=
+  (factSourceLocationsWithModule state).map fun _ entry => entry.1
+
+private def factModules (state : Environment.State) : NameMap Name :=
+  state.factRecords.foldl (init := ({} : NameMap Name)) fun acc record =>
+    if record.id.moduleName.isAnonymous then acc else acc.insert record.label record.id.moduleName
+
+private def insertModulePath (acc : Std.HashMap String Name) (mod : Name) :
+    Std.HashMap String Name :=
+  if mod.isAnonymous then acc else acc.insert (Informal.SourceData.modulePath mod) mod
+
+private def modulesByDocumentPath (state : Environment.State) : Std.HashMap String Name := Id.run do
+  let mut acc : Std.HashMap String Name := {}
+  for (_, regs) in state.nodeRegistrations do
+    acc := insertModulePath acc regs.ownerModule
+    for mod in regs.contributors do
+      acc := insertModulePath acc mod
+    if let some mod := regs.conceptIntroducer? then
+      acc := insertModulePath acc mod
+    for (_, mod) in regs.authoredOwners do
+      acc := insertModulePath acc mod
+  for record in state.factRecords do
+    acc := insertModulePath acc record.id.moduleName
+  for (mod, _) in state.projectsByModule do
+    acc := insertModulePath acc mod
+  for (mod, _) in state.blueprintAttributeLabelsByModule do
+    acc := insertModulePath acc mod
+  return acc
+
+private def inventorySourceLocationWithModule? (state : Environment.State)
+    (modByDocPath : Std.HashMap String Name) (label : Name) :
+    Option (Informal.Data.SourceLocation × Option Name) := do
   let node ← state.inventory.get? label
-  (node.defaultCuratedSource? `statement).bind (·.source.location) <|>
-    (node.defaultCuratedSource? `proof).bind (·.source.location) <|>
+  let ownerFallback? := do
+    let regs ← state.nodeRegistrations.get? label
+    let owner := regs.resolvedOwnerModule
+    if owner.isAnonymous then none else some owner
+  let fromSelection (sel : Informal.SourceData.SourceSelection) :=
+    sel.source.location.map fun loc =>
+      (loc, modByDocPath.get? sel.document.path <|> ownerFallback?)
+  (node.defaultCuratedSource? `statement).bind fromSelection <|>
+    (node.defaultCuratedSource? `proof).bind fromSelection <|>
     (node.sources.findSome? fun source =>
-      if source.destination.role == some `statement then source.source.location else none) <|>
-    node.sources.findSome? (·.source.location)
+      if source.destination.role == some `statement then fromSelection source else none) <|>
+    node.sources.findSome? fromSelection
+
+private def inventorySourceLocation? (state : Environment.State) (label : Name) :
+    Option Informal.Data.SourceLocation :=
+  (inventorySourceLocationWithModule? state (modulesByDocumentPath state) label).map (·.1)
 
 /-- Prefer live elaborated source locations from the current environment and imports. -/
 def liveSourceLocation? (state : Environment.State) (label : Name) :
@@ -177,14 +243,18 @@ def collectNodeLocations (state : Environment.State)
     (disk? : Option DiskGraphSnapshot)
     (nodes : Array Informal.Graph.NodeData) :
     IO (Array (Name × (Lsp.DocumentUri × Lsp.Range))) := do
-  let factLocs := factSourceLocations state
+  let factLocs := factSourceLocationsWithModule state
+  let mods := factModules state
+  let modByDocPath := modulesByDocumentPath state
   let mut locs := #[]
   for node in nodes do
-    let some srcLoc :=
-      (inventorySourceLocation? state node.label <|> factLocs.get? node.label) <|>
-        disk?.bind (diskSourceLocation? · node)
+    let some (srcLoc, mod?) :=
+      ((inventorySourceLocationWithModule? state modByDocPath node.label).map fun (loc, selMod?) =>
+        (loc, selMod? <|> mods.get? node.label)) <|>
+        factLocs.get? node.label <|>
+        (disk?.bind (diskSourceLocation? · node)).map (·, mods.get? node.label)
       | continue
-    let uri ← sourceLocationToUri srcLoc
+    let some uri ← sourceLocationToUri? srcLoc mod? | continue
     locs := locs.push (node.label, (uri, srcLoc.range))
   return locs
 

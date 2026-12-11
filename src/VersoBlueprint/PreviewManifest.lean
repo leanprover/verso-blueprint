@@ -2362,8 +2362,9 @@ private def leanCodePreviewSourceRefs (state : TraverseState) (inputs : Array Si
   for input in inputs do
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
-        for key in RenderingResolution.codePreviewKeys state facet do
-          sources := sources.insert key (pushUnique (sources[key]?.getD #[]) sourceRef)
+        if sourceRef.validationErrors.isEmpty then
+          for key in RenderingResolution.codePreviewKeys state facet do
+            sources := sources.insert key (pushUnique (sources[key]?.getD #[]) sourceRef)
   return sources
 
 private def relatedEntryForBlock
@@ -2443,7 +2444,9 @@ private def blockSemanticManifestEntry
     foldCodeBlock := preview.foldCodeBlock
     relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
     externalMarkup
-    sources := preview.sourceRef.toArray
+    sources := match preview.sourceRef with
+      | some sourceRef => if sourceRef.validationErrors.isEmpty then #[sourceRef] else #[]
+      | none => #[]
     uses := buildUsesRelations state blockData
     usedBy := buildUsedByRelations state blockData
   }
@@ -2508,13 +2511,37 @@ private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode)
       groups := groups.push { label := parent, title, declared, entries := #[member] }
   return groups
 
+private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
+    (sourceModule? : Option Name) (codeData? : Option Informal.BlockCodeData) :
+    IO (Option Informal.BlockCodeData) := do
+  let some codeData := codeData? | return none
+  let definedDefs ← codeData.literateDeclarations.definedDefs.mapM fun decl => do
+    let sourceLocation ←
+      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
+    pure { decl with sourceLocation }
+  let definedTheorems ← codeData.literateDeclarations.definedTheorems.mapM fun decl => do
+    let sourceLocation ←
+      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
+    pure { decl with sourceLocation }
+  return some {
+    codeData with
+    literateDeclarations := { definedDefs, definedTheorems }
+  }
+
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
+    (workspaceRoot : System.FilePath)
     (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
     (codeKeys : Std.HashSet String) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
   let code := (RenderingResolution.codePreviewKeys state facet).filter codeKeys.contains
-  let entry := blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code)
+  let sourceLocation ←
+    Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot preview.sourceModule?
+      preview.sourceLocation
+  let entry := {
+    blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code) with
+    sourceLocation
+  }
   let mut hovers := hovers
   if kind == .block then
     let mut prose? := none
@@ -2545,13 +2572,14 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
+    (workspaceRoot : System.FilePath)
     (state : TraverseState) (inputs : Array SiteInput) (codeKeys : Std.HashSet String)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Array SiteNode × Verso.Code.Hover.State Output.Html) := do
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError state config input.markup codeKeys
+    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeKeys
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -2575,7 +2603,12 @@ private def declarationRangeToLspRange (range : Lean.DeclarationRange) : Lean.Ls
 
 private def externalDeclSourceLocation (decl : Informal.Data.ExternalRef) :
     Informal.Data.SourceLocationResult :=
-  match decl.provenance.sourcePath?, decl.range? with
+  let path? :=
+    decl.provenance.sourcePath? <|>
+      match decl.provenance with
+      | .outWorkspace moduleName none => RuntimeCache.moduleRelativeLeanPath? moduleName
+      | _ => none
+  match path?, decl.range? with
   | some path, some range =>
       Informal.Data.SourceLocationResult.found {
         path
@@ -2629,6 +2662,7 @@ private def leanCodePreviewManifestEntry
 private def buildLeanCodeEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
+    (workspaceRoot : System.FilePath)
     (state : TraverseState)
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
@@ -2678,8 +2712,22 @@ private def buildLeanCodeEntries
       hoverState := rendered.hoverState
       let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
       let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
-      let manifestEntry? := if htmlIsEmpty then none else
-        some (leanCodePreviewManifestEntry state sourceRefs key panel)
+      let manifestEntry? ←
+        if htmlIsEmpty then
+          pure none
+        else
+          let baseEntry := leanCodePreviewManifestEntry state sourceRefs key panel
+          match panel.preview.source with
+          | .inlineBlocks _ _ _ =>
+              let sourceLocation ←
+                Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot
+                  panel.preview.sourceModule? baseEntry.sourceLocation
+              let codeData ←
+                reconcileCodeDeclSourceLocations workspaceRoot panel.preview.sourceModule?
+                  baseEntry.codeData
+              pure (some { baseEntry with sourceLocation, codeData })
+          | .externalDecl _ =>
+              pure (some baseEntry)
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
         entries := entries.push manifestEntry
@@ -2754,7 +2802,12 @@ private def buildSourceDocuments
     | .error err =>
       logError s!"Blueprint manifest: malformed source-document entry {err.canonicalName}: {err.message}"
     | .ok stored =>
-      documents := documents.push stored.data
+      let errs := stored.data.validationErrors
+      if errs.isEmpty then
+        documents := documents.push stored.data
+      else
+        for err in errs do
+          logError s!"Blueprint manifest: invalid source-document '{stored.data.id}': {err.message}"
   pure <| documents.qsort (fun a b => a.id < b.id)
 
 /-- Check a text span against its document's files: the document declares `textRoot`,
@@ -2781,13 +2834,17 @@ private def validateSourceRefs
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
         let key := PreviewCache.key facet.preview.label facet.preview.facet
+        let refErrs := sourceRef.validationErrors
+        for err in refErrs do
+          logError s!"Blueprint manifest: invalid source ref for facet {key}: {err.message}"
         match documents.find? (·.id == sourceRef.document) with
         | none =>
           logError s!"Blueprint manifest: source ref for facet {key} references unknown source document '{sourceRef.document}'"
         | some document =>
           for span in sourceRef.spans do
             if let some range := span.text then
-              validateTextSpan logError projectRoot key document range
+              if range.validationErrors.isEmpty then
+                validateTextSpan logError projectRoot key document range
 
 /-- Merge graph-only nodes with capture or finalized statuses into the
 manifest node and group catalogs, and report any finalized status conflicts
@@ -2919,9 +2976,10 @@ def buildPreviewDataFiles
     prepareSiteInputs state logError
   let state := materializeExternalCodePreviews state inputs
   let hoverState := HtmlCache.initialHoverState
+  let workspaceRoot ← IO.currentDir
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError state inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError workspaceRoot state inputs hoverState (verbose := verbose)
   let (citationPreviews, citationHtml, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -2932,7 +2990,7 @@ def buildPreviewDataFiles
     validateSourceRefs logError sourceDocuments inputs
   let codeKeys := leanCodeHtml.foldl (init := ({} : Std.HashSet String)) fun keys entry => keys.insert entry.key
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError state inputs codeKeys externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot state inputs codeKeys externalMarkupConfig hoverState
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)

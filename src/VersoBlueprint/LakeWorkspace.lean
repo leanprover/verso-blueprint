@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import Lake.Load.Workspace
 import VersoBlueprint.Rosetta.PackageTarget
+import VersoBlueprint.RuntimeCache
 
 namespace VersoBlueprint.LakeWorkspace
 
@@ -21,17 +22,8 @@ co-located Lean installation from `IO.appPath`. In an Elan toolchain,
 `LakeInstall.ofLean` rather than the standalone Lake build layout.
 -/
 def findLakeInstallForLean
-    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) := do
-  if let some home ← IO.getEnv "LAKE_HOME" then
-    let home := FilePath.mk home
-    if home == leanInstall.sysroot then
-      return some <| Lake.LakeInstall.ofLean leanInstall
-    else
-      return some { home }
-  let colocatedLake := leanInstall.binDir / Lake.lakeExe
-  if ← colocatedLake.pathExists then
-    return some <| Lake.LakeInstall.ofLean leanInstall
-  Lake.findLakeInstall?
+    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) :=
+  Informal.RuntimeCache.findLakeInstallForLean leanInstall
 
 def isDirectoryPath (path : FilePath) : IO Bool := do
   try

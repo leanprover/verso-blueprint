@@ -56,6 +56,7 @@ def registerBlockPreviewData
       (sourceLocation := blockData.sourceLocation)
       (leanCodePreviewKeys := leanCodePreviewKeys)
       (sourceRef := blockData.sourceRef) with
+    sourceModule? := blockData.sourceModule?
     occurrenceRole := some blockData.role
     foldProofBlock := blockData.foldProofBlock
     foldCodeBlock := blockData.foldCodeBlock

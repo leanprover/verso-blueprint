@@ -62,9 +62,18 @@ private def inlineCodeOrigin (cdata : InlineCodeData) : IO Output.Html := do
   let startLine := locations.foldl (fun line loc => min line loc.range.start.line) first.range.start.line
   let endLine := locations.foldl (fun line loc => max line loc.range.end.line) first.range.end.line
   let fragment := if endLine > startLine then s!"#L{startLine + 1}-L{endLine + 1}" else s!"#L{startLine + 1}"
-  let root := (← IO.currentDir).toString ++ "/"
-  let path := if first.path.startsWith root then (first.path.drop root.length).toString else first.path
-  let href? := (← RuntimeCache.pinnedUrl? first.path).map (· ++ fragment)
+  let wsRoot ← IO.currentDir
+  let (path, absPath) ← match cdata.sourceModule? with
+    | some mod =>
+        let some abs ← RuntimeCache.resolveOwnedModuleSourceFile? mod (System.FilePath.mk first.path)
+          | return .empty
+        let some rel ← RuntimeCache.relativizeWorkspacePath? wsRoot abs | return .empty
+        pure (rel, abs)
+    | none =>
+        let some rel ← RuntimeCache.relativizeWorkspacePath? wsRoot (System.FilePath.mk first.path)
+          | return .empty
+        pure (rel, wsRoot / rel)
+  let href? := (← RuntimeCache.pinnedUrl? absPath).map (· ++ fragment)
   return codeOriginHtml "source" path href?
 
 block_extension Block.informalCode (data : InlineCodeData) where
@@ -88,7 +97,8 @@ block_extension Block.informalCode (data : InlineCodeData) where
               Informal.Data.SourceLocationResult.unavailable
                 "inline Lean preview source location unavailable"
         let previewData := toJson
-          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks sourceLocation)
+          (LeanCodePreview.Entry.ofInlineBlocks cdata.blockId cdata.label previewBlocks sourceLocation
+            (sourceModule? := cdata.sourceModule?))
         let existingPreview? := Informal.TraversalIndex.LeanCodePreviews.object? (← get) previewKey
         modify fun s => Informal.TraversalIndex.LeanCodePreviews.saveData s previewKey previewData
         if existingPreview?.isNone then
@@ -349,6 +359,7 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let data : InlineCodeData := {
         blockId
         label := cfg.label
+        sourceModule? := if moduleName.isAnonymous then none else some moduleName
         definedDefs
         definedTheorems
         foldCodeBlock := verso.blueprint.foldCodeBlocks.get (← getOptions)
@@ -380,9 +391,11 @@ private def ExternalMarkupConfig.location? (cfg : ExternalMarkupConfig) :
   match cfg.path?, cfg.startLine?, cfg.startCharacter?, cfg.endLine?, cfg.endCharacter? with
   | none, none, none, none, none => pure none
   | some path, some startLine, some startCharacter, some endLine, some endCharacter =>
-      if path.isEmpty then
+      if path.trimAscii.isEmpty then
         throwError "External markup location path must be non-empty"
-      if path.toList.head? == some '/' then
+      if Informal.RuntimeCache.isHostAbsoluteOrFileUri path ||
+          path.contains '\\' ||
+          (path.splitOn "/").any (· == "..") then
         throwError "External markup location path must be project-relative"
       if endLine < startLine || (endLine == startLine && endCharacter <= startCharacter) then
         throwError "External markup location range must be non-empty and end-exclusive"

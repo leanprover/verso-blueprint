@@ -65,7 +65,25 @@ elab "blueprint_render_model%" : term => do
     (fun label => some (assessmentFor label)) realizations.node).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
       let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
-      pure { node with externalRefs, proofExternalRefs }
+      let literateDeclarations ← match state.inventory.get? node.label with
+        | some inv =>
+          let definedDefs ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
+            let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
+            let mut acc := acc
+            for decl in code.definedDefs do
+              let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
+              acc := acc.push (CodeDeclData.ofLiterateDef decl loc)
+            pure acc
+          let definedTheorems ← inv.inlineCodes.foldlM (init := #[]) fun acc code => do
+            let mod? := if code.moduleName.isAnonymous then none else some code.moduleName
+            let mut acc := acc
+            for decl in code.definedTheorems do
+              let loc ← liftM <| Data.SourceLocationResult.reconcileForModule root mod? decl.sourceLocation
+              acc := acc.push (CodeDeclData.ofLiterateThm decl loc)
+            pure acc
+          pure { definedDefs, definedTheorems }
+        | none => pure node.literateDeclarations
+      pure { node with externalRefs, proofExternalRefs, literateDeclarations }
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor) (actionableStages := actionableStages)
   let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor) (actionableStages := actionableStages)

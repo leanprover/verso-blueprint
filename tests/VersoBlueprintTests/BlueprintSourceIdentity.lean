@@ -169,5 +169,54 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
     unless hasSubstr result.html s!">{expectedChip}<" &&
         (name == "original" || result.html != baseline.html) do
       throw <| IO.userError s!"{name}: provenance presentation did not change"
+  -- Programmatically supplied `Source.Ref` with an absolute host PDF path must be diagnosed
+  -- and excluded from the published manifest JSON.
+  let absPdfSource : Source.Ref := {
+    document := "identity-paper"
+    spans := #[{ pdf := some { path := "/home/example/private/page.pdf" } }]
+  }
+  let (_, badState) ← renderManualDocHtmlStringAndState impls (← withSource absPdfSource) (model := model)
+  let badErrors ← IO.mkRef (#[] : Array String)
+  let badFiles ← PreviewManifest.buildPreviewDataFiles impls
+    (fun err => badErrors.modify (·.push err)) (PreviewManifest.PreparedPreviewState.prepare badState)
+  let badErrors ← badErrors.get
+  let badJson := (toJson badFiles.manifest).compress
+  unless !badErrors.isEmpty && !hasSubstr badJson "/home/example/private/page.pdf" do
+    throw <| IO.userError s!"Programmatic absolute PDF path was not rejected/excluded: errors={badErrors}"
+  -- Imported chapter block whose producer-relative path matches a file in the consumer
+  -- workspace must be resolved against its owning module rather than binding to the
+  -- consumer's same-named file.
+  let producerTmp : System.FilePath := "/tmp" / s!"vbp-imported-chapter-{← IO.monoNanosNow}"
+  let producerOleanDir := producerTmp / ".lake" / "build" / "lib" / "lean"
+  let producerFile := producerTmp / "tests" / "VersoBlueprintTests" / "BlueprintSourceIdentity.lean"
+  let savedSearchPath ← Lean.searchPathRef.get
+  try
+    IO.FS.createDirAll producerOleanDir
+    IO.FS.createDirAll (producerFile.parent.getD producerTmp)
+    IO.FS.writeFile (producerOleanDir / "ProducerShadowChapter.olean") ""
+    IO.FS.writeFile producerFile "-- producer shadow chapter\n"
+    Lean.searchPathRef.set (producerOleanDir :: savedSearchPath)
+    let some origEntry := TraversalIndex.TraversalPreviews.entry? baseline.state primary.key
+      | throw <| IO.userError "Missing baseline preview entry for imported-chapter test"
+    let importedEntry : PreviewCache.Entry := {
+      origEntry with
+      sourceModule? := some `ProducerShadowChapter
+      sourceLocation := Data.SourceLocationResult.found {
+        path := "tests/VersoBlueprintTests/BlueprintSourceIdentity.lean"
+        range := { start := { line := 0, character := 0 }, «end» := { line := 0, character := 1 } }
+      }
+    }
+    let importedState :=
+      TraversalIndex.TraversalPreviews.saveData baseline.state primary.key (toJson importedEntry)
+    let importedFiles ← PreviewManifest.buildPreviewDataFiles impls
+      (fun _ => pure ()) (PreviewManifest.PreparedPreviewState.prepare importedState)
+    let some pubEntry := importedFiles.manifest.findEntry? primary.key
+      | throw <| IO.userError "Missing exported imported-chapter entry"
+    unless !pubEntry.sourceLocation.ok && pubEntry.sourceLocation.location.isNone do
+      throw <| IO.userError
+        s!"Imported chapter block bound to consumer file instead of marking outside-workspace location unavailable: {repr pubEntry.sourceLocation}"
+  finally
+    Lean.searchPathRef.set savedSearchPath
+    try IO.FS.removeDirAll producerTmp catch _ => pure ()
 
 end Verso.VersoBlueprintTests.BlueprintSourceIdentity

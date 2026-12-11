@@ -98,6 +98,8 @@ structure Occurrence where
   /-- Source location result for the source that produced this preview facet. -/
   sourceLocation : Informal.Data.SourceLocationResult :=
     Informal.Data.SourceLocationResult.unavailable "preview source location unavailable"
+  /-- Owning Lean module that elaborated the selected occurrence of this facet. -/
+  sourceModule? : Option Name := none
   /-- Original-source provenance owned by the selected occurrence of this facet. -/
   sourceRef : Option Informal.Source.Ref := none
   /-- Presentation defaults belong to the selected facet, not the semantic node. -/
