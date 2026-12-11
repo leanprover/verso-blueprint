@@ -7,7 +7,7 @@ require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
 require lean_vir from git "https://github.com/leanprover/lean-vir"@"v4.37.0-rc2"
-require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"main"
+require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"59d246546220eeeefd93d9a2285f86dbde3af9ac"
 require rosetta from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d"
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"aa71727554d640714eecacda73f71d8c5c88083d" / "verso"
 
@@ -63,6 +63,7 @@ lean_lib VersoBlueprintVirProgram where
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
     `VersoBlueprintVir.PageUi.Surface,
+    `VersoBlueprintVir.PageUi.DeclPopup,
     `VersoBlueprintVir.PageUi.InlinePreview,
     `VersoBlueprintVir.PageUi.RelationPanel,
     `VersoBlueprintVir.PageUi.Template,

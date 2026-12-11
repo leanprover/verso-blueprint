@@ -133,18 +133,6 @@ public def VersoBlueprint.DeclSnippet.decodeChunk
     Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
   VersoBlueprint.Vir.DeclSnippet.toChunkHandle chunk
 
-/-- Render a declaration record directly from a `ManualDeclChunk` into a `VersoCast` React node
-(returns `null` if `recordKey` is absent). -/
-@[vir_export]
-public def VersoBlueprint.DeclSnippet.renderChunkDirect
-    (chunk : VersoBlueprint.Vir.DeclSnippet.ManualDeclChunk)
-    (recordKey : String)
-    (mathFn : @& Lean.Vir.Js.Any) :
-    Lean.Vir.React.ReactM (Lean.Vir.Js.Nullable Lean.Vir.React.Node) := do
-  match ← VersoBlueprint.Vir.DeclSnippet.renderChunkDirect? chunk recordKey none none mathFn with
-  | some node => return Lean.Vir.Js.Nullable.ofJs node
-  | none => Lean.Vir.Js.Nullable.null
-
 /-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
 @[vir_export]

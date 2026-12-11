@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintRuntime.DeclSnippet
+import VersoBlueprint.Lib.HtmlId
 public import VersoCast.Manual
 public import VersoCast.Manual.Codec
 public import VersoCast.Highlighting
@@ -15,12 +16,12 @@ public import Vir.ProofWidgets.Jsx
 
 /-!
 Browser-side React renderer for Blueprint external declaration snippets over
-`VersoCast.Manual` and `VersoCast.Highlighting.renderExport`.
+`VersoCast.Manual` and `VersoCast.Highlighting.Highlighter`.
 
 Consumes revisioned `ManualDeclChunk` payloads decoded via VIR `json-safe-v1`
 and renders them directly into React nodes using Blueprint's existing CSS
-classes, VersoCast's zero-specificity `:where()` stylesheet, and the site's
-project-scoped KaTeX leaf (`createMathComponent`).
+classes, VersoCast's zero-specificity `:where()` stylesheet, VersoCast token
+hovers (`Highlighter.codeExport`), and the site's project-scoped KaTeX leaf.
 -/
 
 public section
@@ -40,40 +41,13 @@ abbrev ManualDeclSection := DeclSection (Verso.Doc.Block Verso.Genre.Manual)
 abbrev ManualDeclSnippet := DeclSnippet (Verso.Doc.Block Verso.Genre.Manual)
 abbrev ManualDeclChunk := DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
 
-/-- Occurrence-specific status badge passed as a typed React prop (no HTML slot splicing). -/
-structure DeclHeaderBadge where
-  className : String
-  markSuffix : String
-  symbol : String
-  title : String
-deriving Repr, Inhabited, DecidableEq
-
-/-- Occurrence-specific source origin link passed as a typed React prop. -/
-structure DeclHeaderOrigin where
-  origin : String := "source"
-  text : String
-  href? : Option String := none
-deriving Repr, Inhabited, DecidableEq
-
-/-- Effective presentation kind/keyword respecting `#549` body-hidden recovery. -/
-private def presentationOf (snippet : ManualDeclSnippet) : String × String × String :=
-  let effectiveKind := snippet.originalKind?.getD snippet.declKind
-  let safetyPrefix :=
-    if snippet.modifiers.contains .«unsafe» then "unsafe "
-    else if snippet.modifiers.contains .«partial» then "partial "
-    else ""
-  match effectiveKind with
-  | .«theorem» => ("theorem", "theorem", "theorem")
-  | .«abbrev» => ("def abbrev", "abbrev", s!"{safetyPrefix}abbrev")
-  | .«def» => ("def", "def", s!"{safetyPrefix}def")
-  | .«opaque» => ("opaque", "opaque", "opaque")
-  | .«axiom» => ("axiom", "axiom", "axiom")
-  | .«structure» => ("structure", "structure", "structure")
-  | .«class» => ("class", "class", "class")
-  | .«inductive» => ("inductive", "inductive", "inductive")
-  | .ctor => ("constructor", "constructor", "constructor")
-  | .recursor => ("recursor", "recursor", "recursor")
-  | .primitive => ("primitive", "primitive", "primitive")
+/-- Cached page-level `VersoCast` rendering context so `Styles`, `Highlighter`,
+and `Manual` renderers keep one stable React component identity across popup updates. -/
+structure CastRenderState where
+  styles : VersoCast.Renderer.Styles
+  highlighter : VersoCast.Highlighting.Highlighter
+  renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual
+  mathFn : Js.Any
 
 private def renderCastStylesheet (styles : VersoCast.Renderer.Styles) : ReactM Node := do
   let props ← Js.Object.empty
@@ -89,13 +63,13 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   | _ => none
 
 /-- Extend `VersoCast.Manual.createRenderers` with Blueprint docstring inline
-extensions (`bpMath`, `bpExternalImage`, and `Informal.Inline.informal`) and
-the project's KaTeX math leaf. -/
+extensions (`bpMath`, `bpExternalImage`, and `Informal.Inline.informal`),
+token hovers (`hooks := some {}`), and the project's KaTeX math leaf. -/
 def createBlueprintManualRenderers
     (styles : VersoCast.Renderer.Styles)
     (mathComponent? : Option (FunctionComponent Props)) :
     ReactM (VersoCast.Renderer.Renderers Verso.Genre.Manual) := do
-  let base ← VersoCast.Manual.createRenderers styles
+  let base ← VersoCast.Manual.createRenderers styles (hooks := some {})
   return { base with
     mathComponent?
     renderInline? := fun key ext children => do
@@ -131,29 +105,50 @@ def createBlueprintManualRenderers
         base.renderInline? key ext children
   }
 
+def optionalMathComponent (mathFn : @& Js.Any) : RuntimeM (Option (FunctionComponent Props)) := do
+  if ← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs mathFn) then
+    return none
+  if (Js.Nullable.ofJs mathFn).isNull then
+    return none
+  return some (JsHandleView.unsafeCast mathFn)
+
+private def getOrCreateCastState
+    (stateRef : RuntimeRef (Option CastRenderState))
+    (mathFn : @& Js.Any) : ReactM CastRenderState := do
+  if let some existing ← stateRef.get then
+    if ← Js.strictEqual existing.mathFn mathFn then
+      return existing
+  let styles ← VersoCast.Renderer.Styles.create
+  let highlighter ← VersoCast.Highlighting.Highlighter.create {}
+  let mathComponent? ← optionalMathComponent mathFn
+  let renderers ← createBlueprintManualRenderers styles mathComponent?
+  let state : CastRenderState := { styles, highlighter, renderers, mathFn }
+  stateRef.set (some state)
+  return state
+
 private def renderSignaturePre
+    (highlighter : VersoCast.Highlighting.Highlighter)
     (exports : DenseSubVersoExport)
     (keywordText : String)
     (codeRoot : Nat)
     (key : String) : ReactM Node := do
-  let highlighted ← match ← VersoCast.Highlighting.renderExport exports.tokens exports.code codeRoot s!"{key}:hl" with
+  let highlighted ← match ← highlighter.codeExport exports.tokens exports.code codeRoot (some s!"{key}:hl") with
     | some node => pure node
-    | none => Node.text (← js#"")
+    | none => jsx%{<code key={← JsValue.ofString s!"{key}:hl"} className="hl lean"></code>}
   jsx%{
     <pre key={← JsValue.ofString key} className="bp_external_decl_signature signature hl lean block">
-      <code className="hl lean">
-        <span className="keyword token">{ProofWidgets.Html.text keywordText}</span>
-        {ProofWidgets.Html.text " "}
-        {pure highlighted}
-      </code>
+      <span key="kw" className="keyword token">{ProofWidgets.Html.text keywordText}</span>
+      {ProofWidgets.Html.text " "}
+      {pure highlighted}
     </pre>
   }
 
 private def renderSignatureWrap
+    (highlighter : VersoCast.Highlighting.Highlighter)
     (exports : DenseSubVersoExport)
     (keywordText : String)
     (snippet : ManualDeclSnippet) : ReactM Node := do
-  let wide ← renderSignaturePre exports keywordText snippet.signatureWide "sig-wide"
+  let wide ← renderSignaturePre highlighter exports keywordText snippet.signatureWide "sig-wide"
   match snippet.signatureNarrow? with
   | none =>
     jsx%{
@@ -162,7 +157,7 @@ private def renderSignatureWrap
       </div>
     }
   | some narrowId =>
-    let narrow ← renderSignaturePre exports keywordText narrowId "sig-narrow"
+    let narrow ← renderSignaturePre highlighter exports keywordText narrowId "sig-narrow"
     jsx%{
       <div key="sig" className="bp_external_decl_signature_wrap">
         <div key="wide" className="wide-only">{pure wide}</div>
@@ -214,20 +209,19 @@ private def renderDocBlocks?
     return some (← jsx%{<div key={← JsValue.ofString key} className="docstring">{pure body}</div>})
 
 private def renderMember
-    (styles : VersoCast.Renderer.Styles)
-    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+    (cast : CastRenderState)
     (exports : DenseSubVersoExport)
     (sectionKind : DeclSectionKind)
     (key : String)
     (member : ManualDeclMember) : ReactM Node := do
-  let sigNode ← match ← VersoCast.Highlighting.renderExport exports.tokens exports.code member.signature s!"{key}:sig" with
+  let sigNode ← match ← cast.highlighter.codeExport exports.tokens exports.code member.signature (some s!"{key}:sig") with
     | some node => pure node
-    | none => Node.text (← JsValue.ofString member.name)
-  let docs? ← renderDocBlocks? styles renderers s!"{key}:docs" member.docstring? (wrapDocs := true)
+    | none => jsx%{<code key={← JsValue.ofString s!"{key}:sig"} className="hl lean">{ProofWidgets.Html.text member.name}</code>}
+  let docs? ← renderDocBlocks? cast.styles cast.renderers s!"{key}:docs" member.docstring? (wrapDocs := true)
   match sectionKind with
   | .constructors =>
     let mut children : Array Node := #[
-      ← jsx%{<pre key="sig" className="name-and-type hl lean"><code className="hl lean">{pure sigNode}</code></pre>}
+      ← jsx%{<pre key="sig" className="name-and-type hl lean">{pure sigNode}</pre>}
     ]
     if let some docs := docs? then children := children.push docs
     jsx%{<div key={← JsValue.ofString key} className="constructor">{Js.Array.ofArray children}</div>}
@@ -241,7 +235,7 @@ private def renderMember
     let mut sigChildren := visNodes
     sigChildren := sigChildren.push sigNode
     let mut children : Array Node := #[
-      ← jsx%{<pre key="sig" className="name-and-type hl lean"><code className="hl lean">{Js.Array.ofArray sigChildren}</code></pre>}
+      ← jsx%{<pre key="sig" className="name-and-type hl lean">{Js.Array.ofArray sigChildren}</pre>}
     ]
     if !member.inheritedFrom.isEmpty then
       let parentItems ← member.inheritedFrom.mapIdxM fun idx parent => do
@@ -256,31 +250,30 @@ private def renderMember
     jsx%{<section key={← JsValue.ofString key} className="subdocs">{Js.Array.ofArray children}</section>}
 
 private def renderSection
-    (styles : VersoCast.Renderer.Styles)
-    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+    (cast : CastRenderState)
     (exports : DenseSubVersoExport)
     (decl : String)
-    (idx : Nat)
+    (rowIdx idx : Nat)
     (sec : ManualDeclSection) : ReactM (Option Node) := do
   let key := s!"sec:{idx}"
-  let labelId := s!"bp-decl-sec-{decl}-{idx}"
+  let labelId := Informal.HtmlId.prefixed "bp-popup-decl-section" s!"{decl}:{sec.label}:{rowIdx}:{idx}"
   let mut rows : Array Node := #[]
   if !sec.parents.isEmpty then
     let mut parentItems : Array Node := #[]
     for pIdx in [:sec.parents.size] do
       let rootId := sec.parents[pIdx]!
-      let parentNode ← match ← VersoCast.Highlighting.renderExport exports.tokens exports.code rootId s!"{key}:parent:{pIdx}" with
+      let parentNode ← match ← cast.highlighter.codeExport exports.tokens exports.code rootId (some s!"{key}:parent:{pIdx}") with
         | some node => pure node
-        | none => Node.text (← js#"")
+        | none => jsx%{<code key={← JsValue.ofString s!"{key}:parent:{pIdx}"} className="hl lean inline"></code>}
       parentItems := parentItems.push (← jsx%{
         <li key={← JsValue.ofString s!"parent:{pIdx}"}>
-          <code className="hl lean inline">{pure parentNode}</code>
+          {pure parentNode}
         </li>
       })
     rows := rows.push (← jsx%{<ul key="extends" className="extends">{Js.Array.ofArray parentItems}</ul>})
   for mIdx in [:sec.members.size] do
     let m := sec.members[mIdx]!
-    rows := rows.push (← renderMember styles renderers exports sec.kind s!"{key}:m:{mIdx}" m)
+    rows := rows.push (← renderMember cast exports sec.kind s!"{key}:m:{mIdx}" m)
   if rows.isEmpty then return none
   let groupProps ← js%{
     "key" := (← JsValue.ofString key),
@@ -296,32 +289,32 @@ private def renderSection
   })
 
 /-- Render one `ManualDeclSnippet` as a host-neutral React node using Blueprint's
-CSS classes and `VersoCast` (`renderExport` + `Manual` + hoisted `:where()` sheet). -/
+CSS classes and `VersoCast` (`Highlighter.codeExport` + `Manual` + `:where()` sheet). -/
 def renderDeclSnippet
-    (styles : VersoCast.Renderer.Styles)
-    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+    (cast : CastRenderState)
     (exports : DenseSubVersoExport)
     (snippet : ManualDeclSnippet)
+    (rowIdx : Nat := 0)
     (badge? : Option DeclHeaderBadge := none)
     (origin? : Option DeclHeaderOrigin := none)
     (includeStylesheet : Bool := true) : ReactM Node := do
-  let (kindClass, kindMarker, keywordText) := presentationOf snippet
-  let sigWrap ← renderSignatureWrap exports keywordText snippet
+  let pres := snippet.presentation
+  let sigWrap ← renderSignatureWrap cast.highlighter exports pres.keywordText snippet
   let mut endChildren : Array Node := #[]
   if let some badgeNode ← renderBadge? badge? then
     endChildren := endChildren.push badgeNode
   if let some originNode ← renderOrigin? origin? then
     endChildren := endChildren.push originNode
   let mut bodyChildren : Array Node := #[]
-  if let some docNode ← renderDocBlocks? styles renderers "doc" snippet.docstring? (wrapDocs := false) then
+  if let some docNode ← renderDocBlocks? cast.styles cast.renderers "doc" snippet.docstring? (wrapDocs := false) then
     bodyChildren := bodyChildren.push docNode
   for idx in [:snippet.sections.size] do
-    if let some secNode ← renderSection styles renderers exports snippet.decl idx snippet.sections[idx]! then
+    if let some secNode ← renderSection cast exports snippet.decl rowIdx idx snippet.sections[idx]! then
       bodyChildren := bodyChildren.push secNode
   let rootProps ← js%{
-    "className" := (← JsValue.ofString s!"declaration decl {kindClass}"),
+    "className" := (← JsValue.ofString s!"declaration decl {pres.kindClass}"),
     "data-decl" := (← JsValue.ofString snippet.decl),
-    "data-kind" := (← JsValue.ofString kindMarker)
+    "data-kind" := (← JsValue.ofString pres.kindMarker)
   }
   let lineNode ← jsx%{
     <div key="line" className="bp_external_decl_line">
@@ -334,29 +327,19 @@ def renderDeclSnippet
   }
   let mut rootChildren : Array Node := #[]
   if includeStylesheet then
-    rootChildren := rootChildren.push (← renderCastStylesheet styles)
+    rootChildren := rootChildren.push (← renderCastStylesheet cast.styles)
   rootChildren := rootChildren.push lineNode
   rootChildren := rootChildren.push bodyNode
   jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
 
-/-- One item in a declaration-snippet popup list (rendered snippet, missing declaration,
-or render-error diagnostic). -/
+/-- One resolved item in a declaration-snippet popup list (rendered snippet with
+its decoded chunk handle, missing declaration, or render-error diagnostic). -/
 inductive DeclListSpec where
   | rendered (handle : Js.Any) (recordKey : String)
       (badge? : Option DeclHeaderBadge := none)
       (origin? : Option DeclHeaderOrigin := none)
   | missing (written : String)
   | renderError (written : String) (message : String) (sourceHref? : Option String := none)
-
-private def getOrCreateStyles
-    (stylesRef : RuntimeRef (Option VersoCast.Renderer.Styles)) :
-    ReactM VersoCast.Renderer.Styles := do
-  match ← stylesRef.get with
-  | some s => pure s
-  | none =>
-    let s ← VersoCast.Renderer.Styles.create
-    stylesRef.set (some s)
-    pure s
 
 /-- Look up a declaration record inside a `ManualDeclChunk` by canonical `recordKey`. -/
 def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
@@ -371,41 +354,16 @@ def toChunkHandle (chunk : ManualDeclChunk) : RuntimeM Js.Any :=
 def fromChunkHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
   LeanRef.fromJSL (JsHandleView.unsafeCast handle)
 
-def optionalMathComponent (mathFn : @& Js.Any) : RuntimeM (Option (FunctionComponent Props)) := do
-  if ← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs mathFn) then
-    return none
-  if (Js.Nullable.ofJs mathFn).isNull then
-    return none
-  return some (JsHandleView.unsafeCast mathFn)
-
-/-- Render one declaration from a cached `JSL ManualDeclChunk` handle into a React `Node`,
-using cached `VersoCast.Renderer.Styles` from `stylesRef`. -/
-def renderFromHandle?
-    (stylesRef : RuntimeRef (Option VersoCast.Renderer.Styles))
-    (handle : @& Js.Any)
-    (recordKey : String)
-    (badge? : Option DeclHeaderBadge := none)
-    (origin? : Option DeclHeaderOrigin := none)
-    (mathFn : @& Js.Any) : ReactM (Option Node) := do
-  let chunk ← fromChunkHandle handle
-  let some snippet := findRecord? chunk recordKey | return none
-  let styles ← getOrCreateStyles stylesRef
-  let mathComponent? ← optionalMathComponent mathFn
-  let renderers ← createBlueprintManualRenderers styles mathComponent?
-  return some (← renderDeclSnippet styles renderers chunk.exports snippet badge? origin?)
-
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
 VersoCast stylesheet and zero HTML string splicing. Returns `none` if any `.rendered` item's
 `recordKey` is missing from its chunk. -/
 def renderDeclListFromSpecs?
-    (stylesRef : RuntimeRef (Option VersoCast.Renderer.Styles))
+    (castStateRef : RuntimeRef (Option CastRenderState))
     (specs : Array DeclListSpec)
     (mathFn : @& Js.Any) : ReactM (Option Node) := do
   if specs.isEmpty then return none
-  let styles ← getOrCreateStyles stylesRef
-  let mathComponent? ← optionalMathComponent mathFn
-  let renderers ← createBlueprintManualRenderers styles mathComponent?
+  let cast ← getOrCreateCastState castStateRef mathFn
   let mut items : Array Node := #[]
   for h : idx in [:specs.size] do
     let key := s!"row:{idx}"
@@ -413,7 +371,7 @@ def renderDeclListFromSpecs?
     | .rendered handle recordKey badge? origin? =>
       let chunk ← fromChunkHandle handle
       let some snippet := findRecord? chunk recordKey | return none
-      let declNode ← renderDeclSnippet styles renderers chunk.exports snippet badge? origin?
+      let declNode ← renderDeclSnippet cast chunk.exports snippet idx badge? origin?
         (includeStylesheet := false)
       items := items.push (← jsx%{
         <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">
@@ -461,25 +419,12 @@ def renderDeclListFromSpecs?
           </div>
         </li>
       })
-  let sheet ← renderCastStylesheet styles
+  let sheet ← renderCastStylesheet cast.styles
   return some (← jsx%{
     <ul className="bp_code_hover_list bp_external_decl_list">
       {pure sheet}
       {Js.Array.ofArray items}
     </ul>
   })
-
-/-- Direct stateless render helper for SSR / browser / unit tests. -/
-def renderChunkDirect?
-    (chunk : ManualDeclChunk)
-    (recordKey : String)
-    (badge? : Option DeclHeaderBadge := none)
-    (origin? : Option DeclHeaderOrigin := none)
-    (mathFn : @& Js.Any) : ReactM (Option Node) := do
-  let some snippet := findRecord? chunk recordKey | return none
-  let styles ← VersoCast.Renderer.Styles.create
-  let mathComponent? ← optionalMathComponent mathFn
-  let renderers ← createBlueprintManualRenderers styles mathComponent?
-  return some (← renderDeclSnippet styles renderers chunk.exports snippet badge? origin?)
 
 end VersoBlueprint.Vir.DeclSnippet
