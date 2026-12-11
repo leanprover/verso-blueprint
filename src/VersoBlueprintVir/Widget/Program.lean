@@ -9,6 +9,7 @@ meta import Vir.Attributes
 public import VersoBlueprintVir.Widget.Renderer
 public import VersoBlueprintVir.Widget.GraphPanel
 public import VersoBlueprintVir.Widget.PreviewPanel
+public import VersoBlueprintVir.Widget.BlueprintPanel
 public import VersoCast.Debug
 public import Vir.React
 
@@ -26,6 +27,8 @@ open Lean.Vir Lean.Vir.React
 open scoped Lean.Vir.Js
 
 /-- Construct the reusable Lean/VIR Infoview widget shell once per runtime:
+- `blueprintPanel`: unified collapsible `Blueprint` panel (`Preview | Graph` tabs on `#doc` files,
+  `Graph` + `Blueprint Statement` card on plain `.lean` files)
 - `graphPanel`: `BlueprintGraph` React component (toolbar, cones, focus CSS, warnings)
 - `previewPanel`: live Cast Blueprint document preview React component
 - `decodePreview`: decodes `VersoCast.Manual.Preview.Server.DocumentReply` into `JSL PreviewSnapshot`
@@ -38,7 +41,9 @@ def createShell (mathFn : @& Js.Any) : RuntimeM Js.Object := do
   let debugPanel ← VersoCast.Debug.PanelFromJson
   let graphPanel ← createGraphPanel
   let previewPanel ← createPreviewPanel bridge debugPanel
+  let blueprintPanel ← createBlueprintPanel graphPanel previewPanel
   js%{
+    "blueprintPanel" := blueprintPanel,
     "graphPanel" := graphPanel,
     "previewPanel" := previewPanel,
     "decodePreview" := bridge.decode,

@@ -114,11 +114,26 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       PersistentArray.empty].toPArray')
   let synthMap := FileMap.ofString (String.ofList (List.replicate 120 'a'))
   let innerPos := synthMap.utf8PosToLspPos ⟨25⟩
+  let innerStopPos := synthMap.utf8PosToLspPos ⟨40⟩
   let outerPos := synthMap.utf8PosToLspPos ⟨5⟩
   unless Widget.findCursorLabel env nestedTree synthMap innerPos == some (Name.mkSimple "widget.inner") do
     throwError "Expected deepest nested NodeInfo to win inside inner syntax range"
+  unless Widget.findCursorLabel env nestedTree synthMap innerStopPos == some (Name.mkSimple "widget.inner") do
+    throwError "Expected inclusive stop boundary of inner syntax range to still resolve inner NodeInfo (revealLocation places cursor at range.end)"
   unless Widget.findCursorLabel env nestedTree synthMap outerPos == some (Name.mkSimple "widget.outer") do
     throwError "Expected outer NodeInfo to win outside inner syntax range"
+  unless Widget.publicNodeLabel (Name.mkSimple "widget.preview.main") == "widget.preview.main" do
+    throwError "Expected publicNodeLabel to preserve dotted label without guillemets"
+  unless Widget.publicNodeLabel (Name.mkSimple "a«b»c") == "a«b»c" do
+    throwError "Expected publicNodeLabel to preserve embedded guillemets inside label"
+  -- Verify cursor snapshot predicate: strict at interior command boundaries, inclusive at EOF
+  -- (so files without a trailing newline still resolve their final substantive snapshot).
+  unless !Widget.snapshotMatchesCursor ⟨100⟩ ⟨40⟩ ⟨40⟩ false &&
+      Widget.snapshotMatchesCursor ⟨100⟩ ⟨40⟩ ⟨80⟩ false do
+    throwError "Expected interior command boundary to skip previous snapshot and match current snapshot"
+  unless Widget.snapshotMatchesCursor ⟨100⟩ ⟨100⟩ ⟨100⟩ false &&
+      Widget.snapshotMatchesCursor ⟨100⟩ ⟨100⟩ ⟨100⟩ true do
+    throwError "Expected exact EOF without trailing newline to match the final substantive snapshot"
 
   -- Verify real `@[blueprint]` attribute elaboration emits a `Data.NodeInfo` leaf with `decl?`.
   let (_, attrTrees) ← withCapturedInfoTrees do

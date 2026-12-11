@@ -437,7 +437,7 @@ def createBlueprintPreviewRenderers
       else if ext.name == `Informal.Commands.Block.graph then
         let props ← attributes "blueprint-graph-placeholder" emptyStyle
         addClassName props "vbp-card-placeholder"
-        return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text "Blueprint dependency graph (live view in Blueprint Graph panel)"}</div>})
+        return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text "Blueprint dependency graph (live view in Graph tab)"}</div>})
       else if ext.name == `Informal.Commands.Block.summary then
         let props ← attributes "blueprint-summary-placeholder" emptyStyle
         addClassName props "vbp-card-placeholder"

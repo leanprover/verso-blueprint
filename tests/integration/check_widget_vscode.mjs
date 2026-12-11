@@ -1111,11 +1111,13 @@ export async function main(argv = process.argv.slice(2)) {
                   const text = document.body?.innerText ?? '';
                   const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
                   const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
-                  const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
+                  const hasPanel = Boolean(document.querySelector('.vbp-blueprint-panel, .vbp-live-graph-panel'));
+                  const hasPreviewArticle = Boolean(document.querySelector('.vbp-live-preview-panel [data-cast-preview] article'));
+                  const hasGraphTab = Boolean(document.querySelector('[role="tab"][data-vbp-tab="graph"]'));
                   const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
                     text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
                     text.includes('Imports are out of date');
-                  return { hasInfoview, hasPanel, nodes, warnings, snippet: text.slice(0, 600) };
+                  return { hasInfoview, hasPanel, hasPreviewArticle, hasGraphTab, nodes, warnings, snippet: text.slice(0, 600) };
                 })()`,
                 id,
                 probeBudget
@@ -1135,7 +1137,7 @@ export async function main(argv = process.argv.slice(2)) {
                     "Build the target first with scripts/lean-low-priority lake build."
                 );
               }
-              if (probe.nodes > 0) {
+              if (probe.nodes > 0 || (probe.hasPreviewArticle && probe.hasGraphTab)) {
                 infoview = client;
                 context = id;
                 break;
@@ -1228,8 +1230,42 @@ export async function main(argv = process.argv.slice(2)) {
       }
     }
 
-    // Allow d3-graphviz initial layout/centering to settle.
-    await sleep(1500);
+    const readActiveTab = () =>
+      infoview.eval(
+        `(() => {
+          const tabs = [...document.querySelectorAll('.vbp-blueprint-panel [role="tab"][data-vbp-tab]')].map(b => ({
+            tab: b.getAttribute('data-vbp-tab') ?? '',
+            label: b.textContent?.trim() ?? '',
+            selected: b.getAttribute('aria-selected') === 'true',
+          }));
+          return {
+            hasTabs: tabs.length > 0,
+            activeTab: tabs.find(t => t.selected)?.tab ?? null,
+            tabs,
+          };
+        })()`,
+        context
+      );
+
+    const clickBlueprintTab = async (targetTab) => {
+      const clicked = await infoview.eval(
+        `(() => {
+          const btn = document.querySelector('.vbp-blueprint-panel [role="tab"][data-vbp-tab=' + ${JSON.stringify(targetTab)} + ']');
+          if (!btn) return false;
+          btn.click();
+          return true;
+        })()`,
+        context
+      );
+      assert.ok(clicked, `expected Blueprint tab '${targetTab}' button to exist`);
+      const pollDeadline = performance.now() + 5000;
+      while (performance.now() < pollDeadline) {
+        const state = await readActiveTab();
+        if (state.activeTab === targetTab) return state;
+        await sleep(100);
+      }
+      assert.fail(`Blueprint tab '${targetTab}' did not become aria-selected="true" within 5s`);
+    };
 
     const readGraphState = () =>
       infoview.eval(
@@ -1258,7 +1294,10 @@ export async function main(argv = process.argv.slice(2)) {
             label: b.textContent?.trim() ?? '',
             pressed: b.getAttribute('aria-pressed'),
           }));
-          const summary = panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
+          const summary =
+            panel?.getAttribute('data-vbp-graph-summary')?.trim() ||
+            panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ||
+            '';
           const theme = panel?.querySelector('.vbp-live-graph-legend')?.getAttribute('data-vbp-theme') ?? '';
           const gTransform = document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? '';
           return { nodes, warnings, notes, errorTexts, hopButtons, summary, theme, gTransform };
@@ -1266,150 +1305,36 @@ export async function main(argv = process.argv.slice(2)) {
         context
       );
 
-    const initial = await readGraphState();
-    log("Initial graph state:", JSON.stringify({
-      nodeCount: initial.nodes.length,
-      summary: initial.summary,
-      theme: initial.theme,
-      warnings: initial.warnings,
-      notes: initial.notes,
-      errorTexts: initial.errorTexts,
-      hopButtons: initial.hopButtons,
-      sampleTitles: initial.nodes.slice(0, 10).map((n) => n.title),
-      sampleFills: initial.nodes.slice(0, 5).map((n) => n.fill),
-    }));
-    if (opts.theme !== null && initial.theme !== opts.theme) {
-      throw new Error(`Expected graph theme '${opts.theme}', got '${initial.theme}'`);
-    }
-
-    assert.ok(initial.nodes.length > 0, "at least one BlueprintGraph SVG node rendered");
-    assert.deepEqual(initial.errorTexts, [], "expected zero widget error messages");
-    assert.ok(
-      initial.nodes.every((n) => !n.href),
-      `expected zero href attributes on SVG nodes, found: ${JSON.stringify(initial.nodes.filter((n) => n.href))}`
-    );
-
-    if (!opts.allowWarnings) {
-      const hasDiskManifest = MANIFEST_REL_PATHS.some((rel) => existsSync(join(opts.workspace, rel)));
-      if (opts.noWarnings || hasDiskManifest) {
-        assert.deepEqual(initial.warnings, [], "expected zero Infoview p.warning banners");
-      } else {
-        const unexpectedWarnings = initial.warnings.filter(
-          (w) => !w.includes("Could not load generated Blueprint data")
-        );
-        assert.deepEqual(
-          unexpectedWarnings,
-          [],
-          `expected only the missing-manifest notice when no disk manifest exists, got: ${JSON.stringify(initial.warnings)}`
-        );
-      }
-    }
-
-    for (const expected of opts.expectNodes) {
-      const match = initial.nodes.find((n) => n.title.includes(expected));
-      assert.ok(
-        match,
-        `expected rendered SVG node matching '${expected}', found titles: ${JSON.stringify(initial.nodes.map((n) => n.title))}`
-      );
-    }
-
-    if (opts.checkHops) {
-      const labels = initial.hopButtons.map((b) => b.label);
-      for (const pill of ["1", "2", "3", "All"]) {
-        assert.ok(labels.includes(pill), `expected k-hop button '${pill}', found: ${JSON.stringify(labels)}`);
-      }
-      const summaryMatch = /\((\d+)\s*\/\s*(\d+)\s+nodes\)/.exec(initial.summary);
-      const totalNodesFromSummary = summaryMatch ? Number.parseInt(summaryMatch[2], 10) : null;
-
-      const hasExpectedNodes = (s) =>
-        opts.expectNodes.every((expected) => s.nodes.some((n) => n.title.includes(expected)));
-
-      const clickHopAndWait = async (targetPill, predicate, description) => {
-        assertLauncherRunning(launcher.state, `hop '${targetPill}'`);
-        const clickedPill = await infoview.eval(
-          `(() => {
-            const btn = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].find(
-              b => (b.textContent?.trim() ?? '') === ${JSON.stringify(targetPill)}
-            );
-            if (!btn) return false;
-            btn.click();
-            return true;
-          })()`,
-          context
-        );
-        assert.ok(clickedPill, `clicked k-hop button '${targetPill}'`);
-
-        let state = null;
-        const pollDeadline = performance.now() + 10000;
-        while (performance.now() < pollDeadline) {
-          assertLauncherRunning(launcher.state, `hop '${targetPill}' poll`);
-          await sleep(250);
-          state = await readGraphState();
-          const active = state.hopButtons
-            .filter((b) => b.pressed === "true")
-            .map((b) => b.label);
-          if (active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
-            log(`After clicking hop '${targetPill}':`, JSON.stringify({
-              nodes: state.nodes.length,
-              summary: state.summary,
-              active,
-            }));
-            return state;
-          }
+    const waitForGraphNodes = async () => {
+      let state = null;
+      const pollDeadline = performance.now() + Math.min(20000, remainingMs(deadlineMs));
+      while (performance.now() < pollDeadline) {
+        assertLauncherRunning(launcher.state, "wait for graph nodes");
+        state = await readGraphState();
+        if (state.nodes.length > 0) {
+          // Allow d3-graphviz initial layout/centering to settle.
+          await sleep(1500);
+          return readGraphState();
         }
-        assert.fail(
-          `Hop '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
-            nodes: state?.nodes.length,
-            titles: state?.nodes.map((n) => n.title),
-            summary: state?.summary,
-            errorTexts: state?.errorTexts,
-            active: state?.hopButtons.filter((b) => b.pressed === "true").map((b) => b.label),
-          })}`
-        );
-      };
+        await sleep(250);
+      }
+      return state ?? readGraphState();
+    };
 
-      await clickHopAndWait(
-        "1",
-        (s) =>
-          opts.usingDefaultFixture
-            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
-            : s.nodes.length > 0,
-        opts.usingDefaultFixture
-          ? `rendered ${initial.nodes.length} expected fixture nodes`
-          : "rendered >= 1 node"
-      );
-      await clickHopAndWait(
-        "3",
-        (s) =>
-          opts.usingDefaultFixture
-            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
-            : s.nodes.length > 0,
-        opts.usingDefaultFixture
-          ? `rendered ${initial.nodes.length} expected fixture nodes`
-          : "rendered >= 1 node"
-      );
-      await clickHopAndWait(
-        "All",
-        (s) =>
-          (totalNodesFromSummary !== null
-            ? s.nodes.length === totalNodesFromSummary
-            : s.nodes.length >= initial.nodes.length) && hasExpectedNodes(s),
-        totalNodesFromSummary !== null
-          ? `rendered all ${totalNodesFromSummary} nodes including expected fixture nodes`
-          : `rendered >= ${initial.nodes.length} nodes including expected nodes`
-      );
-      await clickHopAndWait(
-        "2",
-        (s) =>
-          (opts.usingDefaultFixture || totalNodesFromSummary !== null
-            ? s.nodes.length === initial.nodes.length
-            : s.nodes.length > 0) && hasExpectedNodes(s),
-        `returned to initial 2-hop count (${initial.nodes.length}) with expected nodes`
-      );
+    const initialTabState = await readActiveTab();
+    if (initialTabState.hasTabs) {
+      log("Initial Blueprint tabs:", JSON.stringify(initialTabState.tabs));
     }
 
     if (opts.checkPreview) {
       assertLauncherRunning(launcher.state, "cast preview");
+      if (initialTabState.hasTabs) {
+        assert.equal(
+          initialTabState.activeTab,
+          "preview",
+          `expected #doc file to default to 'preview' tab, got '${initialTabState.activeTab}'`,
+        );
+      }
       const readPreviewState = () =>
         infoview.eval(
           `(() => {
@@ -1577,6 +1502,154 @@ export async function main(argv = process.argv.slice(2)) {
       }
     }
 
+    // Switch to the Graph tab if a tabbed #doc panel is active on Preview.
+    const tabBeforeGraph = await readActiveTab();
+    if (tabBeforeGraph.hasTabs && tabBeforeGraph.activeTab !== "graph") {
+      await clickBlueprintTab("graph");
+    }
+
+    const initial = await waitForGraphNodes();
+    log("Initial graph state:", JSON.stringify({
+      nodeCount: initial.nodes.length,
+      summary: initial.summary,
+      theme: initial.theme,
+      warnings: initial.warnings,
+      notes: initial.notes,
+      errorTexts: initial.errorTexts,
+      hopButtons: initial.hopButtons,
+      sampleTitles: initial.nodes.slice(0, 10).map((n) => n.title),
+      sampleFills: initial.nodes.slice(0, 5).map((n) => n.fill),
+    }));
+    if (opts.theme !== null && initial.theme !== opts.theme) {
+      throw new Error(`Expected graph theme '${opts.theme}', got '${initial.theme}'`);
+    }
+
+    assert.ok(initial.nodes.length > 0, "at least one BlueprintGraph SVG node rendered");
+    assert.deepEqual(initial.errorTexts, [], "expected zero widget error messages");
+    assert.ok(
+      initial.nodes.every((n) => !n.href),
+      `expected zero href attributes on SVG nodes, found: ${JSON.stringify(initial.nodes.filter((n) => n.href))}`
+    );
+
+    if (!opts.allowWarnings) {
+      const hasDiskManifest = MANIFEST_REL_PATHS.some((rel) => existsSync(join(opts.workspace, rel)));
+      if (opts.noWarnings || hasDiskManifest) {
+        assert.deepEqual(initial.warnings, [], "expected zero Infoview p.warning banners");
+      } else {
+        const unexpectedWarnings = initial.warnings.filter(
+          (w) => !w.includes("Could not load generated Blueprint data")
+        );
+        assert.deepEqual(
+          unexpectedWarnings,
+          [],
+          `expected only the missing-manifest notice when no disk manifest exists, got: ${JSON.stringify(initial.warnings)}`
+        );
+      }
+    }
+
+    for (const expected of opts.expectNodes) {
+      const match = initial.nodes.find((n) => n.title.includes(expected));
+      assert.ok(
+        match,
+        `expected rendered SVG node matching '${expected}', found titles: ${JSON.stringify(initial.nodes.map((n) => n.title))}`
+      );
+    }
+
+    if (opts.checkHops) {
+      const labels = initial.hopButtons.map((b) => b.label);
+      for (const pill of ["1", "2", "3", "All"]) {
+        assert.ok(labels.includes(pill), `expected k-hop button '${pill}', found: ${JSON.stringify(labels)}`);
+      }
+      const summaryMatch = /\((\d+)\s*\/\s*(\d+)\s+nodes\)/.exec(initial.summary);
+      const totalNodesFromSummary = summaryMatch ? Number.parseInt(summaryMatch[2], 10) : null;
+
+      const hasExpectedNodes = (s) =>
+        opts.expectNodes.every((expected) => s.nodes.some((n) => n.title.includes(expected)));
+
+      const clickHopAndWait = async (targetPill, predicate, description) => {
+        assertLauncherRunning(launcher.state, `hop '${targetPill}'`);
+        const clickedPill = await infoview.eval(
+          `(() => {
+            const btn = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].find(
+              b => (b.textContent?.trim() ?? '') === ${JSON.stringify(targetPill)}
+            );
+            if (!btn) return false;
+            btn.click();
+            return true;
+          })()`,
+          context
+        );
+        assert.ok(clickedPill, `clicked k-hop button '${targetPill}'`);
+
+        let state = null;
+        const pollDeadline = performance.now() + 10000;
+        while (performance.now() < pollDeadline) {
+          assertLauncherRunning(launcher.state, `hop '${targetPill}' poll`);
+          await sleep(250);
+          state = await readGraphState();
+          const active = state.hopButtons
+            .filter((b) => b.pressed === "true")
+            .map((b) => b.label);
+          if (active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
+            log(`After clicking hop '${targetPill}':`, JSON.stringify({
+              nodes: state.nodes.length,
+              summary: state.summary,
+              active,
+            }));
+            return state;
+          }
+        }
+        assert.fail(
+          `Hop '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
+            nodes: state?.nodes.length,
+            titles: state?.nodes.map((n) => n.title),
+            summary: state?.summary,
+            errorTexts: state?.errorTexts,
+            active: state?.hopButtons.filter((b) => b.pressed === "true").map((b) => b.label),
+          })}`
+        );
+      };
+
+      await clickHopAndWait(
+        "1",
+        (s) =>
+          opts.usingDefaultFixture
+            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
+            : s.nodes.length > 0,
+        opts.usingDefaultFixture
+          ? `rendered ${initial.nodes.length} expected fixture nodes`
+          : "rendered >= 1 node"
+      );
+      await clickHopAndWait(
+        "3",
+        (s) =>
+          opts.usingDefaultFixture
+            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
+            : s.nodes.length > 0,
+        opts.usingDefaultFixture
+          ? `rendered ${initial.nodes.length} expected fixture nodes`
+          : "rendered >= 1 node"
+      );
+      await clickHopAndWait(
+        "All",
+        (s) =>
+          (totalNodesFromSummary !== null
+            ? s.nodes.length === totalNodesFromSummary
+            : s.nodes.length >= initial.nodes.length) && hasExpectedNodes(s),
+        totalNodesFromSummary !== null
+          ? `rendered all ${totalNodesFromSummary} nodes including expected fixture nodes`
+          : `rendered >= ${initial.nodes.length} nodes including expected nodes`
+      );
+      await clickHopAndWait(
+        "2",
+        (s) =>
+          (opts.usingDefaultFixture || totalNodesFromSummary !== null
+            ? s.nodes.length === initial.nodes.length
+            : s.nodes.length > 0) && hasExpectedNodes(s),
+        `returned to initial 2-hop count (${initial.nodes.length}) with expected nodes`
+      );
+    }
+
     if (opts.clickNode !== null) {
       assertLauncherRunning(launcher.state, "click-to-jump");
       const currentState = await readGraphState();
@@ -1651,6 +1724,109 @@ export async function main(argv = process.argv.slice(2)) {
         context
       );
       log("Graph transform before -> after click:", initial.gTransform, "->", gTransformAfter);
+    }
+
+    // Verify Graph -> Preview linking on the default `#doc` preview fixture:
+    // clicking a graph node whose statement card lives in the current `#doc` preview
+    // switches back to the Preview tab, highlights the card (even after editor cursor sync),
+    // jumps the editor to its theorem line, and returning to Graph focuses that node.
+    if (opts.checkPreview && opts.usingDefaultFixture) {
+      assertLauncherRunning(launcher.state, "graph-to-preview link");
+      const tabBeforeLink = await readActiveTab();
+      if (tabBeforeLink.hasTabs && tabBeforeLink.activeTab !== "graph") {
+        await clickBlueprintTab("graph");
+        await waitForGraphNodes();
+      }
+      const clickedMain = await infoview.eval(
+        `(() => {
+          const g = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].find(
+            el => (el.querySelector('title')?.textContent ?? '').includes('widget.preview.main')
+          );
+          if (!g) return false;
+          g.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          return true;
+        })()`,
+        context
+      );
+      assert.ok(clickedMain, "dispatched click on graph node 'widget.preview.main'");
+      let linked = null;
+      const linkDeadline = performance.now() + 6000;
+      while (performance.now() < linkDeadline) {
+        linked = await infoview.eval(
+          `(() => {
+            const tab = document.querySelector('.vbp-blueprint-panel [role="tab"][data-vbp-tab="preview"]');
+            const card = [...document.querySelectorAll('.vbp-live-preview-panel [data-bp-label]')].find(
+              el => el.getAttribute('data-bp-label') === 'widget.preview.main' && el.classList.contains('vbp-card-statement')
+            );
+            const boxShadow = card ? getComputedStyle(card).boxShadow : 'none';
+            return {
+              previewSelected: tab?.getAttribute('aria-selected') === 'true',
+              linked: card?.getAttribute('data-vbp-linked') === 'true',
+              hasHighlightStyle: boxShadow !== '' && boxShadow !== 'none',
+            };
+          })()`,
+          context
+        );
+        if (linked.previewSelected && linked.linked && linked.hasHighlightStyle) break;
+        await sleep(100);
+      }
+      log("Graph -> Preview link state:", JSON.stringify(linked));
+      assert.ok(linked?.previewSelected, "expected clicking local #doc graph node to switch to Preview tab");
+      assert.ok(linked?.linked, "expected target preview statement card to be highlighted (data-vbp-linked='true')");
+      assert.ok(linked?.hasHighlightStyle, "expected target preview card to have visible linked highlight styling");
+
+      // Wait for editor cursor sync (~700ms) and verify highlight styling survives React re-render
+      // AND editor jumped to `:::theorem "widget.preview.main"` (lines 22-24).
+      await sleep(700);
+      const afterSync = await infoview.eval(
+        `(() => {
+          const card = [...document.querySelectorAll('.vbp-live-preview-panel [data-bp-label]')].find(
+            el => el.getAttribute('data-bp-label') === 'widget.preview.main' && el.classList.contains('vbp-card-statement')
+          );
+          const boxShadow = card ? getComputedStyle(card).boxShadow : 'none';
+          const summaryMeta = document.querySelector('.vbp-blueprint-summary-meta')?.textContent?.trim() ?? '';
+          return {
+            linked: card?.getAttribute('data-vbp-linked') === 'true',
+            hasHighlightStyle: boxShadow !== '' && boxShadow !== 'none',
+            summaryMeta,
+          };
+        })()`,
+        context
+      );
+      const linkedSel = await workbench.eval("document.getElementById('status.editor.selection')?.innerText ?? ''");
+      log("After cursor sync:", JSON.stringify({ ...afterSync, linkedSel }));
+      assert.ok(afterSync.linked && afterSync.hasHighlightStyle, "expected linked card highlight to survive editor cursor sync");
+      assert.match(linkedSel, /^Ln (22|23|24),/, `expected editor cursor on widget.preview.main (Ln 22-24), got '${linkedSel}'`);
+      assert.match(afterSync.summaryMeta, /widget\.preview\.main/, `expected Blueprint focus to update to widget.preview.main after reveal, got '${afterSync.summaryMeta}'`);
+
+      // Switch back to Graph and verify Graph -> Preview -> Graph restores focus & SVG highlight on `widget.preview.main`.
+      await clickBlueprintTab("graph");
+      await waitForGraphNodes();
+      const restoredGraph = await infoview.eval(
+        `(() => {
+          const focusText = document.querySelector('.vbp-live-graph-focus')?.textContent?.trim() ?? '';
+          const styleText = [...document.querySelectorAll('.vbp-live-graph-panel style')].map(s => s.textContent ?? '').join('\\n');
+          const graphBox = document.querySelector('.vbp-live-graph-panel .vbp-live-graph');
+          const panelId = graphBox?.getAttribute('id') ?? '';
+          const mainNode = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].find(
+            el => (el.querySelector('title')?.textContent ?? '').includes('widget.preview.main')
+          );
+          const mainId = mainNode?.getAttribute('id') ?? '';
+          const filter = mainNode ? getComputedStyle(mainNode).filter : 'none';
+          return {
+            focusText,
+            panelId,
+            mainId,
+            filter,
+            focusedInCss: Boolean(panelId && mainId) && styleText.includes('#' + panelId + ' svg g.node#' + mainId),
+          };
+        })()`,
+        context
+      );
+      log("Restored Graph focus after Graph -> Preview -> Graph:", JSON.stringify(restoredGraph));
+      assert.match(restoredGraph.focusText, /widget\.preview\.main/, `expected Graph focus pill on widget.preview.main, got '${restoredGraph.focusText}'`);
+      assert.ok(restoredGraph.focusedInCss, `expected panel-scoped focus CSS '#${restoredGraph.panelId} svg g.node#${restoredGraph.mainId}'`);
+      assert.match(restoredGraph.filter, /drop-shadow/, `expected computed drop-shadow filter on focused node, got '${restoredGraph.filter}'`);
     }
 
     const finalState = await readGraphState();
