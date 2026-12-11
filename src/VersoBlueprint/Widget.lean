@@ -12,11 +12,17 @@ import ProofWidgets.Component.Maximizable
 import Verso.Doc.Concrete
 import Verso.Doc.Name
 import VersoManual.Basic
+import VersoBlueprintRuntime.BlockHeader
 import VersoBlueprint.Data
+import VersoBlueprint.Docstring.Compiled
+import VersoBlueprint.Docstring.Manual
 import VersoBlueprint.Environment
 import VersoBlueprint.Graph
+import VersoBlueprint.Informal.Block.Render
+import VersoBlueprint.Informal.ExternalCode
 import VersoBlueprint.Macros
 import VersoBlueprint.PreviewManifest
+import VersoBlueprint.ProvedStatus
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprintVir.Widget.Resources
 import Vir.Resources.Validate
@@ -26,6 +32,12 @@ namespace Informal.Widget
 open Lean Elab Command Server
 open ProofWidgets
 open Informal Data Environment
+
+deriving instance Lean.ToJson, Lean.FromJson for
+  VersoBlueprint.BlockHeader.BlockKind,
+  VersoBlueprint.BlockHeader.BlockHeaderLocation,
+  VersoBlueprint.BlockHeader.BlockHeaderDecl,
+  VersoBlueprint.BlockHeader.BlockHeader
 
 register_option verso.blueprint.widget : Bool := {
   defValue := true
@@ -76,15 +88,15 @@ def declarationRanges? (env : Lean.Environment) (decl : Name) : Option Declarati
   Lean.declRangeExt.find? (level := .exported) env decl <|>
     Lean.declRangeExt.find? (level := .server) env decl
 
-/-- Resolve the Blueprint node label under the cursor from InfoTree entries and declaration ranges. -/
-def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
-    (fileMap : FileMap) (lspPos : Lsp.Position) : Option Name :=
+private def findCursorLabelCore (env : Lean.Environment) (infoTree : Elab.InfoTree)
+    (fileMap : FileMap) (lspPos : Lsp.Position) (requireDecl : Bool) : Option Name :=
   let utf8Pos := fileMap.lspPosToUtf8Pos lspPos
   let nodeAtSyntax? :=
     (infoTree.deepestNodes fun _ctxt info _arr =>
       match info with
       | .ofCustomInfo ⟨stx, data⟩ => do
         let nodeInfo ← data.get? Data.NodeInfo
+        guard (!requireDecl || nodeInfo.decl?.isSome)
         guard (stx.getRange?.map (·.contains utf8Pos) |>.getD false)
         pure nodeInfo
       | _ => none).head?
@@ -102,6 +114,17 @@ def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
         pure nodeInfo
       | _ => none).head?
   (nodeAtSyntax? <|> nodeAtDeclaration?).map (·.label)
+
+/-- Resolve the Blueprint node label under the cursor from InfoTree entries and declaration ranges. -/
+def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
+    (fileMap : FileMap) (lspPos : Lsp.Position) : Option Name :=
+  findCursorLabelCore env infoTree fileMap lspPos (requireDecl := false)
+
+/-- Resolve the Blueprint node label for a Lean declaration (`@[blueprint]`) under the cursor,
+requiring declaration-bearing `NodeInfo` so non-canonical `#docs` directives stay excluded. -/
+def findCursorDeclLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
+    (fileMap : FileMap) (lspPos : Lsp.Position) : Option Name :=
+  findCursorLabelCore env infoTree fileMap lspPos (requireDecl := true)
 
 /-- Convert a recorded source location path into a canonical `file://` document URI. -/
 def sourceLocationToUri (srcLoc : Informal.Data.SourceLocation) : IO Lsp.DocumentUri := do
@@ -152,6 +175,11 @@ structure DiskGraphSnapshot where
   model : Informal.Graph.GraphModel := {}
   locationsByKey : Std.HashMap String Informal.Data.SourceLocation := {}
   locationsByLabel : Std.HashMap Name Informal.Data.SourceLocation := {}
+  statementLocationsByLabel : Std.HashMap Name Informal.Data.SourceLocation := {}
+  numbersByLabel : Std.HashMap Name String := {}
+  captionsByLabel : Std.HashMap Name String := {}
+  kindsByLabel : Std.HashMap Name Informal.Data.NodeKind := {}
+  texPrelude : String := ""
 deriving Inhabited
 
 def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :=
@@ -164,13 +192,37 @@ def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
+  let statementLocationsByLabel := file.previews.foldl (init := {}) fun acc entry =>
+    if entry.targetKind == .block && entry.facet == .statement && !acc.contains entry.label then
+      match entry.sourceLocation.location with
+      | some loc => acc.insert entry.label loc
+      | none => acc
+    else
+      acc
+  let numbersByLabel := file.nodes.foldl (init := {}) fun acc row =>
+    match (index.primaryEntry? row).bind (·.displayLabel) with
+    | some display =>
+      let trimmed := display.trimAscii.toString
+      if trimmed.isEmpty then acc else acc.insert row.label trimmed
+    | none => acc
+  let captionsByLabel := file.nodes.foldl (init := {}) fun acc row =>
+    match (index.primaryEntry? row).bind (·.displayCaption) with
+    | some cap =>
+      let trimmed := cap.trimAscii.toString
+      if trimmed.isEmpty then acc else acc.insert row.label trimmed
+    | none => acc
+  let kindsByLabel := file.nodes.foldl (init := {}) fun acc row =>
+    match (index.primaryEntry? row).bind (·.kind) <|> row.bodyless.bind (·.kind) with
+    | some kind => acc.insert row.label kind
+    | none => acc
   let model :=
     match file.graphs with
     | #[single] =>
       let m := single.toModel
       if m.nodes.isEmpty then file.toGraphModel else m
     | _ => file.toGraphModel
-  { model, locationsByKey, locationsByLabel }
+  { model, locationsByKey, locationsByLabel, statementLocationsByLabel, numbersByLabel,
+    captionsByLabel, kindsByLabel, texPrelude := file.texPrelude }
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
 def diskSourceLocation? (disk : DiskGraphSnapshot)
@@ -321,6 +373,7 @@ structure CursorInfo where
   label : Option Name := none
   svgId : Option String := none
   docVersion : Nat := 0
+  snapEndPos : Nat := 0
   enabled : Bool := true
 deriving FromJson, ToJson
 
@@ -479,7 +532,9 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
       else
         none
     let svgId := label.map Informal.Graph.graphNodeSvgId
-    RequestM.asTask (pure { label, svgId, docVersion := doc.meta.version, enabled })
+    RequestM.asTask (pure {
+      label, svgId, docVersion := doc.meta.version, snapEndPos := snapHere.endPos.byteIdx, enabled
+    })
 
 /-- Document-level graph RPC: returns a k-hop or full graph view from the cached merged model. -/
 @[server_rpc_method]
@@ -586,9 +641,27 @@ structure PreviewDocumentReply where
   version : Nat := 0
   documentJson : String := ""
   sourceMapJson : String := ""
+  nodeHeadersJson : String := "[]"
   texPrelude : String := ""
   hasErrors : Bool := false
   timing : Array PreviewTimingPhase := #[]
+deriving FromJson, ToJson
+
+/-- Parameters for the cursor-local Blueprint statement card RPC (plain `.lean` files). -/
+structure CursorCardParams where
+  pos : Lsp.Position
+  label : Name
+  expectedVersion? : Option Nat := none
+deriving FromJson, ToJson
+
+/-- Live Blueprint statement card reply for a `@[blueprint]` declaration in a plain `.lean` file. -/
+structure CursorCardReply where
+  found : Bool := false
+  uri : Lsp.DocumentUri := ""
+  version : Nat := 0
+  headerJson : String := ""
+  statementDocumentJson : Option String := none
+  texPrelude : String := ""
 deriving FromJson, ToJson
 
 private def base64Byte (n : Nat) : UInt8 :=
@@ -753,6 +826,412 @@ def BlueprintWidget.virBundle (_params : Json) : RequestM (RequestTask VirWidget
         return bundle
       | .error err => throw ⟨.internalError, err⟩
 
+private def filePathToUri (pathStr : String) : IO Lsp.DocumentUri := do
+  let path : System.FilePath := pathStr
+  let absPath ←
+    if path.isAbsolute then
+      pure path
+    else
+      pure ((← IO.currentDir) / path)
+  return System.Uri.pathToUri absPath.normalize
+
+/-- Remap a recorded `SourceLocation` into the active checkout when possible:
+1. Prefer `Lean.Server.documentUriFromModule?` for an explicit `moduleName?` (e.g. from live
+   inventory/document metadata).
+2. Otherwise, if `srcLoc.path` points outside `IO.currentDir` (for instance, a manifest built in
+   another worktree), check longest-to-shortest relative path suffixes under `IO.currentDir`.
+3. Fall back to the canonical `file://` URI for `srcLoc.path`. -/
+private def resolveActiveSourceUri (srcLoc : Informal.Data.SourceLocation)
+    (moduleName? : Option Name := none) : IO Lsp.DocumentUri := do
+  if let some modName := moduleName? then
+    if !modName.isAnonymous then
+      if let some uri ← Lean.Server.documentUriFromModule? modName then
+        return uri
+  let path : System.FilePath := srcLoc.path
+  let cwd ← IO.currentDir
+  let normCwd := cwd.normalize
+  let absPath := (if path.isAbsolute then path else cwd / path).normalize
+  let sep := System.FilePath.pathSeparator.toString
+  let cwdPrefix := normCwd.toString ++ sep
+  let worktreesPrefix := cwdPrefix ++ ".worktrees" ++ sep
+  if absPath.toString.startsWith cwdPrefix && !absPath.toString.startsWith worktreesPrefix then
+    return System.Uri.pathToUri absPath
+  let comps := absPath.components.filter fun c => !c.isEmpty && c != "/" && c != "\\"
+  let mut i := 0
+  while i < comps.length do
+    let rel := System.mkFilePath (comps.drop i)
+    let candidate := (normCwd / rel).normalize
+    if !candidate.toString.startsWith worktreesPrefix then
+      if ← candidate.pathExists then
+        return System.Uri.pathToUri candidate
+    i := i + 1
+  return System.Uri.pathToUri absPath
+
+private def sourceLocationToHeaderLoc (srcLoc : Informal.Data.SourceLocation)
+    (moduleName? : Option Name := none) :
+    IO VersoBlueprint.BlockHeader.BlockHeaderLocation := do
+  let uri ← resolveActiveSourceUri srcLoc moduleName?
+  let r := srcLoc.range
+  return {
+    uri
+    line := r.start.line
+    character := r.start.character
+    endLine := r.end.line
+    endCharacter := r.end.character
+  }
+
+private def declHeaderLocation? (env : Environment) (currentDocUri? : Option Lsp.DocumentUri)
+    (decl : Data.ExternalRef) : IO (Option VersoBlueprint.BlockHeader.BlockHeaderLocation) := do
+  let range? := (declarationRanges? env decl.canonical).map (·.selectionRange)
+    <|> decl.selectionRange? <|> decl.range?
+  let some range := range? | return none
+  let r := range.toLspRange
+  -- Prefer active-workspace module URI resolution over `.olean`-recorded source paths so
+  -- imported artifacts built in another worktree always open the current checkout's file.
+  let fromEnvMod? : Option String ←
+    if env.contains decl.canonical then
+      match env.getModuleIdxFor? decl.canonical with
+      | some idx => Lean.Server.documentUriFromModule? (env.header.moduleNames[idx.toNat]!)
+      | none => pure currentDocUri?
+    else
+      pure none
+  let uri? : Option String ←
+    match fromEnvMod? with
+    | some uri => pure (some uri)
+    | none =>
+      let fromProvMod? ← match decl.provenance.moduleName? with
+        | some modName => Lean.Server.documentUriFromModule? modName
+        | none => pure none
+      match fromProvMod? with
+      | some uri => pure (some uri)
+      | none =>
+        match decl.provenance.sourcePath? with
+        | some p => some <$> filePathToUri p
+        | none => pure none
+  return uri?.map fun uri => {
+    uri
+    line := r.start.line
+    character := r.start.character
+    endLine := r.end.line
+    endCharacter := r.end.character
+  }
+
+/-- Batch-inspect checked `ProvedStatus` for declarations referenced by the widget so
+badges accurately distinguish proved (`✓`) from sorry/incomplete (`⚠`) declarations. -/
+private def checkDeclProvedStatuses (env : Environment) (names : Array Name) :
+    IO (Std.HashMap Name Data.ProvedStatus) := do
+  if names.isEmpty then
+    return {}
+  try
+    let (statuses, _) ← (do
+      let session ← Data.newSorryInspectionSession
+      session.prepare names
+      let mut out : Std.HashMap Name Data.ProvedStatus := {}
+      for name in names do
+        let status ← session.analyzeDeclaration name
+        out := out.insert name status
+      return out : CoreM (Std.HashMap Name Data.ProvedStatus)).toIO
+        { fileName := "<widget>", fileMap := default } { env }
+    return statuses
+  catch _ =>
+    return {}
+
+private partial def flattenWidgetBlocks (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
+    (acc : Array (Verso.Doc.Block Verso.Genre.Manual) := #[]) :
+    Array (Verso.Doc.Block Verso.Genre.Manual) :=
+  blocks.foldl (fun a block =>
+    match block with
+    | .concat children => flattenWidgetBlocks children a
+    | other => a.push other) acc
+
+private def isTransparentWidgetBlock (extName : Name) (data : Json) : Bool :=
+  if extName == ``Informal.Block.groupMetadata then
+    true
+  else if extName == `Informal.Block.externalMarkup then
+    match data.getObjValAs? String "display" with
+    | .ok "hidden" => true
+    | .ok _ => false
+    | .error _ => true
+  else
+    false
+
+private partial def collectPartInformalUsage (part : Verso.Doc.Part Verso.Genre.Manual) :
+    Array Name × Std.HashMap Name (Array Nat) := Id.run do
+  let pushLabel (labels : Array Name) (seen : NameSet) (label : Name) : Array Name × NameSet :=
+    if seen.contains label then (labels, seen) else (labels.push label, seen.insert label)
+  let recordDetached (m : Std.HashMap Name (Array Nat)) (label : Name) (occIdx : Nat) :
+      Std.HashMap Name (Array Nat) :=
+    let cur := m.getD label #[]
+    if cur.contains occIdx then m else m.insert label (cur.push occIdx)
+  let rec visitBlocks (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
+      (labels : Array Name) (seen : NameSet)
+      (proofCounts : Std.HashMap Name Nat) (detachedProofs : Std.HashMap Name (Array Nat)) :
+      Array Name × NameSet × Std.HashMap Name Nat × Std.HashMap Name (Array Nat) := Id.run do
+    let flat := flattenWidgetBlocks blocks
+    let mut labels := labels
+    let mut seen := seen
+    let mut proofCounts := proofCounts
+    let mut detachedProofs := detachedProofs
+    let mut prevStmtLabel? : Option Name := none
+    for block in flat do
+      match block with
+      | .other ext children =>
+        if isTransparentWidgetBlock ext.name ext.data then
+          -- Hidden markup and group metadata are invisible in rendered output and preserve adjacency.
+          pure ()
+        else if ext.name == `Informal.Block.informal then
+          let label? : Option Name :=
+            match ext.data.getObjValAs? Name "label" with
+            | .ok n => some n
+            | .error _ => (ext.data.getObjValAs? String "label").toOption.map Name.mkSimple
+          let role? := (ext.data.getObjValAs? String "role").toOption
+          let isProof := role? == some "proof"
+          if let some label := label? then
+            let (l', s') := pushLabel labels seen label
+            labels := l'
+            seen := s'
+            if isProof then
+              let occIdx := proofCounts.getD label 0
+              proofCounts := proofCounts.insert label (occIdx + 1)
+              if prevStmtLabel? != some label then
+                detachedProofs := recordDetached detachedProofs label occIdx
+              prevStmtLabel? := some label
+            else
+              prevStmtLabel? := some label
+          else
+            prevStmtLabel? := none
+        else if ext.name == `Informal.Block.informalCode ||
+            ext.name == `Informal.Block.informalForeignCode then
+          let label? : Option Name :=
+            match ext.data.getObjValAs? Name "label" with
+            | .ok n => some n
+            | .error _ => (ext.data.getObjValAs? String "label").toOption.map Name.mkSimple
+          prevStmtLabel? := label?
+        else
+          prevStmtLabel? := none
+        let (l', s', pc', d') := visitBlocks children labels seen proofCounts detachedProofs
+        labels := l'; seen := s'; proofCounts := pc'; detachedProofs := d'
+      | .blockquote children =>
+        prevStmtLabel? := none
+        let (l', s', pc', d') := visitBlocks children labels seen proofCounts detachedProofs
+        labels := l'; seen := s'; proofCounts := pc'; detachedProofs := d'
+      | .ul items | .ol _ items =>
+        prevStmtLabel? := none
+        for item in items do
+          let (l', s', pc', d') := visitBlocks item.contents labels seen proofCounts detachedProofs
+          labels := l'; seen := s'; proofCounts := pc'; detachedProofs := d'
+      | .dl items =>
+        prevStmtLabel? := none
+        for item in items do
+          let (l', s', pc', d') := visitBlocks item.desc labels seen proofCounts detachedProofs
+          labels := l'; seen := s'; proofCounts := pc'; detachedProofs := d'
+      | _ =>
+        prevStmtLabel? := none
+    return (labels, seen, proofCounts, detachedProofs)
+  let rec visitPart (p : Verso.Doc.Part Verso.Genre.Manual)
+      (labels : Array Name) (seen : NameSet)
+      (proofCounts : Std.HashMap Name Nat) (detachedProofs : Std.HashMap Name (Array Nat)) :
+      Array Name × NameSet × Std.HashMap Name Nat × Std.HashMap Name (Array Nat) := Id.run do
+    let (l1, s1, pc1, d1) := visitBlocks p.content labels seen proofCounts detachedProofs
+    let mut labels := l1
+    let mut seen := s1
+    let mut proofCounts := pc1
+    let mut detachedProofs := d1
+    for sub in p.subParts do
+      let (l2, s2, pc2, d2) := visitPart sub labels seen proofCounts detachedProofs
+      labels := l2; seen := s2; proofCounts := pc2; detachedProofs := d2
+    return (labels, seen, proofCounts, detachedProofs)
+  let (outLabels, _, _, outDetached) := visitPart part #[] {} {} {}
+  return (outLabels, outDetached)
+
+private def buildHeaderDeclPills (env : Environment) (currentDocUri? : Option Lsp.DocumentUri)
+    (statuses : Std.HashMap Name Data.ProvedStatus) (refs : Array Data.ExternalRef) :
+    IO (Array VersoBlueprint.BlockHeader.BlockHeaderDecl) := do
+  let mut decls : Array VersoBlueprint.BlockHeader.BlockHeaderDecl := Array.mkEmpty refs.size
+  for decl in refs do
+    let checkedDecl :=
+      match decl.provedStatus with
+      | some _ => decl
+      | none =>
+        match statuses.get? decl.canonical with
+        | some st => { decl with provedStatus := some st }
+        | none => decl
+    let badge := Informal.ExternalCode.headerBadgeForDecl checkedDecl
+    let location? ← declHeaderLocation? env currentDocUri? checkedDecl
+    decls := decls.push {
+      name := checkedDecl.canonical.toString (escape := false)
+      badge? := some badge
+      location?
+    }
+  return decls
+
+/-- Build the shared `VersoBlueprint.BlockHeader.BlockHeader` for `label` from live
+environment state, checked declaration statuses, and an optional cached disk snapshot. -/
+def buildBlockHeaderForLabel (env : Environment) (state : Environment.State)
+    (disk? : Option DiskGraphSnapshot) (currentDocUri? : Option Lsp.DocumentUri)
+    (label : Name)
+    (checkedStatuses? : Option (Std.HashMap Name Data.ProvedStatus) := none)
+    (detachedProofIndices : Array Nat := #[]) : IO (Option VersoBlueprint.BlockHeader.BlockHeader) := do
+  let inv? := state.inventory.get? label
+  let diskKind? := disk?.bind (·.kindsByLabel.get? label)
+  let diskStmtLoc? := disk?.bind (·.statementLocationsByLabel.get? label)
+  let diskAnyLoc? := disk?.bind (·.locationsByLabel.get? label)
+  if inv?.isNone && diskKind?.isNone && diskStmtLoc?.isNone && diskAnyLoc?.isNone then
+    return none
+  -- Explicit live kind edits beat disk metadata; an inferred `@[blueprint]` kind defers to
+  -- the authored manifest kind when present.
+  let explicitLiveKind? := inv?.bind fun node => if node.kindIsExplicit then some node.kind else none
+  let inferredLiveKind? := inv?.map (·.kind)
+  let kind : VersoBlueprint.BlockHeader.BlockKind :=
+    match explicitLiveKind? <|> diskKind? <|> inferredLiveKind? with
+    | some nodeKind => Informal.BlockKindRenderStyle.ofNodeKind nodeKind
+    | none => .lemma
+  let labelStr := Data.Label.publicString label
+  let numberText? := disk?.bind (·.numbersByLabel.get? label)
+  -- Derive caption from an explicit live kind edit so stale manifest captions never stick.
+  let captionText? :=
+    if explicitLiveKind?.isSome then none else disk?.bind (·.captionsByLabel.get? label)
+  -- Populate `statementLocation?` strictly from a real Blueprint statement occurrence
+  -- (excluding `.ownDocstring` attribute registrations, proofs, and arbitrary facts),
+  -- falling back to an empty statement directive's recorded `blueprint.directive` fact,
+  -- and resolving each location from its own provenance (never substituting an attribute's `ownerModule`).
+  let liveStmtSrc? : Option (Informal.Data.SourceLocation × Option Name) :=
+    let fromSources? :=
+      inv?.bind fun node =>
+        let fromCurated? :=
+          match node.defaultCuratedSource? `statement with
+          | some src =>
+            if src.payload matches .ownDocstring _ then none
+            else src.source.location.map (·, none)
+          | none => none
+        fromCurated? <|>
+          node.sources.findSome? fun src =>
+            if src.destination.role == some `statement && !(src.payload matches .ownDocstring _) then
+              src.source.location.map (·, none)
+            else
+              none
+    let fromDirectiveFact? :=
+      -- `factRecords` is newest-first; fold left so the earliest statement directive wins.
+      state.factRecords.foldl (init := (none : Option (Informal.Data.SourceLocation × Option Name))) fun acc rec =>
+        if rec.label == label && rec.id.producer == `blueprint.directive &&
+            rec.nativeAssociations.any (·.placement == `statement) then
+          match rec.source with
+          | some loc => some (loc, some rec.id.moduleName)
+          | none => acc
+        else
+          acc
+    fromSources? <|> fromDirectiveFact?
+  let stmtSrc? : Option (Informal.Data.SourceLocation × Option Name) :=
+    liveStmtSrc? <|> (diskStmtLoc?.map (·, none))
+  let statementLocation? ← match stmtSrc? with
+    | some (loc, modName?) => some <$> sourceLocationToHeaderLoc loc modName?
+    | none => pure none
+  let (stmtRefs, proofRefs) :=
+    match inv? with
+    | some node => (node.nativeRefsOn `statement, node.nativeRefsOn `proof)
+    | none => (#[], #[])
+  let statuses ← match checkedStatuses? with
+    | some s => pure s
+    | none =>
+      let mut toCheck : Array Name := #[]
+      let mut seen : NameSet := {}
+      for d in stmtRefs ++ proofRefs do
+        if d.provedStatus.isNone && d.present && env.contains d.canonical && !seen.contains d.canonical then
+          seen := seen.insert d.canonical
+          toCheck := toCheck.push d.canonical
+      checkDeclProvedStatuses env toCheck
+  let decls ← buildHeaderDeclPills env currentDocUri? statuses stmtRefs
+  let proofDecls ← buildHeaderDeclPills env currentDocUri? statuses proofRefs
+  let baseHeader : VersoBlueprint.BlockHeader.BlockHeader := {
+    label := labelStr
+    kind
+    numberText?
+    captionText?
+    statementLocation?
+    decls
+    proofDecls
+  }
+  let (proofOf?, detachedProofIndices?) :=
+    if detachedProofIndices.isEmpty then
+      (none, none)
+    else
+      (some (if numberText?.isSome then baseHeader.displayTitle else labelStr),
+        some detachedProofIndices)
+  return some { baseHeader with proofOf?, detachedProofIndices? }
+
+/-- Collect shared `BlockHeader` records only for the Blueprint labels actually rendered
+by `part`, computing checked `ProvedStatus` once per document. -/
+def collectDocumentBlockHeaders (env : Environment) (state : Environment.State)
+    (disk? : Option DiskGraphSnapshot) (currentDocUri? : Option Lsp.DocumentUri)
+    (part : Verso.Doc.Part Verso.Genre.Manual) :
+    IO (Array VersoBlueprint.BlockHeader.BlockHeader) := do
+  let (labels, detachedProofs) := collectPartInformalUsage part
+  if labels.isEmpty then
+    return #[]
+  let mut declsToCheck : Array Name := #[]
+  let mut seenDecls : NameSet := {}
+  for label in labels do
+    if let some node := state.inventory.get? label then
+      for decl in node.nativeRefsOn `statement ++ node.nativeRefsOn `proof do
+        if decl.provedStatus.isNone && decl.present && env.contains decl.canonical && !seenDecls.contains decl.canonical then
+          seenDecls := seenDecls.insert decl.canonical
+          declsToCheck := declsToCheck.push decl.canonical
+  let statuses ← checkDeclProvedStatuses env declsToCheck
+  let mut headers : Array VersoBlueprint.BlockHeader.BlockHeader := Array.mkEmpty labels.size
+  for label in labels do
+    let detachedIndices := detachedProofs.getD label #[]
+    if let some header ← buildBlockHeaderForLabel env state disk? currentDocUri? label
+        (checkedStatuses? := some statuses)
+        (detachedProofIndices := detachedIndices) then
+      headers := headers.push header
+  return headers
+
+/-- Read a declaration's own direct compiled docstring matching `expectedFormat`, rejecting
+`@[inherit_doc]` targets and format mismatches (matching `Realizations.Capture`). -/
+private def directOwnDocstring? (env : Environment) (canonical : Name) (expectedFormat : Name) :
+    IO (Option (String ⊕ Lean.VersoDocString)) := do
+  let .ok direct := Informal.Docstring.directCompiled env canonical | return none
+  unless Informal.Docstring.isNonEmpty direct do return none
+  let actualFormat := match direct with
+    | .inl _ => `docstring
+    | .inr _ => `versodocstring
+  unless actualFormat == expectedFormat do return none
+  let effective? ← Lean.findInternalDocString? env canonical (includeBuiltin := false)
+  match direct, effective? with
+  | .inl markdown, some (.inl effective) =>
+    if unsafe ptrEq markdown effective then return some direct else return none
+  | .inr verso, some (.inr effective) =>
+    if unsafe ptrEq verso effective then return some direct else return none
+  | _, _ => return none
+
+/-- Build a minimal `Verso.Doc.Part Verso.Genre.Manual` for a node's statement body
+(selecting the unique curated statement source via `defaultCuratedSource?` so ambiguous
+authored editions do not fall back to an unrelated docstring) for cursor-local preview. -/
+def buildCursorStatementPart? (env : Environment) (node : Data.NodeInventory) :
+    IO (Option (Verso.Doc.Part Verso.Genre.Manual)) := do
+  let blocks? : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) ←
+    match node.defaultCuratedSource? `statement with
+    | none => pure none
+    | some src =>
+      match src.payload with
+      | .prose body =>
+        pure (if body.hasBody then some body.blocks else none)
+      | .attachedDocstring sel =>
+        match ← directOwnDocstring? env sel.canonical src.format with
+        | some doc =>
+          let blocks := Informal.Docstring.manualBlocks doc
+          pure (if blocks.isEmpty then none else some blocks)
+        | none => pure none
+      | .ownDocstring owner =>
+        match ← directOwnDocstring? env owner.canonical src.format with
+        | some doc =>
+          let blocks := Informal.Docstring.manualBlocks doc
+          pure (if blocks.isEmpty then none else some blocks)
+        | none => pure none
+      | _ => pure none
+  return blocks?.map fun blocks =>
+    { title := #[], titleString := "", metadata := none, content := blocks, subParts := #[] }
+
 /-- Document-level live Cast preview RPC: checks `verso.blueprint.widget` at `pos` before
 waiting on EOF, quietly returns `hasManualDoc := false` on pure-Lean files, and otherwise
 evaluates the checked Verso `Manual` document + `SourceMap` + `tex_prelude` + server timings. -/
@@ -798,8 +1277,14 @@ def BlueprintWidget.previewDocument (params : PreviewDocumentParams) :
           let currentAfter ← RequestM.readDoc
           unless doc.meta.uri == currentAfter.meta.uri && doc.meta.version == currentAfter.meta.version do
             throw .fileChanged
+          let manifestPath ← resolveManifestPath
+          let (_, diskRes) ← readDiskGraphCached manifestPath
+          let disk? := diskRes.toOption
+          let bpState := informalExt.getState snapEnd.env
+          let nodeHeaders ← collectDocumentBlockHeaders snapEnd.env bpState disk? (some doc.meta.uri) part
           let documentJson := (toJson part).compress
           let sourceMapJson := (toJson (buildPreviewSourceMap snapEnd.env doc.meta.text)).compress
+          let nodeHeadersJson := (toJson nodeHeaders).compress
           let texPrelude := Informal.Macros.texPreludeOfEnv snapEnd.env
           let encoded ← IO.monoNanosNow
           let timing : Array PreviewTimingPhase := #[
@@ -814,10 +1299,63 @@ def BlueprintWidget.previewDocument (params : PreviewDocumentParams) :
             version := doc.meta.version
             documentJson
             sourceMapJson
+            nodeHeadersJson
             texPrelude
             hasErrors := errors
             timing
           }
+
+/-- Cursor-local Blueprint statement card RPC for plain `.lean` files: returns the shared
+`BlockHeader` (kind, number, status badges, clickable statement/decl locations) plus any
+available Verso statement body (`statementDocumentJson`) without waiting on EOF. -/
+@[server_rpc_method]
+def BlueprintWidget.cursorCard (params : CursorCardParams) :
+    RequestM (RequestTask CursorCardReply) := do
+  let doc ← RequestM.readDoc
+  if let some expected := params.expectedVersion? then
+    unless expected == doc.meta.version do
+      throw .fileChanged
+  let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
+  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+      (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
+    let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
+    if !widgetEnabled opts then
+      return ← RequestM.asTask (pure { found := false, uri := doc.meta.uri, version := doc.meta.version })
+    RequestM.asTask do
+      RequestM.checkCancelled
+      if ← (← readThe RequestContext).cancelTk.wasCancelledByEdit then
+        throw .fileChanged
+      let current ← RequestM.readDoc
+      unless doc.meta.uri == current.meta.uri && doc.meta.version == current.meta.version do
+        throw .fileChanged
+      -- Verify the requested label actually matches a `@[blueprint]` declaration at `pos`
+      -- on this snapshot so edits cannot bind a stale label and `#docs` directives stay excluded.
+      unless findCursorDeclLabel snapHere.env snapHere.infoTree doc.meta.text params.pos == some params.label do
+        return { found := false, uri := doc.meta.uri, version := doc.meta.version }
+      let manifestPath ← resolveManifestPath
+      let (_, diskRes) ← readDiskGraphCached manifestPath
+      let disk? := diskRes.toOption
+      let bpState := informalExt.getState snapHere.env
+      let some header ← buildBlockHeaderForLabel snapHere.env bpState disk? (some doc.meta.uri) params.label
+        | return { found := false, uri := doc.meta.uri, version := doc.meta.version }
+      let stmtPart? ← match bpState.inventory.get? params.label with
+        | some node => buildCursorStatementPart? snapHere.env node
+        | none => pure none
+      RequestM.checkCancelled
+      let currentAfter ← RequestM.readDoc
+      unless doc.meta.uri == currentAfter.meta.uri && doc.meta.version == currentAfter.meta.version do
+        throw .fileChanged
+      let texPrelude :=
+        let livePrelude := Informal.Macros.texPreludeOfEnv snapHere.env
+        if livePrelude.isEmpty then (disk?.map (·.texPrelude)).getD "" else livePrelude
+      return {
+        found := true
+        uri := doc.meta.uri
+        version := doc.meta.version
+        headerJson := (toJson header).compress
+        statementDocumentJson := stmtPart?.map fun part => (toJson part).compress
+        texPrelude
+      }
 
 structure BlueprintGraph.Props extends PanelWidgetProps where
   deriving Server.RpcEncodable

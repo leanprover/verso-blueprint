@@ -42,6 +42,7 @@ def createShell (mathFn : @& Js.Any) : RuntimeM Js.Object := do
     "graphPanel" := graphPanel,
     "previewPanel" := previewPanel,
     "decodePreview" := bridge.decode,
+    "decodeCursorCard" := bridge.decodeCursorCard,
     "locatePreview" := bridge.locate
   }
 

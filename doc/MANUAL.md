@@ -2386,13 +2386,18 @@ Importing `VersoBlueprint` registers the collapsible Blueprint Infoview panels
   corresponding node. Nodes with live or generated source locations are
   clickable and reveal their source in the editor, the graph adapts to the
   active VS Code theme, and the panel can be maximized to the full viewport.
-- **Blueprint Preview**: On Verso `#doc (Manual)` Blueprint files, a live
+- **Blueprint Preview & Statement Card**: On Verso `#doc (Manual)` Blueprint files, a live
   `VersoCast` preview panel renders the checked document directly in the
-  Infoview with Blueprint statement/proof cards, offline KaTeX MathML (honoring
-  `tex_prelude` macros), cursor-following block outlines, double-click
-  jump-to-source, and an optional `Debug` timing/change-highlighting bar. On
-  non-Manual Lean files (such as pure Lean files containing `@[blueprint]`
-  declarations), the preview panel stays quietly hidden.
+  Infoview with shared Blueprint statement/proof headers (kind, number when built,
+  label chip, and clickable declaration status pills separated by statement vs. proof
+  placement), offline KaTeX MathML (honoring `tex_prelude` macros), cursor-following
+  block outlines, double-click jump-to-source, and an optional `Debug` timing/change-highlighting
+  bar. On plain `.lean` files, moving the cursor onto a declaration marked with
+  `@[blueprint]` displays a **Blueprint Statement** card showing the node's shared header,
+  clickable declaration pills, and authored statement prose (or direct own/adopted
+  docstring) when present in the module's import closure, or an **Open Blueprint statement →**
+  button when a statement source location is known in another file. When the cursor is not
+  on a `@[blueprint]` declaration in a plain `.lean` file, the preview panel stays quietly hidden.
 
 Set `set_option verso.blueprint.widget false` (or configure it in `leanOptions`)
 to disable both panels without fetching VIR assets or running capture.
@@ -2403,8 +2408,10 @@ upstream prerequisites and downstream dependents without expanding across
 unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
 the hop radius or inspect the full graph, use `Both` / `Uses ↑` / `Used by ↓` to scope
 to prerequisites or dependents only, and use `↻` to reload generated site
-data after running `lake exe vbp build`. Cursor movement queries only a
-lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the
+data after running `lake exe vbp build`. Cursor movement queries a lightweight
+cursor-local lookup RPC (`BlueprintGraph.cursorInfo`) and, when entering a new
+`@[blueprint]` declaration in a plain `.lean` file, fetches its statement card via
+`BlueprintWidget.cursorCard` (cached while moving within the same declaration); the
 document-level graph RPC (`BlueprintGraph.graphView`) caches the merged
 `GraphModel` and re-runs only when the document version, hop or direction scope,
 focused neighborhood, or manifest changes.
