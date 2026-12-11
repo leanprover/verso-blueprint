@@ -92,11 +92,11 @@ The other member uses the first.
       (groupTitles := state.groups.toArray)
     let leafModel := Informal.Graph.buildModel snapshot #[Name.mkSimple "widget.legend.leaf"]
       (groupTitles := state.groups.toArray)
-    let rootDot := rootModel.toDotWith { direction := .LR } Informal.Graph.GraphDotStyle.compact
-    let leafDot := leafModel.toDotWith { direction := .LR } Informal.Graph.GraphDotStyle.compact
+    let rootDot := rootModel.toDotWith { direction := .LR }
+    let leafDot := leafModel.toDotWith { direction := .LR }
     let full : Legend := { kind := "full", note := graphLegendFullViewNote, groups := defaultLegend }
     let group : Legend := { kind := "group", note := graphLegendGroupViewNote, groups := groupLegend }
-    pure (!rootDot.isEmpty && toJson rootModel.legends == toJson #[full, group] &&
-      !leafDot.isEmpty && toJson leafModel.legends == toJson #[full])
+    pure (!rootDot.isEmpty && toJson (rootModel.finish "root" {}).legends == toJson #[full, group] &&
+      !leafDot.isEmpty && toJson (leafModel.finish "leaf" {}).legends == toJson #[full])
 
 end Verso.VersoBlueprintTests.BlueprintGraph.Legend

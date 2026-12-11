@@ -12,46 +12,56 @@ open Lean
 open Informal.Graph
 open Verso.VersoBlueprintTests.BlueprintGraph.Shared
 
-def groupedGraphInput : Informal.Graph.Graph String := #[
+def groupedGraphInput : Array Informal.Graph.NodeData := #[
   {
     label := `ga_stmt
-    deps := #[`gb_source]
-    proofDeps := #[]
-    parent? := some `group_alpha
-    shape := "ellipse"
-    fillcolor := proofBackgroundFormalizedColor
-    color := statementBorderFormalizedColor
-    fontcolor := "#111827"
+    title := "ga_stmt"
+    displayLabel := "ga_stmt"
+    statementUses := #[{ label := `gb_source }]
+    parent := some `group_alpha
+    visual := {
+      shape := "ellipse"
+      fillcolor := proofBackgroundFormalizedColor
+      color := statementBorderFormalizedColor
+      fontcolor := "#111827"
+    }
   },
   {
     label := `ga_proof
-    deps := #[]
-    proofDeps := #[`gb_source]
-    parent? := some `group_alpha
-    shape := "ellipse"
-    fillcolor := proofBackgroundNeutralColor
-    color := statementBorderReadyColor
-    fontcolor := "#111827"
+    title := "ga_proof"
+    displayLabel := "ga_proof"
+    proofUses := #[{ label := `gb_source }]
+    parent := some `group_alpha
+    visual := {
+      shape := "ellipse"
+      fillcolor := proofBackgroundNeutralColor
+      color := statementBorderReadyColor
+      fontcolor := "#111827"
+    }
   },
   {
     label := `gb_source
-    deps := #[]
-    proofDeps := #[]
-    parent? := some `group_beta
-    shape := "box"
-    fillcolor := proofBackgroundFormalizedAncColor
-    color := statementBorderFormalizedColor
-    fontcolor := "#ffffff"
+    title := "gb_source"
+    displayLabel := "gb_source"
+    parent := some `group_beta
+    visual := {
+      shape := "box"
+      fillcolor := proofBackgroundFormalizedAncColor
+      color := statementBorderFormalizedColor
+      fontcolor := "#ffffff"
+    }
   },
   {
     label := `gb_aux
-    deps := #[]
-    proofDeps := #[]
-    parent? := some `group_beta
-    shape := "ellipse"
-    fillcolor := proofBackgroundFormalizedColor
-    color := statementBorderFormalizedColor
-    fontcolor := "#111827"
+    title := "gb_aux"
+    displayLabel := "gb_aux"
+    parent := some `group_beta
+    visual := {
+      shape := "ellipse"
+      fillcolor := proofBackgroundFormalizedColor
+      color := statementBorderFormalizedColor
+      fontcolor := "#111827"
+    }
   }
 ]
 
@@ -64,21 +74,11 @@ def groupedGraphTitleMap : Lean.NameMap String :=
   groupedGraphTitles.foldl (init := ({} : Lean.NameMap String)) fun acc (group, title) =>
     acc.insert group title
 
-def groupedOverview : Informal.Graph.Graph String :=
+def groupedOverview : Array Informal.Graph.NodeData :=
   Informal.Graph.mkParentOverviewGraph groupedGraphInput #[`group_alpha, `group_beta] groupedGraphTitleMap
 
-def groupedNodeData (node : Informal.Graph.GraphNode String) : Informal.Graph.NodeData := {
-  label := node.label
-  title := node.displayLabel
-  displayLabel := node.displayLabel
-  parent := node.parent?
-  statementUses := node.deps.map fun label => { label }
-  proofUses := node.proofDeps.map fun label => { label }
-  visual := Informal.Graph.NodeVisual.ofGraphNode node
-}
-
 def groupedGraphModel : Informal.Graph.GraphModel := {
-    nodes := groupedGraphInput.map groupedNodeData
+    nodes := groupedGraphInput
     groupMetadata := groupedGraphTitles.map fun (label, title) => {
       label
       title
@@ -96,11 +96,11 @@ def groupedVariants : Array Informal.Graph.GraphRenderVariant :=
 #guard_msgs in
 #eval
   hasNodeWith groupedOverview `group_alpha (fun n =>
-    n.shape == "tab" &&
-    n.displayLabel? == some "Readable Alpha Group Title" &&
-    n.deps.contains `group_beta &&
-    n.proofDeps.contains `group_beta &&
-    n.tooltip?.getD "" == "Group View: Readable Alpha Group Title (2 nodes)")
+    n.visual.shape == "tab" &&
+    n.displayLabel == "Readable Alpha Group Title" &&
+    n.statementUses.any (·.label == `group_beta) &&
+    n.proofUses.any (·.label == `group_beta) &&
+    n.visual.tooltip?.getD "" == "Group View: Readable Alpha Group Title (2 nodes)")
 
 /-- info: true -/
 #guard_msgs in
