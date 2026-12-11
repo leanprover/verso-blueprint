@@ -299,6 +299,7 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
             (["--expect-node", "--no-warnings"], "Missing or invalid value"),
             (["--no-warnings", "--allow-warnings"], "cannot be combined"),
             (["--interactive", "--screenshot", "/tmp/x.png"], "Headless-only or invalid option"),
+            (["--interactive", "--line", "5"], "--line (without --file)"),
             (["--interactive", "--workspace", str(PACKAGE_ROOT), "--line", "5"], "--line (without --file)"),
             (["--workspace", str(PACKAGE_ROOT)], "--file is required"),
             (["--file", "tests/VersoBlueprintTests/BlueprintWidget.lean", "--expect-jump-line", "37"], "require --click-node"),
@@ -399,6 +400,58 @@ exit 37
                 else:
                     with self.assertRaises(ProcessLookupError):
                         os.kill(stubborn_pid, 0)
+
+            # SIGINT during the SIGTERM grace period must still kill descendants and remove profiles.
+            sigint_tmp = tmp_path / "sigint-run"
+            sigint_tmp.mkdir()
+            term_flag = sigint_tmp / "term"
+            sigint_pid_file = sigint_tmp / "pid"
+            sigint_launcher = sigint_tmp / "launcher.sh"
+            sigint_launcher.write_text(
+                f"""#!/bin/sh
+python3 -c 'import os, signal, time; from pathlib import Path; signal.signal(signal.SIGTERM, lambda *_: Path("{term_flag}").write_text("1")); Path("{sigint_pid_file}").write_text(str(os.getpid())); time.sleep(60)' &
+while [ ! -f "{sigint_pid_file}" ]; do sleep 0.02; done
+exit 37
+""",
+                encoding="utf-8",
+            )
+            sigint_launcher.chmod(0o755)
+            import signal as sigmod
+            import time as timemod
+            proc = subprocess.Popen(
+                [
+                    "bash",
+                    "scripts/check-widget-vscode.sh",
+                    "--interactive",
+                    "--no-lake-cache",
+                    "--code-bin",
+                    str(sigint_launcher),
+                    "--extensions-dir",
+                    str(ext_root),
+                ],
+                cwd=PACKAGE_ROOT,
+                env={**os.environ, "DISPLAY": ":0", "TMPDIR": str(sigint_tmp)},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = timemod.monotonic() + 10.0
+                while not term_flag.exists() and timemod.monotonic() < deadline:
+                    timemod.sleep(0.02)
+                self.assertTrue(term_flag.exists(), "Expected descendant to receive SIGTERM")
+                proc.send_signal(sigmod.SIGINT)
+                rc = proc.wait(timeout=5)
+                self.assertEqual(rc, 130)
+                self.assertEqual(list(sigint_tmp.glob("vbp-widget-vscode-*")), [])
+                child_pid = int(sigint_pid_file.read_text(encoding="utf-8").strip())
+                child_stat = Path(f"/proc/{child_pid}/stat")
+                if child_stat.exists():
+                    st = child_stat.read_text(encoding="utf-8")
+                    self.assertIn(st[st.rfind(")") + 2 :].split(" ", 1)[0], {"Z", "X"})
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
     def test_check_widget_vscode_extension_sorting_and_cdp_client(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

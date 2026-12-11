@@ -256,7 +256,7 @@ export function parseArgs(argv) {
     if (opts.screenshot !== null) forbidden.push("--screenshot");
     if (opts.timeoutExplicit) forbidden.push("--timeout");
     if (opts.useDisplay) forbidden.push("--use-display");
-    if (opts.workspace !== null && opts.file === null && opts.line !== null) {
+    if (opts.file === null && opts.line !== null) {
       forbidden.push("--line (without --file)");
     }
     if (forbidden.length > 0) {
@@ -872,12 +872,13 @@ export async function main(argv = process.argv.slice(2)) {
   let userDataDir = null;
   let workbench = null;
   let infoview = null;
-  let cleanedUp = false;
+  let launcher = null;
+  let cleanupDone = false;
   let screenshotSaved = false;
 
   const cleanupSyncForSignal = () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
+    if (cleanupDone) return;
+    cleanupDone = true;
     workbench?.close();
     infoview?.close();
     signalOwnedProcesses(children, userDataDir, "SIGTERM");
@@ -888,24 +889,26 @@ export async function main(argv = process.argv.slice(2)) {
   };
 
   const cleanupAsync = async () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
+    if (cleanupDone) return;
     workbench?.close();
     infoview?.close();
     signalOwnedProcesses(children, userDataDir, "SIGTERM");
     const termDeadline = performance.now() + 5000;
-    while (performance.now() < termDeadline && anyOwnedProcessAlive(children, userDataDir)) {
+    while (!cleanupDone && performance.now() < termDeadline && anyOwnedProcessAlive(children, userDataDir)) {
       await sleep(100);
     }
-    if (anyOwnedProcessAlive(children, userDataDir)) {
+    if (!cleanupDone && anyOwnedProcessAlive(children, userDataDir)) {
       signalOwnedProcesses(children, userDataDir, "SIGKILL");
       const killDeadline = performance.now() + 1500;
-      while (performance.now() < killDeadline && anyOwnedProcessAlive(children, userDataDir)) {
+      while (!cleanupDone && performance.now() < killDeadline && anyOwnedProcessAlive(children, userDataDir)) {
         await sleep(100);
       }
     }
-    if (scratch) {
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!cleanupDone) {
+      cleanupDone = true;
+      if (scratch) {
+        rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      }
     }
   };
 
@@ -989,7 +992,7 @@ export async function main(argv = process.argv.slice(2)) {
       detached: true,
     });
     children.push(codeProc);
-    const launcher = attachProcessLifecycle(codeProc, "Headless VS Code");
+    launcher = attachProcessLifecycle(codeProc, "Headless VS Code");
 
     const port = await readDevToolsPort(profile.userDataDir, deadlineMs, launcher.state);
     log("Connected DevTools port from isolated profile:", port);
@@ -1341,12 +1344,16 @@ export async function main(argv = process.argv.slice(2)) {
     assert.deepEqual(infoview.errors, [], "expected zero uncaught runtime exceptions in Infoview");
     console.log("VS CODE WIDGET SMOKE TEST: PASS");
   } catch (err) {
+    if (launcher && !(err instanceof LauncherExitError)) {
+      // Give a launcher crash/exit precedence over secondary CDP disconnect/screenshot errors.
+      assertLauncherRunning(launcher.state, "runtime");
+    }
     await captureScreenshot({ allowError: true });
     throw err;
   } finally {
+    await cleanupAsync();
     process.off("SIGINT", onSigInt);
     process.off("SIGTERM", onSigTerm);
-    await cleanupAsync();
   }
 }
 
