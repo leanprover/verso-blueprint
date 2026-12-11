@@ -82,6 +82,13 @@ export class PreflightError extends Error {
   }
 }
 
+export class LauncherExitError extends Error {
+  constructor(message, exitCode = 1) {
+    super(message);
+    this.exitCode = Number.isInteger(exitCode) && exitCode > 0 && exitCode < 256 ? exitCode : 1;
+  }
+}
+
 export function parsePositiveInt(raw, flag) {
   if (!/^[1-9]\d*$/.test(raw)) {
     throw new UsageError(`${flag} expects a positive integer, got: ${raw}`);
@@ -112,14 +119,21 @@ export function parseLineRange(raw, flag) {
 }
 
 export function resolveDefaultFixtureSpec(filePath) {
-  const fallback = { startLine: 42, jumpRange: { min: 36, max: 38 } };
-  if (!existsSync(filePath)) return fallback;
+  if (!existsSync(filePath)) {
+    throw new PreflightError(`Default fixture file does not exist: ${filePath}`);
+  }
   const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
   const informalIdx = lines.findIndex((line) => line.includes(DEFAULT_INFORMAL_MARKER));
   const formalIdx = lines.findIndex((line) => line.includes(DEFAULT_FORMAL_MARKER));
+  if (informalIdx < 0) {
+    throw new PreflightError(`Missing default fixture marker ${DEFAULT_INFORMAL_MARKER} in ${filePath}`);
+  }
+  if (formalIdx < 0) {
+    throw new PreflightError(`Missing default fixture marker ${DEFAULT_FORMAL_MARKER} in ${filePath}`);
+  }
   return {
-    startLine: informalIdx >= 0 ? informalIdx + 1 : fallback.startLine,
-    jumpRange: formalIdx >= 0 ? { min: Math.max(1, formalIdx), max: formalIdx + 2 } : fallback.jumpRange,
+    startLine: informalIdx + 1,
+    jumpRange: { min: Math.max(1, formalIdx), max: formalIdx + 2 },
   };
 }
 
@@ -242,8 +256,11 @@ export function parseArgs(argv) {
     if (opts.screenshot !== null) forbidden.push("--screenshot");
     if (opts.timeoutExplicit) forbidden.push("--timeout");
     if (opts.useDisplay) forbidden.push("--use-display");
+    if (opts.workspace !== null && opts.file === null && opts.line !== null) {
+      forbidden.push("--line (without --file)");
+    }
     if (forbidden.length > 0) {
-      throw new UsageError(`Headless-only option(s) cannot be combined with --interactive: ${forbidden.join(", ")}`);
+      throw new UsageError(`Headless-only or invalid option(s) cannot be combined with --interactive: ${forbidden.join(", ")}`);
     }
   }
 
@@ -311,7 +328,8 @@ export function compareVersions(a, b) {
   const parse = (v) => {
     const [core, pre = ""] = String(v).split("-", 2);
     const nums = core.split(".").map((part) => (/^\d+$/.test(part) ? Number.parseInt(part, 10) : 0));
-    return { nums, pre };
+    const preParts = pre ? pre.split(".") : [];
+    return { nums, pre, preParts };
   };
   const va = parse(a);
   const vb = parse(b);
@@ -323,7 +341,25 @@ export function compareVersions(a, b) {
   if (va.pre === vb.pre) return 0;
   if (va.pre === "") return 1;
   if (vb.pre === "") return -1;
-  return va.pre < vb.pre ? -1 : 1;
+  const preLen = Math.max(va.preParts.length, vb.preParts.length);
+  for (let i = 0; i < preLen; i++) {
+    const pa = va.preParts[i];
+    const pb = vb.preParts[i];
+    if (pa === pb) continue;
+    if (pa === undefined) return -1;
+    if (pb === undefined) return 1;
+    const aNum = /^\d+$/.test(pa);
+    const bNum = /^\d+$/.test(pb);
+    if (aNum && bNum) {
+      const diff = Number.parseInt(pa, 10) - Number.parseInt(pb, 10);
+      if (diff !== 0) return diff;
+    } else if (aNum !== bNum) {
+      return aNum ? -1 : 1;
+    } else {
+      return pa < pb ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 function readLeanExtensionCandidate(fullPath, fallbackName) {
@@ -419,7 +455,23 @@ function listOwnedPidsByUserDataDir(userDataDir) {
   return pids;
 }
 
+function procState(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen < 0) return null;
+    const fields = stat.slice(closeParen + 2).split(" ");
+    return { state: fields[0], pgid: Number.parseInt(fields[2], 10) };
+  } catch {
+    return null;
+  }
+}
+
 function isPidAlive(pid) {
+  const info = procState(pid);
+  if (info !== null) {
+    return info.state !== "Z" && info.state !== "X";
+  }
   try {
     process.kill(pid, 0);
     return true;
@@ -452,9 +504,34 @@ function signalOwnedProcesses(children, userDataDir, sig) {
   }
 }
 
+function isProcessGroupAlive(pgid) {
+  if (existsSync("/proc")) {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      const pid = Number.parseInt(entry, 10);
+      if (pid === process.pid) continue;
+      const info = procState(pid);
+      if (info && info.pgid === pgid && info.state !== "Z" && info.state !== "X") {
+        return true;
+      }
+    }
+    return false;
+  }
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
 function anyOwnedProcessAlive(children, userDataDir) {
   for (const child of children) {
-    if (child.pid && child.exitCode === null && child.signalCode === null && isPidAlive(child.pid)) {
+    if (!child.pid) continue;
+    if (isProcessGroupAlive(child.pid)) {
+      return true;
+    }
+    if (child.exitCode === null && child.signalCode === null && isPidAlive(child.pid)) {
       return true;
     }
   }
@@ -672,22 +749,25 @@ function buildWrappedLaunch(opts, codeExec, codeArgs, scratch) {
 }
 
 function attachProcessLifecycle(child, label) {
-  const stderrChunks = [];
-  let stderrBytes = 0;
-  if (child.stderr) {
-    child.stderr.on("data", (chunk) => {
-      if (stderrBytes < 8192) {
-        stderrChunks.push(chunk.toString("utf8"));
-        stderrBytes += chunk.length;
+  const outputChunks = [];
+  let outputBytes = 0;
+  const captureStream = (stream) => {
+    if (!stream) return;
+    stream.on("data", (chunk) => {
+      if (outputBytes < 8192) {
+        outputChunks.push(chunk.toString("utf8"));
+        outputBytes += chunk.length;
       }
     });
-  }
+  };
+  captureStream(child.stdout);
+  captureStream(child.stderr);
   const state = {
     spawnError: null,
     exited: false,
     exitCode: null,
     signal: null,
-    stderr: () => stderrChunks.join("").trim(),
+    output: () => outputChunks.join("").trim(),
   };
   const settled = new Promise((resolveDone, rejectDone) => {
     child.on("error", (err) => {
@@ -706,19 +786,25 @@ function attachProcessLifecycle(child, label) {
   return { state, settled };
 }
 
+function assertLauncherRunning(launcherState, phase) {
+  if (launcherState.spawnError) {
+    throw new LauncherExitError(`VS Code launcher failed to spawn (${phase}): ${launcherState.spawnError.message}`, 1);
+  }
+  if (launcherState.exited) {
+    const detail = launcherState.output();
+    const exitCode = launcherState.exitCode && launcherState.exitCode > 0 ? launcherState.exitCode : 1;
+    throw new LauncherExitError(
+      `VS Code launcher exited unexpectedly during ${phase} (code=${launcherState.exitCode}, signal=${launcherState.signal})` +
+        (detail ? `:\n${detail}` : ""),
+      exitCode
+    );
+  }
+}
+
 async function readDevToolsPort(userDataDir, deadlineMs, launcherState) {
   const portFile = join(userDataDir, "DevToolsActivePort");
   while (remainingMs(deadlineMs) > 0) {
-    if (launcherState.spawnError) {
-      throw new Error(`VS Code launcher failed to spawn: ${launcherState.spawnError.message}`);
-    }
-    if (launcherState.exited) {
-      const detail = launcherState.stderr();
-      throw new Error(
-        `VS Code launcher exited early (code=${launcherState.exitCode}, signal=${launcherState.signal})` +
-          (detail ? `:\n${detail}` : "")
-      );
-    }
+    assertLauncherRunning(launcherState, "startup");
     if (existsSync(portFile)) {
       const firstLine = readFileSync(portFile, "utf8").split(/\r?\n/)[0]?.trim() ?? "";
       if (/^[1-9]\d*$/.test(firstLine)) {
@@ -727,7 +813,7 @@ async function readDevToolsPort(userDataDir, deadlineMs, launcherState) {
     }
     await sleep(Math.min(250, remainingMs(deadlineMs)));
   }
-  const detail = launcherState.stderr();
+  const detail = launcherState.output();
   throw new Error(
     `Timed out waiting for VS Code DevToolsActivePort file in ${userDataDir}` +
       (detail ? `:\n${detail}` : "")
@@ -876,10 +962,10 @@ export async function main(argv = process.argv.slice(2)) {
       const { settled } = attachProcessLifecycle(child, "Interactive VS Code");
       const { code, signal } = await settled;
       if (signal) {
-        throw new Error(`Interactive VS Code terminated by signal ${signal}`);
+        throw new LauncherExitError(`Interactive VS Code terminated by signal ${signal}`, 1);
       }
       if (code !== 0) {
-        throw new Error(`Interactive VS Code exited with status ${code}`);
+        throw new LauncherExitError(`Interactive VS Code exited with status ${code}`, code ?? 1);
       }
       return;
     }
@@ -899,7 +985,7 @@ export async function main(argv = process.argv.slice(2)) {
     const launch = buildWrappedLaunch(opts, codeExec, codeArgs, scratch);
     const codeProc = spawn(launch.command, launch.args, {
       cwd: opts.workspace,
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
     children.push(codeProc);
@@ -913,16 +999,7 @@ export async function main(argv = process.argv.slice(2)) {
     let lastProgressLog = performance.now();
 
     while (remainingMs(deadlineMs) > 0) {
-      if (launcher.state.spawnError) {
-        throw new Error(`VS Code launcher failed: ${launcher.state.spawnError.message}`);
-      }
-      if (launcher.state.exited) {
-        const detail = launcher.state.stderr();
-        throw new Error(
-          `VS Code launcher exited unexpectedly (code=${launcher.state.exitCode}, signal=${launcher.state.signal})` +
-            (detail ? `:\n${detail}` : "")
-        );
-      }
+      assertLauncherRunning(launcher.state, "discovery");
 
       const targets = await fetchJsonWithDeadline(`http://127.0.0.1:${port}/json/list`, deadlineMs).catch(() => []);
       if (workbench?.closed) {
@@ -934,54 +1011,62 @@ export async function main(argv = process.argv.slice(2)) {
         if (workbench) log("Connected to VS Code workbench");
       }
 
-      for (const target of targets.filter((t) => t.type === "iframe")) {
-        if (remainingMs(deadlineMs) <= 0) break;
-        const client = await connectCdp(target, deadlineMs).catch(() => null);
-        if (!client) continue;
-        for (const id of [...client.contexts]) {
-          if (remainingMs(deadlineMs) <= 0) break;
-          const probeBudget = Math.min(5000, remainingMs(deadlineMs));
-          const probe = await client
-            .eval(
-              `(() => {
-                const text = document.body?.innerText ?? '';
-                const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
-                const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
-                const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
-                const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
-                  text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
-                  text.includes('Imports are out of date');
-                return { hasInfoview, hasPanel, nodes, warnings, snippet: text.slice(0, 600) };
-              })()`,
-              id,
-              probeBudget
-            )
-            .catch(() => null);
+      if (infoview && (infoview.closed || context === null || !infoview.contexts.has(context))) {
+        infoview.close();
+        infoview = null;
+        context = null;
+      }
 
-          if (probe && probe.hasInfoview) {
-            lastInfoviewSnapshot = {
-              probe,
-              console: [...client.console],
-              errors: [...client.errors],
-            };
-            if (probe.snippet.includes("Imports are out of date")) {
-              client.close();
-              throw new Error(
-                "Lean language server reported 'Imports are out of date and must be rebuilt'. " +
-                  "Build the target first with scripts/lean-low-priority lake build."
-              );
-            }
-            if (probe.nodes > 0) {
-              infoview = client;
-              context = id;
-              break;
+      if (!infoview) {
+        for (const target of targets.filter((t) => t.type === "iframe")) {
+          if (remainingMs(deadlineMs) <= 0) break;
+          const client = await connectCdp(target, deadlineMs).catch(() => null);
+          if (!client) continue;
+          for (const id of [...client.contexts]) {
+            if (remainingMs(deadlineMs) <= 0) break;
+            const probeBudget = Math.min(5000, remainingMs(deadlineMs));
+            const probe = await client
+              .eval(
+                `(() => {
+                  const text = document.body?.innerText ?? '';
+                  const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
+                  const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
+                  const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
+                  const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
+                    text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
+                    text.includes('Imports are out of date');
+                  return { hasInfoview, hasPanel, nodes, warnings, snippet: text.slice(0, 600) };
+                })()`,
+                id,
+                probeBudget
+              )
+              .catch(() => null);
+
+            if (probe && probe.hasInfoview) {
+              lastInfoviewSnapshot = {
+                probe,
+                console: [...client.console],
+                errors: [...client.errors],
+              };
+              if (probe.snippet.includes("Imports are out of date")) {
+                client.close();
+                throw new Error(
+                  "Lean language server reported 'Imports are out of date and must be rebuilt'. " +
+                    "Build the target first with scripts/lean-low-priority lake build."
+                );
+              }
+              if (probe.nodes > 0) {
+                infoview = client;
+                context = id;
+                break;
+              }
             }
           }
+          if (client !== infoview) client.close();
+          if (context) break;
         }
-        if (client !== infoview) client.close();
-        if (context) break;
       }
-      if (context && workbench && !workbench.closed) break;
+      if (context && infoview && !infoview.closed && workbench && !workbench.closed) break;
 
       if (performance.now() - lastProgressLog >= 15000) {
         lastProgressLog = performance.now();
@@ -1080,7 +1165,11 @@ export async function main(argv = process.argv.slice(2)) {
       const summaryMatch = /\((\d+)\s*\/\s*(\d+)\s+nodes\)/.exec(initial.summary);
       const totalNodesFromSummary = summaryMatch ? Number.parseInt(summaryMatch[2], 10) : null;
 
+      const hasExpectedNodes = (s) =>
+        opts.expectNodes.every((expected) => s.nodes.some((n) => n.title.includes(expected)));
+
       const clickHopAndWait = async (targetPill, predicate, description) => {
+        assertLauncherRunning(launcher.state, `hop '${targetPill}'`);
         const clickedPill = await infoview.eval(
           `(() => {
             const btn = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].find(
@@ -1097,6 +1186,7 @@ export async function main(argv = process.argv.slice(2)) {
         let state = null;
         const pollDeadline = performance.now() + 10000;
         while (performance.now() < pollDeadline) {
+          assertLauncherRunning(launcher.state, `hop '${targetPill}' poll`);
           await sleep(250);
           state = await readGraphState();
           const active = state.hopButtons
@@ -1114,6 +1204,7 @@ export async function main(argv = process.argv.slice(2)) {
         assert.fail(
           `Hop '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
             nodes: state?.nodes.length,
+            titles: state?.nodes.map((n) => n.title),
             summary: state?.summary,
             errorTexts: state?.errorTexts,
             active: state?.hopButtons.filter((b) => b.pressed === "true").map((b) => b.label),
@@ -1121,29 +1212,48 @@ export async function main(argv = process.argv.slice(2)) {
         );
       };
 
-      await clickHopAndWait("1", (s) => s.nodes.length > 0, "rendered >= 1 node");
-      await clickHopAndWait("3", (s) => s.nodes.length > 0, "rendered >= 1 node");
+      await clickHopAndWait(
+        "1",
+        (s) =>
+          opts.usingDefaultFixture
+            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
+            : s.nodes.length > 0,
+        opts.usingDefaultFixture
+          ? `rendered ${initial.nodes.length} expected fixture nodes`
+          : "rendered >= 1 node"
+      );
+      await clickHopAndWait(
+        "3",
+        (s) =>
+          opts.usingDefaultFixture
+            ? s.nodes.length === initial.nodes.length && hasExpectedNodes(s)
+            : s.nodes.length > 0,
+        opts.usingDefaultFixture
+          ? `rendered ${initial.nodes.length} expected fixture nodes`
+          : "rendered >= 1 node"
+      );
       await clickHopAndWait(
         "All",
         (s) =>
-          totalNodesFromSummary !== null
+          (totalNodesFromSummary !== null
             ? s.nodes.length === totalNodesFromSummary
-            : s.nodes.length >= initial.nodes.length,
+            : s.nodes.length >= initial.nodes.length) && hasExpectedNodes(s),
         totalNodesFromSummary !== null
-          ? `rendered all ${totalNodesFromSummary} nodes`
-          : `rendered >= ${initial.nodes.length} nodes`
+          ? `rendered all ${totalNodesFromSummary} nodes including expected fixture nodes`
+          : `rendered >= ${initial.nodes.length} nodes including expected nodes`
       );
       await clickHopAndWait(
         "2",
         (s) =>
-          opts.usingDefaultFixture || totalNodesFromSummary !== null
+          (opts.usingDefaultFixture || totalNodesFromSummary !== null
             ? s.nodes.length === initial.nodes.length
-            : s.nodes.length > 0,
-        `returned to initial 2-hop count (${initial.nodes.length})`
+            : s.nodes.length > 0) && hasExpectedNodes(s),
+        `returned to initial 2-hop count (${initial.nodes.length}) with expected nodes`
       );
     }
 
     if (opts.clickNode !== null) {
+      assertLauncherRunning(launcher.state, "click-to-jump");
       const currentState = await readGraphState();
       const targetNode = currentState.nodes.find((n) => n.title.includes(opts.clickNode));
       assert.ok(targetNode, `cannot click '${opts.clickNode}': node not found in SVG`);
@@ -1218,7 +1328,11 @@ export async function main(argv = process.argv.slice(2)) {
       log("Graph transform before -> after click:", initial.gTransform, "->", gTransformAfter);
     }
 
+    const finalState = await readGraphState();
+    assert.deepEqual(finalState.errorTexts, [], "expected zero widget error messages at end of run");
+    assertLauncherRunning(launcher.state, "final assertions");
     await captureScreenshot({ allowError: false });
+    assertLauncherRunning(launcher.state, "completion");
 
     log("Infoview exceptions:", infoview.errors);
     if (infoview.console.length > 0) {
@@ -1245,8 +1359,8 @@ if (isEntrypoint) {
       console.error(`Error: ${err.message}\n\nRun with --help for usage.`);
       process.exit(err.exitCode);
     }
-    if (err instanceof PreflightError) {
-      console.error(`Preflight error: ${err.message}`);
+    if (err instanceof PreflightError || err instanceof LauncherExitError) {
+      console.error(`${err instanceof PreflightError ? "Preflight error" : "Launcher error"}: ${err.message}`);
       process.exit(err.exitCode);
     }
     console.error(err);

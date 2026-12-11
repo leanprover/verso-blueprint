@@ -298,7 +298,8 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
             (["--line", "99999999999999999999"], "out of safe range"),
             (["--expect-node", "--no-warnings"], "Missing or invalid value"),
             (["--no-warnings", "--allow-warnings"], "cannot be combined"),
-            (["--interactive", "--screenshot", "/tmp/x.png"], "Headless-only option"),
+            (["--interactive", "--screenshot", "/tmp/x.png"], "Headless-only or invalid option"),
+            (["--interactive", "--workspace", str(PACKAGE_ROOT), "--line", "5"], "--line (without --file)"),
             (["--workspace", str(PACKAGE_ROOT)], "--file is required"),
             (["--file", "tests/VersoBlueprintTests/BlueprintWidget.lean", "--expect-jump-line", "37"], "require --click-node"),
             (["--click-node", "foo", "--expect-jump-line", "40-30"], "must be <="),
@@ -352,7 +353,8 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
             self.assertEqual(missing_ext.returncode, 1, msg=missing_ext.stderr)
             self.assertIn("leanprover.lean4-", missing_ext.stderr)
 
-            # Interactive mode must propagate non-zero launcher exit codes and clean up temp profiles.
+            # Interactive mode must propagate exact non-zero launcher exit codes and clean up
+            # SIGTERM-ignoring same-process-group descendants and temp profiles.
             ext_root = tmp_path / "exts"
             ext_dir = ext_root / "leanprover.lean4-0.0.100"
             ext_dir.mkdir(parents=True)
@@ -360,6 +362,17 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
                 '{"publisher":"leanprover","name":"lean4","version":"0.0.100"}\n',
                 encoding="utf-8",
             )
+            stubborn_pid_file = tmp_path / "stubborn.pid"
+            launcher_script = tmp_path / "fake-code-exit37.sh"
+            launcher_script.write_text(
+                f"""#!/bin/sh
+python3 -c 'import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open("{stubborn_pid_file}", "w").write(str(os.getpid())); time.sleep(60)' &
+sleep 0.2
+exit 37
+""",
+                encoding="utf-8",
+            )
+            launcher_script.chmod(0o755)
             fail_interactive = self.run_command(
                 [
                     "bash",
@@ -367,15 +380,25 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
                     "--interactive",
                     "--no-lake-cache",
                     "--code-bin",
-                    "/bin/false",
+                    str(launcher_script),
                     "--extensions-dir",
                     str(ext_root),
                 ],
                 env={**os.environ, "DISPLAY": ":0", "TMPDIR": str(tmp_path)},
             )
-            self.assertNotEqual(fail_interactive.returncode, 0, msg=fail_interactive.stdout + fail_interactive.stderr)
-            self.assertIn("exited with status 1", fail_interactive.stderr)
+            self.assertEqual(fail_interactive.returncode, 37, msg=fail_interactive.stdout + fail_interactive.stderr)
+            self.assertIn("exited with status 37", fail_interactive.stderr)
             self.assertEqual(list(tmp_path.glob("vbp-widget-vscode-*")), [])
+            if stubborn_pid_file.exists():
+                stubborn_pid = int(stubborn_pid_file.read_text(encoding="utf-8").strip())
+                stat_path = Path(f"/proc/{stubborn_pid}/stat")
+                if stat_path.exists():
+                    stat_text = stat_path.read_text(encoding="utf-8")
+                    state = stat_text[stat_text.rfind(")") + 2 :].split(" ", 1)[0]
+                    self.assertIn(state, {"Z", "X"}, msg=f"Owned descendant still running: {stat_text}")
+                else:
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(stubborn_pid, 0)
 
     def test_check_widget_vscode_extension_sorting_and_cdp_client(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -392,19 +415,36 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
 
             script = r"""
 import assert from "node:assert/strict";
-import { findLeanExtension, connectCdp, resolveDefaultFixtureSpec } from "./tests/integration/check_widget_vscode.mjs";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  compareVersions,
+  findLeanExtension,
+  connectCdp,
+  resolveDefaultFixtureSpec,
+} from "./tests/integration/check_widget_vscode.mjs";
 
 const ext = findLeanExtension(process.env.TEST_EXT_ROOT);
 assert.equal(ext.version, "0.0.100", `Expected numeric sort to pick 0.0.100, got ${ext.version}`);
+assert.ok(compareVersions("1.2.3-rc.10", "1.2.3-rc.2") > 0, "Pre-release numeric segments must sort numerically");
 
-const spec = resolveDefaultFixtureSpec("./tests/VersoBlueprintTests/BlueprintWidget.lean");
-assert.ok(spec.startLine > 1 && spec.jumpRange.min <= spec.jumpRange.max);
+// Verify marker derivation uses real line numbers and fails when markers are missing.
+const shiftedFile = join(process.env.TEST_TMP_DIR, "shifted.lean");
+writeFileSync(shiftedFile, "\n\n@[blueprint \"widget.test.formal\"]\nthm\n\n\n:::theorem \"widget.test.informal\"\n");
+const shiftedSpec = resolveDefaultFixtureSpec(shiftedFile);
+assert.equal(shiftedSpec.startLine, 7);
+assert.deepEqual(shiftedSpec.jumpRange, { min: 2, max: 4 });
+const badFile = join(process.env.TEST_TMP_DIR, "missing-markers.lean");
+writeFileSync(badFile, "-- no markers here\n");
+assert.throws(() => resolveDefaultFixtureSpec(badFile), /Missing default fixture marker/);
 
-// Mock WebSocket transport to verify CDP protocol errors, context clearing, and socket cleanup.
+// Mock WebSocket transport to verify CDP protocol errors, executionContextsCleared, and socket cleanup.
 let closedSockets = 0;
+let lastSocket = null;
 class FakeWebSocket {
   constructor(url) {
     this.url = url;
+    lastSocket = this;
     setTimeout(() => this.onopen?.(), 5);
   }
   send(raw) {
@@ -441,14 +481,15 @@ assert.ok(closedSockets >= 1, "Failed Runtime.enable must close socket");
 
 const client = await connectCdp({ url: "ok", webSocketDebuggerUrl: "ws://ok" }, performance.now() + 2000);
 assert.ok(client.contexts.has(7));
+lastSocket.onmessage?.({ data: JSON.stringify({ method: "Runtime.executionContextsCleared", params: {} }) });
+assert.equal(client.contexts.size, 0, "executionContextsCleared must empty client.contexts");
 await assert.rejects(client.eval("1+1", 7), /DevTools Runtime\.evaluate error: Cannot find context/);
-// Trigger executionContextsCleared directly through message handler check via close cleanup:
 client.close();
 assert.equal(client.closed, true);
 """
             result = self.run_command(
                 ["node", "--input-type=module", "-e", script],
-                env={**os.environ, "TEST_EXT_ROOT": str(ext_root)},
+                env={**os.environ, "TEST_EXT_ROOT": str(ext_root), "TEST_TMP_DIR": tmp},
             )
             self.assertEqual(result.returncode, 0, msg=result.stdout + result.stderr)
 
