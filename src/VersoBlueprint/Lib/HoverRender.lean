@@ -113,7 +113,6 @@ def templatePreviewDescriptorAttrs
 def templatePreviewRoot
     (rootClass triggerClass activeTriggerClass templateClass keyAttr key previewTitle : String)
     (panelClass : String)
-    (titleAttr? : Option String := none)
     (trigger body : Verso.Output.Html)
     (focusable : Bool := false)
     (ariaLabel? : Option String := none)
@@ -128,7 +127,7 @@ def templatePreviewRoot
         s!"template.{templateClass}[{keyAttr}]"
         s!".{activeTriggerClass}[{keyAttr}]"
         keyAttr
-        titleAttr?
+        (some "data-bp-preview-title")
         (eyebrow := eyebrow)
         (closeLabel := closeLabel)
   let triggerAttrs := Id.run do

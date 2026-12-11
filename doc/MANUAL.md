@@ -173,8 +173,9 @@ all. `Informal.statusKey` is the one source of this wording.
 The heading's mark keeps meaning the Lean code's status. A node can also make
 claims beyond its Lean code: a realization in another language, or a link
 between realizations such as a correspondence. When some of those are still
-open, a count sits beside the mark (`2 open`), and hovering it lists each one
-with its status, as captured: `◐ waiting on prerequisites`, `⚠ unfinished`,
+open, a count sits beside the mark (`2 open`). Hovering or focusing it lists each
+one; clicking, tapping, Enter, or Space pins the list open until Escape or a press
+outside it. Each claim shows its status, as captured: `◐ waiting on prerequisites`, `⚠ unfinished`,
 `◐ awaiting review by …`, or a review made for content that has since changed
 (`↻ review out of date`). A node is complete when its mark is `✓` and no count
 shows.
@@ -205,10 +206,11 @@ A statement's Lean mark preview says why its Lean realizations are not complete
 ("Why not complete?"). It lists the requirements still open, with the place to
 act first marked "Start here": an open requirement whose own evidence fails,
 else where the chain of what they wait on ends, possibly on another node, such
-as a dependency without Lean code. Each requirement gives its reasons with the
-registry's stable codes (`check-not-passed`, `no-current-review`,
-`missing-native-contract`, …), what was recorded for it, what it waits on, and
-whether it sits in a cycle of requirements that require one another. Agents read
+as a dependency without Lean code. Each requirement gives its reasons in words,
+what was recorded for it, what it waits on, and whether it sits in a cycle of
+requirements that require one another. A reason's stable registry code
+(`check-not-passed`, `no-current-review`, `missing-native-contract`, …) is its
+tooltip and its `data-bp-reason-code` attribute. Agents read
 the same records with `lake exe vbp query why-not-complete <label>`; see
 [API](API.md#why-not-complete).
 

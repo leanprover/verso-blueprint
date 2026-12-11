@@ -212,7 +212,15 @@ function installLazyBootstrap(preview) {
     if (!(target instanceof Element)) return;
     // Relation chips and realization popup openers act once the page UI mounts;
     // links to popups change the hash, which mounts it too.
-    const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
+    let chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
+    // A template preview trigger pins its panel on click; a trigger that is a link
+    // navigates instead.
+    if (!chip) {
+      const tplRoot = target.closest("[data-bp-template-preview-root]");
+      const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
+      const trigger = selector ? target.closest(selector) : null;
+      if (trigger && tplRoot.contains(trigger) && !trigger.closest("a[href]")) chip = trigger;
+    }
     if (!chip) return;
     ev.preventDefault();
     const detail = ev.detail;

@@ -463,7 +463,10 @@ def test_lean_mark_says_why_not_complete(named_site, page: Page):
     expect(why).to_be_visible()
     start = why.locator(".bp_explain_first")
     expect(start).to_have_count(1)
-    expect(start).to_contain_text("check-not-passed Lean found sorry in its proof.")
+    expect(start).to_contain_text("Lean found sorry in its proof.")
+    # Registry codes are for agents: kept in an attribute and the tooltip, not the text.
+    expect(start).not_to_contain_text("check-not-passed")
+    expect(start.locator('[data-bp-reason-code="check-not-passed"]')).to_have_count(1)
     expect(start.locator(".bp_evidence_axioms")).to_contain_text("Relies on sorryAx")
     # A prose citation is the prose's dependency, so the Lean proof does not wait on it.
     expect(why).not_to_contain_text("status_ready")
@@ -474,7 +477,7 @@ def test_lean_mark_says_why_not_complete(named_site, page: Page):
     why = page.locator(".bp_code_summary_preview_panel").filter(visible=True).locator(".bp_explain").first
     expect(why).to_contain_text("Its own evidence passes; it waits on prerequisites.")
     start = why.locator(".bp_explain_first")
-    expect(start).to_contain_text("missing-realization Dependency realization is absent")
+    expect(start).to_contain_text("Dependency realization is absent")
     expect(start).to_contain_text("status_statement_only")
     assert_no_runtime_errors(errors)
 
@@ -555,6 +558,8 @@ def test_open_claim_opens_its_comparison(named_site, page: Page):
     ).first
     chip.hover()
     claims = page.locator(".bp_open_claims_panel").filter(visible=True)
+    # The panel is titled in words, not with its template id.
+    expect(claims.locator(".bp_preview_panel_title")).to_have_text("2 open claims")
     claims.locator("button.bp_open_claim_name", has_text="Prose statement → Lean statement").click()
     popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
     expect(popup.locator(".bp_comparison_review")).to_contain_text("made for earlier content")
@@ -607,7 +612,8 @@ def test_realization_address_opens_it_with_its_links(named_site, page: Page):
     page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-realization=realization_sort_perm%2Frocq.statement")
     popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
     expect(popup.locator(".bp_preview_panel_title")).to_have_text("Rocq statement")
-    expect(popup.locator(".bp_explain_note")).to_contain_text("no-requirements Nothing checks this yet")
+    expect(popup.locator(".bp_explain_note")).to_have_text("Nothing checks this yet, so it is not assessed.")
+    expect(popup.locator(".bp_explain_note")).to_have_attribute("data-bp-reason-code", "no-requirements")
     expect(popup.locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insert")
     links = popup.locator(".bp_realization_popup_links button")
     expect(links).to_have_text(["Rocq proof proves Rocq statement", "Rocq statement → Lean statement"])
@@ -667,6 +673,45 @@ def test_popup_opened_from_a_popup_sits_beside_the_card(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_open_claims_chip_pins_on_click_and_keyboard(named_site, page: Page):
+    """Click and Enter pin the open-claims panel; Escape closes it and returns focus."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    chip = page.locator(
+        '.bp_wrapper[data-bp-owner="realization_sort_perm"] .bp_extra_slot_code .bp_open_claims_chip'
+    ).first
+    claims = page.locator(".bp_open_claims_panel").filter(visible=True)
+    chip.click()
+    expect(claims).to_be_visible()
+    # Pinned: moving the pointer away does not close it.
+    page.mouse.move(5, 600)
+    page.wait_for_timeout(500)
+    expect(claims).to_be_visible()
+    expect(claims.locator(".bp_preview_panel_close")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(claims).to_be_hidden()
+    expect(chip).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(claims).to_be_visible()
+    page.mouse.click(5, 600)
+    expect(claims).to_be_hidden()
+    assert_no_runtime_errors(errors)
+
+
+def test_popups_stay_below_the_site_header(named_site, page: Page):
+    """A popup near the top of the page keeps its title and close button below the fixed header."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FproseStatement")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    expect(popup).to_be_visible()
+    header_bottom = page.locator("body > header").bounding_box()["y"] + page.locator("body > header").bounding_box()["height"]
+    assert popup.bounding_box()["y"] >= header_bottom, (popup.bounding_box(), header_bottom)
+    close = popup.locator(".bp_preview_panel_close")
+    close.click()
+    expect(popup).to_be_hidden()
+    assert_no_runtime_errors(errors)
+
+
 def test_comparison_sides_share_content(named_site, page: Page):
     """A statement and proof in one file share a side."""
     errors = record_runtime_errors(page)
@@ -697,7 +742,7 @@ def test_link_comparison_says_why_not_complete(named_site, page: Page):
     popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
     start = popup.locator(".bp_explain .bp_explain_first")
     expect(start).to_contain_text("Mathematical correspondence review by BobMock")
-    expect(start).to_contain_text("no-current-review No current approval selected")
+    expect(start).to_contain_text("No current approval selected")
     # The popup does not open itself.
     expect(start.locator(".bp_explain_where [data-bp-popup-opens]")).to_have_count(0)
     assert_no_runtime_errors(errors)
@@ -709,7 +754,7 @@ def test_link_page_shows_its_reviews(named_site, page: Page):
     page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_sort_perm%2FproseStatement")
     popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
     start = popup.locator(".bp_explain .bp_explain_first")
-    expect(start).to_contain_text("stale-content The selected review was recorded for other content.")
+    expect(start).to_contain_text("The selected review was recorded for other content.")
     review = start.locator(".bp_evidence_review")
     expect(review).to_have_count(1)
     expect(review).to_contain_text("AliceMock approves · selected, recorded for other content")

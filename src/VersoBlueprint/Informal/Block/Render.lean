@@ -546,7 +546,6 @@ private def renderSourceRefPreview (documents : Array Source.Document) (sourceRe
     "bp-source-provenance"
     panelTitle
     "bp_source_ref_panel"
-    (titleAttr? := some "data-bp-preview-title")
     html%{
       <button type="button" class="bp_relation_chip bp_source_ref_chip" title={chipTitle}>
         {.text chipText}

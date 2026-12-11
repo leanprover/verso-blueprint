@@ -297,7 +297,6 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
     codeSummaryPreviewId
     previewTitle
     "bp_code_summary_preview_panel"
-    (titleAttr? := some "data-bp-preview-title")
     trigger
     body
     (focusable := focusable)

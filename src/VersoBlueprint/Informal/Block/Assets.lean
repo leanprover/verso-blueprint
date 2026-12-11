@@ -311,8 +311,9 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   color: inherit;
 }
 
+/* The text shade: the accent shade is under 3:1 on white, too faint for a mark. */
 .bp_code_link_status_warning .bp_code_status_symbol {
-  color: var(--bp-color-accent-warning);
+  color: var(--bp-color-status-warning-text);
 }
 
 .bp_code_link_status_missing .bp_code_status_symbol,
@@ -613,11 +614,23 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
    as a pending review or an unfinished realization in another language. The mark
    keeps meaning the Lean code's status; hovering the count lists the claims. */
 .bp_open_claims_chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
   margin-left: 0.4rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--bp-color-status-warning-border-soft);
+  border-radius: 999px;
   color: var(--bp-color-status-warning-text);
   font-size: 0.8rem;
   font-weight: 600;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.bp_open_claims_chip:hover,
+.bp_open_claims_chip:focus-visible {
+  border-color: var(--bp-color-status-warning-border);
 }
 
 .bp_open_claims {

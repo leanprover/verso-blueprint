@@ -214,9 +214,12 @@ private def requirementStatus (requirement : Requirement) : StatusText :=
     | .blocked => { text := "⚠ blocked", classSuffix := "unfinished" }
     | .unassessed => { text := "not assessed", classSuffix := "unassessed" }
 
+/-- A reason in words. Its registry code, which agents and `vbp query` use, is kept in
+an attribute and the tooltip rather than shown. -/
 private def reasonItem (reason : Reason) : Html :=
   let about := if reason.node.isEmpty then Html.empty else {{ " ("<code>{{.text reason.node}}</code>")" }}
-  {{ <li class="bp_explain_reason"><code>{{.text reason.code}}</code>" "{{.text reason.message}}{{about}}</li> }}
+  .element "li" #[("class", "bp_explain_reason"), ("data-bp-reason-code", reason.code), ("title", reason.code)]
+    {{ {{.text reason.message}}{{about}} }}
 
 private def reasonList (reasons : Array Reason) : Html :=
   if reasons.isEmpty then .empty
@@ -305,7 +308,8 @@ whose popup shows it, if any. -/
 def explanationHtml (owner : String) (explanation : Explanation) (here : String := "")
     (popups : Bool := true) : Html :=
   let note := if explanation.note.isEmpty then Html.empty else {{
-    <p class="bp_explain_note"><code>{{.text explanation.note}}</code>" "{{.text (noteText explanation.note)}}</p>
+    {{.element "p" #[("class", "bp_explain_note"), ("data-bp-reason-code", explanation.note), ("title", explanation.note)]
+      (.text (noteText explanation.note))}}
   }}
   let lead := if explanation.standing == .waiting then
       {{ <p class="bp_explain_lead">"Its own evidence passes; it waits on prerequisites."</p> }}
@@ -319,7 +323,8 @@ def explanationHtml (owner : String) (explanation : Explanation) (here : String 
         <span class="bp_realization_requirement_text">{{requirementText requirement}}</span>
         {{statusBadge (requirementStatus requirement)}}
       </div>
-      <span class="bp_explain_where">{{refSubject popups owner requirement.ref here}}{{.text s!" · {requirement.ref.name}"}}</span>
+      -- The requirement's text above says what it is; its name is for agents.
+      {{.element "span" #[("class", "bp_explain_where"), ("title", requirement.ref.name)] (refSubject popups owner requirement.ref here)}}
       {{reasonList requirement.reasons}}
       {{evidenceList requirement}}
       {{more}}
