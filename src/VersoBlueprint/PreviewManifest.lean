@@ -1403,6 +1403,10 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let index := file.index
   let stageMap := file.frontier.actionableStageMap
+  let defaultEntryByLabel : Std.HashMap Name Entry :=
+    file.previews.foldl (init := {}) fun acc entry =>
+      if !entry.defaultPreview || acc.contains entry.label then acc
+      else acc.insert entry.label entry
   let mut stmtUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
   let mut proofUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
@@ -1410,12 +1414,18 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   for edge in file.frontier.uses do
     if !edge.defaultVisible || !index.nodesByLabel.contains edge.source.node then
       continue
-    if edge.source.role != `statement && edge.source.role != `proof then
+    if edge.source.role != `statement && edge.source.role != `proof &&
+        edge.source.role != `implementation then
       continue
     let target := edge.authoredSelector.node
+    if target == edge.source.node then
+      continue
     let useRef : Informal.Data.UseRef :=
       { label := target, origin := edge.origin, intent := edge.intent }
-    if !index.nodesByLabel.contains target && !unknownSeen.contains target then
+    if !index.nodesByLabel.contains target &&
+        edge.resolutionOutcome.diagnostic.any
+          (·.code == Informal.Realizations.DiagnosticCode.missingNode) &&
+        !unknownSeen.contains target then
       unknownTargets := unknownTargets.push target
       unknownSeen := unknownSeen.insert target
     if edge.source.role == `statement then
@@ -1423,18 +1433,16 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
     else
       proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
   let nodes := file.nodes.map fun row =>
-    let entry? := index.primaryEntry? row
+    let defaultEntry? := defaultEntryByLabel[row.label]?
     let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
-    let rawDisplay := ((entry?.bind (·.displayLabel)).getD title).trimAscii.toString
-    let displayLabel := if rawDisplay.isEmpty then title else rawDisplay
     Informal.Graph.NodeData.ofMetadata row.label title
-      (displayLabel := displayLabel)
+      (displayLabel := labelString row.label)
       (kind := nodeMeta?.bind (·.kind))
       (parent := nodeMeta?.bind (·.parent))
-      (href := nodeMeta?.bind (·.href))
-      (previewKey := row.primaryKey.bind Informal.PreviewKey.ofString?)
+      (href := (defaultEntry?.bind (·.href)) <|> (nodeMeta?.bind (·.href)))
+      (previewKey := defaultEntry?.bind (fun entry => Informal.PreviewKey.ofString? entry.key))
       (statementUses := (stmtUses[row.label]?.getD []).reverse.toArray)
       (proofUses := (proofUses[row.label]?.getD []).reverse.toArray)
       (assessment := row.assessment)
@@ -2945,11 +2953,12 @@ def buildPreviewDataFiles
   let manifest : File := {
     nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
     groups := buildGroupRelations state siteNodes }
+  let baseIndex := PreviewArtifactIndex.ofKeys manifest (htmlEntries.map (·.key))
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>
-    match node.defaultKey? with
+    match node.defaultKey?.filter (fun key => baseIndex.resolves key.value) with
     | some key => keys.insert node.canonical.label key
     | none => keys
-  let index := { PreviewArtifactIndex.ofKeys manifest (htmlEntries.map (·.key)) with defaultKeys }
+  let index := { baseIndex with defaultKeys }
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some index.defaultKey?) do
     match decoded with
