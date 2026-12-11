@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
+import VersoBlueprintRuntime.BlockHeader
 import VersoBlueprint.Informal.Block.Common
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Informal.MetadataView
@@ -12,82 +13,20 @@ import VersoBlueprint.Lib.HoverRender
 
 namespace Informal
 
-structure BlockKindRenderStyle where
-  kindText : String
-  showLabel : Bool := true
-  kindCss : String
-  wrapperCss : String
-  headingCss : String
-  captionCss : String
-  labelCss : String
-  contentCss : String
+abbrev BlockKindRenderStyle := VersoBlueprint.BlockHeader.BlockKindStyle
 
 namespace BlockKindRenderStyle
 
+def ofNodeKind : Data.NodeKind → VersoBlueprint.BlockHeader.BlockKind
+  | .definition => .definition
+  | .proposition => .proposition
+  | .lemma => .lemma
+  | .theorem => .theorem
+  | .corollary => .corollary
+
 def ofInProgressKind : Data.InProgressKind → BlockKindRenderStyle
-  | .proof =>
-    {
-      kindText := "Proof"
-      showLabel := false
-      kindCss := "proof"
-      wrapperCss := "proof_wrapper bp_kind_proof bp_style_proof"
-      headingCss := "proof_heading"
-      captionCss := "proof_caption"
-      labelCss := "proof_label"
-      contentCss := "proof_content"
-    }
-  | .statement nodeKind =>
-    match nodeKind with
-    | .definition =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "definition"
-        wrapperCss := "definition_thmwrapper theorem-style-definition bp_kind_definition bp_style_definition"
-        headingCss := "definition_thmheading"
-        captionCss := "definition_thmcaption"
-        labelCss := "definition_thmlabel"
-        contentCss := "definition_thmcontent"
-      }
-    | .proposition =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "proposition"
-        wrapperCss := "proposition_thmwrapper theorem-style-plain bp_kind_proposition bp_style_plain"
-        headingCss := "proposition_thmheading"
-        captionCss := "proposition_thmcaption"
-        labelCss := "proposition_thmlabel"
-        contentCss := "proposition_thmcontent"
-      }
-    | .theorem =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "theorem"
-        wrapperCss := "theorem_thmwrapper theorem-style-plain bp_kind_theorem bp_style_plain"
-        headingCss := "theorem_thmheading"
-        captionCss := "theorem_thmcaption"
-        labelCss := "theorem_thmlabel"
-        contentCss := "theorem_thmcontent"
-      }
-    | .lemma =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "lemma"
-        wrapperCss := "lemma_thmwrapper theorem-style-plain bp_kind_lemma bp_style_plain"
-        headingCss := "lemma_thmheading"
-        captionCss := "lemma_thmcaption"
-        labelCss := "lemma_thmlabel"
-        contentCss := "lemma_thmcontent"
-      }
-    | .corollary =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "corollary"
-        wrapperCss := "corollary_thmwrapper theorem-style-plain bp_kind_corollary bp_style_plain"
-        headingCss := "corollary_thmheading"
-        captionCss := "corollary_thmcaption"
-        labelCss := "corollary_thmlabel"
-        contentCss := "corollary_thmcontent"
-      }
+  | .proof => VersoBlueprint.BlockHeader.BlockKindStyle.ofKind .proof
+  | .statement nodeKind => VersoBlueprint.BlockHeader.BlockKindStyle.ofKind (ofNodeKind nodeKind)
 
 end BlockKindRenderStyle
 

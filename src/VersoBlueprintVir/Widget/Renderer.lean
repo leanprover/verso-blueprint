@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.BlockHeader
 public import VersoBlueprintVir.DeclSnippet
 public import VersoCast.Manual
 public import VersoCast.Manual.Codec
@@ -37,18 +38,35 @@ namespace VersoBlueprint.Vir.Widget
 open Lean.Vir Lean.Vir.React
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
+deriving instance Lean.ToJson, Lean.FromJson for
+  VersoBlueprint.DeclSnippet.DeclHeaderBadge,
+  VersoBlueprint.BlockHeader.BlockKind,
+  VersoBlueprint.BlockHeader.BlockHeaderLocation,
+  VersoBlueprint.BlockHeader.BlockHeaderDecl,
+  VersoBlueprint.BlockHeader.BlockHeader
+
 /-- Decoded live Blueprint Manual document snapshot held across React renders via `JSL`. -/
 structure PreviewSnapshot where
   document : Verso.Doc.Part Verso.Genre.Manual
   sourceMap : VersoCast.SourceMap
+  headersByLabel : Std.HashMap String VersoBlueprint.BlockHeader.BlockHeader := {}
   uri : String
   version : Nat
   hasErrors : Bool
 
+/-- Decoded cursor-local Blueprint statement card for plain `.lean` files. -/
+structure CursorCardSnapshot where
+  header : VersoBlueprint.BlockHeader.BlockHeader
+  statement? : Option (Verso.Doc.Part Verso.Genre.Manual) := none
+  uri : String
+  version : Nat
+
 /-- Native React bridge consumed by the thin Infoview preview host. -/
 structure PreviewBridge where
   decode : Js.Function1 Js.Object Js.Object
+  decodeCursorCard : Js.Function1 Js.Object Js.Object
   view : FunctionComponent (Props.WithData PreviewSnapshot)
+  cursorCardView : FunctionComponent (Props.WithData CursorCardSnapshot)
   locate : Js.Function2 Js.Any Js.Any Js.Object
 
 /-- Strip Lean's guillemet name quoting (`«foo:bar»` -> `foo:bar`) for display. -/
@@ -181,11 +199,94 @@ private def addClassName (props : Props) (extra : String) : RuntimeM Unit := do
   let next := if prev.isEmpty then extra else s!"{prev} {extra}"
   Js.Object.set props key (← JsValue.ofString next)
 
+private def headerLocationToJs (loc : VersoBlueprint.BlockHeader.BlockHeaderLocation) :
+    RuntimeM Js.Object := do
+  let startPos ← js%{
+    "line" := (← JsValue.ofFloat loc.line.toFloat),
+    "character" := (← JsValue.ofFloat loc.character.toFloat)
+  }
+  let endPos ← js%{
+    "line" := (← JsValue.ofFloat loc.endLine.toFloat),
+    "character" := (← JsValue.ofFloat loc.endCharacter.toFloat)
+  }
+  js%{
+    "uri" := (← JsValue.ofString loc.uri),
+    "range" := (← js%{ "start" := startPos, "end" := endPos })
+  }
+
+/-- Short display name for a declaration pill (keeps the trailing component for readability
+while preserving the full canonical name in the tooltip). -/
+private def shortDeclName (canonical : String) : String :=
+  match (canonical.splitOn ".").reverse with
+  | last :: _ => if last.isEmpty then canonical else last
+  | [] => canonical
+
+/-- Render the shared Blueprint block header row (kind + number, label chip, and clickable
+attached Lean declaration status pills) from `VersoBlueprint.BlockHeader.BlockHeader`. -/
+def renderBlockHeaderNodes
+    (header? : Option VersoBlueprint.BlockHeader.BlockHeader)
+    (fallbackKindText : String)
+    (label : String)
+    (isProof : Bool)
+    (onRevealLocation? : Option (Js.Function1 Js.Object Unit) := none)
+    (proofOccIdx? : Option Nat := none) :
+    ReactM (Array Node) := do
+  let headingText :=
+    match header? with
+    | some h =>
+      if isProof then
+        match proofOccIdx? with
+        | some occIdx => h.proofTitleForOccurrence occIdx
+        | none => h.proofTitle
+      else
+        h.displayTitle
+    | none => fallbackKindText
+  let mut items : Array Node := #[
+    ← jsx%{<span key="kind" className="vbp-card-kind">{ProofWidgets.Html.text headingText}</span>}
+  ]
+  if !isProof && !label.isEmpty then
+    items := items.push (← jsx%{<code key="label" className="vbp-label-chip">{ProofWidgets.Html.text label}</code>})
+  if let some h := header? then
+    let activeDecls := if isProof then h.proofDecls else h.decls
+    for (decl, idx) in activeDecls.zipIdx do
+      let shortName := shortDeclName decl.name
+      let (markSuffix, symbol, baseTitle) :=
+        match decl.badge? with
+        | some b => (b.markSuffix, b.symbol, s!"{decl.name} — {b.title}")
+        | none => ("awaiting", "", decl.name)
+      let pillClass := s!"vbp-decl-pill vbp-decl-status-{markSuffix}"
+      let pillText := if symbol.isEmpty then shortName else s!"{symbol} {shortName}"
+      match decl.location?, onRevealLocation? with
+      | some loc, some revealFn =>
+        let onClick ← Js.Function.ofLeanVoid fun (ev : SyntheticEvent) => do
+          Browser.DomM.toRuntime (ReactM.run (SyntheticEvent.stopPropagation ev))
+          let locJs ← headerLocationToJs loc
+          Js.Function.callVoid revealFn locJs
+        let btnProps ← js%{
+          "key" := (← JsValue.ofString s!"decl:{idx}"),
+          "type" := (← js#"button"),
+          "className" := (← JsValue.ofString s!"{pillClass} vbp-decl-pill-link"),
+          "title" := (← JsValue.ofString s!"{baseTitle} (click to open declaration)"),
+          "onClick" := onClick
+        }
+        items := items.push (← jsx%{<button @props={btnProps}>{ProofWidgets.Html.text pillText}</button>})
+      | _, _ =>
+        let spanProps ← js%{
+          "key" := (← JsValue.ofString s!"decl:{idx}"),
+          "className" := (← JsValue.ofString pillClass),
+          "title" := (← JsValue.ofString baseTitle)
+        }
+        items := items.push (← jsx%{<span @props={spanProps}>{ProofWidgets.Html.text pillText}</span>})
+  pure items
+
 /-- Extend `createBlueprintManualRenderers` with Blueprint block & citation renderers
 tailored for live VS Code Infoview preview. -/
 def createBlueprintPreviewRenderers
     (styles : VersoCast.Renderer.Styles)
-    (mathComponent? : Option (FunctionComponent Props)) :
+    (mathComponent? : Option (FunctionComponent Props))
+    (headersRef? : Option (RuntimeRef (Std.HashMap String VersoBlueprint.BlockHeader.BlockHeader)) := none)
+    (revealRef? : Option (RuntimeRef (Option (Js.Function1 Js.Object Unit))) := none)
+    (proofOccRef? : Option (RuntimeRef (Std.HashMap String Nat)) := none) :
     ReactM (VersoCast.Renderer.Renderers Verso.Genre.Manual) := do
   let base ← VersoBlueprint.Vir.DeclSnippet.createBlueprintManualRenderers styles mathComponent?
   let emptyStyle ← Js.Object.empty
@@ -241,13 +342,24 @@ def createBlueprintPreviewRenderers
         addClassName props (if isProof then "vbp-card vbp-card-proof" else "vbp-card vbp-card-statement")
         if !label.isEmpty then
           Js.Object.set props (← js#"data-bp-label") (← JsValue.ofString label)
-        let headerNodes ← do
-          let mut items : Array Node := #[
-            ← jsx%{<span key="kind" className="vbp-card-kind">{ProofWidgets.Html.text kindText}</span>}
-          ]
-          if !isProof && !label.isEmpty then
-            items := items.push (← jsx%{<code key="label" className="vbp-label-chip">{ProofWidgets.Html.text label}</code>})
-          pure items
+        let header? ← match headersRef? with
+          | some ref => pure ((← ref.get).get? label)
+          | none => pure none
+        let reveal? ← match revealRef? with
+          | some ref => ref.get
+          | none => pure none
+        let proofOccIdx? ←
+          if isProof then
+            match proofOccRef? with
+            | some ref =>
+              let cur ← ref.get
+              let idx := cur.getD label 0
+              ref.set (cur.insert label (idx + 1))
+              pure (some idx)
+            | none => pure none
+          else
+            pure none
+        let headerNodes ← renderBlockHeaderNodes header? kindText label isProof reveal? proofOccIdx?
         let bodyNodes ← children.render ()
         let bodyContent ←
           if bodyNodes.isEmpty && role? == some "adoptedStatement" then
@@ -402,14 +514,34 @@ private def natField? (raw : Js.Any) : RuntimeM (Option Nat) := do
 private def decodeError (error : String) : RuntimeM Js.Object :=
   js%{ "ok" := (← JsValue.ofBool false), "error" := (← JsValue.ofString error) }
 
-/-- Construct the Blueprint Cast preview decoder, renderer component, and source-map
-locator once per VIR runtime. -/
+private def decodeHeadersMap (rawJson : String) :
+    Except String (Std.HashMap String VersoBlueprint.BlockHeader.BlockHeader) := do
+  let headers : Array VersoBlueprint.BlockHeader.BlockHeader ←
+    Lean.Json.parse rawJson >>= Lean.fromJson?
+  return headers.foldl (init := {}) fun acc h => acc.insert h.label h
+
+private def optionalRevealFn (props : @& Props) (key : Js.String) :
+    RuntimeM (Option (Js.Function1 Js.Object Unit)) := do
+  let raw ← Js.Object.get props key
+  if ← isMissingJs raw then
+    return none
+  return some (JsHandleView.unsafeCast raw)
+
+/-- Construct the Blueprint Cast preview decoder, renderer component, cursor statement
+card view, and source-map locator once per VIR runtime. -/
 def createPreviewBridge
     (mathComponent? : Option (FunctionComponent Props)) : RuntimeM PreviewBridge := do
   let styles ← VersoCast.Renderer.Styles.create
+  let currentHeadersRef ← RuntimeRef.new ({} : Std.HashMap String VersoBlueprint.BlockHeader.BlockHeader)
+  let currentRevealRef ← RuntimeRef.new (none : Option (Js.Function1 Js.Object Unit))
+  let currentProofOccRef ← RuntimeRef.new ({} : Std.HashMap String Nat)
   let renderers ← createBlueprintPreviewRenderers styles mathComponent?
+    (some currentHeadersRef) (some currentRevealRef) (some currentProofOccRef)
   let documentJsonKey ← js#"documentJson"
   let sourceMapJsonKey ← js#"sourceMapJson"
+  let nodeHeadersJsonKey ← js#"nodeHeadersJson"
+  let headerJsonKey ← js#"headerJson"
+  let statementDocumentJsonKey ← js#"statementDocumentJson"
   let uriKey ← js#"uri"
   let versionKey ← js#"version"
   let hasErrorsKey ← js#"hasErrors"
@@ -417,6 +549,7 @@ def createPreviewBridge
   let cursorLineKey ← js#"cursorLine"
   let cursorCharacterKey ← js#"cursorCharacter"
   let previousKey ← js#"previous"
+  let onRevealLocationKey ← js#"onRevealLocation"
 
   let decode ← Js.Function.ofLean fun (reply : Js.Object) => do
     let get (key : Js.String) := Js.Object.get reply key
@@ -431,23 +564,61 @@ def createPreviewBridge
       decodeError "Expected version to be a non-negative safe integer"
     let some hasErrors ← Js.cast? (target := Js Bool) (← get hasErrorsKey) |
       decodeError "Expected hasErrors to be a boolean"
+    let encodedHeaders ← match ← stringField? nodeHeadersJsonKey with
+      | some s => JsValue.toString s
+      | none => pure "[]"
     let encoded ← JsValue.toString encoded
     let encodedMap ← JsValue.toString encodedMap
     let decoded := do
       let document ← Lean.Json.parse encoded >>= Lean.fromJson?
       let sourceMap ← Lean.Json.parse encodedMap >>= Lean.fromJson?
-      return (document, sourceMap)
+      let headersByLabel ← decodeHeadersMap encodedHeaders
+      return (document, sourceMap, headersByLabel)
     match decoded with
     | .error err => decodeError err
-    | .ok (document, sourceMap) =>
+    | .ok (document, sourceMap, headersByLabel) =>
       let snapshot : PreviewSnapshot := {
         document
         sourceMap
+        headersByLabel
         uri := ← JsValue.toString uri
         version
         hasErrors := ← JsValue.toBool hasErrors
       }
       let value ← LeanRef.toJSL snapshot
+      js%{ "ok" := (← JsValue.ofBool true), "value" := value }
+
+  let decodeCursorCard ← Js.Function.ofLean fun (reply : Js.Object) => do
+    let get (key : Js.String) := Js.Object.get reply key
+    let stringField? (key : Js.String) := do Js.cast? (target := Js.String) (← get key)
+    let some encodedHeader ← stringField? headerJsonKey |
+      decodeError "Expected headerJson to be a string"
+    let some uri ← stringField? uriKey |
+      decodeError "Expected uri to be a string"
+    let some version ← natField? (← get versionKey) |
+      decodeError "Expected version to be a non-negative safe integer"
+    let encodedStmt? ← match ← stringField? statementDocumentJsonKey with
+      | some s =>
+        let str ← JsValue.toString s
+        pure (if str.isEmpty then none else some str)
+      | none => pure none
+    let encodedHeader ← JsValue.toString encodedHeader
+    let decoded : Except String (VersoBlueprint.BlockHeader.BlockHeader × Option (Verso.Doc.Part Verso.Genre.Manual)) := do
+      let header ← Lean.Json.parse encodedHeader >>= Lean.fromJson?
+      let statement? ← match encodedStmt? with
+        | some s => some <$> (Lean.Json.parse s >>= Lean.fromJson?)
+        | none => pure none
+      return (header, statement?)
+    match decoded with
+    | .error err => decodeError err
+    | .ok (header, statement?) =>
+      let card : CursorCardSnapshot := {
+        header
+        statement?
+        uri := ← JsValue.toString uri
+        version
+      }
+      let value ← LeanRef.toJSL card
       js%{ "ok" := (← JsValue.ofBool true), "value" := value }
 
   let view ← FunctionComponent.ofLean fun props => do
@@ -469,8 +640,66 @@ def createPreviewBridge
       LeanRef.toJSL (changedPaths renderers (← LeanRef.fromJSL previous) snapshot)
     let changedIds : Array String ← LeanRef.fromJSL
       (← Hooks.useMemo compare (← js#[Js.erase data, Js.erase previous]))
-    VersoCast.Renderer.render styles snapshot.document { debug, changedIds, focus }
-      (renderers := renderers)
+    currentHeadersRef.set snapshot.headersByLabel
+    currentRevealRef.set (← optionalRevealFn props onRevealLocationKey)
+    currentProofOccRef.set {}
+    try
+      VersoCast.Renderer.render styles snapshot.document { debug, changedIds, focus }
+        (renderers := renderers)
+    finally
+      currentHeadersRef.set {}
+      currentRevealRef.set none
+      currentProofOccRef.set {}
+
+  let cursorCardView ← FunctionComponent.ofLean fun props => do
+    let data ← Props.WithData.data props
+    let card : CursorCardSnapshot ← LeanRef.fromJSL data
+    let reveal? ← optionalRevealFn props onRevealLocationKey
+    currentHeadersRef.set (({} : Std.HashMap String VersoBlueprint.BlockHeader.BlockHeader).insert card.header.label card.header)
+    currentRevealRef.set reveal?
+    try
+      let headerNodes ← renderBlockHeaderNodes (some card.header) "Statement" card.header.label false reveal?
+      let mut cardChildren : Array Node := #[
+        ← jsx%{<div key="header" className="vbp-card-header">{Js.Array.ofArray headerNodes}</div>}
+      ]
+      match card.statement? with
+      | some part =>
+        let bodyEl ← VersoCast.Renderer.render styles part (renderers := renderers)
+        cardChildren := cardChildren.push (← jsx%{<div key="body" className="vbp-cursor-card-body">{pure bodyEl}</div>})
+      | none =>
+        let mut footerItems : Array Node := #[
+          ← jsx%{
+            <p key="empty" className="vbp-card-note">
+              {ProofWidgets.Html.text "No prose statement is loaded in this module's import closure."}
+            </p>
+          }
+        ]
+        match card.header.statementLocation?, reveal? with
+        | some loc, some revealFn =>
+          if loc.uri != card.uri then
+            let onOpen ← Js.Function.ofLeanVoid fun (ev : SyntheticEvent) => do
+              Browser.DomM.toRuntime (ReactM.run (SyntheticEvent.stopPropagation ev))
+              let locJs ← headerLocationToJs loc
+              Js.Function.callVoid revealFn locJs
+            let openProps ← js%{
+              "key" := (← js#"open-stmt"),
+              "type" := (← js#"button"),
+              "className" := (← js#"vbp-open-stmt-btn"),
+              "onClick" := onOpen
+            }
+            footerItems := footerItems.push (← jsx%{
+              <button @props={openProps}>{ProofWidgets.Html.text "Open Blueprint statement →"}</button>
+            })
+        | _, _ => pure ()
+        cardChildren := cardChildren.push (← jsx%{<div key="empty-wrap" className="vbp-cursor-card-empty">{Js.Array.ofArray footerItems}</div>})
+      let cardProps ← js%{
+        "className" := (← js#"vbp-card vbp-card-statement"),
+        "data-bp-label" := (← JsValue.ofString card.header.label)
+      }
+      jsx%{<section @props={cardProps}>{Js.Array.ofArray cardChildren}</section>}
+    finally
+      currentHeadersRef.set {}
+      currentRevealRef.set none
 
   let locate ← Js.Function.ofLean2 fun (data path : Js.Any) => do
     if ← isMissingJs data then
@@ -492,7 +721,7 @@ def createPreviewBridge
         "range" := (← js%{ "start" := (← position range.start), "end" := (← position range.end) })
       }
 
-  return { decode, view, locate }
+  return { decode, decodeCursorCard, view, cursorCardView, locate }
 
 /-- Direct stateless renderer for tests and SSR checks. -/
 def renderPreviewDirect

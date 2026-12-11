@@ -712,4 +712,366 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure ((parsedManifest.getObjValAs? String "contentId").toOption == some bundle.runtimeContentId)
     "Expected runtimeManifestJson.contentId to match runtimeContentId"
 
+private theorem widgetHeaderProvedDecl : True := trivial
+private axiom widgetHeaderAxiomDecl : True
+
+/-- Direct widget statement docstring. -/
+private def widgetHeaderOwnDoc : Nat := 1
+
+@[inherit_doc widgetHeaderOwnDoc]
+private def widgetHeaderInheritedDoc : Nat := 2
+
+-- Verify shared `BlockHeader` collection:
+-- 1) only labels rendered in `part` are collected (not unrelated inventory entries),
+-- 2) live `ProvedStatus` inspection distinguishes proved (`✓`) from axiom/sorry (`⚠`),
+-- 3) active-workspace `currentDocUri?` takes precedence over stale `.olean` `sourcePath?`,
+-- 4) detached proofs populate `proofOf? := some displayTitle` while attached proofs leave it `none`,
+-- 5) `buildCursorStatementPart?` accepts direct own docstrings and rejects `@[inherit_doc]`.
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let provedLbl := Name.mkSimple "thm:hdrProved"
+  let detachedLbl := Name.mkSimple "thm:hdrDetached"
+  let unusedLbl := Name.mkSimple "thm:hdrUnused"
+  let staleRange : DeclarationRange := {
+    pos := { line := 1, column := 0 }, charUtf16 := 0
+    endPos := { line := 1, column := 10 }, endCharUtf16 := 10
+  }
+  let mkAssoc (node : Name) (placement : Name) (canonical : Name) : SourceData.NativeAssociation := {
+    realization := { node, origin := `lean, format := `lean }
+    context := default
+    placement
+    reference := {
+      written := canonical
+      canonical
+      present := true
+      provedStatus := none
+      range? := some staleRange
+      provenance := .inWorkspace `StaleMod "/stale/other-worktree/Old.lean"
+    }
+  }
+  let concatAdjLbl := Name.mkSimple "thm:hdrConcatAdj"
+  let concatDetLbl := Name.mkSimple "thm:hdrConcatDet"
+  let mixedProofLbl := Name.mkSimple "thm:hdrMixedProof"
+  let inferredKindLbl := Name.mkSimple "cor:hdrInferred"
+  let diskStmtLoc : Data.SourceLocation := {
+    path := "/tmp/ChapterBlueprint.lean"
+    range := { start := { line := 25, character := 0 }, «end» := { line := 25, character := 20 } }
+  }
+  let attrLoc : Data.SourceLocation := {
+    path := "/tmp/AttrFile.lean"
+    range := { start := { line := 3, character := 0 }, «end» := { line := 3, character := 15 } }
+  }
+  let inv : Lean.NameMap Data.NodeInventory :=
+    ({} : Lean.NameMap Data.NodeInventory)
+      |>.insert provedLbl {
+        kind := .theorem
+        kindIsExplicit := true
+        nativeAssociations := #[
+          mkAssoc provedLbl `statement ``widgetHeaderProvedDecl,
+          mkAssoc provedLbl `proof ``widgetHeaderAxiomDecl,
+          -- Custom named placement `body` must NOT leak onto statement or proof header pills.
+          mkAssoc provedLbl `body ``widgetHeaderAxiomDecl
+        ]
+      }
+      |>.insert detachedLbl {
+        kind := .theorem
+        kindIsExplicit := true
+      }
+      |>.insert concatAdjLbl {
+        kind := .lemma
+        kindIsExplicit := true
+      }
+      |>.insert concatDetLbl {
+        kind := .lemma
+        kindIsExplicit := true
+      }
+      |>.insert mixedProofLbl {
+        kind := .theorem
+        kindIsExplicit := true
+      }
+      |>.insert inferredKindLbl {
+        -- Inferred `@[blueprint]` kind (`kindIsExplicit := false`) defers to disk Corollary 1.2,
+        -- and an `.ownDocstring` source location must not mask the disk statement location.
+        kind := .theorem
+        kindIsExplicit := false
+        sources := #[{
+          destination := { realization := { node := inferredKindLbl, origin := `lean, format := `docstring }, role := some `statement }
+          document := default
+          source := .found attrLoc
+          payload := .ownDocstring { moduleName := env.header.mainModule, canonical := ``widgetHeaderInheritedDoc }
+        }]
+      }
+      |>.insert unusedLbl {
+        kind := .lemma
+        kindIsExplicit := true
+      }
+  let st : Environment.State := {
+    inventory := inv
+    factRecords := [{
+      id := { moduleName := `CurrentMod, producer := `blueprint.attribute, subject := `x, site := 0, slot := 0 }
+      label := detachedLbl
+      priority := none
+      source := some {
+        path := "/tmp/AttrOnly.lean"
+        range := { start := { line := 5, character := 0 }, «end» := { line := 5, character := 10 } }
+      }
+    }]
+  }
+  let proofOnlyLoc : Data.SourceLocation := {
+    path := "/tmp/ProofOnly.lean"
+    range := { start := { line := 12, character := 0 }, «end» := { line := 12, character := 10 } }
+  }
+  let diskSnap : Widget.DiskGraphSnapshot := {
+    model := {}
+    locationsByLabel := ({} : Std.HashMap Name Data.SourceLocation)
+      |>.insert detachedLbl proofOnlyLoc
+    statementLocationsByLabel := ({} : Std.HashMap Name Data.SourceLocation)
+      |>.insert inferredKindLbl diskStmtLoc
+    kindsByLabel := ({} : Std.HashMap Name Data.NodeKind)
+      |>.insert inferredKindLbl .corollary
+    numbersByLabel := ({} : Std.HashMap Name String)
+      |>.insert provedLbl "1.1"
+      |>.insert detachedLbl "1.2"
+      |>.insert inferredKindLbl "1.3"
+    -- Stale manifest caption "Lemma" for `provedLbl` must NOT override live explicit `.theorem` kind.
+    captionsByLabel := ({} : Std.HashMap Name String)
+      |>.insert provedLbl "Lemma"
+      |>.insert inferredKindLbl "Corollary"
+  }
+  let mkInfBlock (label : Name) (role : String) (count : Nat := 1) : Verso.Doc.Block Verso.Genre.Manual :=
+    .other {
+      name := `Informal.Block.informal
+      id := none
+      data := Json.mkObj [("label", toJson label), ("role", toJson role), ("count", toJson count)]
+    } #[]
+  let part : Verso.Doc.Part Verso.Genre.Manual := {
+    title := #[]
+    titleString := "Header Test"
+    metadata := none
+    content := #[
+      mkInfBlock provedLbl "authoredStatement" 1,
+      mkInfBlock provedLbl "proof" 1,
+      .para #[.text "Intervening paragraph detaches the next proof."],
+      mkInfBlock detachedLbl "proof" 1,
+      -- Hidden externalMarkup between statement and proof preserves adjacency (`Proof`).
+      mkInfBlock concatAdjLbl "authoredStatement" 1,
+      .other {
+        name := `Informal.Block.externalMarkup
+        id := none
+        data := Json.mkObj [("display", toJson "hidden")]
+      } #[],
+      .concat #[mkInfBlock concatAdjLbl "proof" 1],
+      -- Intervening paragraph inside `.concat` detaches proof (and unnumbered falls back to label).
+      mkInfBlock concatDetLbl "authoredStatement" 1,
+      .concat #[.para #[.text "Separator inside concat."], mkInfBlock concatDetLbl "proof" 1],
+      -- Same label with two consecutive attached proofs and a later detached proof, all with `count := 1`.
+      mkInfBlock mixedProofLbl "authoredStatement" 1,
+      mkInfBlock mixedProofLbl "proof" 1,
+      mkInfBlock mixedProofLbl "proof" 1,
+      .para #[.text "Intervening paragraph before third proof."],
+      mkInfBlock mixedProofLbl "proof" 1
+    ]
+    subParts := #[]
+  }
+  let activeUri := "file:///active-checkout/BlueprintWidget.lean"
+  let headers ← liftIO <|
+    Widget.collectDocumentBlockHeaders env st (some diskSnap) (some activeUri) part
+  unless headers.size == 5 do
+    throwError s!"Expected only the 5 labels rendered in part (not unusedLbl); got {headers.map (·.label)}"
+  let some hProved := headers.find? (·.label == "thm:hdrProved")
+    | throwError "Missing header for thm:hdrProved"
+  unless hProved.displayTitle == "Theorem 1.1" && hProved.proofOf?.isNone do
+    throwError s!"Unexpected proved header title/proofOf (stale manifest caption must not override live kind): {repr hProved.displayTitle}, {repr hProved.proofOf?}"
+  unless hProved.decls.size == 1 && hProved.proofDecls.size == 1 do
+    throwError s!"Expected 1 statement decl and 1 proof decl (excluding body placement); got decls={hProved.decls.size}, proofDecls={hProved.proofDecls.size}"
+  let d0 := hProved.decls[0]!
+  let p0 := hProved.proofDecls[0]!
+  unless (d0.badge?.map (·.markSuffix)) == some "proved" && (d0.badge?.map (·.symbol)) == some "✓" do
+    throwError s!"Expected proved decl badge to be ✓/proved; got {repr d0.badge?}"
+  unless (p0.badge?.map (·.markSuffix)) == some "axiom" && (p0.badge?.map (·.symbol)) == some "A" do
+    throwError s!"Expected proof-only axiom decl badge to be A/axiom; got {repr p0.badge?}"
+  unless (d0.location?.map (·.uri)) == some activeUri do
+    throwError s!"Expected current-module decl URI to prefer active workspace {activeUri}; got {repr d0.location?}"
+  let some hDetached := headers.find? (·.label == "thm:hdrDetached")
+    | throwError "Missing header for thm:hdrDetached"
+  unless hDetached.proofOf? == some "Theorem 1.2" && hDetached.proofTitle == "Proof of Theorem 1.2" do
+    throwError s!"Expected detached proof header to carry proofOf=Theorem 1.2; got {repr hDetached.proofOf?}"
+  unless hDetached.statementLocation?.isNone do
+    throwError s!"Expected statementLocation? to remain none when only proof/fact locations exist; got {repr hDetached.statementLocation?}"
+  let some hConcatAdj := headers.find? (·.label == "thm:hdrConcatAdj")
+    | throwError "Missing header for thm:hdrConcatAdj"
+  unless hConcatAdj.proofOf?.isNone && hConcatAdj.proofTitle == "Proof" do
+    throwError s!"Expected adjacent proof after hidden externalMarkup and inside .concat to stay attached; got {repr hConcatAdj.proofTitle}"
+  let some hConcatDet := headers.find? (·.label == "thm:hdrConcatDet")
+    | throwError "Missing header for thm:hdrConcatDet"
+  unless hConcatDet.proofOf? == some "thm:hdrConcatDet" && hConcatDet.proofTitle == "Proof of thm:hdrConcatDet" do
+    throwError s!"Expected unnumbered detached proof inside .concat to fall back to label; got {repr hConcatDet.proofTitle}"
+  let some hMixed := headers.find? (·.label == "thm:hdrMixedProof")
+    | throwError "Missing header for thm:hdrMixedProof"
+  unless hMixed.proofTitleForOccurrence 0 == "Proof" &&
+      hMixed.proofTitleForOccurrence 1 == "Proof" &&
+      hMixed.proofTitleForOccurrence 2 == "Proof of thm:hdrMixedProof" do
+    throwError s!"Expected consecutive proofs attached and third detached; got i0={repr (hMixed.proofTitleForOccurrence 0)}, i1={repr (hMixed.proofTitleForOccurrence 1)}, i2={repr (hMixed.proofTitleForOccurrence 2)}"
+  -- Verify `DiskGraphSnapshot.ofFile` picks `.block` statement previews over earlier `.leanDecl` entries,
+  -- and retains `displayLabel` even when it equals the label string (e.g. label `1`, displayLabel `"1"`).
+  let numLabel := Name.mkSimple "1"
+  let declPreviewLoc : Data.SourceLocation := {
+    path := "/tmp/MathlibDecl.lean"
+    range := { start := { line := 10, character := 0 }, «end» := { line := 10, character := 15 } }
+  }
+  let manifestWithDeclFirst : PreviewManifest.File := {
+    nodes := #[{ label := numLabel, primaryKey := some "statement:1", assessment := none }]
+    previews := #[
+      {
+        key := "decl:cor:hdrInferred"
+        targetKind := .leanDecl
+        label := inferredKindLbl
+        facet := .statement
+        title := "Decl Preview"
+        sourceLocation := .found declPreviewLoc
+      },
+      {
+        key := "statement:cor:hdrInferred"
+        targetKind := .block
+        label := inferredKindLbl
+        facet := .statement
+        title := "Blueprint Statement"
+        sourceLocation := .found diskStmtLoc
+      },
+      {
+        key := "statement:1"
+        targetKind := .block
+        label := numLabel
+        facet := .statement
+        title := "Theorem 1"
+        kind := some .theorem
+        displayCaption := some "Theorem"
+        displayLabel := some "1"
+      }
+    ]
+  }
+  let indexedDisk := Widget.DiskGraphSnapshot.ofFile manifestWithDeclFirst
+  unless indexedDisk.statementLocationsByLabel.get? inferredKindLbl == some diskStmtLoc do
+    throwError s!"Expected DiskGraphSnapshot.ofFile to select .block statement over .leanDecl; got {repr (indexedDisk.statementLocationsByLabel.get? inferredKindLbl)}"
+  unless indexedDisk.numbersByLabel.get? numLabel == some "1" do
+    throwError s!"Expected DiskGraphSnapshot.ofFile to retain displayLabel='1' when label is '1'; got {repr (indexedDisk.numbersByLabel.get? numLabel)}"
+  -- Verify cross-worktree manifest statement paths resolve into the active checkout when present.
+  let crossWtLoc : Data.SourceLocation := {
+    path := "/other/checkout/.worktrees/stale-branch/tests/VersoBlueprintTests/BlueprintWidget.lean"
+    range := { start := { line := 1, character := 0 }, «end» := { line := 1, character := 10 } }
+  }
+  let crossWtLbl := Name.mkSimple "thm:hdrCrossWt"
+  let crossWtDisk : Widget.DiskGraphSnapshot := {
+    model := {}
+    statementLocationsByLabel := ({} : Std.HashMap Name Data.SourceLocation).insert crossWtLbl crossWtLoc
+  }
+  let some hCrossWt ← liftIO <|
+    Widget.buildBlockHeaderForLabel env {} (some crossWtDisk) (some activeUri) crossWtLbl
+    | throwError "Missing header for thm:hdrCrossWt"
+  let expectedLocalUri := System.Uri.pathToUri ((← IO.currentDir) / "tests/VersoBlueprintTests/BlueprintWidget.lean").normalize
+  unless (hCrossWt.statementLocation?.map (·.uri)) == some expectedLocalUri do
+    throwError s!"Expected cross-worktree statement path to resolve into active checkout {expectedLocalUri}; got {repr hCrossWt.statementLocation?}"
+  -- Verify an attribute-only node's `ownerModule` does NOT override a manifest statement's file,
+  -- a nested `.worktrees/` path under cwd remaps to cwd even when BOTH files exist on disk,
+  -- and 1-component root files resolve too.
+  let attrOwnerInv : Lean.NameMap Data.NodeInventory :=
+    ({} : Lean.NameMap Data.NodeInventory).insert crossWtLbl {
+      kind := .theorem
+      kindIsExplicit := false
+      ownerModule := env.header.mainModule
+    }
+  let nestedTmpDir : System.FilePath := "/tmp" / s!"vbp-wt-remap-{← IO.monoNanosNow}"
+  let nestedRootFile := nestedTmpDir / "Blueprint.lean"
+  let nestedWtFile := nestedTmpDir / ".worktrees" / "active-wt" / "Blueprint.lean"
+  let origCwd ← IO.currentDir
+  try
+    IO.FS.createDirAll (nestedTmpDir / ".worktrees" / "active-wt")
+    IO.FS.writeFile nestedRootFile "-- root copy\n"
+    IO.FS.writeFile nestedWtFile "-- worktree copy\n"
+    IO.Process.setCurrentDir nestedTmpDir
+    let nestedWtLoc : Data.SourceLocation := {
+      path := nestedWtFile.normalize.toString
+      range := { start := { line := 2, character := 0 }, «end» := { line := 2, character := 8 } }
+    }
+    let nestedDisk : Widget.DiskGraphSnapshot := {
+      model := {}
+      statementLocationsByLabel := ({} : Std.HashMap Name Data.SourceLocation).insert crossWtLbl nestedWtLoc
+    }
+    let some hNested ← liftIO <|
+      Widget.buildBlockHeaderForLabel env { inventory := attrOwnerInv } (some nestedDisk) (some activeUri) crossWtLbl
+      | throwError "Missing header for nested worktree remap test"
+    let expectedRootUri := System.Uri.pathToUri nestedRootFile.normalize
+    unless (hNested.statementLocation?.map (·.uri)) == some expectedRootUri do
+      throwError s!"Expected existing nested .worktrees path + root file to resolve to {expectedRootUri} without ownerModule override; got {repr hNested.statementLocation?}"
+  finally
+    IO.Process.setCurrentDir origCwd
+    try IO.FS.removeFile nestedWtFile catch _ => pure ()
+    try IO.FS.removeFile nestedRootFile catch _ => pure ()
+    try IO.FS.removeDir (nestedTmpDir / ".worktrees" / "active-wt") catch _ => pure ()
+    try IO.FS.removeDir (nestedTmpDir / ".worktrees") catch _ => pure ()
+    try IO.FS.removeDir nestedTmpDir catch _ => pure ()
+  -- Verify empty `:::theorem "empty-remote" (lean := ...)` directive fact provides statementLocation?.
+  let emptyDirLbl := Name.mkSimple "thm:hdrEmptyDir"
+  let emptyDirLoc : Data.SourceLocation := {
+    path := "/tmp/EmptyDirectiveChapter.lean"
+    range := { start := { line := 8, character := 0 }, «end» := { line := 8, character := 25 } }
+  }
+  let emptyDirSt : Environment.State := {
+    inventory := ({} : Lean.NameMap Data.NodeInventory).insert emptyDirLbl { kind := .theorem, kindIsExplicit := true }
+    factRecords := [{
+      id := { moduleName := `EmptyDirMod, producer := `blueprint.directive, subject := emptyDirLbl, site := 0, slot := 0 }
+      label := emptyDirLbl
+      nativeAssociations := #[mkAssoc emptyDirLbl `statement ``widgetHeaderProvedDecl]
+      priority := none
+      source := some emptyDirLoc
+    }]
+  }
+  let some hEmptyDir ← liftIO <|
+    Widget.buildBlockHeaderForLabel env emptyDirSt none (some activeUri) emptyDirLbl
+    | throwError "Missing header for empty directive fact test"
+  unless (hEmptyDir.statementLocation?.map (·.uri)) == some (System.Uri.pathToUri emptyDirLoc.path) do
+    throwError s!"Expected empty statement directive fact to populate statementLocation?; got {repr hEmptyDir.statementLocation?}"
+  let some hInferred ← liftIO <|
+    Widget.buildBlockHeaderForLabel env st (some diskSnap) (some activeUri) inferredKindLbl
+    | throwError "Missing header for cor:hdrInferred"
+  unless hInferred.displayTitle == "Corollary 1.3" do
+    throwError s!"Expected inferred live kind to defer to manifest Corollary 1.3; got {repr hInferred.displayTitle}"
+  unless (hInferred.statementLocation?.map (·.uri)) == some (System.Uri.pathToUri diskStmtLoc.path) do
+    throwError s!"Expected ownDocstring site not to mask disk statementLocation; got {repr hInferred.statementLocation?}"
+
+  let mkDocNode (label : Name) (format : Name) (payload : SourceData.ProviderPayload) : Data.NodeInventory := {
+    kind := .definition
+    sources := #[{
+      destination := { realization := { node := label, origin := `lean, format }, role := some `statement }
+      document := default
+      source := .unavailable "test"
+      payload
+    }]
+  }
+  let ownPart? ← liftIO <|
+    Widget.buildCursorStatementPart? env
+      (mkDocNode (Name.mkSimple "def:own") `docstring (.ownDocstring { moduleName := env.header.mainModule, canonical := ``widgetHeaderOwnDoc }))
+  unless ownPart?.isSome do
+    throwError "Expected buildCursorStatementPart? to return direct own docstring"
+  let wrongFormatPart? ← liftIO <|
+    Widget.buildCursorStatementPart? env
+      (mkDocNode (Name.mkSimple "def:wrongFmt") `versodocstring (.ownDocstring { moduleName := env.header.mainModule, canonical := ``widgetHeaderOwnDoc }))
+  unless wrongFormatPart?.isNone do
+    throwError "Expected buildCursorStatementPart? to reject Markdown docstring when versodocstring format was selected"
+  let inheritedPart? ← liftIO <|
+    Widget.buildCursorStatementPart? env
+      (mkDocNode (Name.mkSimple "def:inh") `docstring (.ownDocstring { moduleName := env.header.mainModule, canonical := ``widgetHeaderInheritedDoc }))
+  unless inheritedPart?.isNone do
+    throwError "Expected buildCursorStatementPart? to reject @[inherit_doc] for ownDocstring provider"
+  let attachedInheritedPart? ← liftIO <|
+    Widget.buildCursorStatementPart? env
+      (mkDocNode (Name.mkSimple "def:attInh") `docstring (.attachedDocstring {
+        consumerModule := env.header.mainModule
+        canonical := ``widgetHeaderInheritedDoc
+        moduleName := env.header.mainModule
+        package := none
+      }))
+  unless attachedInheritedPart?.isNone do
+    throwError "Expected buildCursorStatementPart? to reject @[inherit_doc] for attachedDocstring provider"
+
 end Verso.VersoBlueprintTests.BlueprintWidget

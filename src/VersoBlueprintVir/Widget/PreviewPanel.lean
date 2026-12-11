@@ -181,6 +181,65 @@ def previewPanelCss : String := r#"
 .vbp-preview-hidden {
   display: none;
 }
+.vbp-decl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+  font-size: 0.82em;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.1));
+  color: var(--vscode-editor-foreground, inherit);
+}
+.vbp-decl-pill-link {
+  cursor: pointer;
+}
+.vbp-decl-pill-link:hover {
+  background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.25));
+  border-color: var(--vscode-focusBorder, #007fd4);
+}
+.vbp-decl-status-proved {
+  color: var(--vscode-testing-iconPassed, #73c991);
+}
+.vbp-decl-status-warning {
+  color: var(--vscode-editorWarning-foreground, #cca700);
+}
+.vbp-decl-status-missing {
+  color: var(--vscode-errorForeground, #f48771);
+}
+.vbp-decl-status-awaiting,
+.vbp-decl-status-axiom {
+  color: var(--vscode-descriptionForeground, inherit);
+}
+.vbp-cursor-card-body .vir-verso-document {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.vbp-cursor-card-body h1:empty {
+  display: none;
+}
+.vbp-cursor-card-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vbp-open-stmt-btn {
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-editor-foreground, inherit));
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.vbp-open-stmt-btn:hover {
+  background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.32));
+}
 "#
 
 private def readString (props : @& Props) (key : Js.String) (fallback : String := "") :
@@ -238,16 +297,39 @@ def createPreviewPanel
   let headerRefKey ← js#"headerRef"
   let dataKey ← js#"data"
   let previousKey ← js#"previous"
+  let cursorCardKey ← js#"cursorCard"
+  let onRevealLocationKey ← js#"onRevealLocation"
   let cursorLineKey ← js#"cursorLine"
   let cursorCharacterKey ← js#"cursorCharacter"
   let reportJsonKey ← js#"reportJson"
 
   FunctionComponent.ofLean fun props => do
     let hasManualDoc ← readBool props hasManualDocKey
-    if !hasManualDoc then
-      return JsHandleView.unsafeCast (← Js.Nullable.null (α := Js.Any))
-
     let optionVerified ← readBool props optionVerifiedKey
+    let onRevealLocation ← Js.Object.get props onRevealLocationKey
+    if !hasManualDoc then
+      let cursorCardVal ← Js.Object.get props cursorCardKey
+      if !(← isPresent cursorCardVal) then
+        return JsHandleView.unsafeCast (← Js.Nullable.null (α := Js.Any))
+      let cardViewProps ← js%{
+        "key" := (← js#"cursor-card"),
+        "data" := cursorCardVal,
+        "onRevealLocation" := onRevealLocation
+      }
+      let cardEl ← Node.functionComponent (JsHandleView.unsafeCast bridge.cursorCardView) cardViewProps (← Js.Array.empty)
+      let detailsProps ← js%{
+        "open" := (← JsValue.ofBool true),
+        "hidden" := (← JsValue.ofBool (!optionVerified)),
+        "className" := (← js#"vbp-live-preview-panel vbp-cursor-card-panel")
+      }
+      return ← jsx%{
+        <details @props={detailsProps}>
+          <style key="preview-css">{Node.text (← JsValue.ofString previewPanelCss)}</style>
+          <summary key="sum" className="vbp-live-preview-summary">{ProofWidgets.Html.text "Blueprint Statement"}</summary>
+          {pure cardEl}
+        </details>
+      }
+
     let statusKind ← readString props statusKindKey "idle"
     let statusMessage ← readString props statusMessageKey ""
     let onRetry ← Js.Object.get props onRetryKey
@@ -322,6 +404,7 @@ def createPreviewPanel
         "key" := (← js#"doc"),
         "data" := dataVal,
         "previous" := prevArg,
+        "onRevealLocation" := onRevealLocation,
         "matchesSelection" := (← JsValue.ofBool matchesSelection),
         "debug" := (← JsValue.ofBool debug),
         "cursorLine" := cursorLineArg,

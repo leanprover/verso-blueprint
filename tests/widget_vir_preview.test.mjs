@@ -11,6 +11,7 @@ Author: Emilio J. Gallego Arias
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ const widgetPackPath = path.join(
   ".lake/build/lib/lean/vir-assets/VersoBlueprintVir/Widget/Program.virres",
 );
 
-async function openWidgetProgram() {
+async function openWidgetProgram({ onElement } = {}) {
   const runtimePack = await decodeResourcePack(readFileSync(runtimePackPath));
   const wasmPath = runtimePack.descriptor.fileEntries.find((e) => e.role === "wasm").path;
   const wasmBytes = runtimePack.files.get(wasmPath);
@@ -53,7 +54,17 @@ async function openWidgetProgram() {
     expectedRuntimeContentId: runtimePack.contentId,
     defaultHostBindings: () =>
       createBrowserHostBindings({
-        reactHostBindings: createBrowserReactHostBindings,
+        reactHostBindings: (lifecycle) => {
+          const base = createBrowserReactHostBindings(lifecycle);
+          if (!onElement) return base;
+          return {
+            ...base,
+            "react.node.createElement": (elementType, props, children) => {
+              onElement(elementType, props);
+              return base["react.node.createElement"](elementType, props, children);
+            },
+          };
+        },
       }),
   });
   return prepared.createProgram({ irPackageSet });
@@ -154,7 +165,14 @@ const sampleBlueprintPart = {
 };
 
 test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and source-map locate", async () => {
-  const program = await openWidgetProgram();
+  const createdButtons = [];
+  const program = await openWidgetProgram({
+    onElement: (elementType, props) => {
+      if (elementType === "button" && props) {
+        createdButtons.push(props);
+      }
+    },
+  });
   try {
     const mathLeaf = makeMathLeaf("\\newcommand{\\RR}{\\mathbb{R}}");
     const directNode = program.call(
@@ -220,8 +238,38 @@ test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and
       hasErrors: false,
       documentJson: JSON.stringify(sampleBlueprintPart),
       sourceMapJson: JSON.stringify(sourceMap),
+      nodeHeadersJson: JSON.stringify([
+        {
+          label: "thm:sample",
+          kind: "theorem",
+          numberText: "1.2",
+          captionText: null,
+          proofOf: null,
+          statementLocation: null,
+          decls: [
+            {
+              name: "MyProject.sampleTheorem",
+              badge: {
+                className: "bp_external_decl_ok",
+                markSuffix: "proved",
+                symbol: "✓",
+                title: "complete",
+              },
+              location: {
+                uri: "file:///tmp/MyProject.lean",
+                line: 10,
+                character: 0,
+                endLine: 10,
+                endCharacter: 20,
+              },
+            },
+          ],
+          proofDecls: [],
+        },
+      ]),
     });
     assert.equal(decoded.ok, true);
+    assert.equal(typeof shell.decodeCursorCard, "function");
 
     const located = shell.locatePreview(decoded.value, "part-root-block-1");
     assert.equal(located.found, true);
@@ -236,6 +284,7 @@ test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and
       React.createElement(shell.previewPanel, {
         optionVerified: true,
         hasManualDoc: true,
+        onRevealLocation: () => {},
         statusMessage: "",
         matchesSelection: true,
         followCursor: true,
@@ -258,6 +307,8 @@ test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and
     assert.match(previewHtml, /<style>[\s\S]*\.vbp-card-statement/, "PreviewPanel must emit its own stylesheet");
     assert.match(previewHtml, /Blueprint Preview/);
     assert.match(previewHtml, /title="Double-click a block to jump to its source"/);
+    assert.match(previewHtml, /class="vbp-card-kind">Theorem 1\.2<\/span>/, "expected shared BlockHeader Theorem 1.2 heading");
+    assert.match(previewHtml, /vbp-decl-status-proved vbp-decl-pill-link[^>]*>✓ sampleTheorem<\/button>/, "expected clickable proved decl pill");
     assert.match(previewHtml, /vir-verso-block-focused/, "expected cursor line 6 to outline block-1");
     assert.match(
       previewHtml,
@@ -411,7 +462,391 @@ test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and
         reportJson: null,
       }),
     );
-    assert.equal(hiddenPreviewHtml, "", "non-Manual files must render empty preview");
+    assert.equal(hiddenPreviewHtml, "", "non-Manual files without cursorCard must render empty preview");
+
+    // Plain `.lean` file with cursor on `@[blueprint "thm:sample"]` renders Blueprint Statement card.
+    const stmtPart = {
+      title: [],
+      titleString: "",
+      metadata: null,
+      content: [
+        {
+          para: [
+            { text: "Every " },
+            mkInline("Informal.Math.Inline.bpMath", { mode: "inline", source: "x \\in \\RR" }),
+            { text: " works." },
+          ],
+        },
+      ],
+      subParts: [],
+    };
+    const decodedCard = shell.decodeCursorCard({
+      uri: "file:///tmp/MyProject.lean",
+      version: 1,
+      headerJson: JSON.stringify({
+        label: "thm:sample",
+        kind: "theorem",
+        numberText: "1.2",
+        captionText: null,
+        proofOf: null,
+        statementLocation: {
+          uri: "file:///tmp/Blueprint.lean",
+          line: 15,
+          character: 0,
+          endLine: 15,
+          endCharacter: 20,
+        },
+        decls: [
+          {
+            name: "MyProject.sampleTheorem",
+            badge: {
+              className: "bp_external_decl_ok",
+              markSuffix: "proved",
+              symbol: "✓",
+              title: "complete",
+            },
+            location: {
+              uri: "file:///tmp/MyProject.lean",
+              line: 10,
+              character: 0,
+              endLine: 10,
+              endCharacter: 20,
+            },
+          },
+        ],
+        proofDecls: [],
+      }),
+      statementDocumentJson: JSON.stringify(stmtPart),
+    });
+    assert.equal(decodedCard.ok, true);
+    const cursorCardHtml = renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: false,
+        cursorCard: decodedCard.value,
+        onRevealLocation: () => {},
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: true,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: null,
+        previous: null,
+        cursorLine: -1,
+        cursorCharacter: -1,
+        reportJson: null,
+      }),
+    );
+    assert.match(cursorCardHtml, /Blueprint Statement/);
+    assert.match(cursorCardHtml, /Theorem 1\.2/);
+    assert.match(cursorCardHtml, /✓ sampleTheorem/);
+    assert.match(cursorCardHtml, /<math[\s>]/, "expected KaTeX MathML inside cursor statement card");
+
+    // Without statementDocumentJson, card shows clickable Open Blueprint statement button when in another file.
+    const emptyBodyCard = shell.decodeCursorCard({
+      uri: "file:///tmp/MyProject.lean",
+      version: 1,
+      headerJson: JSON.stringify({
+        label: "lem:remote",
+        kind: "lemma",
+        numberText: null,
+        captionText: null,
+        proofOf: null,
+        statementLocation: {
+          uri: "file:///tmp/Blueprint.lean",
+          line: 40,
+          character: 0,
+          endLine: 40,
+          endCharacter: 18,
+        },
+        decls: [],
+        proofDecls: [],
+      }),
+      statementDocumentJson: null,
+    });
+    assert.equal(emptyBodyCard.ok, true);
+    const emptyBodyHtml = renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: false,
+        cursorCard: emptyBodyCard.value,
+        onRevealLocation: () => {},
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: true,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: null,
+        previous: null,
+        cursorLine: -1,
+        cursorCharacter: -1,
+        reportJson: null,
+      }),
+    );
+    assert.match(emptyBodyHtml, /Open Blueprint statement →/);
+
+    // Detached proof renders `Proof of <displayTitle>` via shared BlockHeader.proofTitle,
+    // while an attached proof (count=1) for the same label keeps plain `Proof` via detachedProofCounts.
+    const detachedDecoded = shell.decodePreview({
+      uri: "file:///tmp/Detached.lean",
+      version: 1,
+      hasErrors: false,
+      documentJson: JSON.stringify({
+        title: [{ text: "Detached" }],
+        titleString: "Detached",
+        metadata: null,
+        content: [
+          mkBlock(
+            "Informal.Block.informal",
+            { label: "thm:detached", role: "authoredStatement", count: 1 },
+            [{ para: [{ text: "Statement body." }] }],
+          ),
+          mkBlock(
+            "Informal.Block.informal",
+            { label: "thm:detached", role: "proof", foldProofBlock: false, count: 1 },
+            [{ para: [{ text: "Attached proof body." }] }],
+          ),
+          { para: [{ text: "Separator." }] },
+          mkBlock(
+            "Informal.Block.informal",
+            { label: "thm:detached", role: "proof", foldProofBlock: false, count: 1 },
+            [{ para: [{ text: "Detached proof body." }] }],
+          ),
+        ],
+        subParts: [],
+      }),
+      sourceMapJson: JSON.stringify({ entries: [] }),
+      nodeHeadersJson: JSON.stringify([
+        {
+          label: "thm:detached",
+          kind: "theorem",
+          numberText: "1.2",
+          captionText: null,
+          proofOf: "Theorem 1.2",
+          detachedProofIndices: [1],
+          statementLocation: null,
+          decls: [],
+          proofDecls: [],
+        },
+      ]),
+    });
+    assert.equal(detachedDecoded.ok, true);
+    const detachedHtml = renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: true,
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: false,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: detachedDecoded.value,
+        previous: null,
+        cursorLine: null,
+        cursorCharacter: null,
+        reportJson: null,
+      }),
+    );
+    const attachedProofIdx = detachedHtml.indexOf("Attached proof body.");
+    const detachedProofIdx = detachedHtml.indexOf("Detached proof body.");
+    assert.ok(attachedProofIdx > 0 && detachedProofIdx > attachedProofIdx, "expected both proof bodies");
+    assert.match(
+      detachedHtml.slice(0, attachedProofIdx),
+      /<span class="vbp-card-kind">Proof<\/span>/,
+      "attached proof occurrence (count=1) must render plain Proof",
+    );
+    assert.match(
+      detachedHtml.slice(attachedProofIdx, detachedProofIdx),
+      /<span class="vbp-card-kind">Proof of Theorem 1\.2<\/span>/,
+      "detached proof occurrence (count=2) must display Proof of Theorem 1.2",
+    );
+
+    // Proof-only declarations appear on the proof card, not on the statement card.
+    const placementDecoded = shell.decodePreview({
+      uri: "file:///tmp/Placement.lean",
+      version: 1,
+      hasErrors: false,
+      documentJson: JSON.stringify({
+        title: [{ text: "Placement" }],
+        titleString: "Placement",
+        metadata: null,
+        content: [
+          mkBlock("Informal.Block.informal", { label: "thm:place", role: "authoredStatement", count: 1 }, [
+            { para: [{ text: "Stmt." }] },
+          ]),
+          mkBlock(
+            "Informal.Block.informal",
+            { label: "thm:place", role: "proof", foldProofBlock: false, count: 1 },
+            [{ para: [{ text: "Pf." }] }],
+          ),
+        ],
+        subParts: [],
+      }),
+      sourceMapJson: JSON.stringify({ entries: [] }),
+      nodeHeadersJson: JSON.stringify([
+        {
+          label: "thm:place",
+          kind: "theorem",
+          numberText: "2.1",
+          captionText: null,
+          proofOf: null,
+          statementLocation: null,
+          decls: [
+            {
+              name: "Pkg.stmtDecl",
+              badge: { className: "bp_external_decl_ok", markSuffix: "proved", symbol: "✓", title: "complete" },
+              location: null,
+            },
+          ],
+          proofDecls: [
+            {
+              name: "Pkg.proofOnlyDecl",
+              badge: { className: "bp_external_decl_ok", markSuffix: "proved", symbol: "✓", title: "complete" },
+              location: null,
+            },
+          ],
+        },
+      ]),
+    });
+    assert.equal(placementDecoded.ok, true);
+    const placementHtml = renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: true,
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: false,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: placementDecoded.value,
+        previous: null,
+        cursorLine: null,
+        cursorCharacter: null,
+        reportJson: null,
+      }),
+    );
+    const bodyHtml = placementHtml.slice(placementHtml.indexOf("</style>"));
+    const stmtIdx = bodyHtml.indexOf('data-verso-kind="blueprint-statement"');
+    const proofIdx = bodyHtml.indexOf('data-verso-kind="blueprint-proof"');
+    assert.ok(stmtIdx >= 0 && proofIdx > stmtIdx, "expected statement and proof cards");
+    const stmtSlice = bodyHtml.slice(stmtIdx, proofIdx);
+    const proofSlice = bodyHtml.slice(proofIdx);
+    assert.match(stmtSlice, /✓ stmtDecl/, "statement header must show statement decl");
+    assert.doesNotMatch(stmtSlice, /proofOnlyDecl/, "statement header must not show proof-only decl");
+    assert.match(proofSlice, /✓ proofOnlyDecl/, "proof header must show proof-only decl");
+    assert.doesNotMatch(proofSlice, /stmtDecl/, "proof header must not duplicate statement decl");
+
+    // Invoke real onClick handlers captured during React render for both the declaration pill
+    // and Open Blueprint statement button with a receiver-dependent SyntheticEvent.stopPropagation()
+    // to ensure `this` stays bound on real React events.
+    const revealed = [];
+    createdButtons.length = 0;
+    renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: true,
+        onRevealLocation: (loc) => revealed.push(loc),
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: true,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: decoded.value,
+        previous: null,
+        cursorLine: 6,
+        cursorCharacter: 2,
+        reportJson: null,
+      }),
+    );
+    const declBtn = createdButtons.find((props) =>
+      String(props.className ?? "").includes("vbp-decl-pill-link"),
+    );
+    assert.ok(declBtn && typeof declBtn.onClick === "function", "expected clickable decl pill button");
+    let declStopped = false;
+    declBtn.onClick({
+      nativeEvent: { stopPropagation() { declStopped = true; } },
+      stopPropagation() { this.nativeEvent.stopPropagation(); },
+    });
+    assert.equal(declStopped, true, "decl pill click must call ev.stopPropagation() with bound receiver");
+    assert.deepEqual(revealed, [
+      {
+        uri: "file:///tmp/MyProject.lean",
+        range: { start: { line: 10, character: 0 }, end: { line: 10, character: 20 } },
+      },
+    ]);
+
+    const openRevealed = [];
+    createdButtons.length = 0;
+    renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: false,
+        cursorCard: emptyBodyCard.value,
+        onRevealLocation: (loc) => openRevealed.push(loc),
+        statusMessage: "",
+        matchesSelection: true,
+        followCursor: true,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: null,
+        previous: null,
+        cursorLine: -1,
+        cursorCharacter: -1,
+        reportJson: null,
+      }),
+    );
+    const openBtn = createdButtons.find((props) =>
+      String(props.className ?? "").includes("vbp-open-stmt-btn"),
+    );
+    assert.ok(openBtn && typeof openBtn.onClick === "function", "expected Open Blueprint statement button");
+    let openStopped = false;
+    openBtn.onClick({
+      nativeEvent: { stopPropagation() { openStopped = true; } },
+      stopPropagation() { this.nativeEvent.stopPropagation(); },
+    });
+    assert.equal(openStopped, true, "Open Blueprint statement click must call ev.stopPropagation() with bound receiver");
+    assert.deepEqual(openRevealed, [
+      {
+        uri: "file:///tmp/Blueprint.lean",
+        range: { start: { line: 40, character: 0 }, end: { line: 40, character: 18 } },
+      },
+    ]);
   } finally {
     program.dispose();
   }
@@ -497,5 +932,79 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
     assert.match(unsafeHtml, /data-stub-height="200px"/, "expected 2-node graph height of 200px");
   } finally {
     program.dispose();
+  }
+});
+
+test("Generated BlueprintWidgetHost completes first SSR render without ReferenceError/TDZ", async () => {
+  const infoviewStubUrl = new URL("./__stub_leanprover_infoview__.mjs", import.meta.url).href;
+  const graphvizStubUrl = new URL("./__stub_d3_graphviz__.mjs", import.meta.url).href;
+  const widgetModStubUrl = new URL("./__stub_widget_module__.mjs", import.meta.url).href;
+  const reactDomStubUrl = new URL("./__stub_react_dom__.mjs", import.meta.url).href;
+  const infoviewStub = `
+    import * as React from "react";
+    const dummyCtx = React.createContext({
+      call: () => Promise.resolve(null),
+      events: { serverStopped: { on: () => ({ dispose() {} }) }, serverRestarted: { on: () => ({ dispose() {} }) } },
+      revealLocation: () => Promise.resolve(),
+    });
+    export const EditorContext = dummyCtx;
+    export const RpcContext = dummyCtx;
+    export const DocumentPosition = { isEqual: (a, b) => a === b };
+    export function InteractiveCode() { return null; }
+    export function TaggedText_stripTags(t) { return String(t ?? ""); }
+    export function mapRpcError(err) { return { message: String(err?.message ?? err) }; }
+    export function useRpcSession() { return { call: () => Promise.resolve(null) }; }
+    export function useClientNotificationEffect() {}
+    export function useServerNotificationEffect() {}
+    export function useEvent() {}
+    export function importWidgetModule() { return Promise.resolve({ default: () => null }); }
+  `;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@leanprover/infoview") {
+        return { url: infoviewStubUrl, shortCircuit: true };
+      }
+      if (specifier === "d3-graphviz") {
+        return { url: graphvizStubUrl, shortCircuit: true };
+      }
+      if (specifier === "react-dom") {
+        return { url: reactDomStubUrl, shortCircuit: true };
+      }
+      if (specifier.startsWith("widget_module:")) {
+        return { url: widgetModStubUrl, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === infoviewStubUrl) {
+        return { format: "module", source: infoviewStub, shortCircuit: true };
+      }
+      if (url === graphvizStubUrl) {
+        return { format: "module", source: "export const graphviz = () => null;", shortCircuit: true };
+      }
+      if (url === reactDomStubUrl) {
+        return {
+          format: "module",
+          source: "export function createPortal(n) { return n; } export function createRoot() { return { render() {}, unmount() {} }; }",
+          shortCircuit: true,
+        };
+      }
+      if (url === widgetModStubUrl) {
+        return { format: "module", source: "export default function StubWidget() { return null; }", shortCircuit: true };
+      }
+      return nextLoad(url, context);
+    },
+  });
+  try {
+    const hostUrl = new URL("../src/VersoBlueprint/blueprint-widget-host.mjs", import.meta.url);
+    const { default: BlueprintWidgetHost } = await import(hostUrl.href);
+    const html = renderToStaticMarkup(
+      React.createElement(BlueprintWidgetHost, {
+        pos: { uri: "file:///tmp/FirstRender.lean", line: 0, character: 0 },
+      }),
+    );
+    assert.equal(html, "", "initial unverified host render returns empty markup cleanly without throwing");
+  } finally {
+    hooks.deregister();
   }
 });

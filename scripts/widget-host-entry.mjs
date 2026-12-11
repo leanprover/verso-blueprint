@@ -35,6 +35,7 @@ const e = React.createElement;
 const CURSOR_INFO_RPC = "Informal.Widget.BlueprintGraph.cursorInfo";
 const GRAPH_VIEW_RPC = "Informal.Widget.BlueprintGraph.graphView";
 const PREVIEW_DOCUMENT_RPC = "Informal.Widget.BlueprintWidget.previewDocument";
+const CURSOR_CARD_RPC = "Informal.Widget.BlueprintWidget.cursorCard";
 const VIR_MANIFEST_RPC = "Informal.Widget.BlueprintWidget.virManifest";
 const VIR_BUNDLE_RPC = "Informal.Widget.BlueprintWidget.virBundle";
 
@@ -429,9 +430,11 @@ export default function BlueprintWidgetHost(props) {
   const [cursorState, setCursorState] = React.useState({
     uri: "",
     checkedPosKey: "",
+    checkedPos: null,
     ready: false,
     enabled: false,
     docVersion: 0,
+    snapEndPos: 0,
     currLabel: null,
     currSvgId: null,
     focusLabel: null,
@@ -496,6 +499,19 @@ export default function BlueprintWidgetHost(props) {
     status: { kind: "idle", message: "" },
     matchesSelection: false,
   });
+  const [cursorCardState, setCursorCardState] = React.useState({
+    key: null,
+    uri: "",
+    serverGen: -1,
+    programInstanceId: 0,
+    label: "",
+    version: -1,
+    selectionToken: -1,
+    texPrelude: "",
+    card: null,
+  });
+  const cursorCardStateRef = React.useRef(cursorCardState);
+  cursorCardStateRef.current = cursorCardState;
 
   const invalidatePreviewSelection = React.useCallback(() => {
     selectionTokenRef.current += 1;
@@ -613,6 +629,7 @@ export default function BlueprintWidgetHost(props) {
         const nextLabel = nextEnabled ? (info?.label ?? null) : null;
         const nextSvgId = nextEnabled ? (info?.svgId ?? null) : null;
         const nextVersion = info?.docVersion ?? 0;
+        const nextSnapEndPos = typeof info?.snapEndPos === "number" ? info.snapEndPos : 0;
         const staleVersionReply = requestVersionToken !== versionAdvanceTokenRef.current;
         const uriIsBusy = busyUrisRef.current.has(uri);
         setExpectedVersionsByUri((prev) => {
@@ -644,6 +661,7 @@ export default function BlueprintWidgetHost(props) {
             prev.checkedPosKey === posKey &&
             prev.enabled === nextEnabled &&
             prev.docVersion === effectiveVersion &&
+            prev.snapEndPos === nextSnapEndPos &&
             prev.currLabel === nextLabel &&
             prev.currSvgId === nextSvgId &&
             prev.focusLabel === nextFocus &&
@@ -654,9 +672,11 @@ export default function BlueprintWidgetHost(props) {
           return {
             uri,
             checkedPosKey: posKey,
+            checkedPos: { line, character },
             ready: true,
             enabled: nextEnabled,
             docVersion: effectiveVersion,
+            snapEndPos: nextSnapEndPos,
             currLabel: nextLabel,
             currSvgId: nextSvgId,
             focusLabel: nextFocus,
@@ -670,6 +690,7 @@ export default function BlueprintWidgetHost(props) {
           ...prev,
           uri,
           checkedPosKey: "",
+          checkedPos: null,
           ready: false,
           enabled: false,
           currLabel: null,
@@ -1219,6 +1240,177 @@ export default function BlueprintWidgetHost(props) {
     previewState.serverGen === serverGen &&
     previewState.programInstanceId === activeInstanceId;
   const hasManualDoc = scopedPreview && previewState.hasManualDoc;
+
+  // 5. Cursor-local Blueprint Statement card for plain `.lean` files (`BlueprintWidget.cursorCard`).
+  // Strictly bound to `(uri, serverGen, programInstanceId, label, snapEndPos, targetDocVersion, selectionToken)`
+  // and keyed alongside the stored card itself so aborting B on return to A can never leave A blank,
+  // two declarations sharing a label stay distinct via `snapEndPos`, and moving within one declaration
+  // neither aborts an in-flight RPC nor repeats a completed one (while display/reveal remain gated on `optionVerified`).
+  const cursorMatchesVersion =
+    targetDocVersion === undefined || cursorState.docVersion === targetDocVersion;
+  const cursorCardFetchLabel =
+    !hasManualDoc &&
+    cursorState.ready &&
+    cursorState.enabled &&
+    cursorState.uri === uri &&
+    cursorMatchesVersion
+      ? cursorState.currLabel
+      : null;
+  const activeCursorLabel = optionVerified ? cursorCardFetchLabel : null;
+  const cardRequestKey =
+    cursorCardFetchLabel !== null
+      ? JSON.stringify([
+          uri,
+          serverGen,
+          activeInstanceId,
+          cursorCardFetchLabel,
+          cursorState.snapEndPos,
+          targetDocVersion ?? "unknown",
+          refreshSeq,
+        ])
+      : null;
+  React.useEffect(() => {
+    if (
+      !activeShell?.decodeCursorCard ||
+      activeInstanceId === 0 ||
+      hasManualDoc ||
+      !cursorCardFetchLabel ||
+      cardRequestKey === null ||
+      processing ||
+      stopped
+    ) {
+      return;
+    }
+    const requestToken = selectionTokenRef.current;
+    const cachedCard = cursorCardStateRef.current;
+    if (
+      cachedCard.key === cardRequestKey &&
+      cachedCard.selectionToken === requestToken &&
+      cachedCard.card !== null
+    ) {
+      return;
+    }
+    const ac = new AbortController();
+    const requestedVersion = targetDocVersion;
+    setCursorCardState((prev) => {
+      if (
+        prev.key === cardRequestKey &&
+        prev.selectionToken === requestToken &&
+        prev.card !== null
+      ) {
+        return prev;
+      }
+      return {
+        key: null,
+        uri,
+        serverGen,
+        programInstanceId: activeInstanceId,
+        label: cursorCardFetchLabel,
+        version: -1,
+        selectionToken: -1,
+        texPrelude: "",
+        card: null,
+      };
+    });
+    const cardPos = cursorState.checkedPos;
+    if (!cardPos) {
+      return;
+    }
+    const params =
+      requestedVersion === undefined
+        ? { pos: cardPos, label: cursorCardFetchLabel }
+        : { pos: cardPos, label: cursorCardFetchLabel, expectedVersion: requestedVersion };
+    rsRef.current
+      .call(CURSOR_CARD_RPC, params, { abortSignal: ac.signal })
+      .then((reply) => {
+        if (ac.signal.aborted) return;
+        const selectionStillLive = selectionTokenRef.current === requestToken;
+        if (
+          !selectionStillLive ||
+          reply?.found !== true ||
+          reply?.uri !== uri ||
+          !Number.isSafeInteger(reply.version) ||
+          reply.version < 0 ||
+          (requestedVersion !== undefined && reply.version !== requestedVersion) ||
+          typeof reply.headerJson !== "string"
+        ) {
+          setCursorCardState({
+            key: null,
+            uri,
+            serverGen,
+            programInstanceId: activeInstanceId,
+            label: cursorCardFetchLabel,
+            version: -1,
+            selectionToken: -1,
+            texPrelude: "",
+            card: null,
+          });
+          return;
+        }
+        const decoded = activeShell.decodeCursorCard({
+          uri: reply.uri,
+          version: reply.version,
+          headerJson: reply.headerJson,
+          statementDocumentJson:
+            typeof reply.statementDocumentJson === "string" ? reply.statementDocumentJson : null,
+        });
+        setCursorCardState({
+          key: decoded?.ok ? cardRequestKey : null,
+          uri,
+          serverGen,
+          programInstanceId: activeInstanceId,
+          label: cursorCardFetchLabel,
+          version: reply.version,
+          selectionToken: requestToken,
+          texPrelude: typeof reply.texPrelude === "string" ? reply.texPrelude : "",
+          card: decoded?.ok ? decoded.value : null,
+        });
+      })
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        setCursorCardState({
+          key: null,
+          uri,
+          serverGen,
+          programInstanceId: activeInstanceId,
+          label: cursorCardFetchLabel,
+          version: -1,
+          selectionToken: -1,
+          texPrelude: "",
+          card: null,
+        });
+      });
+    return () => ac.abort();
+  }, [
+    activeShell,
+    activeInstanceId,
+    hasManualDoc,
+    cursorCardFetchLabel,
+    cardRequestKey,
+    processing,
+    stopped,
+  ]);
+
+  // Keep `<details>` mounted (hidden via `PreviewPanel`'s `hidden={!optionVerified}`) while
+  // cursor verification runs within the same declaration so user-collapsed disclosure state
+  // is preserved, while gating interactive reveal and TeX prelude on `optionVerified`.
+  const mountedCursorCard =
+    activeInstanceId !== 0 &&
+    !hasManualDoc &&
+    !processing &&
+    !stopped &&
+    cursorCardFetchLabel !== null &&
+    cardRequestKey !== null &&
+    cursorCardState.key === cardRequestKey &&
+    cursorCardState.uri === uri &&
+    cursorCardState.serverGen === serverGen &&
+    cursorCardState.programInstanceId === activeInstanceId &&
+    cursorCardState.label === cursorCardFetchLabel &&
+    cursorCardState.selectionToken === selectionTokenRef.current &&
+    (targetDocVersion === undefined || cursorCardState.version === targetDocVersion) &&
+    cursorCardState.card !== null;
+  const scopedCursorCard = mountedCursorCard && activeCursorLabel !== null;
+
   const previewLastGood =
     scopedPreview && previewState.lastGood?.programInstanceId === activeInstanceId
       ? previewState.lastGood
@@ -1236,6 +1428,31 @@ export default function BlueprintWidgetHost(props) {
     previewLastGood.selectionToken === selectionTokenRef.current &&
     (targetDocVersion === undefined || previewLastGood.version === targetDocVersion);
   const followedCursor = useFollowedCursor(props.pos, previewCurrent);
+
+  const handleRevealLocation = React.useCallback(
+    (loc) => {
+      if (!loc || typeof loc.uri !== "string" || !loc.range) return;
+      if (processing || stopped) return;
+      if (hasManualDoc) {
+        if (!previewCurrent || !previewLastGood) return;
+        if (previewLastGood.selectionToken !== selectionTokenRef.current) return;
+      } else {
+        if (!scopedCursorCard) return;
+        if (cursorCardState.selectionToken !== selectionTokenRef.current) return;
+      }
+      ec.revealLocation({ uri: loc.uri, range: loc.range }).catch(() => {});
+    },
+    [
+      ec,
+      processing,
+      stopped,
+      hasManualDoc,
+      previewCurrent,
+      previewLastGood,
+      scopedCursorCard,
+      cursorCardState.selectionToken,
+    ],
+  );
 
   React.useEffect(() => {
     if (!scopedPreview) return;
@@ -1359,7 +1576,13 @@ export default function BlueprintWidgetHost(props) {
     { resetKey: `${uri}:${serverGen}:${activeInstanceId}` },
     e(
       TexPreludeContext.Provider,
-      { value: scopedPreview ? previewState.texPrelude : "" },
+      {
+        value: hasManualDoc
+          ? previewState.texPrelude
+          : scopedCursorCard
+            ? cursorCardState.texPrelude
+            : "",
+      },
       e(activeShell.graphPanel, {
         panelId,
         optionVerified,
@@ -1389,6 +1612,8 @@ export default function BlueprintWidgetHost(props) {
       e(activeShell.previewPanel, {
         optionVerified,
         hasManualDoc,
+        cursorCard: mountedCursorCard ? cursorCardState.card : null,
+        onRevealLocation: handleRevealLocation,
         statusKind: previewStatusKind,
         statusMessage: previewStatusMessage,
         onRetry: handleRefresh,
