@@ -338,6 +338,95 @@ instance : FromJson Standing where
     | some s => pure s
     | none => throw s!"unknown Validation.Standing: {text}"
 
+/-- The more limiting of two standings. -/
+def Standing.worst (a b : Standing) : Standing :=
+  if compare a b == .lt then a else b
+
+def Standing.isLocallyComplete (standing : Standing) : Bool :=
+  standing == .complete || standing == .waiting
+
+/-- An unchecked native realization cannot borrow completion through correspondence. -/
+def Standing.normalizeNative : Standing → Standing
+  | .linked => .unassessed
+  | standing => standing
+
+/-- The aggregate standing of the ordinary native realizations on each role. -/
+structure NodeAssessment where
+  statement : Option Standing := none
+  implementation : Option Standing := none
+  proof : Option Standing := none
+  axiomLike : Bool := false
+  deriving Inhabited, BEq, DecidableEq, Lean.Quote
+
+instance : ToJson NodeAssessment where
+  toJson value := Json.mkObj [
+    ("statement", toJson value.statement),
+    ("implementation", toJson value.implementation),
+    ("proof", toJson value.proof),
+    ("axiomLike", toJson value.axiomLike)]
+
+instance : FromJson NodeAssessment where
+  fromJson? json := do
+    let fields ← json.getObj?
+    unless fields.size == 4 do
+      throw "assessment must contain exactly statement, implementation, proof, and axiomLike"
+    return {
+      statement := ← json.getObjVal? "statement" >>= fromJson?
+      implementation := ← json.getObjVal? "implementation" >>= fromJson?
+      proof := ← json.getObjVal? "proof" >>= fromJson?
+      axiomLike := ← json.getObjValAs? Bool "axiomLike" }
+
+instance : Repr NodeAssessment where
+  reprPrec value _ := Std.Format.text (toJson value).compress
+
+/-- Fold an ordinary realization's standing into its role. Admission restricts
+native roles to these three slots. Fallback conservatively marks the statement. -/
+def NodeAssessment.addNativeStanding (a : NodeAssessment) (role : Name) (standing : Standing) :
+    NodeAssessment :=
+  let merge (slot : Option Standing) (s : Standing) := some (slot.elim s (·.worst s))
+  let standing := standing.normalizeNative
+  match role with
+  | `statement => { a with statement := merge a.statement standing }
+  | `implementation => { a with implementation := merge a.implementation standing }
+  | `proof => { a with proof := merge a.proof standing }
+  | _ => { a with statement := merge a.statement .unassessed }
+
+def NodeAssessment.hasNative (a : NodeAssessment) : Bool :=
+  a.statement.isSome || a.implementation.isSome || a.proof.isSome
+
+def NodeAssessment.presentStandings (a : NodeAssessment) : Array Standing :=
+  #[a.statement, a.implementation, a.proof].filterMap id
+
+def NodeAssessment.isComplete (a : NodeAssessment) : Bool :=
+  a.hasNative && a.presentStandings.all (· == .complete)
+
+def NodeAssessment.isLocallyComplete (a : NodeAssessment) : Bool :=
+  a.hasNative && a.presentStandings.all (·.isLocallyComplete)
+
+def NodeAssessment.statementLocallyComplete (a : NodeAssessment) : Bool :=
+  a.statement.any (·.isLocallyComplete) && a.implementation.all (·.isLocallyComplete)
+
+def NodeAssessment.hasBodyRequirement (a : NodeAssessment) : Bool :=
+  a.implementation.isSome || a.proof.isSome
+
+def NodeAssessment.hasMissing (a : NodeAssessment) : Bool :=
+  a.presentStandings.contains .missing
+
+/-- Status wording shared by graph tooltips, the widget, and block headings. -/
+def NodeAssessment.leanRequirementMessage (a : NodeAssessment) : String :=
+  let status := if !a.hasNative || a.presentStandings.all (· == .unassessed) then "unassessed"
+    else if a.isComplete then "complete"
+    else if a.isLocallyComplete then "waiting on prerequisites"
+    else "unfinished"
+  s!"Native Lean requirements: {status}"
+
+def NodeAssessment.nativeStatusMessage (a : NodeAssessment) : String :=
+  let roles := #[("Statement", a.statement), ("Implementation", a.implementation), ("Proof", a.proof)]
+  let classification := if a.axiomLike then ["Axiom-like declarations present"] else []
+  let statuses := roles.toList.filterMap fun (role, standing) =>
+    standing.map fun value => s!"{role}: {value.wireName}"
+  ". ".intercalate (classification ++ statuses ++ [a.leanRequirementMessage]) ++ "."
+
 structure Result where
   status : Status
   /-- Independent local evidence survives failure of prerequisite closure. -/

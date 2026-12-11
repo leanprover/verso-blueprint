@@ -4,6 +4,7 @@ import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint.Vbp
 import VersoBlueprint.VbpMain
 import VersoBlueprintTests.BlueprintRealizations
+import VersoBlueprintTests.Blueprint.Support
 
 namespace Verso.VersoBlueprintTests.Vbp
 
@@ -48,15 +49,13 @@ private def finishedGraph (key : String) (nodes : Array NodeData) : GraphData :=
   ({ nodes } : GraphModel).finish key {}
 
 private def withNodeRows (file : ManifestFile)
-    (assessmentFor : Name → Option Informal.Realizations.NodeAssessment := fun _ => none) : ManifestFile :=
+    (assessmentFor : Name → Option Informal.Validation.NodeAssessment := fun _ => none) : ManifestFile :=
   { file with nodes := Informal.PreviewManifest.collectNodeRows file.previews assessmentFor }
 
-private def metadataAssessment (name : Name) : Option Informal.Realizations.NodeAssessment :=
-  if name == label "zeta_statement" then some { hasNativeDeclarations := true, statementDependenciesComplete := true }
-  else if name == label "alpha_statement" then some { hasNativeDeclarations := true }
-  else if name == label "proof_statement" then some {
-    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-    proofRoleComplete := some false, proofDependenciesComplete := true }
+private def metadataAssessment (name : Name) : Option Informal.Validation.NodeAssessment :=
+  if name == label "zeta_statement" then some { statement := some .unfinished }
+  else if name == label "alpha_statement" then some { statement := some .missing }
+  else if name == label "proof_statement" then some { statement := some .complete, proof := some .unfinished }
   else none
 
 private def sampleManifest : ManifestFile := withNodeRows {
@@ -516,26 +515,16 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
 #guard_msgs in
 #eval
   -- MOCK transport fixture only: these values do not report provider or kernel success.
-  let check (statement proof : Informal.Data.ProvedStatus)
-      (nativeStatementComplete nativeBodyComplete requiredComplete : Bool)
+  let check (assessment : Informal.Validation.NodeAssessment)
+      (expectedMark : String × String)
       (kind : Informal.Data.NodeKind := .theorem) : Bool :=
     let statementSource : Informal.BlockCodeData := { externalDecls := #[{
       (Informal.Data.ExternalRef.ofName `truthDecl) with
-        kind := if kind == .definition then .defn else .thm, provedStatus := some statement }] }
+        kind := if kind == .definition then .defn else .thm, provedStatus := some .proved }] }
     let proofSource : Informal.BlockCodeData := { literateDeclarations := { definedTheorems := #[{
       kind := .thm
-      name := `truthDecl, provedStatus := proof }] } }
+      name := `truthDecl, provedStatus := .proved }] } }
     let source := statementSource.append proofSource
-    let assessment : Informal.Realizations.NodeAssessment := {
-      hasNativeDeclarations := true
-      hasNativeBodyRequirement := true
-      nativeStatementComplete
-      nativeBodyComplete
-      requiredComplete
-      hasAxiomLike := false
-      selectedLeanUseCount := 1
-      statementDependenciesComplete := true
-      proofDependenciesComplete := false }
     let heading := Informal.CodeSummary.renderParts {
       kind, label := label "truth", count := 1, codeData := some source, assessment := some assessment }
       { source := some source } (fun _ => none)
@@ -553,47 +542,27 @@ private def jsonArrayHasNullField (values : Array Json) (field : String) : Bool 
         let checks := #[
           jsonStringField? json "asOf" == some "captured-build",
           jsonBoolField? validation "captured" == some true,
-          jsonBoolField? validation "hasNativeDeclarations" == some true,
-          jsonBoolField? validation "hasAxiomLike" == some false,
-          jsonBoolField? validation "nativeStatementComplete" == some nativeStatementComplete,
-          jsonBoolField? validation "nativeBodyComplete" == some nativeBodyComplete,
-          jsonBoolField? validation "requiredComplete" == some requiredComplete,
-          (jsonField? validation "selectedLeanUseCount") == some (toJson (1 : Nat)),
+          jsonBoolField? validation "axiomLike" == some assessment.axiomLike,
+          jsonField? validation "standing" == some (Json.mkObj [
+            ("statement", toJson assessment.statement), ("implementation", toJson assessment.implementation),
+            ("proof", toJson assessment.proof)]),
           (jsonField? validation "details").isNone,
           (jsonArrayField? validation "sourceDiagnostics") == some #[],
           rows.size == 2, rows.all (fun row =>
             (jsonField? row "sourceSnapshotStatus").isSome && (jsonField? row "status").isNone),
           (match heading.statusMark with
-           | some mark =>
-               let complete := (if kind.isTheoremLike then nativeBodyComplete else nativeStatementComplete) &&
-                 requiredComplete
-               mark.title.contains "Selected Lean prerequisites unfinished" &&
-                 (mark.classSuffix, mark.symbol) ==
-                   (if complete then ("proved", "✓")
-                    -- Own code checks while a requirement is open: its own mark.
-                    else if nativeStatementComplete && nativeBodyComplete then ("requirements_open", "◐")
-                    else ("warning", "⚠"))
-           | none => false),
-          (match heading.statusMark with
-           | some mark => mark.title.contains "Native statement: passed" == nativeStatementComplete
-           | none => false),
-          (match heading.statusMark with
-           | some mark => mark.title.contains "Native body: passed" == nativeBodyComplete
-           | none => false),
-          (match heading.statusMark with
-           | some mark => mark.title.contains "Native Lean requirements: complete" == requiredComplete
+           | some mark => (mark.classSuffix, mark.symbol) == expectedMark &&
+               mark.title.contains assessment.leanRequirementMessage
            | none => false),
           jsonArrayHasStringField rows "facet" "statement",
           jsonArrayHasStringField rows "facet" "proof"]
         checks.all id
       | _, _ => false
-  let sourceSaysComplete := check .proved .proved true true false
-  let nativeProofUnfinished := check .proved .proved true false false
-  let nativeProofOnly := check .proved .proved false true false
-  let validationComplete := check .proved .proved true true true
-  let definitionUsesStatementCheck := check .proved .proved true true false .definition
-  sourceSaysComplete && nativeProofUnfinished && nativeProofOnly && validationComplete &&
-    definitionUsesStatementCheck &&
+  check { statement := some .complete, proof := some .waiting } ("requirements_open", "◐") &&
+    check { statement := some .complete, proof := some .unfinished } ("warning", "⚠") &&
+    check { proof := some .complete } ("proved", "✓") &&
+    check { statement := some .complete, proof := some .complete } ("proved", "✓") &&
+    check { statement := some .complete, implementation := some .waiting } ("requirements_open", "◐") .definition &&
     (match executeQuery sampleManifest ["status", "addition_assoc"] with
      | .ok json =>
          match jsonField? json "validation" with
@@ -607,20 +576,21 @@ open Informal.RealizationDisplay
 
 /-- A Lean proof whose own check passes but waits on another node's unfinished proof. -/
 private def waitingDisplay : Node :=
-  let proofRef : RequirementRef :=
-    { node := "addition_assoc", kind := "declaration", subject := "lean.proof", declaration := "assoc", name := "proof" }
-  let specRef : RequirementRef :=
-    { node := "addition_spec", kind := "declaration", subject := "lean.proof", declaration := "spec", name := "proof" }
+  let ref (node declaration : String) : RequirementRef :=
+    { key := ⟨.declaration ⟨node.toName, `P, `lean, `proof⟩ ⟨.forSystem `lean `P, declaration⟩, `proof⟩
+      node, kind := "declaration", subject := "lean.proof", declaration, name := "proof" }
+  let proofRef := ref "addition_assoc" "assoc"
+  let specRef := ref "addition_spec" "spec"
   let proof : Requirement :=
     { ref := proofRef, name := "proof", kind := "check", status := .blocked, localStatus := .complete,
       waitsOn := #[specRef] }
   let spec : Requirement :=
     { ref := specRef, name := "proof", kind := "check", status := .pending, localStatus := .pending,
       reasons := #[{ code := "check-not-passed", message := "Lean found sorry in its proof." }] }
-  let realization : Realization :=
-    { key := ⟨`addition_assoc, `P, `lean, `proof⟩,
-      slug := "lean.proof", language := "lean", project := "P", role := "proof", standing := .waiting,
-      requirements := #[proof] }
+  let realization : Realization := {
+    key := ⟨`addition_assoc, `P, `lean, `proof⟩, system := some `lean
+    slug := "lean.proof", language := "lean", project := "P", role := "proof", standing := .waiting
+    requirements := #[proof] }
   { realizations := #[realization], prerequisites := #[spec] }
 
 -- `why-not-complete` follows what a requirement waits on to where it ends, and starts there.
@@ -2541,6 +2511,22 @@ open Verso Genre Manual in
 
 private def queryImplementation : Nat := by sorry
 
+set_option verso.blueprint.project "ReviewA" in
+@[blueprint "query-review" (docstring := false) (autoDeps := false)]
+private theorem queryReviewA : True := by sorry
+
+set_option verso.blueprint.project "ReviewB" in
+@[blueprint "query-review" (docstring := false) (autoDeps := false)]
+private theorem queryReviewB : True := by sorry
+
+set_option verso.blueprint.project "ReviewA" in
+@[blueprint "query-waiting" (docstring := false) (autoDeps := false) (proofUses := ["query-review"])]
+private theorem queryWaiting : True := trivial
+
+set_option verso.blueprint.project "Review.R5" in
+@[blueprint "query-context-proof" (docstring := false) (autoDeps := false)]
+private theorem queryContextProof : True := trivial
+
 open Verso Genre Manual Informal in
 #docs (Manual) resourceFreeDoc "Included node catalog" :=
 :::::::
@@ -2549,6 +2535,15 @@ open Verso Genre Manual Informal in
 
 :::definition "query-actionable" (lean := "queryImplementation")
 This definition needs a native implementation.
+:::
+
+:::theorem "query-review"
+This statement has unfinished proofs from two editions.
+:::
+
+:::theorem "query-waiting"
+Its local proof passes but the selected proof prerequisite is unfinished.
+The statement cites {uses "query-actionable"}[].
 :::
 :::::::
 
@@ -2595,10 +2590,10 @@ open Verso Genre Manual in
     let compactActionable ← query ["node-compact", "query-actionable"]
     let actionableStatus ← query ["status", "query-actionable"]
     let items := (jsonArrayField? queue "entries").getD #[]
-    unless jsonArrayField? labels "labels" |>.any (fun rows => rows.size == 2 &&
+    unless jsonArrayField? labels "labels" |>.any (fun rows => rows.size == 4 &&
         jsonArrayHasStringField rows "label" "query-bodyless") do
       throw <| IO.userError s!"Included occurrence is missing from labels: {labels}"
-    unless jsonNatField? stats "statements" == some 2 && jsonField? node "key" == some .null &&
+    unless jsonNatField? stats "statements" == some 4 && jsonField? node "key" == some .null &&
         jsonField? node "facet" == some .null && jsonStringField? node "href" == row.bodyless.bind (·.href) &&
         (jsonField? status "validation").any (fun validation => jsonBoolField? validation "captured" == some true) do
       throw <| IO.userError s!"Included occurrence is missing from stats, node details, or captured status: {stats} {node} {status}"
@@ -2631,7 +2626,7 @@ open Verso Genre Manual in
         row.key == nativeAction && row.status == .pending && row.ordinaryNative) do
       throw <| IO.userError "Generated implementation action lacks a pending ordinary requirement"
     let withFrontier (replacement : Informal.Frontier.Snapshot) := { manifest with frontier := replacement }
-    let withAssessment (update : Informal.Realizations.NodeAssessment → Informal.Realizations.NodeAssessment) :=
+    let withAssessment (update : Informal.Validation.NodeAssessment → Informal.Validation.NodeAssessment) :=
       { manifest with nodes := manifest.nodes.map fun current =>
         if current.label == label "query-actionable" then
           { current with assessment := current.assessment.map update }
@@ -2639,7 +2634,8 @@ open Verso Genre Manual in
     let withAction (key : Informal.Realizations.RequirementKey) :
         Informal.Frontier.Snapshot := {
       frontier with
-      requirements := frontier.requirements.push { key, prerequisites := #[], status := .pending, ordinaryNative := true }
+      requirements := frontier.requirements.push {
+        key, prerequisites := #[], status := .pending, ordinaryNative := true }
       actions := frontier.actions.push { action := .finishNative key, anchors := key.subject.realization?.toArray } }
     let .declaration key object := nativeAction.subject
       | throw <| IO.userError "Expected a native declaration action"
@@ -2663,11 +2659,9 @@ open Verso Genre Manual in
         (withFrontier { frontier with requirements := frontier.requirements.filter (·.key != nativeAction) },
           "requires an existing pending requirement"),
         (withFrontier (withAction (retarget row.label)), "requires an unfinished native assessment"),
-        (withAssessment (fun a => { a with hasNativeBodyRequirement := false }),
-          "finishNative implementation action disagrees with the native assessment"),
-        (withAssessment (fun a => { a with nativeStatementComplete := true }),
-          "finishNative implementation action disagrees with the native assessment"),
-        (withAssessment (fun a => { a with nativeBodyComplete := true }),
+        (withAssessment (fun a => { a with implementation := none }),
+          "requires an unfinished native assessment"),
+        (withAssessment (fun a => { a with implementation := some .waiting }),
           "finishNative implementation action disagrees with the native assessment")] do
       writeRawManifestOnlySite site (toJson invalid)
       let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
@@ -2676,6 +2670,18 @@ open Verso Genre Manual in
       unless checkCode == 1 && queueCode == 1 && statusCode == 1 &&
           [checkOut, queueOut, statusOut].all (·.contains diagnostic) do
         throw <| IO.userError s!"CLI accepted inconsistent persisted work: {checkOut} {queueOut} {statusOut}"
+    let reviewA : Informal.Realizations.RealizationKey := ⟨label "query-review", `ReviewA, `lean, `proof⟩
+    let reviewB := { reviewA with origin := `ReviewB }
+    let waiting := { reviewA with node := label "query-waiting" }
+    unless #[reviewA, reviewB].all (fun owner =>
+        frontier.actions.any fun row =>
+          match row.action with
+          | .finishNative key => key.subject.realization? == some owner
+          | _ => false) &&
+        frontier.requirements.any (fun req =>
+          req.ordinaryNative && req.key.subject.realization? == some waiting && req.status == .blocked) &&
+        (manifest.findNodeRow? "query-waiting").any (·.assessment.any (·.proof == some .waiting)) do
+      throw <| IO.userError "Expected two actionable proofs and a separate waiting proof"
     let corrupted := { manifest with nodes := manifest.nodes.map fun (current : Informal.PreviewManifest.NodeRow) =>
       if current.label == row.label then { current with primaryKey := some "not-a-resource" } else current }
     writeRawManifestOnlySite site (toJson corrupted)
@@ -2694,7 +2700,7 @@ private def typedActions (result : Json) : IO (Array Informal.Frontier.Action) :
   rows.mapM fun row => IO.ofExcept (row.getObjValAs? Informal.Frontier.Action "action")
 
 private def frontierFixture (label : Name) (frontier : Informal.Frontier.Snapshot)
-    (assessment : Option Informal.Realizations.NodeAssessment := some {})
+    (assessment : Option Informal.Validation.NodeAssessment := some {})
     (realizations : Informal.RealizationDisplay.Node := {}) : ManifestFile :=
   let occurrence : Informal.PreviewManifest.NodeOccurrenceMetadata := {
     label, title := label.toString }
@@ -3096,7 +3102,8 @@ open Verso Genre Manual in
 
   for format in #[`verso, `markdown, `docstring, `versodocstring] do
     let model : Informal.RealizationDisplay.Realization := {
-      key := { key with format }, slug := "prose.statement", project := "P", language := format.toString
+      key := { key with format }
+      slug := "prose.statement", project := "P", language := format.toString
       role := "statement", planned := true, standing := .stub }
     let manifest := withNodeRows fixture (fun _ => some {})
     let manifest := { manifest with nodes := manifest.nodes.map fun row =>
@@ -3591,8 +3598,8 @@ run_cmd liftTermElabM do
     ((Informal.RealizationDisplay.Index.build snapshot.registry).node root)
   let result ← IO.ofExcept (executeQuery manifest ["frontier", "frontier-complete-parent"])
   let actions ← typedActions result
-  unless assessment.requiredComplete && (Graph.statusesForAssessment assessment).1 == .formalized &&
-      (Graph.statusesForAssessment assessment).2 == .formalizedWithAncestors &&
+  unless assessment.isComplete && (Graph.statusesForAssessment assessment none).1 == .formalized &&
+      (Graph.statusesForAssessment assessment none).2 == .formalizedWithAncestors &&
       actions.contains (.createTarget helper) do
     throwError "A complete native heading must not hide a cited helper's policy work: {result.compress}"
 
@@ -3746,7 +3753,7 @@ run_cmd liftTermElabM do
                           coverage := .dependencyClosure }] }
     let .ok snapshot ← Capture.capture | throwError "Could not capture the optional native audit"
     let frontier := snapshot.frontier
-    unless (snapshot.assessmentFor node).requiredComplete &&
+    unless (snapshot.assessmentFor node).isComplete &&
         frontier.requirements.any (fun row => row.key == optionalAudit && row.status == .pending && !row.ordinaryNative) &&
         !frontier.actions.any (·.action == .finishNative optionalAudit) do
       throwError "An unattached authored audit appeared as ordinary native work"
@@ -3815,7 +3822,7 @@ run_cmd liftTermElabM do
   let expanded ← IO.ofExcept ((Policies.expand input #[reverse] {}).mapError reprStr)
   let r ← registry expanded.input
   let frontier := Frontier.capture r #[] {} expanded.owners expanded.destinationRoles
-  let manifest := frontierFixture source.node frontier (some { hasNativeDeclarations := true })
+  let manifest := frontierFixture source.node frontier (some { statement := some .complete })
     ((Informal.RealizationDisplay.Index.build r).node source.node)
   let result ← IO.ofExcept (executeQuery manifest ["frontier", "reverseRoot"])
   let backlog ← IO.ofExcept (executeQuery manifest ["prose-backlog"])
@@ -3849,21 +3856,12 @@ end TypedFrontier
   let lHidden := label "bodyless_hidden_docstring_err"
   let lSrcDiag := label "node_with_source_diags"
   let lUncaptured := label "uncaptured_diag_node"
-  let completeAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-    nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := true
-    selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true }
-  let proseAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
-    nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
-    selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true }
-  let blockedNativeAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-    nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := false
-    selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := true }
-  let srcDiagAssessment : Informal.Realizations.NodeAssessment := proseAssessment
+  let completeAssessment : Informal.Validation.NodeAssessment := { statement := some .complete, proof := some .complete }
+  let proseAssessment : Informal.Validation.NodeAssessment := {}
+  let blockedNativeAssessment : Informal.Validation.NodeAssessment := { statement := some .waiting, proof := some .complete }
+  let srcDiagAssessment : Informal.Validation.NodeAssessment := proseAssessment
   let mkBodyless (lbl : Name) (kind : Option Informal.Data.NodeKind := some .theorem)
-      (assessment : Option Informal.Realizations.NodeAssessment) : Informal.PreviewManifest.NodeRow := {
+      (assessment : Option Informal.Validation.NodeAssessment) : Informal.PreviewManifest.NodeRow := {
     label := lbl
     bodyless := some { label := lbl, kind, title := lbl.toString }
     assessment
@@ -4072,7 +4070,7 @@ end TypedFrontier
     throw <| IO.userError
       s!"Expected exit code 1 with build hint for missing serve site, got code={missingServeCode}, out={missingServeOut}"
   let mkRow (name : String) (kind : Option Informal.Data.NodeKind)
-      (assessment : Option Informal.Realizations.NodeAssessment)
+      (assessment : Option Informal.Validation.NodeAssessment)
       (owner : Option Name := none) (ownerDisplayName : Option String := none)
       (tags : Array String := #[]) : Informal.PreviewManifest.NodeRow := {
     label := label name
@@ -4084,36 +4082,13 @@ end TypedFrontier
   }
   let filteredLabelsManifest : ManifestFile := {
     nodes := #[
-      mkRow "prose_owned" (some .theorem) (some {
-        hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
-        nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
-        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
-      }) (owner := some (label "alice")) (ownerDisplayName := some "Alice") (tags := #["nat-add", "compiler"]),
-      mkRow "prose_lemma" (some .lemma) (some {
-        hasNativeDeclarations := false, nativeStatementComplete := false, hasNativeBodyRequirement := false
-        nativeBodyComplete := false, proofRoleComplete := none, requiredComplete := false
-        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
-      }),
-      mkRow "complete_thm" (some .theorem) (some {
-        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-        nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := true
-        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
-      }),
-      mkRow "lcb_thm" (some .theorem) (some {
-        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-        nativeBodyComplete := true, proofRoleComplete := some true, requiredComplete := false
-        selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := true
-      }),
-      mkRow "actionable_thm" (some .theorem) (some {
-        hasNativeDeclarations := true, nativeStatementComplete := true, hasNativeBodyRequirement := true
-        nativeBodyComplete := false, proofRoleComplete := some false, requiredComplete := false
-        selectedLeanUseCount := 0, statementDependenciesComplete := true, proofDependenciesComplete := true
-      }),
-      mkRow "native_blocked_thm" (some .theorem) (some {
-        hasNativeDeclarations := true, nativeStatementComplete := false, hasNativeBodyRequirement := true
-        nativeBodyComplete := false, proofRoleComplete := some false, requiredComplete := false
-        selectedLeanUseCount := 1, statementDependenciesComplete := false, proofDependenciesComplete := false
-      }),
+      mkRow "prose_owned" (some .theorem) (some {})
+        (owner := some (label "alice")) (ownerDisplayName := some "Alice") (tags := #["nat-add", "compiler"]),
+      mkRow "prose_lemma" (some .lemma) (some {}),
+      mkRow "complete_thm" (some .theorem) (some { statement := some .complete, proof := some .complete }),
+      mkRow "lcb_thm" (some .theorem) (some { statement := some .waiting, proof := some .complete }),
+      mkRow "actionable_thm" (some .theorem) (some { statement := some .complete, proof := some .unfinished }),
+      mkRow "native_blocked_thm" (some .theorem) (some { statement := some .unfinished, proof := some .unfinished }),
       mkRow "uncaptured_node" (some .theorem) none,
       mkRow "bodyless_unknown_kind" none none
     ]
@@ -4237,5 +4212,201 @@ end TypedFrontier
     let resolvedNested ← VersoBlueprint.Vbp.htmlDirForSite nestedRoot
     unless resolvedNested == nestedHtmlDir do
       throw <| IO.userError s!"htmlDirForSite hid valid nested html-multi site: expected {nestedHtmlDir}, got {resolvedNested}"
+
+private theorem r3Good : True := trivial
+
+@[blueprint "query-evidence-gap" (docstring := false) (autoDeps := false)]
+private theorem evidenceGap : True := by sorry
+
+@[blueprint "query-offsite-gap" (docstring := false) (autoDeps := false)]
+private theorem evidenceOffsiteGap : True := by sorry
+
+@[blueprint "query-waiting-two" (docstring := false) (autoDeps := false)
+    (proofUses := ["query-evidence-gap", "query-offsite-gap"])]
+private theorem queryWaitingProof : True := trivial
+
+@[blueprint "query-hop-middle" (docstring := false) (autoDeps := false)
+    (proofUses := ["query-offsite-gap"])]
+private theorem queryHopMiddle : True := trivial
+
+@[blueprint "query-hop-root" (docstring := false) (autoDeps := false)
+    (proofUses := ["query-hop-middle"])]
+private theorem queryHopRoot : True := trivial
+
+@[blueprint "query-cycle-a" (docstring := false) (autoDeps := false) (proofUses := ["query-cycle-b"])]
+private theorem queryCycleA : True := trivial
+
+@[blueprint "query-cycle-b" (docstring := false) (autoDeps := false) (proofUses := ["query-cycle-a"])]
+private theorem queryCycleB : True := trivial
+
+@[blueprint "query-holey" (docstring := false) (autoDeps := false) (proofUses := ["query-evidence-gap"])]
+private theorem holeyProof : True := by sorry
+
+@[blueprint "query-reviews" (docstring := false) (autoDeps := false)]
+private theorem queryReviewedProof : True := trivial
+
+private def queryFalse : Prop := False
+
+@[blueprint "query-wrong-expected" (docstring := false) (autoDeps := false)]
+private theorem queryWrongExpected : True := trivial
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  Informal.Realizations.Authoring.configureProject `blueprintFixtures
+  Informal.Realizations.Authoring.expectNative `queryFalseGoal
+    (label "query-wrong-expected") ``queryFalse
+  let proof : Informal.Realizations.RealizationKey := ⟨label "query-complete-proof", `blueprintFixtures, `lean, `proof⟩
+  Informal.Realizations.Authoring.stage `queryEditorial {
+    requirements := #[{
+      key := ⟨.realization proof, `editorialReview⟩
+      expected := .review `editorial `reviewer }] }
+  Verso.VersoBlueprintTests.Blueprint.Support.stageSameSpelledProofReviews (label "query-reviews")
+  Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview (label "query-quarantined")
+
+open Verso Genre Manual Informal in
+#docs (Manual) nativeEvidenceDoc "Persisted native evidence" :=
+:::::::
+:::theorem "query-mixed-declarations" (lean := "r3Good, No.Such.R3Member") (autoDeps := false)
+A checked declaration and a missing sibling.
+:::
+
+:::theorem "query-complete-proof" (lean := "r3Good") (autoDeps := false)
+A complete proof with one declaration and an unselected editorial review.
+:::
+
+:::theorem "query-holey"
+A proof with a hole and an unfinished prerequisite.
+:::
+
+:::theorem "query-waiting-two"
+A checked proof waiting on a local proof and an off-site proof.
+:::
+
+:::theorem "query-evidence-gap"
+The on-site dependency of the waiting proof.
+:::
+
+:::theorem "query-hop-root"
+A checked proof with an off-site chain of two prerequisites.
+:::
+
+:::theorem "query-cycle-a"
+A checked proof with a cyclic validation prerequisite.
+:::
+
+:::theorem "query-cycle-b"
+The other proof in the cycle.
+:::
+
+:::theorem "query-quarantined" (lean := "r3Good") (autoDeps := false)
+A checked proof with a review quarantined by the proof-coverage policy.
+:::
+
+:::theorem "query-wrong-expected"
+Its native proof checks, but the authored expectation fails.
+:::
+
+:::theorem "query-context-proof"
+The proof compiles in the hierarchical project Review.R5.
+:::
+
+:::theorem "query-reviews"
+Two selected reviews have the same displayed spelling.
+:::
+
+:::theorem "query-missing-declaration" (lean := "No.Such.R3Single") (autoDeps := false)
+Its only selected declaration is missing.
+:::
+:::::::
+
+open Informal VersoBlueprintTests.Blueprint.Support in
+private def nativeEvidenceModel : RenderModel := default_formalization_model%
+
+open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
+#eval show IO Unit from do
+  let plain := nativeEvidenceDoc.toPart
+  let graphed := { plain with subParts := plain.subParts ++ catalogGraphDoc.toPart.subParts }
+  for doc in #[plain, graphed] do
+    let site ← freshVbpFixtureRoot
+    let config : RenderConfig := { destination := site, emitHtmlSingle := .no, features := {} }
+    let (messages, code) ← IO.FS.withIsolatedStreams <|
+      PreviewManifest.blueprintMainWithPreviewData doc [] (by exact extension_impls%) (config := config) (model := nativeEvidenceModel)
+    unless code == 0 do throw <| IO.userError s!"Could not generate the native evidence fixture: {messages}"
+    let manifest ← VersoBlueprint.Vbp.readManifestForSite site
+    let readCard (node : String) (role : Name) (standing : Validation.Standing) := do
+      let some card := (manifest.findNodeRow? node).bind fun row =>
+        row.realizations.realizations.find? (fun card =>
+          card.key.format == `lean && card.key.role == role && card.standing == standing)
+        | throw <| IO.userError s!"Missing {role} card with standing {standing.wireName} on {node}"
+      return card
+    let mixed ← readCard "query-mixed-declarations" `statement .missing
+    let complete ← readCard "query-complete-proof" `proof .complete
+    let wrong ← readCard "query-wrong-expected" `proof .unfinished
+    let single ← readCard "query-missing-declaration" `statement .missing
+    let holey ← readCard "query-holey" `proof .unfinished
+    let quarantined ← readCard "query-quarantined" `proof .waiting
+    let waiting ← readCard "query-waiting-two" `proof .waiting
+    let cycle ← readCard "query-cycle-a" `proof .waiting
+    let hop ← readCard "query-hop-root" `proof .waiting
+    unless (manifest.findNodeRow? "query-hop-middle").isNone do
+      throw <| IO.userError "The middle proof must be off-site"
+    let some twoCauseReq := waiting.requirements.find? (·.ref.key.name == `proof)
+      | throw <| IO.userError "Missing the proof with two waiting causes"
+    let causeLabels := #["query-evidence-gap", "query-offsite-gap"]
+    unless twoCauseReq.waitsOn.size == 2 &&
+        causeLabels.all (fun label => twoCauseReq.waitsOn.any (·.node == label)) &&
+        (manifest.findNodeRow? "query-offsite-gap").isNone do
+      throw <| IO.userError s!"Fixture lost a proof prerequisite or its off-site placement: {repr twoCauseReq.waitsOn}"
+    unless cycle.requirements.any (fun req => req.inCycle && req.waitsOn.any (·.node == "query-cycle-b")) do
+      throw <| IO.userError "The cyclic proof lost its exact wait"
+    let coverageCode := Realizations.DiagnosticCode.proofCoverageCorrespondenceDisallowed
+    unless quarantined.reasons.any (·.code == coverageCode) do
+      throw <| IO.userError "Fresh publication lost the quarantined proof-coverage review"
+    let contextCard ← readCard "query-context-proof" `proof .complete
+    let reviewedCard ← readCard "query-reviews" `proof .awaitingReview
+    let reviewKeys := Verso.VersoBlueprintTests.Blueprint.Support.sameSpelledProofReviews reviewedCard.key
+    unless contextCard.key.origin == `Review.R5 && contextCard.project == "Review.R5" &&
+        reviewKeys.all (fun key =>
+          reviewedCard.requirements.any (fun req => req.ref.key == key && req.name == "editorial.review")) do
+      throw <| IO.userError "CLI fixture lost a lossless project or review identity"
+    let frontier := manifest.frontier
+    unless frontier.requirements.any (fun row => row.key == ⟨.realization complete.key, `editorialReview⟩ &&
+        row.status == .pending) &&
+        frontier.requirements.any (fun row =>
+          row.ordinaryNative && row.key.subject.realization? == some holey.key && row.status == .blocked) &&
+        holey.requirements.any (fun req => req.name == "proof" && req.localStatus != .complete) do
+      throw <| IO.userError "CLI fixture lost the editorial review or the failed local proof check"
+    let missingMember := "No.Such.R3Member"
+    let missingSingle := "No.Such.R3Single"
+    let #[checkedDecl] := complete.declarations
+      | throw <| IO.userError "Expected exactly one declared name on the complete proof card"
+    unless mixed.declarations.contains missingMember && mixed.declarations.size == 2 &&
+        single.declarations == #[missingSingle] &&
+        wrong.requirements.any (fun req => req.name == "expectedProof" && req.localStatus != .complete) do
+      throw <| IO.userError "Native evidence fixture lost the missing declarations or failed expectation"
+    let cli (command : List String → IO UInt32) (args : List String) :=
+      IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
+    let (control, controlCode) ← cli VersoBlueprint.Vbp.Main.check []
+    unless controlCode == 0 do throw <| IO.userError s!"CLI rejected valid native evidence: {control}"
+    let (whyOut, whyCode) ← cli VersoBlueprint.Vbp.Main.query ["why-not-complete", "query-reviews"]
+    let why ← IO.ofExcept (Json.parse whyOut)
+    unless whyCode == 0 && (jsonArrayField? why "explanations").any (·.any (fun explanation =>
+        (jsonArrayField? explanation "blocking").any (fun rows =>
+          rows.size == 2 && reviewKeys.all (fun key => rows.any fun row =>
+            ((row.getObjVal? "ref" >>= (·.getObjValAs? Realizations.RequirementKey "key")).toOption == some key) &&
+            jsonStringField? row "name" == some "editorial.review")))) do
+      throw <| IO.userError s!"CLI collapsed the two review keys: {whyOut}"
+    let (causesOut, causesCode) ← cli VersoBlueprint.Vbp.Main.query ["why-not-complete", "query-waiting-two"]
+    let causes ← IO.ofExcept (Json.parse causesOut)
+    unless causesCode == 0 && (jsonArrayField? causes "explanations").any (·.any (fun why =>
+        (jsonArrayField? why "causes").any (fun refs =>
+          refs.size == 2 && twoCauseReq.waitsOn.all (fun wait => refs.any (fun cause =>
+            ((cause.getObjVal? "ref" >>= (·.getObjValAs? Realizations.RequirementKey "key")).toOption == some wait.key)))))) do
+      throw <| IO.userError s!"CLI lost one of its two typed proof causes: {causesOut}"
+    let (hopOut, hopCode) ← cli VersoBlueprint.Vbp.Main.query ["why-not-complete", "query-hop-root"]
+    let explanations ← IO.ofExcept (Json.parse hopOut >>= (·.getObjValAs? (Array RealizationDisplay.Explanation) "explanations"))
+    unless hopCode == 0 && explanations.any (fun why => why.name == hop.slug &&
+        why.causes.map (·.ref.node) == #["query-offsite-gap"] &&
+        why.start.map (·.node) == some "query-offsite-gap") do
+      throw <| IO.userError s!"CLI did not retain the final off-site cause: {hopOut}"
 
 end Verso.VersoBlueprintTests.Vbp

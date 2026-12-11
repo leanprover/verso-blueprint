@@ -231,14 +231,14 @@ correspondence witnesses from that registry. Use `RealizationDisplay.Index` for
 the display projection. Provider success and current-binding suitability remain
 separate.
 
-`Snapshot.assessmentFor` supplies the ten-field `NodeAssessment` native summary
-shared by graphs, summaries, and CLI status. Full labeled realization and link
-requirement results live on `manifest.nodes[].realizations` (queried via
-`realizations <label>` and `why-not-complete <label>`), while captured use rows,
-requirements, actions, and source diagnostics live in `manifest.frontier`. Its
-`requiredComplete` field is the native-contract summary, not “some acceptable
-proof exists” or universal node completion. This first slice does not redesign
-graph layout or aggregate requests.
+`Snapshot.assessmentFor` folds the registry standing of each ordinary native
+realization into `Validation.NodeAssessment` by role. Graphs, summaries, and
+CLI status share these standings. `waiting` preserves local completion when
+prerequisite closure remains open. Proof and computational implementation
+standings are independent. Exact ordinary keys and readiness live in
+`manifest.frontier`. Labeled realization and link results live in
+`manifest.nodes[].realizations` and are available through `realizations <label>`
+and `why-not-complete <label>`.
 
 ```sh
 lake exe vbp query status <label>

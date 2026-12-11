@@ -121,7 +121,7 @@ def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPre
     let assessment := snapshot.assessmentFor label
     pure (
       selection.facet == .statement &&
-      assessment.nativeStatusMessage == "Native Lean requirements: unassessed" &&
+      !assessment.hasNative && assessment.leanRequirementMessage == "Native Lean requirements: unassessed" &&
       selection.key == PreviewCache.statementKey label &&
       !selection.blocks.isEmpty &&
       hasSubstr previewHtml "data-bp-tex-prelude-id=\"default\"" &&

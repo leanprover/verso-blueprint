@@ -9,12 +9,46 @@ import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Lib.PreviewKey
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.Realizations.Capture
-import VersoBlueprint.Realizations.Projection
 
 namespace Informal.Graph
 
 open Lean
 open Informal Data
+
+/-- Upstream-aligned statement-track status (node border). -/
+inductive StatementStatus where
+  | unassessed
+  | blocked
+  | ready
+  | formalized
+deriving Inhabited, Repr, DecidableEq, ToJson, FromJson, Quote
+
+/-- Upstream-aligned background status (proof-track for theorem-like nodes). -/
+inductive ProofStatus where
+  | unassessed
+  | none
+  | incomplete
+  | formalized
+  | formalizedWithAncestors
+deriving Inhabited, Repr, DecidableEq, ToJson, FromJson, Quote
+
+/-- Project the native role standings and the selected frontier action onto the graph. -/
+def statusesForAssessment (assessment : Validation.NodeAssessment)
+    (actionableStage? : Option String) : StatementStatus × ProofStatus :=
+  if !assessment.hasNative then
+    (.unassessed, .unassessed)
+  else
+    let statement :=
+      if assessment.statementLocallyComplete then .formalized
+      else if actionableStage? == some "statement" || actionableStage? == some "implementation" then .ready
+      else .blocked
+    let locallyFormalized :=
+      if assessment.statementLocallyComplete && assessment.isComplete then ProofStatus.formalizedWithAncestors
+      else .formalized
+    let proof := match assessment.proof with
+      | some p => if p.isLocallyComplete then locallyFormalized else .incomplete
+      | none => if assessment.implementation.any (·.isLocallyComplete) then locallyFormalized else .none
+    (statement, proof)
 
 /-!
 See `doc/DESIGN_RATIONALE.md` for the human-readable graph
@@ -269,11 +303,10 @@ def statusCoherenceError? (statementStatus : StatementStatus) (proofStatus : Pro
     return some "statement and proof must agree on whether the node is unassessed"
   if statementStatus == .unassessed && actionableStage.isSome then
     return some "unassessed node cannot have an actionable stage"
-  if statementStatus == .blocked && proofStatus == .formalizedWithAncestors then
-    return some "blocked statement cannot have a proof formalized with its ancestors"
-  if actionableStage == some "statement" &&
-      statementStatus != .ready && statementStatus != .blocked then
-    return some "actionable statement requires an incomplete statement"
+  if proofStatus == .formalizedWithAncestors && statementStatus != .formalized then
+    return some "proof formalized with ancestors requires a formalized statement"
+  if (statementStatus == .ready) != (actionableStage == some "statement" || actionableStage == some "implementation") then
+    return some "ready statement status requires a statement or implementation action and vice versa"
   if actionableStage == some "proof" && proofStatus != .incomplete then
     return some "actionable proof requires an incomplete proof"
   return none
@@ -305,7 +338,7 @@ structure GraphModel where
   groupMetadata : Array GroupMetadata := #[]
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
-private def graphDataSchemaVersion : Nat := 11
+def graphDataSchemaVersion : Nat := 12
 
 structure LegendSwatch where
   background : String := "#ffffff"
@@ -586,7 +619,7 @@ def ProofStatus.toText : ProofStatus → String
 
 private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
     (statement : StatementStatus) (proof : ProofStatus) (warnings : WarningFlags)
-    (assessment? : Option Realizations.NodeAssessment) : NodeVisual :=
+    (assessment? : Option Validation.NodeAssessment) : NodeVisual :=
   if warnings.unknownRef then
     {
       shape := "box"
@@ -600,12 +633,8 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
       tooltip? := some s!"Unknown reference: {Data.Label.publicString label}"
     }
   else
-    let requirementTooltip := match assessment? with
-      | some assessment => if assessment.hasNativeDeclarations then
-          [assessment.leanRequirementMessage, assessment.leanDependencyMessage]
-        else [assessment.leanRequirementMessage]
-      | none => []
-    let proofText := if proof == .none && assessment?.any (!·.hasNativeBodyRequirement) then
+    let requirementTooltip := assessment?.toList.map (·.leanRequirementMessage)
+    let proofText := if proof == .none && assessment?.any (!·.hasBodyRequirement) then
       "no native body check" else proof.toText
     let tooltipParts :=
       [s!"Statement: {statement.toText}", s!"Proof: {proofText}"] ++ requirementTooltip
@@ -921,11 +950,11 @@ def NodeData.ofMetadata
     (previewKey : Option PreviewKey := none)
     (statementUses : Array Data.UseRef := #[])
     (proofUses : Array Data.UseRef := #[])
-    (assessment : Option Realizations.NodeAssessment := none)
+    (assessment : Option Validation.NodeAssessment := none)
     (actionableStage : Option String := none)
     (warnings : WarningFlags := {}) : NodeData :=
   let (statementStatus, proofStatus) :=
-    (assessment.map statusesForAssessment).getD (.unassessed, .unassessed)
+    (assessment.map (statusesForAssessment · actionableStage)).getD (.unassessed, .unassessed)
   let visualKind := kind.getD .definition
   {
     label
@@ -946,7 +975,7 @@ def NodeData.ofMetadata
 
 private def capturedNodeData
     (snapshot : Realizations.Capture.Snapshot)
-    (assessmentFor : Name → Realizations.NodeAssessment)
+    (assessmentFor : Name → Validation.NodeAssessment)
     (actionableStages : NameMap String)
     (resolveHref? : Name → Option String)
     (resolveTitle? : Name → Option String)
@@ -979,7 +1008,7 @@ def buildModel
     (resolveHref? : Name → Option String := fun _ => none)
     (resolveTitle? : Name → Option String := fun _ => none)
     (groupTitles : Array (Name × String) := #[])
-    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor)
+    (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
     (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : GraphModel :=
   {
     nodes := (expandLabels snapshot roots).map (capturedNodeData snapshot assessmentFor actionableStages resolveHref? resolveTitle?)

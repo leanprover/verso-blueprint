@@ -167,17 +167,22 @@ def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit :=
 
 /-- The CLI joins these identities after decoding the manifest. Reject names
 whose display encoding would redirect the join to another typed identity. -/
-def publicKeyIssues (registry : Registry) (documents : Array DocumentKey := #[]) : Array Diagnostic := Id.run do
+def publicKeyIssues (registry : Registry) (documents : Array DocumentKey := #[])
+    (provenance : Array Provenance := #[]) : Array Diagnostic := Id.run do
   let check {α : Type} [ToJson α] [FromJson α] [BEq α] (key : α) : Option Diagnostic :=
     let json := toJson key
     if (fromJson? (α := α) json).toOption == some key then none
     else some {
       code := DiagnosticCode.unsupportedPublicFrontierKey, subject := json.compress
       message := "A frontier identity must round-trip through JSON" }
+  let requirementKeys := Std.HashSet.ofArray
+    (registry.contributions.retiredBlockers.map (·.retired) ++ registry.requirements.flatMap fun req =>
+      (registry.resultForRequirement req.key).blockedBy.push req.key)
   return canonical (registry.translations.filterMap (check ·.key) ++
-    registry.requirements.filterMap (check ·.key) ++
-    registry.documents.filterMap (check ·.key) ++
-    documents.filterMap check)
+    requirementKeys.toArray.filterMap check ++
+    registry.realizations.filterMap (fun model => model.context.system.bind check) ++
+    registry.documents.flatMap (fun doc => (check doc.key).toArray ++ (check doc.format).toArray) ++
+    documents.filterMap check ++ (canonical provenance).filterMap check)
 
 private def creationTargets (r : Registry) (relation : Translation)
     (obligation : Policies.Obligation) : Array RealizationKey := Id.run do

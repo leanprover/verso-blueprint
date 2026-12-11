@@ -53,8 +53,8 @@ theorem inline_main_complete : True := by
         -- Checked proposition-valued definitions have separate statement and
         -- proof selections, just like theorems. The complete sibling cannot
         -- lend this helper a successful proof check.
-        assessment.nativeStatementComplete &&
-        !assessment.nativeBodyComplete && !assessment.requiredComplete &&
+        assessment.statementLocallyComplete &&
+        assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete &&
         helperProofGapOnly
 
 #docs (Manual) inlineGeneratedDeclsDoc "Inline Generated Decls" :=

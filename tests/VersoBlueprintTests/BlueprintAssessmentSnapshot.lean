@@ -365,7 +365,7 @@ run_cmd liftTermElabM do
           diagnostic.subject == toString ``modelAMacroReviewed &&
           diagnostic.message == "Compiled highlighted local variable has no captured local-context binder identity"
       ensure (underBinderProbe == 7 && unsupported && text.isEmpty && review.status == .blocked &&
-        !review.complete && (snapshot.assessmentFor label).requiredComplete)
+        !review.complete && (snapshot.assessmentFor label).isComplete)
         s!"The inner binder must block the saved prose approval and preserve native checks, got {repr review}"
       return
     if mode == "local-doc-target" then
@@ -451,7 +451,7 @@ run_cmd liftTermElabM do
   let assessments := unreviewedSnapshot.assessmentMap
   for node in #[label, customDependentLabel] do
     let expected := unreviewedSnapshot.assessmentFor node
-    ensure (expected.hasNativeDeclarations && reconstructed.assessmentFor node == expected &&
+    ensure (expected.hasNative && reconstructed.assessmentFor node == expected &&
       reconstructed.assessmentMap.get? node == assessments.get? node &&
       direct.assessmentFor node == expected)
       "A snapshot reconstructed from the admitted registry must retain the exact native assessment"

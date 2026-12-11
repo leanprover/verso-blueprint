@@ -211,9 +211,7 @@ run_cmd liftTermElabM do
     selects snapshot label `statement "unfinishedTarget" #[unfinishedStatement]
     selects snapshot label `proof "unfinishedTarget" #[unfinishedProof]
     let result := assessment label
-    ensure (result.selectedLeanUseCount == 2 && result.nativeLocallyComplete &&
-      result.nativeBodyComplete && result.statementDependenciesComplete &&
-      !result.proofDependenciesComplete && !result.requiredComplete)
+    ensure (result.statement == some .complete && result.proof == some .waiting && result.isLocallyComplete)
       s!"{label} lost a dependency or conflated a local proof with Blueprint completion"
 
   selects snapshot "derived" `statement "proposition" #[proposition]
@@ -240,13 +238,10 @@ run_cmd liftTermElabM do
       "A proof use on a proposition definition needs its own planning slot"
   for label in #["derived", "proposition", "orphan", "lateOwner"] do
     let result := assessment label
-    ensure (result.nativeStatementComplete && result.requiredComplete && result.nativeLocallyComplete &&
-      !result.hasNativeBodyRequirement && !result.nativeBodyComplete &&
+    ensure (result.statementLocallyComplete && result.isComplete && result.isLocallyComplete &&
+      !result.hasBodyRequirement &&
       (stage label).isNone)
       s!"Statement-only {label} acquired native proof work"
-  ensure ((assessment "lateOwner").selectedLeanUseCount == 0 &&
-      (assessment "orphan").selectedLeanUseCount == 0)
-    "A shared proof dependency was attributed to a native proposition definition"
   ensure (stage "admitted" == some "proof")
     "An actual unfinished proof disappeared from the work queue"
 
@@ -574,7 +569,7 @@ run_cmd liftTermElabM do
     implementationIssue.code == DiagnosticCode.missingNode &&
     (implementation.registry.realization? implementationUse.use.source).any (·.isPlanned) &&
     (implementation.registry.resultForRequirement implementationKey).complete &&
-    implementationAssessment.selectedLeanUseCount == 0 && implementationAssessment.requiredComplete)
+    implementationAssessment.implementation == some .complete && implementationAssessment.isComplete)
     "A later implementation cannot take over an explicit proof planning slot"
 
   let forwardLabel := Name.mkSimple "n1b.forward"

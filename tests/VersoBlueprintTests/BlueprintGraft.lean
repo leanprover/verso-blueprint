@@ -575,7 +575,7 @@ private def exportInBothModes (state : TraverseState) :
   let some cached ← ctx.renderedContent? node entry
     | throw <| IO.userError "Missing manifest-backed graft content"
   let cachedHtml ← Informal.Graft.renderNodeFromManifestCache {} ctx node
-  unless cached.codeData.externalChecks == expectedChecks && cached.assessment.any (·.requiredComplete) &&
+  unless cached.codeData.externalChecks == expectedChecks && cached.assessment.any (·.isComplete) &&
       hasSubstr cachedHtml.render headingStatus && hasSubstr cachedHtml.render panelStatus do
     throw <| IO.userError "Manifest-backed graft lost the captured heading or external panel check"
   let blankCache := { files.htmlCache with entries := files.htmlCache.entries.map fun panel =>

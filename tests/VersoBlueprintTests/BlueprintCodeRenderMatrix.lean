@@ -74,7 +74,7 @@ private def codeEntryHtml (label : Name) (kind : Data.NodeKind) (source : Option
   (CodeSummary.renderParts data { source } (fun _ => none)).codeEntry.render
 
 private def codeEntryHtmlWithAssessment (label : Name) (kind : Data.NodeKind)
-    (source : Option BlockCodeData) (assessment : Realizations.NodeAssessment) : String :=
+    (source : Option BlockCodeData) (assessment : Validation.NodeAssessment) : String :=
   let data := { (statementData label kind source) with assessment := some assessment }
   (CodeSummary.renderParts data { source } (fun _ => none)).codeEntry.render
 
@@ -138,19 +138,13 @@ private def panelIndicatorHtml (label : Name) (source : BlockCodeData) : String 
       { kind := .thm, name := `Matrix.unselected, provedStatus := .proved }]
   }]
   let source : BlockCodeData := .ofInlineBlocks blocks
-  let assessment : Realizations.NodeAssessment := {
-    hasNativeDeclarations := true
-    hasNativeBodyRequirement := true
-    hasAxiomLike := false
-    nativeStatementComplete := true
-    nativeBodyComplete := false
-    requiredComplete := false
-    statementDependenciesComplete := true
-    proofDependenciesComplete := false
+  let assessment : Validation.NodeAssessment := {
+    statement := some .complete
+    proof := some .unfinished
   }
   let heading := codeEntryHtmlWithAssessment `matrix.siblings .theorem (some source) assessment
   let panel := panelIndicatorHtml `matrix.siblings source
-  hasSubstr heading "Native body: unfinished" &&
+  hasSubstr heading "Proof: unfinished" &&
     hasSubstr heading "Native Lean requirements: unfinished" &&
     hasSubstr panel "class=\"bp_code_decl_list\"" &&
     -- The panel shows its source snapshots' status, separately from the heading's.

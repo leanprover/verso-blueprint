@@ -85,15 +85,15 @@ private def bumpEntryStatus (acc : EntryStatusCounts) (flags : EntryStatusFlags)
     noProof := acc.noProof + (if flags.noProof then 1 else 0)
   }
 
-private def entryStatusFlags (assessment : Realizations.NodeAssessment) : EntryStatusFlags :=
-  let localFormalized := assessment.nativeLocallyComplete
-  let withIncompleteCode := assessment.hasNativeDeclarations && !assessment.nativeStatementComplete
+private def entryStatusFlags (assessment : Validation.NodeAssessment) : EntryStatusFlags :=
+  let localFormalized := assessment.isLocallyComplete
+  let withIncompleteCode := assessment.hasNative && !assessment.statementLocallyComplete
   {
-    completed := assessment.requiredComplete
-    completedDepsNo := localFormalized && !assessment.requiredComplete
+    completed := assessment.isComplete
+    completedDepsNo := localFormalized && !assessment.isComplete
     withIncompleteCode
-    noProof := assessment.proofRoleComplete == some false
-    hasAxiomLike := assessment.hasAxiomLike
+    noProof := assessment.proof.any (!·.isLocallyComplete)
+    hasAxiomLike := assessment.axiomLike
   }
 
 private def mkIndexItem (label : Name) (kind : Data.NodeKind) (leanObjects : List Name := []) : IndexItem :=
@@ -209,10 +209,10 @@ private def metadataEntryItem (state : Environment.State) (label : Name)
   }
 
 private def mkActionableItem? (state : Environment.State)
-    (assessment : Realizations.NodeAssessment) (stage? : Option String)
+    (assessment : Validation.NodeAssessment) (stage? : Option String)
     (usageMap : NameMap UsageCounts) (reverseMap : NameMap (Array Name))
     (label : Name) (node : Realizations.Node) (leanObjects : List Name) : Option PriorityItem :=
-  let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
+  let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment stage?
   match stage? with
   | Option.none => Option.none
   | Option.some stage =>
@@ -229,7 +229,7 @@ private def mkActionableItem? (state : Environment.State)
       issueUrl := node.issueUrl
       tags := node.tags.toList
       statementStatus := Informal.Graph.StatementStatus.toText statementStatus
-      proofStatus := if assessment.proofRoleComplete.isSome then Informal.Graph.ProofStatus.toText proofStatus else ""
+      proofStatus := if assessment.proof.isSome then Informal.Graph.ProofStatus.toText proofStatus else ""
       directUses := usage.directUses
       downstreamUses
       leanObjects
@@ -246,7 +246,7 @@ private def addParentTheoremLikeItem (groups : NameMap (List IndexItem)) (parent
   groups.insert parent (item :: groups.getD parent [])
 
 private structure SummaryNodeDetails where
-  assessment : Realizations.NodeAssessment
+  assessment : Validation.NodeAssessment
   leanSummary : NodeLeanSummary
 deriving Inhabited
 
@@ -262,7 +262,7 @@ private structure SummaryBuildContext where
   reverseMap : NameMap (Array Name)
 
 private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realizations.Capture.Snapshot)
-    (assessmentFor : Name → Realizations.NodeAssessment)
+    (assessmentFor : Name → Validation.NodeAssessment)
     (actionableStages : NameMap String) : SummaryBuildContext :=
   let entries := snapshot.registry.nodes.map fun node => (node.label, node)
   let nodeDetails := entries.foldl (init := ({} : Std.HashMap Name SummaryNodeDetails)) fun acc (label, node) =>
@@ -291,7 +291,7 @@ private def SummaryBuildContext.downstreamUses (ctx : SummaryBuildContext) (labe
 
 /-- Every entry and group child comes from the admitted entries used to fill the map. -/
 private def SummaryBuildContext.assessmentFor (ctx : SummaryBuildContext) (label : Name) :
-    Realizations.NodeAssessment :=
+    Validation.NodeAssessment :=
   (ctx.nodeDetails[label]!).assessment
 
 private def SummaryBuildContext.leanSummaryFor (ctx : SummaryBuildContext) (label : Name) :
@@ -400,7 +400,7 @@ private def collectSummaryOverview (ctx : SummaryBuildContext) : Summary :=
     let inventory := (ctx.state.inventory.get? label).getD {}
     let hasStatement := hasCuratedProse ctx.snapshot inventory `statement
     let hasProof := hasCuratedProse ctx.snapshot inventory `proof
-    let hasCode := assessment.hasNativeDeclarations
+    let hasCode := assessment.hasNative
     let statusFlags := entryStatusFlags assessment
     let leanSummary := ctx.leanSummaryFor label
     let renderFailures := nodeRenderFailures ctx.state ctx.snapshot label node
@@ -505,10 +505,10 @@ private def GroupHealthCounts.addEntry (counts : GroupHealthCounts)
   let assessment := ctx.assessmentFor child
   let statusFlags := entryStatusFlags assessment
   let readyNow := (ctx.actionableStages.get? child).isSome
-  let blockedNow := assessment.hasNativeDeclarations && !statusFlags.completed &&
+  let blockedNow := assessment.hasNative && !statusFlags.completed &&
     !statusFlags.completedDepsNo && !readyNow
-  let incompleteLeanNow := assessment.hasNativeDeclarations &&
-    !assessment.nativeLocallyComplete
+  let incompleteLeanNow := assessment.hasNative &&
+    !assessment.isLocallyComplete
   {
     totalEntries := counts.totalEntries + 1
     closedEntries := counts.closedEntries + (if statusFlags.completed then 1 else 0)
@@ -554,11 +554,11 @@ private def collectGroupHealth (ctx : SummaryBuildContext) : List GroupHealthIte
 private def collectCoverageSplit (ctx : SummaryBuildContext) : CoverageSplit :=
   ctx.entries.foldl (init := ({} : CoverageSplit)) fun acc (label, _) =>
     let assessment := ctx.assessmentFor label
-    if !assessment.hasNativeDeclarations then
+    if !assessment.hasNative then
       acc
-    else if assessment.requiredComplete then
+    else if assessment.isComplete then
       { acc with requirementsComplete := acc.requirementsComplete + 1 }
-    else if assessment.nativeLocallyComplete then
+    else if assessment.isLocallyComplete then
       { acc with nativeCompleteRequirementsPending := acc.nativeCompleteRequirementsPending + 1 }
     else if (ctx.actionableStages.get? label).isSome then
       { acc with readyToFormalize := acc.readyToFormalize + 1 }
@@ -671,7 +671,7 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
   (sortTagRollupItems (rollups.toArray.map fun pair => pair.2)).toList
 
 def buildSummary (snapshot : Realizations.Capture.Snapshot)
-    (assessmentFor : Name → Realizations.NodeAssessment := snapshot.assessmentFor)
+    (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
     (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : CoreM Summary := do
   reportImportedConflicts
   let showDebugDiagnostics :=

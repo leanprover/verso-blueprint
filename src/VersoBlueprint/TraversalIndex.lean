@@ -9,7 +9,6 @@ import VersoManual
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Math
 import VersoBlueprint.Realizations.Capture
-import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Informal.GroupData
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Graph
@@ -324,7 +323,7 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
 Without a capture, checks are absent and adopted statement bodies stay hidden. -/
 def capture (state : Informal.Environment.State)
     (snapshot? : Option Informal.Realizations.Capture.Snapshot := none)
-    (assessmentFor? : Name → Option Informal.Realizations.NodeAssessment :=
+    (assessmentFor? : Name → Option Informal.Validation.NodeAssessment :=
       fun label => snapshot?.map (·.assessmentFor label))
     (realizationsFor : Name → Informal.RealizationDisplay.Node := fun _ => {}) :
     Array Informal.RenderNode :=

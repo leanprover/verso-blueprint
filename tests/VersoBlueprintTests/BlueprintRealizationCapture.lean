@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Attachment
 import VersoBlueprintTests.BlueprintRealizationCapture.FenceOwner
 import VersoBlueprintTests.BlueprintRealizationCapture.IncrementalFenceOwner
@@ -180,7 +181,7 @@ run_cmd liftTermElabM do
   let summary := withText.assessmentFor label
   ensure ((withText.registry.realization? (fake.destination.keyFor `proof)).isSome &&
     (withText.nativeRealizationsFor label).all (·.key.origin != `alternate) &&
-    summary.requiredComplete && summary.proofDependenciesComplete && summary.selectedLeanUseCount == 0)
+    summary.isComplete)
     "An ordinary text realization masqueraded as an attached Lean declaration"
 
   let some native := observations.native[0]? | throwError "Missing actual native request"
@@ -216,19 +217,16 @@ run_cmd liftTermElabM do
   -- Public consumer projections retain native validity separately from Blueprint
   -- prerequisites, and do not borrow validity from a complete sibling.
   let completeView := snapshot.assessmentFor (Name.mkSimple "capture.complete")
-  ensure (completeView.hasNativeDeclarations && completeView.nativeStatementComplete &&
-    completeView.nativeBodyComplete && completeView.requiredComplete &&
-    completeView.proofDependenciesComplete) "Complete public assessment lost its native checks"
+  ensure (completeView.statement == some .complete && completeView.proof == some .complete &&
+    completeView.isComplete) "Complete public assessment lost its native checks"
   let admittedView := snapshot.assessmentFor (Name.mkSimple "capture.admitted")
-  ensure (admittedView.nativeStatementComplete && !admittedView.nativeBodyComplete &&
-    !admittedView.requiredComplete) "Public assessment hid an admitted native body"
+  ensure (admittedView.statement == some .complete && admittedView.proof == some .unfinished) "Public assessment hid an admitted native body"
   for label in #["capture.dependent", "capture.missing", "capture.cycleA", "capture.groupedDependent"] do
     let view := snapshot.assessmentFor (Name.mkSimple label)
-    ensure (view.nativeBodyComplete && !view.requiredComplete && !view.proofDependenciesComplete)
+    ensure (view.proof == some .waiting && view.isLocallyComplete && !view.isComplete)
       s!"Public assessment conflated local proof and prerequisites for {label}"
   let groupedView := snapshot.assessmentFor (Name.mkSimple "capture.grouped")
-  ensure (groupedView.nativeStatementComplete && !groupedView.nativeBodyComplete &&
-    !groupedView.requiredComplete) "Public assessment borrowed the complete sibling's proof"
+  ensure (groupedView.statement == some .complete && groupedView.proof == some .unfinished) "Public assessment borrowed the complete sibling's proof"
   -- Statement-only is a legal theorem-shaped classification in isolation.
   -- It cannot override the same declaration's independently prepared proof role.
   let some admittedAnswer := observations.checks.find? (·.request.witness.native == (toString ``groupedAdmitted))
@@ -247,8 +245,7 @@ run_cmd liftTermElabM do
   ensure (disagreement.registry.contributions.baseClassifications.all fun (base, _) =>
     base.node != Name.mkSimple "capture.grouped")
     "A role-disagreeing sibling must withhold the base's complete role classification"
-  ensure (!disagreed.nativeStatementComplete && !disagreed.nativeBodyComplete &&
-    disagreed.proofRoleComplete == some false && !disagreed.requiredComplete &&
+  ensure (!disagreed.statementLocallyComplete && disagreed.proof.any (!·.isLocallyComplete) &&
     (disagreement.registry.requirement? admittedProof).isSome &&
     !(disagreement.registry.localResult admittedProof).complete &&
     !(disagreement.registry.resultForRequirement admittedProof).complete &&
@@ -263,12 +260,8 @@ run_cmd liftTermElabM do
     "Registry omitted the captured exact native contracts"
   ensure ((fromJson? (α := NodeAssessment) (toJson completeView)).toOption == some completeView)
     "Serializable captured assessment did not round-trip"
-  ensure (completeView.selectedLeanUseCount == 0 &&
-    completeView.leanDependencyMessage == "No Lean prerequisites selected")
-    "An empty Lean dependency selection was presented as completed work"
-  -- Projection-only edge controls reuse the actual registry/provider outcomes.
-  -- Foreign realizations, foreign contexts and failed native selections must
-  -- remain inspectable without confusing the selected native prerequisite set.
+  -- Display edges remain inspectable. Replaying edge inventories cannot
+  -- change the assessment once the registry has admitted the requirements.
   let label := Name.mkSimple "capture.complete"
   let some failedUse := snapshot.uses.find? (·.source == Name.mkSimple "capture.missing")
     | throwError "Missing actual unresolved selection control"
@@ -280,24 +273,18 @@ run_cmd liftTermElabM do
     use.target := .bare label .complete
     diagnostic := none
     requirements := #[key "capture.complete" `RealizationCaptureFixture.complete] }
-  for (uses, count, message) in #[
-      (#[foreignUse], 0, "No Lean prerequisites selected"),
-      (#[foreignContext], 0, "No Lean prerequisites selected"),
-      (#[foreignUse, nativeUse], 1, "Selected Lean prerequisites unfinished"),
-      (#[foreignUse, completeUse], 1, "Selected Lean prerequisites complete")] do
+  for uses in #[#[foreignUse], #[foreignContext], #[foreignUse, nativeUse], #[foreignUse, completeUse]] do
     let withUseSnapshot := snapshot.withUses uses
     let view := withUseSnapshot.assessmentFor label
-    ensure (view.selectedLeanUseCount == count && view.leanDependencyMessage == message)
-      "Dependency message did not describe the selected Lean subset"
+    ensure (view == completeView) "Display-only edges changed the admitted native standings"
     let inventory := withUseSnapshot.frontier.uses.filter (·.source.node == label)
     ensure (inventory.size == uses.size)
       "Full edge inventory lost foreign or unresolved uses"
     ensure ((fromJson? (α := NodeAssessment) (toJson view)).toOption == some view)
-      "Selection count did not survive the public assessment round-trip"
+      "Role standings did not survive the public assessment round-trip"
   let missingModel := `capture.noNativeModel
   let view := (snapshot.withUses #[{ nativeUse with use.source.node := missingModel }]).assessmentFor missingModel
-  ensure (!view.hasNativeDeclarations && view.selectedLeanUseCount == 0 &&
-    view.leanDependencyMessage == "No Lean prerequisites selected")
+  ensure (!view.hasNative)
     "A missing native realization was treated as selecting native prerequisites"
   let foreignKey := (⟨Name.mkSimple "storage.source", `rocqTranslation, `rocq, `implementation⟩ : RealizationKey)
   let some foreign := registry.realization? foreignKey | throwError "Imported named realization disappeared"
@@ -679,7 +666,7 @@ run_cmd liftTermElabM do
         node == Name.mkSimple label && diagnostic.code == "source-association-unavailable" &&
           diagnostic.subject == native.toString
       let accepted := moduleName == owner
-      ensure (issue == !accepted && view.requiredComplete == accepted &&
+      ensure (issue == !accepted && view.isComplete == accepted &&
         (snapshot.registry.localResult (implementationKey label native)).complete == accepted)
         s!"Capture did not enforce the typed inline source owner for {label}"
   finally
@@ -876,8 +863,8 @@ run_cmd liftTermElabM do
   let duplicateSnapshot ← obtain (Capture.evaluate duplicate duplicateObservations)
   ensure (duplicate.checks.size == 2 && duplicateObservations.checks.size == 1 &&
     duplicateSnapshot.nativeChecks.size == 1 &&
-    (duplicateSnapshot.assessmentFor label).requiredComplete &&
-    !(duplicateSnapshot.assessmentFor mirror).requiredComplete &&
+    (duplicateSnapshot.assessmentFor label).isComplete &&
+    !(duplicateSnapshot.assessmentFor mirror).isComplete &&
     duplicateSnapshot.sourceDiagnostics.nodes.any (·.1 == mirror))
     "One shared native check must retain owner-specific source availability and completion"
 
@@ -1106,8 +1093,7 @@ run_cmd liftTermElabM do
     let second ← obtain (Capture.evaluate reversed { changed with native := changed.native.reverse })
     for disputed in #[first, second] do
       let view := disputed.assessmentFor target
-      ensure (!view.nativeStatementComplete && !view.nativeBodyComplete && view.proofRoleComplete == some false &&
-        !view.requiredComplete && (disputed.registry.requirement? proofKey).isSome &&
+      ensure (!view.statementLocallyComplete && view.proof.any (!·.isLocallyComplete) && (disputed.registry.requirement? proofKey).isSome &&
         !(disputed.registry.localResult proofKey).complete &&
         !(disputed.registry.resultForRequirement proofKey).complete)
         "Conflicting sibling answers removed or completed a native requirement"
@@ -1145,7 +1131,7 @@ run_cmd liftTermElabM do
   let #[use] := snapshot.uses | throwError "Expected one dependent proof use"
   let .error diagnostic := use.selected | throwError "Selected a competing origin"
   let proof := key "capture.dependent" ``dependent
-  ensure (use.source == source && use.axis == `proof && diagnostic.code == DiagnosticCode.missingRealization && (snapshot.assessmentFor target).requiredComplete &&
+  ensure (use.source == source && use.axis == `proof && diagnostic.code == DiagnosticCode.missingRealization && (snapshot.assessmentFor target).isComplete &&
     (snapshot.registry.localResult proof).complete && !(snapshot.registry.resultForRequirement proof).complete)
     "An unqualified dependency must never select a competing origin"
   for base in bases do
@@ -1268,11 +1254,9 @@ run_cmd liftTermElabM do
         ensure ((snapshot.registry.resultForRequirement (key "capture.grouped" ``groupedComplete)).complete)
           "The checked sibling must retain its precise passed proof"
       let mixed := snapshot.assessmentFor target
-      ensure (mixed.hasNativeDeclarations && mixed.hasNativeBodyRequirement &&
-        !mixed.nativeStatementComplete && !mixed.nativeBodyComplete &&
-        !mixed.nativeLocallyComplete && !mixed.requiredComplete && mixed.proofRoleComplete == some false &&
-        (Graph.statusesForAssessment mixed).2 == .incomplete)
-        "The aggregate cannot count an unclassified declaration as a completed sibling or statement-only proposition"
+      ensure (mixed.hasMissing && mixed.proof == some (if placement == `statement then .complete else .missing) &&
+        !mixed.isComplete)
+        "A missing declaration must affect its own role without discrediting a checked proof in a sibling role"
       let frontier := snapshot.frontier
       let stageMap := frontier.actionableStageMap
       let expectedStage := if replaced == ``groupedComplete then some "proof" else none
@@ -1283,7 +1267,8 @@ run_cmd liftTermElabM do
       let graph := (Graph.buildModel snapshot #[target] (actionableStages := stageMap)).finish "mixed" {}
       ensure (graph.nodes.any (fun node =>
         node.label == target && node.actionableStage == expectedStage &&
-        (node.statementStatus == .ready || node.statementStatus == .blocked) && node.proofStatus == .incomplete) &&
+        node.statementStatus == (if mixed.statementLocallyComplete then .formalized else .blocked) &&
+        node.proofStatus == (if placement == `statement then .formalized else .incomplete)) &&
         (fromJson? (α := Graph.GraphData) (toJson graph)).isOk)
         "The mixed graph node must preserve the exact ready proof action in its wire data"
       let selected := snapshot.uses.filter fun use => use.source == dependent && use.reference.label == target
@@ -1293,14 +1278,12 @@ run_cmd liftTermElabM do
         | .ok _ => false))
         s!"Both use axes must identify the same missing target declaration: {repr selected}"
       let dependentView := snapshot.assessmentFor dependent
-      ensure (dependentView.nativeLocallyComplete && dependentView.selectedLeanUseCount == 2 &&
-        !dependentView.statementDependenciesComplete && !dependentView.proofDependenciesComplete &&
-        !dependentView.requiredComplete)
+      ensure (dependentView.statement == some .waiting && dependentView.proof == some .waiting &&
+        dependentView.isLocallyComplete)
         "Failed target selection must block the dependent closure without erasing its local checks"
       let proposition := snapshot.assessmentFor (Name.mkSimple "capture.propositionOnly")
-      ensure (proposition.hasNativeDeclarations && proposition.nativeStatementComplete &&
-        !proposition.hasNativeBodyRequirement && !proposition.nativeBodyComplete &&
-        proposition.nativeLocallyComplete && proposition.requiredComplete &&
+      ensure (proposition.statement == some .complete && !proposition.hasBodyRequirement &&
+        proposition.isComplete &&
         (stageMap.get? (Name.mkSimple "capture.propositionOnly")).isNone)
         "A classified proposition definition must retain its legitimate statement-only completion"
   finally setEnv env
@@ -1328,9 +1311,8 @@ run_cmd liftCoreM <| Authoring.expectNative `wrongExpectedGoal (Name.mkSimple "c
 run_cmd liftTermElabM do
   let snapshot ← obtain (← Capture.capture)
   let assessment := snapshot.assessmentFor (Name.mkSimple "capture.wrongExpected")
-  ensure (assessment.nativeStatementComplete && assessment.nativeBodyComplete &&
-    assessment.requiredComplete && assessment.proofDependenciesComplete)
-    "The native-only summary must remain distinct from an independently authored wrong proposition"
+  ensure (assessment.statement == some .complete && assessment.proof == some .unfinished)
+    "A failing expectation on the proof realization must be reflected in the proof standing"
   ensure (!(snapshot.registry.resultForRequirement
     (key "capture.wrongExpected" `RealizationCaptureFixture.wrongExpected `expectedProof)).complete)
     "Wrong expected proposition acquired a completed proof"
@@ -1448,8 +1430,8 @@ run_cmd liftTermElabM do
   ensure ((snapshot.registry.localResult propositionKey).complete &&
     missingProof.status == .blocked && missingProof.diagnostics.any (·.code == "missing-declaration"))
     "Control must contain a passed native proposition and an unavailable proof attachment"
-  ensure (mixed.hasNativeBodyRequirement && mixed.proofRoleComplete == some false &&
-    !mixed.nativeBodyComplete && !mixed.requiredComplete)
+  ensure (mixed.statement == some .complete && mixed.proof == some .missing &&
+    Graph.statusesForAssessment mixed (stageMap.get? mixedLabel) == (.formalized, .incomplete))
     "An unresolved proof placement must keep a body requirement beside a proposition-only declaration"
 
   let implementationLabel := Name.mkSimple "capture.implementationWithProofUse"
@@ -1462,9 +1444,9 @@ run_cmd liftTermElabM do
     "The missing implementation must select the unfinished proof-axis prerequisite"
   let typeOnly : RequirementKey := ⟨.declaration ⟨implementationLabel, `blueprintFixtures, `lean, `statement⟩
     ⟨context, toString ``implementationWithProofUse⟩, `statement⟩
-  ensure ((snapshot.registry.localResult typeOnly).complete && implementationView.selectedLeanUseCount == 1 &&
-    !implementationView.nativeStatementComplete && !implementationView.statementDependenciesComplete &&
-    !implementationView.proofDependenciesComplete && (Graph.statusesForAssessment implementationView).1 == .blocked &&
+  ensure ((snapshot.registry.localResult typeOnly).complete &&
+    implementationView.implementation == some .unfinished &&
+    (Graph.statusesForAssessment implementationView (stageMap.get? implementationLabel)).1 == .blocked &&
     (stageMap.get? implementationLabel).isNone)
     "The graph must keep an implementation with an unfinished proof-axis prerequisite blocked"
 
@@ -1476,8 +1458,7 @@ run_cmd liftTermElabM do
   ensure (!(snapshot.registry.localResult localType).complete &&
     (snapshot.registry.resultForRequirement localType).blockedBy.isEmpty &&
     (snapshot.registry.resultForRequirement localImplementation).blockedBy == #[localType] &&
-    localTypeView.selectedLeanUseCount == 0 && !localTypeView.nativeStatementComplete &&
-    localTypeView.statementDependenciesComplete &&
+    localTypeView.statement == some .unfinished &&
     stageMap.get? localTypeLabel == some "statement")
     "A local type hole must stay actionable even when it blocks the implementation"
 
@@ -1492,7 +1473,7 @@ run_cmd liftTermElabM do
   ensure (!observations.checks.any (·.request.witness == forwardObject) &&
     !snapshot.nativeChecks.any (·.declaration == forwardObject) &&
     forwardResult.status == .blocked && forwardResult.diagnostics.any (·.code == "missing-declaration") &&
-    !forwardView.nativeStatementComplete && !forwardView.nativeBodyComplete && !forwardView.requiredComplete)
+    forwardView.statement == some .missing && !forwardView.isComplete)
     "A forward-only registration cannot acquire fresh native evidence from its parsed name"
   let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == forwardLabel)
     | throwError "Missing captured forward-reference panel"
@@ -1517,7 +1498,7 @@ run_cmd liftTermElabM do
   let checks (label : Name) := (panels.find? (·.label == label)).map (·.statementExternalChecks)
   let summary ← Commands.buildSummary snapshot
   ensure ((← Environment.attachmentsForLeanDecl ``declaredLater).map (·.node) == #[resolved] &&
-    (snapshot.assessmentFor resolved).requiredComplete && !(snapshot.assessmentFor missing).requiredComplete &&
+    (snapshot.assessmentFor resolved).isComplete && !(snapshot.assessmentFor missing).isComplete &&
     checks resolved == some #[(``declaredLater, some .proved)] &&
     checks missing == some #[(``declaredLater, some .missing)] &&
     summary.missingLeanDecls.any (fun row => row.label == missing && row.canonical == ``declaredLater) &&
@@ -1551,8 +1532,8 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (Capture.evaluate plan changed)
   ensure ((snapshot.sourceDiagnostics.nodes.filter fun (label, issue) =>
       label == disagreed && issue.code == "native-role-disagreement").size == 2 &&
-    !(snapshot.assessmentFor disagreed).nativeStatementComplete &&
-    (snapshot.assessmentFor passed).requiredComplete)
+    !(snapshot.assessmentFor disagreed).statementLocallyComplete &&
+    (snapshot.assessmentFor passed).isComplete)
     "The disagreement must reject only the sibling label's native observations"
   let panels := TraversalIndex.Nodes.capture { state with inventory := state.inventory.insert disagreed disagreedNode }
     (some snapshot)
@@ -1667,8 +1648,11 @@ run_cmd liftTermElabM do
     let #[key] := model.documents | throwError "Expected one docstring selection for {label}"
     let some document := snapshot.registry.documents.find? (·.key == key)
       | throwError "Missing compiled docstring selection for {label}"
+    let checks := snapshot.nativeRealizationsFor label
     ensure (rejected == unsupported && document.text.isEmpty == unsupported &&
-      (snapshot.assessmentFor label).requiredComplete)
+      !checks.isEmpty && checks.all (fun model =>
+        snapshot.registry.standingFor (.realization model.key) == .complete) &&
+      (snapshot.assessmentFor label).isComplete)
       s!"Expected exact local-context identity for {label} with native checks complete"
 
 -- Staging an exact authored copy of a native proof contract must not break
@@ -1700,17 +1684,17 @@ run_cmd liftTermElabM do
         | .ok keys => keys == #[middleProof]
         | .error _ => false
       | none => false
-    ensure ((baseline.assessmentFor bottom).requiredComplete &&
-      (baseline.assessmentFor middle).requiredComplete &&
-      (baseline.assessmentFor top).requiredComplete &&
+    ensure ((baseline.assessmentFor bottom).isComplete &&
+      (baseline.assessmentFor middle).isComplete &&
+      (baseline.assessmentFor top).isComplete &&
       (baseline.registry.resultForRequirement topProof).complete &&
       topSelectedMiddle baseline)
       "Three-theorem chain baseline must select middle proof and complete"
     Authoring.stage `authoredMiddleProofCopy { requirements := #[middleContract] }
     let staged ← obtain (← Capture.capture)
     ensure (staged.registry.requirement? middleProof == some middleContract &&
-      (staged.assessmentFor middle).requiredComplete &&
-      (staged.assessmentFor top).requiredComplete &&
+      (staged.assessmentFor middle).isComplete &&
+      (staged.assessmentFor top).isComplete &&
       (staged.registry.resultForRequirement topProof).complete &&
       topSelectedMiddle staged)
       "An identical authored copy of a native proof contract must not block downstream selection"
@@ -1825,7 +1809,7 @@ run_cmd liftTermElabM do
     "A role-less inline registration must still match the realization base"
 
 -- A mixed-origin label with one ready statement hole and one blocked sibling
--- produces `(blocked, incomplete, "statement")`, which graph finalization accepts.
+-- produces `(ready, incomplete, "statement")` from its ready frontier action.
 run_cmd Environment.modify fun state => { state with authoringProject? := none }
 
 set_option verso.blueprint.project "QueueA" in
@@ -1848,8 +1832,41 @@ run_cmd liftTermElabM do
   let frontier := snapshot.frontier
   let model := (Graph.buildModel snapshot #[label] (actionableStages := frontier.actionableStageMap)).canonicalize
   let some node := model.nodes.find? (·.label == label) | throwError "missing mixed-origin graph node"
-  ensure (node.statementStatus == .blocked && node.proofStatus == .incomplete &&
+  ensure (node.statementStatus == .ready && node.proofStatus == .incomplete &&
       node.actionableStage == some "statement" && node.statusCoherenceError?.isNone)
     s!"unexpected mixed-origin graph status: {repr (node.statementStatus, node.proofStatus, node.actionableStage, node.statusCoherenceError?)}"
+
+@[blueprint "capture.retired-wait" (docstring := false) (autoDeps := false)]
+private theorem retiredWaitProof : True := trivial
+
+open Verso Genre Manual in
+#docs (Manual) retiredWaitDoc "Retired prerequisite" :=
+:::::::
+:::theorem "capture.retired-wait"
+A compiled proof with a selected review whose proof-coverage prerequisite was quarantined.
+:::
+:::::::
+
+run_cmd liftTermElabM do
+  let node := Name.mkSimple "capture.retired-wait"
+  let badName := Name.mkSimple "foo.bar»"
+  for (requirementName, claimName) in #[(`review, `forbidden), (badName, `forbidden), (`review, badName)] do
+    withoutModifyingEnv <| withOptions (·.erase `verso.blueprint.policies) do
+      Authoring.configureProject `blueprintFixtures
+      Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview node (some requirementName) claimName
+      if requirementName == badName || claimName == badName then
+        let .error issues ← Capture.capture
+          | throwError "Capture admitted a quarantined requirement key that cannot round-trip"
+        ensure (issues.size == 1 && issues.all (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
+          s!"Expected the public-key diagnostic from capture, got {repr issues}"
+      else
+        let snapshot ← obtain (← Capture.capture)
+        let proof : RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
+        let live : RequirementKey := ⟨.realization proof, `selectedReview⟩
+        let result := snapshot.registry.resultForRequirement live
+        ensure (result.status == .blocked && result.blockedBy.size == 1 &&
+            result.diagnostics.any (·.code == DiagnosticCode.proofCoverageCorrespondenceDisallowed) &&
+            result.blockedBy.all (fun key => (snapshot.registry.requirement? key).isNone))
+          s!"The round-trippable retired prerequisite was lost: {repr result}"
 
 end RealizationCaptureFixture

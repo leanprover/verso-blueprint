@@ -16,7 +16,7 @@ open Lean
 structure Context where
   system : Option Name
   project : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 /-- A project namespace for prose or other sources without a formal system. -/
 def Context.prose (project : Name) : Context := ⟨none, project⟩
@@ -27,7 +27,7 @@ def Context.forSystem (system project : Name) : Context := ⟨some system, proje
 structure ObjectKey where
   context : Context
   native : String
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 structure DocumentKey where
   context : Context
@@ -152,7 +152,7 @@ def policyReviewNamespace : Name := `blueprint.policy.review
 structure ClaimKey where
   translation : TranslationKey
   name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 /-- Content interpretation belongs to an owned source selection, not a requirement. -/
 inductive ContentScope where
@@ -166,7 +166,7 @@ inductive Subject where
   | declaration (key : RealizationKey) (object : ObjectKey)
   | translation (key : TranslationKey)
   | claim (key : ClaimKey)
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 def Subject.realization? : Subject → Option RealizationKey
   | .realization key | .declaration key _ => some key
@@ -180,7 +180,7 @@ def Subject.translation? : Subject → Option TranslationKey
 structure RequirementKey where
   subject : Subject
   name : Name
-  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson
+  deriving Ord, Repr, Inhabited, BEq, Hashable, DecidableEq, ToJson, FromJson, Quote
 
 structure Node extends Data.NodeMetadata where
   label : Name

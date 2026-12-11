@@ -109,16 +109,11 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
   let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>
     if entry.node == row.label then some (toJson entry.diagnostic) else none
-  let validation := match assessment? with
-    | none => Json.mkObj [("captured", toJson false)]
-    | some assessment =>
-      let assessmentFields := match toJson assessment with
-        | .obj fields => fields.toList
-        | _ => []
-      Json.mkObj ([("captured", toJson true)] ++ assessmentFields ++
-        [("actionableStage", optionStringJson actionableStage?),
-         ("sourceDiagnostics", Json.arr sourceDiagnostics),
-         ("externalDeclarationChecks", Json.arr nativeDeclarations)])
+  let validation := Json.mkObj <| assessmentFields row.realizations assessment? actionableStage? ++
+    (if assessment?.isSome then [
+      ("sourceDiagnostics", Json.arr sourceDiagnostics),
+      ("externalDeclarationChecks", Json.arr nativeDeclarations)]
+     else [])
   return responseJson [
     ("label", nameJson row.label),
     ("asOf", Json.str (if assessment?.isSome then "captured-build" else "uncaptured")),
@@ -334,7 +329,7 @@ private def querySelectors : List QuerySelector := [
     let entries := manifest.nodes.filterMap fun row => do
       let (assessment, nextStep) ← workQueueAssessment? stageMap row
       let node ← index.nodeMetadata? row
-      let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment
+      let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment assessment (some nextStep)
       return Json.mkObj <| nodeSummaryFields node (index.primaryEntry? row) ++ [
         ("nextStep", Json.str nextStep),
         ("statementStatus", Json.str statementStatus.toText),

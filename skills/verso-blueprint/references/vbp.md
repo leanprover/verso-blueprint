@@ -100,7 +100,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   - `--kind <kind>`: one of `definition`, `proposition`, `lemma`, `theorem`, `corollary`, `unknown` (case-insensitive).
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData` blobs.
-- `status <label>`: the generated capture's native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, native statement/body/proof results, `requiredComplete`, `selectedLeanUseCount`, dependency completion flags, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
+- `status <label>`: the generated capture's native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, nullable role standings under `standing`, `axiomLike`, graph statuses, `actionableStage`, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
 - `frontier <label>`: follows exact realization citations, policy relations, and
   validation requirements from a node. Read `target` for captured status and
   independent `proseCorrespondence` for prose and docstring realizations.
@@ -164,19 +164,14 @@ consistency and cannot establish freshness.
 
 After checking `validation.captured: true`, read these fields under `validation`:
 
-- `hasNativeDeclarations` and `hasAxiomLike`: whether the default Lean
-  realization has associated declarations, and whether any accepted check
-  observed an axiom-like declaration (inventory only, not an axiom policy).
-- `nativeStatementComplete`, `hasNativeBodyRequirement`, `nativeBodyComplete`,
-  and `proofRoleComplete`: local native checks before Blueprint prerequisites.
-  Use `proofRoleComplete` for mathematical proofs, including proof-valued
-  definitions; it is `null` when no proof applies. `hasNativeBodyRequirement`
-  includes computational implementations, whereas a proposition definition can
-  have only a statement check.
-- `requiredComplete`, `selectedLeanUseCount`, `statementDependenciesComplete`,
-  and `proofDependenciesComplete`: generated native requirements together with
-  their selected Lean prerequisites. `requiredComplete` is not universal node
-  completion and does not establish prose correspondence or foreign checks.
+- `validation.standing.statement`, `validation.standing.implementation`, and
+  `validation.standing.proof` carry the ordinary Lean standings by role.
+  A null slot indicates an absent role. `waiting` indicates locally complete
+  checks with open prerequisites. Proof-valued definitions contribute to
+  `proof`. Use the separate realization or link results for prose
+  correspondence and foreign checks.
+- `validation.axiomLike` reports whether an accepted native check saw an
+  axiom-like declaration.
 - `validation.sourceDiagnostics`: node-scoped source/provider diagnostics kept
   separate from native proof outcomes (also aggregated site-wide by
   `lake exe vbp query diagnostics`).

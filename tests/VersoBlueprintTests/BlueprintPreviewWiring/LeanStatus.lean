@@ -21,14 +21,14 @@ open Verso.VersoBlueprintTests.BlueprintPreviewWiring.Shared
     let assessmentFor? (label : String) :=
       (model.nodes.find? (·.label == Lean.Name.mkSimple label)).bind (·.assessment)
     let isCapturedComplete (label : String) := (assessmentFor? label).any fun assessment =>
-      assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
-        assessment.nativeBodyComplete && assessment.requiredComplete
+      assessment.hasNative && assessment.statementLocallyComplete &&
+        assessment.implementation == some .complete && assessment.isComplete
     let isCapturedIncomplete (label : String) := (assessmentFor? label).any fun assessment =>
-      assessment.hasNativeDeclarations && !assessment.nativeBodyComplete && !assessment.requiredComplete
+      assessment.hasNative && assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete
     let isCapturedAxiom (label : String) := (assessmentFor? label).any fun assessment =>
-      assessment.hasNativeDeclarations && assessment.hasAxiomLike
+      assessment.hasNative && assessment.axiomLike
     let isNativeFree (label : String) := (assessmentFor? label).any fun assessment =>
-      !assessment.hasNativeDeclarations
+      !assessment.hasNative
     let checks : Array (String × Bool) := #[
       ("complete source has an actual captured native validation", isCapturedComplete "def:status.proved"),
       ("sorry source remains unfinished in native validation", isCapturedIncomplete "def:status.sorry"),

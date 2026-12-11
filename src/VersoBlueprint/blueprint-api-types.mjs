@@ -403,6 +403,7 @@
  * A requirement's address: the subject it constrains and its name.
  *
  * @typedef {Object} BlueprintRequirementRef
+ * @property {BlueprintFrontierRequirementKey} key Exact requirement key used for joins.
  * @property {string} node Label to look the subject up by: a realization's node, or a node at the source of a link.
  * @property {"realization"|"declaration"|"link"|"claim"} kind Kind of subject.
  * @property {string} subject The realization's slug, or the link's name.
@@ -524,22 +525,15 @@
  */
 
 /**
- * Scalar realization assessment in the manifest node catalog (`manifest.nodes[].assessment`).
- * `null` means no capture is available. Detailed use rows, requirements, actions,
- * and source diagnostics live in `manifest.frontier`.
+ * Native role standings in the manifest node catalog (`manifest.nodes[].assessment`).
+ * A null assessment indicates uncaptured status. A null role indicates no
+ * ordinary native realization for that role.
  *
  * @typedef {Object} BlueprintNodeAssessment
- * @property {boolean} hasNativeDeclarations Whether the node has selected native declarations in its Lean realizations.
- * @property {boolean} hasAxiomLike Whether a selected native declaration has a freshly checked axiom-like status.
- * @property {boolean} nativeStatementComplete Local native statement checks, before Blueprint prerequisites.
- * @property {boolean} hasNativeBodyRequirement Whether the selected declarations require a native proof or implementation check.
- * @property {boolean} nativeBodyComplete Whether native contracts cover every selected declaration and all applicable proof and implementation bodies pass locally. False when no body check applies.
- * @property {boolean | null} proofRoleComplete Whether native contracts cover every selected declaration and all selected proof roles pass locally, or null when no proof role is selected.
- * @property {boolean} requiredComplete Whether the generated native requirements and selected prerequisites complete; not universal node completion.
- * @property {number} selectedLeanUseCount Nonnegative integer count of ordinary native uses assessed in their exact contexts, including failed selections.
- * @property {boolean} statementDependenciesComplete Whether the selected statement-axis prerequisites complete.
- * @property {boolean} proofDependenciesComplete Whether the selected proof-axis prerequisites complete.
- * @property {never} [details] Forbidden on `BlueprintNodeAssessment`; captured use rows, requirements, actions, and source diagnostics live in `manifest.frontier`.
+ * @property {BlueprintValidationStanding | null} statement Aggregate ordinary statement standing.
+ * @property {BlueprintValidationStanding | null} implementation Aggregate ordinary implementation standing.
+ * @property {BlueprintValidationStanding | null} proof Aggregate ordinary proof standing.
+ * @property {boolean} axiomLike Whether an accepted native check reports an axiom-like declaration.
  */
 
 /**
@@ -649,7 +643,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {30} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {31} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
@@ -775,7 +769,7 @@
  * from that topology at the graph finalization boundary.
  *
  * @typedef {Object} BlueprintGraphData
- * @property {11} schemaVersion Current finalized graph payload schema version.
+ * @property {12} schemaVersion Current finalized graph payload schema version.
  * @property {string} key Stable graph/block key.
  * @property {BlueprintGraphNode[]} nodes Graph node payloads.
  * @property {BlueprintGraphEdge[]} edges Derived, deduplicated graph edge payloads with dangling sources omitted.

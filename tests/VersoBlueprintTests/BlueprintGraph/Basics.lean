@@ -13,7 +13,7 @@ open Informal
 open Informal.Data
 open Informal.Environment
 open Informal.Graph
-open Informal.Realizations
+open Informal.Validation
 open Verso.VersoBlueprintTests.BlueprintGraph.Shared
 
 theorem statusAdmittedHelper : True := by
@@ -83,15 +83,11 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
     let recordAxioms ← collectAxioms record.name
     let recordStatus ← analyzeDeclaration record.name
     let completeStatus ← analyzeDeclaration complete.name
-    let assessment : Realizations.NodeAssessment := {
-      hasNativeDeclarations := true
-      hasNativeBodyRequirement := true
-      nativeStatementComplete := false
-      nativeBodyComplete := false
-      statementDependenciesComplete := false
-      proofDependenciesComplete := false
+    let assessment : Validation.NodeAssessment := {
+      statement := some .unfinished
+      implementation := some .unfinished
     }
-    let (statement, proof) := Graph.statusesForAssessment assessment
+    let (statement, proof) := Graph.statusesForAssessment assessment none
     return recordAxioms.contains ``sorryAx &&
       recordStatus.hasTypeGap && recordStatus.dependsOnSorry &&
       !recordStatus.containsExplicitSorry && statement == .blocked && proof == .none &&
@@ -389,7 +385,7 @@ theorem statusDirectTypeOnly (_h : (by sorry : Prop)) : True := True.intro
     empty.blocksStatementCompletion .theorem && empty.blocksProofCompletion &&
     mixed.hasKnownSorry && mixed.hasUnverifiedCoverage &&
     mixed.mergeConservative .proved == mixed &&
-    Graph.statusesForAssessment unassessed == (.unassessed, .unassessed)
+    Graph.statusesForAssessment unassessed none == (.unassessed, .unassessed)
 
 -- Provider status aggregation preserves independent blocker observations.
 /-- info: true -/

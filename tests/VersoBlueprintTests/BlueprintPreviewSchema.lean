@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 30 &&
+        manifestInternalSchemaVersion == 31 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -261,7 +261,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
   ("label", stringSchema),
   ("primaryKey", schemaHasStringNull),
   ("bodyless", schemaHasRefNull "#/$defs/Informal.PreviewManifest.NodeOccurrenceMetadata"),
-  ("assessment", schemaHasRefNull "#/$defs/Informal.Realizations.NodeAssessment")
+  ("assessment", schemaHasRefNull "#/$defs/Informal.Validation.NodeAssessment")
 ]
 
 private def standingSchema (schema : Json) : Bool :=
@@ -269,8 +269,14 @@ private def standingSchema (schema : Json) : Bool :=
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.RealizationDisplay.Realization" #[
-  ("key", refSchema "#/$defs/Informal.Realizations.RealizationKey"), ("standing", standingSchema)
-] #["status", "localComplete"]
+  ("key", refSchema "#/$defs/Informal.Realizations.RealizationKey"),
+  ("standing", standingSchema)
+] #["context", "status", "localComplete"]
+
+#guard_msgs in
+#eval checkObjectSchema "Informal.RealizationDisplay.RequirementRef" #[
+  ("key", refSchema "#/$defs/Informal.Realizations.RequirementKey")
+]
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.RealizationDisplay.Link" #[
@@ -285,29 +291,39 @@ private def standingSchema (schema : Json) : Bool :=
 ] #["assessment"]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.Realizations.NodeAssessment" #[
-  ("proofRoleComplete", schemaHasValueNull fun schema =>
-    (schema.getObjValAs? String "type").toOption == some "boolean"),
-  ("selectedLeanUseCount", nonNegativeIntegerSchema)
+#eval checkObjectSchema "Informal.Validation.NodeAssessment" #[
+  ("statement", schemaHasValueNull standingSchema),
+  ("implementation", schemaHasValueNull standingSchema),
+  ("proof", schemaHasValueNull standingSchema),
+  ("axiomLike", fun schema => (schema.getObjValAs? String "type").toOption == some "boolean")
 ]
 
 /-- info: true -/
 #guard_msgs in
 #eval show Bool from Id.run do
-  let assessment : Informal.Realizations.NodeAssessment := {}
-  let decode := fromJson? (α := Informal.Realizations.NodeAssessment)
+  let assessment : Informal.Validation.NodeAssessment := {}
+  let decode := fromJson? (α := Informal.Validation.NodeAssessment)
   let .ok fields := (toJson assessment).getObj? | return false
-  let checkRoundTrip (value : Informal.Realizations.NodeAssessment) :=
+  let roundTrip (value : Informal.Validation.NodeAssessment) :=
     (decode (toJson value)).toOption == some value
-  return fields.size == 10 &&
-    !fields.contains "details" &&
-    (#[assessment, { assessment with proofRoleComplete := some true },
-      { assessment with proofRoleComplete := some false }]).all checkRoundTrip &&
+  let proofOnly := { assessment with proof := some .complete }
+  let (statement, proof) := Informal.Graph.statusesForAssessment proofOnly none
+  let legacy := Json.mkObj ((["hasNative" ++ "Declarations", "hasAxiom" ++ "Like",
+    "nativeStatement" ++ "Complete", "hasNativeBody" ++ "Requirement", "nativeBody" ++ "Complete",
+    "proofRole" ++ "Complete", "required" ++ "Complete", "selectedLeanUse" ++ "Count",
+    "statementDependencies" ++ "Complete", "proofDependencies" ++ "Complete"]).map (·, .null))
+  return fields.size == 4 &&
+    ["statement", "implementation", "proof"].all (fun role => fields.get? role == some .null) &&
+    roundTrip assessment && roundTrip proofOnly &&
+    Informal.Validation.Standing.all.all (fun value =>
+      roundTrip { assessment with statement := some value, implementation := some value, proof := some value }) &&
+    statement == .blocked && proof == .formalized &&
+    (Informal.Graph.statusCoherenceError? statement proof none).isNone &&
     fields.toList.all (fun (key, _) => !(decode (.obj (fields.erase key))).isOk) &&
     !(decode (.obj (fields.insert "details" .null))).isOk &&
-    !(decode (.obj (fields.insert "details" (Json.mkObj [])))).isOk &&
-    !(decode (.obj (fields.insert "unknown" .null))).isOk &&
-    !(decode (.obj (fields.insert "proofRoleComplete" (.str "true")))).isOk
+    !(decode (.obj ((fields.erase "proof").insert "unexpected" .null))).isOk &&
+    !(decode (.obj (fields.insert "proof" (.str "invalid-standing")))).isOk &&
+    !(decode legacy).isOk
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Graph.GraphData" #[
@@ -398,17 +414,9 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
 -- A non-unassessed custom graph node gets a catalog row even without a site
 -- occurrence. Its assessment comes from captured state when available.
 #eval show IO Unit from do
-  let customAssessment : Informal.Realizations.NodeAssessment := {
-    hasNativeDeclarations := true
-    nativeStatementComplete := true
-    hasNativeBodyRequirement := true
-    nativeBodyComplete := false
-    proofRoleComplete := some false
-    requiredComplete := false
-    statementDependenciesComplete := true
-    proofDependenciesComplete := true
-  }
-  let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment customAssessment
+  let customAssessment : Informal.Validation.NodeAssessment := {
+    statement := some .complete, proof := some .unfinished }
+  let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment customAssessment (some "proof")
   let customModel : Informal.Graph.GraphModel := {
     nodes := #[
       {
@@ -471,7 +479,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
   if files.manifest.index.nodesByLabel.contains `custom_unresolved then
     throw <| IO.userError "Unexpected manifest.nodes row for unassessed unresolved endpoint"
   let realization : Informal.Realizations.RealizationKey := ⟨`custom_assessed, `example, `lean, `proof⟩
-  let declaration : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `example⟩, "customLemma"⟩
+  let declaration : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `example⟩, "r3Good"⟩
   let statement := { realization with role := `statement }
   let completed : Informal.Frontier.RequirementRow := {
     key := ⟨.declaration statement declaration, `statement⟩, prerequisites := #[],
@@ -484,7 +492,10 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
   let capturedState := state
     |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
     |> (Informal.TraversalIndex.Nodes.saveNode · {
-      label := `custom_assessed, parent := some `custom_demo_group, assessment := some customAssessment })
+      label := `custom_assessed, parent := some `custom_demo_group, assessment := some customAssessment
+      realizations := { realizations := #[{
+        key := realization, system := some `lean, slug := "lean.proof", language := "lean",
+        project := "example", role := "proof", declarations := #[declaration.native], standing := .unfinished }] } })
     |> (Informal.TraversalIndex.Nodes.saveNode · { label := `custom_prose, assessment := some {} })
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
@@ -498,7 +509,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
       (PreparedPreviewState.prepare readyState)
   let incoherentModel : Informal.Graph.GraphModel := { readyModel with nodes := readyModel.nodes.map fun node =>
-    if node.label == `custom_assessed then { node with actionableStage := some "proof" } else node }
+    if node.label == `custom_assessed then
+      { node with actionableStage := some "proof", statementStatus := .formalized } else node }
   let incoherentState := Informal.GraphApi.saveData state graphId (some incoherentModel) {}
   expectManifestError s!"graph '{graphKey}', node custom_assessed: actionable proof requires an incomplete proof" do
     discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
@@ -517,12 +529,19 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     expectManifestError "graph occurrence has assessed status for uncaptured site node custom_assessed" do
       discard <| readFixture rendered
     let loaded ← readFixture captured.manifest
+    unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
+        row.realizations.realizations.any (·.key == realization)) do
+      throw <| IO.userError "Round-tripped manifest lost the graph-only node's captured realization"
+    let proseAxiom := { captured.manifest with nodes := captured.manifest.nodes.map fun row =>
+      if row.label == `custom_prose then { row with assessment := some { axiomLike := true } } else row }
+    expectManifestError "prose-only node custom_prose cannot set axiomLike" do
+      discard <| readFixture proseAxiom
     let helper := { realization with node := `offsite_helper }
     let helperKey := { requirement.key with subject := .declaration helper declaration }
     let withHelper := { frontier with
       requirements := frontier.requirements.push { requirement with key := helperKey }
       actions := frontier.actions.push { action := .finishNative helperKey, anchors := #[helper] } }
-    let setAssessment (assessment : Option Informal.Realizations.NodeAssessment) :=
+    let setAssessment (assessment : Option Informal.Validation.NodeAssessment) :=
       captured.manifest.nodes.map fun row =>
         if row.label == realization.node then { row with assessment } else row
     let withFrontier (replacement : Informal.Frontier.Snapshot) := { captured.manifest with frontier := replacement }
@@ -532,7 +551,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       { frontier with
         requirements := frontier.requirements.push { requirement with key := alternativeKey, ordinaryNative := false }
         actions := frontier.actions.push { action := .finishNative alternativeKey, anchors := #[alternative] } }
-    let blocked := { customAssessment with nativeBodyComplete := true, proofRoleComplete := some true }
+    let blocked := { customAssessment with proof := some .waiting }
     let blockedFrontier := { frontier with
       requirements := #[completed, { requirement with status := .blocked }], actions := #[] }
     let sibling := { statement with origin := `sibling }
@@ -543,7 +562,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     let siblingActions := { frontier with
       requirements := frontier.requirements.push siblingRequirement
       actions := #[statementAction, action] }
-    let siblingAssessment := { customAssessment with nativeStatementComplete := false, proofRoleComplete := some true }
+    let siblingAssessment := { customAssessment with statement := some .unfinished, proof := some .waiting }
     discard <| readFixture {
       withFrontier { requirements := #[completed, siblingRequirement], actions := #[statementAction] } with
       nodes := setAssessment (some siblingAssessment), graphs := #[] }
@@ -593,7 +612,7 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
               "requires an unfinished native assessment"),
             ({ captured.manifest with nodes := setAssessment none },
               "requires an unfinished native assessment"),
-            ({ captured.manifest with nodes := setAssessment (some { customAssessment with requiredComplete := true }) },
+            ({ captured.manifest with nodes := setAssessment (some { customAssessment with proof := some .complete }) },
               "requires an unfinished native assessment"),
             (withFrontier (withAlternative frontier), "pending requirement for an ordinary native declaration"),
             ({ withFrontier (withAlternative blockedFrontier) with nodes := setAssessment (some blocked) },

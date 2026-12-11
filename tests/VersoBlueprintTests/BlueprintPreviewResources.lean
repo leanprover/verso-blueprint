@@ -138,7 +138,7 @@ private def model : RenderModel := blueprint_render_model%
     | throw <| IO.userError "Render model omitted the captured resource node"
   let some assessment := node.assessment
     | throw <| IO.userError "Render model omitted its realization assessment"
-  unless assessment.hasNativeDeclarations || !node.realizations.realizations.isEmpty do
+  unless assessment.hasNative || !node.realizations.realizations.isEmpty do
     throw <| IO.userError "Render model lost the node's captured realizations"
 
 private def siteDirectory (config : Manual.Config) (mode : Mode) : System.FilePath :=

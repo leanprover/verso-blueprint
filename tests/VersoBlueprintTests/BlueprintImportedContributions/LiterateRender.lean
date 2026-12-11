@@ -163,11 +163,11 @@ theorem omittedMixedSorry : True := by sorry
         throw <| IO.userError s!"Display, manifest, and graph disagreed on the captured status for {label}"
       let frontierText := (Lean.toJson model.frontier).compress
       if declaration == `omittedLiterateSorry then
-        unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
-            !assessment.nativeBodyComplete && !assessment.requiredComplete &&
+        unless assessment.hasNative && assessment.statementLocallyComplete &&
+            assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete &&
             graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
-            headingMark.title.contains "Native statement: passed" &&
-            headingMark.title.contains "Native body: unfinished" &&
+            headingMark.title.contains "Statement: complete" &&
+            headingMark.title.contains "Proof: unfinished" &&
             frontierText.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
             hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&
@@ -179,11 +179,11 @@ theorem omittedMixedSorry : True := by sorry
             s!"headingWarning={hasSubstr heading.codeEntry.render "bp_code_link_status_warning"}; " ++
             s!"htmlHasDeclaration={hasSubstr html.render declaration.toString}")
       else
-        unless assessment.hasNativeDeclarations && assessment.nativeStatementComplete &&
-            !assessment.nativeBodyComplete && !assessment.requiredComplete &&
+        unless assessment.hasNative && assessment.statementLocallyComplete &&
+            assessment.proof.any (!·.isLocallyComplete) && !assessment.isComplete &&
             graphNode.proofStatus == .incomplete && graphNode.actionableStage? == some "proof" &&
-            headingMark.title.contains "Native statement: passed" &&
-            headingMark.title.contains "Native body: unfinished" &&
+            headingMark.title.contains "Statement: complete" &&
+            headingMark.title.contains "Proof: unfinished" &&
             frontierText.contains "omittedExternalComplete" && frontierText.contains declaration.toString &&
             model.summary.incompleteDetails.any (·.decl == declaration) &&
             hasSubstr heading.codeEntry.render "bp_code_link_status_warning" &&

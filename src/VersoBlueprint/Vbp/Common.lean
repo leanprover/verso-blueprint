@@ -68,7 +68,7 @@ namespace Internal
 
 /-- Only included nodes with captured assessments enter the native work queue. -/
 def workQueueAssessment? (stageMap : NameMap String) (row : NodeRow) :
-    Option (Informal.Realizations.NodeAssessment × String) := do
+    Option (Informal.Validation.NodeAssessment × String) := do
   return (← row.assessment, ← stageMap.get? row.label)
 
 def nameJson (name : Name) : Json :=

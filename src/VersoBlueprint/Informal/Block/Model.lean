@@ -8,7 +8,6 @@ import VersoBlueprint.Realizations.PreparedBlocks
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.PreviewCache
-import VersoBlueprint.Realizations.Projection
 import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprint.Source.Data
 import VersoBlueprint.Validation
@@ -367,7 +366,7 @@ structure RenderNode extends BlockMetadata where
   /-- Current captured realization assessment. `none` means this rendering
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
-  assessment : Option Realizations.NodeAssessment := none
+  assessment : Option Validation.NodeAssessment := none
   /-- The node's realizations and their links, shaped for display. Empty when
   this rendering projection has no captured snapshot. -/
   realizations : RealizationDisplay.Node := {}
@@ -390,7 +389,7 @@ structure BlockData extends BlockMetadata, BlockPresentation where
   /-- Current captured realization assessment. `none` means this rendering
   projection has no captured snapshot; consumers must never infer completion
   from the legacy declaration display payload in that case. -/
-  assessment : Option Realizations.NodeAssessment := none
+  assessment : Option Validation.NodeAssessment := none
   /-- The node's realizations and their links, shaped for display. Empty when
   this rendering projection has no captured snapshot. -/
   realizations : RealizationDisplay.Node := {}
@@ -430,7 +429,7 @@ structure PublicXrefData where
   count : Nat := 0
   partPrefix : Option String := none
   globalCount : Option Nat := none
-  assessment : Option Realizations.NodeAssessment := none
+  assessment : Option Validation.NodeAssessment := none
 deriving FromJson, ToJson
 
 def BlockData.toPublicXrefData (data : BlockData) : PublicXrefData := {
@@ -493,7 +492,7 @@ private def selectDefaultStatement (node : Data.NodeInventory)
 /-- Project a node using native statuses accepted by each association's realization. -/
 def RenderNode.ofNode (label : Data.Label) (node : Data.NodeInventory)
     (author : Option Data.AuthorInfo := none)
-    (assessment : Option Realizations.NodeAssessment := none)
+    (assessment : Option Validation.NodeAssessment := none)
     (nativeChecks : Option (Std.HashMap (Realizations.RealizationKey × Realizations.ObjectKey) Data.ProvedStatus) :=
       none)
     (verifiedDocstring : Realizations.DocumentKey → Bool := fun _ => false)

@@ -18,3 +18,5 @@ type StatementStatus = Assert<Equal<BlueprintGraphNode["statementStatus"], (type
 type ProofStatus = Assert<Equal<BlueprintGraphNode["proofStatus"], (typeof proofStatuses)[number]>>;
 type GraphOmitsAssessment = Assert<Equal<Extract<keyof BlueprintGraphNode, "assessment">, never>>;
 type ManifestAssessment = Assert<Equal<BlueprintManifestNode["assessment"], BlueprintNodeAssessment | null>>;
+
+type AssessmentFields = Assert<Equal<keyof BlueprintNodeAssessment, "statement" | "implementation" | "proof" | "axiomLike">>;
