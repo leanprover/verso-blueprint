@@ -22,7 +22,7 @@ labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]
 node <label>
 node-compact <label>
 status <label>
-frontier <label>
+frontier <label> [--full]
 realizations <label>
 why-not-complete <label>
 uses <label>
@@ -31,8 +31,8 @@ group <label>
 owners
 tags
 work-queue
-prose-backlog
-diagnostics
+prose-backlog [--full]
+diagnostics [--full]
 metadata
 search <text>
 code <decl>
@@ -101,7 +101,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData` blobs.
 - `status <label>`: the generated capture's native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, nullable role standings under `standing`, `axiomLike`, graph statuses, `actionableStage`, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
-- `frontier <label>`: follows exact realization citations, policy relations, and
+- `frontier <label> [--full]`: follows exact realization citations, policy relations, and
   validation requirements from a node. Read `target` for captured status and
   independent `proseCorrespondence` for prose and docstring realizations.
   Read `dependencies` and `relations` for the reached work, `unresolvedPrerequisites` for failed selections and pending
@@ -110,9 +110,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   `finishNative` with its requirement, or `reviewCorrespondence` with its
   translation and requirement. The corresponding `kind` values are
   `create-target`, `finish-native`, and `review-correspondence`.
-  Follow each row's `path` using its `source`, `target`, and `edgePurpose`
-  fields. Each endpoint identifies a realization or requirement, including
-  translation or claim reviews that lead to off-site work.
+  By default, `frontier` returns the open frontier in compact form: the walk still traverses all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`, and `cycles` stay exact, while settled/completed ancestor realizations and completed relations are omitted and summarized in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`. Emitted `dependencies` record compact `[origin, format, role]` `realization` tuples, `depth`, `via` vertex tuples, and `edgePurpose` (omitting default `rendered: true` and `planned: false`); `relations` emit open relations without internal keys, null/false defaults, or empty evidence arrays; `unresolvedPrerequisites` record origins, diagnostics, and compact `[node, origin, format, role]` `outstanding` tuples without repeating the dependency tree `path`; `nextActions` and `cycles` `path` steps carry compact `to` vertex tuples and `edgePurpose` fields (collapsing runs of `>= 2` settled intermediate steps into `skippedCompleted`), and `target.assessment.proseCorrespondence` summarizes completed root links in `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`. Pass `--full` to include the complete transitive cone (all completed ancestors, root links, and relations) with full typed `PathStep` (`source`, `target`, `edgePurpose`), `UseEdge` `selection`, and full relation records (`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with `key`, `kind`, `source`, `target`, `standing` for off-site relations without a display row; use `--` before labels starting with `--`).
 - `realizations <label>`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on).
 - `why-not-complete <label>`: for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
@@ -125,14 +123,14 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   available with or without a graph block. Use `prose-backlog` for prose-only
   nodes and `frontier <label>` for blocked prerequisites. Missing or unusable
   external declarations appear in `diagnostics`.
-- `prose-backlog`: included nodes with policy-driven formalization
+- `prose-backlog [--full]`: included nodes with policy-driven formalization
   candidates. Each entry lists `targetCandidates` with exact targets and
-  citation statuses, and `readyForFormalization` indicates that a creation
+  compact citation summaries (`pendingCount`, `unassessedCount`, `outstanding`; pass `--full` for full `citations` arrays), and `readyForFormalization` indicates that a creation
   action is available. The `readyCount` agrees with `stats.readyProseCount`.
   Reverse Lean-to-Verso work appears in `frontier <label>`. The backlog also
   reports `uncapturedNodeCount`, `unresolvedReferenceCount`, and
-  `unresolvedReferences` with the exact captured use selection and reason.
-- `diagnostics`: single-call site-wide inventory of captured dependency selection
+  `unresolvedReferences` (compact by default; pass `--full` for the full captured `selection` edge).
+- `diagnostics [--full]`: single-call site-wide inventory of captured dependency selection
   failures (`failedSelections`) and source/provider diagnostics
   (`sourceDiagnostics` — covering captured nodes, site-level diagnostics such as
   policy quarantine with `label`/`authoredLabel`/`sourceState`/`sourceLocation`
@@ -141,12 +139,12 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   `uncapturedNodeCount`, `failedSelectionCount`, `failedNativeSelectionCount`,
   `unexplainedFailedSelectionCount`, `failedSelectionsByCode`,
   `sourceDiagnosticCount`, and `sourceDiagnosticsByCode`. Each failed selection
-  records source/target labels and states, the captured `selection` edge,
-  diagnostic `code`/`subject`/`message`, `selectedByOrdinaryNative`, and
-  `explainedBy` (`"off-site-missing-target"`, `"prose-only-target"`, or `null`
-  when unexplained). Use `diagnostics` directly whenever `stats` reports nonzero
-  `failedSelectionCount` or `sourceDiagnosticCount` instead of sweeping
-  individual nodes.
+  records source/target labels and states, `source`, diagnostic `code`/`subject`/`message`,
+  `selectedByOrdinaryNative`, and `explainedBy` (`"off-site-missing-target"`,
+  `"prose-only-target"`, or `null` when unexplained); pass `--full` to also embed
+  the raw captured `selection` edge. Use `diagnostics` directly whenever `stats`
+  reports nonzero `failedSelectionCount` or `sourceDiagnosticCount` instead of
+  sweeping individual nodes.
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.

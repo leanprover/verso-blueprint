@@ -770,7 +770,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 31. Lean/VBP manifest readers check the
+The internal manifest schema is version 32. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -792,9 +792,28 @@ The manifest’s `frontier` contains exact-key `uses`, the direct requirement
 graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), minimal semantic relation
 incidences, and typed `actions` with exact anchors. The existing display rows
 carry the independent `coverageResult` and `correspondenceResult` projections.
-`vbp query frontier <label>` follows these identities across rendered and
-off-site nodes. Each `path` step identifies its source and target by realization
-or requirement key, including hops through translation and claim reviews.
+`vbp query frontier <label> [--full]` follows these identities across rendered and
+off-site nodes. By default, it returns the **open frontier**: the walk traverses
+all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`,
+and `cycles` stay exact, while settled/completed ancestor realizations and
+completed relations are omitted from `dependencies` and `relations` and summarized
+in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`.
+Emitted `dependencies` record compact `[origin, format, role]` realization tuples
+with `depth`, `via` vertex tuples, and `edgePurpose`; `nextActions` and `cycles`
+`path` steps expose `to` (vertex tuple) and `edgePurpose`, collapsing contiguous
+runs of `>= 2` settled intermediate hops into `{skippedCompleted, to, edgePurpose}`;
+`target.assessment.proseCorrespondence` summarizes completed root links in
+`omittedCompletedTranslations` / `omittedCompletedOtherTranslations`; `relations`
+and `unresolvedPrerequisites` emit compact summaries. Pass `--full` to include the
+complete transitive cone (including settled ancestors and completed relations)
+with full typed `PathStep` records (identifying both `source` and `target` by
+realization or requirement key, including hops through translation and claim
+reviews), full `UseEdge` `selection` objects, and full relation records
+(`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with
+`key`, `kind`, `source`, `target`, and `standing` for off-site relations without a
+display row). Similarly, `vbp query prose-backlog [--full]` and
+`vbp query diagnostics [--full]` default to compact summaries and expose full
+`citations` / `selection` payloads under `--full`.
 A `create-target` action carries its exact `target`. A missing policy
 destination is `pending` for an on-site citation and `unassessed` for an
 off-site citation without evidence. A citation check's `outstanding` lists the

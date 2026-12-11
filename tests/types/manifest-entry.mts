@@ -5,6 +5,7 @@ import type {
   BlueprintManifestFile,
   BlueprintManifestNode,
   BlueprintNodeAssessment,
+  BlueprintValidationStanding,
 } from "verso-blueprint/types";
 
 // Consume the generated public declarations through the package export.
@@ -107,7 +108,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 31,
+  vbpInternalSchemaVersion: 32,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -124,7 +125,7 @@ const manifestFile: BlueprintManifestFile = {
       key: { subject: { realization: { key: leanKey } }, name: "coverage" },
       prerequisites: [], status: "pending", ordinaryNative: false,
     }],
-    relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey] }],
+    relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey], standing: "complete" }],
     actions: [{ anchors: [proseKey], action: { createTarget: {
       target: { node: "test", origin: "LeanPort", format: "lean", role: "statement" },
     } } }],
@@ -135,12 +136,13 @@ const manifestFile: BlueprintManifestFile = {
     }],
   },
 };
+const frontierRelStanding: BlueprintValidationStanding | undefined = manifestFile.frontier.relations[0]?.standing;
 const frontierAction = manifestFile.frontier.actions[0]?.action;
 if (frontierAction && "createTarget" in frontierAction) {
   const role: string = frontierAction.createTarget.target.role;
   // @ts-expect-error The exact target carries the destination identity.
   const invalidDestinationRole = frontierAction.createTarget.policyDestination.role;
-  void [role, invalidDestinationRole];
+  void [frontierRelStanding, role, invalidDestinationRole];
 }
 for (const graph of await loadGraphs()) {
   const schemaVersion: 12 = graph.schemaVersion;
