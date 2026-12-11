@@ -9,6 +9,9 @@ import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Lib.PreviewKey
 import VersoBlueprint.PreviewCache
 import VersoBlueprint.Realizations.Capture
+import VersoBlueprintRuntime.GraphTheme
+
+deriving instance Lean.ToJson, Lean.FromJson for VersoBlueprint.GraphTheme
 
 namespace Informal.Graph
 
@@ -163,6 +166,8 @@ structure GraphDotStyle where
   includePack : Bool := true
   /-- Canvas background color emitted as Graphviz `bgcolor`. -/
   bgcolor : String := "white"
+  /-- Color theme applied to nodes, edges, and group clusters during DOT emission. -/
+  theme : VersoBlueprint.GraphTheme := .light
 deriving Inhabited, BEq
 
 /-- Smaller DOT styling for embedded graph panels. -/
@@ -452,21 +457,21 @@ def LegendSwatch.inlineStyle (swatch : LegendSwatch) : String :=
     s!"border-radius: {swatch.borderRadius}"
   ]
 
-def statementBorderBlockedColor : String := "#f59e0b"
-def statementBorderUnassessedColor : String := "#6b7280"
-def statementBorderReadyColor : String := "#2563eb"
-def statementBorderFormalizedColor : String := "#16a34a"
+def statementBorderBlockedColor : String := VersoBlueprint.GraphPalette.light.statementBorderBlocked
+def statementBorderUnassessedColor : String := VersoBlueprint.GraphPalette.light.statementBorderUnassessed
+def statementBorderReadyColor : String := VersoBlueprint.GraphPalette.light.statementBorderReady
+def statementBorderFormalizedColor : String := VersoBlueprint.GraphPalette.light.statementBorderFormalized
 
-def proofBackgroundNeutralColor : String := "#f8fafc"
-def proofBackgroundIncompleteColor : String := "#fef3c7"
-def proofBackgroundFormalizedColor : String := "#dcfce7"
-def proofBackgroundFormalizedAncColor : String := "#166534"
+def proofBackgroundNeutralColor : String := VersoBlueprint.GraphPalette.light.proofBgNeutral
+def proofBackgroundIncompleteColor : String := VersoBlueprint.GraphPalette.light.proofBgIncomplete
+def proofBackgroundFormalizedColor : String := VersoBlueprint.GraphPalette.light.proofBgFormalized
+def proofBackgroundFormalizedAncColor : String := VersoBlueprint.GraphPalette.light.proofBgFormalizedAnc
 
-def definitionBackgroundColor : String := "#ffffff"
+def definitionBackgroundColor : String := VersoBlueprint.GraphPalette.light.definitionBg
 
-def unresolvedFillColor : String := "#fee2e2"
-def unresolvedBorderColor : String := "#b91c1c"
-def unresolvedFontColor : String := "#7f1d1d"
+def unresolvedFillColor : String := VersoBlueprint.GraphPalette.light.unresolvedFill
+def unresolvedBorderColor : String := VersoBlueprint.GraphPalette.light.unresolvedBorder
+def unresolvedFontColor : String := VersoBlueprint.GraphPalette.light.unresolvedFont
 
 def statementStatusBlockedText : String := "blocked"
 def statementStatusUnassessedText : String := "unassessed"
@@ -583,23 +588,80 @@ private def groupLegend : Legend := {
   note := graphLegendGroupViewNote
   groups := groupGraphLegendGroups }
 
-def statementStatusBorderColor : StatementStatus → String
-  | .unassessed => statementBorderUnassessedColor
-  | .blocked => statementBorderBlockedColor
-  | .ready => statementBorderReadyColor
-  | .formalized => statementBorderFormalizedColor
+def statementStatusBorderColorFor (palette : VersoBlueprint.GraphPalette) : StatementStatus → String
+  | .unassessed => palette.statementBorderUnassessed
+  | .blocked => palette.statementBorderBlocked
+  | .ready => palette.statementBorderReady
+  | .formalized => palette.statementBorderFormalized
 
-def proofStatusFillColor (kind : Data.NodeKind) : ProofStatus → String
-  | .unassessed => proofBackgroundNeutralColor
-  | .none =>
-    if kind.isTheoremLike then proofBackgroundNeutralColor else definitionBackgroundColor
-  | .incomplete => proofBackgroundIncompleteColor
-  | .formalized => proofBackgroundFormalizedColor
-  | .formalizedWithAncestors => proofBackgroundFormalizedAncColor
+def statementStatusBorderColor : StatementStatus → String :=
+  statementStatusBorderColorFor .light
 
-def proofStatusFontColor : ProofStatus → String
-  | .formalizedWithAncestors => "#ffffff"
-  | _ => "#111827"
+def proofStatusFillColorFor (palette : VersoBlueprint.GraphPalette) (isTheoremLike : Bool) :
+    ProofStatus → String
+  | .unassessed => palette.proofBgNeutral
+  | .none => if isTheoremLike then palette.proofBgNeutral else palette.definitionBg
+  | .incomplete => palette.proofBgIncomplete
+  | .formalized => palette.proofBgFormalized
+  | .formalizedWithAncestors => palette.proofBgFormalizedAnc
+
+def proofStatusFillColor (kind : Data.NodeKind) : ProofStatus → String :=
+  proofStatusFillColorFor .light kind.isTheoremLike
+
+def proofStatusFontColorFor (palette : VersoBlueprint.GraphPalette) : ProofStatus → String
+  | .formalizedWithAncestors => palette.fontFormalizedAnc
+  | _ => palette.fontDefault
+
+def proofStatusFontColor : ProofStatus → String :=
+  proofStatusFontColorFor .light
+
+private def isCanonicalLightFill (c : String) : Bool :=
+  let l := VersoBlueprint.GraphPalette.light
+  c == l.proofBgNeutral || c == l.definitionBg || c == l.proofBgIncomplete ||
+    c == l.proofBgFormalized || c == l.proofBgFormalizedAnc || c == l.unresolvedFill
+
+private def isCanonicalLightBorder (c : String) : Bool :=
+  let l := VersoBlueprint.GraphPalette.light
+  c == l.statementBorderUnassessed || c == l.statementBorderBlocked ||
+    c == l.statementBorderReady || c == l.statementBorderFormalized || c == l.unresolvedBorder
+
+private def isCanonicalLightFont (c : String) : Bool :=
+  let l := VersoBlueprint.GraphPalette.light
+  c == l.fontDefault || c == l.fontFormalizedAnc || c == l.unresolvedFont
+
+/-- Re-style a `NodeData`'s visual colors for `theme` from its semantic status fields,
+substituting only canonical light-palette colors so custom gradients and custom node
+colors are preserved verbatim. Leaves `.light` unchanged. -/
+def NodeData.withTheme (node : NodeData) (theme : VersoBlueprint.GraphTheme) : NodeData :=
+  if theme == .light then
+    node
+  else
+    let palette := VersoBlueprint.GraphPalette.ofTheme theme
+    let (nextFill, nextBorder, nextFont) :=
+      if node.warnings.unknownRef then
+        (palette.unresolvedFill, palette.unresolvedBorder, palette.unresolvedFont)
+      else
+        let isTheoremLike := match node.kind with
+          | some k => k.isTheoremLike
+          | none => node.visual.shape != "box"
+        (proofStatusFillColorFor palette isTheoremLike node.proofStatus,
+          statementStatusBorderColorFor palette node.statementStatus,
+          proofStatusFontColorFor palette node.proofStatus)
+    let replaceFill :=
+      node.visual.gradientangle?.isNone && isCanonicalLightFill node.visual.fillcolor
+    let replaceBorder := isCanonicalLightBorder node.visual.color
+    let replaceFont := isCanonicalLightFont node.visual.fontcolor
+    { node with visual := {
+        node.visual with
+        fillcolor := if replaceFill then nextFill else node.visual.fillcolor
+        color := if replaceBorder then nextBorder else node.visual.color
+        fontcolor := if replaceFont then nextFont else node.visual.fontcolor
+      } }
+
+/-- Apply `theme` across all nodes in a `GraphModel`. -/
+def GraphModel.withTheme (model : GraphModel) (theme : VersoBlueprint.GraphTheme) : GraphModel :=
+  if theme == .light then model
+  else { model with nodes := model.nodes.map (·.withTheme theme) }
 
 def kindShape (kind : Data.NodeKind) : String :=
   if kind.isTheoremLike then "ellipse" else "box"
@@ -1049,7 +1111,8 @@ def graphNodeSvgId (label : Name) : String :=
 
 partial def emitGroupClusterLines (nodeDefs : NameMap String) (groupMembers : NameMap (Array Name))
     (groupChildren : NameMap (Array Name)) (groupIds : NameMap Nat)
-    (groupLabel? : Name → Option String) (group : Name) (level fuel : Nat)
+    (groupLabel? : Name → Option String) (clusterColor : String)
+    (clusterFontColor? : Option String) (group : Name) (level fuel : Nat)
     (visited : NameSet) : Array String × NameSet :=
   if fuel == 0 || visited.contains group then
     (#[], visited)
@@ -1068,23 +1131,27 @@ partial def emitGroupClusterLines (nodeDefs : NameMap String) (groupMembers : Na
     let clusterMeta : Array String := #[
       s!"{pad2}label=\"{escapeDotString groupLabel}\";",
       s!"{pad2}style=\"rounded,dashed\";",
-      s!"{pad2}color=\"#cbd5e1\";",
+      s!"{pad2}color=\"{escapeDotString clusterColor}\";",
       s!"{pad2}penwidth=1.2;"
-    ]
+    ] ++ match clusterFontColor? with
+      | some fc => #[s!"{pad2}fontcolor=\"{escapeDotString fc}\";"]
+      | none => #[]
     let memberLines := (groupMembers.getD group #[]).foldl (init := (#[] : Array String)) fun acc label =>
       match nodeDefs.get? label with
       | some line => acc.push s!"{pad2}{line}"
       | none => acc
     let (childLines, visited) :=
       (groupChildren.getD group #[]).foldl (init := ((#[] : Array String), visited)) fun (acc, visited) child =>
-        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? child (level + 2) (fuel - 1) visited
+        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? clusterColor clusterFontColor? child (level + 2) (fuel - 1) visited
         (acc ++ lines, visited)
     let closeLine := pad ++ "}"
     ((#[openLine] ++ clusterMeta ++ memberLines ++ childLines).push closeLine, visited)
 
 def Graph.toDot (g : Graph Ref) (header : String)
     (groupLabel? : Option (Name → Option String) := none)
-    (refAttrs? : Option (Ref → Option String) := none) : String :=
+    (refAttrs? : Option (Ref → Option String) := none)
+    (clusterColor : String := VersoBlueprint.GraphPalette.light.clusterBorder)
+    (clusterFontColor? : Option String := none) : String :=
   let known : NameSet := g.foldl (init := {}) fun acc node => acc.insert node.label
   let defLike : NameSet := g.foldl (init := {}) fun acc node =>
     if node.shape == "box" then acc.insert node.label else acc
@@ -1194,14 +1261,14 @@ def Graph.toDot (g : Graph Ref) (header : String)
   let groupLabel? := groupLabel?.getD (fun _ => none)
   let (clusterLines, visitedGroups) :=
     rootGroups.foldl (init := ((#[] : Array String), ({} : NameSet))) fun (acc, visited) group =>
-      let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? group 2 (groups.size + 1) visited
+      let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? clusterColor clusterFontColor? group 2 (groups.size + 1) visited
       (acc ++ lines, visited)
   let (clusterLines, _visitedGroups) :=
     groups.foldl (init := (clusterLines, visitedGroups)) fun (acc, visited) group =>
       if visited.contains group then
         (acc, visited)
       else
-        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? group 2 (groups.size + 1) visited
+        let (lines, visited) := emitGroupClusterLines nodeDefs groupMembers groupChildren groupIds groupLabel? clusterColor clusterFontColor? group 2 (groups.size + 1) visited
         (acc ++ lines, visited)
   let ungroupedNodeLines :=
     g.foldl (init := (#[] : Array String)) fun acc node =>
@@ -1223,6 +1290,7 @@ the SVG into the canvas. Without it, sparse multi-component graphs can be
 placed far from the top of the viewport after variant or direction switches.
 -/
 def graphDotHeader (options : GraphOptions := {}) (style : GraphDotStyle := {}) : String :=
+  let palette := VersoBlueprint.GraphPalette.ofTheme style.theme
   "strict digraph \"\" {\n" ++
   s!"    rankdir={options.direction.rankdir};\n" ++
   s!"    bgcolor=\"{escapeDotString style.bgcolor}\";\n" ++
@@ -1230,8 +1298,8 @@ def graphDotHeader (options : GraphOptions := {}) (style : GraphDotStyle := {}) 
   "    splines=true;\n" ++
   "    nodesep=0.35;\n" ++
   "    ranksep=0.45;\n" ++
-  s!"    node [shape=box, style=\"rounded,filled\", fontname=\"Helvetica\", fontsize={style.nodeFontSize}, margin=\"{style.nodeMargin}\", color=\"#6b7280\", penwidth={style.nodePenwidth}];\n" ++
-  s!"    edge [color=\"#6b7280\", arrowhead=vee, arrowsize={style.edgeArrowsize}, penwidth={style.edgePenwidth}];\n" ++
+  s!"    node [shape=box, style=\"rounded,filled\", fontname=\"Helvetica\", fontsize={style.nodeFontSize}, margin=\"{style.nodeMargin}\", color=\"{escapeDotString palette.edgeColor}\", penwidth={style.nodePenwidth}];\n" ++
+  s!"    edge [color=\"{escapeDotString palette.edgeColor}\", arrowhead=vee, arrowsize={style.edgeArrowsize}, penwidth={style.edgePenwidth}];\n" ++
   "    graph [fontname=\"Helvetica\"];\n" ++
   "  "
 
@@ -1245,9 +1313,13 @@ styling.
 def graphToDotWith (g : Graph Ref) (options : GraphOptions := {}) (style : GraphDotStyle := {})
     (resolveGroupTitle : Name → Option String := fun _ => none)
     (refAttrs? : Option (Ref → Option String) := none) : String :=
+  let palette := VersoBlueprint.GraphPalette.ofTheme style.theme
+  let clusterFontColor? := if style.theme == .light then none else some palette.fontDefault
   Graph.toDot g (graphDotHeader options style)
     (groupLabel? := some resolveGroupTitle)
     (refAttrs? := refAttrs?)
+    (clusterColor := palette.clusterBorder)
+    (clusterFontColor? := clusterFontColor?)
 
 /-- Render a page graph with string refs interpreted as same-page hrefs. -/
 def graphToDot (g : Graph String) (options : GraphOptions := {})
@@ -1258,7 +1330,7 @@ def graphToDot (g : Graph String) (options : GraphOptions := {})
 /-- Render a semantic graph model directly for standalone or editor DOT consumers. -/
 def GraphModel.toDotWith (model : GraphModel) (options : GraphOptions := {})
     (style : GraphDotStyle := {}) (includeLinks : Bool := true) : String :=
-  let model := model.canonicalize
+  let model := model.canonicalize.withTheme style.theme
   let refAttrs? :=
     if includeLinks then
       some fun href => some s!"URL=\"{href}\", target=\"_self\""

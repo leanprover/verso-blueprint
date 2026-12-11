@@ -2384,8 +2384,9 @@ Importing `VersoBlueprint` registers the collapsible Blueprint Infoview panels
 - **Blueprint Graph**: Moving the cursor inside an informal Blueprint block or
   a declaration marked with `@[blueprint]` focuses, highlights, and centers the
   corresponding node. Nodes with live or generated source locations are
-  clickable and reveal their source in the editor, the graph adapts to the
-  active VS Code theme, and the panel can be maximized to the full viewport.
+  clickable and reveal their source in the editor, node fills, edges, cluster
+  labels, and a collapsible legend adapt automatically to Light, Dark, and High
+  Contrast VS Code themes, and the panel can be maximized to the full viewport.
 - **Blueprint Preview & Statement Card**: On Verso `#doc (Manual)` Blueprint files, a live
   `VersoCast` preview panel renders the checked document directly in the
   Infoview with shared Blueprint statement/proof headers (kind, number when built,

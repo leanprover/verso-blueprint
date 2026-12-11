@@ -389,6 +389,8 @@ structure GraphViewParams where
   upstreamHops : Option Nat := some defaultNeighborhoodHops
   /-- Downstream (dependent) hop bound (`none` = unbounded downstream reachability). -/
   downstreamHops : Option Nat := some defaultNeighborhoodHops
+  /-- Color theme requested by the editor (`light`, `dark`, or `hc`). -/
+  theme : Option VersoBlueprint.GraphTheme := none
 deriving FromJson, ToJson
 
 /-- Rendered Blueprint graph view returned by `BlueprintGraph.graphView`. -/
@@ -505,7 +507,7 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
     let locs := viewModel.nodes.filterMap fun node =>
       (cached.locations.get? node.label).map fun loc => (node.label, loc)
     let dot := viewModel.toDotWith { direction := .TB }
-      (style := { bgcolor := "transparent" }) (includeLinks := false)
+      (style := { bgcolor := "transparent", theme := params.theme.getD .light }) (includeLinks := false)
     {
       dot
       locs

@@ -129,6 +129,7 @@ lean_lib VersoBlueprintRuntime where
   roots := #[
     `VersoBlueprintRuntime.BlockHeader,
     `VersoBlueprintRuntime.DeclSnippet,
+    `VersoBlueprintRuntime.GraphTheme,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,

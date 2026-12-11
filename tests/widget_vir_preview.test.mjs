@@ -868,6 +868,7 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
         enabled: true,
         hops: 2,
         cone: "up",
+        theme: "dark",
         focusLabel: "«thm:Cohn-Elkies»",
         activeSvgId: "bp_node_42",
         dot: "digraph { a -> b }",
@@ -896,6 +897,8 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
     assert.match(safeHtml, /Used by ↓/);
     assert.match(safeHtml, /data-stub-height="260px"/, "expected content-sized graph height");
     assert.match(safeHtml, /class="vbp-live-graph-note" title="missing manifest">Showing live nodes only<\/p>/);
+    assert.match(safeHtml, /data-vbp-theme="dark"/, "expected dark theme legend");
+    assert.match(safeHtml, /#252a33/, "expected dark palette neutral swatch in legend");
     assert.match(safeHtml, /sample warning/);
 
     // Unsafe SVG id with CSS injection attempt must NOT be interpolated into <style>.
