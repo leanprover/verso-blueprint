@@ -1109,9 +1109,14 @@ private def UseIndex.resolve (index : UseIndex) (edge : SelectedUse) : SelectedU
         | .error issue => diagnostics := diagnostics.push issue
       return { edge with requirements := canonical requirements, diagnostic := (canonical diagnostics)[0]? }
   let foreign (node : Name) : SelectedUse :=
-    { edge with diagnostic := some {
-      code := DiagnosticCode.unavailableNativeContract, subject := node.toString
-      message := "This formal system requires an exact authored dependency target" } }
+    if !index.nodes.contains node then
+      { edge with diagnostic := some {
+        code := DiagnosticCode.missingNode, subject := node.toString
+        message := "Endpoint node does not exist" } }
+    else
+      { edge with diagnostic := some {
+        code := DiagnosticCode.unavailableNativeContract, subject := node.toString
+        message := "This formal system requires an exact authored dependency target" } }
   let selfDependency := { edge with diagnostic := some (endpointFailure DiagnosticCode.invalidNativeContract
     use.source "A Lean base cannot depend on itself") }
   match use.target with
