@@ -2373,18 +2373,29 @@ prefixes with document-order block counts.
   - enables timing logs for Blueprint directive and code-block elaboration
 - `verso.blueprint.widget`
   - default: `true`
-  - enables or disables the live `BlueprintGraph` Infoview panel for the file or project
+  - enables or disables the live Blueprint Infoview panels (dependency graph and Cast document preview) for the file or project
 
-## Editor Infoview Graph
+## Editor Infoview Graph and Live Preview
 
-Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
-panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
-block or a declaration marked with `@[blueprint]` focuses, highlights, and
-centers the corresponding node. Nodes with live or generated source locations
-are clickable and reveal their source in the editor, the graph adapts to the
-active VS Code theme, and the panel can be maximized to the full viewport. Set
-`set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to
-disable the panel without running capture.
+Importing `VersoBlueprint` registers the collapsible Blueprint Infoview panels
+(`VersoBlueprint.Widget`), powered by Lean/VIR (`VersoBlueprintVir.Widget`) and
+`VersoCast`:
+
+- **Blueprint Graph**: Moving the cursor inside an informal Blueprint block or
+  a declaration marked with `@[blueprint]` focuses, highlights, and centers the
+  corresponding node. Nodes with live or generated source locations are
+  clickable and reveal their source in the editor, the graph adapts to the
+  active VS Code theme, and the panel can be maximized to the full viewport.
+- **Blueprint Preview**: On Verso `#doc (Manual)` Blueprint files, a live
+  `VersoCast` preview panel renders the checked document directly in the
+  Infoview with Blueprint statement/proof cards, offline KaTeX MathML (honoring
+  `tex_prelude` macros), cursor-following block outlines, double-click
+  jump-to-source, and an optional `Debug` timing/change-highlighting bar. On
+  non-Manual Lean files (such as pure Lean files containing `@[blueprint]`
+  declarations), the preview panel stays quietly hidden.
+
+Set `set_option verso.blueprint.widget false` (or configure it in `leanOptions`)
+to disable both panels without fetching VIR assets or running capture.
 
 By default the panel renders the directed 2-hop neighborhood around the focused
 node (or the current file's nodes before a focus is selected), combining

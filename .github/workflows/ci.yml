@@ -124,6 +124,18 @@ jobs:
           uv run --project tests/browser --locked --extra test playwright install --with-deps chromium
       - name: Compare VIR and native execution
         run: uv run --project tests/browser --locked --extra test python -m pytest tests/browser/test_vir_client.py tests/browser/test_vir_manifest_resolver.py -q --browser chromium
+      - name: Set up Node.js for widget VIR checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install Node.js devDependencies
+        run: npm ci
+      - name: Build widget VIR resource pack and check generated Infoview host
+        run: |
+          ./scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
+          npm run check:widget-host
+          node --test tests/widget_vir_preview.test.mjs
 
   browser-regressions:
     name: Browser Regressions

@@ -676,4 +676,32 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     throwError "Expected `effectiveOptionsAt` to fall back to `cmdState.scopes` when no InfoTree node covers cursor"
   pure ()
 
+-- Verify base64 encoding, embedded VIR widget manifest/bundle extraction, and Manual detection.
+#eval show IO Unit from do
+  ensure (Widget.base64Encode ByteArray.empty == "") "Expected empty base64Encode"
+  ensure (Widget.base64Encode "f".toUTF8 == "Zg==") "Expected 1-byte base64Encode"
+  ensure (Widget.base64Encode "fo".toUTF8 == "Zm8=") "Expected 2-byte base64Encode"
+  ensure (Widget.base64Encode "foo".toUTF8 == "Zm9v") "Expected 3-byte base64Encode"
+  ensure (Widget.base64Encode "foobar".toUTF8 == "Zm9vYmFy") "Expected 6-byte base64Encode"
+
+  let manifest ← match Widget.embeddedVirWidgetManifest () with
+    | .ok m => pure m
+    | .error err => throw (IO.userError s!"embeddedVirWidgetManifest failed: {err}")
+  ensure (manifest.runtimeContentId.length == 64 && manifest.programContentId.length == 64)
+    s!"Expected 64-char SHA-256 contentIds, got runtime={manifest.runtimeContentId} program={manifest.programContentId}"
+
+  let bundle ← match Widget.buildEmbeddedVirWidgetBundle () with
+    | .ok b => pure b
+    | .error err => throw (IO.userError s!"buildEmbeddedVirWidgetBundle failed: {err}")
+  ensure (bundle.runtimeContentId == manifest.runtimeContentId &&
+      bundle.programContentId == manifest.programContentId)
+    "Expected VirWidgetBundle contentIds to match VirWidgetManifest"
+  ensure (!bundle.wasmBase64.isEmpty && !bundle.irPackagesBase64.isEmpty)
+    "Expected non-empty embedded WASM and IR package payloads"
+  let parsedManifest ← match Json.parse bundle.runtimeManifestJson with
+    | .ok j => pure j
+    | .error err => throw (IO.userError s!"Invalid runtimeManifestJson: {err}")
+  ensure ((parsedManifest.getObjValAs? String "contentId").toOption == some bundle.runtimeContentId)
+    "Expected runtimeManifestJson.contentId to match runtimeContentId"
+
 end Verso.VersoBlueprintTests.BlueprintWidget

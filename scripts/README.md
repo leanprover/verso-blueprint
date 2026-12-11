@@ -37,8 +37,9 @@ Use the shell wrappers for day-to-day maintenance:
   Rebuild and validate local test-blueprint fixtures.
 - `./scripts/check-widget-vscode.sh`
   Run an isolated VS Code + Lean 4 Infoview smoke check for the live
-  `BlueprintGraph` widget (or pass `--interactive` to open a VS Code window
-  with the workspace's Lake artifact-cache environment pre-wired).
+  Blueprint Graph and (`--check-preview`) `VersoCast` Blueprint Preview widget
+  (or pass `--interactive` to open a VS Code window with the workspace's Lake
+  artifact-cache environment pre-wired).
 
 Use the Python CLIs when you need selection, status, lifecycle, or worktree
 operations:

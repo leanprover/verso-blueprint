@@ -31,6 +31,9 @@ const WITH_LAKE_CACHE = join(PACKAGE_ROOT, "scripts", "with-blueprint-lake-cache
 const DEFAULT_FIXTURE_REL = join("tests", "VersoBlueprintTests", "BlueprintWidget.lean");
 const DEFAULT_INFORMAL_MARKER = ':::theorem "widget.test.informal"';
 const DEFAULT_FORMAL_MARKER = '@[blueprint "widget.test.formal"]';
+const DEFAULT_PREVIEW_FIXTURE_REL = join("tests", "VersoBlueprintTests", "BlueprintWidgetPreview.lean");
+const DEFAULT_PREVIEW_INFORMAL_MARKER = ':::theorem "widget.preview.main"';
+const DEFAULT_PREVIEW_FORMAL_MARKER = '@[blueprint "widget.preview.base"]';
 const PANEL_NODE_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.node";
 const PANEL_GRAPH_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.graph";
 const MANIFEST_REL_PATHS = [
@@ -55,6 +58,8 @@ Options:
   --click-node SUBSTR            Click the rendered SVG node whose title contains SUBSTR
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
   --expect-jump-tab FILENAME     Assert clicking --click-node opens/switches to editor tab FILENAME
+  --check-preview                Assert the live VersoCast Blueprint Preview panel renders (article, blocks, math, debug toggle, double-click reveal)
+  --expect-preview-text SUBSTR   Assert the rendered Cast preview article text contains SUBSTR (repeatable; implies --check-preview)
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
   --no-warnings                  Fail if any p.warning banner is rendered (even when no manifest exists on disk)
   --allow-warnings               Do not fail on p.warning banners rendered in the Infoview
@@ -118,18 +123,22 @@ export function parseLineRange(raw, flag) {
   throw new UsageError(`${flag} expects N or MIN-MAX, got: ${raw}`);
 }
 
-export function resolveDefaultFixtureSpec(filePath) {
+export function resolveDefaultFixtureSpec(
+  filePath,
+  informalMarker = DEFAULT_INFORMAL_MARKER,
+  formalMarker = DEFAULT_FORMAL_MARKER,
+) {
   if (!existsSync(filePath)) {
     throw new PreflightError(`Default fixture file does not exist: ${filePath}`);
   }
   const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
-  const informalIdx = lines.findIndex((line) => line.includes(DEFAULT_INFORMAL_MARKER));
-  const formalIdx = lines.findIndex((line) => line.includes(DEFAULT_FORMAL_MARKER));
+  const informalIdx = lines.findIndex((line) => line.includes(informalMarker));
+  const formalIdx = lines.findIndex((line) => line.includes(formalMarker));
   if (informalIdx < 0) {
-    throw new PreflightError(`Missing default fixture marker ${DEFAULT_INFORMAL_MARKER} in ${filePath}`);
+    throw new PreflightError(`Missing default fixture marker ${informalMarker} in ${filePath}`);
   }
   if (formalIdx < 0) {
-    throw new PreflightError(`Missing default fixture marker ${DEFAULT_FORMAL_MARKER} in ${filePath}`);
+    throw new PreflightError(`Missing default fixture marker ${formalMarker} in ${filePath}`);
   }
   return {
     startLine: informalIdx + 1,
@@ -147,6 +156,8 @@ export function parseArgs(argv) {
     clickNode: null,
     expectJumpLine: null,
     expectJumpTab: null,
+    checkPreview: false,
+    expectPreviewTexts: [],
     checkHops: true,
     noCheckHopsExplicit: false,
     noWarnings: false,
@@ -201,6 +212,13 @@ export function parseArgs(argv) {
       case "--expect-jump-tab":
         opts.expectJumpTab = nextValue(i++, arg);
         break;
+      case "--check-preview":
+        opts.checkPreview = true;
+        break;
+      case "--expect-preview-text":
+        opts.checkPreview = true;
+        opts.expectPreviewTexts.push(nextValue(i++, arg));
+        break;
       case "--no-check-hops":
         opts.checkHops = false;
         opts.noCheckHopsExplicit = true;
@@ -250,6 +268,7 @@ export function parseArgs(argv) {
     if (opts.clickNode !== null) forbidden.push("--click-node");
     if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
     if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
+    if (opts.checkPreview) forbidden.push("--check-preview");
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
     if (opts.noWarnings) forbidden.push("--no-warnings");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
@@ -269,16 +288,41 @@ export function parseArgs(argv) {
   opts.workspace = resolve(opts.workspace ?? PACKAGE_ROOT);
 
   if (usingDefaultFixture) {
-    opts.file = join(opts.workspace, DEFAULT_FIXTURE_REL);
-    const fixtureSpec = resolveDefaultFixtureSpec(opts.file);
-    opts.line ??= fixtureSpec.startLine;
-    if (!opts.interactive && opts.expectNodes.length === 0) {
-      opts.expectNodes = ["widget.test.formal", "widget.test.informal"];
-    }
-    if (!opts.interactive && opts.clickNode === null) {
-      opts.clickNode = "widget.test.formal";
-      if (opts.expectJumpLine === null && opts.expectJumpTab === null) {
-        opts.expectJumpLine = fixtureSpec.jumpRange;
+    if (opts.checkPreview) {
+      opts.file = join(opts.workspace, DEFAULT_PREVIEW_FIXTURE_REL);
+      const fixtureSpec = resolveDefaultFixtureSpec(
+        opts.file,
+        DEFAULT_PREVIEW_INFORMAL_MARKER,
+        DEFAULT_PREVIEW_FORMAL_MARKER,
+      );
+      opts.line ??= fixtureSpec.startLine;
+      if (!opts.interactive && opts.expectNodes.length === 0) {
+        opts.expectNodes = ["widget.preview.base", "widget.preview.main"];
+      }
+      if (!opts.interactive && opts.expectPreviewTexts.length === 0) {
+        opts.expectPreviewTexts = [
+          "live Cast preview property",
+          "Immediate from the base formalization",
+        ];
+      }
+      if (!opts.interactive && opts.clickNode === null) {
+        opts.clickNode = "widget.preview.base";
+        if (opts.expectJumpLine === null && opts.expectJumpTab === null) {
+          opts.expectJumpLine = fixtureSpec.jumpRange;
+        }
+      }
+    } else {
+      opts.file = join(opts.workspace, DEFAULT_FIXTURE_REL);
+      const fixtureSpec = resolveDefaultFixtureSpec(opts.file);
+      opts.line ??= fixtureSpec.startLine;
+      if (!opts.interactive && opts.expectNodes.length === 0) {
+        opts.expectNodes = ["widget.test.formal", "widget.test.informal"];
+      }
+      if (!opts.interactive && opts.clickNode === null) {
+        opts.clickNode = "widget.test.formal";
+        if (opts.expectJumpLine === null && opts.expectJumpTab === null) {
+          opts.expectJumpLine = fixtureSpec.jumpRange;
+        }
       }
     }
   } else {
@@ -1253,6 +1297,175 @@ export async function main(argv = process.argv.slice(2)) {
             : s.nodes.length > 0) && hasExpectedNodes(s),
         `returned to initial 2-hop count (${initial.nodes.length}) with expected nodes`
       );
+    }
+
+    if (opts.checkPreview) {
+      assertLauncherRunning(launcher.state, "cast preview");
+      const readPreviewState = () =>
+        infoview.eval(
+          `(() => {
+            const panel = document.querySelector('.vbp-live-preview-panel');
+            const article = panel?.querySelector('[data-cast-preview] article');
+            const status = panel?.querySelector('[data-cast-preview-shell] [role="status"]')?.textContent?.trim() ?? '';
+            const bpLabels = [...(article?.querySelectorAll('[data-bp-label]') ?? [])].map(
+              el => el.getAttribute('data-bp-label')
+            );
+            const mathCount = article?.querySelectorAll('math').length ?? 0;
+            const focusedBlocks = [...(article?.querySelectorAll('.vir-verso-block-focused') ?? [])].map(
+              el => el.getAttribute('data-verso-block') ?? ''
+            );
+            const headings = [...(article?.querySelectorAll('[data-verso-block$="-heading"]:not([data-verso-block="part-root-heading"])') ?? [])].map(
+              el => ({ path: el.getAttribute('data-verso-block') ?? '', text: el.textContent?.trim() ?? '' })
+            );
+            const hasDebugPanel = Boolean(panel?.querySelector('[data-verso-debug-panel]'));
+            return {
+              hasPanel: Boolean(panel),
+              hasArticle: Boolean(article),
+              status,
+              text: article?.innerText ?? '',
+              bpLabels,
+              mathCount,
+              focusedBlocks,
+              headings,
+              hasDebugPanel,
+            };
+          })()`,
+          context
+        );
+
+      let preview = null;
+      const previewDeadline = performance.now() + Math.min(30000, remainingMs(deadlineMs));
+      while (performance.now() < previewDeadline) {
+        assertLauncherRunning(launcher.state, "cast preview poll");
+        preview = await readPreviewState();
+        if (preview.hasArticle && preview.text.trim().length > 0 && preview.status === "") break;
+        await sleep(250);
+      }
+      log("Cast preview state:", JSON.stringify({
+        hasPanel: preview?.hasPanel,
+        hasArticle: preview?.hasArticle,
+        status: preview?.status,
+        bpLabels: preview?.bpLabels,
+        mathCount: preview?.mathCount,
+        focusedBlocks: preview?.focusedBlocks,
+        headings: preview?.headings,
+        textSample: preview?.text?.slice(0, 200),
+      }));
+      assert.ok(preview?.hasPanel, "expected .vbp-live-preview-panel to render for Manual document");
+      assert.ok(preview?.hasArticle, "expected Cast preview <article> to render");
+      assert.equal(preview.status, "", `expected preview status to settle, got: ${preview.status}`);
+      if (opts.usingDefaultFixture) {
+        assert.ok(
+          preview.mathCount >= 3,
+          `expected >= 3 rendered KaTeX MathML formulas in default preview fixture, got ${preview.mathCount}`,
+        );
+        assert.ok(
+          preview.focusedBlocks.length > 0,
+          `expected cursor-followed block outline (.vir-verso-block-focused) in default preview fixture`,
+        );
+        assert.ok(
+          !preview.text.includes("[block extension:"),
+          `expected all Blueprint directives in default preview fixture to have dedicated renderers, got: ${preview.text}`,
+        );
+      }
+      for (const expectedText of opts.expectPreviewTexts) {
+        assert.ok(
+          preview.text.includes(expectedText),
+          `expected Cast preview text to include ${JSON.stringify(expectedText)}, got: ${JSON.stringify(preview.text.slice(0, 400))}`
+        );
+      }
+
+      // Toggle Debug checkbox and verify VersoCast.Debug timing panel mounts.
+      const toggledDebug = await infoview.eval(
+        `(() => {
+          const label = [...document.querySelectorAll('.vbp-live-preview-panel [data-cast-preview-shell] label')].find(
+            el => el.textContent?.trim() === 'Debug'
+          );
+          const input = label?.querySelector('input');
+          if (!input) return false;
+          input.click();
+          return true;
+        })()`,
+        context
+      );
+      assert.ok(toggledDebug, "toggled Cast preview Debug checkbox");
+      let debugMounted = false;
+      for (let i = 0; i < 20; i++) {
+        await sleep(150);
+        const cur = await readPreviewState();
+        if (cur.hasDebugPanel) {
+          debugMounted = true;
+          break;
+        }
+      }
+      assert.ok(debugMounted, "expected [data-verso-debug-panel] to mount when Debug is toggled on");
+      // Toggle Debug back off before screenshot so the document stays clearly visible.
+      await infoview.eval(
+        `(() => {
+          const label = [...document.querySelectorAll('.vbp-live-preview-panel [data-cast-preview-shell] label')].find(
+            el => el.textContent?.trim() === 'Debug'
+          );
+          label?.querySelector('input')?.click();
+        })()`,
+        context
+      );
+      await sleep(200);
+
+      // Verify double-click on a secondary heading reveals its exact source line in the editor.
+      if (opts.usingDefaultFixture) {
+        assert.ok(
+          preview.headings.some((h) => h.text === "Secondary Section"),
+          `expected default preview fixture to render 'Secondary Section' heading, got: ${JSON.stringify(preview.headings)}`,
+        );
+      }
+      if (opts.usingDefaultFixture || preview.headings.length > 0) {
+        const readSel = () =>
+          workbench.eval("document.getElementById('status.editor.selection')?.innerText ?? ''");
+        const beforeDbl = await readSel();
+        const targetHeading = opts.usingDefaultFixture ? "Secondary Section" : null;
+        const headingText = await infoview.eval(
+          `(() => {
+            const target = ${JSON.stringify(targetHeading)};
+            const nodes = [...document.querySelectorAll('.vbp-live-preview-panel article [data-verso-block$="-heading"]:not([data-verso-block="part-root-heading"])')];
+            const node = target ? nodes.find(el => (el.textContent?.trim() ?? '') === target) : nodes[0];
+            if (!node) return '';
+            node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+            return node.textContent?.trim() ?? '';
+          })()`,
+          context
+        );
+        const sourceLines = readFileSync(opts.file, "utf8").split(/\r?\n/);
+        const expectedHeadingLine =
+          sourceLines.findIndex(
+            (line) => /^#+\s+/.test(line) && line.replace(/^#+\s+/, "").trim() === headingText,
+          ) + 1;
+        if (opts.usingDefaultFixture) {
+          assert.equal(headingText, "Secondary Section", "expected to dispatch double-click on 'Secondary Section'");
+          assert.ok(expectedHeadingLine > 0, `expected '# Secondary Section' heading in ${opts.file}`);
+        }
+        let afterDbl = beforeDbl;
+        for (let i = 0; i < 40; i++) {
+          await sleep(150);
+          afterDbl = await readSel();
+          if (expectedHeadingLine > 0 ? afterDbl.startsWith(`Ln ${expectedHeadingLine},`) : afterDbl !== beforeDbl) {
+            break;
+          }
+        }
+        log(`Cast preview double-click '${headingText}': ${beforeDbl} -> ${afterDbl}`);
+        if (expectedHeadingLine > 0) {
+          assert.match(
+            afterDbl,
+            new RegExp(`^Ln ${expectedHeadingLine},`),
+            `double-clicking Cast preview heading '${headingText}' expected Ln ${expectedHeadingLine}, got '${afterDbl}'`,
+          );
+        } else {
+          assert.notEqual(
+            afterDbl,
+            beforeDbl,
+            `double-clicking Cast preview heading '${headingText}' did not move editor selection (stayed at '${beforeDbl}')`
+          );
+        }
+      }
     }
 
     if (opts.clickNode !== null) {

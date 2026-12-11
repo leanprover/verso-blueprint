@@ -29,6 +29,8 @@
     "build:types": "tsc -p tsconfig.types.json",
     "build:react-host": "node scripts/build-react-host.mjs",
     "check:react-host": "node scripts/build-react-host.mjs --check",
+    "build:widget-host": "node scripts/build-widget-host.mjs",
+    "check:widget-host": "node scripts/build-widget-host.mjs --check",
     "docs": "node scripts/generate-jsdoc-type-names.mjs && rm -rf _out/jsdoc-api && jsdoc -c jsdoc.json",
     "check:docs": "node scripts/generate-jsdoc-type-names.mjs --check && node scripts/check-js-api-docs.mjs",
     "check:types": "node scripts/check-js-api-types.mjs && tsc -p tests/types/tsconfig.json"
