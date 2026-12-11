@@ -78,9 +78,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
   let nested : Doc.Block Genre.Manual := .blockquote #[
     .other (Informal.Block.informal occurrence) #[.para #[.text "Nested proof"]]
   ]
-  let custom : Doc.Block Genre.Manual :=
-    .other (Informal.Commands.Block.graph { graphModel := some {} }) #[]
-  let (traversed, state) ← Informal.traverseManualBlocks #[nested, custom]
+  let (traversed, state) ← Informal.traverseManualBlocks #[nested]
     (model.withExtensions extension_impls%)
   let .blockquote #[.other container #[.para #[.text "Nested proof"]]] := traversed[0]!
     | throw <| IO.userError "Traversal changed nested document structure"
@@ -92,10 +90,6 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
       resolved.foldProofBlock && resolved.sourceLocation == occurrence.sourceLocation &&
       resolved.isProof && resolved.tags.contains "late" do
     throw <| IO.userError "Shared rendering data lost occurrence settings or late metadata"
-  for entry in Informal.GraphApi.cachedEntries state do
-    let .ok entry := entry | throw <| IO.userError "Invalid cached graph"
-    unless entry.data.nodes.isEmpty do
-      throw <| IO.userError "The project model replaced an explicitly supplied empty graph"
 
   -- Saved traversal data is sufficient for rendering; no recapture or AST repair is needed.
   let .ok restored := fromJson? (α := Verso.Genre.Manual.TraverseState) (toJson state)

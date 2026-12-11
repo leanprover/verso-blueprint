@@ -59,8 +59,6 @@ structure RequirementRow where
   key : RequirementKey
   prerequisites : Array RequirementKey
   status : Status
-  /-- Whether this requirement is an ordinary native declaration check. -/
-  ordinaryNative : Bool := false
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Semantic relation endpoints needed by the walk, including off-site links. -/
@@ -111,60 +109,6 @@ def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run
     if rank < currentRank.getD actionableStages.size then
       stages := stages.insert realization.node stage
   return stages
-
-/-- Require exactly one native action for each pending ordinary declaration check,
-including off-site checks. Each action needs its realization anchor and an
-acyclic, completed prerequisite closure. -/
-def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit := do
-  let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
-    let .declaration realization _ := key.subject
-      | throw s!"finishNative action must name a declaration requirement: {(toJson key).compress}"
-    unless realization.role == key.name && actionableStages.contains key.name.toString do
-      throw s!"finishNative action must match its declaration's native role: {(toJson key).compress}"
-    return realization
-  let mut requirements : Std.HashMap RequirementKey RequirementRow := {}
-  for row in snapshot.requirements do
-    if requirements.contains row.key then
-      throw s!"duplicate frontier requirement {(toJson row.key).compress}"
-    requirements := requirements.insert row.key row
-  let rec verifyCompleteChain (fuel : Nat) (marks : Std.HashMap RequirementKey Bool)
-      (key : RequirementKey) : Except String (Std.HashMap RequirementKey Bool) := do
-    match marks[key]? with
-    | some true => return marks
-    | some false =>
-      throw s!"finishNative action prerequisite cycle through {(toJson key).compress}"
-    | none =>
-      let some req := requirements[key]?
-        | throw s!"finishNative action requires completed prerequisite {(toJson key).compress}"
-      unless req.status == .complete do
-        throw s!"finishNative action requires completed prerequisite {(toJson key).compress}"
-      match fuel with
-      | 0 => throw s!"finishNative action prerequisite cycle through {(toJson key).compress}"
-      | fuel + 1 =>
-        let mut marks := marks.insert key false
-        for prereq in req.prerequisites do
-          marks ← verifyCompleteChain fuel marks prereq
-        return marks.insert key true
-  let mut seenNative : Std.HashSet RequirementKey := {}
-  let mut marks : Std.HashMap RequirementKey Bool := {}
-  for row in snapshot.actions do
-    let .finishNative key := row.action | continue
-    if seenNative.contains key then
-      throw s!"duplicate finishNative action for requirement: {(toJson key).compress}"
-    let realization ← nativeRealization key
-    unless row.anchors.contains realization do
-      throw s!"finishNative action lacks its declaration's realization anchor: {(toJson key).compress}"
-    let some req := requirements[key]?.filter (fun req => req.status == .pending && req.ordinaryNative)
-      | throw s!"finishNative action requires an existing pending requirement for an ordinary native declaration: {(toJson key).compress}"
-    marks := marks.insert key false
-    for prereq in req.prerequisites do
-      marks ← verifyCompleteChain requirements.size marks prereq
-    marks := marks.erase key
-    seenNative := seenNative.insert key
-  for row in snapshot.requirements do
-    if row.ordinaryNative && row.status == .pending && !seenNative.contains row.key then
-      discard <| nativeRealization row.key
-      throw s!"missing finishNative action for pending ordinary requirement: {(toJson row.key).compress}"
 
 /-- The CLI joins these identities after decoding the manifest. Reject names
 whose display encoding would redirect the join to another typed identity. -/
@@ -253,7 +197,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
     let result := r.resultForRequirement req.key
     let ordinaryNative := ordinary.contains req.key
     requirements := requirements.push {
-      key := req.key, prerequisites := req.prerequisites, status := result.status, ordinaryNative }
+      key := req.key, prerequisites := req.prerequisites, status := result.status }
     if let .declaration key _ := req.key.subject then
       -- A pending native contract has an available provider and every direct
       -- prerequisite is closure-complete. Otherwise the Registry returns blocked.

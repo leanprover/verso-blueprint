@@ -14,9 +14,10 @@ Public graph-data helpers.
 
 `Informal.Graph` owns semantic `GraphModel`, immutable finished `GraphData`, and
 the environment builder. This module adds the traversal-state bridge: graph
-blocks cache model selection and render options. Manifest preparation and plain
-page rendering call `finishData` after traversal completes. Preview-enabled page
-rendering reuses the prepared graphs after resource references are finalized.
+blocks cache their render options and resolve the shared captured project model
+when `finishData` or `cachedEntries` runs after traversal completes.
+Preview-enabled page rendering reuses the prepared graphs after resource
+references are finalized.
 -/
 
 namespace Informal.GraphApi
@@ -57,12 +58,9 @@ private def enrichGroup (state : TraverseState) (group : Informal.Graph.GroupMet
 private def hasTraversalNode (state : TraverseState) (label : Name) : Bool :=
   Informal.TraversalIndex.Nodes.hasRenderedOccurrence state label
 
-/-- Resolve a graph selection, diagnosing an uninitialized or malformed project model. -/
-def resolveModel (state : TraverseState) (model : Option Informal.Graph.GraphModel) :
-    Except String Informal.Graph.GraphModel :=
-  match model with
-  | some model => .ok model
-  | none => Informal.TraversalIndex.RenderOverviews.required state `graph
+/-- Resolve the captured project graph model, diagnosing an uninitialized or malformed overview. -/
+def projectModel (state : TraverseState) : Except String Informal.Graph.GraphModel :=
+  Informal.TraversalIndex.RenderOverviews.required state `graph
 
 private def hasPreviewCandidate (node : Informal.Graph.NodeData) : Bool :=
   node.previewKey.isSome
@@ -117,22 +115,20 @@ def finishDataForBlock
   finishData state (cacheKey id) model options
 
 /--
-Store graph block data during traversal.
+Store graph block render options during traversal.
 
-The traversal entry stores model selection and render options under the stable
-block key. Only custom graphs carry topology; project graphs resolve the shared
-model when `cachedEntries` finalizes them after traversal.
+The traversal entry stores render options under the stable block key; the shared
+project topology lives once in `RenderOverviews` and is resolved when
+`cachedEntries` finalizes graphs after traversal.
 -/
 def saveData
     (state : TraverseState)
     (id : Verso.Multi.InternalId)
-    (model : Option Informal.Graph.GraphModel)
     (options : Informal.Graph.GraphOptions) : TraverseState :=
   let key := cacheKey id
-  let cached : Informal.Graph.CachedGraphData := { model := model.map (·.canonicalize), options }
   state
     |> (fun state => Informal.TraversalIndex.Graphs.saveId state key id)
-    |> (fun state => Informal.TraversalIndex.Graphs.saveData state key cached)
+    |> (fun state => Informal.TraversalIndex.Graphs.saveData state key options)
 
 /--
 Decode every traversal-cached graph and finalize valid entries for public
@@ -145,14 +141,18 @@ boundary and its diagnostic context.
 def cachedEntries (state : TraverseState) (previewFor? : Option (Name → Option PreviewKey) := none) :
     Array (Except Informal.TraversalIndex.DecodeError
       (Informal.TraversalIndex.StoredEntry Informal.Graph.GraphData)) :=
-  Informal.TraversalIndex.Graphs.entries state |>.map fun
-    | .error err => .error err
-    | .ok stored =>
-        match resolveModel state stored.data.model with
-        | .error message => .error { canonicalName := stored.canonicalName, message }
-        | .ok model =>
-            match finishData state stored.canonicalName model stored.data.options previewFor? with
-            | .error message => .error { canonicalName := stored.canonicalName, message }
-            | .ok data => .ok { canonicalName := stored.canonicalName, data }
+  let entries := Informal.TraversalIndex.Graphs.entries state
+  if entries.isEmpty then #[]
+  else
+    let resolvedModel := projectModel state
+    entries.map fun
+      | .error err => .error err
+      | .ok stored =>
+          match resolvedModel with
+          | .error message => .error { canonicalName := stored.canonicalName, message }
+          | .ok model =>
+              match finishData state stored.canonicalName model stored.data previewFor? with
+              | .error message => .error { canonicalName := stored.canonicalName, message }
+              | .ok data => .ok { canonicalName := stored.canonicalName, data }
 
 end Informal.GraphApi

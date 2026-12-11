@@ -197,9 +197,7 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
   monadLift <| do
     let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
     -- Graph blocks register during traversal, including graphs introduced by grafts.
-    let needsGraph := (TraversalIndex.Graphs.entries traversal).any fun
-      | .ok entry => entry.data.model.isNone
-      | .error _ => false
+    let needsGraph := (TraversalIndex.Graphs.entries traversal).any (·.isOk)
     let traversal := match snapshot?, needsGraph with
       | some snapshot, true =>
         let roots := snapshot.registry.nodes.map Realizations.Node.label

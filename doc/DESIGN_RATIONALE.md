@@ -354,9 +354,9 @@ The same flow can be read as four contracts:
    occurrence selection remain traversal responsibilities. Captured nodes without
    a rendered occurrence keep their authored labels as preview titles rather than
    acquiring synthetic numbered headings. The model's captured
-   graph and summary live in `RenderOverviews`, and custom overview blocks can
-   select their own explicitly supplied data. Graph occurrences store only their
-   selection and options, resolving the shared project topology at finalization.
+   graph and summary live in `RenderOverviews`, while summary blocks can still
+   supply custom data. Graph occurrences store only their render options,
+   resolving the shared project topology at finalization.
    Overview commands do not build and discard a second project model.
 
    `RenderingResolution` supplies pure queries over these stores. `occurrence`
@@ -492,7 +492,7 @@ that owner.
 | External Lean declaration snapshots | Elaboration / declaration snapshot registration | `ExternalRef` records on semantic nodes, enriched with presence/status/source/render data | block renderers, code-summary badges, summary, graph, manifest |
 | Numbering, hrefs, anchors, preview keys, and placement folding policy | Traversal | `TraverseState` and `TraversalIndex` domains, projected into semantic preview entries where rendering needs them | page rendering, preview manifest, browser triggers |
 | Statement/proof preview source blocks | Traversal | `TraversalIndex.TraversalPreviews` | manifest/cache emission, same-document manual grafts |
-| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus occurrence selection/options in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
+| Public graph data | Elaboration plus completed traversal | shared captured `Informal.Graph.GraphModel` plus per-occurrence `GraphOptions` in `TraversalIndex.Graphs`, then topology-finalized once through `Informal.GraphApi.finishData` into private-constructor `GraphData`; manifest emission subsequently resolves preview candidates against the artifact index without reopening topology | graph command rendering, browser runtime, custom graph consumers |
 | Lean code preview fragments | Traversal | `TraversalIndex.LeanCodePreviews` | Lean links, manifest/cache emission |
 | Rendered preview bodies | Preview-data emission | `blueprint-html-cache.json` | browser runtime, Slides, custom generated consumers |
 | Semantic preview/catalog entries | Preview-data emission | `blueprint-manifest.json` | browser runtime, Slides, audit/custom UIs |
@@ -510,13 +510,15 @@ Graph topology follows the same ownership rule. Before traversal completes,
 `statementUses`, `proofUses`, and `parent`; `groupMetadata` has no child list.
 Selection, filtering, and live/disk overlay happen only on this semantic type.
 `GraphModel.mergePreferLeft` selects one complete node record per label, and
-the traversal cache stores only that model plus render options.
+the traversal cache stores only per-block render options while the shared project
+model lives once in `RenderOverviews`.
 
 ```mermaid
 flowchart LR
   environment["Environment.State"] --> model["GraphModel<br/>authoritative nodes + group metadata"]
-  model --> cache["Traversal cache<br/>model + options"]
-  cache --> finish["GraphApi.finishData"]
+  model --> overview["RenderOverviews<br/>shared project model"]
+  cache["Traversal cache<br/>block options"] --> finish["GraphApi.finishData"]
+  overview --> finish
   finish --> data["GraphData<br/>derived edges + groups + variants"]
   data --> page["Page JSON"]
   data --> previewRefs["Preview artifact<br/>reference resolution"]

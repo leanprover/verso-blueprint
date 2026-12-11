@@ -108,7 +108,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 32,
+  vbpInternalSchemaVersion: 33,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
@@ -123,7 +123,7 @@ const manifestFile: BlueprintManifestFile = {
     }],
     requirements: [{
       key: { subject: { realization: { key: leanKey } }, name: "coverage" },
-      prerequisites: [], status: "pending", ordinaryNative: false,
+      prerequisites: [], status: "pending",
     }],
     relations: [{ key: { project: "P", name: "formalize" }, kind: "formalization", source: [proseKey], target: [leanKey], standing: "complete" }],
     actions: [{ anchors: [proseKey], action: { createTarget: {

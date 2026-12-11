@@ -312,14 +312,6 @@
     }
   }
 
-  function readBehaviorSource(behaviorSource) {
-    if (typeof behaviorSource === "function") {
-      const behavior = behaviorSource();
-      return behavior && typeof behavior === "object" ? behavior : null;
-    }
-    return behaviorSource && typeof behaviorSource === "object" ? behaviorSource : null;
-  }
-
   export const graphRuntimeCore = {
     debounce,
     normalizeGraphOptions,
