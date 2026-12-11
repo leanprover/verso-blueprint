@@ -35,9 +35,9 @@ structure HostBridge where
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
-  /-- `loadManifestNode(label)` -> `Promise<BlueprintManifestNode | null>`. Optional:
-  without it, realization popups say a document's text could not be loaded. -/
-  loadManifestNode? : Option (Js.Function1 Js.String (Js.Promise Js.Any))
+  /-- `loadDocumentText(file)` -> `Promise<string | null>`: a captured document's text,
+  from its file under `-verso-data/documents/`. -/
+  loadDocumentText : Js.Function1 Js.String (Js.Promise Js.Any)
 
 def jsStr (s : String) : RuntimeM Js.String :=
   JsValue.ofString s
@@ -189,7 +189,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
-    loadManifestNode? := ← jsFnField? (toAny obj) "loadManifestNode"
+    loadDocumentText := ← getFn "loadDocumentText"
   }
 
 def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)

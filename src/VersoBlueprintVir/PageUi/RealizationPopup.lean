@@ -59,42 +59,20 @@ private def fillPreviewSlots (bridge : HostBridge) (root : @& Element) : DomM Un
       (fun res => do fill (← if ← jsBoolField res "ok" then jsStringField res "html" else pure ""))
       (fill "")
 
-/-- The text of document `index` (as written in the page) of realization `slug` in a
-manifest row, if captured. -/
-private def documentText? (row : Js.Any) (slug index : String) : DomM (Option String) := do
-  if !(← jsIsPresent row) then return none
-  let some display ← jsFieldOpt row "realizations" | return none
-  let some realizations ← jsFieldOpt display "realizations" | return none
-  let some realizations ← jsAsArray? realizations | return none
-  for realization in ← realizations.toLeanArray do
-    if (← jsStringField realization "slug") == slug then
-      let some documents ← jsFieldOpt realization "documents" | return none
-      let some documents ← jsAsArray? documents | return none
-      let documents ← documents.toLeanArray
-      for h : j in [:documents.size] do
-        if toString j == index then
-          let text ← jsStringField documents[j] "text"
-          return if text.isEmpty then none else some text
-      return none
-  return none
-
-/-- Fill each document under `root` with its text, from its node's manifest row. -/
+/-- Fill each document under `root` with its text, from its own file. -/
 private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit := do
-  for pre in ← querySelAllArray root "pre[data-bp-document-slug]" do
-    let node ← getAttr pre "data-bp-document-node"
-    let slug ← getAttr pre "data-bp-document-slug"
-    let index ← getAttr pre "data-bp-document-index"
+  for pre in ← querySelAllArray root "pre[data-bp-document-file]" do
     setText pre "Loading…"
     let missing := "This document's text could not be loaded."
-    let some load := bridge.loadManifestNode? | setText pre missing
-    let onLoaded (row : Js.Any) : DomM Unit := do
-      match ← documentText? row slug index with
+    let onLoaded (text : Js.Any) : DomM Unit := do
+      match ← jsAsString? text with
       | some text =>
         -- Code keeps the code font; prose documents restyle it (`bp_comparison_document_prose`).
         clearChildren pre
         let _ ← pre.appendChild (← createEl (← Document.current) "code" "" (some text))
       | none => setText pre missing
-    onSettled (← Js.Function.call load (← jsStr node)) onLoaded fun _ => setText pre missing
+    let file ← getAttr pre "data-bp-document-file"
+    onSettled (← Js.Function.call bridge.loadDocumentText (← jsStr file)) onLoaded fun _ => setText pre missing
 
 private structure PopupView where
   panel : Element

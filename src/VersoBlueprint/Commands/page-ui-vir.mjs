@@ -1,5 +1,5 @@
 import { getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { escapeHtml, requireBlueprintDataApi } from "./preview-runtime-base.mjs";
+import { escapeHtml } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 
@@ -12,6 +12,8 @@ import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-rende
 let activePreview = null;
 let mountPromise = null;
 let mountGeneration = 0;
+// Captured document text, one content-addressed file each (`RealizationsSection.documentsSubdir`).
+const DOCUMENTS_DIR = "documents";
 let mountedController = null;
 let mountedProgram = null;
 let bootstrapBound = false;
@@ -75,13 +77,9 @@ function buildHostBridge(preview) {
         hydrateRenderedPreview(root, opts);
       }
     },
-    loadManifestNode(label) {
-      return Promise.resolve().then(() => {
-        if (preview && typeof preview.loadManifestNode === "function") {
-          return preview.loadManifestNode(label);
-        }
-        return requireBlueprintDataApi(resolveOpts).loadManifestNode(label, resolveOpts);
-      }).catch(() => null);
+    loadDocumentText(file) {
+      const url = new URL("../" + DOCUMENTS_DIR + "/" + encodeURIComponent(file), import.meta.url);
+      return fetch(url).then(response => (response.ok ? response.text() : null)).catch(() => null);
     }
   };
 }

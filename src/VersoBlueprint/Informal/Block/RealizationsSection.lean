@@ -31,8 +31,8 @@ slot (`popupAnchors`), each a template beside a button whose id is its address,
 `bp-<kind>=<node>/<name>`. Anything that names a popup, in the hover previews or in
 another popup, is a `[data-bp-popup-opens]` opener. The page module
 `VersoBlueprintVir.PageUi.RealizationPopup` places a popup beside its opener and
-fills in the content: previews from the preview cache and documents from the node's
-manifest row.
+fills in the content: previews from the preview cache and documents from their own
+files (`documentFile`).
 -/
 
 namespace Informal.RealizationsSection
@@ -375,10 +375,18 @@ private def previewSlots (keys : List String) : Html :=
   Html.seq <| keys.toArray.map fun key =>
     .element "div" #[("class", "bp_comparison_preview"), ("data-bp-preview-slot", key)] .empty
 
-/-- A realization's documents. Their text stays in the manifest, which the page
-reads when the popup opens, so pages do not carry every document. -/
-private def documentFigures (address : Address) (documents : Array Document) : Html :=
-  Html.seq <| documents.mapIdx fun index document =>
+/-- Where captured document text is published, under `-verso-data/`. -/
+def documentsSubdir : String := "documents"
+
+/-- A captured document's file under `documentsSubdir`, named by its text's content
+hash, so a file several realizations share is written and fetched once. -/
+def documentFile (document : Document) : String :=
+  s!"{VersoBlueprint.DeclSnippet.contentRevisionHex document.text}.txt"
+
+/-- A realization's documents. Pages name each document's own file and load it when
+it first shows, so they neither carry every document nor fetch the manifest. -/
+private def documentFigures (documents : Array Document) : Html :=
+  Html.seq <| documents.map fun document =>
     -- Prose wraps; code keeps its lines and scrolls.
     let prose := [".txt", ".md", ".markdown", ".tex"].any fun (suffix : String) => document.name.endsWith suffix
     if document.text.isEmpty then
@@ -386,8 +394,7 @@ private def documentFigures (address : Address) (documents : Array Document) : H
     else {{
       <figure class={{if prose then "bp_comparison_document bp_comparison_document_prose" else "bp_comparison_document"}}>
         <figcaption>{{.text document.name}}</figcaption>
-        {{.element "pre" #[("data-bp-document-node", address.node), ("data-bp-document-slug", address.slug),
-          ("data-bp-document-index", toString index)] .empty}}
+        {{.element "pre" #[("data-bp-document-file", documentFile document)] .empty}}
       </figure>
     }}
 
@@ -398,7 +405,7 @@ same-named files can sit in different directories. -/
 private def sideContent (previews : Previews) (owner : String) (node : Node) (address : Address) : String × Html :=
   let documents (realization : Realization) :=
     (s!"documents:{realization.project}:{(Lean.toJson realization.documents).compress}",
-      documentFigures address realization.documents)
+      documentFigures realization.documents)
   match endpoint? owner node address with
   | none =>
     (s!"node:{address.node}",

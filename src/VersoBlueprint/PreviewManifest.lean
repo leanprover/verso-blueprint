@@ -3099,6 +3099,13 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
       IO.FS.createDirAll snippetDir
       for chunk in files.declSnippetChunks do
         IO.FS.writeFile (snippetDir / chunk.chunkName) chunk.json
+    let documentDir := dataDir / Informal.RealizationsSection.documentsSubdir
+    for node in files.manifest.nodes do
+      for realization in node.realizations.realizations do
+        for document in realization.documents do
+          unless document.text.isEmpty do
+            IO.FS.createDirAll documentDir
+            IO.FS.writeFile (documentDir / Informal.RealizationsSection.documentFile document) document.text
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint runtime modules" <|
     writeBlueprintRuntimeModules dataDir
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|

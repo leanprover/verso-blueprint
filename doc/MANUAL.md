@@ -208,8 +208,8 @@ selected, show one language at a time in the panel. A layer lists the links
 touching its realizations, then each realization's content under its name and
 status; realizations sharing one file and one status, such as a Rocq statement and
 proof, share one heading. Names and links open their popups. Switching is plain
-CSS, so it works before the page script loads; a layer's files load from the
-manifest the first time it shows. An address `#bp-view=<node>/<language>` opens
+CSS, so it works before the page script loads; a layer's files load the first time
+it shows, each from its own file under `-verso-data/documents/`. An address `#bp-view=<node>/<language>` opens
 the card on that layer. Informal text is the card itself, so it is no layer. Today a non-Lean layer shows whole captured files: realizations outside Lean
 cannot yet select part of a document.
 
