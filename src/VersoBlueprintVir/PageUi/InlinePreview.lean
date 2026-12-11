@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
+public import VersoBlueprintVir.DeclSnippet
 
 public section
 
@@ -98,6 +99,7 @@ private structure InlineCtx where
   updateTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
+  castStylesRef : RuntimeRef (Option VersoCast.Renderer.Styles)
 
 private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -171,6 +173,364 @@ private def InlineCtx.triggerInsidePanels (ctx : InlineCtx) (trigger : @& Elemen
     if ← elContains childSurf.panel trigger then return true
   return false
 
+private inductive EffectiveStatus where
+  | missing
+  | awaiting
+  | proved
+  | axiomLike
+  | incomplete (direct dependency hasAny : Bool)
+
+private def parseProvedStatus? (raw : Js.Any) : DomM (Option EffectiveStatus) := do
+  if !(← jsIsPresent raw) then return none
+  if let some sJs ← Js.cast? (target := Js.String) raw then
+    let s ← JsValue.toString sJs
+    match s with
+    | "missing" => return some .missing
+    | "proved" => return some .proved
+    | "axiomLike" => return some .axiomLike
+    | _ => return some (.incomplete false false false)
+  if let some info ← jsFieldOpt raw "incomplete" then
+    let knownSorry ← jsArrayItems (← jsField (JsHandleView.unsafeCast info) "knownSorry")
+    let mut direct := false
+    let mut dep := false
+    for item in knownSorry do
+      let origin ← jsStringField item "origin"
+      if origin == "direct" then direct := true
+      else if origin == "dependency" then dep := true
+    return some (.incomplete direct dep (!knownSorry.isEmpty))
+  return some (.incomplete false false false)
+
+private def mergeStatusConservative (left right : Option EffectiveStatus) : Option EffectiveStatus :=
+  match left, right with
+  | none, r => r
+  | l, none => l
+  | some .missing, _ | _, some .missing => some .missing
+  | some .axiomLike, _ | _, some .axiomLike => some .axiomLike
+  | some .proved, r => r
+  | l, some .proved => l
+  | some (.incomplete d1 p1 a1), some (.incomplete d2 p2 a2) =>
+    some (.incomplete (d1 || d2) (p1 || p2) (a1 || a2))
+  | some .awaiting, r => r
+  | l, some .awaiting => l
+
+private def badgeOfStatus (present : Bool) (status : EffectiveStatus) :
+    VersoBlueprint.Vir.DeclSnippet.DeclHeaderBadge :=
+  if !present then
+    { className := "bp_external_decl_missing", markSuffix := "missing", symbol := "!",
+      title := "a Lean declaration named here was not found" }
+  else
+    match status with
+    | .missing =>
+      { className := "bp_external_decl_missing", markSuffix := "missing", symbol := "!",
+        title := "a Lean declaration named here was not found" }
+    | .awaiting =>
+      { className := "bp_external_decl_awaiting", markSuffix := "awaiting", symbol := "…",
+        title := "the declaration awaits capture" }
+    | .proved =>
+      { className := "bp_external_decl_ok", markSuffix := "proved", symbol := "✓",
+        title := "complete: the Lean code checks, and so does everything it relies on" }
+    | .axiomLike =>
+      { className := "bp_external_decl_sorry", markSuffix := "axiom", symbol := "A",
+        title := "relies on an axiom-like declaration, so it is assumed rather than proved" }
+    | .incomplete direct dep hasAny =>
+      let headerText :=
+        if direct then "contains sorry"
+        else if dep then "depends on sorry"
+        else if hasAny then "sorry detected"
+        else "unverified"
+      { className := "bp_external_decl_sorry", markSuffix := "warning", symbol := "⚠",
+        title := s!"the Lean code is unfinished ({headerText})" }
+
+private def findExternalDeclObj? (manifestEntry : Js.Any) (canonical : String) : DomM (Option Js.Any) := do
+  let some codeData ← jsFieldOpt manifestEntry "codeData" | return none
+  let decls ← jsArrayItems (← jsField (JsHandleView.unsafeCast codeData) "externalDecls")
+  for d in decls do
+    if (← jsStringField d "canonical") == canonical then
+      return some d
+  return none
+
+private def readEffectiveBadge? (ownerEntry : Js.Any) (declObj? : Option Js.Any) (canonical : String) :
+    DomM (Option VersoBlueprint.Vir.DeclSnippet.DeclHeaderBadge) := do
+  let present ← match declObj? with
+    | some d => jsBoolFieldD d "present" true
+    | none => pure true
+  if !present then
+    return some (badgeOfStatus false .missing)
+  let mut hasCheck := false
+  let mut mergedCheck : Option EffectiveStatus := none
+  if let some codeData ← jsFieldOpt ownerEntry "codeData" then
+    let checks ← jsArrayItems (← jsField (JsHandleView.unsafeCast codeData) "externalChecks")
+    for pair in checks do
+      let items ← jsArrayItems pair
+      if h : items.size >= 2 then
+        let name ← match ← Js.cast? (target := Js.String) items[0] with
+          | some s => JsValue.toString s
+          | none => pure ""
+        if name == canonical then
+          hasCheck := true
+          let parsed ← parseProvedStatus? items[1]
+          mergedCheck := mergeStatusConservative mergedCheck parsed
+  let status : EffectiveStatus ←
+    if hasCheck then
+      pure (mergedCheck.getD (.incomplete false false false))
+    else
+      match declObj? with
+      | some d =>
+        let rawStatus ← jsField (JsHandleView.unsafeCast d) "provedStatus"
+        pure ((← parseProvedStatus? rawStatus).getD .awaiting)
+      | none =>
+        return none
+  return some (badgeOfStatus true status)
+
+private def readRenderErrorMessage? (declObj : Js.Any) (canonical : String) : DomM (Option String) := do
+  let raw? ← match ← jsFieldOpt declObj "renderError?" with
+    | some r => pure (some r)
+    | none => jsFieldOpt declObj "renderError"
+  let some raw := raw? | return none
+  if let some sJs ← Js.cast? (target := Js.String) raw then
+    return some (← JsValue.toString sJs)
+  if let some modUnavail ← jsFieldOpt raw "moduleUnavailable" then
+    if let some sJs ← Js.cast? (target := Js.String) modUnavail then
+      return some s!"module unavailable for {← JsValue.toString sJs}"
+    let d ← jsStringField modUnavail "decl"
+    if !d.isEmpty then return some s!"module unavailable for {d}"
+  if let some exc ← jsFieldOpt raw "exception" then
+    let d ← jsStringFieldD exc "decl" canonical
+    let msg ← jsStringField exc "message"
+    return some (if d.isEmpty then msg else s!"{d}: {msg}")
+  return some (if canonical.isEmpty then "render failed" else s!"module unavailable for {canonical}")
+
+private def readDeclOrigin? (manifestEntry : Js.Any) (declObj? : Option Js.Any) :
+    DomM (Option VersoBlueprint.Vir.DeclSnippet.DeclHeaderOrigin) := do
+  let mut origin := "source"
+  if let some d := declObj? then
+    if let some prov ← jsFieldOpt d "provenance" then
+      if let some outWs ← jsFieldOpt prov "outWorkspace" then
+        let modName ← jsStringField outWs "moduleName"
+        if !modName.isEmpty then origin := modName
+  if let some srcLoc ← jsFieldOpt manifestEntry "sourceLocation" then
+    if ← jsBoolField srcLoc "ok" then
+      if let some loc ← jsFieldOpt srcLoc "location" then
+        let href ← jsStringField loc "href"
+        let path ← jsStringField loc "path"
+        let modName ← jsStringField loc "moduleName"
+        let text := if !path.isEmpty then path else modName
+        if !text.isEmpty || !href.isEmpty then
+          return some { origin, text, href? := if href.isEmpty then none else some href }
+  if let some d := declObj? then
+    let href ← match ← jsFieldOpt d "sourceHref?" with
+      | some h => match ← Js.cast? (target := Js.String) h with | some s => JsValue.toString s | none => pure ""
+      | none => jsStringField d "sourceHref"
+    if !href.isEmpty then
+      return some { origin, text := origin, href? := some href }
+  return none
+
+private def readDeclSnippetLocator? (entry : Js.Any) : DomM (Option (Js.Any × String)) := do
+  let some locator ← jsFieldOpt entry "declSnippet" | return none
+  let chunkName ← jsStringField locator "chunkName"
+  let revision ← jsStringField locator "revision"
+  let recordKey ← jsStringField locator "recordKey"
+  if chunkName.isEmpty || revision.isEmpty || recordKey.isEmpty then return none
+  return some (locator, recordKey)
+
+private inductive PendingDeclItem where
+  | snippet (locator : Js.Any) (recordKey : String)
+      (badge? : Option VersoBlueprint.Vir.DeclSnippet.DeclHeaderBadge)
+      (origin? : Option VersoBlueprint.Vir.DeclSnippet.DeclHeaderOrigin)
+  | missing (written : String)
+  | renderError (written : String) (message : String) (sourceHref? : Option String)
+
+private def buildPendingDeclItem?
+    (ownerEntry : Js.Any) (codeEntry : Js.Any) (facetDecl? : Option Js.Any) :
+    DomM (Option PendingDeclItem) := do
+  if (← jsStringField codeEntry "targetKind") != "leanDecl" then return none
+  let canonical ← jsStringField codeEntry "label"
+  let declObj? ← match facetDecl? with
+    | some d => pure (some d)
+    | none => findExternalDeclObj? codeEntry canonical
+  let written ← match declObj? with
+    | some d => jsStringFieldD d "written" canonical
+    | none => pure canonical
+  if let some d := declObj? then
+    if !(← jsBoolFieldD d "present" true) then
+      return some (.missing written)
+    if let some errMsg ← readRenderErrorMessage? d canonical then
+      let href ← match ← jsFieldOpt d "sourceHref?" with
+        | some h => match ← Js.cast? (target := Js.String) h with | some s => JsValue.toString s | none => pure ""
+        | none => jsStringField d "sourceHref"
+      return some (.renderError written errMsg (if href.isEmpty then none else some href))
+  let some (locator, recordKey) ← readDeclSnippetLocator? codeEntry | return none
+  let badge? ← readEffectiveBadge? ownerEntry declObj? canonical
+  let origin? ← readDeclOrigin? codeEntry declObj?
+  return some (.snippet locator recordKey badge? origin?)
+
+private partial def resolvePendingItemsRec
+    (loadChunk : Js.Function2 Js.Any Js.Any (Js.Promise Js.Any))
+    (isCurrent : DomM Bool)
+    (items : Array PendingDeclItem)
+    (idx : Nat)
+    (acc : Array VersoBlueprint.Vir.DeclSnippet.DeclListSpec)
+    (onDone : Option (Array VersoBlueprint.Vir.DeclSnippet.DeclListSpec) → DomM Unit) : DomM Unit := do
+  if !(← isCurrent) then return ()
+  if h : idx < items.size then
+    match items[idx] with
+    | .missing written =>
+      resolvePendingItemsRec loadChunk isCurrent items (idx + 1) (acc.push (.missing written)) onDone
+    | .renderError written msg href? =>
+      resolvePendingItemsRec loadChunk isCurrent items (idx + 1)
+        (acc.push (.renderError written msg href?)) onDone
+    | .snippet locator recordKey badge? origin? =>
+      let chunkOpts ← Js.Object.empty
+      let chunkProm ← Js.Function.call2 loadChunk locator (toAny chunkOpts)
+      let onOk ← Js.Function.ofLeanVoid fun chunkRes => DomM.toRuntime do
+        if !(← isCurrent) then return ()
+        if (← jsBoolField chunkRes "ok") then
+          if let some handle ← jsFieldOpt chunkRes "value" then
+            resolvePendingItemsRec loadChunk isCurrent items (idx + 1)
+              (acc.push (.rendered handle recordKey badge? origin?)) onDone
+            return ()
+        onDone none
+      let onErr ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
+        if ← isCurrent then onDone none
+      let _ ← Js.Promise.thenVoidWithRejection chunkProm onOk onErr
+  else
+    onDone (some acc)
+
+private partial def collectCodeOnlyItemsRec
+    (loadManifest : Js.Function2 Js.String Js.Any (Js.Promise Js.Any))
+    (isCurrent : DomM Bool)
+    (manifestEntry : Js.Any)
+    (selfKey : String)
+    (codeKeys : Array String)
+    (idx : Nat)
+    (acc : Array PendingDeclItem)
+    (onDone : Option (Array PendingDeclItem) → DomM Unit) : DomM Unit := do
+  if !(← isCurrent) then return ()
+  if h : idx < codeKeys.size then
+    let codeKey := codeKeys[idx]
+    if codeKey.isEmpty || codeKey == selfKey then
+      onDone none
+      return ()
+    let emptyOpts ← Js.Object.empty
+    let prom ← Js.Function.call2 loadManifest (← jsStr codeKey) (toAny emptyOpts)
+    let onOk ← Js.Function.ofLeanVoid fun codeEntry => DomM.toRuntime do
+      if !(← isCurrent) then return ()
+      if !(← jsIsPresent codeEntry) then
+        onDone none
+        return ()
+      let canonical ← jsStringField codeEntry "label"
+      let facetDecl? ← findExternalDeclObj? manifestEntry canonical
+      match ← buildPendingDeclItem? manifestEntry codeEntry facetDecl? with
+      | some item =>
+        collectCodeOnlyItemsRec loadManifest isCurrent manifestEntry selfKey codeKeys
+          (idx + 1) (acc.push item) onDone
+      | none => onDone none
+    let onErr ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
+      if ← isCurrent then onDone none
+    let _ ← Js.Promise.thenVoidWithRejection prom onOk onErr
+  else
+    onDone (if acc.isEmpty then none else some acc)
+
+private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
+  match bridge.resolveMathComponent? with
+  | some fn =>
+    let undef := Js.erase (← Js.Nullable.null (α := Js.Any))
+    Js.Function.call fn undef
+  | none =>
+    return Js.erase (← Js.Nullable.null (α := Js.Any))
+
+private def tryResolveDeclReactPopup
+    (ctx : InlineCtx)
+    (lookupKey : String)
+    (isCurrent : DomM Bool)
+    (onReact : Lean.Vir.React.Node → DomM Unit)
+    (onFallback : DomM Unit) : DomM Unit := do
+  match ctx.bridge.loadManifestEntry?, ctx.bridge.loadDeclSnippetChunk? with
+  | some loadManifest, some loadChunk =>
+    let emptyOpts ← Js.Object.empty
+    let entryProm ← Js.Function.call2 loadManifest (← jsStr lookupKey) (toAny emptyOpts)
+    let renderPending (items : Array PendingDeclItem) : DomM Unit := do
+      resolvePendingItemsRec loadChunk isCurrent items 0 #[] fun specs? => do
+        if !(← isCurrent) then return ()
+        match specs? with
+        | some specs =>
+          let mathFn ← resolveMathComponent ctx.bridge
+          if let some node ← Lean.Vir.React.ReactM.run
+              (VersoBlueprint.Vir.DeclSnippet.renderDeclListFromSpecs?
+                ctx.castStylesRef specs mathFn) then
+            onReact node
+            return ()
+          onFallback
+        | none => onFallback
+    let onEntryOk ← Js.Function.ofLeanVoid fun entry => DomM.toRuntime do
+      if !(← isCurrent) then return ()
+      if !(← jsIsPresent entry) then
+        onFallback
+        return ()
+      let targetKind ← jsStringField entry "targetKind"
+      if targetKind == "leanDecl" then
+        match ← buildPendingDeclItem? entry entry none with
+        | some item => renderPending #[item]
+        | none => onFallback
+      else if ← jsBoolField entry "codeOnlyPreview" then
+        let rawKeys ← jsArrayItems (← jsField (JsHandleView.unsafeCast entry) "leanCodePreviewKeys")
+        let mut codeKeys : Array String := #[]
+        for rk in rawKeys do
+          if let some sJs ← Js.cast? (target := Js.String) rk then
+            codeKeys := codeKeys.push (← JsValue.toString sJs)
+        if codeKeys.isEmpty then
+          onFallback
+        else
+          collectCodeOnlyItemsRec loadManifest isCurrent entry lookupKey codeKeys 0 #[] fun items? => do
+            if !(← isCurrent) then return ()
+            match items? with
+            | some items => renderPending items
+            | none => onFallback
+      else
+        onFallback
+    let onEntryErr ← Js.Function.ofLeanVoid fun _ => DomM.toRuntime do
+      if ← isCurrent then onFallback
+    let _ ← Js.Promise.thenVoidWithRejection entryProm onEntryOk onEntryErr
+  | _, _ => onFallback
+
+private def applyBindingHighlight (panel : @& Element) (binding : String) (active : Bool) :
+    DomM Unit := do
+  if binding.isEmpty then return ()
+  let tokens ← querySelAllArray panel "[data-binding]"
+  for tok in tokens do
+    if (← getAttr tok "data-binding") == binding then
+      let cl ← tok.getClassList
+      if active then
+        cl.add (← jsStr "binding-hl")
+      else
+        cl.remove (← jsStr "binding-hl")
+
+private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit := do
+  scope.on panel "mouseover" fun ev => do
+    if let some target ← ev.targetOption then
+      if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
+        applyBindingHighlight panel (← getAttr tok "data-binding") true
+  scope.on panel "mouseout" fun ev => do
+    if let some target ← ev.targetOption then
+      if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
+        applyBindingHighlight panel (← getAttr tok "data-binding") false
+
+private def InlineCtx.showChildHtml (ctx : InlineCtx) (childSurface : PreviewSurface)
+    (trigger : Element) (key : String) (token : Nat) (html : String) : DomM Unit := do
+  let committed ← ctx.stateRef.modifyGet fun s =>
+    let (next, ok) := s.commitChildShow token
+    (ok, next)
+  if !committed then return ()
+  if html.isEmpty then
+    ctx.hideChild
+    return ()
+  cancelTimerRef ctx.mainHideTimerRef
+  cancelTimerRef ctx.childHideTimerRef
+  let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
+  let heading := if rawTitle.isEmpty then key else rawTitle
+  ctx.childActiveTriggerRef.set (some trigger)
+  let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {})
+
 private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   let some childSurface ← ctx.childSurfaceRef.get | return ()
   let key ← getAttrTrimmed trigger "data-bp-preview-id"
@@ -184,23 +544,70 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginChildShow
     (t, next)
-  ctx.bridge.resolvePreviewAsync lookupKey
-    (fun res => do
-      let html ← readResolvedPreviewHtml res
+  let isCurrent : DomM Bool := return (← ctx.stateRef.get).isChildRequestCurrent token
+  let fallbackHtml : DomM Unit :=
+    ctx.bridge.resolvePreviewAsync lookupKey
+      (fun res => do
+        let html ← readResolvedPreviewHtml res
+        if !(← isCurrent) then return ()
+        ctx.showChildHtml childSurface trigger key token html)
+      (do if ← isCurrent then ctx.hideChild)
+  tryResolveDeclReactPopup ctx lookupKey isCurrent
+    (onReact := fun node => do
       let committed ← ctx.stateRef.modifyGet fun s =>
         let (next, ok) := s.commitChildShow token
         (ok, next)
       if !committed then return ()
-      if html.isEmpty then
-        ctx.hideChild
-        return ()
       cancelTimerRef ctx.mainHideTimerRef
       cancelTimerRef ctx.childHideTimerRef
       let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
       let heading := if rawTitle.isEmpty then key else rawTitle
       ctx.childActiveTriggerRef.set (some trigger)
-      let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {}))
-    (do if (← ctx.stateRef.get).isChildRequestCurrent token then ctx.hideChild)
+      let _ ← childSurface.showReactNode heading node (some trigger) (some trigger) (some {}))
+    (onFallback := fallbackHtml)
+
+private def InlineCtx.commitMainAndRender (ctx : InlineCtx) (mainSurface : PreviewSurface)
+    (trigger : Element) (key : String) (token : Nat)
+    (renderBody : String → Bool → PanelBehavior → DomM Unit) : DomM Unit := do
+  let inPanel ← elContains mainSurface.panel trigger
+  let host? ←
+    if inPanel then
+      let prevKind := (← ctx.stateRef.get).hostKind
+      pure ((← ctx.activeHostRef.get).map fun h => (h, prevKind))
+    else
+      readInlinePreviewHost trigger mainSurface.panel
+  let hostKind := (host?.map (·.2)).getD ""
+  let nextBehavior : PanelBehavior := {}
+  let committed ← ctx.stateRef.modifyGet fun s =>
+    let (next, ok) := s.commitMainShow token key hostKind nextBehavior inPanel
+    (ok, next)
+  if !committed then return ()
+  cancelTimerRef ctx.mainHideTimerRef
+  let _ ← mainSurface.setBehavior nextBehavior
+  ctx.applyHostKind mainSurface.panel host?
+  let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
+  let heading := if rawTitle.isEmpty then key else rawTitle
+  renderBody heading inPanel nextBehavior
+
+private def InlineCtx.showMainHtml (ctx : InlineCtx) (mainSurface : PreviewSurface)
+    (trigger : Element) (key : String) (token : Nat) (html : String) : DomM Unit := do
+  if !(← ctx.stateRef.get).isMainRequestCurrent token then return ()
+  if html.isEmpty then
+    ctx.hideMain
+    return ()
+  ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
+    if inPanel then
+      lockPanelSizeToCurrentRect mainSurface.panel
+      ctx.activeTriggerRef.set none
+      mainSurface.replaceBody heading html (some trigger) (updateSource := true)
+      cancelTimerRef ctx.updateTimerRef
+      let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
+      ctx.updateTimerRef.set (some tok)
+    else
+      ctx.hideChild
+      clearPanelSizeLock mainSurface.panel
+      ctx.activeTriggerRef.set (some trigger)
+      let _ ← mainSurface.showContent heading html (some trigger) (some trigger) (some nextBehavior)
 
 private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   if ← ctx.triggerInsidePanels trigger then
@@ -219,44 +626,30 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginMainShow
     (t, next)
-  ctx.bridge.resolvePreviewAsync lookupKey
-    (fun res => do
-      let html ← readResolvedPreviewHtml res
-      if !(← ctx.stateRef.get).isMainRequestCurrent token then return ()
-      if html.isEmpty then
-        ctx.hideMain
-        return ()
-      let inPanel ← elContains mainSurface.panel trigger
-      let host? ←
+  let isCurrent : DomM Bool := return (← ctx.stateRef.get).isMainRequestCurrent token
+  let fallbackHtml : DomM Unit :=
+    ctx.bridge.resolvePreviewAsync lookupKey
+      (fun res => do
+        let html ← readResolvedPreviewHtml res
+        if !(← isCurrent) then return ()
+        ctx.showMainHtml mainSurface trigger key token html)
+      (do if ← isCurrent then ctx.hideMain)
+  tryResolveDeclReactPopup ctx lookupKey isCurrent
+    (onReact := fun node => do
+      ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
         if inPanel then
-          let prevKind := (← ctx.stateRef.get).hostKind
-          pure ((← ctx.activeHostRef.get).map fun h => (h, prevKind))
+          lockPanelSizeToCurrentRect mainSurface.panel
+          ctx.activeTriggerRef.set none
+          mainSurface.replaceBodyReact heading node (some trigger) (updateSource := true)
+          cancelTimerRef ctx.updateTimerRef
+          let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
+          ctx.updateTimerRef.set (some tok)
         else
-          readInlinePreviewHost trigger mainSurface.panel
-      let hostKind := (host?.map (·.2)).getD ""
-      let nextBehavior : PanelBehavior := {}
-      let committed ← ctx.stateRef.modifyGet fun s =>
-        let (next, ok) := s.commitMainShow token key hostKind nextBehavior inPanel
-        (ok, next)
-      if !committed then return ()
-      cancelTimerRef ctx.mainHideTimerRef
-      let _ ← mainSurface.setBehavior nextBehavior
-      ctx.applyHostKind mainSurface.panel host?
-      let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-      let heading := if rawTitle.isEmpty then key else rawTitle
-      if inPanel then
-        lockPanelSizeToCurrentRect mainSurface.panel
-        ctx.activeTriggerRef.set none
-        mainSurface.replaceBody heading html (some trigger) (updateSource := true)
-        cancelTimerRef ctx.updateTimerRef
-        let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
-        ctx.updateTimerRef.set (some tok)
-      else
-        ctx.hideChild
-        clearPanelSizeLock mainSurface.panel
-        ctx.activeTriggerRef.set (some trigger)
-        let _ ← mainSurface.showContent heading html (some trigger) (some trigger) (some nextBehavior))
-    (do if (← ctx.stateRef.get).isMainRequestCurrent token then ctx.hideMain)
+          ctx.hideChild
+          clearPanelSizeLock mainSurface.panel
+          ctx.activeTriggerRef.set (some trigger)
+          let _ ← mainSurface.showReactNode heading node (some trigger) (some trigger) (some nextBehavior))
+    (onFallback := fallbackHtml)
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
@@ -344,6 +737,7 @@ def mountInlinePreview
     updateTimerRef := ← RuntimeRef.new none
     mainSurfaceRef := ← RuntimeRef.new none
     childSurfaceRef := ← RuntimeRef.new none
+    castStylesRef := ← RuntimeRef.new none
   }
 
   let mainPanelEl ← getOrCreateInlinePanel "bp-inline-preview-panel" "bp_inline_preview_panel"
@@ -384,11 +778,14 @@ def mountInlinePreview
     ctx.cancelChildHide
   scope.on childSurface.panel "mouseleave" ctx.handleChildPanelLeave
   scope.on childSurface.panel "focusout" ctx.handleChildPanelLeave
+  bindPanelTokenHover scope mainSurface.panel
+  bindPanelTokenHover scope childSurface.panel
 
   let dispose : DomM Unit := do
     try
       ctx.hideMain
     finally
+      ctx.castStylesRef.set none
       scope.dispose
 
   return some {

@@ -161,7 +161,7 @@ Simple body.
         ref.kind == .induct &&
         ref.canonical == `Verso.VersoBlueprintTests.BlueprintInformal.LeanRefs.AttachedInductive &&
         ref.renderError?.isNone &&
-        (Informal.externalDeclHtmlLookup? env ref.canonical).isSome
+        (Informal.externalDeclSnippetLookup? env ref.canonical).isSome
       | _ => false
 
 /-- info: true -/

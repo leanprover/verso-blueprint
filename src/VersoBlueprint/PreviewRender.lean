@@ -189,11 +189,11 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
     pure { node with externalRefs, proofExternalRefs }
   let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
-  let externalDeclHtml ← checkedExternalDeclHtmlStore
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore
   let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
   let impls := TraversalIndex.withInitializer impls fun traverseState =>
     TraversalIndex.installRenderSources traverseState nodes docstringBlocks
-      projectPreludeChunks externalDeclHtml
+      projectPreludeChunks externalDeclSnippets
   monadLift <| do
     let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
     -- Graph blocks register during traversal, including graphs introduced by grafts.

@@ -88,7 +88,8 @@ private def renderLeanCodePreviewBody?
     Doc.Html.HtmlT Verso.Genre.Manual m (Option (Html × Informal.BlockCodeData)) := do
   let some panel ← ExtensionDecode.report? (RenderingResolution.codePanelByKey state key)
     | pure none
-  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+  let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state
+  let lookupSnippet := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state
   let (body, facts) ← match panel.preview.source with
     | .inlineBlocks _label blocks _sourceLocation =>
       pure (VersoBlueprint.Html.scopeIds (graftIdPrefix id) (← renderManualBlocks goB blocks), panel.facts)
@@ -96,9 +97,9 @@ private def renderLeanCodePreviewBody?
       let facetDecl :=
         (resolved.data.codeData.bind fun code =>
           code.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
-      let facetDecl := Informal.ExternalCode.withResolvedRenderError lookupHtml facetDecl
+      let facetDecl := Informal.ExternalCode.withResolvedRenderError hasSnippet facetDecl
       let body := Informal.ExternalCode.renderPreviewHtml #[facetDecl]
-        lookupHtml
+        lookupSnippet
         (Informal.Resolve.resolveInformalDeclHref? state resolved.preview.label)
         (fun d => Informal.TraversalIndex.ExternalDeclAnchors.htmlIdAttrs state id d.canonical)
         resolved.data.shownAdoptedDocstring?

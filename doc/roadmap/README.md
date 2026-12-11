@@ -92,7 +92,6 @@ one exists.
 | Manual emission | [`UPC-0041 Clean Multi-Page HTML Emission and Stale Route Pruning`](./cards/UPC-0041-clean-multi-page-html-emission/README.md) | Verso | medium |
 | Browser assets | [`UPC-0004 Structured Runtime Assets`](./cards/UPC-0004-structured-runtime-assets/README.md) | Verso | high |
 | Slides pipeline | [`UPC-0006 Verso Slides Pipeline Hooks`](./cards/UPC-0006-verso-slides-pipeline-hooks/README.md) | verso-slides | medium |
-| Highlighted code | [`UPC-0014 Portable Hover Fragment Transfer`](./cards/UPC-0014-portable-hover-fragment-transfer/README.md) | Verso | medium |
 | Highlighted code | [`UPC-0033 Structural Proof-Body Spans in Highlighted Lean Code`](./cards/UPC-0033-structural-proof-body-spans/README.md) | Verso | medium |
 | Highlighted code | [`UPC-0036 Deterministic Snippet-Local Binder IDs in Highlighted Signatures`](./cards/UPC-0036-deterministic-snippet-local-binder-ids/README.md) | Verso | high |
 | Declaration rendering | [`UPC-0029 Standalone Declaration and Docstring Rendering APIs`](./cards/UPC-0029-standalone-declaration-and-docstring-rendering/README.md) | Verso | high |
@@ -129,6 +128,7 @@ work.
 - [`UPC-0005 Verso Slides Extra Head`](./cards/UPC-0005-verso-slides-extra-head/README.md)
 - [`UPC-0008 Highlighted Docstring Performance`](./cards/UPC-0008-highlighted-docstring-performance/README.md)
 - [`UPC-0010 Package Asset Resolution During Elaboration`](./cards/UPC-0010-package-asset-resolution-during-elaboration/README.md)
+- [`UPC-0014 Portable Hover Fragment Transfer`](./cards/UPC-0014-portable-hover-fragment-transfer/README.md)
 - [`UPC-0018 Deferred Manual Block Term Elaboration`](./cards/UPC-0018-deferred-manual-block-term-elaboration/README.md)
 
 ## Card Rules
