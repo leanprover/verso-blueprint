@@ -255,8 +255,42 @@ test("VersoBlueprintVir.Widget renders Blueprint Cast preview, KaTeX MathML, and
       }),
     );
     assert.match(previewHtml, /class="vbp-live-preview-panel"/);
+    assert.match(previewHtml, /<style>[\s\S]*\.vbp-card-statement/, "PreviewPanel must emit its own stylesheet");
     assert.match(previewHtml, /Blueprint Preview/);
+    assert.match(previewHtml, /title="Double-click a block to jump to its source"/);
     assert.match(previewHtml, /vir-verso-block-focused/, "expected cursor line 6 to outline block-1");
+    assert.match(
+      previewHtml,
+      /<details[^>]*data-bp-label="thm:sample"[^>]*>[\s\S]*<summary class="vbp-card-summary"><span class="vbp-card-header"><span class="vbp-card-kind">Proof<\/span><\/span><\/summary>/,
+      "proof header must omit duplicate label chip while retaining data-bp-label",
+    );
+
+    const errorPreviewHtml = renderToStaticMarkup(
+      React.createElement(shell.previewPanel, {
+        optionVerified: true,
+        hasManualDoc: true,
+        statusKind: "error",
+        statusMessage: "Preview failed",
+        onRetry: () => {},
+        matchesSelection: false,
+        followCursor: true,
+        debug: false,
+        highlightChanges: false,
+        onToggleFollowCursor: () => {},
+        onToggleDebug: () => {},
+        onToggleHighlightChanges: () => {},
+        onDoubleClick: () => {},
+        sectionRef: null,
+        headerRef: null,
+        data: decoded.value,
+        previous: null,
+        cursorLine: 6,
+        cursorCharacter: 2,
+        reportJson: null,
+      }),
+    );
+    assert.match(errorPreviewHtml, /vbp-preview-status-error[^>]*>Preview failed<\/span>/);
+    assert.match(errorPreviewHtml, /class="vbp-preview-retry-btn"[^>]*>Retry<\/button>/);
 
     // Prepending a new Blueprint theorem before unchanged theorems must mark only the
     // newly inserted theorem as changed even when elaborated `sourceLocation` and `count`
@@ -387,7 +421,8 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
   const program = await openWidgetProgram();
   try {
     const shell = program.call("VersoBlueprint.Vir.Widget.createShell", null);
-    const StubGraphviz = ({ dot }) => React.createElement("div", { "data-stub-dot": dot });
+    const StubGraphviz = ({ dot, style }) =>
+      React.createElement("div", { "data-stub-dot": dot, "data-stub-height": style?.height ?? "" });
     const StubMaximizable = ({ children }) => React.createElement("div", { "data-stub-max": "1" }, children);
 
     const safeHtml = renderToStaticMarkup(
@@ -406,6 +441,7 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
         totalNodes: 10,
         shownNodes: 3,
         warnings: ["sample warning"],
+        notes: [{ message: "Showing live nodes only", detail: "missing manifest" }],
         error: null,
         centerOnVertex: undefined,
         onSelectHops: () => {},
@@ -418,9 +454,13 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
       }),
     );
     assert.match(safeHtml, /Blueprint Graph \(3 \/ 10 nodes\)/);
-    assert.match(safeHtml, /title="Focused on thm:Cohn-Elkies"/, "expected guillemets stripped");
+    assert.match(safeHtml, /title="Focused on thm:Cohn-Elkies"[^>]*>◎ thm:Cohn-Elkies</, "expected guillemets stripped and focus glyph");
     assert.match(safeHtml, /#vbp-lg-test1 svg g\.node#bp_node_42/, "expected scoped focus CSS");
     assert.match(safeHtml, /aria-label="Dependency direction"/);
+    assert.match(safeHtml, /Uses ↑/);
+    assert.match(safeHtml, /Used by ↓/);
+    assert.match(safeHtml, /data-stub-height="260px"/, "expected content-sized graph height");
+    assert.match(safeHtml, /class="vbp-live-graph-note" title="missing manifest">Showing live nodes only<\/p>/);
     assert.match(safeHtml, /sample warning/);
 
     // Unsafe SVG id with CSS injection attempt must NOT be interpolated into <style>.
@@ -440,6 +480,7 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
         totalNodes: 2,
         shownNodes: 2,
         warnings: [],
+        notes: [],
         error: null,
         centerOnVertex: undefined,
         onSelectHops: () => {},
@@ -452,7 +493,8 @@ test("VersoBlueprintVir.Widget GraphPanel renders toolbar, strips guillemets, an
       }),
     );
     assert.doesNotMatch(unsafeHtml, /display:none/, "unsafe SVG id must be rejected from CSS");
-    assert.doesNotMatch(unsafeHtml, /aria-label="Dependency direction"/, "All mode hides cone selector");
+    assert.match(unsafeHtml, /aria-label="Dependency direction"[^>]*><button[^>]*disabled=""/, "All mode disables direction buttons instead of reflowing");
+    assert.match(unsafeHtml, /data-stub-height="200px"/, "expected 2-node graph height of 200px");
   } finally {
     program.dispose();
   }

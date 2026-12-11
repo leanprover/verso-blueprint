@@ -173,6 +173,14 @@ private def citeLocatorText? (data : Lean.Json) : Option String :=
   | none, some i => some i
   | some k, some i => some s!"{k} {i}"
 
+private def addClassName (props : Props) (extra : String) : RuntimeM Unit := do
+  let key ← js#"className"
+  let prev ← match ← Js.cast? (target := Js.String) (← Js.Object.get props key) with
+    | some s => JsValue.toString s
+    | none => pure ""
+  let next := if prev.isEmpty then extra else s!"{prev} {extra}"
+  Js.Object.set props key (← JsValue.ofString next)
+
 /-- Extend `createBlueprintManualRenderers` with Blueprint block & citation renderers
 tailored for live VS Code Infoview preview. -/
 def createBlueprintPreviewRenderers
@@ -180,69 +188,7 @@ def createBlueprintPreviewRenderers
     (mathComponent? : Option (FunctionComponent Props)) :
     ReactM (VersoCast.Renderer.Renderers Verso.Genre.Manual) := do
   let base ← VersoBlueprint.Vir.DeclSnippet.createBlueprintManualRenderers styles mathComponent?
-  let statementCardStyle ← js%{
-    "display" := (← js#"grid"),
-    "gap" := (← js#"6px"),
-    "padding" := (← js#"8px 10px"),
-    "border" := (← js#"1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35))"),
-    "borderLeft" := (← js#"3px solid var(--vscode-textLink-foreground, #3794ff)"),
-    "borderRadius" := (← js#"5px"),
-    "background" := (← js#"var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06))")
-  }
-  let proofCardStyle ← js%{
-    "display" := (← js#"grid"),
-    "gap" := (← js#"6px"),
-    "padding" := (← js#"8px 10px"),
-    "border" := (← js#"1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.28))"),
-    "borderLeft" := (← js#"3px solid var(--vscode-descriptionForeground, #888888)"),
-    "borderRadius" := (← js#"5px")
-  }
-  let headerRowStyle ← js%{
-    "display" := (← js#"flex"),
-    "flexWrap" := (← js#"wrap"),
-    "alignItems" := (← js#"baseline"),
-    "gap" := (← js#"6px"),
-    "fontSize" := (← js#"0.9em")
-  }
-  let kindBadgeStyle ← js%{
-    "fontWeight" := (← js#"600"),
-    "color" := (← js#"var(--vscode-editor-foreground, inherit)")
-  }
-  let labelChipStyle ← js%{
-    "fontFamily" := (← js#"var(--vscode-editor-font-family, ui-monospace, monospace)"),
-    "fontSize" := (← js#"0.85em"),
-    "padding" := (← js#"0 5px"),
-    "borderRadius" := (← js#"3px"),
-    "background" := (← js#"var(--vscode-badge-background, rgba(128, 128, 128, 0.18))"),
-    "color" := (← js#"var(--vscode-badge-foreground, inherit)")
-  }
-  let mutedNoteStyle ← js%{
-    "margin" := (← js#"0"),
-    "fontSize" := (← js#"0.85em"),
-    "fontStyle" := (← js#"italic"),
-    "color" := (← js#"var(--vscode-descriptionForeground, #888888)")
-  }
-  let placeholderStyle ← js%{
-    "padding" := (← js#"6px 10px"),
-    "border" := (← js#"1px dashed var(--vscode-panel-border, rgba(128, 128, 128, 0.4))"),
-    "borderRadius" := (← js#"4px"),
-    "fontSize" := (← js#"0.85em"),
-    "color" := (← js#"var(--vscode-descriptionForeground, #888888)")
-  }
-  let summaryStyle ← js%{
-    "cursor" := (← js#"pointer"),
-    "fontWeight" := (← js#"600"),
-    "userSelect" := (← js#"none")
-  }
-  let citeStyle ← js%{
-    "fontSize" := (← js#"0.9em"),
-    "color" := (← js#"var(--vscode-textLink-foreground, #3794ff)")
-  }
-  let inertLinkStyle ← js%{
-    "textDecoration" := (← js#"underline dotted"),
-    "opacity" := (← js#"0.85")
-  }
-  let hiddenStyle ← js%{ "display" := (← js#"none") }
+  let emptyStyle ← Js.Object.empty
   return { base with
     blockIdentity? := fun ext =>
       (blueprintBlockIdentity? ext).orElse fun _ => base.blockIdentity? ext
@@ -260,7 +206,6 @@ def createBlueprintPreviewRenderers
         let props ← js%{
           "key" := (← JsValue.ofString key),
           "className" := (← js#"vbp-preview-inert-link"),
-          "style" := inertLinkStyle,
           "title" := (← JsValue.ofString destination)
         }
         return some (← jsx%{<span @props={props}>{Js.Array.ofArray rendered}</span>})
@@ -280,7 +225,7 @@ def createBlueprintPreviewRenderers
           parts := parts ++ noteNodes
         parts := parts.push (← Node.text (← js#"]"))
         return some (← jsx%{
-          <span key={← JsValue.ofString key} className="bp_cite" style={citeStyle}>
+          <span key={← JsValue.ofString key} className="bp_cite vbp-preview-cite">
             {Js.Array.ofArray parts}
           </span>
         })
@@ -292,21 +237,21 @@ def createBlueprintPreviewRenderers
         let role? := (ext.data.getObjValAs? String "role").toOption
         let (isProof, kindText) := occurrenceRoleLabel role?
         let foldProof := (ext.data.getObjValAs? Bool "foldProofBlock").toOption.getD false
-        let props ← attributes (if isProof then "blueprint-proof" else "blueprint-statement")
-          (if isProof then proofCardStyle else statementCardStyle)
+        let props ← attributes (if isProof then "blueprint-proof" else "blueprint-statement") emptyStyle
+        addClassName props (if isProof then "vbp-card vbp-card-proof" else "vbp-card vbp-card-statement")
         if !label.isEmpty then
           Js.Object.set props (← js#"data-bp-label") (← JsValue.ofString label)
         let headerNodes ← do
           let mut items : Array Node := #[
-            ← jsx%{<span key="kind" style={kindBadgeStyle}>{ProofWidgets.Html.text kindText}</span>}
+            ← jsx%{<span key="kind" className="vbp-card-kind">{ProofWidgets.Html.text kindText}</span>}
           ]
-          if !label.isEmpty then
-            items := items.push (← jsx%{<code key="label" style={labelChipStyle}>{ProofWidgets.Html.text label}</code>})
+          if !isProof && !label.isEmpty then
+            items := items.push (← jsx%{<code key="label" className="vbp-label-chip">{ProofWidgets.Html.text label}</code>})
           pure items
         let bodyNodes ← children.render ()
         let bodyContent ←
           if bodyNodes.isEmpty && role? == some "adoptedStatement" then
-            pure #[← jsx%{<p key="adopted" style={mutedNoteStyle}>
+            pure #[← jsx%{<p key="adopted" className="vbp-card-note">
               {ProofWidgets.Html.text "Statement adopted from Lean docstring (resolved during site traversal)."}
             </p>}]
           else
@@ -314,8 +259,8 @@ def createBlueprintPreviewRenderers
         if isProof && foldProof then
           return some (← jsx%{
             <details @props={props}>
-              <summary style={summaryStyle}>
-                <span style={headerRowStyle}>{Js.Array.ofArray headerNodes}</span>
+              <summary className="vbp-card-summary">
+                <span className="vbp-card-header">{Js.Array.ofArray headerNodes}</span>
               </summary>
               <div style={styles.part}>{Js.Array.ofArray bodyContent}</div>
             </details>
@@ -323,7 +268,7 @@ def createBlueprintPreviewRenderers
         else
           return some (← jsx%{
             <section @props={props}>
-              <div style={headerRowStyle}>{Js.Array.ofArray headerNodes}</div>
+              <div className="vbp-card-header">{Js.Array.ofArray headerNodes}</div>
               <div style={styles.part}>{Js.Array.ofArray bodyContent}</div>
             </section>
           })
@@ -337,16 +282,19 @@ def createBlueprintPreviewRenderers
         let raw := (markup?.bind (fun m => (m.getObjValAs? String "raw").toOption)).getD ""
         let summaryText := s!"External {lang} markup ({slot})"
         if display == "hidden" then
-          let props ← attributes "blueprint-external-markup-hidden" hiddenStyle
+          let props ← attributes "blueprint-external-markup-hidden" emptyStyle
+          addClassName props "vbp-preview-hidden"
           return some (← jsx%{<div @props={props}/>})
         else if display == "summary" then
-          let props ← attributes "blueprint-external-markup-summary" mutedNoteStyle
+          let props ← attributes "blueprint-external-markup-summary" emptyStyle
+          addClassName props "vbp-card-note"
           return some (← jsx%{<p @props={props}>{ProofWidgets.Html.text summaryText}</p>})
         else
-          let props ← attributes "blueprint-external-markup-source" proofCardStyle
+          let props ← attributes "blueprint-external-markup-source" emptyStyle
+          addClassName props "vbp-card vbp-card-aux"
           return some (← jsx%{
             <details @props={props}>
-              <summary style={summaryStyle}>{ProofWidgets.Html.text summaryText}</summary>
+              <summary className="vbp-card-summary">{ProofWidgets.Html.text summaryText}</summary>
               <pre><code>{ProofWidgets.Html.text raw}</code></pre>
             </details>
           })
@@ -357,12 +305,13 @@ def createBlueprintPreviewRenderers
         let displayLang := (ext.data.getObjValAs? String "displayLanguage").toOption.getD "Foreign code"
         let raw := (ext.data.getObjValAs? String "raw").toOption.getD ""
         let fold := (ext.data.getObjValAs? Bool "foldCodeBlock").toOption.getD false
-        let props ← attributes "blueprint-foreign-code" proofCardStyle
+        let props ← attributes "blueprint-foreign-code" emptyStyle
+        addClassName props "vbp-card vbp-card-aux"
         if !fold then
           Js.Object.set props (← js#"open") (← JsValue.ofBool true)
         return some (← jsx%{
           <details @props={props}>
-            <summary style={summaryStyle}>{ProofWidgets.Html.text displayLang}</summary>
+            <summary className="vbp-card-summary">{ProofWidgets.Html.text displayLang}</summary>
             <pre><code>{ProofWidgets.Html.text raw}</code></pre>
           </details>
         })
@@ -370,26 +319,32 @@ def createBlueprintPreviewRenderers
         let label := (jsonLabelString? ext.data "label").getD ""
         let header := (ext.data.getObjValAs? String "header").toOption.getD ""
         let title := if header.isEmpty then label else header
-        let props ← attributes "blueprint-group" placeholderStyle
+        let props ← attributes "blueprint-group" emptyStyle
+        addClassName props "vbp-card-placeholder"
         return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text s!"Group: {title}"}</div>})
       else if ext.name == `Informal.Commands.Block.graph then
-        let props ← attributes "blueprint-graph-placeholder" placeholderStyle
+        let props ← attributes "blueprint-graph-placeholder" emptyStyle
+        addClassName props "vbp-card-placeholder"
         return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text "Blueprint dependency graph (live view in Blueprint Graph panel)"}</div>})
       else if ext.name == `Informal.Commands.Block.summary then
-        let props ← attributes "blueprint-summary-placeholder" placeholderStyle
+        let props ← attributes "blueprint-summary-placeholder" emptyStyle
+        addClassName props "vbp-card-placeholder"
         return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text "Blueprint status summary (computed during site build)"}</div>})
       else if ext.name == `Informal.Commands.Block.bibliography then
-        let props ← attributes "blueprint-bibliography-placeholder" placeholderStyle
+        let props ← attributes "blueprint-bibliography-placeholder" emptyStyle
+        addClassName props "vbp-card-placeholder"
         return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text "Bibliography (assembled during site build)"}</div>})
       else if ext.name == `Informal.Graft.Block.blueprintGraftNode then
         let label :=
           (((ext.data.getObjVal? "config").toOption.bind (jsonLabelString? · "label")).orElse fun _ =>
             ((ext.data.getObjVal? "statement").toOption.bind (jsonLabelString? · "label")).orElse fun _ =>
               jsonLabelString? ext.data "label").getD ""
-        let props ← attributes "blueprint-graft-placeholder" placeholderStyle
+        let props ← attributes "blueprint-graft-placeholder" emptyStyle
+        addClassName props "vbp-card-placeholder"
         return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text s!"Grafted blueprint node: {label}"}</div>})
       else if ext.name == `Informal.Source.Block.sourceDocument then
-        let props ← attributes "blueprint-source-document" hiddenStyle
+        let props ← attributes "blueprint-source-document" emptyStyle
+        addClassName props "vbp-preview-hidden"
         return some (← jsx%{<div @props={props}/>})
       else
         base.renderBlock? key attributes ext children

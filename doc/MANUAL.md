@@ -2401,7 +2401,7 @@ By default the panel renders the directed 2-hop neighborhood around the focused
 node (or the current file's nodes before a focus is selected), combining
 upstream prerequisites and downstream dependents without expanding across
 unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
-the hop radius or inspect the full graph, use `Both` / `Deps` / `Used` to scope
+the hop radius or inspect the full graph, use `Both` / `Uses ↑` / `Used by ↓` to scope
 to prerequisites or dependents only, and use `↻` to reload generated site
 data after running `lake exe vbp build`. Cursor movement queries only a
 lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the

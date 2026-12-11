@@ -296,6 +296,12 @@ def readDiskGraphCached (path : System.FilePath) :
           manifestCacheRef.set none
       return (stamp?, .error err)
 
+/-- Non-error informational note shown under the live Blueprint graph toolbar. -/
+structure GraphNote where
+  message : String
+  detail : Option String := none
+deriving FromJson, ToJson
+
 /-- Document-level Blueprint graph state cached across cursor moves and hop-radius switches. -/
 structure CachedGraphModel where
   model : Informal.Graph.GraphModel := {}
@@ -303,6 +309,7 @@ structure CachedGraphModel where
   locations : NameMap (Lsp.DocumentUri × Lsp.Range) := {}
   fileNodes : Array Name := #[]
   warnings : Array String := #[]
+  notes : Array GraphNote := #[]
 
 /-- Parameters for the fast, cursor-local InfoTree lookup RPC (`BlueprintGraph.cursorInfo`). -/
 structure CursorInfoParams where
@@ -336,6 +343,7 @@ structure GraphView where
   dot : String := ""
   locs : Array (Name × (Lsp.DocumentUri × Lsp.Range)) := #[]
   warnings : Array String := #[]
+  notes : Array GraphNote := #[]
   hasNodes : Bool := false
   totalNodes : Nat := 0
   shownNodes : Nat := 0
@@ -365,6 +373,7 @@ def computeGraphModel
     IO CachedGraphModel := do
   let liveRoots := state.inventory.toArray.map (·.1)
   let mut warnings : Array String := #[]
+  let mut notes : Array GraphNote := #[]
   let mut liveGraphModel : Informal.Graph.GraphModel := {}
   match liveCapture? with
   | none => pure ()
@@ -391,6 +400,12 @@ def computeGraphModel
           let some srcLoc := diskSourceLocation? snap node | return none
           moduleFromSourceLocation? srcLoc
         graphModel ← mergeGraphModelWith disk.model liveGraphModel importedMods (resolveMod disk)
+  | .error (err@(.noFileOrDirectory ..)) =>
+    if !liveRoots.isEmpty || manifestStamp?.isSome then
+      notes := notes.push {
+        message := "Showing live nodes only — run `lake exe vbp build` for the whole blueprint."
+        detail := some (toString err)
+      }
   | .error err =>
     if !liveRoots.isEmpty || manifestStamp?.isSome then
       warnings := warnings.push <|
@@ -398,7 +413,7 @@ def computeGraphModel
 
   let model := graphModel.canonicalize
   if model.nodes.isEmpty then
-    return { warnings }
+    return { warnings, notes }
 
   let nodeSet := model.nodes.foldl (init := ({} : NameSet)) fun acc node => acc.insert node.label
   let locsArr ← collectNodeLocations state diskSnapshot? model.nodes
@@ -412,12 +427,12 @@ def computeGraphModel
         match locations.get? node.label with
         | some (nodeUri, _) => if nodeUri == uri then some node.label else none
         | none => none
-  return { model, nodeSet, locations, fileNodes, warnings }
+  return { model, nodeSet, locations, fileNodes, warnings, notes }
 
 /-- Project a cached full graph model into a k-hop neighborhood or full-graph view. -/
 def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : GraphView :=
   if cached.model.nodes.isEmpty then
-    { warnings := cached.warnings, hasNodes := false }
+    { warnings := cached.warnings, notes := cached.notes, hasNodes := false }
   else
     let totalNodes := cached.model.nodes.size
     let focusInGraph := params.focus.any cached.nodeSet.contains
@@ -442,6 +457,7 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
       dot
       locs
       warnings := cached.warnings
+      notes := cached.notes
       hasNodes := true
       totalNodes
       shownNodes := viewModel.nodes.size

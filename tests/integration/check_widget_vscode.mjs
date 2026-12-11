@@ -1148,8 +1148,9 @@ export async function main(argv = process.argv.slice(2)) {
             };
           });
           const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
+          const notes = [...document.querySelectorAll('.vbp-live-graph-panel p.vbp-live-graph-note')].map(p => p.textContent);
           const errorTexts = [...document.querySelectorAll('.vbp-live-graph-panel p')]
-            .filter(p => !p.classList.contains('warning'))
+            .filter(p => !p.classList.contains('warning') && !p.classList.contains('vbp-live-graph-note'))
             .map(p => p.textContent?.trim() ?? '')
             .filter(Boolean);
           const hopButtons = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].map(b => ({
@@ -1158,7 +1159,7 @@ export async function main(argv = process.argv.slice(2)) {
           }));
           const summary = panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
           const gTransform = document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? '';
-          return { nodes, warnings, errorTexts, hopButtons, summary, gTransform };
+          return { nodes, warnings, notes, errorTexts, hopButtons, summary, gTransform };
         })()`,
         context
       );
@@ -1168,6 +1169,7 @@ export async function main(argv = process.argv.slice(2)) {
       nodeCount: initial.nodes.length,
       summary: initial.summary,
       warnings: initial.warnings,
+      notes: initial.notes,
       errorTexts: initial.errorTexts,
       hopButtons: initial.hopButtons,
       sampleTitles: initial.nodes.slice(0, 10).map((n) => n.title),

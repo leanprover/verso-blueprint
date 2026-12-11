@@ -208,15 +208,23 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure ((merged.groupMetadata.find? (·.label == groupLabel)).map (·.title) == some "Live Group Title")
     "Live group metadata must take precedence over disk group metadata"
 
-  -- Empty live + missing manifest: quiet empty state (no warnings, no graph).
+  -- Empty live + missing manifest: quiet empty state (no warnings, no notes, no graph).
   let emptyModel ← Widget.computeGraphModel {} importedMods none none
-    (.error (IO.userError "no such file"))
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
   let emptyPayload := Widget.projectGraphView emptyModel { pos := { line := 0, character := 0 } }
-  ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.dot.isEmpty)
+  ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.notes.isEmpty && emptyPayload.dot.isEmpty)
     s!"Empty non-Blueprint file with missing manifest must be quiet; got warnings={emptyPayload.warnings}"
 
-  -- Empty live + existing unreadable manifest: must surface the error warning.
+  -- Missing manifest on a Blueprint-active check: informational note (not a warning).
   let dummyStamp : Widget.ManifestStamp := { modified := { sec := 1, nsec := 0 }, byteSize := 42 }
+  let missingManifestModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
+  let missingManifestPayload := Widget.projectGraphView missingManifestModel { pos := { line := 0, character := 0 } }
+  ensure (missingManifestPayload.warnings.isEmpty && missingManifestPayload.notes.size == 1 &&
+      missingManifestPayload.notes.any (fun n => hasSubstr n.message "Showing live nodes only"))
+    s!"Missing manifest must emit a muted note rather than a warning; got warnings={missingManifestPayload.warnings}, notes={missingManifestPayload.notes.size}"
+
+  -- Empty live + existing unreadable manifest: must surface the error warning.
   let corruptModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.error (IO.userError "invalid JSON"))
   let corruptPayload := Widget.projectGraphView corruptModel { pos := { line := 0, character := 0 } }

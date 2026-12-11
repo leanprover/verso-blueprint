@@ -41,6 +41,7 @@ const VIR_BUNDLE_RPC = "Informal.Widget.BlueprintWidget.virBundle";
 const DEFAULT_HOPS = 2;
 const EMPTY_LOCS = [];
 const EMPTY_WARNINGS = [];
+const EMPTY_NOTES = [];
 const TREND_LENGTH = 30;
 const EMPTY_TIMING_REPORT = Object.freeze({
   measurement: null,
@@ -1338,6 +1339,20 @@ export default function BlueprintWidgetHost(props) {
   const activeSvgId = cursorState.currSvgId ?? cursorState.focusSvgId;
   const centerOnVertex = cursorState.currLabel ? toDotDecodedKey(cursorState.currLabel) : undefined;
   const reportJson = debug ? JSON.stringify(timingReport) : null;
+  const previewStatusKind = stopped
+    ? "error"
+    : processing
+      ? "loading"
+      : scopedPreview
+        ? previewState.status.kind
+        : "idle";
+  const previewStatusMessage = stopped
+    ? "Lean server stopped."
+    : processing
+      ? "Waiting for Lean…"
+      : scopedPreview
+        ? previewState.status.message
+        : "";
 
   return e(
     WidgetErrorBoundary,
@@ -1360,6 +1375,7 @@ export default function BlueprintWidgetHost(props) {
         totalNodes: view?.totalNodes ?? 0,
         shownNodes: view?.shownNodes ?? 0,
         warnings: view?.warnings ?? EMPTY_WARNINGS,
+        notes: view?.notes ?? EMPTY_NOTES,
         error: graphError,
         centerOnVertex,
         onSelectHops: handleSelectHops,
@@ -1373,7 +1389,9 @@ export default function BlueprintWidgetHost(props) {
       e(activeShell.previewPanel, {
         optionVerified,
         hasManualDoc,
-        statusMessage: scopedPreview ? previewState.status.message : "",
+        statusKind: previewStatusKind,
+        statusMessage: previewStatusMessage,
+        onRetry: handleRefresh,
         matchesSelection: previewCurrent,
         followCursor,
         debug,
