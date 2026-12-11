@@ -303,12 +303,12 @@ Synthetic renderers explicitly construct a model with a `nodes` array, using
 `RenderNode.ofBlockData` when convenient; an empty model no longer means “trust metadata embedded in the
 chapter.” Every fixture in the repository catalog passes its selected model.
 
-`GraphBlockData.graphModel := none` selects the captured project graph;
-`some graph` selects a custom graph, including an explicitly empty one.
-`SummaryBlockData` similarly selects a project or supplied summary while keeping
+`GraphBlockData` stores render options and hover/preview settings for a graph
+block, resolving the captured project graph through `GraphApi.projectModel`.
+`SummaryBlockData` selects a project or supplied summary while keeping
 `showDebugDiagnostics` local to the summary occurrence.
 Both overview resolvers return `Except String`: a missing or malformed captured
-model is an error. An explicitly supplied empty model remains valid.
+model is an error.
 
 Rebuild downstream Lean modules and generated output when adopting this API.
 
@@ -770,7 +770,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 32. Lean/VBP manifest readers check the
+The internal manifest schema is version 33. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -789,7 +789,7 @@ the same source filtering and search predicates used by the `lake exe vbp query`
 interface.
 
 The manifest’s `frontier` contains exact-key `uses`, the direct requirement
-graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), minimal semantic relation
+graph (`key`, `prerequisites`, and `status`), minimal semantic relation
 incidences, and typed `actions` with exact anchors. The existing display rows
 carry the independent `coverageResult` and `correspondenceResult` projections.
 `vbp query frontier <label> [--full]` follows these identities across rendered and
@@ -994,11 +994,9 @@ def allRenderedGraphEntries
   Informal.GraphApi.cachedEntries state
 ```
 
-Graph traversal caches store model selection and `GraphOptions`.
-`CachedGraphData.model := none` selects the shared captured project graph;
-`some model` supplies canonical topology for a custom graph. Project graph
-occurrences do not copy topology. No occurrence caches derived edges, group
-children, or render variants.
+Graph traversal caches store `GraphOptions` per block occurrence. Graph
+occurrences resolve the shared captured project graph at finalization and do
+not copy topology, derived edges, group children, or render variants.
 `cachedEntries` preserves malformed traversal-cache records as `DecodeError`
 values and successful records as canonical-name/data pairs, so callers can
 report corruption instead of silently omitting graphs. The generated-manifest
@@ -1018,14 +1016,9 @@ theorem with an unfinished proof can be `incomplete` with `actionableStage` set 
 
 Read the scalar `NodeAssessment` from `manifest.nodes[].assessment` by node label.
 The assessment carries nullable `statement`, `implementation`, and `proof` standings
-and an `axiomLike` flag. A persisted catalog row can set `axiomLike` only if at least
-one native role is present. Native actions for catalogued nodes require a
-locally unfinished standing for their role. Displayed requirement references
+and an `axiomLike` flag. Displayed requirement references
 carry an exact `ref.key`, which explanations use to follow prerequisites across
-projects and off-site nodes. The manifest validates graph statuses against the
-assessment and actionability against frontier actions. An uncaptured row with a primary
-resource requires unassessed graph statuses and no stage. A custom graph node with finalized statuses and no capture gets a
-bodyless catalog row with a null assessment. Captured use rows, requirements,
+projects and off-site nodes. Captured use rows, requirements,
 actions, and source diagnostics live in `manifest.frontier`. Rebuild generated
 Blueprint sites when adopting this revision.
 

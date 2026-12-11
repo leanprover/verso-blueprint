@@ -16,11 +16,7 @@ import VersoBlueprint.Lib.HoverRender
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Lib.PreviewResources
-import VersoBlueprint.PreviewCache
-import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Resolve
 import VersoBlueprint.TeX
-import VersoBlueprint.TraversalIndex
 import VersoBlueprint.Stylesheet
 
 namespace Informal.Commands
@@ -50,16 +46,10 @@ register_option verso.blueprint.graph.defaultPreviewPlacement : String := {
 }
 
 structure GraphBlockData where
-  graphModel : Option Informal.Graph.GraphModel := none
   options : GraphOptions := {}
   previewMode : Informal.HoverRender.PreviewMode := .pinned
   previewPlacement : Informal.HoverRender.PreviewPlacement := .docked
 deriving Inhabited, FromJson, ToJson
-
-/-- Custom graphs supply a model; project graphs use the initialized rendering registry. -/
-def GraphBlockData.resolveModel (data : GraphBlockData) (state : Verso.Genre.Manual.TraverseState) :
-    Except String Informal.Graph.GraphModel :=
-  Informal.GraphApi.resolveModel state data.graphModel
 
 def parseGraphPreviewMode? (s : String) : Option Informal.HoverRender.PreviewMode :=
   match s.trimAscii.toString.toLower with
@@ -293,7 +283,7 @@ private def graphToHtml
         | some graph => .ok graph
         | none => .error s!"Missing prepared Blueprint graph {key}"
       | none => do
-        let model ← graphData.resolveModel state
+        let model ← Informal.GraphApi.projectModel state
         Informal.GraphApi.finishDataForBlock state id model graphData.options
     match resolved with
     | .ok graph => pure (renderGraphHtml state id graphData.options graphData.previewMode graphData.previewPlacement graph)
@@ -314,7 +304,7 @@ block_extension Block.graph (graphData : GraphBlockData) where
         -- Resolution and missing-model diagnostics belong to finalization. Do
         -- not decode or duplicate the project topology on each traversal pass.
         modify fun state =>
-          Informal.GraphApi.saveData state id graphData.graphModel graphData.options
+          Informal.GraphApi.saveData state id graphData.options
       | Option.none =>
         pure ()
       return none
@@ -433,19 +423,23 @@ instance : FromArgs BlueprintGraphConfig Verso.Doc.Elab.DocElabM where
       .named' `preview true <*>
       .named' `previewPlacement true
 
-def parseGraphDirection (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM GraphDirection := do
-  match cfg.direction with
+private def resolveGraphStringOption
+    (explicit? : Option α) (opt : Lean.Option String) (parse? : String → Option α)
+    (expected : String) (fallbackName : String) (fallback : α) :
+    Verso.Doc.Elab.DocElabM α := do
+  match explicit? with
+  | some value => pure value
   | none =>
-    let configured :=
-      (← getOptions).get
-        verso.blueprint.graph.defaultDirection.name
-        verso.blueprint.graph.defaultDirection.defValue
-    match GraphDirection.parse? configured with
-    | some direction => pure direction
+    let configured := (← getOptions).get opt.name opt.defValue
+    match parse? configured with
+    | some value => pure value
     | none =>
-      logWarning m!"Invalid value '{configured}' for option 'verso.blueprint.graph.defaultDirection'; expected LR, RL, TB, or BT. Falling back to TB."
-      pure .TB
-  | some direction => pure direction
+      logWarning m!"Invalid value '{configured}' for option '{opt.name}'; expected {expected}. Falling back to {fallbackName}."
+      pure fallback
+
+def parseGraphDirection (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM GraphDirection :=
+  resolveGraphStringOption cfg.direction verso.blueprint.graph.defaultDirection
+    GraphDirection.parse? "LR, RL, TB, or BT" "TB" .TB
 
 def parseGraphOptions (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM GraphOptions := do
   let direction ← parseGraphDirection cfg
@@ -457,34 +451,14 @@ def parseGraphOptions (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Gra
   pure { direction, pack }
 
 def parseGraphPreviewMode
-    (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Informal.HoverRender.PreviewMode := do
-  match cfg.preview with
-  | none =>
-    let configured :=
-      (← getOptions).get
-        verso.blueprint.graph.defaultPreviewMode.name
-        verso.blueprint.graph.defaultPreviewMode.defValue
-    match parseGraphPreviewMode? configured with
-    | some mode => pure mode
-    | none =>
-      logWarning m!"Invalid value '{configured}' for option 'verso.blueprint.graph.defaultPreviewMode'; expected pinned or hover. Falling back to pinned."
-      pure .pinned
-  | some mode => pure mode
+    (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Informal.HoverRender.PreviewMode :=
+  resolveGraphStringOption cfg.preview verso.blueprint.graph.defaultPreviewMode
+    parseGraphPreviewMode? "pinned or hover" "pinned" .pinned
 
 def parseGraphPreviewPlacement
-    (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Informal.HoverRender.PreviewPlacement := do
-  match cfg.previewPlacement with
-  | none =>
-    let configured :=
-      (← getOptions).get
-        verso.blueprint.graph.defaultPreviewPlacement.name
-        verso.blueprint.graph.defaultPreviewPlacement.defValue
-    match parseGraphPreviewPlacement? configured with
-    | some placement => pure placement
-    | none =>
-      logWarning m!"Invalid value '{configured}' for option 'verso.blueprint.graph.defaultPreviewPlacement'; expected docked or anchored. Falling back to docked."
-      pure .docked
-  | some placement => pure placement
+    (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM Informal.HoverRender.PreviewPlacement :=
+  resolveGraphStringOption cfg.previewPlacement verso.blueprint.graph.defaultPreviewPlacement
+    parseGraphPreviewPlacement? "docked or anchored" "docked" .docked
 
 private def resolveGraphBlockConfig (cfg : BlueprintGraphConfig) : Verso.Doc.Elab.DocElabM GraphBlockData :=
   return {

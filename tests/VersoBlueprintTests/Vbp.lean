@@ -48,9 +48,24 @@ private def relatedWithoutPreview (value title : String) : RelatedEntry :=
 private def finishedGraph (key : String) (nodes : Array NodeData) : GraphData :=
   ({ nodes } : GraphModel).finish key {}
 
+private def collectFixtureNodeRows (entries : Array Informal.PreviewManifest.Entry)
+    (assessmentFor : Name → Option Informal.Validation.NodeAssessment) :
+    Array Informal.PreviewManifest.NodeRow := Id.run do
+  let mut order := #[]
+  let mut primary : Std.HashMap Name (Nat × String) := {}
+  for entry in entries do
+    unless entry.isBlock || entry.isExternalMarkup do continue
+    let rank := if entry.isBlock && entry.isStatement then 0 else if entry.isExternalMarkup then 1 else 2
+    match primary.get? entry.label with
+    | none => order := order.push entry.label
+    | some (oldRank, _) => if oldRank ≤ rank then continue
+    primary := primary.insert entry.label (rank, entry.key)
+  return order.map fun label => {
+    label, primaryKey := (primary.get? label).map (·.2), assessment := assessmentFor label }
+
 private def withNodeRows (file : ManifestFile)
     (assessmentFor : Name → Option Informal.Validation.NodeAssessment := fun _ => none) : ManifestFile :=
-  { file with nodes := Informal.PreviewManifest.collectNodeRows file.previews assessmentFor }
+  { file with nodes := collectFixtureNodeRows file.previews assessmentFor }
 
 private def metadataAssessment (name : Name) : Option Informal.Validation.NodeAssessment :=
   if name == label "zeta_statement" then some { statement := some .unfinished }
@@ -2623,19 +2638,14 @@ open Verso Genre Manual in
       | throw <| IO.userError "Generated site has no action for its pending implementation"
     let frontier := manifest.frontier
     unless frontier.requirements.any (fun row =>
-        row.key == nativeAction && row.status == .pending && row.ordinaryNative) do
+        row.key == nativeAction && row.status == .pending) do
       throw <| IO.userError "Generated implementation action lacks a pending ordinary requirement"
     let withFrontier (replacement : Informal.Frontier.Snapshot) := { manifest with frontier := replacement }
-    let withAssessment (update : Informal.Validation.NodeAssessment → Informal.Validation.NodeAssessment) :=
-      { manifest with nodes := manifest.nodes.map fun current =>
-        if current.label == label "query-actionable" then
-          { current with assessment := current.assessment.map update }
-        else current }
     let withAction (key : Informal.Realizations.RequirementKey) :
         Informal.Frontier.Snapshot := {
       frontier with
       requirements := frontier.requirements.push {
-        key, prerequisites := #[], status := .pending, ordinaryNative := true }
+        key, prerequisites := #[], status := .pending }
       actions := frontier.actions.push { action := .finishNative key, anchors := key.subject.realization?.toArray } }
     let .declaration key object := nativeAction.subject
       | throw <| IO.userError "Expected a native declaration action"
@@ -2645,6 +2655,12 @@ open Verso Genre Manual in
       IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
     let offsite := retarget (label "query-offsite-helper")
     writeRawManifestOnlySite site (toJson (withFrontier (withAction offsite)))
+    let manifestPath := site / "html-multi" / "-verso-data" / Informal.PreviewManifest.manifestFilename
+    for reader in #[Informal.PreviewManifest.readFile, Informal.PreviewManifest.readFileWithoutGraphs] do
+      let reloaded ← reader manifestPath
+      unless !reloaded.index.nodesByLabel.contains (label "query-offsite-helper") &&
+          reloaded.frontier.actions.any (·.action == .finishNative offsite) do
+        throw <| IO.userError "Manifest reader dropped a pending off-site native action"
     let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
     let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
     let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
@@ -2652,24 +2668,6 @@ open Verso Genre Manual in
         (Json.parse queueOut).toOption == some queue &&
         (Json.parse statusOut).toOption == some actionableStatus do
       throw <| IO.userError s!"An off-site pending action changed the CLI results: {checkOut} {queueOut} {statusOut}"
-    for (invalid, diagnostic) in #[
-        (withFrontier { frontier with requirements := frontier.requirements.map fun req =>
-          if req.key == nativeAction then { req with status := .complete } else req },
-          "requires an existing pending requirement"),
-        (withFrontier { frontier with requirements := frontier.requirements.filter (·.key != nativeAction) },
-          "requires an existing pending requirement"),
-        (withFrontier (withAction (retarget row.label)), "requires an unfinished native assessment"),
-        (withAssessment (fun a => { a with implementation := none }),
-          "requires an unfinished native assessment"),
-        (withAssessment (fun a => { a with implementation := some .waiting }),
-          "finishNative implementation action disagrees with the native assessment")] do
-      writeRawManifestOnlySite site (toJson invalid)
-      let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
-      let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
-      let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]
-      unless checkCode == 1 && queueCode == 1 && statusCode == 1 &&
-          [checkOut, queueOut, statusOut].all (·.contains diagnostic) do
-        throw <| IO.userError s!"CLI accepted inconsistent persisted work: {checkOut} {queueOut} {statusOut}"
     let reviewA : Informal.Realizations.RealizationKey := ⟨label "query-review", `ReviewA, `lean, `proof⟩
     let reviewB := { reviewA with origin := `ReviewB }
     let waiting := { reviewA with node := label "query-waiting" }
@@ -2679,18 +2677,9 @@ open Verso Genre Manual in
           | .finishNative key => key.subject.realization? == some owner
           | _ => false) &&
         frontier.requirements.any (fun req =>
-          req.ordinaryNative && req.key.subject.realization? == some waiting && req.status == .blocked) &&
+          req.key.subject.realization? == some waiting && req.status == .blocked) &&
         (manifest.findNodeRow? "query-waiting").any (·.assessment.any (·.proof == some .waiting)) do
       throw <| IO.userError "Expected two actionable proofs and a separate waiting proof"
-    let corrupted := { manifest with nodes := manifest.nodes.map fun (current : Informal.PreviewManifest.NodeRow) =>
-      if current.label == row.label then { current with primaryKey := some "not-a-resource" } else current }
-    writeRawManifestOnlySite site (toJson corrupted)
-    let rejected ← try
-      discard <| VersoBlueprint.Vbp.readManifestForSite site
-      pure false
-    catch _ => pure true
-    unless rejected do
-      throw <| IO.userError "Persisted row accepted both an occurrence and a purported resource key"
   unless queues[0]? == queues[1]? do
     throw <| IO.userError "Adding a graph changed the included nodes' next steps"
 
@@ -3014,36 +3003,13 @@ open Verso Genre Manual in
   let statement : Informal.Realizations.RequirementKey :=
     ⟨.declaration { realization with role := `statement } object, `statement⟩
   unless frontier.requirements.any (fun row =>
-      row.key == proof && row.ordinaryNative && row.status == .pending && row.prerequisites.contains statement) &&
+      row.key == proof && row.status == .pending && row.prerequisites.contains statement) &&
       frontier.requirements.any (fun row => row.key == statement && row.status == .complete) do
     throw <| IO.userError "Expected a pending ordinary proof with its completed statement prerequisite"
   let cli (command : List String → IO UInt32) (args : List String) :=
     IO.FS.withIsolatedStreams (command (["--site", site.toString] ++ args))
   let (out, code) ← cli VersoBlueprint.Vbp.Main.check []
   unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed vbp check: {out}"
-  let actions := frontier.actions.filter (·.action != .finishNative proof)
-  let cyclic := frontier.requirements.map fun row =>
-    if row.key == proof then { row with prerequisites := row.prerequisites.push proof } else row
-  let some stmtKey := frontier.requirements.findSome? (fun row =>
-    if row.key == proof then row.prerequisites[0]? else none)
-    | throw <| IO.userError "Proof requirement fixture must have a completed statement prerequisite"
-  let twoCycle := frontier.requirements.map fun row =>
-    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push proof } else row
-  let stmtSelfCycle := frontier.requirements.map fun row =>
-    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push stmtKey } else row
-  for (invalid, selector, diagnostic) in #[
-      ({ frontier with actions }, ["work-queue"], "missing finishNative action for pending ordinary requirement"),
-      ({ frontier with requirements := cyclic }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle"),
-      ({ frontier with requirements := twoCycle }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle"),
-      ({ frontier with requirements := stmtSelfCycle }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle")] do
-    writeRawManifestOnlySite site (toJson { manifest with frontier := invalid })
-    let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
-    let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query selector
-    unless checkCode == 1 && queryCode == 1 && checkOut.contains diagnostic && queryOut.contains diagnostic do
-      throw <| IO.userError s!"CLI accepted invalid persisted proof work: {checkOut} {queryOut}"
 
 -- Exercise real capture and report JSON through the compact CLI, while keeping
 -- the external translation's completed verdict fixed across document formats.
@@ -3793,7 +3759,7 @@ run_cmd liftTermElabM do
     let .ok snapshot ← Capture.capture | throwError "Could not capture the optional native audit"
     let frontier := snapshot.frontier
     unless (snapshot.assessmentFor node).isComplete &&
-        frontier.requirements.any (fun row => row.key == optionalAudit && row.status == .pending && !row.ordinaryNative) &&
+        frontier.requirements.any (fun row => row.key == optionalAudit && row.status == .pending) &&
         !frontier.actions.any (·.action == .finishNative optionalAudit) do
       throwError "An unattached authored audit appeared as ordinary native work"
   finally
@@ -4389,8 +4355,8 @@ end TypedFrontier
           defaultVisible := true }
       ]
       requirements := #[
-        { key := reqA, prerequisites := #[], status := .pending, ordinaryNative := true },
-        { key := reqB, prerequisites := #[], status := .pending, ordinaryNative := true }
+        { key := reqA, prerequisites := #[], status := .pending },
+        { key := reqB, prerequisites := #[], status := .pending }
       ]
       actions := #[
         { action := .finishNative reqA, anchors := #[ambigA] },
@@ -4464,7 +4430,7 @@ end TypedFrontier
         { key := openLinkKey, kind := .correspondence, source := #[openRootKey], target := #[openLean] }
       ]
       requirements := #[
-        { key := openReq, prerequisites := #[], status := .pending, ordinaryNative := true }
+        { key := openReq, prerequisites := #[], status := .pending }
       ]
       actions := #[
         { action := .finishNative openReq, anchors := #[openLean] }
@@ -4506,7 +4472,7 @@ end TypedFrontier
           edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular, defaultVisible := true }
       ]
       requirements := #[
-        { key := proseReviewReq, prerequisites := #[], status := .unassessed, ordinaryNative := false }
+        { key := proseReviewReq, prerequisites := #[], status := .unassessed }
       ]
     }
   }
@@ -4566,9 +4532,9 @@ end TypedFrontier
         { key := offLink, kind := .correspondence, source := #[offA], target := #[offB] }
       ]
       requirements := #[
-        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false },
-        { key := offReqB, prerequisites := #[], status := .complete, ordinaryNative := false },
-        { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
+        { key := offReqA, prerequisites := #[], status := .complete },
+        { key := offReqB, prerequisites := #[], status := .complete },
+        { key := offLinkReq, prerequisites := #[], status := .pending }
       ]
       actions := #[
         { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
@@ -4614,8 +4580,8 @@ end TypedFrontier
         { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .unassessed }
       ]
       requirements := #[
-        { key := offReqA, prerequisites := #[], status := .complete, ordinaryNative := false },
-        { key := offReqB, prerequisites := #[], status := .complete, ordinaryNative := false }
+        { key := offReqA, prerequisites := #[], status := .complete },
+        { key := offReqB, prerequisites := #[], status := .complete }
       ]
     }
   }
@@ -4687,8 +4653,8 @@ end TypedFrontier
         { key := offLink, kind := .correspondence, source := #[offA], target := #[offB], standing := .awaitingReview }
       ]
       requirements := #[
-        { key := prereqRootReq, prerequisites := #[offLinkReq], status := .blocked, ordinaryNative := false },
-        { key := offLinkReq, prerequisites := #[], status := .pending, ordinaryNative := false }
+        { key := prereqRootReq, prerequisites := #[offLinkReq], status := .blocked },
+        { key := offLinkReq, prerequisites := #[], status := .pending }
       ]
       actions := #[
         { action := .reviewCorrespondence offLink offLinkReq, anchors := #[offA, offB] }
@@ -4764,7 +4730,7 @@ end TypedFrontier
       nodes
       frontier := {
         uses
-        requirements := #[{ key := openLeafReq, prerequisites := #[], status := .pending, ordinaryNative := true }]
+        requirements := #[{ key := openLeafReq, prerequisites := #[], status := .pending }]
         actions := #[{ action := .finishNative openLeafReq, anchors := #[openLeafK] }]
       }
     }
@@ -4948,7 +4914,7 @@ open Verso Genre Manual Informal VersoBlueprintTests.Blueprint.Support in
     unless frontier.requirements.any (fun row => row.key == ⟨.realization complete.key, `editorialReview⟩ &&
         row.status == .pending) &&
         frontier.requirements.any (fun row =>
-          row.ordinaryNative && row.key.subject.realization? == some holey.key && row.status == .blocked) &&
+          row.key.subject.realization? == some holey.key && row.status == .blocked) &&
         holey.requirements.any (fun req => req.name == "proof" && req.localStatus != .complete) do
       throw <| IO.userError "CLI fixture lost the editorial review or the failed local proof check"
     let missingMember := "No.Such.R3Member"

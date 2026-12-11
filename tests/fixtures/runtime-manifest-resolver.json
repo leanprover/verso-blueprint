@@ -1,7 +1,7 @@
 {
   "abiVersion": 1,
   "manifest": {
-    "vbpInternalSchemaVersion": 31,
+    "vbpInternalSchemaVersion": 33,
     "previews": [
       {
         "key": "alpha--statement",

@@ -403,13 +403,6 @@ structure GraphData where
   variants : Array GraphRenderVariant := #[]
 deriving Repr, ToJson
 
-/-- Graph occurrence selection and options; project topology is stored once in RenderOverviews. -/
-structure CachedGraphData where
-  /-- `none` selects the captured project graph; `some` supplies a custom graph. -/
-  model : Option GraphModel := none
-  options : GraphOptions
-deriving Inhabited, Repr, ToJson, FromJson, Quote
-
 private def NodeData.toGraphNode (node : NodeData) : GraphNode String :=
   {
     label := node.label

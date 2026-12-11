@@ -341,21 +341,6 @@ private def nestedGroupModel : GraphModel := {
     | .error _ => true
     | .ok _ => false)
 
-/- Custom graph occurrences contain their canonical model and options. -/
-/-- info: true -/
-#guard_msgs in
-#eval
-  let cached : CachedGraphData := {
-    model := some nestedGroupModel.canonicalize
-    options := { direction := .LR, pack := true }
-  }
-  let json := Json.compress (toJson cached)
-  json.contains "\"model\"" &&
-    json.contains "\"groupMetadata\"" &&
-    !json.contains "\"edges\"" &&
-    !json.contains "\"children\"" &&
-    !json.contains "\"variants\""
-
 private def edgeMatchesAuthoritativeNode (data : GraphData) (edge : EdgeData) : Bool :=
   data.nodes.any (·.label == edge.source) &&
     match data.nodes.find? (·.label == edge.target) with

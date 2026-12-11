@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 32 &&
+        manifestInternalSchemaVersion == 33 &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -402,335 +402,43 @@ private def standingSchema (schema : Json) : Bool :=
   ("box", schemaHasRefNull "#/$defs/Informal.Source.PdfBox")
 ]
 
-private def expectManifestError (message : String) (action : IO Unit) : IO Unit := do
-  let error? ← try
-    action
-    pure none
-  catch error =>
-    pure (some error.toString)
-  unless error?.any (·.contains message) do
-    throw <| IO.userError s!"Expected manifest error '{message}', got {error?}"
-
--- A non-unassessed custom graph node gets a catalog row even without a site
--- occurrence. Its assessment comes from captured state when available.
+-- Real page generators (`blueprintMain` and `blueprintMainWithPreviewData`)
+-- with their normal loggers must reject incoherent project-graph tuples before
+-- serializing `<script class="bp-graph-data">` or `blueprint-manifest.json`,
+-- while accepting the coherent `(ready, none, "statement")` control.
 #eval show IO Unit from do
-  let customAssessment : Informal.Validation.NodeAssessment := {
-    statement := some .complete, proof := some .unfinished }
-  let (statementStatus, proofStatus) := Informal.Graph.statusesForAssessment customAssessment (some "proof")
-  let customModel : Informal.Graph.GraphModel := {
-    nodes := #[
-      {
-        label := `custom_assessed
-        title := "Custom Assessed Node"
-        displayLabel := "Custom 1"
-        parent := some `custom_demo_group
-        href := some "https://example.invalid/custom"
-        visual := { fillcolor := "#fff", color := "#000" }
-        statementStatus
-        proofStatus
-        actionableStage := some "proof"
-      },
-      {
-        label := `custom_unresolved
-        title := "Custom Unresolved Endpoint"
-        displayLabel := "Missing 1"
-        visual := { fillcolor := "#fff", color := "#000" }
-        warnings := { unknownRef := true }
-      },
-      {
-        label := `custom_prose
-        title := "Custom Prose Node"
-        displayLabel := "Prose 1"
-        href := some "https://example.invalid/prose"
-        visual := { fillcolor := "#fff" }
-      }
-    ]
+  let readyModel : Informal.Graph.GraphModel := {
+    nodes := #[{
+      label := `custom_assessed
+      title := "Custom Assessed Node"
+      displayLabel := "Custom 1"
+      parent := some `custom_demo_group
+      href := some "https://example.invalid/custom"
+      visual := { fillcolor := "#fff", color := "#000" }
+      statementStatus := .ready
+      proofStatus := .none
+      actionableStage := some "statement"
+    }]
     groupMetadata := #[{
       label := `custom_demo_group
       title := "Custom Demo Group"
       declared := true
     }]
   }
-  let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
-  let (graphId, state) := (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run initial
-  let state := Informal.GraphApi.saveData state graphId (some customModel) {}
-  let files ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
-    (PreparedPreviewState.prepare state)
-  let some graph := files.manifest.graphs[0]?
-    | throw <| IO.userError "Expected finalized custom graph in manifest"
-  let some graphAssessed := graph.nodes.find? (·.label == `custom_assessed)
-    | throw <| IO.userError "Expected assessed node in finalized custom graph"
-  unless graphAssessed.statementStatus == .formalized && graphAssessed.proofStatus == .incomplete &&
-      graphAssessed.actionableStage == some "proof" && !((toJson graphAssessed).getObjVal? "assessment").isOk do
-    throw <| IO.userError "Expected finalized statuses and actionable stage on the custom graph node"
-  let some catalogRow := files.manifest.index.nodesByLabel.get? `custom_assessed
-    | throw <| IO.userError "Expected custom-graph assessed node to be preserved in manifest.nodes"
-  unless catalogRow.assessment.isNone do
-    throw <| IO.userError "Synthetic custom graph status must not fabricate a captured assessment"
-  let some bodyless := catalogRow.bodyless
-    | throw <| IO.userError "Expected bodyless metadata for custom-graph assessed node"
-  let some group := files.manifest.groups.find? (·.label == `custom_demo_group)
-    | throw <| IO.userError "Expected manifest.groups to include parent group of custom-graph assessed node"
-  unless bodyless.parent == some `custom_demo_group &&
-      bodyless.parentTitle == some "Custom Demo Group" &&
-      group.title == "Custom Demo Group" &&
-      group.entries.any (·.label == `custom_assessed) do
-    throw <| IO.userError "Custom-graph grouped node metadata and manifest.groups disagreed"
-  if files.manifest.index.nodesByLabel.contains `custom_unresolved then
-    throw <| IO.userError "Unexpected manifest.nodes row for unassessed unresolved endpoint"
-  let realization : Informal.Realizations.RealizationKey := ⟨`custom_assessed, `example, `lean, `proof⟩
-  let declaration : Informal.Realizations.ObjectKey := ⟨⟨some `lean, `example⟩, "r3Good"⟩
-  let statement := { realization with role := `statement }
-  let completed : Informal.Frontier.RequirementRow := {
-    key := ⟨.declaration statement declaration, `statement⟩, prerequisites := #[],
-    status := .complete, ordinaryNative := true }
-  let requirement : Informal.Frontier.RequirementRow := {
-    key := ⟨.declaration realization declaration, `proof⟩, prerequisites := #[completed.key],
-    status := .pending, ordinaryNative := true }
-  let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
-  let frontier : Informal.Frontier.Snapshot := { requirements := #[completed, requirement], actions := #[action] }
-  let capturedState := state
-    |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
-    |> (Informal.TraversalIndex.Nodes.saveNode · {
-      label := `custom_assessed, parent := some `custom_demo_group, assessment := some customAssessment
-      realizations := { realizations := #[{
-        key := realization, system := some `lean, slug := "lean.proof", language := "lean",
-        project := "example", role := "proof", declarations := #[declaration.native], standing := .unfinished }] } })
-    |> (Informal.TraversalIndex.Nodes.saveNode · { label := `custom_prose, assessment := some {} })
-  let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
-    (PreparedPreviewState.prepare capturedState)
-  let readyModel : Informal.Graph.GraphModel := { customModel with nodes := customModel.nodes.map fun node =>
-    if node.label == `custom_assessed then
-      { node with statementStatus := .ready, proofStatus := .none, actionableStage := some "statement" }
-    else node }
-  let readyState := Informal.GraphApi.saveData capturedState graphId (some readyModel) {}
-  let graphKey := Informal.GraphApi.cacheKey graphId
-  expectManifestError s!"between captured assessment for custom_assessed and graph '{graphKey}'" do
-    discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
-      (PreparedPreviewState.prepare readyState)
-  let incoherentModel : Informal.Graph.GraphModel := { readyModel with nodes := readyModel.nodes.map fun node =>
-    if node.label == `custom_assessed then
-      { node with actionableStage := some "proof", statementStatus := .formalized } else node }
-  let incoherentState := Informal.GraphApi.saveData state graphId (some incoherentModel) {}
-  expectManifestError s!"graph '{graphKey}', node custom_assessed: actionable proof requires an incomplete proof" do
-    discard <| buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
-      (PreparedPreviewState.prepare incoherentState)
-  IO.FS.withTempDir fun dir => do
-    let path := dir / "test-manifest.json"
-    let readFixture (manifest : File) : IO File := do
-      IO.FS.writeFile path (toJson manifest).compress
-      readFile path
-    discard <| readFixture files.manifest
-    let primary : Entry := {
-      key := "informal:custom_assessed:statement", label := `custom_assessed,
-      targetKind := .block, facet := .statement, title := "Rendered node" }
-    let rendered := { files.manifest with
-      previews := #[primary], nodes := collectNodeRows #[primary] (fun _ => none) }
-    expectManifestError "graph occurrence has assessed status for uncaptured site node custom_assessed" do
-      discard <| readFixture rendered
-    let loaded ← readFixture captured.manifest
-    unless (loaded.index.nodesByLabel.get? `custom_assessed).any (fun row =>
-        row.realizations.realizations.any (·.key == realization)) do
-      throw <| IO.userError "Round-tripped manifest lost the graph-only node's captured realization"
-    let proseAxiom := { captured.manifest with nodes := captured.manifest.nodes.map fun row =>
-      if row.label == `custom_prose then { row with assessment := some { axiomLike := true } } else row }
-    expectManifestError "prose-only node custom_prose cannot set axiomLike" do
-      discard <| readFixture proseAxiom
-    let helper := { realization with node := `offsite_helper }
-    let helperKey := { requirement.key with subject := .declaration helper declaration }
-    let withHelper := { frontier with
-      requirements := frontier.requirements.push { requirement with key := helperKey }
-      actions := frontier.actions.push { action := .finishNative helperKey, anchors := #[helper] } }
-    let setAssessment (assessment : Option Informal.Validation.NodeAssessment) :=
-      captured.manifest.nodes.map fun row =>
-        if row.label == realization.node then { row with assessment } else row
-    let withFrontier (replacement : Informal.Frontier.Snapshot) := { captured.manifest with frontier := replacement }
-    let alternative := { realization with origin := `editorial, role := `implementation }
-    let alternativeKey : Informal.Realizations.RequirementKey := ⟨.declaration alternative declaration, `implementation⟩
-    let withAlternative (frontier : Informal.Frontier.Snapshot) : Informal.Frontier.Snapshot :=
-      { frontier with
-        requirements := frontier.requirements.push { requirement with key := alternativeKey, ordinaryNative := false }
-        actions := frontier.actions.push { action := .finishNative alternativeKey, anchors := #[alternative] } }
-    let blocked := { customAssessment with proof := some .waiting }
-    let blockedFrontier := { frontier with
-      requirements := #[completed, { requirement with status := .blocked }], actions := #[] }
-    let sibling := { statement with origin := `sibling }
-    let siblingDecl := { declaration with context := ⟨some `lean, `sibling⟩, native := "siblingLemma" }
-    let siblingKey : Informal.Realizations.RequirementKey := ⟨.declaration sibling siblingDecl, `statement⟩
-    let statementAction : Informal.Frontier.ActionRow := { action := .finishNative siblingKey, anchors := #[sibling] }
-    let siblingRequirement := { completed with key := siblingKey, status := .pending }
-    let siblingActions := { frontier with
-      requirements := frontier.requirements.push siblingRequirement
-      actions := #[statementAction, action] }
-    let siblingAssessment := { customAssessment with statement := some .unfinished, proof := some .waiting }
-    discard <| readFixture {
-      withFrontier { requirements := #[completed, siblingRequirement], actions := #[statementAction] } with
-      nodes := setAssessment (some siblingAssessment), graphs := #[] }
-    for graphs in #[#[], captured.manifest.graphs] do
-      for read in #[readFile, readFileWithoutGraphs] do
-        let readFixture (manifest : File) := do
-          IO.FS.writeFile path (toJson { manifest with graphs }).compress
-          read path
-        let loaded ← readFixture (withFrontier withHelper)
-        unless !loaded.index.nodesByLabel.contains helper.node &&
-            loaded.frontier.actions.any (·.action == .finishNative helperKey) do
-          throw <| IO.userError "Manifest dropped a pending off-site native action"
-        let badRole := { requirement.key with name := `statement }
-        let noDecl := { requirement.key with subject := .realization realization }
-        for (invalid, diagnostic) in #[
-            (withFrontier { frontier with requirements := #[completed, { requirement with status := .complete }] },
-              "requires an existing pending requirement"),
-            (withFrontier { frontier with requirements := #[completed] }, "requires an existing pending requirement"),
-            (withFrontier { frontier with requirements := frontier.requirements.push requirement },
-              "duplicate frontier requirement"),
-            (withFrontier { frontier with actions := frontier.actions.push action },
-              "duplicate finishNative action for requirement"),
-            (withFrontier { frontier with actions := #[] },
-              "missing finishNative action for pending ordinary requirement"),
-            (withFrontier { withHelper with actions := frontier.actions },
-              s!"missing finishNative action for pending ordinary requirement: {(toJson helperKey).compress}"),
-            (withFrontier { frontier with requirements := #[completed,
-                { requirement with prerequisites := requirement.prerequisites.push requirement.key }] },
-              "prerequisite cycle"),
-            (withFrontier { frontier with requirements := #[
-                { completed with prerequisites := #[requirement.key] }, requirement] },
-              "prerequisite cycle"),
-            (withFrontier { frontier with requirements := #[
-                { completed with prerequisites := #[completed.key] }, requirement] },
-              "prerequisite cycle"),
-            (withFrontier { frontier with requirements := #[requirement] },
-              "requires completed prerequisite"),
-            (withFrontier { frontier with requirements := #[{ completed with status := .blocked }, requirement] },
-              "requires completed prerequisite"),
-            (withFrontier { frontier with actions := #[{ action with anchors := #[helper] }] },
-              "lacks its declaration's realization anchor"),
-            (withFrontier { frontier with actions := #[{ action with action := .finishNative badRole }] },
-              "must match its declaration's native role"),
-            (withFrontier { frontier with actions := #[{ action with action := .finishNative noDecl }] },
-              "must name a declaration requirement"),
-            ({ captured.manifest with nodes := setAssessment (some {}) },
-              "requires an unfinished native assessment"),
-            ({ captured.manifest with nodes := setAssessment none },
-              "requires an unfinished native assessment"),
-            ({ captured.manifest with nodes := setAssessment (some { customAssessment with proof := some .complete }) },
-              "requires an unfinished native assessment"),
-            (withFrontier (withAlternative frontier), "pending requirement for an ordinary native declaration"),
-            ({ withFrontier (withAlternative blockedFrontier) with nodes := setAssessment (some blocked) },
-              "pending requirement for an ordinary native declaration"),
-            ({ withFrontier siblingActions with nodes := setAssessment (some siblingAssessment) },
-              "finishNative proof action disagrees with the native assessment")] do
-          expectManifestError diagnostic (discard <| readFixture invalid)
-    expectManifestError "graph occurrence disagrees with the node assessment or frontier for custom_assessed" do
-      discard <| readFixture { captured.manifest with frontier := {} }
-    unless (loaded.index.nodesByLabel.get? `custom_assessed).bind (·.assessment) == some customAssessment do
-      throw <| IO.userError "Round-tripped manifest lost the captured custom-graph assessment"
-    unless (loaded.index.nodesByLabel.get? `custom_prose).any (fun row =>
-        row.assessment == some {} && row.bodyless.isSome) do
-      throw <| IO.userError "Round-tripped manifest lost the graph-only captured prose row"
-    expectManifestError "assessed graph node custom_assessed is missing from the manifest node catalog" do
-      discard <| readFixture { files.manifest with nodes := #[] }
-    let matching ← IO.ofExcept <| Informal.GraphApi.finishData state "matching-status" customModel {}
-    let agreed ← readFixture { files.manifest with graphs := #[graph, matching] }
-    unless agreed.graphs.size == 2 do throw <| IO.userError "Expected both agreeing graph occurrences"
-    let readyGraph ← IO.ofExcept <| Informal.GraphApi.finishData state "ready-status" readyModel {}
-    for graphs in #[#[graph, readyGraph], #[readyGraph, graph]] do
-      expectManifestError "conflicting graph status for custom_assessed" do
-        discard <| readFixture { files.manifest with graphs }
-  -- Matching graph status tuples share a catalog row. Conflicts name both occurrences.
-  let (secondGraphId, stateSame) :=
-    (Verso.Genre.Manual.freshId (m := StateM Verso.Genre.Manual.TraverseState)).run state
-  let stateSame := Informal.GraphApi.saveData stateSame secondGraphId (some customModel) {}
-  let sameErrorsRef ← IO.mkRef (#[] : Array String)
-  let sameFiles ← buildPreviewDataFiles {} (fun msg => sameErrorsRef.modify (·.push msg))
-    (PreparedPreviewState.prepare stateSame)
-  unless (← sameErrorsRef.get).isEmpty && sameFiles.manifest.nodes.size == 1 do
-    throw <| IO.userError "Identical custom graph statuses should share one catalog row without error"
-  let conflictingModel : Informal.Graph.GraphModel := {
-    customModel with
-    nodes := customModel.nodes.map fun n =>
-      if n.label == `custom_assessed then { n with actionableStage := none } else n
+  let incoherentModel : Informal.Graph.GraphModel := {
+    readyModel with
+    nodes := readyModel.nodes.map fun node =>
+      { node with actionableStage := some "proof", statementStatus := .formalized }
   }
-  let stateConflict := Informal.GraphApi.saveData state secondGraphId (some conflictingModel) {}
-  let conflictErrorsRef ← IO.mkRef (#[] : Array String)
-  discard <| buildPreviewDataFiles {} (fun msg => conflictErrorsRef.modify (·.push msg))
-    (PreparedPreviewState.prepare stateConflict)
-  let conflictErrors ← conflictErrorsRef.get
-  unless conflictErrors.any fun err =>
-      err.contains "conflicting graph status for custom_assessed" &&
-      err.contains (Informal.GraphApi.cacheKey graphId) &&
-      err.contains (Informal.GraphApi.cacheKey secondGraphId) do
-    throw <| IO.userError s!"Expected conflict diagnostic for shared custom-graph label, got: {conflictErrors}"
-  -- An unassessed first occurrence must also trigger a conflict.
-  let unassessedModel : Informal.Graph.GraphModel := {
-    nodes := #[{
-      label := `custom_assessed
-      title := "Unassessed First"
-      displayLabel := "Unassessed"
-      visual := { fillcolor := "#fff", color := "#000" }
-      warnings := { unknownRef := true }
-    }]
-  }
-  let stateUnassessedFirst :=
-    Informal.GraphApi.saveData
-      (Informal.GraphApi.saveData initial graphId (some unassessedModel) {})
-      secondGraphId (some customModel) {}
-  let unassessedConflictRef ← IO.mkRef (#[] : Array String)
-  discard <| buildPreviewDataFiles {} (fun msg => unassessedConflictRef.modify (·.push msg))
-    (PreparedPreviewState.prepare stateUnassessedFirst)
-  let unassessedConflicts ← unassessedConflictRef.get
-  unless unassessedConflicts.any fun err =>
-      err.contains "conflicting graph status for custom_assessed" &&
-      err.contains (Informal.GraphApi.cacheKey graphId) &&
-      err.contains (Informal.GraphApi.cacheKey secondGraphId) do
-    throw <| IO.userError s!"Unassessed-first conflict was missed: {unassessedConflicts}"
-  -- Declared custom group metadata supersedes an earlier undeclared fallback
-  -- across custom graphs.
-  let fallbackGroupModel : Informal.Graph.GraphModel := {
-    nodes := #[{
-      label := `fallback_member
-      title := "Fallback Member"
-      displayLabel := "Fallback"
-      parent := some `custom_demo_group
-      href := some "https://example.invalid/fallback"
-      visual := { fillcolor := "#fff", color := "#000" }
-      statementStatus
-      proofStatus
-      actionableStage := some "proof"
-    }]
-    groupMetadata := #[{
-      label := `custom_demo_group
-      title := "custom_demo_group"
-      declared := false
-    }]
-  }
-  let stateFallbackFirst :=
-    Informal.GraphApi.saveData
-      (Informal.GraphApi.saveData initial graphId (some fallbackGroupModel) {})
-      secondGraphId (some customModel) {}
-  let mergedGroupFiles ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
-    (PreparedPreviewState.prepare stateFallbackFirst)
-  let some mergedGroup := mergedGroupFiles.manifest.groups.find? (·.label == `custom_demo_group)
-    | throw <| IO.userError "Missing merged custom_demo_group"
-  let some fallbackRow := mergedGroupFiles.manifest.index.nodesByLabel.get? `fallback_member
-    | throw <| IO.userError "Missing fallback_member row"
-  unless mergedGroup.declared && mergedGroup.title == "Custom Demo Group" &&
-      fallbackRow.bodyless.bind (·.parentTitle) == some "Custom Demo Group" &&
-      mergedGroup.entries.any (·.label == `fallback_member) &&
-      mergedGroup.entries.any (·.label == `custom_assessed) do
-    throw <| IO.userError "Declared custom group metadata did not supersede undeclared fallback"
-  -- Real page generators (`blueprintMain` and `blueprintMainWithPreviewData`)
-  -- with their normal loggers must reject incoherent custom-graph tuples before
-  -- serializing `<script class="bp-graph-data">` or `blueprint-manifest.json`,
-  -- while accepting the coherent `(ready, none, "statement")` control.
-  let mkSingleGraphDoc (model : Informal.Graph.GraphModel) : Verso.Doc.Part Verso.Genre.Manual := {
-    title := #[.text "Custom Graph Coherence"]
-    titleString := "Custom Graph Coherence"
+  let singleGraphDoc : Verso.Doc.Part Verso.Genre.Manual := {
+    title := #[.text "Project Graph Coherence"]
+    titleString := "Project Graph Coherence"
     metadata := none
-    content := #[.other (Informal.Commands.Block.graph { graphModel := some model }) #[]]
+    content := #[.other (Informal.Commands.Block.graph {}) #[]]
     subParts := #[]
   }
   let impls : Verso.Genre.Manual.ExtensionImpls := extension_impls%
-  let emptyRenderModel : Informal.RenderModel := {}
+  let renderModel (graph : Informal.Graph.GraphModel) : Informal.RenderModel := { graph }
   IO.FS.withTempDir fun root => do
     let mkCfg (subdir : String) : Verso.Genre.Manual.RenderConfig := {
       destination := root / subdir
@@ -738,12 +446,11 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       emitHtmlSingle := .immediately
       emitHtmlMulti := .no
     }
-    -- 1. Incoherent tuple `(ready, none, "proof")`: both generators fail and omit the graph.
-    let badDoc := mkSingleGraphDoc incoherentModel
+    -- 1. Incoherent tuple `(formalized, none, "proof")`: both generators fail and omit the graph.
     let plainBadCfg := mkCfg "plain-bad"
     let (plainBadOut, plainBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain badDoc (extensionImpls := impls) (options := []) (config := plainBadCfg)
-        (model := emptyRenderModel)
+      blueprintMain singleGraphDoc (extensionImpls := impls) (options := []) (config := plainBadCfg)
+        (model := renderModel incoherentModel)
     unless plainBadCode != 0 &&
         plainBadOut.contains "graph '" &&
         plainBadOut.contains "custom_assessed" &&
@@ -755,8 +462,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       throw <| IO.userError "Plain blueprintMain serialized a rejected incoherent graph into HTML"
     let previewBadCfg := mkCfg "preview-bad"
     let (previewBadOut, previewBadCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData badDoc ["--external-markup-render", "none"] impls
-        (config := previewBadCfg) (model := emptyRenderModel)
+      blueprintMainWithPreviewData singleGraphDoc ["--external-markup-render", "none"] impls
+        (config := previewBadCfg) (model := renderModel incoherentModel)
     unless previewBadCode != 0 &&
         previewBadOut.contains "graph '" &&
         previewBadOut.contains "custom_assessed" &&
@@ -770,11 +477,10 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     unless previewBadManifest.graphs.isEmpty do
       throw <| IO.userError "Preview blueprintMainWithPreviewData serialized a rejected incoherent graph into blueprint-manifest.json"
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
-    let goodDoc := mkSingleGraphDoc readyModel
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain goodDoc (extensionImpls := impls) (options := []) (config := plainGoodCfg)
-        (model := emptyRenderModel)
+      blueprintMain singleGraphDoc (extensionImpls := impls) (options := []) (config := plainGoodCfg)
+        (model := renderModel readyModel)
     unless plainGoodCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid control graph: code={plainGoodCode}, out={plainGoodOut}"
@@ -788,8 +494,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       throw <| IO.userError "Plain blueprintMain control lost expected node status tuple"
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData goodDoc ["--external-markup-render", "none"] impls
-        (config := previewGoodCfg) (model := emptyRenderModel)
+      blueprintMainWithPreviewData singleGraphDoc ["--external-markup-render", "none"] impls
+        (config := previewGoodCfg) (model := renderModel readyModel)
     unless previewGoodCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
@@ -816,8 +522,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     }
     let plainDupValidCfg := mkCfg "plain-dup-valid"
     let (plainDupValidOut, plainDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain (mkSingleGraphDoc dupValidFirst) (extensionImpls := impls) (options := [])
-        (config := plainDupValidCfg) (model := emptyRenderModel)
+      blueprintMain singleGraphDoc (extensionImpls := impls) (options := [])
+        (config := plainDupValidCfg) (model := renderModel dupValidFirst)
     unless plainDupValidCode == 0 do
       throw <| IO.userError
         s!"Plain blueprintMain rejected valid-first duplicate label: code={plainDupValidCode}, out={plainDupValidOut}"
@@ -834,8 +540,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       throw <| IO.userError "Plain blueprintMain valid-first duplicate did not keep the first record"
     let previewDupValidCfg := mkCfg "preview-dup-valid"
     let (previewDupValidOut, previewDupValidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData (mkSingleGraphDoc dupValidFirst) ["--external-markup-render", "none"]
-        impls (config := previewDupValidCfg) (model := emptyRenderModel)
+      blueprintMainWithPreviewData singleGraphDoc ["--external-markup-render", "none"]
+        impls (config := previewDupValidCfg) (model := renderModel dupValidFirst)
     unless previewDupValidCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
@@ -850,8 +556,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate lost first record"
     let plainDupInvalidCfg := mkCfg "plain-dup-invalid"
     let (plainDupInvalidOut, plainDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMain (mkSingleGraphDoc dupInvalidFirst) (extensionImpls := impls) (options := [])
-        (config := plainDupInvalidCfg) (model := emptyRenderModel)
+      blueprintMain singleGraphDoc (extensionImpls := impls) (options := [])
+        (config := plainDupInvalidCfg) (model := renderModel dupInvalidFirst)
     unless plainDupInvalidCode != 0 &&
         plainDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
@@ -861,8 +567,8 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       throw <| IO.userError "Plain blueprintMain serialized invalid-first duplicate graph into HTML"
     let previewDupInvalidCfg := mkCfg "preview-dup-invalid"
     let (previewDupInvalidOut, previewDupInvalidCode) ← IO.FS.withIsolatedStreams <|
-      blueprintMainWithPreviewData (mkSingleGraphDoc dupInvalidFirst) ["--external-markup-render", "none"]
-        impls (config := previewDupInvalidCfg) (model := emptyRenderModel)
+      blueprintMainWithPreviewData singleGraphDoc ["--external-markup-render", "none"]
+        impls (config := previewDupInvalidCfg) (model := renderModel dupInvalidFirst)
     unless previewDupInvalidCode != 0 &&
         previewDupInvalidOut.contains "actionable proof requires an incomplete proof" do
       throw <| IO.userError
