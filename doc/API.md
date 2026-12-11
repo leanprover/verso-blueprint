@@ -79,9 +79,8 @@ Start from what you are building:
 | A small browser script or standalone web page | [`api/data.mjs`](#browser-esm-apis), [`api/preview.mjs`](#browser-esm-apis), or [`api/graph.mjs`](#browser-esm-apis) | These are normal ESM modules, so clients can use regular `import { ... } from ...` syntax. |
 | A script loaded by a generated Blueprint page | `createPreview()` from [`api/preview.mjs`](#browser-esm-apis) | The generated module constructs the renderer directly from emitted runtime modules without waiting on a page-global render hook. |
 | A Node-like audit or migration tool that only reads generated data | `createPreviewData()` from [`api/data.mjs`](#browser-esm-apis) | It loads manifest/cache data without importing render, hydration, or DOM surface code. |
-| A graph dashboard or audit page | [`loadGraphs()`](#graph-data-apis) | It reads finalized graph records from `blueprint-manifest.json`, even when the current page has no rendered graph block. |
-| A custom browser widget beside an existing graph block | [`getGraphData(element)`](#graph-data-apis) | This reads the graph data and its `variants` from the single payload embedded next to a rendered graph. `getGraphVariants(element)` remains a convenience projection. |
-| A custom page or slide that wants to render manifest graph data | [`renderGraphData(host, graph, { previewUtils })`](#graph-data-apis) | It constructs the standard graph block from finalized graph data and initializes the same renderer used by generated graph pages. |
+| A graph dashboard or audit page | [`manifestUrl()`](#browser-esm-apis) via `api/data.mjs` | Fetch `blueprint-manifest.json` directly for site-wide `nodes`, `groups`, and `frontier` topology (even when the page has no rendered graph block), or use `loadManifest()` for the preview-entry `Map`. |
+| A custom browser widget beside an existing graph block | [`getGraphData(element)`](#graph-data-apis) | This reads the graph payload embedded next to a rendered `{blueprint_graph}` block. |
 | A custom page or slide that already has graph-block markup | [`renderGraphBlock(element, { previewUtils })`](#graph-data-apis) | It loads the graph renderer and initializes an existing standard graph block, using an explicit preview renderer for graph popovers. |
 | A custom page that needs a rendered preview body only | [`renderPreviewInto(element, key)`](#browser-esm-apis) or [`api.renderPreviewInto`](#browser-runtime-api) | This inserts the cached rendered fragment into your own wrapper. |
 | A custom page that should look like generated Blueprint nodes | [`renderCanonicalPreviewInto(element, key)`](#browser-esm-apis) or [`api.renderCanonicalPreviewInto`](#browser-runtime-api) | This inserts the standard Blueprint node wrapper and body. |
@@ -95,8 +94,8 @@ wants custom joining behavior or explicit diagnostics.
 
 Two rules keep most integrations simple:
 
-1. Treat `blueprint-manifest.json` as semantic data: labels, statuses, graph
-   records, dependency data, preview keys, hrefs, and display metadata.
+1. Treat `blueprint-manifest.json` as semantic data: labels, statuses,
+   dependency frontier, groups, preview keys, hrefs, and display metadata.
 2. Treat `blueprint-html-cache.json` as rendered HTML: insert it and hydrate it,
    but do not parse it to recover semantic facts.
 
@@ -111,8 +110,8 @@ or is part of Blueprint's generated slide runtime.
 | Regular generated Manual page | `-verso-data/blueprint-page-runtime.mjs` | Creates one renderer with `createPreview()`, starts inline previews, relation panels, graphs, and descriptor-bound template previews. | Nothing extra; `withBlueprintAssets` installs this module. |
 | Generated Blueprint slide deck | `-verso-data/blueprint-slide-runtime.mjs` | Creates one renderer with `createPreview()`, starts inline previews, relation panels, graphs, and slide-node hydration. | Nothing extra; `slidesMainWithBlueprintPreviews` installs this module. |
 | Custom browser page, dashboard, audit view, or slide adapter | `-verso-data/api/preview.mjs` | Manifest/cache loading, preview lookup, rendered-fragment insertion, canonical node loading, math rendering, and hydration. | `createPreview()`, then `resolvePreview`, `renderPreviewInto`, `renderCanonicalPreviewInto`, `renderNode`, or `hydrate`. |
-| Data-only browser or Node-like client | `-verso-data/api/data.mjs` | Manifest/cache URL helpers, loading, status readers, source-document lookup, source-metadata resolution, and graph-data loading without DOM rendering. | `createPreviewData()`, `loadManifest`, `loadSourceDocuments`, `resolveSourceMetadata`, `loadHtmlCache`, `loadGraphs`, or single-entry readers. |
-| Graph data or graph rendering | `-verso-data/api/graph.mjs` | Graph JSON discovery, manifest graph loading, graph-block construction, lazy graph runtime loading, and graph initialization. | `loadGraphs`, `getGraphData`, `getGraphVariants`, `renderGraphData(host, graph, { previewUtils })`, or `renderGraphs(root, { previewUtils })`. |
+| Data-only browser or Node-like client | `-verso-data/api/data.mjs` | Manifest/cache URL helpers, loading, status readers, source-document lookup, and source-metadata resolution without DOM rendering. | `createPreviewData()`, `loadManifest`, `loadSourceDocuments`, `resolveSourceMetadata`, `loadHtmlCache`, or single-entry readers. |
+| Graph data or graph rendering | `-verso-data/api/graph.mjs` | Embedded graph JSON discovery, lazy graph runtime loading, and graph-block initialization. | `getGraphData`, `renderGraphBlock(block, { previewUtils })`, or `renderGraphs(root, { previewUtils })`. |
 | Blueprint-owned panels in generated pages | Renderer bundled helpers (backed by Lean `VersoBlueprintVir.PageUi.{Placement,Surface}`) | Panel slots, content updates, trigger lifetime, dismissal, repositioning, diagnostics, and shared preview lookup. | Feature scripts use `createPreviewSurface` or `resolvePreviewHtml`; custom clients should not import these helpers directly. |
 | Summary and code-summary previews | Lean-emitted template descriptors plus `VersoBlueprintVir.PageUi.Template` (lazy-mounted via `Commands/page-ui-vir.mjs`) | Selector configuration and binding for preview templates. | Emit descriptor attributes from Lean; no feature-specific startup script is needed. |
 
@@ -127,7 +126,7 @@ module that re-exports a public API.
 Generated Blueprint sites write reusable data under `-verso-data/`:
 
 - `blueprint-manifest.json` contains semantic entries keyed by preview key,
-  generated-page hrefs, graph records, labels, dependency data, Lean-code
+  generated-page hrefs, nodes, groups, frontier dependency data, Lean-code
   associations, a shared group catalog, ownership, tags, priority, effort,
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
@@ -770,7 +769,7 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 33. Lean/VBP manifest readers check the
+The internal manifest schema is version 34. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
@@ -1077,61 +1076,32 @@ source of truth. `GraphApi.finishData` attaches DOT render variants at the one
 semantic-to-public topology boundary, so page rendering and custom clients
 exercise the same schema and topology without scraping rendered graph pages.
 
-Browser callers can use the generated ESM graph module directly:
+Browser callers can read embedded graph payloads and initialize rendered graph
+blocks through the generated ESM graph module:
 
 ```javascript
 // Import graph helpers from the generated graph API module.
-import { loadGraphs, getGraphData } from "../-verso-data/api/graph.mjs";
-
-// Load every finalized graph record from blueprint-manifest.json.graphs.
-const graphs = await loadGraphs();
+import { getGraphData } from "../-verso-data/api/graph.mjs";
 
 // Read graph data embedded in a rendered graph block on the current page.
 const graph = getGraphData(document);
 ```
 
-`loadGraphs()` omits records that fail the current schema, top-level collection,
-or render-variant checks. `getGraphData()` returns `null` when embedded graph
-data is missing or fails the same checks. Lean remains responsible for semantic
-topology agreement before serialization.
+`getGraphData()` returns `null` when embedded graph data is missing or does not
+match the current schema marker. Generated graph blocks embed one
+`script.bp-graph-data` payload alongside the `{blueprint_graph}` markup emitted
+by the page renderer; site-wide topology independent of rendered graph blocks
+lives in `blueprint-manifest.json` (`nodes`, `groups`, and `frontier`) via
+`api/data.mjs`.
 
-For rendering new graph blocks, prefer `loadGraphs()` and the manifest graph
-record's Lean-emitted `variants` field. Generated graph blocks embed one
-`script.bp-graph-data` payload that carries both the graph data and its render
-variants for reading back graph blocks that already exist on a generated page,
-including markup emitted by the page renderer.
+Rendering an existing graph block needs the Blueprint browser render runtime for
+preview surfaces, popovers, and hydration. Custom module-only pages should pass
+an explicit API object as `previewUtils`, usually one created with
+`createPreview()`. The ESM render helpers lazy-load the interactive graph
+runtime, so callers should `await` them.
 
-The same module can render a graph from finalized manifest data. Rendering also
-needs the Blueprint browser render runtime for preview surfaces, popovers, and
-hydration. Custom module-only pages should pass an explicit API object as
-`previewUtils`, usually one created with `createPreview()`. The ESM render
-helpers lazy-load the interactive graph runtime, so callers should `await` them.
-
-```javascript
-import { createPreview } from "../-verso-data/api/preview.mjs";
-import { loadGraphs, renderGraphData } from "../-verso-data/api/graph.mjs";
-
-const previewUtils = createPreview();
-const [graph] = await loadGraphs();
-if (graph) {
-  await renderGraphData(document.querySelector("#graph-host"), graph, {
-    previewUtils,
-    layout: "fill"
-  });
-}
-```
-
-Use `createGraphBlock(graph, options)` when a client wants to construct the
-standard `.bp_graph_fullwidth` element first and insert or render it later. Use
-`renderGraphData(host, graph, options)` when the host should be populated and
-rendered in one call. Both helpers consume the graph record's precomputed
-`variants` array and return `null` when it does not contain valid render
-variants.
-
-The module can also initialize an existing graph block. That existing-markup
-path is for markup that is already present, such as the standard
-`.bp_graph_fullwidth` markup emitted by `{blueprint_graph}`, including its
-embedded `script.bp-graph-data` payload.
+The module initializes standard `.bp_graph_fullwidth` markup emitted by
+`{blueprint_graph}`, including its embedded `script.bp-graph-data` payload:
 
 ```javascript
 import { createPreview } from "../-verso-data/api/preview.mjs";
@@ -1174,16 +1144,15 @@ const graph = getGraphData(block);
 console.log(graph?.nodes.length ?? 0);
 ```
 
-Standalone clients that do not render a graph block can still load the manifest
-graph records directly:
+Standalone clients that do not render a graph block can fetch the raw manifest
+JSON via `manifestUrl()` from `api/data.mjs` for site-wide `nodes`, `groups`,
+and `frontier` edges (use `loadManifest()` when you want the keyed preview `Map`):
 
 ```javascript
-import { loadGraphs } from "../-verso-data/api/graph.mjs";
+import { manifestUrl } from "../-verso-data/api/data.mjs";
 
-const graphs = await loadGraphs();
-for (const graph of graphs) {
-  console.log(graph.key, graph.nodes.length, graph.edges.length);
-}
+const manifest = await (await fetch(manifestUrl())).json();
+console.log(manifest.nodes.length, manifest.groups.length, manifest.frontier.uses.length);
 ```
 
 ## Lean Graft and Render APIs
@@ -1334,7 +1303,7 @@ Use these modules when the client can use normal JavaScript modules:
 ```javascript
 import { createPreviewData } from "../-verso-data/api/data.mjs";
 import { renderPreviewInto } from "../-verso-data/api/preview.mjs";
-import { loadGraphs } from "../-verso-data/api/graph.mjs";
+import { getGraphData } from "../-verso-data/api/graph.mjs";
 ```
 
 If the script does not know how deeply nested the current page is, resolve the
@@ -1347,7 +1316,6 @@ Load generated data without importing render code:
 
 ```javascript
 import { createPreviewData } from "../-verso-data/api/data.mjs";
-import { loadManifestGraphs } from "../-verso-data/api/graph.mjs";
 
 const fetchJson = async (url) => readFromClientCacheOrFetch(url);
 const data = createPreviewData({ fetchJson });
@@ -1355,7 +1323,6 @@ const data = createPreviewData({ fetchJson });
 const manifest = await data.loadManifest();
 const entry = await data.loadManifestEntry(data.previewKey("addition_right_identity", "statement"));
 const sourceMetadata = await data.resolveSourceMetadata(entry);
-const graphs = await loadManifestGraphs(data.manifestUrl(), { fetchJson });
 ```
 
 Render only a preview body fragment:
@@ -1718,11 +1685,10 @@ using the same graph runtime as generated graph pages:
 
 ```javascript
 import { createPreview } from "../-verso-data/api/preview.mjs";
-import { loadGraphs, renderGraphData } from "../-verso-data/api/graph.mjs";
+import { renderGraphs } from "../-verso-data/api/graph.mjs";
 
 const previewUtils = createPreview();
-const [graph] = await loadGraphs();
-await renderGraphData(document.querySelector(".current-slide"), graph, {
+await renderGraphs(document.querySelector(".current-slide"), {
   previewUtils,
   layout: "fill"
 });
@@ -1911,7 +1877,7 @@ modules:
 
 | Chunk | Private responsibility |
 | --- | --- |
-| `blueprint-graph-core.mjs` | Graph JSON discovery, graph manifest loading, and current-schema/top-level/render-variant validation shared by the page runtime, slide runtime, and `api/graph.mjs`; Lean remains the owner of semantic topology finalization. |
+| `blueprint-graph-core.mjs` | Embedded graph JSON discovery and schema-marker check shared by the page runtime, slide runtime, and `api/graph.mjs`. |
 | `blueprint-preview-core.mjs` | Generated-data URL helpers and preview-key construction shared by the page runtime, slide runtime, `api/data.mjs`, and `api/preview.mjs`. |
 | `blueprint-api-common.mjs` | Common generated-ESM wrapper mechanics shared by `api/data.mjs` and `api/preview.mjs`, including default data-base options, URL/key forwarding, default API handles, fallback statuses, and method dispatch. |
 
@@ -1993,13 +1959,13 @@ For a browser-only client, there are two good starting points:
 
 The in-repo `preview_runtime_showcase` test blueprint includes the same pattern
 as a standalone browser client on its `Custom Render Client` page. It also
-includes a graph-data card that imports `loadGraphs()` from `api/graph.mjs` to
-read `blueprint-manifest.json.graphs` without embedding a rendered graph, a
-`type="module"` example that imports `renderPreviewInto` from
-`-verso-data/api/preview.mjs`, `renderNode` cards for native label rendering and
-a metadata-bearing external-markup node with a call-scoped body renderer and
-generated source refs, and a graph module example that imports `loadGraphs`
-from `-verso-data/api/graph.mjs`.
+includes a manifest-topology card that fetches `manifestUrl()` from
+`api/data.mjs` to summarize `manifest.nodes`, default-visible
+`manifest.frontier.uses`, and `manifest.groups` without embedding a rendered
+graph, a `type="module"` example that imports `renderPreviewInto` from
+`-verso-data/api/preview.mjs`, and `renderNode` cards for native label rendering
+and a metadata-bearing external-markup node with a call-scoped body renderer and
+generated source refs.
 
 The client asset lives in
 [`custom-render-client.js`](../tests/test_blueprints/preview_runtime_showcase/PreviewRuntimeShowcase/Chapters/custom-render-client.js),

@@ -197,7 +197,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
       ({ mode := .none } : Informal.ExternalMarkupRender.Config)
     let some entry := files.manifest.previews.find? (fun entry => entry.key == externalKey)
       | return false
-    let some graph := files.manifest.graphs[0]?
+    let some graph := files.graphs[0]?
       | return false
     let some node := graph.nodes.find? (fun node => node.label == label)
       | return false

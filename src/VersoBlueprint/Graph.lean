@@ -282,17 +282,17 @@ structure Legend where
 deriving Repr, DecidableEq, ToJson, FromJson
 
 /--
-Finished graph data shared by Lean, generated manifests, and browser clients.
+Finished graph data embedded in `{blueprint_graph}` pages and consumed by the
+bundled browser graph renderer.
 
 The private constructor makes this a materialized final value rather than a
 second mutable graph model. `edges`, group `children`, and topology-dependent
-variant data are built together exactly once from a `GraphModel`. Public callers
-can inspect them or convert back to `GraphModel`, but cannot update topology
-while retaining stale projections. Preview keys may subsequently be filtered
-against the emitted manifest/cache pair by `filterPreviewReferences`; that
-synchronized post-pass does not reopen topology or change DOT.
+variant data are built together exactly once from a `GraphModel`. Preview keys
+may subsequently be filtered against the emitted manifest/cache pair by
+`filterPreviewReferences`; that synchronized post-pass does not reopen topology
+or change DOT.
 
-`schemaVersion` is bumped for incompatible public JSON shapes or semantic
+`schemaVersion` is bumped for incompatible embedded JSON shapes or semantic
 contracts.
 -/
 structure GraphData where
@@ -308,24 +308,12 @@ structure GraphData where
   /--
   Precomputed DOT render variants for the bundled browser graph renderer.
 
-  Manifest clients should use these variants instead of re-deriving DOT from
-  graph topology in JavaScript. The semantic fields above are the current data
-  interface for dashboards and audits. The private `GraphData` constructor ties
-  these variants to the same finalized topology. The first variant is `full`;
-  variant keys are unique, and select/hover mappings target keys in this array.
+  The private `GraphData` constructor ties these variants to the same finalized
+  topology. The first variant is `full`; variant keys are unique, and
+  select/hover mappings target keys in this array.
   -/
   variants : Array GraphRenderVariant := #[]
 deriving Repr, ToJson
-
-/-- Recover a semantic model when finalized graph nodes must be selected or merged again. -/
-def GraphData.toModel (data : GraphData) : GraphModel := {
-  nodes := data.nodes
-  groupMetadata := data.groups.map fun group => {
-    label := group.label
-    title := group.title
-    declared := group.declared
-  }
-}
 
 def LegendSwatch.inlineStyle (swatch : LegendSwatch) : String :=
   String.intercalate "; " [
@@ -1403,65 +1391,5 @@ def GraphData.filterPreviewReferences
             (PreviewKey.ofString? key).filter keep |>.map fun key => (nodeId, toString key)
       }
   }
-
-private structure GraphDataJson where
-  schemaVersion : Nat
-  key : String
-  nodes : Array NodeData
-  edges : Array EdgeData
-  groups : Array GroupData
-  legends : Array Legend
-  variants : Array GraphRenderVariant
-deriving FromJson
-
-/-- Decode only finalized graph records whose materialized projections agree. -/
-instance : FromJson GraphData where
-  fromJson? json := do
-    if let .ok rawNodes := json.getObjValAs? (Array Json) "nodes" then
-      for rawNode in rawNodes do
-        if (rawNode.getObjVal? "assessment").isOk then
-          throw "finalized graph node must omit the retired assessment field"
-        unless (rawNode.getObjVal? "actionableStage").isOk do
-          throw "finalized graph node must explicitly include actionableStage"
-    let decoded ← fromJson? (α := GraphDataJson) json
-    if decoded.schemaVersion != graphDataSchemaVersion then
-      throw s!"unsupported graph schema version {decoded.schemaVersion}; expected {graphDataSchemaVersion}"
-    let metadata : Array GroupMetadata := decoded.groups.map fun group => {
-      label := group.label
-      title := group.title
-      declared := group.declared
-    }
-    let model : GraphModel := { nodes := decoded.nodes, groupMetadata := metadata }
-    let canonical := model.canonicalize
-    if canonical.nodes.size != decoded.nodes.size then
-      throw "finalized graph contains duplicate node labels"
-    let dependenciesAreCanonical := decoded.nodes.all fun node =>
-      let normalized := node.normalizeDependencies
-      node.statementUses == normalized.statementUses && node.proofUses == normalized.proofUses
-    if !dependenciesAreCanonical then
-      throw "finalized graph contains duplicate dependency refs"
-    for node in decoded.nodes do
-      if let some error := node.statusCoherenceError? then
-        throw s!"graph node {node.label}: {error}"
-    let some firstVariant := decoded.variants[0]?
-      | throw "finalized graph contains no render variants"
-    let expected := model.finish decoded.key firstVariant.options
-    if decoded.edges != expected.edges then
-      throw "finalized graph edges disagree with node dependencies"
-    if decoded.groups != expected.groups then
-      throw "finalized graph group children disagree with node parents"
-    if decoded.legends != expected.legends then
-      throw "finalized graph legends disagree with its nodes or variants"
-    if decoded.variants != expected.variants then
-      throw "finalized graph variants disagree with node topology or preview references"
-    pure {
-      schemaVersion := decoded.schemaVersion
-      key := decoded.key
-      nodes := decoded.nodes
-      edges := decoded.edges
-      groups := decoded.groups
-      legends := decoded.legends
-      variants := decoded.variants
-    }
 
 end Informal.Graph

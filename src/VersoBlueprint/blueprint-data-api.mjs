@@ -11,7 +11,7 @@ import { createBlueprintDataApi } from "./Commands/preview-runtime-data.mjs";
  * Use this module for audits, dashboards, migration tools, or Node-like clients
  * that own their UI and only need generated data. The manifest is the semantic
  * contract: labels, facets, generated links, external markup metadata,
- * dependency metadata, status metadata, and graph records. The HTML cache is
+ * dependency metadata, status metadata, and frontier diagnostics. The HTML cache is
  * rendered presentation data; do not parse it to recover semantics.
  *
  * Browser clients that need to insert Blueprint content should use

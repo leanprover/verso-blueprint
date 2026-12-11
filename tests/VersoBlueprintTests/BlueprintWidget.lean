@@ -29,9 +29,9 @@ private def mkNode (label : Name) (title : String) (parent? : Option Name := non
   visual := { fillcolor := "#ffffff" }
 }
 
-private def mkDiskGraph (nodes : Array Graph.NodeData)
-    (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphData :=
-  ({ nodes, groupMetadata := groups } : Graph.GraphModel).finish "disk-graph" {}
+private def mkDiskModel (nodes : Array Graph.NodeData)
+    (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphModel :=
+  { nodes, groupMetadata := groups }
 
 /-- Formal declaration tagged with `@[blueprint]` to test InfoTree and range centering. -/
 @[blueprint "widget.test.formal"]
@@ -86,7 +86,7 @@ Prose proof makes the proof facet the default preview when the statement is code
   let (_, state) ← traverseManualDocBlocksAndState impls parityTestDoc
   let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
     (PreviewManifest.PreparedPreviewState.prepare state)
-  let some graph := files.manifest.graphs[0]?
+  let some graph := files.graphs[0]?
     | throw <| IO.userError "Parity fixture did not emit a finalized project graph"
   let projected := files.manifest.toGraphModel
   let sortNames (names : Array Name) := names.qsort (fun a b => a.toString < b.toString)
@@ -269,7 +269,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ]
     groupMetadata := #[{ label := groupLabel, title := "Live Group Title", declared := true }]
   }
-  let diskGraph := mkDiskGraph #[
+  let diskModel := mkDiskModel #[
     mkNode liveLabel "Stale Disk Title" (parent? := some groupLabel),
     mkNode forwardLabel "Complete Disk Forward" (previewKey? := some "statement:widget.forward"),
     mkNode diskOnlyLabel "Disk Only Node" (previewKey? := some "statement:widget.diskOnly"),
@@ -282,7 +282,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     else if node.label == forwardLabel || node.label == diskOnlyLabel then pure (some `OtherMod)
     else pure none
 
-  let merged ← Widget.mergeGraphModelWith diskGraph.toModel liveModel importedMods modOfNode?
+  let merged ← Widget.mergeGraphModelWith diskModel liveModel importedMods modOfNode?
   let titleOf (label : Name) := (merged.nodes.find? (·.label == label)).map (·.title)
   ensure (titleOf liveLabel == some "Live Title")
     s!"Live node in imported closure must beat disk copy; got {titleOf liveLabel}"
@@ -313,7 +313,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 
   -- Failed live capture + valid disk manifest: degrades cleanly to disk graph + warning,
   -- and omits web-page `URL=` hrefs via `toDotWith (includeLinks := false)`.
-  let linkedDiskGraph := mkDiskGraph #[{ mkNode diskOnlyLabel "Linked Disk" with href := some "chap.html#disk" }]
+  let linkedModel := mkDiskModel #[{ mkNode diskOnlyLabel "Linked Disk" with href := some "chap.html#disk" }]
   let manifestFile : PreviewManifest.File := {
     nodes := #[{
       label := diskOnlyLabel
@@ -334,7 +334,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     "Failed live capture must degrade to disk graph (without web URL= links) with capture diagnostic warning"
 
   -- Verify `GraphModel.toDotWith` keeps links by default and omits them when `includeLinks := false`.
-  let linkedModel := linkedDiskGraph.toModel
   ensure (hasSubstr (linkedModel.toDotWith { direction := .TB }) "URL=\"chap.html#disk\"")
     "Expected GraphModel.toDotWith to emit URL= links by default"
   ensure (!hasSubstr (linkedModel.toDotWith { direction := .TB } (includeLinks := false)) "URL=")
@@ -427,7 +426,6 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         mkFrontierEdge mfThm `statement (Name.mkSimple "manifest.hidden") false true
       ]
     }
-    graphs := #[]
   }
   let derivedModel := zeroGraphManifest.toGraphModel
   ensure (derivedModel.nodes.size == 3)
@@ -457,15 +455,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp) (.ok zeroSnap)
   let zeroGraphPayload := Widget.projectGraphView zeroGraphModel { pos := { line := 0, character := 0 } }
   ensure (zeroGraphPayload.hasNodes && zeroGraphPayload.totalNodes == 3 && zeroGraphPayload.warnings.isEmpty)
-    s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
-
-  -- Both singleton and multi-graph manifests derive the authoritative project graph from `File.toGraphModel`.
-  for graphs in #[
-      #[mkDiskGraph #[mkNode mfDef "StaleSingleton"]],
-      #[mkDiskGraph #[mkNode mfDef "Chap1"], mkDiskGraph #[mkNode mfThm "Chap2"]]] do
-    let snap := Widget.DiskGraphSnapshot.ofFile { zeroGraphManifest with graphs }
-    ensure (snap.model.nodes.size == 3)
-      s!"Expected DiskGraphSnapshot.ofFile to derive all 3 nodes from catalog regardless of file.graphs; got {snap.model.nodes.size}"
+    s!"Manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
 
   -- Live source location takes precedence over stale manifest location; disk-only falls back to projected snapshot.
   let liveLoc : Data.SourceLocation := {
@@ -593,7 +583,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let themePayload := Widget.projectGraphView themeModel { pos := { line := 0, character := 0 } }
     ensure (hasSubstr themePayload.dot "bgcolor=\"transparent\"")
       s!"Expected widget DOT to emit transparent bgcolor; got:\n{themePayload.dot}"
-    let defaultDot := (mkDiskGraph #[mkNode liveLabel "First"]).toModel.toDotWith {}
+    let defaultDot := (mkDiskModel #[mkNode liveLabel "First"]).toDotWith {}
     ensure (hasSubstr defaultDot "bgcolor=\"white\"")
       s!"Expected default web DOT to retain white bgcolor; got:\n{defaultDot}"
 

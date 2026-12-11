@@ -1,7 +1,7 @@
 {
   "abiVersion": 1,
   "manifest": {
-    "vbpInternalSchemaVersion": 33,
+    "vbpInternalSchemaVersion": 34,
     "previews": [
       {
         "key": "alpha--statement",
@@ -122,7 +122,6 @@
         ]
       }
     ],
-    "graphs": [],
     "nodes": [
       { "label": "alpha", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } },
       { "label": "unsourced", "realizations": { "realizations": [], "links": [], "views": [], "prerequisites": [] } }
@@ -171,8 +170,7 @@
         "previews": [
           { "key": "broken--statement", "targetKind": "block", "label": "broken" }
         ],
-        "groups": [],
-        "graphs": []
+        "groups": []
       },
       "errorIncludes": "missing sourceLocation"
     },
@@ -191,8 +189,7 @@
             "sourceLocation": { "ok": false, "location": null, "error": "unavailable" }
           }
         ],
-        "groups": [],
-        "graphs": []
+        "groups": []
       },
       "errorIncludes": "duplicate key duplicate--statement"
     },
@@ -219,8 +216,7 @@
               { "label": "member" }
             ]
           }
-        ],
-        "graphs": []
+        ]
       },
       "errorIncludes": "duplicate member member in group group"
     },
@@ -229,7 +225,6 @@
       "manifest": {
         "previews": [],
         "groups": [],
-        "graphs": [],
         "nodes": [],
         "sourceDocuments": [
           { "id": "paper" },
@@ -242,8 +237,7 @@
       "id": "missing-nodes-array",
       "manifest": {
         "previews": [],
-        "groups": [],
-        "graphs": []
+        "groups": []
       },
       "errorIncludes": "missing nodes array"
     },
@@ -269,7 +263,6 @@
           }
         ],
         "groups": [],
-        "graphs": [],
         "nodes": [{ "label": "dup" }]
       },
       "errorIncludes": "duplicate default preview for dup"
@@ -288,7 +281,6 @@
             ]
           }
         ],
-        "graphs": [],
         "nodes": []
       },
       "errorIncludes": "group group member first has no matching manifest entry"
@@ -314,7 +306,6 @@
             "entries": [{ "label": "member", "previewKey": "member--statement" }]
           }
         ],
-        "graphs": [],
         "nodes": [{ "label": "member", "bodyless": [] }]
       },
       "errorIncludes": "invalid bodyless metadata"

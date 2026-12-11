@@ -274,7 +274,7 @@ def readDiskGraphCached (path : System.FilePath) :
         if cached.path == path && cached.stamp == stamp then
           return (some stamp, .ok cached.snapshot)
     try
-      let file ← PreviewManifest.readFileWithoutGraphs path
+      let file ← PreviewManifest.readFile path
       let snapshot := DiskGraphSnapshot.ofFile file
       if let some stamp := stamp? then
         manifestCacheRef.set (some { path, stamp, snapshot })

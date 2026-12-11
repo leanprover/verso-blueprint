@@ -1,5 +1,5 @@
 import { createPreview } from "verso-blueprint";
-import { loadGraphs } from "verso-blueprint/graph";
+import { getGraphData } from "verso-blueprint/graph";
 import type {
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,
@@ -108,8 +108,8 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 33,
-  nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
+  vbpInternalSchemaVersion: 34,
+  nodes: [row], previews: [], groups: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
       source: proseKey, authoredSelector: { bare: { label: leanKey.node, demand: "complete" } },
@@ -144,11 +144,12 @@ if (frontierAction && "createTarget" in frontierAction) {
   const invalidDestinationRole = frontierAction.createTarget.policyDestination.role;
   void [frontierRelStanding, role, invalidDestinationRole];
 }
-for (const graph of await loadGraphs()) {
-  const schemaVersion: 12 = graph.schemaVersion;
-  const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
-  const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;
-  const stage: "statement" | "implementation" | "proof" | null | undefined = graph.nodes[0]?.actionableStage;
+const embeddedGraph = getGraphData();
+if (embeddedGraph) {
+  const schemaVersion: 12 = embeddedGraph.schemaVersion;
+  const legends: ("full" | "group")[] = embeddedGraph.legends.map((legend) => legend.kind);
+  const tooltip: string | null | undefined = embeddedGraph.nodes[0]?.visual.tooltip;
+  const stage: "statement" | "implementation" | "proof" | null | undefined = embeddedGraph.nodes[0]?.actionableStage;
   void [schemaVersion, legends, tooltip, stage];
 }
 const rowAssessment: BlueprintNodeAssessment | null = row.assessment;

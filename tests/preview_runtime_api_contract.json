@@ -189,15 +189,10 @@
       "version"
     ],
     "graph": [
-      "createGraphBlock",
       "dataUrl",
       "getGraphData",
-      "getGraphVariants",
       "graphApiModuleUrl",
-      "loadGraphs",
-      "loadManifestGraphs",
       "renderGraphBlock",
-      "renderGraphData",
       "renderGraphs",
       "version"
     ]

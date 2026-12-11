@@ -1268,8 +1268,7 @@ run_cmd liftTermElabM do
       ensure (graph.nodes.any (fun node =>
         node.label == target && node.actionableStage == expectedStage &&
         node.statementStatus == (if mixed.statementLocallyComplete then .formalized else .blocked) &&
-        node.proofStatus == (if placement == `statement then .formalized else .incomplete)) &&
-        (fromJson? (α := Graph.GraphData) (toJson graph)).isOk)
+        node.proofStatus == (if placement == `statement then .formalized else .incomplete)))
         "The mixed graph node must preserve the exact ready proof action in its wire data"
       let selected := snapshot.uses.filter fun use => use.source == dependent && use.reference.label == target
       ensure (selected.size == 2 && selected.all (fun use =>

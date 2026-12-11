@@ -52,11 +52,15 @@ def test_late_attachments_reach_generated_previews(named_site, page: Page):
     assert proof["proofUses"] == statement["proofUses"]
     assert "late" in statement["tags"]
     assert proof["effort"] == "small"
-    graph_node = next(
-        node for graph in manifest["graphs"] for node in graph["nodes"]
-        if node["label"] == "key_theorem"
-    )
-    assert graph_node["proofUses"] == proof["proofUses"]
+    assert "graphs" not in manifest
+    frontier_proof_targets = [
+        edge["authoredSelector"]["bare"]["label"]
+        for edge in manifest["frontier"]["uses"]
+        if edge["defaultVisible"]
+        and edge["source"]["node"] == "key_theorem"
+        and edge["source"]["role"] in ("proof", "implementation")
+    ]
+    assert set(frontier_proof_targets) == {"proof_dep", "statement_dep"}
     keys = [statement["key"], proof["key"]]
     expected_text = ["A statement declared in this module", "A proof declared in a different module"]
     assert_rendered_previews(page, keys, expected_text)
@@ -129,11 +133,9 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
             "title", f"Source document {source_document}"
         )
         expect(source_preview).to_contain_text(f"page {source_page}")
-    graph_node = next(
-        node for graph in manifest["graphs"] for node in graph["nodes"]
-        if node["label"] == label
-    )
-    assert graph_node["href"] == statement["href"]
+    assert "graphs" not in manifest
+    node_row = next(row for row in manifest["nodes"] if row["label"] == label)
+    assert node_row["primaryKey"] == statement["key"]
     page.goto(urljoin(f"{server}/", statement["href"]))
     expect(page.locator(":target")).to_contain_text(expected_text[0])
 

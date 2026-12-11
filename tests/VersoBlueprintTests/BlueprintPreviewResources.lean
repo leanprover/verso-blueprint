@@ -329,13 +329,16 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
     let site := siteDirectory cfg.toConfig mode
     let files ← readFiles site
     let html ← readGraphHtml site mode
-    let some graph := files.manifest.graphs[0]?
-      | throw <| IO.userError "Missing graph"
-    unless hasSubstr html (toJson graph).compress do
-      throw <| IO.userError "Embedded graph differs from the finalized manifest graph"
-    let some markup := graph.nodes.find? (·.label == `resource_markup)
+    let some afterTag := (html.splitOn "class=\"bp-graph-data\">")[1]?
+      | throw <| IO.userError "Missing embedded graph JSON"
+    let rawGraph := (afterTag.splitOn "</script>").head!
+    let .ok graphJson := Json.parse rawGraph
+      | throw <| IO.userError "Malformed embedded graph JSON"
+    let .ok graphNodes := graphJson.getObjValAs? (Array Graph.NodeData) "nodes"
+      | throw <| IO.userError "Malformed embedded graph nodes"
+    let some markup := graphNodes.find? (·.label == `resource_markup)
       | throw <| IO.userError "Finalization removed a semantic-only graph node"
-    let some statement := graph.nodes.find? (·.label == `resource_statement)
+    let some statement := graphNodes.find? (·.label == `resource_statement)
       | throw <| IO.userError "Finalization removed the statement node"
     unless markup.previewKey.isNone && statement.previewKey.isSome do
       throw <| IO.userError "Graph preview availability disagrees with rendered resources"
@@ -375,7 +378,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
       throw <| IO.userError "Verbose rendering did not report final serialization"
     let restored ← readFiles (siteDirectory resumed.toConfig mode)
     let restoredHtml ← readGraphHtml (siteDirectory resumed.toConfig mode) mode
-    unless hasSubstr restoredHtml (toJson graph).compress &&
+    unless hasSubstr restoredHtml rawGraph &&
         toJson files.manifest == toJson restored.manifest &&
         toJson files.htmlCache == toJson restored.htmlCache do
       throw <| IO.userError "Immediate and resumed preview resources differ"
@@ -393,14 +396,24 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
     let plainHtml ← readGraphHtml plainSite mode
     unless hasSubstr plainHtml markupKey do
       throw <| IO.userError "Plain generation lost its traversal preview candidate"
-    let some afterTag := (plainHtml.splitOn "class=\"bp-graph-data\">")[1]?
+    let some plainAfterTag := (plainHtml.splitOn "class=\"bp-graph-data\">")[1]?
       | throw <| IO.userError "Plain generation emitted no graph JSON"
-    let rawGraph := (afterTag.splitOn "</script>").head!
-    let .ok candidate := Json.parse rawGraph >>= fromJson? (α := Graph.GraphData)
-      | throw <| IO.userError "Could not decode the plain generator's graph"
+    let rawPlainGraph := (plainAfterTag.splitOn "</script>").head!
+    let .ok plainGraphJson := Json.parse rawPlainGraph
+      | throw <| IO.userError "Could not parse the plain generator's graph"
+    let .ok plainEdges := plainGraphJson.getObjValAs? (Array Json) "edges"
+      | throw <| IO.userError "Malformed plain graph edges"
+    let .ok plainNodes := plainGraphJson.getObjValAs? (Array Graph.NodeData) "nodes"
+      | throw <| IO.userError "Malformed plain graph nodes"
+    let .ok previewEdges := graphJson.getObjValAs? (Array Json) "edges"
+      | throw <| IO.userError "Malformed preview graph edges"
     let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
-    unless !candidate.edges.isEmpty &&
-        toJson (candidate.filterPreviewReferences (fun key => index.resolves key.value)) == toJson graph do
+    let expectedNodes := plainNodes.map fun node =>
+      { node with previewKey := node.previewKey.filter fun key => index.resolves key.value }
+    unless !plainEdges.isEmpty &&
+        plainEdges == previewEdges &&
+        (plainGraphJson.getObjVal? "groups").toOption == (graphJson.getObjVal? "groups").toOption &&
+        toJson expectedNodes == toJson graphNodes do
       throw <| IO.userError "Resource selection changed graph facts, links, or topology"
 
 #docs (Manual) proofFallbackDoc "Prepared proof fallback" :=
@@ -468,7 +481,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
         entry.codeOnlyPreview && !entry.leanCodePreviewKeys.isEmpty &&
           entry.leanCodePreviewKeys.all index.resolves) do
       throw <| IO.userError s!"Missing same-facet Lean fallback for {key}"
-  let some graph := files.manifest.graphs[0]? | throw <| IO.userError "Missing fallback graph"
+  let some graph := files.graphs[0]? | throw <| IO.userError "Missing fallback graph"
   unless (graph.nodes.find? (·.label == label)).any (fun node =>
       node.previewKey == PreviewKey.ofString? proofKey) &&
       graph.variants.any (·.previewKeyByNodeId.contains (Graph.graphNodeSvgId label, proofKey)) do
@@ -477,9 +490,9 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     | throw <| IO.userError "Missing theorem preview whose body is an embedded graph"
   let some afterTag := (embedded.splitOn "class=\"bp-graph-data\">")[1]?
     | throw <| IO.userError "The theorem preview did not resolve the deferred graph"
-  let .ok embeddedGraph := Json.parse (afterTag.splitOn "</script>").head! >>= fromJson? (α := Graph.GraphData)
-    | throw <| IO.userError "Could not decode the embedded graph in the theorem preview"
-  unless toJson embeddedGraph == toJson graph && !hasSubstr embedded "verso-blueprint-graph-ref" &&
+  let .ok embeddedGraphJson := Json.parse (afterTag.splitOn "</script>").head!
+    | throw <| IO.userError "Could not parse the embedded graph in the theorem preview"
+  unless embeddedGraphJson == toJson graph && !hasSubstr embedded "verso-blueprint-graph-ref" &&
       hasSubstr embedded "data-bp-graph-direction=\"LR\"" &&
       hasSubstr embedded "data-bp-graph-default-preview-mode=\"hover\"" &&
       hasSubstr embedded "data-bp-graph-default-preview-placement=\"anchored\"" do

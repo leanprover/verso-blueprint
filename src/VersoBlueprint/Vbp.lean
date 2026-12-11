@@ -434,20 +434,12 @@ def parseQueryPlan (args : List String) : Except String (Option QueryPlan) :=
       | some selector => (selector.parse rest).map some
       | none => .error s!"unknown query selector '{name}'"
 
-private def readManifestWith
-    (read : FilePath → IO ManifestFile) (site : FilePath) : IO ManifestFile := do
+def readManifestForSite (site : FilePath) : IO ManifestFile := do
   let manifestPath ← manifestPathForSite site
   unless ← manifestPath.pathExists do
     let displayPath ← formatSiteArtifactPath manifestPath
     throw <| IO.userError s!"missing Blueprint manifest at {displayPath}; run `lake exe vbp build` first"
-  read manifestPath
-
-def readManifestForSite (site : FilePath) : IO ManifestFile :=
-  readManifestWith Informal.PreviewManifest.readFile site
-
-/-- Read query metadata without reconstructing graph projections. -/
-def readManifestForQuery (site : FilePath) : IO ManifestFile :=
-  readManifestWith Informal.PreviewManifest.readFileWithoutGraphs site
+  Informal.PreviewManifest.readFile manifestPath
 
 def readHtmlCacheForSite (site : FilePath) : IO HtmlCacheFile := do
   let htmlCachePath ← htmlCachePathForSite site
@@ -497,21 +489,6 @@ private def checkRelatedEntries
         let context := s!"{context} relation {Informal.PreviewManifest.labelString entry.label}"
         checkPreviewReference index context key.value errors)
     errors
-
-private def checkGraphNodePreviewKey
-    (index : PreviewArtifactIndex) (graphKey : String) (node : Informal.Graph.NodeData)
-    (errors : Array String) : Array String :=
-  match node.previewKey with
-  | none => errors
-  | some key =>
-      checkPreviewReference index
-        s!"graph {graphKey} node {Informal.PreviewManifest.labelString node.label}"
-        key.value errors
-
-private def checkGraphPreviewKeys
-    (index : PreviewArtifactIndex) (graph : Informal.Graph.GraphData)
-    (errors : Array String) : Array String :=
-  graph.nodes.foldl (fun errors node => checkGraphNodePreviewKey index graph.key node errors) errors
 
 private def checkManifestGroupIntegrity
     (manifest : ManifestFile) (errors : Array String) : Array String := Id.run do
@@ -686,8 +663,7 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
       let errors := checkRelatedEntries index s!"uses of {label}" node.uses errors
       checkRelatedEntries index s!"used-by of {label}" node.usedBy errors
   let errors := checkManifestGroupIntegrity manifest errors
-  let errors := checkDefaultPreviews index manifest.previews errors
-  manifest.graphs.foldl (fun errors graph => checkGraphPreviewKeys index graph errors) errors
+  checkDefaultPreviews index manifest.previews errors
 
 export VersoBlueprint.HtmlRoutes (
   OwnedHtmlRoute

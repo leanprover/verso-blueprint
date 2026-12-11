@@ -643,12 +643,11 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {33} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {34} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
  * @property {BlueprintGroupRelation[]} groups Normalized group catalog referenced by node `parent` fields.
- * @property {BlueprintGraphData[]} graphs Finalized dependency graph payloads.
  * @property {BlueprintSourceDocument[]} sourceDocuments Declared original source documents.
  * @property {string} texPrelude Project-wide TeX macro prelude shared by math formulas in this site.
  */
@@ -699,13 +698,12 @@
  */
 
 /**
- * Public graph node payload.
+ * Embedded graph node payload.
  *
- * In manifest-loaded graph records, `previewKey` is the finalized
- * manifest/cache-backed preview key for this label. Embedded page records are
- * emitted earlier and may carry a traversal candidate that the runtime still
- * resolves through the manifest/cache pair. It is `null` when no key is
- * advertised by that record.
+ * In preview-enabled builds, `previewKey` is the finalized manifest/cache-backed
+ * preview key for this label. Plain page builds without preview resources may
+ * carry a traversal candidate that the runtime still resolves through the
+ * manifest/cache pair. It is `null` when no key is advertised by that record.
  *
  * @typedef {Object} BlueprintGraphNode
  * @property {string} label Canonical Blueprint node label.
@@ -803,12 +801,8 @@
  * Options accepted by graph rendering helpers in `api/graph.mjs`.
  *
  * @typedef {Object} BlueprintGraphRenderOptions
- * @property {Record<string, unknown>} [previewUtils] Render-capable Blueprint preview API required by rendering operations; `createGraphBlock` does not use it.
+ * @property {Record<string, unknown>} [previewUtils] Render-capable Blueprint preview API required by rendering operations.
  * @property {"page" | "block" | "fill" | string} [layout] Graph sizing mode.
- * @property {BlueprintGraphLayoutOptions} [graphOptions] Initial graph-control values for graph data rendered from manifest records.
- * @property {"pinned" | "hover" | string} [previewMode] Initial graph node preview behavior for graph data rendered from manifest records.
- * @property {"docked" | "anchored" | string} [previewPlacement] Initial graph node preview placement for graph data rendered from manifest records.
- * @property {boolean} [replace] In `renderGraphData`, replace host children by default; set to `false` to append.
  * @property {boolean} [refresh] Re-render immediately after initialization.
  * @property {BlueprintGraphRuntimeLibraries} [libraries] Runtime dependency URL overrides.
  */
@@ -1050,8 +1044,6 @@
  * @property {function(Element, (string | BlueprintRenderNodeRequest), BlueprintPreviewOptions=): Promise<BlueprintRenderNodeResult>} renderNode
  * @property {function(BlueprintSourceMetadataInput, BlueprintPreviewOptions=): Promise<BlueprintSourceMetadataResult>} resolveSourceMetadata
  * @property {function(Element, BlueprintPreviewOptions=): boolean} hydrate
- * @property {function(BlueprintGraphData, BlueprintGraphRenderOptions=): Element | null} [createGraphBlock] Installed by the graph runtime when graph rendering is started.
- * @property {function(Element, BlueprintGraphData, BlueprintGraphRenderOptions=): Promise<BlueprintGraphController | null>} [renderGraphData] Installed by the graph runtime when graph rendering is started.
  */
 
 export {};

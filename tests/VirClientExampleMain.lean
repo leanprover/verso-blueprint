@@ -52,17 +52,10 @@ def main (args : List String) : IO Unit := do
     ("input", Lean.toJson input),
     ("expected", Lean.toJson (VersoBlueprintVirClientTests.Program.title input))]
   let selectionCases ← selectionCases
-  let htmlIdInputs := #["", "Alpha09", "a-b--c", "a.b:c d/_", "Προεπισκόπηση 🦀", "é", "\n\t",
-    String.singleton (Char.ofNat 0), String.singleton (Char.ofNat 0xFFFF),
-    String.singleton (Char.ofNat 0x10FFFF)]
-  let htmlIdCases := htmlIdInputs.map fun input => Lean.Json.mkObj [
-    ("input", Lean.toJson input),
-    ("expected", Lean.toJson (Informal.HtmlId.key input))]
   VersoBlueprintVirClientTests.publishSite VersoBlueprintVirClientTests.resources
     (``VersoBlueprintVirClientTests.Program.title).toString directory [
     ("cases", Lean.Json.arr cases),
-    ("selectionCases", selectionCases),
-    ("htmlIdCases", Lean.Json.arr htmlIdCases)]
+    ("selectionCases", selectionCases)]
   -- Use the existing generated-site asset writer, not a second JS bundler.
   Informal.PreviewManifest.writeBlueprintRuntimeModules (directory / "-verso-data")
   IO.FS.writeFile (directory / "example.json") <| (Lean.Json.mkObj [

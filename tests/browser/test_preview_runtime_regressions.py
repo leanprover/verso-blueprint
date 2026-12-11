@@ -1072,24 +1072,32 @@ class TestPreviewRuntimeRegressions:
             "Graph manifest data"
         )
         expect(graph_card).to_have_attribute("data-bp-graph-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-key", re.compile(r"^graph:#<"))
-        expect(graph_card).to_have_attribute("data-bp-graph-module-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-key", re.compile(r"^graph:#<"))
+        expect(graph_card).to_have_attribute("data-bp-data-module-ok", "true")
         with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
-            graphs = json.load(response)["graphs"]
-        assert len(graphs) == 1
-        graph = graphs[0]
-        assert graph["nodes"] and graph["edges"] and graph["groups"]
-        # The generator captures all project imports, including chapters after
-        # this client was compiled. Match that model, not a chapter-local count.
-        for field in ("node", "edge", "group"):
-            expect(graph_card).to_have_attribute(
-                f"data-bp-graph-{field}-count", str(len(graph[f"{field}s"]))
+            manifest = json.load(response)
+        assert "graphs" not in manifest
+        assert manifest["nodes"] and manifest["groups"]
+        node_labels = {row["label"] for row in manifest["nodes"]}
+        visible_uses = [
+            edge for edge in manifest["frontier"]["uses"]
+            if edge.get("defaultVisible")
+            and edge["source"]["node"] in node_labels
+            and (
+                target := (
+                    edge["authoredSelector"].get("bare", {}).get("label")
+                    or edge["authoredSelector"].get("reachedBase", {}).get("base", {}).get("node")
+                    or edge["authoredSelector"].get("exact", {}).get("key", {}).get("node")
+                )
             )
+            and target != edge["source"]["node"]
+        ]
+        assert visible_uses
+        expect(graph_card).to_have_attribute("data-bp-graph-node-count", str(len(manifest["nodes"])))
+        expect(graph_card).to_have_attribute("data-bp-data-module-node-count", str(len(manifest["nodes"])))
+        expect(graph_card).to_have_attribute("data-bp-graph-edge-count", str(len(visible_uses)))
+        expect(graph_card).to_have_attribute("data-bp-graph-group-count", str(len(manifest["groups"])))
         expect(graph_card.locator("[data-bp-custom-client-graph-summary]").first).to_contain_text(
-            f"Nodes {len(graph['nodes'])}"
+            f"Nodes {len(manifest['nodes'])}"
         )
         used_target_link = graph_card.locator('[data-bp-graph-node-label="used_target"]').first
         expect(used_target_link).to_have_text(re.compile(r"Definition"))

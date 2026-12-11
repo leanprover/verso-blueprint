@@ -45,9 +45,6 @@ private def relatedWithoutPreview (value title : String) : RelatedEntry :=
     dependencies := #[{ facet := .statement }]
   }
 
-private def finishedGraph (key : String) (nodes : Array NodeData) : GraphData :=
-  ({ nodes } : GraphModel).finish key {}
-
 private def collectFixtureNodeRows (entries : Array Informal.PreviewManifest.Entry)
     (assessmentFor : Name → Option Informal.Validation.NodeAssessment) :
     Array Informal.PreviewManifest.NodeRow := Id.run do
@@ -263,43 +260,6 @@ private def sampleCacheOnlyRelationCache : HtmlCacheFile := {
   ]
 }
 
-private def sampleGraphReferenceManifest : ManifestFile := withNodeRows {
-  previews := #[
-    {
-      key := Informal.PreviewManifest.externalMarkupEntryKey (label "semantic_graph_target")
-      targetKind := .externalMarkup
-      label := label "semantic_graph_target"
-      facet := .statement
-      kind := some .theorem
-      title := "Semantic graph target"
-    }
-  ]
-  graphs := #[finishedGraph "graph-fixture" #[
-    {
-      label := label "semantic_graph_target"
-      title := "Semantic graph target"
-      displayLabel := "Semantic graph target"
-      previewKey :=
-        Informal.PreviewKey.ofString?
-          (Informal.PreviewManifest.externalMarkupEntryKey (label "semantic_graph_target"))
-      visual := { fillcolor := "#ffffff" }
-    },
-    {
-      label := label "cache_only_graph"
-      title := "Cache-only graph target"
-      displayLabel := "Cache-only graph target"
-      previewKey := Informal.PreviewKey.ofString? "informal:cache_only_graph:statement"
-      visual := { fillcolor := "#ffffff" }
-    }
-  ]]
-}
-
-private def sampleGraphReferenceCache : HtmlCacheFile := {
-  entries := #[
-    { key := "informal:cache_only_graph:statement", html := "<div>cache only graph</div>" }
-  ]
-}
-
 private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
   previews := #[
     {
@@ -368,29 +328,6 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
       related "missing_cache_target" "Missing-cache target" "informal:missing_cache_target:statement"
     ]
   }]
-  graphs := #[finishedGraph "reference-finalization" #[
-      {
-        label := label "valid_target"
-        title := "Valid target"
-        displayLabel := "Valid target"
-        previewKey := Informal.PreviewKey.ofString? "informal:valid_target:statement"
-        visual := { fillcolor := "#ffffff" }
-      },
-      {
-        label := label "cache_only_target"
-        title := "Cache-only target"
-        displayLabel := "Cache-only target"
-        previewKey := Informal.PreviewKey.ofString? "informal:cache_only_target:statement"
-        visual := { fillcolor := "#ffffff" }
-      },
-      {
-        label := label "missing_cache_target"
-        title := "Missing-cache target"
-        displayLabel := "Missing-cache target"
-        previewKey := Informal.PreviewKey.ofString? "informal:missing_cache_target:statement"
-        visual := { fillcolor := "#ffffff" }
-      }
-    ]]
 }
 
 private def sampleUnfinalizedReferenceCache : HtmlCacheFile := {
@@ -449,37 +386,6 @@ private def sampleMetadataManifest : ManifestFile := withNodeRows {
     finishNative (label "proof_statement") `proof,
     finishNative (label "unrendered_helper") `implementation
   ] }
-  graphs := #[finishedGraph "metadata-status" #[
-      {
-        label := label "zeta_statement"
-        title := "Zeta"
-        displayLabel := "Zeta"
-        kind := some .definition
-        actionableStage := some "statement"
-        statementStatus := .ready
-        proofStatus := .none
-        visual := { fillcolor := "#ffffff" }
-      },
-      {
-        label := label "alpha_statement"
-        title := "Alpha"
-        displayLabel := "Alpha"
-        kind := some .definition
-        statementStatus := .blocked
-        proofStatus := .none
-        visual := { fillcolor := "#ffffff" }
-      },
-      {
-        label := label "proof_statement"
-        title := "Proof statement"
-        displayLabel := "Proof statement"
-        kind := some .theorem
-        actionableStage := some "proof"
-        statementStatus := .formalized
-        proofStatus := .incomplete
-        visual := { fillcolor := "#ffffff" }
-      }
-    ]]
 } metadataAssessment
 
 private def jsonField? (json : Json) (field : String) : Option Json :=
@@ -637,11 +543,6 @@ private def relatedPreviewKeys (entries : Array RelatedEntry) : Array (String ×
   entries.map fun entry =>
     (Informal.PreviewManifest.labelString entry.label, previewKeyValue? entry.previewKey)
 
-private def graphNodePreviewKeys
-    (nodes : Array Informal.Graph.NodeData) : Array (String × Option String) :=
-  nodes.map fun node =>
-    (Informal.PreviewManifest.labelString node.label, previewKeyValue? node.previewKey)
-
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -728,7 +629,7 @@ private def graphNodePreviewKeys
 #guard_msgs in
 #eval
   show Bool from
-    sampleManifest.graphs.isEmpty && sampleManifest.frontier.actionableStageMap.isEmpty
+    sampleManifest.frontier.actionableStageMap.isEmpty
 
 /-- info: true -/
 #guard_msgs in
@@ -775,14 +676,13 @@ private def graphNodePreviewKeys
 #eval
   show Bool from
     let fixture := sampleMetadataManifest
-    let noGraph := { fixture with graphs := #[] }
     let duplicate := { fixture.previews[0]! with key := "external:zeta", targetKind := .externalMarkup }
-    let duplicateResource := withNodeRows { noGraph with previews := noGraph.previews.push duplicate } metadataAssessment
+    let duplicateResource := withNodeRows { fixture with previews := fixture.previews.push duplicate } metadataAssessment
     let queue (file : ManifestFile) := (executeQuery file ["work-queue"]).toOption
     let entries := queue fixture >>= (jsonArrayField? · "entries")
     let count := (executeQuery fixture ["stats"]).toOption >>= (jsonNatField? · "actionableCount")
-    queue fixture == queue noGraph && queue noGraph == queue duplicateResource &&
-      duplicateResource.nodeEntries.size == noGraph.nodeEntries.size &&
+    queue fixture == queue duplicateResource &&
+      duplicateResource.nodeEntries.size == fixture.nodeEntries.size &&
       entries.any (fun rows => rows.size == 2) && count == some 2
 
 /-- info: true -/
@@ -792,9 +692,8 @@ private def graphNodePreviewKeys
     let artifacts := persistedFiles sampleUnfinalizedReferenceManifest sampleUnfinalizedReferenceCache
     let index := Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts
     let finalized := artifacts.manifest.finalizePreviewReferences index
-    match finalized.findEntry? "informal:reference_source:statement",
-        finalized.graphs.find? (fun graph => graph.key == "reference-finalization") with
-    | some source, some graph =>
+    match finalized.findEntry? "informal:reference_source:statement" with
+    | some source =>
         let expectedRelatedKeys := #[
           ("valid_target", some "informal:valid_target:statement"),
           ("cache_only_target", none),
@@ -804,18 +703,11 @@ private def graphNodePreviewKeys
           match finalized.groupForEntry? source with
           | some group => relatedPreviewKeys group.entries
           | none => #[]
-        let variantKeys :=
-          match graph.variants[0]? with
-          | some variant => variant.previewKeyByNodeId
-          | none => #[]
         source.leanCodePreviewKeys == #["lean:Valid"] &&
           relatedPreviewKeys source.uses == expectedRelatedKeys &&
           relatedPreviewKeys source.usedBy == expectedRelatedKeys &&
-          groupKeys == expectedRelatedKeys &&
-          graphNodePreviewKeys graph.nodes == expectedRelatedKeys &&
-          variantKeys == #[(graphNodeSvgId (label "valid_target"),
-            "informal:valid_target:statement")]
-    | _, _ => false
+          groupKeys == expectedRelatedKeys
+    | none => false
 
 -- Serialized cache availability and audits agree with the browser's blank-body
 -- contract, including Unicode whitespace. Unreferenced invalid entries also fail.
@@ -1506,22 +1398,6 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval
   show Bool from
-    let errors := VersoBlueprint.Vbp.checkGeneratedData <|
-      persistedFiles sampleGraphReferenceManifest sampleGraphReferenceCache
-    errors.any (fun err =>
-      err.contains "missing HTML cache entry for graph graph-fixture node semantic_graph_target" &&
-        err.contains (Informal.PreviewManifest.externalMarkupEntryKey (label "semantic_graph_target"))) &&
-    errors.any (fun err =>
-        err.contains "missing manifest entry for graph graph-fixture node cache_only_graph" &&
-          err.contains "informal:cache_only_graph:statement") &&
-      !errors.any (fun err =>
-        err.contains "missing HTML cache entry for graph graph-fixture node cache_only_graph" &&
-          err.contains "informal:cache_only_graph:statement")
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show Bool from
     let entry := sampleManifest.previews[0]!
     let cacheEntry := sampleCache.entries[0]!
     -- Even byte-identical duplicates violate the unique-key artifact contract.
@@ -1605,41 +1481,8 @@ private def queryExamples : List (String × List String) := [
 #guard_msgs in
 #eval do
   let site ← freshVbpFixtureRoot
-  writeRawManifestOnlySite site (toJson sampleGraphReferenceManifest)
-  let strictManifest ← VersoBlueprint.Vbp.readManifestForSite site
-  let queryManifest ← VersoBlueprint.Vbp.readManifestForQuery site
-  pure <|
-    strictManifest.graphs.size == 1 && queryManifest.graphs.isEmpty &&
-      queryManifest.nodes.map Informal.PreviewManifest.NodeRow.label ==
-        strictManifest.nodes.map Informal.PreviewManifest.NodeRow.label &&
-      queryManifest.previews.map Informal.PreviewManifest.Entry.key ==
-        strictManifest.previews.map Informal.PreviewManifest.Entry.key
-
-/-- info: true -/
-#guard_msgs in
-#eval do
-  let site ← freshVbpFixtureRoot
-  let malformedGraphManifest :=
-    (toJson sampleManifest).setObjVal! "graphs" (Json.arr #[Json.str "malformed"])
-  writeRawManifestOnlySite site malformedGraphManifest
-  let manifest ← VersoBlueprint.Vbp.readManifestForQuery site
-  let strictRejected ←
-    try
-      let _ ← VersoBlueprint.Vbp.readManifestForSite site
-      pure false
-    catch _ =>
-      pure true
-  pure <|
-    manifest.previews.size == sampleManifest.previews.size && manifest.graphs.isEmpty &&
-      strictRejected && (executeQuery manifest ["work-queue"]).isOk
-
-/-- info: true -/
-#guard_msgs in
-#eval do
-  let site ← freshVbpFixtureRoot
   let staleManifestJson := Json.mkObj [
     ("previews", Json.arr #[]),
-    ("graphs", Json.arr #[]),
     ("sourceDocuments", Json.arr #[])
   ]
   writeRawManifestOnlySite site staleManifestJson
@@ -1662,7 +1505,6 @@ private def queryExamples : List (String × List String) := [
       toJson (Informal.PreviewManifest.manifestInternalSchemaVersion - 1)),
     ("previews", Json.arr #[]),
     ("groups", Json.arr #[]),
-    ("graphs", Json.arr #[]),
     ("sourceDocuments", Json.arr #[])
   ]
   writeRawManifestOnlySite site staleManifestJson
@@ -2623,7 +2465,7 @@ open Verso Genre Manual in
   let plain := resourceFreeDoc.toPart
   let graphed := { plain with subParts := plain.subParts ++ catalogGraphDoc.toPart.subParts }
   let mut queues := #[]
-  for (doc, hasGraph) in #[(plain, false), (graphed, true)] do
+  for doc in #[plain, graphed] do
     let site ← freshVbpFixtureRoot
     let config : Verso.Genre.Manual.RenderConfig := {
       destination := site, emitHtmlSingle := .no, features := {} }
@@ -2636,7 +2478,6 @@ open Verso Genre Manual in
       | throw <| IO.userError "Missing included occurrence without a preview resource"
     unless row.primaryKey.isNone && row.bodyless.any (fun node => !node.title.isEmpty && node.href.isSome) &&
         row.assessment.isSome && (manifest.findQueryableEntriesByLabel "query-bodyless").isEmpty &&
-        manifest.graphs.any (fun graph => graph.nodes.any (·.label == row.label)) == hasGraph &&
         (VersoBlueprint.Vbp.checkGeneratedData (persistedFiles manifest cache)).isEmpty do
       throw <| IO.userError "A resource-free occurrence lost its semantic row or acquired a preview"
     let query (args : List String) :=
@@ -2704,11 +2545,10 @@ open Verso Genre Manual in
     let offsite := retarget (label "query-offsite-helper")
     writeRawManifestOnlySite site (toJson (withFrontier (withAction offsite)))
     let manifestPath := site / "html-multi" / "-verso-data" / Informal.PreviewManifest.manifestFilename
-    for reader in #[Informal.PreviewManifest.readFile, Informal.PreviewManifest.readFileWithoutGraphs] do
-      let reloaded ← reader manifestPath
-      unless !reloaded.index.nodesByLabel.contains (label "query-offsite-helper") &&
-          reloaded.frontier.actions.any (·.action == .finishNative offsite) do
-        throw <| IO.userError "Manifest reader dropped a pending off-site native action"
+    let reloaded ← Informal.PreviewManifest.readFile manifestPath
+    unless !reloaded.index.nodesByLabel.contains (label "query-offsite-helper") &&
+        reloaded.frontier.actions.any (·.action == .finishNative offsite) do
+      throw <| IO.userError "Manifest reader dropped a pending off-site native action"
     let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
     let (queueOut, queueCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
     let (statusOut, statusCode) ← cli VersoBlueprint.Vbp.Main.query ["status", "query-actionable"]

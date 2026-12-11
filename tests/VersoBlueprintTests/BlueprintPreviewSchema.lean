@@ -89,7 +89,6 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         let requiredJson ← entrySchema.getObjVal? "required" |>.toOption
         fromJson? (α := Array String) requiredJson |>.toOption
       let some relatedEntrySchema := defs.get? "Informal.PreviewManifest.RelatedEntry" | return false
-      let some graphNodeSchema := defs.get? "Informal.Graph.NodeData" | return false
       let schemaText := schema.compress
       let previewKeySchemaHasNonEmptyStringNull (schema : Json) : Bool :=
         match Json.getObjVal? schema "properties" with
@@ -150,7 +149,8 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 33 &&
+        manifestInternalSchemaVersion == 34 &&
+        !fileProps.contains "graphs" &&
         fileProps.contains "nodes" &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
@@ -224,7 +224,7 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         previewKeySchemaHasNonEmptyStringNull relatedEntrySchema &&
         (relatedEntrySchema.compress.contains "dependencies") &&
         !(relatedEntrySchema.compress.contains "\"axes\"") &&
-        previewKeySchemaHasNonEmptyStringNull graphNodeSchema &&
+        !defs.contains "Informal.Graph.GraphData" &&
         defs.contains "Informal.PreviewManifest.EntryKind" &&
         defs.contains "Informal.Data.UseRef" &&
         defs.contains "Informal.Data.UseOrigin" &&
@@ -286,11 +286,6 @@ private def standingSchema (schema : Json) : Bool :=
 ] #["correspondenceComplete", "blockedByCount", "reviewOutOfDate"]
 
 #guard_msgs in
-#eval checkObjectSchema "Informal.Graph.NodeData" #[
-  ("actionableStage", schemaHasStringNull)
-] #["assessment"]
-
-#guard_msgs in
 #eval checkObjectSchema "Informal.Validation.NodeAssessment" #[
   ("statement", schemaHasValueNull standingSchema),
   ("implementation", schemaHasValueNull standingSchema),
@@ -325,11 +320,6 @@ private def standingSchema (schema : Json) : Bool :=
     !(decode (.obj (fields.insert "proof" (.str "invalid-standing")))).isOk &&
     !(decode legacy).isOk
 
-#guard_msgs in
-#eval checkObjectSchema "Informal.Graph.GraphData" #[
-  ("legends", arrayOfRef "#/$defs/Informal.Graph.Legend")
-]
-
 /-- info: true -/
 #guard_msgs in
 #eval
@@ -350,20 +340,8 @@ private def standingSchema (schema : Json) : Bool :=
   let graph := model.finish "legend" {}
   (ordinary.finish "ordinary" {}).legends == graph.legends &&
     graph.legends == #[Informal.Graph.GraphModel.fullLegend] &&
-    (fromJson? (α := Informal.Graph.GraphData) (toJson graph)).isOk &&
-    match (toJson graph).getObj? with
-    | .error _ => false
-    | .ok fields =>
-      let forged := Json.obj (fields.insert "legends" (.arr #[]))
-      let extraWarning := match fields.get? "nodes" with
-        | some (.arr #[.obj nodeFields]) =>
-          let warnings := Json.mkObj [("unknownRef", .bool false), ("futureWarning", .bool true)]
-          Json.obj (fields.insert "nodes" (.arr #[.obj (nodeFields.insert "warnings" warnings)]))
-        | _ => .null
-      !(fromJson? (α := Informal.Graph.GraphData) forged).isOk &&
-        !(fromJson? (α := Informal.Graph.GraphData) extraWarning).isOk &&
-        !(fromJson? (α := Informal.Graph.WarningFlags)
-          (Json.mkObj [("unknownRef", .bool false), ("futureWarning", .bool true)])).isOk
+    !(fromJson? (α := Informal.Graph.WarningFlags)
+      (Json.mkObj [("unknownRef", .bool false), ("futureWarning", .bool true)])).isOk
 
 #guard_msgs in
 #eval checkObjectSchema "Informal.Source.Document" #[
@@ -473,9 +451,6 @@ private def standingSchema (schema : Json) : Bool :=
     let previewBadHtml ← IO.FS.readFile (previewBadCfg.destination / "html-single" / "index.html")
     if previewBadHtml.contains "bp-graph-data" then
       throw <| IO.userError "Preview blueprintMainWithPreviewData serialized a rejected incoherent graph into HTML"
-    let previewBadManifest ← readFile (previewBadCfg.destination / "html-single" / "-verso-data" / manifestFilename)
-    unless previewBadManifest.graphs.isEmpty do
-      throw <| IO.userError "Preview blueprintMainWithPreviewData serialized a rejected incoherent graph into blueprint-manifest.json"
     -- 2. Valid control `(ready, none, "statement")`: both generators succeed and emit valid GraphData.
     let plainGoodCfg := mkCfg "plain-good"
     let (plainGoodOut, plainGoodCode) ← IO.FS.withIsolatedStreams <|
@@ -488,9 +463,9 @@ private def standingSchema (schema : Json) : Bool :=
     let some afterTag := (plainGoodHtml.splitOn "class=\"bp-graph-data\">")[1]?
       | throw <| IO.userError "Plain blueprintMain control emitted no bp-graph-data"
     let rawPlainGraph := (afterTag.splitOn "</script>").head!
-    let .ok plainDecoded := Json.parse rawPlainGraph >>= fromJson? (α := Informal.Graph.GraphData)
-      | throw <| IO.userError "Plain blueprintMain control emitted undecodable GraphData"
-    unless plainDecoded.nodes.any (fun n => n.label == `custom_assessed && n.actionableStage == some "statement") do
+    let .ok plainDecodedNodes := Json.parse rawPlainGraph >>= (·.getObjValAs? (Array Informal.Graph.NodeData) "nodes")
+      | throw <| IO.userError "Plain blueprintMain control emitted malformed graph nodes"
+    unless plainDecodedNodes.any (fun n => n.label == `custom_assessed && n.actionableStage == some "statement") do
       throw <| IO.userError "Plain blueprintMain control lost expected node status tuple"
     let previewGoodCfg := mkCfg "preview-good"
     let (previewGoodOut, previewGoodCode) ← IO.FS.withIsolatedStreams <|
@@ -500,12 +475,12 @@ private def standingSchema (schema : Json) : Bool :=
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid control graph: code={previewGoodCode}, out={previewGoodOut}"
     let previewGoodHtml ← IO.FS.readFile (previewGoodCfg.destination / "html-single" / "index.html")
-    let previewGoodManifest ← readFile (previewGoodCfg.destination / "html-single" / "-verso-data" / manifestFilename)
-    let some previewGraph := previewGoodManifest.graphs[0]?
-      | throw <| IO.userError "Preview blueprintMainWithPreviewData control omitted manifest graph"
-    unless previewGoodManifest.graphs.size == 1 &&
-        previewGoodHtml.contains (toJson previewGraph).compress &&
-        previewGraph.nodes.any (fun n => n.label == `custom_assessed && n.actionableStage == some "statement") do
+    let some previewAfterTag := (previewGoodHtml.splitOn "class=\"bp-graph-data\">")[1]?
+      | throw <| IO.userError "Preview blueprintMainWithPreviewData control emitted no bp-graph-data"
+    let rawPreviewGraph := (previewAfterTag.splitOn "</script>").head!
+    let .ok previewDecodedNodes := Json.parse rawPreviewGraph >>= (·.getObjValAs? (Array Informal.Graph.NodeData) "nodes")
+      | throw <| IO.userError "Preview blueprintMainWithPreviewData control emitted malformed graph nodes"
+    unless previewDecodedNodes.any (fun n => n.label == `custom_assessed && n.actionableStage == some "statement") do
       throw <| IO.userError "Preview blueprintMainWithPreviewData control emitted mismatched graph payload"
     -- 3. Duplicate label: both generators apply canonicalize (first-record wins) before validation.
     let some validNode := readyModel.nodes.find? (·.label == `custom_assessed)
@@ -531,11 +506,11 @@ private def standingSchema (schema : Json) : Bool :=
     let some afterDupTag := (plainDupValidHtml.splitOn "class=\"bp-graph-data\">")[1]?
       | throw <| IO.userError "Plain blueprintMain valid-first duplicate emitted no bp-graph-data"
     let rawPlainDupGraph := (afterDupTag.splitOn "</script>").head!
-    let .ok plainDupDecoded := Json.parse rawPlainDupGraph >>= fromJson? (α := Informal.Graph.GraphData)
-      | throw <| IO.userError "Plain blueprintMain valid-first duplicate emitted undecodable GraphData"
-    let some plainDupNode := plainDupDecoded.nodes[0]?
+    let .ok plainDupNodes := Json.parse rawPlainDupGraph >>= (·.getObjValAs? (Array Informal.Graph.NodeData) "nodes")
+      | throw <| IO.userError "Plain blueprintMain valid-first duplicate emitted malformed graph nodes"
+    let some plainDupNode := plainDupNodes[0]?
       | throw <| IO.userError "Plain blueprintMain valid-first duplicate emitted empty nodes"
-    unless plainDupDecoded.nodes.size == 1 &&
+    unless plainDupNodes.size == 1 &&
         plainDupNode.actionableStage == some "statement" do
       throw <| IO.userError "Plain blueprintMain valid-first duplicate did not keep the first record"
     let previewDupValidCfg := mkCfg "preview-dup-valid"
@@ -545,13 +520,15 @@ private def standingSchema (schema : Json) : Bool :=
     unless previewDupValidCode == 0 do
       throw <| IO.userError
         s!"Preview blueprintMainWithPreviewData rejected valid-first duplicate: code={previewDupValidCode}, out={previewDupValidOut}"
-    let previewDupValidManifest ← readFile (previewDupValidCfg.destination / "html-single" / "-verso-data" / manifestFilename)
-    let some previewDupGraph := previewDupValidManifest.graphs[0]?
-      | throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate omitted manifest graph"
-    let some previewDupNode := previewDupGraph.nodes[0]?
+    let previewDupValidHtml ← IO.FS.readFile (previewDupValidCfg.destination / "html-single" / "index.html")
+    let some previewDupAfterTag := (previewDupValidHtml.splitOn "class=\"bp-graph-data\">")[1]?
+      | throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate emitted no bp-graph-data"
+    let rawPreviewDupGraph := (previewDupAfterTag.splitOn "</script>").head!
+    let .ok previewDupNodes := Json.parse rawPreviewDupGraph >>= (·.getObjValAs? (Array Informal.Graph.NodeData) "nodes")
+      | throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate emitted malformed graph nodes"
+    let some previewDupNode := previewDupNodes[0]?
       | throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate emitted empty nodes"
-    unless previewDupValidManifest.graphs.size == 1 &&
-        previewDupGraph.nodes.size == 1 &&
+    unless previewDupNodes.size == 1 &&
         previewDupNode.actionableStage == some "statement" do
       throw <| IO.userError "Preview blueprintMainWithPreviewData valid-first duplicate lost first record"
     let plainDupInvalidCfg := mkCfg "plain-dup-invalid"
@@ -576,9 +553,6 @@ private def standingSchema (schema : Json) : Bool :=
     let previewDupInvalidHtml ← IO.FS.readFile (previewDupInvalidCfg.destination / "html-single" / "index.html")
     if previewDupInvalidHtml.contains "bp-graph-data" then
       throw <| IO.userError "Preview blueprintMainWithPreviewData serialized invalid-first duplicate into HTML"
-    let previewDupInvalidManifest ← readFile (previewDupInvalidCfg.destination / "html-single" / "-verso-data" / manifestFilename)
-    unless previewDupInvalidManifest.graphs.isEmpty do
-      throw <| IO.userError "Preview blueprintMainWithPreviewData serialized invalid-first duplicate into manifest"
 
 end Verso.VersoBlueprintTests.BlueprintPreviewSchema
 

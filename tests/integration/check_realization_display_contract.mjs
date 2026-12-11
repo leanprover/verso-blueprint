@@ -51,8 +51,8 @@ const display = {
   }],
 };
 const manifest = {
-  vbpInternalSchemaVersion: 33,
-  graphs: [], groups: [], previews: [], sourceDocuments: [], texPrelude: "",
+  vbpInternalSchemaVersion: 34,
+  groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
   nodes: [{
     label, primaryKey: null,
