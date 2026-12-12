@@ -1011,10 +1011,15 @@ template-owned CI path.
 `reference-blueprints.yml` is the shared build workflow. On pull requests,
 pushes to release branches named like `v4.34.0`, and manual dispatch, it:
 
-- resolves the triggering branch's release target from `branch-policy.json`
+- uses the target release branch for a PR, including release bootstrap PRs.
+  For a stacked PR targeting a feature branch, the checked-out `lean-toolchain`
+  and `branch-policy.json` determine the release. Pushes and manual runs keep
+  their triggering ref.
 - uses the triggering checkout's catalog on the default-development line, but
   reads the default-development branch's controller catalog for maintenance
-  lines so stale branch-local targets cannot recreate retired Blueprint builds
+  lines so stale branch-local targets cannot recreate retired Blueprint builds.
+  A maintenance PR changing the catalog tests its own version. The comparison
+  uses the actual PR base commit, including for a stack.
 - builds only project targets for that release that set
   `publish_reference: true`
 - passes each selected target to the release-branch harness through an exact

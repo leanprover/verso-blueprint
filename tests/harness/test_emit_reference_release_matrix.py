@@ -9,11 +9,40 @@ from scripts.emit_reference_release_matrix import (
     load_catalog,
     maybe_skip_for_newer_checkout_release,
     maybe_skip_unbootstrapped_release,
+    pull_request_release,
 )
 from scripts.blueprint_harness_projects import reference_release_payload
 
 
 class ControllerReleasePolicyTests(unittest.TestCase):
+    def test_feature_base_uses_the_checkout_release_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.37.0-rc2\n")
+            self.assertEqual(pull_request_release("feat/widget-dark-graph", root), "v4.37.0")
+            self.assertEqual(pull_request_release('feat/quoted-"name"', root), "v4.37.0")
+
+            # A stack can also target a maintenance line whose patch differs from its branch.
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.35.1\n")
+            policy = {
+                "version": 2, "default_dev_branch": "v4.37.0", "required_backport_branches": [],
+                "release_targets": [
+                    {"id": release, "toolchain": release, "verso_ref": release, "branch": release}
+                    for release in ("v4.35.0", "v4.37.0")
+                ],
+            }
+            (root / "branch-policy.json").write_text(json.dumps(policy))
+            self.assertEqual(pull_request_release("fix/first-in-stack", root), "v4.35.0")
+
+    def test_release_base_preserves_bootstrap_and_retirement_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean-toolchain").write_text("leanprover/lean4:v4.37.0-rc2\n")
+            for base in ("v4.34.0", "v4.36.0", "v4.37.0", "v4.38.0"):
+                with self.subTest(base=base):
+                    self.assertEqual(pull_request_release(base, root), base)
+            self.assertEqual(pull_request_release("v4.38.0-rc1", root), "v4.38.0")
+
     def test_new_controller_catalog_uses_its_release_policy_on_an_older_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

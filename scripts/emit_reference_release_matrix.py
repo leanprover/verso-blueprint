@@ -18,9 +18,18 @@ from scripts.blueprint_harness_projects import (
     resolve_manifest_path,
 )
 from scripts.blueprint_harness_releases import (
+    LEAN_RELEASE_CANDIDATE_PATTERN,
+    NUMERIC_LEAN_RELEASE_PATTERN,
     release_branch_from_lean_ref,
     release_branch_version,
 )
+
+
+def pull_request_release(base_ref: str, package_root: Path) -> str:
+    """Keep release bases explicit, including retired and newly seeded lines."""
+    if NUMERIC_LEAN_RELEASE_PATTERN.fullmatch(base_ref) or LEAN_RELEASE_CANDIDATE_PATTERN.fullmatch(base_ref):
+        return release_branch_from_lean_ref(base_ref)
+    return active_release_branch(package_root)
 
 
 def parse_args() -> argparse.Namespace:
