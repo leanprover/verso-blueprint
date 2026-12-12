@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Util.Array
+import VersoBlueprint.RuntimeCache
 import Lean
 import Lean.Data.Json
 import Lean.Data.Lsp
@@ -74,16 +75,26 @@ deriving Repr, Inhabited, DecidableEq, ToJson, FromJson, Quote
 namespace SourceLocation
 
 def ofSyntax? {m}
-    [Monad m] [MonadFileMap m] [MonadLog m]
+    [Monad m] [MonadFileMap m] [MonadLog m] [MonadEnv m] [MonadLiftT IO m]
     (stx : Syntax) : m (Option SourceLocation) := do
   let some range := stx.getRange?
     | return none
   let fileName ← getFileName
   if fileName.isEmpty || fileName.startsWith "<" then
     return none
+  let workspaceRoot ← liftM IO.currentDir
+  let relPath? ← liftM <|
+    RuntimeCache.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk fileName)
+  let relPath? ← match relPath? with
+    | some relPath => pure (some relPath)
+    | none => do
+        let mainMod ← getMainModule
+        pure (RuntimeCache.moduleRelativeSourcePath? mainMod (System.FilePath.mk fileName))
+  let some relPath := relPath?
+    | return none
   let fileMap ← getFileMap
   return some {
-    path := fileName
+    path := relPath
     range := fileMap.utf8RangeToLspRange range
   }
 
@@ -111,6 +122,28 @@ def found (location : SourceLocation) : SourceLocationResult :=
 
 def unavailable (message : String) : SourceLocationResult :=
   { ok := false, location := none, error := some message }
+
+/-- Reconcile a recorded source location against {lit}`workspaceRoot` using its owning module
+so imported chapters never bind to a same-named file in the consuming workspace. -/
+def reconcileForModule (workspaceRoot : System.FilePath) (sourceModule? : Option Lean.Name)
+    (result : SourceLocationResult) : IO SourceLocationResult := do
+  let some loc := result.location | return result
+  if !result.ok then
+    return result
+  match sourceModule? with
+  | some mod =>
+    if mod.isAnonymous then
+      return result
+    let some relPath ← RuntimeCache.reconcileModuleRelativePath? workspaceRoot mod loc.path
+      | return unavailable s!"source location unavailable for module '{mod}'"
+    return found { loc with path := relPath }
+  | none =>
+    if RuntimeCache.isHostAbsoluteOrFileUri loc.path then
+      let some relPath ←
+          RuntimeCache.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk loc.path)
+        | return unavailable "source location is outside workspace"
+      return found { loc with path := relPath }
+    return result
 
 end SourceLocationResult
 

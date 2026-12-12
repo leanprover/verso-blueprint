@@ -368,14 +368,13 @@ private def htmlTestContext :
 private def importedSourceLinkControl : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let relative := "tests/VersoBlueprintTests/SorryImport/Provider.lean"
-  let source ← IO.FS.realPath (workspace / relative)
   let reference := Informal.Data.ExternalRef.ofName `sorryImportCompleteDef
   let template := "https://source.example.invalid/{repoRelpath}#L{line}"
   let options := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate template
   let custom ← Informal.registerExternalRef options workspace reference
   let some range := custom.range? | return false
   let expected := s!"https://source.example.invalid/{relative}#L{range.pos.line}"
-  return custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider source.toString &&
+  return custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider relative &&
     custom.selectionRange?.isSome && custom.sourceHref? == some expected
 
 /-- info: true -/
@@ -823,19 +822,19 @@ private def registrationOrderIndependenceTest : CoreM Bool := do
   let instWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `instInhabitedNat)
   let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Bool.cond_true)
   let condWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `cond_true)
-  return recColdPath.isSome &&
+  return recColdPath.isNone &&
     recColdPath == recWarm.provenance.sourcePath? &&
     recColdHref.isSome &&
     recColdHref == recWarm.sourceHref? &&
-    instColdPath.isSome &&
+    instColdPath.isNone &&
     instColdPath == instWarm.provenance.sourcePath? &&
     instColdHref.isSome &&
     instColdHref == instWarm.sourceHref? &&
-    condColdPath.isSome &&
+    condColdPath.isNone &&
     condColdPath == condWarm.provenance.sourcePath? &&
     condColdHref.isSome &&
     condColdHref == condWarm.sourceHref? &&
-    toNameColdPath.isSome &&
+    toNameColdPath.isNone &&
     toNameColdHref.isSome
 
 /-- info: true -/
@@ -922,7 +921,7 @@ private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
     "https://project.example.invalid/{module}#L{line}"
   let ref ← Informal.registerExternalRef optsChapter workspace
     (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-  let refreshed ← liftM <| Informal.refreshExternalRefSourceHref optsProject workspace ref
+  let refreshed ← Informal.refreshExternalRefSourceHref optsProject workspace ref
   let lookupHtml := Informal.externalDeclHtmlLookup? (← getEnv)
   let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupHtml).render
   let missingOccurrence := { refreshed with present := false }
@@ -992,5 +991,190 @@ private def canonicalDefiningNamespaceTest : MetaM Unit := do
     throwError "ctorSection mismatch: {ctorSection}"
 
 #eval canonicalDefiningNamespaceTest
+
+/-- Capture-time path relativization keeps workspace files, shared-Git-repo sibling
+packages (`../...`), and `.lake/packages/...` portable while dropping host-only paths
+outside the repo (such as toolchains or `/tmp/...`). -/
+private def capturePathRelativizationTest : IO Bool := do
+  let tmpRoot : System.FilePath := "/tmp" / s!"vbp-relpath-test-{← IO.monoNanosNow}"
+  let repoRoot := tmpRoot / "repo"
+  let wsDir := repoRoot / "blueprint"
+  let wsFile := wsDir / "Chapters" / "Ch1.lean"
+  let siblingFile := repoRoot / "Lib" / "Core.lean"
+  let lakePkgFile := wsDir / ".lake" / "packages" / "mathlib" / "Mathlib" / "Basic.lean"
+  let sharedDepDir := tmpRoot / "shared" / "Dep"
+  let sharedDepMain := sharedDepDir / "Main.lean"
+  let symlinkedLakeDep := wsDir / ".lake" / "packages" / "Dep"
+  let symlinkedLakeDepMain := symlinkedLakeDep / "Main.lean"
+  let unrelatedLakePkgFile := tmpRoot / "other-checkout" / ".lake" / "packages" / "Dep" / "Main.lean"
+  let outsideFile := tmpRoot / "outside" / "Init" / "Prelude.lean"
+  let producerRoot := tmpRoot / "producer"
+  let producerSub := producerRoot / "sub"
+  let producerNote := producerRoot / "Note.lean"
+  let consumerNote := wsDir / "Note.lean"
+  let symlinkAlias := wsDir / "alias"
+  try
+    IO.FS.createDirAll (wsDir / "Chapters")
+    IO.FS.createDirAll (repoRoot / "Lib")
+    IO.FS.createDirAll (wsDir / ".lake" / "packages" / "mathlib" / "Mathlib")
+    IO.FS.createDirAll sharedDepDir
+    IO.FS.createDirAll (tmpRoot / "other-checkout" / ".lake" / "packages" / "Dep")
+    IO.FS.createDirAll (tmpRoot / "outside" / "Init")
+    IO.FS.createDirAll producerSub
+    IO.FS.writeFile wsFile ""
+    IO.FS.writeFile siblingFile ""
+    IO.FS.writeFile lakePkgFile ""
+    IO.FS.writeFile sharedDepMain ""
+    IO.FS.writeFile unrelatedLakePkgFile ""
+    IO.FS.writeFile outsideFile ""
+    IO.FS.writeFile producerNote ""
+    IO.FS.writeFile consumerNote ""
+    let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", producerSub.toString, symlinkAlias.toString] }
+    let lnDepOut ← IO.Process.output { cmd := "ln", args := #["-s", sharedDepDir.toString, symlinkedLakeDep.toString] }
+    let gitInit ← IO.Process.output { cmd := "git", args := #["-C", repoRoot.toString, "init", "-q"] }
+    if gitInit.exitCode != 0 || lnOut.exitCode != 0 || lnDepOut.exitCode != 0 then
+      return false
+    let inWs ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir wsFile
+    let sibling ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir siblingFile
+    let lakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir lakePkgFile
+    let symlinkedLakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir symlinkedLakeDepMain
+    let symlinkedLakePkgCanon ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir sharedDepMain
+    let unrelatedLakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir unrelatedLakePkgFile
+    let outside ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir outsideFile
+    let fileUri ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk s!"file://{wsFile}")
+    let relInput ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "./Chapters/Ch1.lean")
+    let relSibling ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "../Lib/Core.lean")
+    let relEscape ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "../../outside/Init/Prelude.lean")
+    let symlinkEscape ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "alias/../Note.lean")
+    let textRangeErrs :=
+      (({ path := "file:///home/alice/paper.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let winRangeErrs :=
+      (({ path := "C:\\work\\paper.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let interiorBackslashErrs :=
+      (({ path := "pages\\section.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let absPdfErrs :=
+      (({ path := "/home/example/private/page.pdf" } : Informal.Source.PdfSpan).validationErrors)
+    let modRel := Informal.RuntimeCache.moduleRelativeLeanPath? `Init.Prelude
+    let modRelAnon := Informal.RuntimeCache.moduleRelativeLeanPath? Name.anonymous
+    let modSrcMatch := Informal.RuntimeCache.moduleRelativeSourcePath?
+      `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Pkg/Sub/Mod.lean")
+    let modSrcMismatch := Informal.RuntimeCache.moduleRelativeSourcePath?
+      `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Other.lean")
+    let httpsPdfErrs :=
+      (({ path := "https://cdn.example.org/paper.pdf" } : Informal.Source.PdfSpan).validationErrors)
+    return inWs == some "Chapters/Ch1.lean" &&
+      sibling == some "../Lib/Core.lean" &&
+      lakePkg == some ".lake/packages/mathlib/Mathlib/Basic.lean" &&
+      symlinkedLakePkg == some ".lake/packages/Dep/Main.lean" &&
+      symlinkedLakePkgCanon == some ".lake/packages/Dep/Main.lean" &&
+      unrelatedLakePkg == none &&
+      outside == none &&
+      fileUri == none &&
+      relInput == some "Chapters/Ch1.lean" &&
+      relSibling == some "../Lib/Core.lean" &&
+      relEscape == none &&
+      symlinkEscape == none &&
+      modRel == some "Init/Prelude.lean" &&
+      modRelAnon == none &&
+      modSrcMatch == some "Pkg/Sub/Mod.lean" &&
+      modSrcMismatch == none &&
+      !textRangeErrs.isEmpty &&
+      !winRangeErrs.isEmpty &&
+      !interiorBackslashErrs.isEmpty &&
+      !absPdfErrs.isEmpty &&
+      httpsPdfErrs.isEmpty
+  finally
+    try IO.FS.removeDirAll tmpRoot catch _ => pure ()
+
+/-- info: true -/
+#guard_msgs in
+#eval capturePathRelativizationTest
+
+/-- Templates must never leak host worktree paths (`{path}`/`{relpath}`), and
+`refreshExternalRefSourceHref` must resolve the live owning module so both `{repoRelpath}`
+and clearing a chapter override to an empty project template work identically for
+out-of-workspace declarations like `Nat.recOn`. -/
+private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
+  let workspace ← Informal.workspaceRoot
+  let pathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://chapter.example.invalid/{path}#L{line}"
+  let wsRef ← Informal.registerExternalRef pathOpts workspace
+    (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+  let wsRefreshed ← Informal.refreshExternalRefSourceHref pathOpts workspace wsRef
+  let wsUrlOk :=
+    wsRef.sourceHref?.any (fun u =>
+      u.startsWith "https://chapter.example.invalid/tests/VersoBlueprintTests/SorryImport/Provider.lean#L" &&
+      !u.contains workspace.toString) &&
+    wsRefreshed.sourceHref? == wsRef.sourceHref?
+  -- Out-of-workspace `Nat.recOn`: `{path}`/`{relpath}` cannot leak host paths (returns `none`),
+  -- `{module}` works on both capture and refresh, and refreshing with empty options clears
+  -- a chapter-specific template override instead of preserving it.
+  let recPathRef ← Informal.registerExternalRef pathOpts workspace
+    (Informal.Data.ExternalRef.ofName `Nat.recOn)
+  let modOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://chapter.example.invalid/{module}#L{line}"
+  let recModRef ← Informal.registerExternalRef modOpts workspace
+    (Informal.Data.ExternalRef.ofName `Nat.recOn)
+  let recModRefreshed ← Informal.refreshExternalRefSourceHref modOpts workspace recModRef
+  let recCleared ← Informal.refreshExternalRefSourceHref ({} : Options) workspace recModRef
+  -- Two-repo same-filename control: refreshing `sorryImportCompleteDef` against a different
+  -- workspace that has its own file at the same relative path must still resolve via the
+  -- owning module's `.olean`/source search path rather than binding to the consumer's file.
+  let tmpConsumer : System.FilePath := "/tmp" / s!"vbp-consumer-repo-{← IO.monoNanosNow}"
+  try
+    let fakeSameRel := tmpConsumer / "tests" / "VersoBlueprintTests" / "SorryImport" / "Provider.lean"
+    IO.FS.createDirAll (fakeSameRel.parent.getD tmpConsumer)
+    IO.FS.writeFile fakeSameRel "def fakeConsumerShadow := 0\n"
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "init", "-q"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.email", "test@example.invalid"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.name", "Test"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "remote", "add", "origin", "https://github.com/consumer-org/consumer-repo.git"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "add", "."] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "commit", "--no-gpg-sign", "-qm", "init"] }
+    let autoRef ← Informal.registerExternalRef ({} : Options) workspace
+      (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+    let autoRefreshedInConsumer ← Informal.refreshExternalRefSourceHref ({} : Options) tmpConsumer autoRef
+    let producerNotHijacked :=
+      !(autoRefreshedInConsumer.sourceHref?.any (·.contains "consumer-org/consumer-repo")) &&
+      autoRefreshedInConsumer.sourceHref? == autoRef.sourceHref? &&
+      autoRefreshedInConsumer.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider none
+    -- Symlinked `.lake/packages/Dep` dependency: `registerExternalRef` and
+    -- `refreshExternalRefSourceHref` must preserve `.lake/packages/Dep/...` provenance
+    -- and `{relpath}` URLs even after module-source discovery canonicalizes the path.
+    let tmpDepWs := tmpConsumer / "symlink-dep-ws"
+    let tmpDepLink := tmpDepWs / ".lake" / "packages" / "Dep"
+    IO.FS.createDirAll (tmpDepWs / ".lake" / "packages")
+    let lnDep ← IO.Process.output { cmd := "ln", args := #["-s", workspace.toString, tmpDepLink.toString] }
+    let relPathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+      "https://dep.example.invalid/{relpath}#L{line}"
+    let symlinkReg ← Informal.registerExternalRef relPathOpts tmpDepWs
+      (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+    let symlinkRefreshed ← Informal.refreshExternalRefSourceHref relPathOpts tmpDepWs symlinkReg
+    let expectedDepRel := ".lake/packages/Dep/tests/VersoBlueprintTests/SorryImport/Provider.lean"
+    let symlinkDepOk :=
+      lnDep.exitCode == 0 &&
+      symlinkReg.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider (some expectedDepRel) &&
+      symlinkReg.sourceHref?.any (·.startsWith s!"https://dep.example.invalid/{expectedDepRel}#L") &&
+      symlinkRefreshed.provenance == symlinkReg.provenance &&
+      symlinkRefreshed.sourceHref? == symlinkReg.sourceHref?
+    -- Unknown provenance with `{module}` template must return `none` rather than a trailing slash URL.
+    let unknownRef : Informal.Data.ExternalRef := {
+      written := `unknownDecl, canonical := `unknownDecl, present := true, provenance := .unknown
+    }
+    let unknownHref ← Informal.resolveExternalRefSourceHref? modOpts workspace unknownRef
+    return wsUrlOk &&
+      recPathRef.sourceHref?.isNone &&
+      recModRef.sourceHref?.isSome &&
+      recModRefreshed.sourceHref? == recModRef.sourceHref? &&
+      !(recCleared.sourceHref?.any (·.contains "chapter.example.invalid")) &&
+      producerNotHijacked &&
+      symlinkDepOk &&
+      unknownHref.isNone
+  finally
+    try IO.FS.removeDirAll tmpConsumer catch _ => pure ()
+
+/-- info: true -/
+#guard_msgs in
+#eval templatePortabilityAndRefreshParityTest
 
 end Verso.VersoBlueprintTests.ExternalDeclRender

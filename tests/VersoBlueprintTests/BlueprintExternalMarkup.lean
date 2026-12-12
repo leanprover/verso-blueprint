@@ -1053,4 +1053,34 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       (files.manifest.findEntry? (PreviewManifest.externalMarkupEntryKey label)).isNone do
     throw <| IO.userError "Rejected facet was diagnosed twice or recreated through markup fallback"
 
+-- End-to-end manifest privacy check: captured `sourceLocation` and `externalDecls`
+-- provenance must never emit absolute host filesystem paths or `file:` URIs.
+#eval show IO Unit from do
+  let (_, state) ← renderManualDocHtmlStringAndState extension_impls% externalMarkupShowcaseDoc
+    (model := externalMarkupShowcaseDocBlueprint.model)
+  let files ← PreviewManifest.buildPreviewDataFiles extension_impls%
+    (fun _ => pure ()) (preparePreviewState state)
+  let wsDir ← IO.currentDir
+  let json := (toJson files.manifest).compress
+  if hasSubstr json wsDir.toString || hasSubstr json "file://" then
+    throw <| IO.userError s!"Generated manifest leaked host path or file URI: {wsDir}"
+  for entry in files.manifest.previews do
+    if let some loc := entry.sourceLocation.location then
+      if Informal.RuntimeCache.isHostAbsoluteOrFileUri loc.path then
+        throw <| IO.userError s!"Entry {entry.key} emitted non-relative sourceLocation.path: {loc.path}"
+    if let some cd := entry.codeData then
+      for decl in cd.externalDecls do
+        if let some path := decl.provenance.sourcePath? then
+          if Informal.RuntimeCache.isHostAbsoluteOrFileUri path then
+            throw <| IO.userError s!"Decl {decl.canonical} emitted non-relative provenance path: {path}"
+
+/-- error: External markup location path must be project-relative -/
+#guard_msgs in
+#docs (Manual) rejectedFileUriExternalMarkupDoc "Rejected External Markup" :=
+:::::::
+```md "rejected.file.uri" (slot := statement) (path := "file:///home/alice/doc.md") (start_line := 1) (start_character := 0) (end_line := 2) (end_character := 0)
+Rejected body.
+```
+:::::::
+
 end Verso.VersoBlueprintTests.BlueprintExternalMarkup

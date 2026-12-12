@@ -91,31 +91,51 @@ private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePa
     | some sourcePath => gitHubSourceHref? workspaceRoot sourcePath range?
     | none => pure none
   else
-    match sourcePath? with
-    | none => pure none
-    | some sourcePath =>
-      let relPath := (workspaceRelativeSourcePath? workspaceRoot sourcePath).getD sourcePath.toString
-      let repoRelPath ← if template.contains "{repoRelpath}" then do
-        let gitRoot? ← gitRootForSource? sourcePath
-        pure <| (gitRoot?.bind (workspaceRelativeSourcePath? · sourcePath)).getD relPath
-      else pure relPath
-      let line := (range?.map (fun r => toString r.pos.line)).getD ""
-      let column := (range?.map (fun r => toString r.pos.column)).getD ""
-      let endLine := (range?.map (fun r => toString r.endPos.line)).getD ""
-      let endColumn := (range?.map (fun r => toString r.endPos.column)).getD ""
-      let href :=
-        instantiateSourceLinkTemplate template #[
-          ("path", sourcePath.toString),
-          ("relpath", relPath),
-          ("repoRelpath", repoRelPath),
-          ("module", (moduleName?.map toString).getD ""),
-          ("line", line),
-          ("column", column),
-          ("endLine", endLine),
-          ("endColumn", endColumn)
-        ]
-      let href := href.trimAscii.toString
-      if href.isEmpty then pure none else pure (some href)
+    let needsRelPath := template.contains "{path}" || template.contains "{relpath}"
+    let needsRepoRelPath := template.contains "{repoRelpath}"
+    let needsModule := template.contains "{module}"
+    if needsModule && moduleName?.isNone then
+      return none
+    let resolved? ← match sourcePath? with
+      | some sourcePath => normalizeSourcePath? workspaceRoot sourcePath
+      | none => pure none
+    let wsCanon ← try IO.FS.realPath workspaceRoot catch _ => pure workspaceRoot
+    let relPath? ← match resolved? with
+      | some absPath => RuntimeCache.relativizeWorkspacePath? wsCanon absPath
+      | none => pure none
+    if needsRelPath && relPath?.isNone then
+      return none
+    let repoRelPath? ← if needsRepoRelPath then
+      match resolved? with
+      | some absPath => do
+          let gitRoot? ← gitRootForSource? absPath
+          let gitRootCanon? ← match gitRoot? with
+            | some r => some <$> (try IO.FS.realPath r catch _ => pure r)
+            | none => pure none
+          pure <| (gitRootCanon?.bind (workspaceRelativeSourcePath? · absPath)) <|> relPath?
+      | none => pure none
+    else pure relPath?
+    if needsRepoRelPath && repoRelPath?.isNone then
+      return none
+    let relPath := relPath?.getD ""
+    let repoRelPath := repoRelPath?.getD ""
+    let line := (range?.map (fun r => toString r.pos.line)).getD ""
+    let column := (range?.map (fun r => toString r.pos.column)).getD ""
+    let endLine := (range?.map (fun r => toString r.endPos.line)).getD ""
+    let endColumn := (range?.map (fun r => toString r.endPos.column)).getD ""
+    let href :=
+      instantiateSourceLinkTemplate template #[
+        ("path", relPath),
+        ("relpath", relPath),
+        ("repoRelpath", repoRelPath),
+        ("module", (moduleName?.map toString).getD ""),
+        ("line", line),
+        ("column", column),
+        ("endLine", endLine),
+        ("endColumn", endColumn)
+      ]
+    let href := href.trimAscii.toString
+    if href.isEmpty then pure none else pure (some href)
 
 private def moduleSourcePathText (moduleName : Lean.Name) : String :=
   (toString moduleName).replace "." "/" ++ ".lean"
@@ -144,17 +164,6 @@ private def existingSourcePath? (workspaceRoot path : System.FilePath) :
     normalizeSourcePath? workspaceRoot path
   else
     pure none
-
-private def workspacePathPrefix (workspaceRoot : System.FilePath) : String :=
-  let root := workspaceRoot.toString
-  let sep := System.FilePath.pathSeparator.toString
-  if root.endsWith sep then root else root ++ sep
-
-private def isPathInWorkspace (workspaceRoot sourcePath : System.FilePath) : Bool :=
-  let root := workspaceRoot.toString
-  let rootPrefix := workspacePathPrefix workspaceRoot
-  let src := sourcePath.toString
-  src == root || src.startsWith rootPrefix
 
 private def isDirectPackageSource (pkgRoot candidate : System.FilePath) : Bool :=
   let rootComps := pkgRoot.components.filter (!·.isEmpty)
@@ -521,8 +530,13 @@ def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange := none)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     IO (Option System.FilePath × Bool) := do
-  let pkgRoot? ← match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
+  let pkgRoot? ← match oleanPath? with
+    | some oleanPath =>
+        match ← RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
+            (includeRawDir := false) with
+        | some none => return (none, false)
+        | some (some root) => normalizeSourcePath? workspaceRoot root
+        | none => pure none
     | none => pure none
   let searchCandidates ← searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
   resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
@@ -593,8 +607,15 @@ def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     Lean.CoreM (Option System.FilePath) := do
-  let pkgRoot? ← liftM <| match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
+  let ownerState ← liftM <| do
+    match oleanPath? with
+    | some oleanPath =>
+        RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
+          (includeRawDir := false)
+    | none => pure none
+  let pkgRoot? ← match ownerState with
+    | some none => return none
+    | some (some root) => liftM <| normalizeSourcePath? workspaceRoot root
     | none => pure none
   let searchCandidates ← liftM <|
     searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
@@ -617,8 +638,15 @@ private def sourcePathForModule? (workspaceRoot : System.FilePath)
     return ← currentSourcePath? workspaceRoot
   let srcSearchPath ← Lean.getSrcSearchPath
   let oleanPath? ← liftM <| findOLeanOpt moduleName
-  let pkgRoot? ← liftM <| match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
+  let ownerState ← liftM <| do
+    match oleanPath? with
+    | some oleanPath =>
+        RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
+          (includeRawDir := false)
+    | none => pure none
+  let pkgRoot? ← match ownerState with
+    | some none => return none
+    | some (some root) => liftM <| normalizeSourcePath? workspaceRoot root
     | none => pure none
   let searchCandidates ← liftM <|
     searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
@@ -679,28 +707,59 @@ def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) : Option ExternalDec
         href? := ref.sourceHref?
       }
 
-/-- Recompute `sourceHref?` for an existing `ExternalRef` using the given
-project-level options (`verso.blueprint.externalCode.sourceLinkTemplate`) and
-workspace root, preserving automatic GitHub links when the template is empty. -/
-def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : IO (Option String) := do
-  if !ref.present then
-    return none
-  match ref.provenance with
-  | .unknown => return none
-  | .inWorkspace moduleName sourcePath =>
-    sourceLinkHref? opts workspaceRoot (some moduleName) (some (System.FilePath.mk sourcePath)) ref.range?
-  | .outWorkspace moduleName sourcePath? =>
-    sourceLinkHref? opts workspaceRoot (some moduleName) (sourcePath?.map System.FilePath.mk) ref.range?
+private def mkProvenance (workspaceRoot : System.FilePath)
+    (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) :
+    IO Data.ExternalDeclProvenance := do
+  match moduleName? with
+  | none => return .unknown
+  | some moduleName =>
+    let some sourcePath := sourcePath? | return .outWorkspace moduleName none
+    let some relPath ← RuntimeCache.relativizeWorkspacePath? workspaceRoot sourcePath
+      | return .outWorkspace moduleName none
+    if !relPath.startsWith "../" && relPath != ".." && !relPath.startsWith ".lake/packages/" then
+      return .inWorkspace moduleName relPath
+    else
+      return .outWorkspace moduleName (some relPath)
 
-/-- Re-resolve `sourceHref?` on an `ExternalRef` using the project's options as
-the single authority for source links. -/
+/-- Recompute `sourceHref?` and consumer-relative `provenance` for an existing
+`ExternalRef` using the given project-level options (`verso.blueprint.externalCode.sourceLinkTemplate`)
+and workspace root, resolving the live source file from the owning module so imported
+references never bind to a same-named file in the consuming workspace. -/
+private def resolveExternalRefSource? (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : Lean.CoreM (Data.ExternalDeclProvenance × Option String) := do
+  if !ref.present then
+    return (ref.provenance, none)
+  let env ← getEnv
+  let moduleName? := ref.provenance.moduleName?
+  let liveSourcePath? ←
+    match moduleName? with
+    | some moduleName =>
+        sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? ref.canonical)
+          ref.canonical ref.selectionRange?
+    | none => pure none
+  let sourcePath? :=
+    liveSourcePath? <|>
+      (if moduleName?.isNone then ref.provenance.sourcePath?.map System.FilePath.mk else none)
+  let provenance ←
+    if moduleName?.isSome then
+      liftM <| mkProvenance workspaceRoot moduleName? liveSourcePath?
+    else
+      pure ref.provenance
+  let sourceHref? ← liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? ref.range?
+  return (provenance, sourceHref?)
+
+def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : Lean.CoreM (Option String) := do
+  return (← resolveExternalRefSource? opts workspaceRoot ref).2
+
+/-- Re-resolve `sourceHref?` and `provenance` on an `ExternalRef` using the project's
+options and live module resolution as the single authority for source links. -/
 def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : IO Data.ExternalRef := do
+    (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   if !ref.present then
     return { ref with sourceHref? := none }
-  let sourceHref? ← resolveExternalRefSourceHref? opts workspaceRoot ref
-  return { ref with sourceHref? }
+  let (provenance, sourceHref?) ← resolveExternalRefSource? opts workspaceRoot ref
+  return { ref with provenance, sourceHref? }
 
 structure ExternalDeclHtmlEntry where
   decl : Name
@@ -869,20 +928,6 @@ def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalD
   | .ok store => return store
   | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"
 
-private def mkProvenance (workspaceRoot : System.FilePath)
-    (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) : Data.ExternalDeclProvenance :=
-  match moduleName? with
-  | none => .unknown
-  | some moduleName =>
-    match sourcePath? with
-    | some sourcePath =>
-      if isPathInWorkspace workspaceRoot sourcePath then
-        .inWorkspace moduleName sourcePath.toString
-      else
-        .outWorkspace moduleName (some sourcePath.toString)
-    | none =>
-      .outWorkspace moduleName none
-
 /-- Register source and presentation information for a native attachment.
 Canonical rendered HTML is stored once per declaration in `externalDeclHtmlExt`;
 current proof inspection belongs to capture. -/
@@ -918,7 +963,7 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? canonical)
             canonical selectionRange?
       | none => pure none
-    let provenance := mkProvenance workspaceRoot moduleName? sourcePath?
+    let provenance ← liftM <| mkProvenance workspaceRoot moduleName? sourcePath?
     let sourceHref? ←
       liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? (ranges?.map (fun r => r.range))
     let renderError? ←

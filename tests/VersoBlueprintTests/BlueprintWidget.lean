@@ -400,6 +400,486 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let encodedUri ← Widget.sourceLocationToUri diskLoc
   ensure (hasSubstr encodedUri "%20" && hasSubstr encodedUri "%23")
     s!"Expected URI escaping for spaces and '#', got {encodedUri}"
+  -- Two-package same-filename control: a module-qualified relative path (`src/Main.lean`)
+  -- resolves via the owning module's `.olean` package root rather than consumer's `cwd`.
+  let producerTmp : System.FilePath := "/tmp" / s!"vbp-widget-producer-{← IO.monoNanosNow}"
+  let producerMain := producerTmp / "src" / "Main.lean"
+  let producerOleanDir := producerTmp / ".lake" / "build" / "lib" / "lean"
+  let savedSearchPath ← Lean.searchPathRef.get
+  try
+    IO.FS.createDirAll (producerTmp / "src")
+    IO.FS.createDirAll producerOleanDir
+    IO.FS.writeFile producerMain "-- producer main\n"
+    IO.FS.writeFile (producerOleanDir / "ProducerWidgetMod.olean") ""
+    Lean.searchPathRef.set (producerOleanDir :: savedSearchPath)
+    let modRelLoc : Informal.Data.SourceLocation := {
+      path := "src/Main.lean"
+      range := diskLoc.range
+    }
+    let modUri ← Widget.sourceLocationToUri? modRelLoc (some `ProducerWidgetMod)
+    let expectedProducerUri := System.Uri.pathToUri (← IO.FS.realPath producerMain)
+    ensure (modUri == some expectedProducerUri)
+      s!"Expected module-aware URI resolution for imported module: expected {expectedProducerUri}, got {repr modUri}"
+    -- When an explicit imported module owner's source cannot be located, omit the
+    -- navigation target rather than falling back to an unrelated same-named file in `cwd`.
+    let existingLocalLoc : Informal.Data.SourceLocation := {
+      path := "lakefile.lean"
+      range := diskLoc.range
+    }
+    let missingOwnerUri ← Widget.sourceLocationToUri? existingLocalLoc (some `MissingImportedOwnerModule)
+    ensure missingOwnerUri.isNone
+      s!"Expected missing imported owner to omit URI rather than falling back to cwd, got {repr missingOwnerUri}"
+    -- When a producer `.olean` identifies the owning package root, missing producer source
+    -- must return `none` even when an unrelated file with the same module name exists in
+    -- the consumer workspace (`cwd` or `LEAN_SRC_PATH`).
+    IO.FS.writeFile (producerOleanDir / "lakefile.olean") ""
+    let shadowedCwdUri ← Widget.sourceLocationToUri? existingLocalLoc (some `lakefile)
+    ensure shadowedCwdUri.isNone
+      s!"Expected owned producer `.olean` with missing source to reject consumer cwd shadow, got {repr shadowedCwdUri}"
+    IO.FS.createDirAll (producerOleanDir / "VersoBlueprint")
+    IO.FS.writeFile (producerOleanDir / "VersoBlueprint" / "RuntimeCache.olean") ""
+    let srcShadowLoc : Informal.Data.SourceLocation := {
+      path := "src/VersoBlueprint/RuntimeCache.lean"
+      range := diskLoc.range
+    }
+    let shadowedSrcUri ← Widget.sourceLocationToUri? srcShadowLoc (some `VersoBlueprint.RuntimeCache)
+    ensure shadowedSrcUri.isNone
+      s!"Expected owned producer `.olean` with missing source to reject consumer src shadow, got {repr shadowedSrcUri}"
+    -- Materialized `.olean` with existing namespace directory but missing leaf `.lean` file
+    -- must return `none` rather than synthesizing a nonexistent path.
+    IO.FS.createDirAll (producerOleanDir / "R4SourceLess")
+    IO.FS.writeFile (producerOleanDir / "R4SourceLess" / "Chapter.olean") ""
+    IO.FS.createDirAll (producerTmp / "src" / "R4SourceLess")
+    let missingLeaf? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [producerTmp / "src"] `R4SourceLess.Chapter "R4SourceLess/Chapter.lean"
+    ensure missingLeaf?.isNone
+      s!"Expected nonexistent leaf source file under existing namespace dir to return none, got {repr missingLeaf?}"
+    -- Without a materialized `.olean`, ambiguous candidates across two source roots must
+    -- return `none` rather than silently selecting whichever root comes first.
+    let twinConsumerSrc := producerTmp / "twin-consumer" / "src"
+    let twinProducerSrc := producerTmp / "twin-producer" / "src"
+    IO.FS.createDirAll twinConsumerSrc
+    IO.FS.createDirAll twinProducerSrc
+    IO.FS.writeFile (twinConsumerSrc / "R4Twin.lean") "-- consumer twin\n"
+    IO.FS.writeFile (twinProducerSrc / "R4Twin.lean") "-- producer twin\n"
+    let ambiguousTwin? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [twinConsumerSrc, twinProducerSrc] `R4Twin "src/R4Twin.lean"
+    ensure ambiguousTwin?.isNone
+      s!"Expected ambiguous un-owned source candidates to return none, got {repr ambiguousTwin?}"
+    -- An existing `.olean` namespace directory WITHOUT the leaf `.olean` file must not
+    -- establish ownership: ambiguous roots still return `none`, and a unique external
+    -- producer root is still resolved.
+    IO.FS.createDirAll (producerOleanDir / "R5MissingOlean")
+    let r5ProdSrc := producerTmp / "r5-prod-src"
+    let r5ConsSrc := producerTmp / "r5-cons-src"
+    IO.FS.createDirAll (r5ProdSrc / "R5MissingOlean")
+    IO.FS.createDirAll (r5ConsSrc / "R5MissingOlean")
+    IO.FS.writeFile (r5ProdSrc / "R5MissingOlean" / "Chapter.lean") "-- prod\n"
+    let r5Unique? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r5ProdSrc] `R5MissingOlean.Chapter "R5MissingOlean/Chapter.lean"
+    let expectedR5Prod ← IO.FS.realPath (r5ProdSrc / "R5MissingOlean" / "Chapter.lean")
+    ensure (r5Unique? == some expectedR5Prod)
+      s!"Expected missing leaf .olean not to block unique producer source: expected {expectedR5Prod}, got {repr r5Unique?}"
+    IO.FS.writeFile (r5ConsSrc / "R5MissingOlean" / "Chapter.lean") "-- cons\n"
+    let r5Ambiguous? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r5ConsSrc, r5ProdSrc] `R5MissingOlean.Chapter "R5MissingOlean/Chapter.lean"
+    ensure r5Ambiguous?.isNone
+      s!"Expected missing leaf .olean with two matching roots to stay ambiguous, got {repr r5Ambiguous?}"
+    -- With a real `.olean`, configured source roots inside the owner package must take
+    -- precedence over an unrelated same-named file directly at the package root.
+    IO.FS.createDirAll (producerOleanDir / "R5SrcRoot")
+    IO.FS.writeFile (producerOleanDir / "R5SrcRoot" / "Chapter.olean") ""
+    IO.FS.createDirAll (producerTmp / "R5SrcRoot")
+    IO.FS.createDirAll (producerTmp / "src" / "R5SrcRoot")
+    IO.FS.writeFile (producerTmp / "R5SrcRoot" / "Chapter.lean") "-- wrong root file\n"
+    let r5RealSrc := producerTmp / "src" / "R5SrcRoot" / "Chapter.lean"
+    IO.FS.writeFile r5RealSrc "-- real src/ file\n"
+    let r5Preferred? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [producerTmp / "src"] `R5SrcRoot.Chapter "R5SrcRoot/Chapter.lean"
+    let expectedR5Real ← IO.FS.realPath r5RealSrc
+    ensure (r5Preferred? == some expectedR5Real)
+      s!"Expected configured src root to win over package-root decoy: expected {expectedR5Real}, got {repr r5Preferred?}"
+    -- Custom Lake `buildDir = ".custom-build"` with `srcDir = "src"` (both `lakefile.toml`
+    -- and `lakefile.lean`) must resolve ownership to the package root rather than `.custom-build`,
+    -- while still rejecting an unrelated consumer shadow outside the package.
+    let r6Pkg := producerTmp / "r6-custom-pkg"
+    let r6BuildOleanDir := r6Pkg / ".custom-build" / "lib" / "lean"
+    let r6SrcDir := r6Pkg / "src"
+    let r6SrcFile := r6SrcDir / "R6Module.lean"
+    let r6ShadowDir := producerTmp / "r6-unrelated-consumer" / "src"
+    IO.FS.createDirAll r6BuildOleanDir
+    IO.FS.createDirAll r6SrcDir
+    IO.FS.createDirAll r6ShadowDir
+    IO.FS.writeFile (r6Pkg / "lakefile.toml") "name = \"r6pkg\"\nbuildDir = \".custom-build\"\n"
+    IO.FS.writeFile (r6BuildOleanDir / "R6Module.olean") ""
+    IO.FS.writeFile (r6BuildOleanDir / "R6MissingSrc.olean") ""
+    IO.FS.writeFile r6SrcFile "-- r6 custom buildDir module\n"
+    IO.FS.writeFile (r6ShadowDir / "R6Module.lean") "-- unrelated shadow\n"
+    IO.FS.writeFile (r6ShadowDir / "R6MissingSrc.lean") "-- unrelated missing-src shadow\n"
+    Lean.searchPathRef.set (r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
+    let r6Resolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r6ShadowDir, r6SrcDir] `R6Module "src/R6Module.lean"
+    let expectedR6 ← IO.FS.realPath r6SrcFile
+    ensure (r6Resolved? == some expectedR6)
+      s!"Expected custom buildDir package to resolve its own src/R6Module.lean: expected {expectedR6}, got {repr r6Resolved?}"
+    let r6Missing? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r6ShadowDir, r6SrcDir] `R6MissingSrc "src/R6MissingSrc.lean"
+    ensure r6Missing?.isNone
+      s!"Expected custom buildDir package with missing source to reject unrelated shadow, got {repr r6Missing?}"
+    -- Out-of-tree `buildDir := compiledArtifacts` (computed constant in `lakefile.lean`),
+    -- with a second package mentioning the same path only inside a Lean block comment.
+    -- Reversing `LEAN_SRC_PATH` must still resolve the true producer file.
+    let r6LeanPkg := producerTmp / "r6-lean-pkg"
+    let r6CommentShadowPkg := producerTmp / "r6-comment-shadow-pkg"
+    let r6ExtBuildOleanDir := producerTmp / "r6-ext-build" / "lib" / "lean"
+    let r6LeanSrcDir := r6LeanPkg / "src"
+    let r6CommentSrcDir := r6CommentShadowPkg / "src"
+    let r6LeanFile := r6LeanSrcDir / "R6LeanMod.lean"
+    let r6CommentShadowFile := r6CommentSrcDir / "R6LeanMod.lean"
+    IO.FS.createDirAll r6ExtBuildOleanDir
+    IO.FS.createDirAll r6LeanSrcDir
+    IO.FS.createDirAll r6CommentSrcDir
+    IO.FS.writeFile (r6LeanPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "def compiledArtifacts : System.FilePath := \"../r6-ext-build\"\n" ++
+      "package r6lean where\n  buildDir := compiledArtifacts\n"
+    IO.FS.writeFile (r6CommentShadowPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "/- buildDir := \"../r6-ext-build\" -/\n" ++
+      "package r6shadow where\n"
+    IO.FS.writeFile (r6ExtBuildOleanDir / "R6LeanMod.olean") ""
+    IO.FS.writeFile r6LeanFile "-- r6 out-of-tree buildDir\n"
+    IO.FS.writeFile r6CommentShadowFile "-- r6 commented shadow\n"
+    Lean.searchPathRef.set (r6ExtBuildOleanDir :: r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
+    let expectedR6Lean ← IO.FS.realPath r6LeanFile
+    let r6Forward? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r6LeanSrcDir, r6CommentSrcDir] `R6LeanMod "src/R6LeanMod.lean"
+    let r6Reversed? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r6CommentSrcDir, r6LeanSrcDir] `R6LeanMod "src/R6LeanMod.lean"
+    ensure (r6Forward? == some expectedR6Lean && r6Reversed? == some expectedR6Lean)
+      s!"Expected evaluated lakefile.lean buildDir to ignore block comment and be order-independent: expected {expectedR6Lean}, forward={repr r6Forward?}, reversed={repr r6Reversed?}"
+    -- Deep nested `srcDir` (> 8 directories below `lakefile.toml`) with out-of-tree `buildDir`
+    let r7DeepPkg := producerTmp / "r7-deep-pkg"
+    let r7DeepBuildOleanDir := producerTmp / "r7-deep-artifacts" / "lib" / "lean"
+    let r7DeepSrcDir := r7DeepPkg / "a" / "b" / "c" / "d" / "e" / "f" / "g" / "h" / "i"
+    let r7DeepFile := r7DeepSrcDir / "R7DeepMod.lean"
+    IO.FS.createDirAll r7DeepBuildOleanDir
+    IO.FS.createDirAll r7DeepSrcDir
+    IO.FS.writeFile (r7DeepPkg / "lakefile.toml") "name = \"r7deep\"\nbuildDir = \"../r7-deep-artifacts\"\n"
+    IO.FS.writeFile (r7DeepBuildOleanDir / "R7DeepMod.olean") ""
+    IO.FS.writeFile r7DeepFile "-- r7 deep srcDir\n"
+    Lean.searchPathRef.set (r7DeepBuildOleanDir :: r6ExtBuildOleanDir :: r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
+    let r7DeepResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r7DeepSrcDir] `R7DeepMod "a/b/c/d/e/f/g/h/i/R7DeepMod.lean"
+    let expectedR7Deep ← IO.FS.realPath r7DeepFile
+    ensure (r7DeepResolved? == some expectedR7Deep)
+      s!"Expected deep srcDir (>8 levels) to walk to lakefile.toml: expected {expectedR7Deep}, got {repr r7DeepResolved?}"
+    -- Ambiguous custom buildDir ownership (two packages sharing one buildDir) must return
+    -- `none` rather than falling back to a matching source file in a third package.
+    let r8AmbigA := producerTmp / "r8-ambig-a"
+    let r8AmbigB := producerTmp / "r8-ambig-b"
+    let r8Third := producerTmp / "r8-third"
+    let r8SharedBuildOleanDir := producerTmp / "r8-shared-build" / "lib" / "lean"
+    IO.FS.createDirAll (r8AmbigA / "src")
+    IO.FS.createDirAll (r8AmbigB / "src")
+    IO.FS.createDirAll (r8Third / "src")
+    IO.FS.createDirAll r8SharedBuildOleanDir
+    IO.FS.writeFile (r8AmbigA / "lakefile.toml") "name = \"r8a\"\nbuildDir = \"../r8-shared-build\"\n"
+    IO.FS.writeFile (r8AmbigB / "lakefile.toml") "name = \"r8b\"\nbuildDir = \"../r8-shared-build\"\n"
+    IO.FS.writeFile (r8Third / "lakefile.toml") "name = \"r8c\"\n"
+    IO.FS.writeFile (r8SharedBuildOleanDir / "R8Ambig.olean") ""
+    IO.FS.writeFile (r8Third / "src" / "R8Ambig.lean") "-- third package decoy\n"
+    Lean.searchPathRef.set (r8SharedBuildOleanDir :: savedSearchPath)
+    let r8Ambig? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"] `R8Ambig "src/R8Ambig.lean"
+    ensure r8Ambig?.isNone
+      s!"Expected ambiguous buildDir ownership to return none rather than selecting third package, got {repr r8Ambig?}"
+    let (r8ExtPath?, r8ExtCacheable) ← Informal.resolveModuleSourcePath? producerTmp
+      [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"]
+      (some (r8SharedBuildOleanDir / "R8Ambig.olean")) `R8Ambig
+    ensure (r8ExtPath?.isNone && !r8ExtCacheable)
+      s!"Expected ExternalRefSnapshot ambiguous buildDir ownership to return (none, false), got ({repr r8ExtPath?}, {r8ExtCacheable})"
+    -- Precedence: when both `lakefile.lean` and `lakefile.toml` exist with different `buildDir`s,
+    -- match Lake by selecting `lakefile.lean`.
+    let r9DualPkg := producerTmp / "r9-dual-pkg"
+    let r9LeanBuildOleanDir := r9DualPkg / ".from-lean" / "lib" / "lean"
+    let r9DualSrc := r9DualPkg / "src"
+    let r9DualFile := r9DualSrc / "R9DualMod.lean"
+    IO.FS.createDirAll r9LeanBuildOleanDir
+    IO.FS.createDirAll r9DualSrc
+    IO.FS.writeFile (r9DualPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\npackage r9dual where\n  buildDir := __dir__ / \".from-lean\"\n"
+    IO.FS.writeFile (r9DualPkg / "lakefile.toml") "name = \"r9dual\"\nbuildDir = \".from-toml\"\n"
+    IO.FS.writeFile (r9LeanBuildOleanDir / "R9DualMod.olean") ""
+    IO.FS.writeFile r9DualFile "-- dual lakefile test\n"
+    Lean.searchPathRef.set (r9LeanBuildOleanDir :: savedSearchPath)
+    let r9DualResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r9DualSrc] `R9DualMod "src/R9DualMod.lean"
+    let expectedR9Dual ← IO.FS.realPath r9DualFile
+    ensure (r9DualResolved? == some expectedR9Dual)
+      s!"Expected lakefile.lean (__dir__) to take precedence over lakefile.toml: expected {expectedR9Dual}, got {repr r9DualResolved?}"
+    -- Built package with `-Koutput=.kcustom` and `__dir__ / dir`: reusing compiled
+    -- `.lake/config` preserves both `__dir__` and `-K` options.
+    let r9KPkg := producerTmp / "r9-kopt-pkg"
+    let r9KSrc := r9KPkg / "src"
+    let r9KFile := r9KSrc / "R9KMod.lean"
+    IO.FS.createDirAll r9KSrc
+    IO.FS.writeFile r9KFile "def r9KVal : Nat := 1\n"
+    IO.FS.writeFile (r9KPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "package r9k where\n" ++
+      "  buildDir := match get_config? output with\n" ++
+      "    | some d => __dir__ / d\n" ++
+      "    | none => __dir__ / \".default\"\n" ++
+      "@[default_target]\nlean_lib R9KMod where\n  srcDir := \"src\"\n"
+    let r9KBuild ← IO.Process.output {
+      cmd := "lake"
+      args := #["-d", r9KPkg.toString, "-Koutput=.kcustom", "build"]
+    }
+    ensure (r9KBuild.exitCode == 0) s!"Expected lake -Koutput=.kcustom build to succeed: {r9KBuild.stderr}"
+    let r9KOleanDir := r9KPkg / ".kcustom" / "lib" / "lean"
+    Lean.searchPathRef.set (r9KOleanDir :: savedSearchPath)
+    let r9KResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r9KSrc] `R9KMod "src/R9KMod.lean"
+    let expectedR9K ← IO.FS.realPath r9KFile
+    ensure (r9KResolved? == some expectedR9K)
+      s!"Expected lake -Koutput=.kcustom built package to resolve src/R9KMod.lean: expected {expectedR9K}, got {repr r9KResolved?}"
+    -- Stale `lakefile.lean` after a standalone build must NOT rewrite `.lake/config/0/`
+    -- or create a `.lock` file during a cold source lookup.
+    let r9KCfg0 := r9KPkg / ".lake" / "config" / "0"
+    let r9KOleanMetaBefore ← (r9KCfg0 / "lakefile.olean").metadata
+    let r9KEntriesBefore := ((← r9KCfg0.readDir).map (·.fileName)).qsort (· < ·)
+    IO.FS.writeFile (r9KPkg / "lakefile.lean") <|
+      (← IO.FS.readFile (r9KPkg / "lakefile.lean")) ++ "\n-- stale comment\n"
+    Informal.RuntimeCache.clear
+    let r9KStaleResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r9KSrc] `R9KMod "src/R9KMod.lean"
+    let r9KOleanMetaAfter ← (r9KCfg0 / "lakefile.olean").metadata
+    let r9KEntriesAfter := ((← r9KCfg0.readDir).map (·.fileName)).qsort (· < ·)
+    ensure (r9KStaleResolved? == some expectedR9K &&
+        r9KOleanMetaBefore.modified == r9KOleanMetaAfter.modified &&
+        r9KEntriesBefore == r9KEntriesAfter)
+      s!"Expected cold lookup on stale lakefile.lean to stay read-only and preserve -K buildDir: resolved={repr r9KStaleResolved?}, entriesBefore={r9KEntriesBefore}, entriesAfter={r9KEntriesAfter}"
+    -- Two-package consumer+dependency regression: consumer passes `output = ".fromconsumer"`
+    -- to a local dependency, whose compiled config lives under `consumer/.lake/config/1/`.
+    let r10Prod := producerTmp / "r10-prod"
+    let r10Cons := producerTmp / "r10-cons"
+    let r10ProdSrc := r10Prod / "src"
+    let r10ConsSrc := r10Cons / "src"
+    let r10ProdFile := r10ProdSrc / "R10Mod.lean"
+    IO.FS.createDirAll r10ProdSrc
+    IO.FS.createDirAll r10ConsSrc
+    IO.FS.writeFile r10ProdFile "def r10Val : Nat := 1\n"
+    IO.FS.writeFile (r10Prod / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "package r10prod where\n" ++
+      "  buildDir := match get_config? output with\n" ++
+      "    | some d => __dir__ / d\n" ++
+      "    | none => __dir__ / \".default\"\n" ++
+      "@[default_target]\nlean_lib R10Mod where\n  srcDir := \"src\"\n"
+    IO.FS.writeFile (r10ConsSrc / "R10Cons.lean") "import R10Mod\ndef r10ConsVal := r10Val\n"
+    IO.FS.writeFile (r10Cons / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "package r10cons where\n" ++
+      s!"require r10prod from \"{r10Prod}\" with NameMap.empty.insert `output \".fromconsumer\"\n" ++
+      "@[default_target]\nlean_lib R10Cons where\n  srcDir := \"src\"\n"
+    let r10Build ← IO.Process.output {
+      cmd := "lake"
+      args := #["-d", r10Cons.toString, "build"]
+    }
+    ensure (r10Build.exitCode == 0) s!"Expected two-package lake build to succeed: {r10Build.stderr}"
+    let r10ProdOleanDir := r10Prod / ".fromconsumer" / "lib" / "lean"
+    Lean.searchPathRef.set (r10ProdOleanDir :: savedSearchPath)
+    let r10Resolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r10ProdSrc, r10ConsSrc] `R10Mod "src/R10Mod.lean"
+    let expectedR10 ← IO.FS.realPath r10ProdFile
+    ensure (r10Resolved? == some expectedR10)
+      s!"Expected consumer-supplied dependency option buildDir to resolve producer source: expected {expectedR10}, got {repr r10Resolved?}"
+    -- Obsolete `.lake/config/0/lakefile.olean` after switching a package from `lakefile.lean`
+    -- to `lakefile.toml` with a different `buildDir` must not override the active TOML config.
+    let r11SwitchPkg := producerTmp / "r11-switch-pkg"
+    let r11SwitchSrc := r11SwitchPkg / "src"
+    let r11SwitchFile := r11SwitchSrc / "R11Switch.lean"
+    IO.FS.createDirAll r11SwitchSrc
+    IO.FS.writeFile r11SwitchFile "def r11SwitchVal : Nat := 1\n"
+    IO.FS.writeFile (r11SwitchPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\npackage r11switch where\n  buildDir := \".old-lean-build\"\n" ++
+      "@[default_target]\nlean_lib R11Switch where\n  srcDir := \"src\"\n"
+    let r11OldBuild ← IO.Process.output { cmd := "lake", args := #["-d", r11SwitchPkg.toString, "build"] }
+    ensure (r11OldBuild.exitCode == 0) s!"Expected initial lean build to succeed: {r11OldBuild.stderr}"
+    IO.FS.removeFile (r11SwitchPkg / "lakefile.lean")
+    IO.FS.writeFile (r11SwitchPkg / "lakefile.toml") <|
+      "name = \"r11switch\"\nbuildDir = \".new-toml-build\"\ndefaultTargets = [\"R11Switch\"]\n\n[[lean_lib]]\nname = \"R11Switch\"\nsrcDir = \"src\"\n"
+    let r11NewBuild ← IO.Process.output { cmd := "lake", args := #["-d", r11SwitchPkg.toString, "build"] }
+    ensure (r11NewBuild.exitCode == 0) s!"Expected switched toml build to succeed: {r11NewBuild.stderr}"
+    ensure (← (r11SwitchPkg / ".lake" / "config" / "0" / "lakefile.olean").pathExists)
+      "Expected obsolete .lake/config/0/lakefile.olean to remain after switching to lakefile.toml"
+    Lean.searchPathRef.set ((r11SwitchPkg / ".new-toml-build" / "lib" / "lean") :: savedSearchPath)
+    let r11SwitchResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r11SwitchSrc] `R11Switch "src/R11Switch.lean"
+    let expectedR11Switch ← IO.FS.realPath r11SwitchFile
+    ensure (r11SwitchResolved? == some expectedR11Switch)
+      s!"Expected active lakefile.toml to override obsolete compiled lakefile.olean: expected {expectedR11Switch}, got {repr r11SwitchResolved?}"
+    -- Hyphenated Git dependency (`dep-hyphen`) and copied path dependency (`copy = true`)
+    -- with consumer-supplied buildDirs must resolve via Lake's PackageEntry `dirName` / `copy` rules.
+    let r11GitSrcRepo := producerTmp / "r11-git-repo"
+    let r11CopySrcPkg := producerTmp / "r11-copy-src"
+    let r11Cons := producerTmp / "r11-cons"
+    IO.FS.createDirAll (r11GitSrcRepo / "src")
+    IO.FS.createDirAll (r11CopySrcPkg / "src")
+    IO.FS.createDirAll (r11Cons / "src")
+    IO.FS.writeFile (r11GitSrcRepo / "src" / "R11GitMod.lean") "def r11GitVal : Nat := 1\n"
+    IO.FS.writeFile (r11GitSrcRepo / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\npackage «dep-hyphen» where\n" ++
+      "  buildDir := match get_config? output with\n" ++
+      "    | some d => __dir__ / d\n" ++
+      "    | none => __dir__ / \".default\"\n" ++
+      "@[default_target]\nlean_lib R11GitMod where\n  srcDir := \"src\"\n"
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", r11GitSrcRepo.toString, "init", "-q", "-b", "main"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", r11GitSrcRepo.toString, "config", "user.email", "test@example.invalid"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", r11GitSrcRepo.toString, "config", "user.name", "Test"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", r11GitSrcRepo.toString, "add", "."] }
+    let r11Commit ← IO.Process.output {
+      cmd := "git", args := #["-C", r11GitSrcRepo.toString, "commit", "--no-gpg-sign", "-qm", "init"]
+    }
+    ensure (r11Commit.exitCode == 0) s!"Expected git commit for r11 fixture to succeed: {r11Commit.stderr}"
+    IO.FS.writeFile (r11CopySrcPkg / "src" / "R11CopyMod.lean") "def r11CopyVal : Nat := 2\n"
+    IO.FS.writeFile (r11CopySrcPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\npackage r11copy where\n" ++
+      "  buildDir := match get_config? output with\n" ++
+      "    | some d => __dir__ / d\n" ++
+      "    | none => __dir__ / \".default\"\n" ++
+      "@[default_target]\nlean_lib R11CopyMod where\n  srcDir := \"src\"\n"
+    IO.FS.writeFile (r11Cons / "src" / "R11Cons.lean") "import R11GitMod\nimport R11CopyMod\ndef r11All := r11GitVal + r11CopyVal\n"
+    IO.FS.writeFile (r11Cons / "lakefile.toml") <|
+      "name = \"r11cons\"\ndefaultTargets = [\"R11Cons\"]\n\n" ++
+      "[[lean_lib]]\nname = \"R11Cons\"\nsrcDir = \"src\"\n\n" ++
+      s!"[[require]]\nname = \"dep-hyphen\"\ngit = \"{r11GitSrcRepo}\"\nrev = \"main\"\noptions = \{ output = \".gitcustom\" }\n\n" ++
+      s!"[[require]]\nname = \"r11copy\"\npath = \"{r11CopySrcPkg}\"\ncopy = true\noptions = \{ output = \".copycustom\" }\n"
+    let r11ConsBuild ← IO.Process.output { cmd := "lake", args := #["-d", r11Cons.toString, "build"] }
+    ensure (r11ConsBuild.exitCode == 0) s!"Expected r11 git+copy consumer build to succeed: {r11ConsBuild.stderr}"
+    let r11GitMatDir := r11Cons / ".lake" / "packages" / "dep-hyphen"
+    let r11CopyMatDir := r11Cons / ".lake" / "packages" / "r11copy"
+    Lean.searchPathRef.set ((r11GitMatDir / ".gitcustom" / "lib" / "lean") ::
+      (r11CopyMatDir / ".copycustom" / "lib" / "lean") :: savedSearchPath)
+    let r11GitResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r11GitMatDir / "src", r11Cons / "src"] `R11GitMod "src/R11GitMod.lean"
+    let expectedR11Git ← IO.FS.realPath (r11GitMatDir / "src" / "R11GitMod.lean")
+    ensure (r11GitResolved? == some expectedR11Git)
+      s!"Expected hyphenated git dep with consumer buildDir to resolve: expected {expectedR11Git}, got {repr r11GitResolved?}"
+    let r11CopyResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r11CopyMatDir / "src", r11Cons / "src"] `R11CopyMod "src/R11CopyMod.lean"
+    let expectedR11Copy ← IO.FS.realPath (r11CopyMatDir / "src" / "R11CopyMod.lean")
+    ensure (r11CopyResolved? == some expectedR11Copy)
+      s!"Expected copied path dep with consumer buildDir to resolve: expected {expectedR11Copy}, got {repr r11CopyResolved?}"
+    -- Explicit config filename (`lake -f release.lean build`) with custom `buildDir`,
+    -- plus custom `leanLibDir := "lean-objects"`.
+    let r12RelPkg := producerTmp / "r12-release-pkg"
+    let r12RelSrc := r12RelPkg / "src"
+    let r12RelFile := r12RelSrc / "R12RelMod.lean"
+    IO.FS.createDirAll r12RelSrc
+    IO.FS.writeFile r12RelFile "def r12RelVal : Nat := 1\n"
+    IO.FS.writeFile (r12RelPkg / "release.lean") <|
+      "import Lake\nopen Lake DSL\npackage r12rel where\n  buildDir := \".rel-build\"\n" ++
+      "@[default_target]\nlean_lib R12RelMod where\n  srcDir := \"src\"\n"
+    let r12RelBuild ← IO.Process.output {
+      cmd := "lake", args := #["-d", r12RelPkg.toString, "-f", "release.lean", "build", "R12RelMod"]
+    }
+    ensure (r12RelBuild.exitCode == 0) s!"Expected lake -f release.lean build to succeed: {r12RelBuild.stderr}"
+    Lean.searchPathRef.set ((r12RelPkg / ".rel-build" / "lib" / "lean") :: savedSearchPath)
+    let r12RelResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r12RelSrc] `R12RelMod "src/R12RelMod.lean"
+    let expectedR12Rel ← IO.FS.realPath r12RelFile
+    ensure (r12RelResolved? == some expectedR12Rel)
+      s!"Expected explicit -f release.lean config to resolve src/R12RelMod.lean: expected {expectedR12Rel}, got {repr r12RelResolved?}"
+    -- Coexisting default `lakefile.toml` (`.dev-build`) alongside compiled `release.olean`
+    -- must remain resolvable alongside `.rel-build`.
+    IO.FS.writeFile (r12RelPkg / "lakefile.toml") <|
+      "name = \"r12rel\"\nbuildDir = \".dev-build\"\ndefaultTargets = [\"R12RelMod\"]\n\n[[lean_lib]]\nname = \"R12RelMod\"\nsrcDir = \"src\"\n"
+    let r12DevBuild ← IO.Process.output {
+      cmd := "lake", args := #["-d", r12RelPkg.toString, "build", "R12RelMod"]
+    }
+    ensure (r12DevBuild.exitCode == 0) s!"Expected coexisting default lakefile.toml build to succeed: {r12DevBuild.stderr}"
+    Informal.RuntimeCache.clear
+    Lean.searchPathRef.set ((r12RelPkg / ".dev-build" / "lib" / "lean") :: savedSearchPath)
+    let r12DevResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r12RelSrc] `R12RelMod "src/R12RelMod.lean"
+    ensure (r12DevResolved? == some expectedR12Rel)
+      s!"Expected default lakefile.toml (.dev-build) to resolve alongside release.olean: expected {expectedR12Rel}, got {repr r12DevResolved?}"
+    let r12LibPkg := producerTmp / "r12-libdir-pkg"
+    let r12LibSrc := r12LibPkg / "src"
+    let r12LibFile := r12LibSrc / "R12LibMod.lean"
+    IO.FS.createDirAll r12LibSrc
+    IO.FS.writeFile r12LibFile "def r12LibVal : Nat := 1\n"
+    IO.FS.writeFile (r12LibPkg / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\npackage r12lib where\n  leanLibDir := \"lean-objects\"\n" ++
+      "@[default_target]\nlean_lib R12LibMod where\n  srcDir := \"src\"\n"
+    let r12LibBuild ← IO.Process.output {
+      cmd := "lake", args := #["-d", r12LibPkg.toString, "build", "R12LibMod"]
+    }
+    ensure (r12LibBuild.exitCode == 0) s!"Expected custom leanLibDir build to succeed: {r12LibBuild.stderr}"
+    Lean.searchPathRef.set ((r12LibPkg / ".lake" / "build" / "lean-objects") :: savedSearchPath)
+    let r12LibResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r12LibSrc] `R12LibMod "src/R12LibMod.lean"
+    let expectedR12Lib ← IO.FS.realPath r12LibFile
+    ensure (r12LibResolved? == some expectedR12Lib)
+      s!"Expected custom leanLibDir package to resolve src/R12LibMod.lean: expected {expectedR12Lib}, got {repr r12LibResolved?}"
+    -- Cold active-toolchain lookup (`Init.Prelude`) must resolve via fast toolchain check
+    -- without scanning workspace packages.
+    Informal.RuntimeCache.clear
+    Lean.searchPathRef.set savedSearchPath
+    let t0 ← IO.monoMsNow
+    let preludeResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
+    let elapsedMs := (← IO.monoMsNow) - t0
+    ensure (preludeResolved?.isSome && elapsedMs < 2000)
+      s!"Expected cold Init.Prelude toolchain lookup to resolve fast without workspace scan: resolved={repr preludeResolved?}, elapsedMs={elapsedMs}"
+    let tWarm ← IO.monoMsNow
+    for _ in [:100] do
+      let _ ← Informal.RuntimeCache.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
+    let warmElapsedMs := (← IO.monoMsNow) - tWarm
+    ensure (warmElapsedMs < 500)
+      s!"Expected 100 warm Init.Prelude lookups to reuse cached toolchain (<500ms), took {warmElapsedMs}ms"
+    -- Unrelated ancestor `lakefile.lean` above child package must never be evaluated or
+    -- have `.lake/` artifacts written into it, and cold `lakefile.lean` lookup must not
+    -- mutate `Lean.searchPathRef` for concurrent tasks.
+    let r8Parent := producerTmp / "r8-parent"
+    let r8Child := r8Parent / "r8-child"
+    let r8ChildBuildOleanDir := r8Parent / "r8-child-build" / "lib" / "lean"
+    let r8ChildSrc := r8Child / "src"
+    let r8ChildFile := r8ChildSrc / "R8ChildMod.lean"
+    IO.FS.createDirAll r8ChildBuildOleanDir
+    IO.FS.createDirAll r8ChildSrc
+    IO.FS.writeFile (r8Parent / "lakefile.lean") "import Lake\n#error \"parent lakefile must not be evaluated\"\n"
+    IO.FS.writeFile (r8Child / "lakefile.lean") <|
+      "import Lake\nopen Lake DSL\n" ++
+      "def childOut : System.FilePath := \"../r8-child-build\"\n" ++
+      "package r8child where\n  buildDir := childOut\n"
+    IO.FS.writeFile (r8ChildBuildOleanDir / "R8ChildMod.olean") ""
+    IO.FS.writeFile r8ChildFile "-- r8 child module\n"
+    let pinnedSearchPath := r8ChildBuildOleanDir :: savedSearchPath
+    Lean.searchPathRef.set pinnedSearchPath
+    let stopFlag ← IO.mkRef false
+    let observedMutation ← IO.mkRef false
+    let watcher ← IO.asTask do
+      while !(← stopFlag.get) do
+        let cur ← Lean.searchPathRef.get
+        if cur != pinnedSearchPath then
+          observedMutation.set true
+        IO.sleep 1
+    let r8ChildResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+      [r8ChildSrc] `R8ChildMod "src/R8ChildMod.lean"
+    stopFlag.set true
+    let _ := watcher.get
+    let expectedR8Child ← IO.FS.realPath r8ChildFile
+    ensure (r8ChildResolved? == some expectedR8Child)
+      s!"Expected child package to resolve cleanly: expected {expectedR8Child}, got {repr r8ChildResolved?}"
+    ensure (!(← observedMutation.get))
+      "Cold lakefile.lean lookup mutated Lean.searchPathRef while concurrent task was running"
+    ensure (!(← (r8Parent / ".lake").pathExists) && !(← (r8Child / ".lake").pathExists))
+      "Cold lakefile.lean lookup wrote .lake artifacts into parent or child package directory"
+  finally
+    Lean.searchPathRef.set savedSearchPath
+    try IO.FS.removeDirAll producerTmp catch _ => pure ()
 
   -- Manifest path discovery (`html-single` fallback) and cache reuse / invalidation / deletion.
   let tmpDir : System.FilePath := "/tmp" / s!"vbp-widget-test-{← IO.monoNanosNow}"
@@ -674,6 +1154,40 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   }
   unless !Widget.widgetEnabled (Widget.effectiveOptionsAt scopedTree disabledCmdState synthMap uncoveredPos) do
     throwError "Expected `effectiveOptionsAt` to fall back to `cmdState.scopes` when no InfoTree node covers cursor"
+  -- End-to-end `collectNodeLocations` from a separate consumer working directory must
+  -- decode `SourceData.modulePath` (`Vir.nameKey`) via typed module names and resolve
+  -- `widget.test.formal` and `widget.test.informal` to the exact producer URI.
+  let envState := Environment.informalExt.getState cmdState.env
+  let formalLabel := Name.mkSimple "widget.test.formal"
+  let informalLabel := Name.mkSimple "widget.test.informal"
+  let origCwd ← IO.currentDir
+  let savedSearchPath ← Lean.searchPathRef.get
+  IO.FS.withTempDir fun tmpDir => do
+    let producerPkg := tmpDir / "producer-pkg"
+    let producerOleanDir := producerPkg / ".lake" / "build" / "lib" / "lean"
+    let producerFile := producerPkg / "tests" / "VersoBlueprintTests" / "BlueprintWidget.lean"
+    let consumerCwd := tmpDir / "consumer-cwd"
+    IO.FS.createDirAll (producerOleanDir / "VersoBlueprintTests")
+    IO.FS.createDirAll (producerFile.parent.getD producerPkg)
+    IO.FS.createDirAll consumerCwd
+    IO.FS.writeFile (producerOleanDir / "VersoBlueprintTests" / "BlueprintWidget.olean") ""
+    IO.FS.writeFile producerFile "-- producer BlueprintWidget copy\n"
+    let expectedProducerUri := System.Uri.pathToUri (← IO.FS.realPath producerFile)
+    try
+      Lean.searchPathRef.set (producerOleanDir :: savedSearchPath)
+      IO.Process.setCurrentDir consumerCwd
+      let fromConsumerLocs ← Widget.collectNodeLocations envState none #[
+        mkNode formalLabel "Formal",
+        mkNode informalLabel "Informal"
+      ]
+      let consumerUriOf (label : Name) : Option Lsp.DocumentUri :=
+        (fromConsumerLocs.find? (·.1 == label)).map (·.2.1)
+      unless consumerUriOf formalLabel == some expectedProducerUri &&
+          consumerUriOf informalLabel == some expectedProducerUri do
+        throwError s!"Expected collectNodeLocations from separate cwd to resolve producer URI {expectedProducerUri}: formal={repr (consumerUriOf formalLabel)}, informal={repr (consumerUriOf informalLabel)}"
+    finally
+      IO.Process.setCurrentDir origCwd
+      Lean.searchPathRef.set savedSearchPath
   pure ()
 
 end Verso.VersoBlueprintTests.BlueprintWidget

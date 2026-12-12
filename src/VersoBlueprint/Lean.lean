@@ -116,8 +116,10 @@ private def toHighlightedLeanBlock (shouldShow : Bool) (hls : Highlighted) (str 
 
   let range := Syntax.getRange? str
   let range := range.map (← getFileMap).utf8RangeToLspRange
+  let relFileName? ← liftM <|
+    Informal.RuntimeCache.relativizeWorkspacePath? (← IO.currentDir) (System.FilePath.mk (← getFileName))
   ``(Block.other
-      (Verso.Genre.Manual.InlineLean.Block.lean $(← quoteHighlightViaSerialization hls) (some $(quote (← getFileName))) $(quote range))
+      (Verso.Genre.Manual.InlineLean.Block.lean $(← quoteHighlightViaSerialization hls) $(quote relFileName?) $(quote range))
       #[Block.code $(quote str.getVersoCodeBlock)])
 
 private def commandLineSpan (fileMap : FileMap) (stx : Syntax) : Nat :=
