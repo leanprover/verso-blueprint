@@ -390,4 +390,41 @@ run_cmd liftTermElabM do
       metDisplay.links[0]!.name == "formalization (statement)")
     s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
 
+/-- Open claims beside the mark: generated links never count; `unassessed` counts only
+when something is required; a review on a Lean-to-Lean link counts. -/
+private def address (slug : String) (system : Name := `lean) : RealizationDisplay.Address :=
+  { key := ⟨`n, `P, system, slug.toName⟩, system := some system, node := "n", slug }
+
+private def link (name : String) (standing : Validation.Standing)
+    (source target : Array RealizationDisplay.Address)
+    (requirements : Array RealizationDisplay.Requirement := #[]) (key? : Option Name := none) :
+    RealizationDisplay.Link :=
+  { key := ⟨`P, key?.getD name.toName⟩, name, kind := "correspondence", standing, source, target,
+    requirements }
+
+run_cmd liftTermElabM do
+  let check := requirement (ref "rocq.statement" "check") .unassessed .unassessed
+  let review : RealizationDisplay.Requirement :=
+    { requirement (ref "lean.statement" "review") .pending .pending with kind := "review", reviewer := "Alice" }
+  let generatedKey := Realizations.policyObligationNamespace ++ `formalization_n
+  let node : RealizationDisplay.Node := {
+    realizations := #[
+      { realization "lean.proof" "lean" "proof" .unfinished with system := some `lean },
+      { realization "rocq.statement" "rocq" "statement" .unassessed with system := some `rocq },
+      { realization "rocq.proof" "rocq" "proof" .unassessed with
+          system := some `rocq, requirements := #[check] }]
+    links := #[
+      link "formalization (proof)" .waiting #[address "verso.proof" `verso] #[address "lean.proof"]
+        (key? := some generatedKey),
+      link "proves" .waiting #[address "lean.proof"] #[address "lean.statement"],
+      link "leanReview" .awaitingReview #[address "lean.proof"] #[address "lean.statement"] #[review]] }
+  ensure ((node.openRealizations).map (·.slug) == #["rocq.proof"])
+    s!"Unassessed with requirements is open; with none it makes no claim: {repr node.openRealizations}"
+  ensure ((node.openLinks "n").map (·.name) == #["leanReview"])
+    s!"Generated and mark-covered links are not open, a review is: {repr (node.openLinks "n")}"
+  ensure (node.openClaimCount "n" == 2) "The count adds open realizations and links"
+  ensure (RealizationDisplay.pendingReviewers #[review, { review with reviewer := "Bob", status := .complete }]
+      == ["Alice"])
+    "Only reviewers whose review is not complete are awaited"
+
 end BlueprintRealizationDisplay

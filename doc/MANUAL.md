@@ -164,6 +164,33 @@ and declaration rows:
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
 
+The heading's mark keeps meaning the Lean code's status. A node can also make
+claims beyond its Lean code: a realization in another language, or a link
+between realizations such as a correspondence. When some of those are still
+open, a count sits beside the mark (`2 open`), and hovering it lists each one
+with its status, as captured: `◐ waiting on prerequisites`, `⚠ unfinished`,
+`◐ awaiting review by …`, or a review made for content that has since changed
+(`↻ review out of date`). A node is complete when its mark is `✓` and no count
+shows.
+
+Only claims count. A realization that nothing checks and no link names, such as
+prose or code shown for reading, makes no claim and never adds to the count. A
+link whose every end is the node's own Lean code, such as its Lean proof proving
+its Lean statement, is already part of the mark. `RealizationDisplay.Node.openClaimCount`
+is the one definition of the count. Documents cannot write links yet; they come
+from `Informal.Realizations.Authoring`.
+
+A statement's Lean mark preview says why its Lean realizations are not complete
+("Why not complete?"). It lists the requirements still open, with the place to
+act first marked "Start here": an open requirement whose own evidence fails,
+else where the chain of what they wait on ends, possibly on another node, such
+as a dependency without Lean code. Each requirement gives its reasons with the
+registry's stable codes (`check-not-passed`, `no-current-review`,
+`missing-native-contract`, …), what was recorded for it, what it waits on, and
+whether it sits in a cycle of requirements that require one another. Agents read
+the same records with `lake exe vbp query why-not-complete <label>`; see
+[API](API.md#why-not-complete).
+
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible
 in the status even when an associated literate block is complete. Each code

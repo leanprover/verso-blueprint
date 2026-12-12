@@ -254,6 +254,57 @@ def views (realizations : Array Realization) (links : Array Link) (owner : Strin
       return through
     { language, realizations := mine.map (·.slug), standing, role, through }
 
+/-- A link's requirements, with its claims'. -/
+def Link.allRequirements (link : Link) : Array Requirement :=
+  link.requirements ++ link.claims.flatMap (·.requirements)
+
+/-- The reviewers whose required review is not complete yet. -/
+def pendingReviewers (requirements : Array Requirement) : List String :=
+  (requirements.filter (fun r => r.kind == "review" && r.status != .complete)).toList.map (·.reviewer)
+    |>.eraseDups
+
+/-- An open standing for a subject with these requirements: it is not settled.
+`complete` and `linked` are settled. `unassessed` is open only when something is
+required: a subject with no requirements makes no claim, but one whose required
+checks have no evidence yet is an obligation not met. -/
+private def isOpen (standing : Validation.Standing) (requirements : Array Requirement) : Bool :=
+  match standing with
+  | .complete | .linked => false
+  | .unassessed => !requirements.isEmpty
+  | _ => true
+
+/-- Whether a translation key is one the project's translation policy generated. -/
+def isPolicyObligationKey (key : Realizations.TranslationKey) : Bool :=
+  Realizations.policyObligationNamespace.isPrefixOf key.name
+
+/-- A link the project's translation policy generated, with no claims or requirements
+of its own. It only records that a formalization should exist, so its standing is its
+target's, which the target's own mark or entry already says. -/
+def Link.generated (link : Link) : Bool :=
+  isPolicyObligationKey link.key && link.claims.isEmpty && link.requirements.isEmpty
+
+/-- The node's realizations outside `required` that are open. The node's mark
+already covers the required language, so these are claims beside it. -/
+def Node.openRealizations (node : Node) (required : Name := `lean) : Array Realization :=
+  node.realizations.filter fun r => r.system != some required && isOpen r.standing r.requirements
+
+/-- The links touching `owner`'s realizations that are open, except those the mark
+already covers: generated links, and links without reviews whose every semantic end
+is on `owner` in the `required` system, such as a Lean proof proving its Lean
+statement. A review is never covered: the mark checks code, not reviews. Context ends
+only feed a review, so they do not decide this. -/
+def Node.openLinks (node : Node) (owner : String) (required : Name := `lean) : Array Link :=
+  let coveredByMark (address : Address) := address.node == owner && address.system == some required
+  node.links.filter fun link =>
+    let requirements := link.allRequirements
+    isOpen link.standing requirements && !link.generated &&
+      (requirements.any (·.kind == "review") ||
+        !((link.source ++ link.target).filter (·.role == .semantic)).all coveredByMark)
+
+/-- How many claims are open beside the node's mark. -/
+def Node.openClaimCount (node : Node) (owner : String) (required : Name := `lean) : Nat :=
+  (node.openRealizations required).size + (node.openLinks owner required).size
+
 /-- Lower-case ASCII letters, digits, `_` and `-`; every other run becomes one `-`. -/
 private def slugPart (text : String) : String := Id.run do
   let mut out := ""
@@ -281,9 +332,6 @@ structure Index where
 private def realizationLanguage (registry : Translations.Registry) (value : Realizations.Realization) : Name :=
   (value.context.system.orElse fun _ => value.documents.findSome? fun key =>
     (registry.document? key).map (·.format)).getD `prose
-
-private def isPolicyObligationKey (key : Realizations.TranslationKey) : Bool :=
-  Realizations.policyObligationNamespace.isPrefixOf key.name
 
 /-- An unmet generated policy obligation with no authored claims or requirements
 represents planned work surfaced by frontier actions. -/
