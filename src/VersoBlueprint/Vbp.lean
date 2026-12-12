@@ -331,14 +331,15 @@ private def querySelectors : List QuerySelector := [
         ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
         ("realizations", toJson row.realizations)
       ],
-  -- The records the page's "Why not complete?" popups render, from the same function.
+  -- The records the page's "Why not complete?" popups render, from the same function,
+  -- augmented with pending policy formalization obligations on unformalized prose nodes.
   QuerySelector.oneArg "why-not-complete" "label" fun label manifest =>
     withNode manifest label fun row _ _ =>
-      responseJson [
+      responseJson ([
         ("label", nameJson row.label),
         ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
         ("explanations", toJson row.realizations.explanations)
-      ],
+      ] ++ whyNotCompletePolicyFields manifest row),
   QuerySelector.oneArg "uses" "label" fun label manifest =>
     withNode manifest label fun _ node _ =>
       responseJson [
