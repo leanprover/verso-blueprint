@@ -789,10 +789,10 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_awaiting bp_code_link_status_awaiting" &&
       !hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_ok" do
     throw <| IO.userError s!"Cache-backed unchecked graft inherited proved badge from canonical cache:\nchecked={checkedGraftStr}\nunchecked={uncheckedGraftStr}"
-  -- A same-document graft with an empty ExternalDeclHtml store must preserve the
+  -- A same-document graft with an empty ExternalDeclSnippets store must preserve the
   -- synthesized missing-fragment warning in its folded panel title.
-  let emptyHtmlState := TraversalIndex.ExternalDeclHtml.install state {}
-  let emptyHtmlManual ← renderManualBlocksHtmlWithState blocksA manualImpls emptyHtmlState
+  let emptySnippetState := TraversalIndex.ExternalDeclSnippets.install state {}
+  let emptyHtmlManual ← renderManualBlocksHtmlWithState blocksA manualImpls emptySnippetState
   let emptyHtmlManualStr := emptyHtmlManual.render
   unless countSubstr emptyHtmlManualStr "render failed for 1 declaration" >= 2 do
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"

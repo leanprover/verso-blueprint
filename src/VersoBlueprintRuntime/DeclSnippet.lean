@@ -136,6 +136,52 @@ structure DeclChunk (Export Block : Type) where
   records : Array (String × DeclSnippet Block) := #[]
 deriving Repr, Inhabited, BEq
 
+/-- CSS class, semantic marker, and Lean keyword shown for a declaration. -/
+structure DeclPresentation where
+  kindClass : String
+  kindMarker : String
+  keywordText : String
+deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- Occurrence-specific status badge shown at the end of a declaration header. -/
+structure DeclHeaderBadge where
+  /-- Declaration status CSS class, such as `bp_external_decl_sorry`. -/
+  className : String
+  /-- Status mark suffix, such as `warning` or `proved`. -/
+  markSuffix : String
+  symbol : String
+  title : String
+deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- Occurrence-specific source origin link shown at the end of a declaration header. -/
+structure DeclHeaderOrigin where
+  /-- `"source"` for workspace code, `"Lean core"` for toolchain modules, or package name. -/
+  origin : String := "source"
+  /-- Source path or module text shown as tooltip. -/
+  text : String
+  href? : Option String := none
+deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- Effective presentation kind/keyword respecting `#549` body-hidden recovery. -/
+def DeclSnippet.presentation (snippet : DeclSnippet Block) : DeclPresentation :=
+  let effectiveKind := snippet.originalKind?.getD snippet.declKind
+  let safetyPrefix :=
+    if snippet.modifiers.contains .«unsafe» then "unsafe "
+    else if snippet.modifiers.contains .«partial» then "partial "
+    else ""
+  match effectiveKind with
+  | .«theorem» => { kindClass := "theorem", kindMarker := "theorem", keywordText := "theorem" }
+  | .«abbrev» => { kindClass := "def abbrev", kindMarker := "abbrev", keywordText := s!"{safetyPrefix}abbrev" }
+  | .«def» => { kindClass := "def", kindMarker := "def", keywordText := s!"{safetyPrefix}def" }
+  | .«opaque» => { kindClass := "opaque", kindMarker := "opaque", keywordText := "opaque" }
+  | .«axiom» => { kindClass := "axiom", kindMarker := "axiom", keywordText := "axiom" }
+  | .«structure» => { kindClass := "structure", kindMarker := "structure", keywordText := "structure" }
+  | .«class» => { kindClass := "class", kindMarker := "class", keywordText := "class" }
+  | .«inductive» => { kindClass := "inductive", kindMarker := "inductive", keywordText := "inductive" }
+  | .ctor => { kindClass := "constructor", kindMarker := "constructor", keywordText := "constructor" }
+  | .recursor => { kindClass := "recursor", kindMarker := "recursor", keywordText := "recursor" }
+  | .primitive => { kindClass := "primitive", kindMarker := "primitive", keywordText := "primitive" }
+
 /-- Manifest locator pointing a declaration key to its revisioned snippet chunk. -/
 structure DeclSnippetLocator where
   /-- Content-hashed chunk filename under `-verso-data/snippets/`. -/
@@ -144,6 +190,17 @@ structure DeclSnippetLocator where
   revision : String
   /-- Canonical declaration record key inside the chunk's `records` array. -/
   recordKey : String
+deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- Pre-resolved declaration popup row emitted by `PreviewManifest` (server) and
+decoded via VIR `Js.FromJsonSafe` (browser), eliminating client-side recomputation
+of status badges, provenance origins, and render errors. -/
+inductive DeclPopupItem where
+  | snippet (locator : DeclSnippetLocator)
+      (badge : Option DeclHeaderBadge)
+      (origin : Option DeclHeaderOrigin)
+  | missing (written : String)
+  | renderError (written : String) (message : String) (sourceHref : Option String)
 deriving Repr, DecidableEq, Inhabited, BEq
 
 end VersoBlueprint.DeclSnippet

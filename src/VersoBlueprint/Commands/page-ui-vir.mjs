@@ -1,7 +1,8 @@
 import { getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { escapeHtml } from "./preview-runtime-base.mjs";
+import { escapeHtml, loadManifestEntry } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
+import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
 
 // Thin Option A lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
@@ -14,10 +15,22 @@ let mountPromise = null;
 let mountGeneration = 0;
 let mountedController = null;
 let mountedProgram = null;
+let mountedCreateMathComponent = null;
 let bootstrapBound = false;
 let cleanupBootstrap = null;
 let hashListenerBound = false;
 let unregisterBeforeDispose = null;
+const declSnippetCache = createDeclSnippetChunkCache({
+  maxEntries: 8,
+  onEvict: (entry) => {
+    const val = entry && entry.value;
+    if (val && typeof val === "object" && "release" in val && typeof val.release === "function") {
+      val.release();
+    }
+  }
+});
+let cachedMathPrelude = null;
+let cachedMathComponent = null;
 
 function openHashDetails() {
   if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -43,14 +56,86 @@ function bindPageLifecycle() {
   }
 }
 
+function resolveProjectTexPrelude(preview) {
+  const dataApi = preview && preview.dataApi;
+  if (dataApi && typeof dataApi.readManifestTexPrelude === "function") {
+    const prelude = dataApi.readManifestTexPrelude();
+    if (typeof prelude === "string" && prelude.length > 0) return prelude;
+  }
+  if (dataApi && typeof dataApi.readHtmlCacheTexPrelude === "function") {
+    const prelude = dataApi.readHtmlCacheTexPrelude();
+    if (typeof prelude === "string" && prelude.length > 0) return prelude;
+  }
+  if (typeof window !== "undefined" && window.bpTexPreludeTable && typeof window.bpTexPreludeTable.default === "string") {
+    return window.bpTexPreludeTable.default;
+  }
+  return "";
+}
+
+function resolveMathComponentForPrelude(preview, explicitPrelude) {
+  if (typeof mountedCreateMathComponent !== "function") return null;
+  if (typeof katex !== "object" || katex === null || typeof katex.renderToString !== "function") {
+    return null;
+  }
+  const prelude = typeof explicitPrelude === "string" ? explicitPrelude : resolveProjectTexPrelude(preview);
+  if (cachedMathComponent && cachedMathPrelude === prelude) {
+    return cachedMathComponent;
+  }
+  cachedMathPrelude = prelude;
+  cachedMathComponent = mountedCreateMathComponent(katex, { prelude });
+  return cachedMathComponent;
+}
+
 function buildHostBridge(preview) {
   const resolveOpts = preview && preview.dataApi ? { dataApi: preview.dataApi } : {};
   return {
+    loadManifestEntry(key, opts) {
+      if (preview && typeof preview.loadManifestEntry === "function") {
+        return preview.loadManifestEntry(key, opts);
+      }
+      const dataApi = preview && preview.dataApi;
+      if (dataApi && typeof dataApi.loadManifestEntry === "function") {
+        return dataApi.loadManifestEntry(key, opts);
+      }
+      return loadManifestEntry(key, Object.assign({}, resolveOpts, opts || {}));
+    },
     resolvePreview(key, opts) {
       if (preview && typeof preview.resolvePreview === "function") {
         return preview.resolvePreview(key, opts);
       }
       return resolveBlueprintPreview(key, Object.assign({}, resolveOpts, opts || {}));
+    },
+    loadDeclSnippetChunk(locator, opts) {
+      const dataApi = preview && preview.dataApi;
+      const baseUrl =
+        opts && opts.baseUrl !== undefined
+          ? opts.baseUrl
+          : (dataApi && typeof dataApi.getDataBaseUrl === "function" ? dataApi.getDataBaseUrl() : undefined);
+      const fetchJson =
+        opts && typeof opts.fetchJson === "function"
+          ? opts.fetchJson
+          : (dataApi && typeof dataApi.getFetchJson === "function" ? dataApi.getFetchJson() : undefined);
+      const decode =
+        opts && typeof opts.decode === "function"
+          ? opts.decode
+          : (rawJson) => {
+              if (!mountedProgram) {
+                throw new Error("Blueprint VIR program is not mounted");
+              }
+              return mountedProgram.callWith(
+                { argumentRepresentation: "json-safe-v1" },
+                "VersoBlueprint.DeclSnippet.decodeChunk",
+                rawJson
+              );
+            };
+      return declSnippetCache.load(locator, {
+        baseUrl,
+        fetchJson,
+        decode
+      });
+    },
+    resolveMathComponent(explicitPrelude) {
+      return resolveMathComponentForPrelude(preview, explicitPrelude);
     },
     renderHtmlInto(target, html, opts) {
       renderHtmlInto(target, html, opts);
@@ -85,6 +170,7 @@ export async function ensurePageUiMounted(preview) {
         cleanupBootstrap = null;
       }
       mountedProgram = ready.program;
+      mountedCreateMathComponent = ready.createMathComponent || null;
       mountedController = ready.program.call(
         "VersoBlueprint.PageUi.mountPage",
         buildHostBridge(activePreview)
@@ -240,12 +326,18 @@ export function disposePageUi() {
     hashListenerBound = false;
   }
   bootstrapBound = false;
+  // Strict LIFO teardown: unmount React roots and cancel controller state
+  // before releasing cached JSL snippet chunk handles.
   if (mountedController) {
     const ctrl = mountedController;
     mountedController = null;
     mountedProgram = null;
     try { ctrl.dispose(); } catch (_err) {}
   }
+  declSnippetCache.clear();
+  cachedMathPrelude = null;
+  cachedMathComponent = null;
+  mountedCreateMathComponent = null;
 }
 
 export function previewMessageHtmlViaVir(options) {

@@ -13,5 +13,6 @@ declare global {
 
   const katex: {
     render: (tex: string, element: Element, options?: Record<string, unknown>) => void;
+    renderToString?: (tex: string, options?: Record<string, unknown>) => string;
   };
 }

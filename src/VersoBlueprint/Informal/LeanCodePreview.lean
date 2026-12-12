@@ -67,13 +67,13 @@ def Entry.ofExternalDecl (target : Name) (decl : Informal.Data.ExternalRef) : En
 
 /-- Normalize an external declaration reference for the shared canonical preview:
 always use the canonical name, and do not let one occurrence's explicit render error
-poison the shared hover when canonical rendered HTML is available in `state`. -/
+poison the shared hover when a canonical snippet payload is available in `state`. -/
 def canonicalExternalDeclRef (state : Verso.Genre.Manual.TraverseState)
     (decl : Informal.Data.ExternalRef) : Informal.Data.ExternalRef :=
-  let hasStoredHtml := (Informal.TraversalIndex.ExternalDeclHtml.lookup? state decl.canonical).isSome
+  let hasStoredSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state decl.canonical
   { decl with
     written := decl.canonical
-    renderError? := if decl.present && hasStoredHtml then none else decl.renderError? }
+    renderError? := if decl.present && hasStoredSnippet then none else decl.renderError? }
 
 /-- True when `incoming` strictly improves an existing stored canonical preview
 (absent -> present, or errored -> error-free). -/
@@ -101,7 +101,7 @@ def renderWithState
       (logError := logError) (hoverState := hoverState)
   | .externalDecl decl =>
     let (html, hoverState) := Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hoverState
-      (Informal.TraversalIndex.ExternalDeclHtml.lookup? state)
+      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? state)
     pure { html, hoverState }
 
 end Informal.LeanCodePreview

@@ -100,7 +100,7 @@ def codePanel (state : TraverseState) (key : String) (preview : LeanCodePreview.
           key == TraversalIndex.LeanCodePreviews.lookupKey preview.target do
         throw s!"Mismatched Blueprint Lean-code preview identity for '{key}'"
       let decl := Informal.ExternalCode.withResolvedRenderError
-        (TraversalIndex.ExternalDeclHtml.lookup? state) decl
+        (TraversalIndex.ExternalDeclSnippets.hasSnippet state) decl
       pure { externalDecls := #[decl] }
     | .inlineBlocks label .. =>
       unless key == TraversalIndex.LeanCodePreviews.lookupInlineKey preview.target do

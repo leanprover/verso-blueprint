@@ -405,43 +405,70 @@ def resolve? (state : TraverseState) (ref : Informal.StatementBlocksRef) :
 
 end DocstringBlocks
 
-namespace ExternalDeclHtml
+namespace ExternalDeclSnippets
 
-def stateKey : Name := `Informal.externalDeclHtml
+def locatorsStateKey : Name := `Informal.externalDeclSnippetLocators
+def locatorListStateKey : Name := `Informal.externalDeclSnippetLocatorList
+def chunksStateKey : Name := `Informal.externalDeclSnippetChunks
+def chunkOrderStateKey : Name := `Informal.externalDeclSnippetChunkOrder
 
-/-- Replace the `ExternalDeclHtml` state entry with `store`, clearing any
-entries left by a prior model (including when `store` is empty). -/
-def install (state : TraverseState) (store : Informal.RenderExternalDeclHtml) :
+/-- Replace the `ExternalDeclSnippets` state entries with `store`, clearing any
+entries left by a prior model (including when `store` is empty). Storing locators
+and chunks in keyed JSON maps keeps per-declaration lookups O(1) without decoding
+the entire store, while `locatorListStateKey` preserves exact `Lean.Name` keys
+across `load` without lossy `String.toName` reconstruction. -/
+def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternalDeclSnippets) :
     TraverseState :=
-  let obj := store.entries.foldl (init := Lean.Json.mkObj []) fun acc (decl, rendered) =>
-    acc.setObjVal! decl.eraseMacroScopes.toString (toJson rendered)
-  state.set stateKey obj (by decide)
+  let locObj := store.locators.foldl (init := Lean.Json.mkObj []) fun acc (decl, loc) =>
+    acc.setObjVal! decl.eraseMacroScopes.toString (toJson loc)
+  let chunkObj := store.chunks.foldl (init := Lean.Json.mkObj []) fun acc emitted =>
+    acc.setObjVal! emitted.chunkName (toJson emitted)
+  let order := toJson (store.chunks.map (·.chunkName))
+  let state := state.set locatorsStateKey locObj (by decide)
+  let state := state.set locatorListStateKey (toJson store.locators) (by decide)
+  let state := state.set chunksStateKey chunkObj (by decide)
+  state.set chunkOrderStateKey order (by decide)
 
-def lookup? (state : TraverseState) (decl : Name) : Option Informal.ExternalDeclRenderedHtml := do
-  let obj ← (state.get? (α := Lean.Json) stateKey).bind Except.toOption
+def lookupLocator? (state : TraverseState) (decl : Name) :
+    Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := do
+  let obj ← (state.get? (α := Lean.Json) locatorsStateKey).bind Except.toOption
   let val ← (obj.getObjVal? decl.eraseMacroScopes.toString).toOption
   (fromJson? val).toOption
 
-end ExternalDeclHtml
+def hasSnippet (state : TraverseState) (decl : Name) : Bool :=
+  (lookupLocator? state decl).isSome
 
-namespace ExternalDeclSnippets
+def lookupChunk? (state : TraverseState) (chunkName : String) :
+    Option Informal.DeclSnippet.EmittedDeclChunk := do
+  let obj ← (state.get? (α := Lean.Json) chunksStateKey).bind Except.toOption
+  let val ← (obj.getObjVal? chunkName).toOption
+  (fromJson? val).toOption
 
-def stateKey : Name := `Informal.externalDeclSnippets
+def lookupSnippet? (state : TraverseState) (decl : Name) :
+    Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) := do
+  let loc ← lookupLocator? state decl
+  let emitted ← lookupChunk? state loc.chunkName
+  let (_, snippet) ← emitted.chunk.records.find? (·.1 == loc.recordKey)
+  pure (emitted.chunk.exports, snippet)
 
-/-- Replace the `ExternalDeclSnippets` state entry with `store`, clearing any
-entries left by a prior model (including when `store` is empty). -/
-def install (state : TraverseState) (store : Informal.DeclSnippet.RenderExternalDeclSnippets) :
-    TraverseState :=
-  state.set stateKey (toJson store) (by decide)
+def loadChunks (state : TraverseState) : Array Informal.DeclSnippet.EmittedDeclChunk :=
+  match (state.get? (α := Lean.Json) chunkOrderStateKey).bind Except.toOption with
+  | none => #[]
+  | some orderJson =>
+    match (fromJson? (α := Array String) orderJson).toOption with
+    | none => #[]
+    | some names => names.filterMap (lookupChunk? state)
 
 def load (state : TraverseState) : Informal.DeclSnippet.RenderExternalDeclSnippets :=
-  match (state.get? (α := Lean.Json) stateKey).bind Except.toOption with
-  | some json => (fromJson? json).toOption.getD {}
-  | none => {}
-
-def lookupLocator? (state : TraverseState) (decl : Name) :
-    Option VersoBlueprint.DeclSnippet.DeclSnippetLocator :=
-  (load state).lookupLocator? decl
+  let chunks := loadChunks state
+  let locators : Array (Name × VersoBlueprint.DeclSnippet.DeclSnippetLocator) :=
+    match (state.get? (α := Lean.Json) locatorListStateKey).bind Except.toOption with
+    | some raw => (fromJson? raw).toOption.getD #[]
+    | none =>
+      chunks.flatMap fun emitted =>
+        emitted.chunk.records.map fun (recordKey, _) =>
+          (recordKey.toName, { chunkName := emitted.chunkName, revision := emitted.revision, recordKey })
+  { locators, chunks }
 
 end ExternalDeclSnippets
 
@@ -449,12 +476,10 @@ end ExternalDeclSnippets
 def installRenderSources (state : TraverseState) (nodes : Array Informal.RenderNode)
     (docstringBlocks : Informal.Realizations.Capture.RenderDocstrings)
     (projectPreludeChunks : Array String)
-    (externalDeclHtml : Informal.RenderExternalDeclHtml := {})
     (externalDeclSnippets : Informal.DeclSnippet.RenderExternalDeclSnippets := {}) : TraverseState :=
   let state := Informal.Math.installProjectPrelude state projectPreludeChunks
   let state := Nodes.install state nodes
   let state := DocstringBlocks.install state docstringBlocks
-  let state := ExternalDeclHtml.install state externalDeclHtml
   ExternalDeclSnippets.install state externalDeclSnippets
 
 /- Project overviews captured alongside the shared rendering nodes. -/

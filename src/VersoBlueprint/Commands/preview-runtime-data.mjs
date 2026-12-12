@@ -269,6 +269,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
     }
 
+    function readBlueprintManifestTexPreludeForApi() {
+      const decoded = blueprintManifestStoreForApi.decodedFile;
+      if (!decoded || typeof decoded !== "object") return null;
+      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
+    }
+
     function blueprintStoreDiagnosticHtmlForApi(store, previewKey) {
       const status = readBlueprintStoreStatusForApi(store);
       const trimmedKey = typeof previewKey === "string" ? previewKey.trim() : "";
@@ -588,6 +594,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       readManifestStatus: readBlueprintManifestStatusForApi,
       readHtmlCacheStatus: readBlueprintHtmlCacheStatusForApi,
       readHtmlCacheTexPrelude: readBlueprintHtmlCacheTexPreludeForApi,
+      readManifestTexPrelude: readBlueprintManifestTexPreludeForApi,
       storeDiagnosticHtml: blueprintStoreDiagnosticHtmlForApi,
       manifestDiagnosticHtml: blueprintManifestDiagnosticHtmlForApi,
       htmlCacheDiagnosticHtml: blueprintHtmlCacheDiagnosticHtmlForApi,
@@ -1050,7 +1057,11 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,
-      sourceDocumentsById: sourceData.sourceDocumentsById
+      sourceDocumentsById: sourceData.sourceDocumentsById,
+      texPrelude:
+        data && typeof data === "object" && typeof data.texPrelude === "string"
+          ? data.texPrelude
+          : ""
     };
   }
 

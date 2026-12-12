@@ -143,8 +143,7 @@ def blueprintHtmlAssets : HtmlAssets :=
 def pageRuntimeModuleFilename : String := "blueprint-page-runtime.mjs"
 
 private def blueprintPageRuntimeHead : Verso.Output.Html :=
-  open Verso.Output.Html in
-  {{<script type="module" src={{"-verso-data/" ++ pageRuntimeModuleFilename}}></script>}}
+  html%{<script type="module" src={"-verso-data/" ++ pageRuntimeModuleFilename}></script>}
 
 private def blueprintCspExtraScriptSources :
     Array Verso.Output.Html.ContentSecurityPolicy.Source :=
@@ -549,41 +548,40 @@ private def buildMetadataCodeHtml (value : String) (href? : Option String) : Out
   | none => code
 
 def buildMetadataHtml (metadata : BuildMetadata) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <div class="bp_build_metadata" aria-label="Build metadata">
       <span class="bp_build_metadata_item">
-        <span class="bp_build_metadata_label">"Compiled"</span>
-        <span class="bp_build_metadata_value">{{VersoBlueprint.Html.text metadata.compiledAt}}</span>
+        <span class="bp_build_metadata_label">Compiled</span>
+        <span class="bp_build_metadata_value">{VersoBlueprint.Html.text metadata.compiledAt}</span>
       </span>
       <span class="bp_build_metadata_item">
-        {{buildMetadataLabelHtml "Project" metadata.projectRepositoryUrl}}
-        {{buildMetadataCodeHtml metadata.commit metadata.projectCommitUrl}}
-        <span class="bp_build_metadata_subject">{{VersoBlueprint.Html.text metadata.subject}}</span>
+        {buildMetadataLabelHtml "Project" metadata.projectRepositoryUrl}
+        {buildMetadataCodeHtml metadata.commit metadata.projectCommitUrl}
+        <span class="bp_build_metadata_subject">{VersoBlueprint.Html.text metadata.subject}</span>
       </span>
       <span class="bp_build_metadata_item">
-        <span class="bp_build_metadata_label">"Lean"</span>
-        <span class="bp_build_metadata_value">{{VersoBlueprint.Html.text metadata.leanToolchain}}</span>
+        <span class="bp_build_metadata_label">Lean</span>
+        <span class="bp_build_metadata_value">{VersoBlueprint.Html.text metadata.leanToolchain}</span>
       </span>
       <span class="bp_build_metadata_item">
-        {{buildMetadataLabelHtml "VersoBlueprint" metadata.blueprintRepositoryUrl}}
-        {{buildMetadataCodeHtml metadata.blueprintVersion metadata.blueprintCommitUrl}}
+        {buildMetadataLabelHtml "VersoBlueprint" metadata.blueprintRepositoryUrl}
+        {buildMetadataCodeHtml metadata.blueprintVersion metadata.blueprintCommitUrl}
       </span>
-      {{if let some upstream := metadata.upstreamBlueprint then
-        {{<span class="bp_build_metadata_item">
-            {{buildMetadataLabelHtml "Upstream" upstream.repositoryUrl}}
-            {{buildMetadataCodeHtml upstream.commit upstream.commitUrl}}
-            <span class="bp_build_metadata_subject">{{VersoBlueprint.Html.text upstream.subject}}</span>
-          </span>}}
-        else .empty}}
-      {{if let some mathlibVersion := metadata.mathlibVersion then
-        {{<span class="bp_build_metadata_item">
-            {{buildMetadataLabelHtml "Mathlib" metadata.mathlibRepositoryUrl}}
-            {{buildMetadataCodeHtml mathlibVersion metadata.mathlibCommitUrl}}
-          </span>}}
-        else .empty}}
+      {if let some upstream := metadata.upstreamBlueprint then
+        html%{<span class="bp_build_metadata_item">
+            {buildMetadataLabelHtml "Upstream" upstream.repositoryUrl}
+            {buildMetadataCodeHtml upstream.commit upstream.commitUrl}
+            <span class="bp_build_metadata_subject">{VersoBlueprint.Html.text upstream.subject}</span>
+          </span>}
+        else .empty}
+      {if let some mathlibVersion := metadata.mathlibVersion then
+        html%{<span class="bp_build_metadata_item">
+            {buildMetadataLabelHtml "Mathlib" metadata.mathlibRepositoryUrl}
+            {buildMetadataCodeHtml mathlibVersion metadata.mathlibCommitUrl}
+          </span>}
+        else .empty}
     </div>
-  }}
+  }
 
 def buildMetadataHtmlString (metadata : BuildMetadata) : String :=
   Lean.Html.render <| buildMetadataHtml metadata
@@ -700,6 +698,10 @@ private def externalMarkupModuleMjs : String := include_str "Commands/preview-ru
 
 private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-client.mjs"
 
+private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
+
+private def previewRuntimeSnippetsModuleMjs : String := include_str "Commands/preview-runtime-snippets.mjs"
+
 private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
 
 private def previewRuntimeModules : Array (String × String) := #[
@@ -709,9 +711,11 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
+  ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
+  ("blueprint-react-host.mjs", reactHostModuleMjs),
   ("manifest-resolver.mjs", manifestResolverModuleMjs)
 ]
 
@@ -893,6 +897,9 @@ structure Entry extends Informal.BlockMetadata where
   codeData : Option Informal.BlockCodeData := none
   /-- Locator for this external Lean declaration's revisioned snippet chunk, if captured. -/
   declSnippet : Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := none
+  /-- Pre-resolved declaration popup rows for `.leanDecl` and external `codeOnlyPreview`
+  entries (serialized in VIR `json-safe-v1` shape via `Vir.ToJsonSafe`). -/
+  declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
   The manifest builder populates it; `issueUrl` stays authoritative, and an entry
@@ -2249,13 +2256,13 @@ private def externalDeclsFromLeanPreviewKeys
     | some { source := .externalDecl decl, .. } => some decl
     | _ => none
 
-/-- Resolve missing canonical external-declaration HTML fragments into explicit
+/-- Resolve missing canonical external-declaration snippet payloads into explicit
 render-error diagnostics before emitting manifest `codeData`. -/
 private def resolveManifestCodeRenderErrors (state : TraverseState)
     (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
-  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+  let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state
   { code with
-    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError lookupHtml) }
+    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError hasSnippet) }
 
 private def blockCodeData?
     (state : TraverseState)
@@ -2508,6 +2515,40 @@ private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode)
       groups := groups.push { label := parent, title, declared, entries := #[member] }
   return groups
 
+private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.ExternalRef) :
+    Option VersoBlueprint.DeclSnippet.DeclPopupItem :=
+  let decl := Informal.ExternalCode.withResolvedRenderError
+    (Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state) decl
+  if !decl.present then
+    some (.missing decl.written.toString)
+  else if let some err := decl.renderError? then
+    some (.renderError decl.written.toString err.message decl.sourceHref?)
+  else
+    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical).map fun locator =>
+      .snippet locator
+        (some (Informal.ExternalCode.headerBadgeForDecl decl))
+        (Informal.externalDeclHeaderSourceOfRef? decl)
+
+private def codeOnlyDeclPopupItems
+    (state : TraverseState)
+    (facetCodeData? : Option Informal.BlockCodeData)
+    (codeKeys : Array String) : Array VersoBlueprint.DeclSnippet.DeclPopupItem := Id.run do
+  if codeKeys.isEmpty then return #[]
+  let displayDecls := match facetCodeData? with
+    | some code => code.displayExternalDecls
+    | none => #[]
+  let mut items : Array VersoBlueprint.DeclSnippet.DeclPopupItem := Array.mkEmpty codeKeys.size
+  for key in codeKeys do
+    match Informal.TraversalIndex.LeanCodePreviews.entry? state key with
+    | some { source := .externalDecl codeDecl, .. } =>
+      let effectiveDecl :=
+        (displayDecls.find? (·.canonical == codeDecl.canonical)).getD codeDecl
+      let some item := declPopupItemOfRef state effectiveDecl | return #[]
+      items := items.push item
+    | _ =>
+      return #[]
+  return items
+
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
     (codeKeys : Std.HashSet String) (kind : EntryKind) (facet : RenderingResolution.Facet)
@@ -2530,7 +2571,8 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
       return (some ({ entry with sourceBackedPreview := prose?.isNone },
         some { key := entry.key, html, hasProse := prose?.isSome }), hovers)
     unless code.isEmpty do
-      return (some ({ entry with codeOnlyPreview := true }, some { key := entry.key, html := codeOnlyBlockPreviewHtml }), hovers)
+      let declPopupItems := codeOnlyDeclPopupItems state entry.codeData code
+      return (some ({ entry with codeOnlyPreview := true, declPopupItems }, some { key := entry.key, html := codeOnlyBlockPreviewHtml }), hovers)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -2624,6 +2666,14 @@ private def leanCodePreviewManifestEntry
       match entry.source with
       | .inlineBlocks .. => none
       | .externalDecl decl => Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical
+    declPopupItems :=
+      match entry.source with
+      | .inlineBlocks .. => #[]
+      | .externalDecl decl =>
+        let resolvedFacts := resolveManifestCodeRenderErrors state panel.facts
+        let effectiveDecl :=
+          (resolvedFacts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+        (declPopupItemOfRef state effectiveDecl).toArray
   }
 
 private def buildLeanCodeEntries
@@ -2984,9 +3034,13 @@ def buildPreviewDataFiles
     texPrelude
   }
   let referencedChunks := previews.foldl (init := ({} : Std.HashSet String)) fun acc entry =>
-    match entry.declSnippet with
-    | some loc => acc.insert loc.chunkName
-    | none => acc
+    let acc := match entry.declSnippet with
+      | some loc => acc.insert loc.chunkName
+      | none => acc
+    entry.declPopupItems.foldl (init := acc) fun acc item =>
+      match item with
+      | .snippet loc _ _ => acc.insert loc.chunkName
+      | .missing _ | .renderError .. => acc
   let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.load state).chunks.filter fun c =>
     referencedChunks.contains c.chunkName
   pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks
