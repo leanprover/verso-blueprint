@@ -37,18 +37,30 @@ jobs:
         id: controller
         env:
           BP_DEFAULT_DEV_BRANCH: ${{ github.event.repository.default_branch }}
-          BP_RELEASE_ID: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+          BP_BASE_REF: ${{ github.base_ref || github.ref_name }}
+          BP_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BP_EVENT_NAME: ${{ github.event_name }}
           BP_BEFORE_SHA: ${{ github.event.before }}
         run: |
           manifest_path=tests/harness/projects.json
           controller_policy=branch-policy.json
+          release_id=$BP_BASE_REF
+          if [ "$BP_EVENT_NAME" = "pull_request" ]; then
+            # A stacked PR targets a feature branch. Its checkout supplies the release.
+            release_id=$(python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.emit_reference_release_matrix import pull_request_release
+          print(pull_request_release(os.environ["BP_BASE_REF"], Path.cwd()))
+          PY
+            )
+          fi
           use_local_catalog=false
-          if [ "$BP_RELEASE_ID" = "$BP_DEFAULT_DEV_BRANCH" ]; then
+          if [ "$release_id" = "$BP_DEFAULT_DEV_BRANCH" ]; then
             use_local_catalog=true
           elif [ "$BP_EVENT_NAME" = "pull_request" ]; then
-            git fetch --no-tags origin "$BP_RELEASE_ID"
-            if ! git diff --quiet "origin/$BP_RELEASE_ID"...HEAD -- "$manifest_path"; then
+            catalog_changes=$(git diff --name-only "$BP_BASE_SHA"...HEAD -- "$manifest_path")
+            if [ -n "$catalog_changes" ]; then
               use_local_catalog=true
             fi
           elif [ "$BP_EVENT_NAME" = "push" ] &&
@@ -67,7 +79,7 @@ jobs:
           {
             echo "manifest_path=$manifest_path"
             echo "controller_policy=$controller_policy"
-            echo "release_id=$BP_RELEASE_ID"
+            echo "release_id=$release_id"
           } >> "$GITHUB_OUTPUT"
       - name: Resolve release metadata
         id: resolve
