@@ -4,14 +4,16 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.blueprint_harness_branches import active_release_branch
-from scripts.blueprint_harness_paths import detect_harness_layout
+from scripts.blueprint_harness_branches import active_release_branch, branch_policy_path, ref_exists
+from scripts.blueprint_harness_paths import HarnessLayout, detect_harness_layout
 from scripts.blueprint_harness_projects import (
+    default_project_manifest,
     load_project_catalog,
     load_project_catalog_data,
     reference_release_payload,
@@ -23,6 +25,7 @@ from scripts.blueprint_harness_releases import (
     release_branch_from_lean_ref,
     release_branch_version,
 )
+from scripts.reference_artifact_identity import resolve_branch_revision
 
 
 def pull_request_release(base_ref: str, package_root: Path) -> str:
@@ -42,39 +45,25 @@ def parse_args() -> argparse.Namespace:
         help="Project manifest path. Defaults to tests/harness/projects.json in the current checkout.",
     )
     parser.add_argument(
-        "--controller-policy",
-        default=None,
-        help="Release policy fetched with a controller catalog, rather than the checkout's policy.",
-    )
-    parser.add_argument(
         "--release",
         default=None,
         help="Release target id. Defaults to the current checkout release line.",
     )
     parser.add_argument(
-        "--skip-on-newer-checkout-release",
-        action="store_true",
-        help=(
-            "Skip external reference builds when the checked-out `lean-toolchain` targets a "
-            "strictly newer release line than `--release` (for release-line bootstrap PRs opened "
-            "before the new release branch exists)."
-        ),
-    )
-    parser.add_argument(
-        "--skip-unbootstrapped-release",
-        action="store_true",
-        help=(
-            "Emit an empty reference matrix when `--release` is strictly newer than every release "
-            "target in the controller catalog (for newly seeded release branches pushed before "
-            "their bootstrap PR merges)."
-        ),
+        "--github-event",
+        nargs=2,
+        metavar=("NAME", "PATH"),
+        help="Resolve the release and catalog from a pull_request, push or workflow_dispatch event.",
     )
     parser.add_argument(
         "--github-output",
         action="store_true",
         help="Print GitHub Actions step outputs instead of plain JSON.",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.github_event and (args.manifest or args.release):
+        parser.error("--github-event selects its own manifest and release")
+    return args
 
 
 def load_catalog(manifest_path: Path, controller_policy: Path | None = None):
@@ -150,24 +139,73 @@ def maybe_skip_for_newer_checkout_release(
     }
 
 
-def payload(args: argparse.Namespace) -> dict[str, object]:
-    layout = detect_harness_layout(Path(__file__))
-    manifest_path = resolve_manifest_path(args.manifest, layout.package_root)
-    policy = Path(args.controller_policy).resolve() if args.controller_policy else None
-    catalog = load_catalog(manifest_path, policy)
-    if getattr(args, "skip_unbootstrapped_release", False):
-        skipped = maybe_skip_unbootstrapped_release(
-            manifest_path,
-            catalog,
-            args.release,
-            layout.package_root,
-        )
+def catalog_changed(root: Path, comparison: str) -> bool:
+    manifest = default_project_manifest(root).relative_to(root)
+    result = subprocess.run(
+        ["git", "diff", "--name-only", comparison, "--", str(manifest)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise ValueError(f"cannot compare {manifest} at {comparison}: {result.stderr.strip()}")
+    return bool(result.stdout)
+
+
+def controller_files(layout: HarnessLayout, branch: str) -> tuple[Path, Path]:
+    """Read both files at the same revision from the workflow's full checkout."""
+    root = layout.package_root
+    revision = resolve_branch_revision(root, branch)
+    output = layout.artifact_root
+    output.mkdir(parents=True, exist_ok=True)
+    manifest = output / "controller-projects.json"
+    policy = output / "controller-branch-policy.json"
+    for source, target in ((default_project_manifest(root), manifest), (branch_policy_path(root), policy)):
+        source_ref = f"{revision}:{source.relative_to(root).as_posix()}"
+        target.write_bytes(subprocess.check_output(["git", "show", source_ref], cwd=root))
+    return manifest, policy
+
+
+def github_payload(layout: HarnessLayout, event_name: str, event: dict) -> dict[str, object]:
+    """Select the checkout or controller catalog and apply event-specific release rules."""
+    root = layout.package_root
+    controller = event["repository"]["default_branch"]
+    if event_name == "pull_request":
+        base = event["pull_request"]["base"]
+        release = pull_request_release(base["ref"], root)
+        use_checkout = release == controller or catalog_changed(root, f"{base['sha']}...HEAD")
+    elif event_name in ("push", "workflow_dispatch"):
+        release = event["ref"].removeprefix("refs/heads/").removeprefix("refs/tags/")
+        use_checkout = release == controller
+        if not use_checkout and event_name == "push":
+            before = event["before"]
+            # The first push of a release branch has no previous commit.
+            if ref_exists(root, f"{before}^{{commit}}"):
+                use_checkout = catalog_changed(root, f"{before}..HEAD")
+    else:
+        raise ValueError(f"unsupported reference build event: {event_name}")
+
+    manifest, policy = (
+        (default_project_manifest(root), None) if use_checkout else controller_files(layout, controller)
+    )
+    catalog = load_catalog(manifest, policy)
+    if event_name in ("pull_request", "push"):
+        skipped = maybe_skip_unbootstrapped_release(manifest, catalog, release, root)
         if skipped is not None:
             return skipped
-    data = reference_release_payload(manifest_path, catalog, args.release, layout.package_root)
-    if args.skip_on_newer_checkout_release:
-        data = maybe_skip_for_newer_checkout_release(data, layout.package_root)
+    data = reference_release_payload(manifest, catalog, release, root)
+    if event_name == "pull_request":
+        return maybe_skip_for_newer_checkout_release(data, root)
     return data
+
+
+def payload(args: argparse.Namespace) -> dict[str, object]:
+    layout = detect_harness_layout(Path(__file__))
+    if args.github_event:
+        name, path = args.github_event
+        return github_payload(layout, name, json.loads(Path(path).read_text(encoding="utf-8")))
+    manifest = resolve_manifest_path(args.manifest, layout.package_root)
+    return reference_release_payload(manifest, load_project_catalog(manifest), args.release, layout.package_root)
 
 
 def emit_github_output(data: dict[str, object]) -> None:

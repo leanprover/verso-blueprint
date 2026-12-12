@@ -1018,8 +1018,9 @@ pushes to release branches named like `v4.34.0`, and manual dispatch, it:
 - uses the triggering checkout's catalog on the default-development line, but
   reads the default-development branch's controller catalog for maintenance
   lines so stale branch-local targets cannot recreate retired Blueprint builds.
-  A maintenance PR changing the catalog tests its own version. The comparison
-  uses the actual PR base commit, including for a stack.
+  A maintenance PR or push changing the catalog tests its own version. PRs
+  compare against the recorded base commit, including for a stack. Pushes
+  compare against the previous commit when available.
 - builds only project targets for that release that set
   `publish_reference: true`
 - passes each selected target to the release-branch harness through an exact
@@ -1035,6 +1036,22 @@ pushes to release branches named like `v4.34.0`, and manual dispatch, it:
 - generates external references from per-job local clones using the same
   [source identity and ownership model](#external-reference-cache-ownership)
   as local worktrees
+
+The workflow passes the event to `scripts/emit_reference_release_matrix.py`.
+To replay the decision locally, use the same checkout as the run and its
+saved event JSON. For maintenance builds, the controller catalog and policy
+come from one revision of the default branch under `refs/remotes/origin/`.
+The workflow fetches full history. A local replay also needs the relevant
+base commits and the matching remote-tracking ref.
+
+```bash
+python3 scripts/emit_reference_release_matrix.py --github-event pull_request event.json
+```
+
+Use `push` or `workflow_dispatch` with the corresponding payload. Event mode
+replaces the separate controller-policy and bootstrap switches. For a local
+catalog inspection without event rules, run the script with optional
+`--manifest` and `--release` arguments.
 
 Dispatch `reference-blueprints-deploy.yml` on the repository default branch to
 publish the current catalog manually. Configure the `github-pages` environment
