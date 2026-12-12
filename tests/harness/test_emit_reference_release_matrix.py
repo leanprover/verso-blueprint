@@ -2,16 +2,119 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
+from scripts.blueprint_harness_branches import active_release_branch
+from scripts.blueprint_harness_paths import HarnessLayout
+from scripts.blueprint_harness_projects import default_project_manifest, reference_release_payload
 from scripts.emit_reference_release_matrix import (
+    github_payload,
     load_catalog,
     maybe_skip_for_newer_checkout_release,
     maybe_skip_unbootstrapped_release,
     pull_request_release,
 )
-from scripts.blueprint_harness_projects import reference_release_payload
+
+
+class ReferenceWorkflowTests(unittest.TestCase):
+    def test_stacked_pr_cli_matches_checkout_matrix(self):
+        root = Path(__file__).resolve().parents[2]
+        command = [sys.executable, str(root / "scripts/emit_reference_release_matrix.py")]
+        event = {
+            "repository": {"default_branch": active_release_branch(root)},
+            "pull_request": {"base": {"ref": "feat/widget-dark-graph", "sha": "unused"}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "event.json"
+            path.write_text(json.dumps(event), encoding="utf-8")
+            output = subprocess.check_output(
+                [*command, "--github-event", "pull_request", str(path), "--github-output"], cwd=root
+            )
+        self.assertEqual(output, subprocess.check_output([*command, "--github-output"], cwd=root))
+
+
+class MaintenanceWorkflowTests(unittest.TestCase):
+    """A full checkout with different controller and maintenance catalogs."""
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+    def commit_catalog(self, project: str, releases: list[str]) -> str:
+        policy = {
+            "version": 2, "default_dev_branch": releases[-1],
+            "release_targets": [
+                {"id": release, "toolchain": release, "verso_ref": release, "branch": release}
+                for release in releases
+            ],
+        }
+        catalog = {"version": 2, "projects": [{
+            "id": project,
+            "source": {"kind": "in_repo_project", "project_root": "project_template"},
+            "targets": [{"release": release, "publish_reference": True} for release in releases],
+            "generate_command": ["lake", "exe", "vbp", "build"],
+        }]}
+        (self.root / "branch-policy.json").write_text(json.dumps(policy), encoding="utf-8")
+        manifest = default_project_manifest(self.root)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(json.dumps(catalog), encoding="utf-8")
+        self.git("add", "branch-policy.json", str(manifest.relative_to(self.root)))
+        self.git("commit", "--no-gpg-sign", "-qm", project)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.layout = HarnessLayout(self.root, self.root, self.root / "_out", None)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+        controller = self.commit_catalog("controller", ["v4.35.0", "v4.37.0"])
+        self.git("update-ref", "refs/remotes/origin/v4.37.0", controller)
+        self.base = self.commit_catalog("maintenance", ["v4.35.0"])
+        (self.root / "lean-toolchain").write_text("leanprover/lean4:v4.35.1\n", encoding="utf-8")
+
+    def resolve(self, name: str, **details):
+        event = {"repository": {"default_branch": "v4.37.0"}, **details}
+        return github_payload(self.layout, name, event)
+
+    def pull_request(self, ref: str, sha: str):
+        return self.resolve("pull_request", pull_request={"base": {"ref": ref, "sha": sha}})
+
+    def assert_project(self, data, expected):
+        self.assertEqual(data["release_id"], "v4.35.0")
+        self.assertEqual([p["project_id"] for p in data["reference_matrix"]["include"]], [expected])
+
+    def test_stack_uses_event_base_for_catalog_changes(self):
+        self.assert_project(self.pull_request("feat/parent", self.base), "controller")
+        head = self.commit_catalog("candidate", ["v4.35.0"])
+        self.git("update-ref", "refs/remotes/origin/feat/parent", head)
+        self.assert_project(self.pull_request("feat/parent", self.base), "candidate")
+        self.assert_project(self.pull_request("v4.35.0", self.base), "candidate")
+        with self.assertRaisesRegex(ValueError, "cannot compare"):
+            self.pull_request("feat/parent", "f" * 40)
+
+    def test_pushes_and_dispatch_use_the_triggering_release(self):
+        ref = "refs/heads/v4.35.0"
+        self.assert_project(self.resolve("push", ref=ref, before=self.base), "controller")
+        self.commit_catalog("candidate", ["v4.35.0"])
+        self.assert_project(self.resolve("push", ref=ref, before=self.base), "candidate")
+        self.assert_project(self.resolve("push", ref=ref, before="0" * 40), "controller")
+        self.assert_project(self.resolve("workflow_dispatch", ref=ref), "controller")
+
+    def test_bootstrap_skips_only_apply_to_the_expected_events(self):
+        newer = "refs/heads/v4.38.0"
+        self.assertEqual(self.resolve("push", ref=newer, before="0" * 40)["reference_project_count"], 0)
+        with self.assertRaisesRegex(ValueError, "unknown release target"):
+            self.resolve("workflow_dispatch", ref=newer)
+        with self.assertRaisesRegex(ValueError, "unknown release target"):
+            self.pull_request("v4.34.0", self.base)
+        (self.root / "lean-toolchain").write_text("leanprover/lean4:v4.38.0-rc1\n", encoding="utf-8")
+        self.assertEqual(self.pull_request("v4.35.0", self.base)["reference_project_count"], 0)
+        self.assert_project(self.resolve("workflow_dispatch", ref="v4.35.0"), "controller")
 
 
 class ControllerReleasePolicyTests(unittest.TestCase):
