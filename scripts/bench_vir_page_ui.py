@@ -5,12 +5,13 @@ Measures the VIR-2a browser surface against a generated Blueprint site (defaulti
 `preview_runtime_showcase/html-multi`):
   - `.irpkg` closure (module count, raw bytes, gzip bytes, top modules)
   - Option A static-load laziness (`/vir/` request count on page load)
-  - Cold `ensurePageUiMounted()` breakdown (localhost and optional CDP `--rtt-ms`)
+  - Cold `ensurePageUiMounted()` breakdown + `/vir/` resource waterfall (localhost and optional CDP `--rtt-ms`)
   - Warm interactive p50/p95 latencies (first build+open, reopen, close, row hover)
   - Repeated open/close soak check (DOM node count delta + `disposePageUi()` teardown)
+  - Optional `--decl-snippet` mode: cold/warm inline decl-snippet hover latency (DOM settled + paint) and 100-hover soak
 
 Run via the browser test virtualenv:
-  uv run --project tests/browser python scripts/bench_vir_page_ui.py --site-dir <html-multi>
+  uv run --project tests/browser --frozen --extra test python scripts/bench_vir_page_ui.py --site-dir <html-multi> --decl-snippet
 """
 
 from __future__ import annotations
@@ -124,11 +125,21 @@ def measure_cold_mount(browser: Any, page_url: str, rtt_ms: int) -> dict[str, An
                 const fetchWallMs = res.length
                     ? Math.max(...res.map(e => e.responseEnd)) - Math.min(...res.map(e => e.startTime))
                     : 0;
+                const virResources = performance.getEntriesByType('resource')
+                    .filter(e => e.name.includes('/vir/') || e.name.includes('blueprint-vir.mjs'))
+                    .map(e => ({
+                        name: e.name.split('/').slice(-2).join('/'),
+                        startMs: +(e.startTime - t0).toFixed(1),
+                        endMs: +(e.responseEnd - t0).toFixed(1),
+                        durationMs: +e.duration.toFixed(1),
+                        decodedBodySize: e.decodedBodySize,
+                    }));
                 return {
                     mountTotalMs: +(t1 - t0).toFixed(1),
                     virResourceCount: res.length,
                     virFetchWallMs: +fetchWallMs.toFixed(1),
                     decodeAndMountMs: +Math.max(0, (t1 - t0) - fetchWallMs).toFixed(1),
+                    virResources,
                 };
             }"""
         )
@@ -228,6 +239,234 @@ def measure_warm_and_soak(
         context.close()
 
 
+DEFAULT_HOVER_SELECTORS = [
+    '.bp_inline_preview_ref[data-bp-preview-key^="decl:"]',
+    '.bp_summary_decl_list .bp_inline_preview_ref[data-bp-preview-key^="Informal.LeanCodePreview"]',
+    '.bp_inline_preview_ref[data-bp-preview-id]',
+]
+
+
+def _resolve_hover_selector(page: Any, explicit_selector: str | None) -> tuple[str, int]:
+    candidates = [explicit_selector] if explicit_selector else DEFAULT_HOVER_SELECTORS
+    for sel in candidates:
+        count = page.locator(sel).count()
+        if count > 0:
+            return sel, count
+    raise RuntimeError(f"No inline/decl-snippet hover triggers matched any of: {candidates}")
+
+
+def measure_decl_snippet_cold_hover(
+    browser: Any, page_url: str, explicit_selector: str | None, rtt_ms: int
+) -> dict[str, Any]:
+    context = browser.new_context()
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        vir_reqs: list[str] = []
+        page.on("request", lambda req: vir_reqs.append(req.url) if "/vir/" in req.url else None)
+        page.goto(page_url)
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+        page.wait_for_timeout(150)
+        static_vir_reqs = len(vir_reqs)
+        selector, trigger_count = _resolve_hover_selector(page, explicit_selector)
+
+        trigger = page.locator(selector).first
+        trigger.scroll_into_view_if_needed()
+
+        if rtt_ms > 0:
+            cdp = context.new_cdp_session(page)
+            cdp.send("Network.enable")
+            cdp.send(
+                "Network.emulateNetworkConditions",
+                {
+                    "offline": False,
+                    "latency": rtt_ms,
+                    "downloadThroughput": 10 * 1024 * 1024 / 8,
+                    "uploadThroughput": 5 * 1024 * 1024 / 8,
+                },
+            )
+
+        t0 = page.evaluate("() => performance.now()")
+        trigger.hover()
+        page.wait_for_function(
+            """() => {
+                const panel = document.querySelector('#bp-inline-preview-panel');
+                if (!panel || panel.hidden) return false;
+                const body = panel.querySelector('.bp_preview_panel_body');
+                if (!body) return false;
+                if (body.querySelector('.bp_preview_message[data-bp-preview-message="loading"]')) return false;
+                return (body.textContent || '').trim().length > 0 && (body.innerHTML || '').trim().length > 0;
+            }"""
+        )
+        metrics = page.evaluate(
+            """(t0) => {
+                const t1 = performance.now();
+                const all = performance.getEntriesByType('resource');
+                const vir = all.filter(e => e.name.includes('/vir/'));
+                const virFetchWallMs = vir.length
+                    ? Math.max(...vir.map(e => e.responseEnd)) - Math.min(...vir.map(e => e.startTime))
+                    : 0;
+                const data = all.filter(
+                    e => e.startTime >= t0 && (
+                        e.name.includes('decl-snippet') ||
+                        e.name.includes('html-cache') ||
+                        e.name.includes('blueprint-manifest')
+                    )
+                );
+                const dataFetchWallMs = data.length
+                    ? Math.max(...data.map(e => e.responseEnd)) - Math.min(...data.map(e => e.startTime))
+                    : 0;
+                return {
+                    coldHoverTotalMs: +(t1 - t0).toFixed(1),
+                    virResourceCount: vir.length,
+                    virFetchWallMs: +virFetchWallMs.toFixed(1),
+                    dataResourceCount: data.length,
+                    dataFetchWallMs: +dataFetchWallMs.toFixed(1),
+                };
+            }""",
+            t0,
+        )
+        metrics["staticVirRequests"] = static_vir_reqs
+        metrics["rttMs"] = rtt_ms
+        metrics["selector"] = selector
+        metrics["triggerCount"] = trigger_count
+        metrics["pageErrors"] = len(errors)
+        return metrics
+    finally:
+        context.close()
+
+
+def measure_decl_snippet_warm_and_soak(
+    browser: Any, page_url: str, explicit_selector: str | None, iterations: int, soak_cycles: int
+) -> dict[str, Any]:
+    context = browser.new_context()
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        page.goto(page_url)
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+        selector, trigger_count = _resolve_hover_selector(page, explicit_selector)
+
+        raw = page.evaluate(
+            """async ({ selector, iterations, soakCycles }) => {
+                const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
+                await mod.ensurePageUiMounted();
+                const allTriggers = Array.from(document.querySelectorAll(selector));
+                if (allTriggers.length === 0) throw new Error('No triggers found for: ' + selector);
+
+                // Deduplicate by preview key so cycles exercise distinct snippets when available.
+                const byKey = new Map();
+                for (const el of allTriggers) {
+                    const key = el.getAttribute('data-bp-preview-key') || el.getAttribute('data-bp-preview-id') || '';
+                    if (key && !byKey.has(key)) byKey.set(key, el);
+                }
+                const triggers = (byKey.size > 0 ? Array.from(byKey.values()) : allTriggers).slice(0, 8);
+
+                const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+                const waitForSettledDom = async () => {
+                    const deadline = performance.now() + 10000;
+                    while (performance.now() < deadline) {
+                        const panel = document.querySelector('#bp-inline-preview-panel');
+                        if (panel && !panel.hidden) {
+                            const body = panel.querySelector('.bp_preview_panel_body');
+                            const loading = body && body.querySelector('.bp_preview_message[data-bp-preview-message="loading"]');
+                            if (body && !loading && (body.textContent || '').trim().length > 0) {
+                                return;
+                            }
+                        }
+                        await new Promise(r => setTimeout(r, 1));
+                    }
+                    throw new Error('Timed out waiting for #bp-inline-preview-panel to render');
+                };
+                const waitForSettledPanel = async () => {
+                    await waitForSettledDom();
+                    await nextFrame();
+                };
+                const dismissPanel = async () => {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    const panel = document.querySelector('#bp-inline-preview-panel');
+                    if (panel && !panel.hidden) {
+                        mod.hidePreviewSurfacesViaVir(document);
+                    }
+                };
+
+                // Prime every trigger in the pool once so warm measurements reflect steady-state rendering.
+                for (const trig of triggers) {
+                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                    await waitForSettledPanel();
+                    await dismissPanel();
+                }
+
+                const hoverDom = [];
+                const hovers = [];
+                const hides = [];
+                for (let i = 0; i < iterations; i++) {
+                    const trig = triggers[i % triggers.length];
+                    const t0 = performance.now();
+                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                    await waitForSettledDom();
+                    const tDom = performance.now();
+                    await nextFrame();
+                    const t1 = performance.now();
+                    await dismissPanel();
+                    const t2 = performance.now();
+                    hoverDom.push(tDom - t0);
+                    hovers.push(t1 - t0);
+                    hides.push(t2 - t1);
+                }
+
+                await dismissPanel();
+                await nextFrame();
+                const domBefore = document.querySelectorAll('*').length;
+                for (let i = 0; i < soakCycles; i++) {
+                    const trig = triggers[i % triggers.length];
+                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                    await waitForSettledDom();
+                    await dismissPanel();
+                }
+                await nextFrame();
+                const domAfter = document.querySelectorAll('*').length;
+                const panel = document.querySelector('#bp-inline-preview-panel');
+                const panelHiddenAfterSoak = !panel || panel.hidden;
+                mod.disposePageUi();
+
+                return {
+                    distinctTriggers: triggers.length,
+                    hoverDom,
+                    hovers,
+                    hides,
+                    soakCycles,
+                    domNodeDelta: domAfter - domBefore,
+                    panelHiddenAfterSoak,
+                };
+            }""",
+            {"selector": selector, "iterations": iterations, "soakCycles": soak_cycles},
+        )
+        return {
+            "selector": selector,
+            "triggerCount": trigger_count,
+            "distinctTriggers": raw["distinctTriggers"],
+            "warmHoverDomP50Ms": percentile(raw["hoverDom"], 0.50),
+            "warmHoverDomP95Ms": percentile(raw["hoverDom"], 0.95),
+            "warmHoverP50Ms": percentile(raw["hovers"], 0.50),
+            "warmHoverP95Ms": percentile(raw["hovers"], 0.95),
+            "warmHideP50Ms": percentile(raw["hides"], 0.50),
+            "warmHideP95Ms": percentile(raw["hides"], 0.95),
+            "soak": {
+                "cycles": raw["soakCycles"],
+                "domNodeDelta": raw["domNodeDelta"],
+                "panelHiddenAfterSoak": raw["panelHiddenAfterSoak"],
+                "pageErrors": len(errors),
+            },
+        }
+    finally:
+        context.close()
+
+
 def format_delta(cur: float, prev: float, unit: str) -> str:
     diff = cur - prev
     sign = "+" if diff > 0 else ""
@@ -278,6 +517,43 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
         f"domNodeDelta={soak['domNodeDelta']}, "
         f"panelsAfterDispose={soak['remainingRelationPanelsAfterDispose']}"
     )
+    if "declSnippet" in result:
+        ds = result["declSnippet"]
+        bds = baseline.get("declSnippet") if baseline else None
+        dsc0 = ds["coldLocalhost"]
+        bdsc0 = bds.get("coldLocalhost") if bds else None
+        print("=== VIR DeclSnippet / Inline Hover Benchmark ===")
+        print(
+            f"Cold hover (localhost, {dsc0['triggerCount']} triggers): {dsc0['coldHoverTotalMs']} ms"
+            + (format_delta(dsc0["coldHoverTotalMs"], bdsc0["coldHoverTotalMs"], "ms") if bdsc0 else "")
+            + f" (virFetch={dsc0['virFetchWallMs']} ms, dataFetch={dsc0['dataFetchWallMs']} ms, "
+            + f"static /vir/={dsc0['staticVirRequests']}, mount /vir/={dsc0['virResourceCount']}, "
+            + f"errors={dsc0['pageErrors']})"
+        )
+        if "coldThrottled" in ds:
+            dsct = ds["coldThrottled"]
+            bdsct = bds.get("coldThrottled") if bds else None
+            print(
+                f"Cold hover ({dsct['rttMs']}ms RTT): {dsct['coldHoverTotalMs']} ms"
+                + (format_delta(dsct["coldHoverTotalMs"], bdsct["coldHoverTotalMs"], "ms") if bdsct else "")
+                + f" (virFetch={dsct['virFetchWallMs']} ms, dataFetch={dsct['dataFetchWallMs']} ms)"
+            )
+        dsw = ds["warm"]
+        bdsw = bds.get("warm") if bds else None
+        print(
+            f"Warm hover ({dsw['distinctTriggers']} distinct triggers): "
+            f"dom p50={dsw['warmHoverDomP50Ms']} ms (p95={dsw['warmHoverDomP95Ms']} ms), "
+            f"paint p50={dsw['warmHoverP50Ms']} ms (p95={dsw['warmHoverP95Ms']} ms)"
+            + (format_delta(dsw["warmHoverDomP50Ms"], bdsw["warmHoverDomP50Ms"], "ms") if bdsw and "warmHoverDomP50Ms" in bdsw else "")
+            + f", hide p50={dsw['warmHideP50Ms']} ms"
+        )
+        dssoak = dsw["soak"]
+        print(
+            f"Hover soak ({dssoak['cycles']} cycles): "
+            f"domNodeDelta={dssoak['domNodeDelta']}, "
+            f"hiddenAfterSoak={dssoak['panelHiddenAfterSoak']}, "
+            f"errors={dssoak['pageErrors']}"
+        )
 
 
 def main() -> int:
@@ -307,6 +583,33 @@ def main() -> int:
         default=50,
         help="Additional CDP network latency (ms) for WAN cold-mount measurement (0 disables).",
     )
+    parser.add_argument(
+        "--decl-snippet",
+        action="store_true",
+        help="Also measure cold/warm inline decl-snippet hover latency and hover soak.",
+    )
+    parser.add_argument(
+        "--hover-page-path",
+        default="Blueprint-Summary/",
+        help="Relative page path inside site-dir for --decl-snippet hover measurements.",
+    )
+    parser.add_argument(
+        "--hover-selector",
+        default=None,
+        help="Optional CSS selector for --decl-snippet hover triggers (auto-detects by default).",
+    )
+    parser.add_argument(
+        "--hover-iterations",
+        type=int,
+        default=20,
+        help="Warm hover timing iterations for --decl-snippet.",
+    )
+    parser.add_argument(
+        "--hover-soak",
+        type=int,
+        default=100,
+        help="Hover/dismiss soak cycles for --decl-snippet.",
+    )
     parser.add_argument("--json", type=Path, default=None, help="Write JSON report to this path.")
     parser.add_argument("--compare", type=Path, default=None, help="Compare against baseline JSON.")
     args = parser.parse_args()
@@ -330,6 +633,22 @@ def main() -> int:
                 result["warm"] = measure_warm_and_soak(
                     browser, page_url, args.chip_selector, args.iterations, args.soak
                 )
+                if args.decl_snippet:
+                    hover_url = f"{base_url}/{args.hover_page_path.lstrip('/')}"
+                    ds_result: dict[str, Any] = {
+                        "pagePath": args.hover_page_path,
+                        "coldLocalhost": measure_decl_snippet_cold_hover(
+                            browser, hover_url, args.hover_selector, rtt_ms=0
+                        ),
+                    }
+                    if args.rtt_ms > 0:
+                        ds_result["coldThrottled"] = measure_decl_snippet_cold_hover(
+                            browser, hover_url, args.hover_selector, rtt_ms=args.rtt_ms
+                        )
+                    ds_result["warm"] = measure_decl_snippet_warm_and_soak(
+                        browser, hover_url, args.hover_selector, args.hover_iterations, args.hover_soak
+                    )
+                    result["declSnippet"] = ds_result
             finally:
                 browser.close()
 
