@@ -38,7 +38,9 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     DocElabM (Option BlockOccurrence) := do
   if cfg.toNode.facet != "statement" then return none
   let label := LabelNameParsing.parse cfg.label
-  let some node ← Environment.getNodeInventory? label | return none
+  -- Placement only needs the authored attachment, even in a partially elaborated document.
+  let state := Informal.Environment.informalExt.getState (← getEnv)
+  let some node := state.inventory.get? label | return none
   if !nodeHasBlueprintAttributeAttachments node then return none
   let opts ← getOptions
   let sourceLocation :=

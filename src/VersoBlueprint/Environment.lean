@@ -229,10 +229,6 @@ structure State where
   authors : NameMap AuthorInfo := {}
   localAuthors : NameMap AuthorInfo := {}
   leanNameLabels : NameMap (Array Realizations.RealizationBase) := {}
-  /-- Whether `inferredUses` on `inventory` has been resolved against `leanNameLabels`. Derived, never exported. -/
-  autoDepsSynced : Bool := false
-  /-- Per-label set of Lean declaration names queried while deriving `inferredUses`. Derived, never exported. -/
-  autoDepsVisited : NameMap NameSet := {}
   importedConflicts : Array ImportedConflict := #[]
   importedConflictsReported : Bool := false
   /-- At most one directive can be open; nested declarations are rejected. -/
@@ -360,8 +356,7 @@ def State.addNode (state : State) (label : Label) (moduleName : Name)
 /-- Resolve every imported label against the complete decoded evidence set. -/
 def State.reassembleImported (state : State) : State := Id.run do
   let mut assembled := { state with
-    inventory := {}, leanNameLabels := {}, nextCount := 1
-    autoDepsSynced := false, autoDepsVisited := {} }
+    inventory := {}, leanNameLabels := {}, nextCount := 1 }
   let records := state.factRecords.reverse
   for (label, pending) in state.nodeRegistrations.toArray do
     match assembleNode label pending records with
@@ -569,122 +564,39 @@ private def hasErrorsSince [MonadLiftT CoreM m] (messageCount : Nat) : m Bool :=
   let messages := (← liftM Core.getMessageLog).reportedPlusUnreported
   return (messages.toArray.extract messageCount messages.size).any (·.severity == .error)
 
-/-- Derive effective `uses` and `planning` for every node with persisted
-`autoDeps` against the complete current `leanNameLabels`, without mutating the
-environment extension. -/
-def State.resolveAutoDepsM [Monad m] (checkSystem : m Unit) (env : Environment) (state : State) : m State := do
-  let attachmentsFor (decl : Name) : Array Realizations.RealizationBase :=
-    state.leanNameLabels.getD decl.eraseMacroScopes #[]
-  let mut inventory := state.inventory
-  let mut autoDepsVisited : NameMap NameSet := {}
-  for (label, node) in state.inventory.toArray do
-    if !node.autoDeps.isEmpty then
-      let resolved ←
-        DependencyAnalysis.resolveSpecsWithM checkSystem env attachmentsFor node.autoDeps
-      inventory := inventory.insert label { node with
-        uses := resolved.uses ++ node.authoredUses
-        planning := node.authoredPlanning ++ resolved.planning }
-      autoDepsVisited := autoDepsVisited.insert label resolved.queried
-  return { state with inventory, autoDepsVisited, autoDepsSynced := true }
+/-- Derive a view for a reader. Never publish inferred uses into the extension.
+A conflict with a derived edge can only be decided after all providers are known. -/
+private def resolveNode (env : Environment) (state : State) (label : Label) (node : NodeInventory) :
+    ExceptT Realizations.Diagnostic CoreM NodeInventory := do
+  if node.autoDeps.isEmpty then return node
+  let attachmentsFor (decl : Name) := state.leanNameLabels.getD decl.eraseMacroScopes #[]
+  let (derived, extraPlanning) ← DependencyAnalysis.resolveSpecs env attachmentsFor node.autoDeps
+  let (uses, conflicts) := (NodeAssembly.mergeUses label derived node.uses).run #[]
+  if let some message := conflicts[0]? then
+    throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.conflictingDependencyIntents, subject := label.toString, message }
+  let planning := node.planning ++ extraPlanning
+  unless extraPlanning.isEmpty do
+    if let some message := (NodeAssembly.contextIssues label node.sources planning)[0]? then
+      throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.sourceContextMismatch, subject := label.toString, message }
+  return { node with uses, planning, autoDeps := #[] }
 
-def State.resolveAutoDeps (env : Environment) (state : State) : State :=
-  Id.run <| state.resolveAutoDepsM (pure ()) env
-
-/-- Incrementally refresh derived automatic uses after committing `label`.
-On the first commit in a module (`!after.autoDepsSynced`), resolves every node
-with persisted `autoDeps` in a single pass; on subsequent commits, recomputes
-only `label` and nodes whose tracked dependency walk consulted a declaration
-whose attachment list changed. Rejects the commit if any derived automatic use
-conflicts with an equal-authority authored use. -/
-private def State.refreshAutoDepsAfterCommit (env : Environment) (before after : State)
-    (label : Label) (node : NodeInventory) : Except (Array String) (State × NodeInventory) := do
-  let attachmentsFor (decl : Name) : Array Realizations.RealizationBase :=
-    after.leanNameLabels.getD decl.eraseMacroScopes #[]
-  let changedDecls := (node.leanAttachments.map (·.1.eraseMacroScopes)).foldl (init := #[]) fun acc decl =>
-    if before.leanNameLabels.getD decl #[] != after.leanNameLabels.getD decl #[] && !acc.contains decl then
-      acc.push decl
-    else acc
-  let checkCommittedUses (targetNode : NodeInventory) (resolvedUses : Array Realizations.AuthoredUse) :
-      Except (Array String) (Array Realizations.AuthoredUse) :=
-    let previousAuthored := (before.inventory.get? label).map (·.authoredUses) |>.getD #[]
-    let incomingAuthored := targetNode.authoredUses.extract previousAuthored.size targetNode.authoredUses.size
-    let (_, conflicts) := (NodeAssembly.mergeUses label (previousAuthored ++ resolvedUses) incomingAuthored).run #[]
-    if conflicts.isEmpty then .ok (resolvedUses ++ targetNode.authoredUses) else .error conflicts
-  let checkAffectedUses (targetLabel : Label) (targetNode : NodeInventory)
-      (resolvedUses : Array Realizations.AuthoredUse) :
-      Except (Array String) (Array Realizations.AuthoredUse) :=
-    let (_, conflicts) := (NodeAssembly.mergeUses targetLabel targetNode.authoredUses resolvedUses).run #[]
-    if conflicts.isEmpty then .ok (resolvedUses ++ targetNode.authoredUses) else .error conflicts
-  if !after.autoDepsSynced then
-    let mut inventory := after.inventory
-    let mut autoDepsVisited : NameMap NameSet := {}
-    let mut committedNode := node
-    for (targetLabel, targetNode) in after.inventory.toArray do
-      if !targetNode.autoDeps.isEmpty then
-        let resolved :=
-          DependencyAnalysis.resolveSpecsWith env attachmentsFor targetNode.autoDeps
-        let uses ←
-          if targetLabel == label then
-            checkCommittedUses targetNode resolved.uses
-          else if !changedDecls.isEmpty && changedDecls.any resolved.queried.contains then
-            checkAffectedUses targetLabel targetNode resolved.uses
-          else
-            pure (resolved.uses ++ targetNode.authoredUses)
-        let updated := { targetNode with
-          uses
-          planning := targetNode.authoredPlanning ++ resolved.planning }
-        inventory := inventory.insert targetLabel updated
-        autoDepsVisited := autoDepsVisited.insert targetLabel resolved.queried
-        if targetLabel == label then
-          committedNode := updated
-      else if targetLabel == label then
-        let uses ← checkCommittedUses targetNode #[]
-        committedNode := { targetNode with uses }
-        inventory := inventory.insert label committedNode
-    return ({ after with inventory, autoDepsVisited, autoDepsSynced := true }, committedNode)
-  let mut inventory := after.inventory
-  let mut autoDepsVisited := after.autoDepsVisited
-  let mut committedNode := node
-  if !node.autoDeps.isEmpty then
-    let resolved :=
-      DependencyAnalysis.resolveSpecsWith env attachmentsFor node.autoDeps
-    let uses ← checkCommittedUses node resolved.uses
-    committedNode := { node with
-      uses
-      planning := node.authoredPlanning ++ resolved.planning }
-    inventory := inventory.insert label committedNode
-    autoDepsVisited := autoDepsVisited.insert label resolved.queried
-  else
-    let uses ← checkCommittedUses node #[]
-    committedNode := { node with uses }
-    inventory := inventory.insert label committedNode
-    autoDepsVisited := autoDepsVisited.erase label
-  if !changedDecls.isEmpty then
-    for (otherLabel, otherNode) in after.inventory.toArray do
-      if otherLabel != label && !otherNode.autoDeps.isEmpty then
-        let affected := match autoDepsVisited.get? otherLabel with
-          | some visited => changedDecls.any visited.contains
-          | none => true
-        if affected then
-          let resolved :=
-            DependencyAnalysis.resolveSpecsWith env attachmentsFor otherNode.autoDeps
-          let uses ← checkAffectedUses otherLabel otherNode resolved.uses
-          inventory := inventory.insert otherLabel { otherNode with
-            uses
-            planning := otherNode.authoredPlanning ++ resolved.planning }
-          autoDepsVisited := autoDepsVisited.insert otherLabel resolved.queried
-  return ({ after with inventory, autoDepsVisited, autoDepsSynced := true }, committedNode)
-
-/-- Read the Blueprint state with all persisted `autoDeps` resolved against the
-complete final association inventory, without mutating `informalExt`. Runs with
-Lean heartbeat/cancellation checks in `CoreM`. -/
-def resolvedState : CoreM State := do
+/-- Resolve a single capture against the complete index, preserving structured diagnostics. -/
+def resolveInventory : ExceptT Realizations.Diagnostic CoreM State := do
   let env ← getEnv
   let state := informalExt.getState env
-  if state.autoDepsSynced then
-    return state
-  else
-    state.resolveAutoDepsM (Core.checkSystem "Blueprint dependency inference") env
+  let mut inventory := state.inventory
+  for (label, node) in state.inventory.toArray do
+    unless node.autoDeps.isEmpty do
+      inventory := inventory.insert label (← resolveNode env state label node)
+  return { state with inventory }
+
+private def checkedView (action : ExceptT Realizations.Diagnostic CoreM α) : CoreM α := do
+  match ← action.run with
+  | .ok value => return value
+  | .error issue => throwError "{issue.code}: {issue.message}"
+
+/-- Complete inventory for readers without a capture snapshot. -/
+def resolvedState : CoreM State := checkedView resolveInventory
 
 /-- Publish a complete node registration, including the module catalog for an
 attribute. An attribute cannot publish after reporting a newly found import conflict. -/
@@ -702,13 +614,8 @@ private def commitContribution (label : Label) (contribution : SourceData.Regist
     if let some mayPublish := attributeGuard then
       unless ← mayPublish do return none
       state := state.recordAttributeLabel mainModule label
-    match State.refreshAutoDepsAfterCommit env before state label node with
-    | .ok (resolved, node) =>
-      modify fun _ => resolved
-      return some node
-    | .error reasons =>
-      for reason in reasons do logError reason
-      return none
+    modify fun _ => state
+    return some node
   | .error reasons =>
     for reason in reasons do logError reason
     return none
@@ -875,21 +782,12 @@ def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
     modify fun state =>
       { state with activeDirective := some { current with metadataUses := current.metadataUses.push useRef } }
 
-def getNodeInventory? (label : Label) : m (Option NodeInventory) := do
+/-- Resolve just one label when a reader does not need the whole project. -/
+def getNodeInventory? (label : Label) : CoreM (Option NodeInventory) := do
   let env ← getEnv
   let state := informalExt.getState env
-  match state.inventory.get? label with
-  | none => return none
-  | some node =>
-    if state.autoDepsSynced || node.autoDeps.isEmpty then
-      return some node
-    else
-      let attachmentsFor (decl : Name) : Array Realizations.RealizationBase :=
-        state.leanNameLabels.getD decl.eraseMacroScopes #[]
-      let resolved := DependencyAnalysis.resolveSpecsWith env attachmentsFor node.autoDeps
-      return some { node with
-        uses := resolved.uses ++ node.authoredUses
-        planning := node.authoredPlanning ++ resolved.planning }
+  let some node := state.inventory.get? label | return none
+  return some (← checkedView (resolveNode env state label node))
 
 def attachmentsForLeanDecl (decl : Name) : m (Array Realizations.RealizationBase) := do
   return (informalExt.getState (← getEnv)).leanNameLabels.getD decl.eraseMacroScopes #[]

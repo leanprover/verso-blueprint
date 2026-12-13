@@ -381,7 +381,7 @@ private def captureRaw (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
   | .error issues => throwError "Policy fixture rejected: {repr issues}"
 
 run_cmd liftTermElabM do
-  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
+  let raw := Capture.Raw.ofState (← Environment.resolvedState)
   let snapshot ← captureRaw { raw with optionPolicies := some #[policy] }
   let r := snapshot.registry
   for (label, roles, proofCoverage) in #[
@@ -482,7 +482,7 @@ run_cmd liftTermElabM do
 
 run_cmd liftTermElabM do
   let label := Name.mkSimple "policy-import-target"
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let some node := state.inventory.get? label | throwError "Missing fixture for capture planning"
   let sources : Array SourceData.SourceSelection := (Array.range 32).map fun idx =>
     let origin := Name.num `planEdition idx
@@ -561,7 +561,7 @@ def stagedImplWitness : Nat := 7
 -- so a narrow statement-only override can no longer suppress the statement obligation.
 run_cmd liftTermElabM do
   let label := Name.mkSimple "policy-import-target"
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let some targetNode := state.inventory.get? label | throwError "Missing policy-import-target fixture"
   let proseStmt := prose label `statement
   let leanStmt := native label `statement

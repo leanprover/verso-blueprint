@@ -912,18 +912,20 @@ Visited names prevent cycles and repeated helper expansion within each walk.
 There is no fixed hop limit; Lean's normal heartbeat/cancellation checks still
 apply. This is expression inspection, not reduction or execution of helper code.
 
-Automatic-dependency settings (`autoDeps`, `verso.blueprint.autoDeps.expandUntagged`,
-and attribute exclusions) are recorded when the attribute is applied or the
-corresponding document block is elaborated, and automatic edges are resolved
-against the complete Lean-to-Blueprint association inventory. Statement and
-proof automatic dependencies therefore do not depend on the order in which
-blocks, attributes, inline Lean fences, or imported modules attach Lean
-declarations to Blueprint labels: adding a later association updates affected
-automatic edges and replaces stale helper-expanded targets when an intermediate
-helper becomes associated. Enabling `autoDeps` in a consuming chapter, placing
-an imported node with `{blueprint_node}`, or including its module with
-`{includeBlueprintModule}` does not enable inference for an already-registered
-site whose own `autoDeps` setting was `false`.
+Each attribute, document block or inline Lean fence records its own `autoDeps`
+setting, helper expansion policy and exclusions. Capture resolves these inputs
+after all imports, using the complete set of associations. Moving a provider
+later in a file or into another imported module preserves the final dependencies.
+Individual inventory reads use the associations available at the time of the
+read. A conflict involving an inferred edge is reported when resolving the
+inventory or capturing the project.
+
+Enabling inference in an importing chapter, placing an imported node with
+`{blueprint_node}`, or including its module with `{includeBlueprintModule}`
+leaves an existing site's `autoDeps := false` setting intact. A declaration
+exclusion such as `-helper` has no effect if that declaration never receives
+a Blueprint association. Positive declaration references still require an
+association when authored.
 
 Lean associations are many-to-many. One Blueprint label may be associated with
 several Lean code items, and one Lean declaration may be associated with several
@@ -979,13 +981,8 @@ Blueprint nodes merely to expose their dependencies. Review inferred edges
 against the mathematical argument: elaborated terms can expose implicit
 dependencies and still omit mathematical motivation absent from the Lean terms.
 
-This traversal boundary follows LeanArchitect's helper expansion while keeping
-status checking separate. Rather than baking ephemeral edges during authoring
-elaboration, Blueprint persists each site's `autoDeps` specification (`autoDeps`,
-`expandUntagged`, and exclusions) and derives automatic edges against the
-complete Lean-to-Blueprint association inventory, so associations added later
-(within the same module or across imported modules) update affected automatic
-edges identically. Definitions retain body dependencies on the proof axis even
+This traversal follows LeanArchitect's helper expansion. Status checking
+remains separate. Definitions retain body dependencies on the proof axis even
 when they have no informal proof body.
 
 Migration from direct-only inference: existing `autoDeps := true` sites may gain

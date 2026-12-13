@@ -37,14 +37,22 @@ a filter on the result, not an instruction to expand that tagged declaration.
 | Expansion | `set_option verso.blueprint.autoDeps.expandUntagged false` selects direct-only inference; `true` follows all unassociated helpers. |
 | Boundary | Stop at any Lean-to-Blueprint association, whether created by an attribute, external-Lean statement, or inline code. |
 | Identity | Map each frontier declaration to every associated label; deduplicate and sort labels. |
-| Timing | Persist per-site `AutoDepSpec` (`base`, `decls`, `expandHelpers`, exclusions) at authoring elaboration and derive automatic edges against the complete association inventory (incrementally during elaboration and at capture/resolution across imports). |
+| Timing | Record per-site declarations, roles, options and exclusions at registration. Capture resolves all sites against the complete association index. Individual inventory reads resolve the requested label. |
 | Axes | Walk each declaration's type and body separately. The body of a proposition definition supplies its statement. A theorem's body supplies its proof. A data implementation owns both axes. |
 | Precedence | Preserve references on both axes when both apply. Apply additions and exclusions on their own axis. The merged relationship display prefers authored metadata on that axis. |
 | Status | Do not collect axioms as graph nodes or replace existing status analysis. |
 | Recursion | Iterative worklist, per-walk visited names, reserved root, and regular Lean interruption checks. |
-| Caching | No persisted frontier cache in `.olean`s: only `AutoDepSpec` is exported, and in-memory incremental refresh tracks the exact queried declaration names so later associations update affected frontiers immediately. |
+| Caching | Each walk keeps a local visited set. The extension stores no derived edges or invalidation index. Consumers with a snapshot reuse its selected uses. |
 
-Each walk keeps its own visited set. When the same theorem occurs in both the
+For Lean callers, `Environment.informalExt.getState` supplies authoring inputs.
+Use `Environment.getNodeInventory?` for one label or `Environment.resolvedState`
+for a complete inventory. Both run in `CoreM`. A command elaborator can call
+them with `liftCoreM`. Call `Environment.resolveInventory.run` to handle a
+structured diagnostic directly. Pass a resolved inventory to
+`Realizations.Capture.Raw.ofState`. The capture pipeline rejects pending
+inference inputs to prevent silently dropping dependencies.
+
+When the same theorem occurs in both the
 type and proof of a declaration, both walks reach it and the two uses select
 different target contracts. Grouped declarations keep their inferred source
 roles when their uses are collected under one label.
@@ -55,7 +63,7 @@ Unassociated axioms are terminal even if their types mention other declarations.
 The root's own type is always analyzed, including for an axiom root.
 
 Helper expansion uses the ordinary Boolean Lean option
-`verso.blueprint.autoDeps.expandUntagged`, read once per inferred root. Lean supplies its
+`verso.blueprint.autoDeps.expandUntagged`, recorded at the authoring site. Lean supplies its
 validation, command/section/namespace scoping, and document propagation. No
 custom syntax, configuration encoding, or persistent environment extension is
 needed. Unlike LeanArchitect's unconditional expansion, users may request

@@ -11,17 +11,14 @@ open Lean Verso Verso.Genre.Manual Informal
 namespace Verso.VersoBlueprintTests.BlueprintAutoDeps.OrderConsumerProvider
 
 def P : Prop := True
+@[blueprint "order.mod.root"]
 theorem rootLemma : P := True.intro
 theorem base : P := rootLemma
 theorem indirectHelper : P := base
 theorem consumer : P := base
 theorem indirectConsumer : P := indirectHelper
 
--- Only `root` is associated when this provider module elaborates.
--- `P` and `base` are attached later by `OrderLateProvider`.
-@[blueprint "order.mod.root"]
-theorem rootOwner : P := rootLemma
-
+-- The two downstream siblings attach P and base independently.
 @[blueprint "order.mod.attr_consumer" (autoDeps := true)]
 theorem attrConsumer : P := base
 
@@ -52,8 +49,7 @@ theorem excludedDeclProofConsumer : P := base
   (uses := [-P]) (proofUses := [-base])]
 theorem excludedDeclBothConsumer : P := base
 
--- Mixed explicit label + negative declaration before `P`/`base` are attached in
--- `OrderLateProvider`, plus site-scoped preservation across separate sites.
+-- Mixed explicit label + negative declaration before `P`/`base` are attached, plus site-scoped preservation across separate sites.
 @[blueprint "order.mod.mixed_stmt" (autoDeps := true)
   (uses := ["order.mod.p", -P])]
 theorem mixedStmtConsumer : P := base
@@ -100,6 +96,13 @@ Explicit proof use from a second site must survive the attribute site's `-base` 
 :::::::
 
 end Verso.VersoBlueprintTests.BlueprintAutoDeps.OrderConsumerProvider
+
+-- Before importing either sibling the only reachable provider is the helper.
+#eval show CoreM Unit from do
+  let some node ← Environment.getNodeInventory? (Name.mkSimple "order.mod.attr_consumer")
+    | throwError "Missing early consumer"
+  unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "order.mod.root"] do
+    throwError "The fixture must exercise replacement of a real helper dependency"
 
 -- Must not leak into downstream modules.
 set_option verso.blueprint.autoDeps.expandUntagged false

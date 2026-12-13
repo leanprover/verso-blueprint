@@ -19,15 +19,11 @@ This is not an admitted validation registry: source facts and rendered snapshots
 cannot establish proof completion. Destinations and scopes remain explicit. -/
 structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
-  /-- Effective node-level uses (derived automatic uses followed by explicit authored uses). -/
+  /-- The extension stores authored uses. A resolved view also includes inferred uses. -/
   uses : Array Realizations.AuthoredUse := #[]
-  /-- Explicit authored uses merged from registrations (preserved across automatic refreshes). -/
-  authoredUses : Array Realizations.AuthoredUse := #[]
+  /-- Pending per-site inputs, consumed when producing a resolved view. -/
   autoDeps : Array SourceData.AutoDepSpec := #[]
-  /-- Effective planning slots (explicit authored planning plus surviving dynamic proof planning). -/
   planning : Array (Realizations.RealizationKey × Realizations.Context) := #[]
-  /-- Explicit planning slots merged from registrations (preserved across automatic refreshes). -/
-  authoredPlanning : Array (Realizations.RealizationKey × Realizations.Context) := #[]
   nativeAssociations : Array SourceData.NativeAssociation := #[]
   /-- The module that introduced the label. An authored introduction takes precedence. -/
   ownerModule : Name := .anonymous

@@ -10,4 +10,5 @@ import VersoBlueprintTests.BlueprintAutoDeps.Preview
 import VersoBlueprintTests.BlueprintAutoDeps.HelperFrontier
 import VersoBlueprintTests.BlueprintAutoDeps.ExpansionPolicy
 import VersoBlueprintTests.BlueprintAutoDeps.OrderImportedOnly
+import VersoBlueprintTests.BlueprintAutoDeps.OrderReversed
 import VersoBlueprintTests.BlueprintAutoDeps.AuthoringOrder

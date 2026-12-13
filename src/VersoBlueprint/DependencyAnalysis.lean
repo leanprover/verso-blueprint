@@ -25,8 +25,7 @@ def infer (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := d
   let attachmentsFor (name : Name) : Array RealizationBase :=
     state.leanNameLabels.getD name.eraseMacroScopes #[]
   let expandHelpers := verso.blueprint.autoDeps.expandUntagged.get (← getOptions)
-  return (← inferWithM (Core.checkSystem "Blueprint dependency inference")
-    env attachmentsFor expandHelpers decl info).1
+  inferWith env attachmentsFor expandHelpers decl info
 
 def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
   let decl := decl.eraseMacroScopes
@@ -42,7 +41,7 @@ def inferDeclUses (base : RealizationBase) (decls : Array Name) : CoreM (Array A
   let expandHelpers := verso.blueprint.autoDeps.expandUntagged.get (← getOptions)
   let decls ← autoDepDecls decls
   let spec : SourceData.AutoDepSpec := { base, decls, expandHelpers }
-  return (inferSpecWith env attachmentsFor spec).1
+  return (← resolveSpecs env attachmentsFor #[spec]).1
 
 end DependencyAnalysis
 

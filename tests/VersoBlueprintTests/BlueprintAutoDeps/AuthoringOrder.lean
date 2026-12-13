@@ -215,7 +215,21 @@ theorem attrEarlyMixedStmt : P3 := base3
 theorem attrEarlyMixedProof : P3 := base3
 
 #eval show Elab.Term.TermElabM Unit from do
-  -- 1. Check `informalExt` inventory (`usesOn`) directly.
+  -- Registration never computes automatic edges, even when the provider is already known.
+  let raw := Environment.informalExt.getState (← getEnv)
+  for text in #["order.early.consumer", "order.late.consumer", "order.late.inline_consumer"] do
+    let some input := raw.inventory.get? (label text) | throwError "Missing raw {text}"
+    unless input.uses.isEmpty && !input.autoDeps.isEmpty do
+      throwError "Expected only inference inputs before resolution for {text}"
+  -- A direct caller of the pure capture API must not silently lose these edges.
+  let pending := Realizations.Capture.Raw.ofState raw
+  let early := label "order.early.consumer"
+  let plan := Realizations.Capture.plan { pending with nodes := pending.nodes.filter (·.1 == early) }
+  let .error #[issue] ← Realizations.Capture.observe plan
+    | throwError "Capture accepted an unresolved inventory"
+  unless issue.code == Realizations.DiagnosticCode.invalidNode && issue.subject == early.toString do
+    throwError "Unexpected diagnostic for unresolved inventory: {issue.message}"
+  -- 1. Check effective uses through the individual inventory reader.
   let expected : Array ExpectedUses := #[
     { labelText := "order.early.consumer",
       statement := #[useRef "order.early.p" .automatic],
@@ -305,9 +319,22 @@ private def impls : Genre.Manual.ExtensionImpls := extension_impls%
   checkPreview lateFiles "order.late.consumer" "order.late.p" "order.late.base"
   checkPreview lateFiles "order.late.inline_consumer" "order.late.p" "order.late.base"
 
+-- Reads must respect cancellation even when the module has local registrations.
+#eval show CoreM Unit from do
+  let token ← IO.CancelToken.new
+  token.set
+  let context : Core.Context ← read
+  let state : Core.State ← get
+  let lookup := Environment.getNodeInventory? (label "order.late.consumer")
+  let result ← liftM <| (lookup.run' { context with cancelTk? := some token } state).toBaseIO
+  let .error error := result | throwError "Cancelled inference returned a node"
+  unless error.isInterrupt do throwError "Expected a cancellation exception"
+  let some node ← lookup | throwError "Failed to retry the interrupted read"
+  unless !node.uses.isEmpty do throwError "Interrupted resolution lost dependencies"
+
 -- 6. Replacing a stale automatic edge (`root` -> `base`) must not cause a false
 --    conflict with an authored `.automatic` `.technical` use on the replaced `root`
---    target, whereas a genuine late `.automatic` conflict must be rejected atomically.
+--    target, whereas a genuine conflict must fail resolution and capture.
 def conflictP : Prop := True
 @[blueprint "order.stale_conflict.root"]
 theorem staleConflictRoot : conflictP := True.intro
@@ -324,27 +351,28 @@ attribute [blueprint "order.stale_conflict.base"] staleConflictBase
 #eval show CoreM Unit from do
   let label := Name.mkSimple "order.stale_conflict.consumer"
   let project ← Environment.sourceProject
-  let some node ← Environment.contribute label {
+  let some _ ← Environment.contribute label {
     uses := #[{
       source := ⟨label, project, `lean, `proof⟩
       target := .reachedBase ⟨Name.mkSimple "order.stale_conflict.root", project, `lean⟩ .complete
       origin := .automatic
       intent := .technical }] }
     | throwError "Explicit automatic edge on replaced stale target was falsely rejected"
+  let some node ← Environment.getNodeInventory? label | throwError "Missing consumer"
   let proofSummary := useRefSummary (node.usesOn `proof)
   unless proofSummary == #[
       useRef "order.stale_conflict.base" .automatic .regular,
       useRef "order.stale_conflict.root" .automatic .technical] do
     throwError "Unexpected proof uses after stale edge replacement: {summaryString proofSummary}"
 
--- Conversely, a genuine late attachment that introduces a conflicting equal-authority
--- `.automatic` edge against an existing `.automatic` `.technical` use on the same target
--- must reject the late commit atomically.
+-- An equal-authority conflict is only meaningful after all associations are known.
 theorem lateConflictTarget : True := True.intro
 @[blueprint "order.late_conflict.consumer" (autoDeps := true)]
 theorem lateConflictConsumer : True := lateConflictTarget
 
-#eval show CoreM Unit from do
+attribute [blueprint "order.late_conflict.target"] lateConflictTarget
+
+#eval show Elab.Term.TermElabM Unit from withoutModifyingEnv do
   let consumerLabel := Name.mkSimple "order.late_conflict.consumer"
   let targetLabel := Name.mkSimple "order.late_conflict.target"
   let project ← Environment.sourceProject
@@ -356,13 +384,13 @@ theorem lateConflictConsumer : True := lateConflictTarget
       intent := .technical }] }
     | throwError "Failed to seed technical automatic edge for late-conflict test"
 
-/-- error: Label «order.late_conflict.consumer» declares conflicting proof dependency intents for '«order.late_conflict.target»' (automatic): existing 'technical', new 'regular' -/
-#guard_msgs in
-attribute [blueprint "order.late_conflict.target"] lateConflictTarget
-
-#eval show CoreM Unit from do
-  let st := Environment.informalExt.getState (← getEnv)
-  unless (st.inventory.get? (Name.mkSimple "order.late_conflict.target")).isNone do
-    throwError "Rejected late attachment leaked into inventory"
+  let .error issue ← Environment.resolveInventory.run
+    | throwError "Conflicting inventory was presented as settled"
+  unless issue.code == Realizations.DiagnosticCode.conflictingDependencyIntents &&
+      issue.subject == consumerLabel.toString do
+    throwError "Unexpected inventory error {issue.message}"
+  let .error issues ← Realizations.Capture.capture
+    | throwError "Capture accepted conflicting dependency intents"
+  unless issues == #[issue] do throwError "Capture and inventory disagree on the conflict"
 
 end Verso.VersoBlueprintTests.BlueprintAutoDeps.AuthoringOrder

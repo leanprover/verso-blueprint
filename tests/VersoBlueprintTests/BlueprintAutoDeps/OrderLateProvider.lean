@@ -12,7 +12,7 @@ namespace Verso.VersoBlueprintTests.BlueprintAutoDeps.OrderLateProvider
 
 open OrderConsumerProvider
 
--- Attach `P` and `base` via directives in a separate downstream module,
+-- Attach `base` via a directive in a separate downstream module,
 -- after `OrderConsumerProvider` was already compiled into its `.olean`.
 @[blueprint "order.mod.manual_extra"]
 theorem manualExtra : True := True.intro
@@ -21,10 +21,6 @@ set_option doc.verso true
 
 #docs (Genre.Manual) orderLateDoc "Late Providers" :=
 :::::::
-:::definition "order.mod.p" (lean := "OrderConsumerProvider.P")
-Late directive association for `P`.
-:::
-
 :::theorem "order.mod.base" (lean := "OrderConsumerProvider.base")
 Late directive association for `base`.
 :::

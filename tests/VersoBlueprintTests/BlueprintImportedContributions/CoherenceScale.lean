@@ -9,7 +9,7 @@ run_cmd do
   for i in [:200] do
     let label := Name.num `coherence_scale i
     let declaration := Name.num `coherence_decl i
-    let some node ← Environment.getNodeInventory? label
+    let some node ← Lean.Elab.Command.liftCoreM <| Environment.getNodeInventory? label
       | throwError "Scale import omitted an accepted label"
     unless node.leanDecls == #[declaration] &&
         (← Environment.attachmentsForLeanDecl declaration).map (·.node) == #[label] do

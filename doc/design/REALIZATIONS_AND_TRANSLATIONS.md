@@ -197,10 +197,12 @@ Ordinary chapter `(lean := ...)` directives register the declaration name,
 kind, owning source, ranges, and display snippet without inspecting the proof
 dependencies. Declaration previews before the project capture show `awaiting
 capture`. The generator uses each declaration's current native check for the
-panel and code preview. Authored uses and optional `autoDeps` inference still
-run during registration. A name that did not resolve at its authoring site
-remains missing for that attachment, even if a later declaration or another
-node uses the same spelling.
+panel and code preview. Registration records authored uses and per-site
+`autoDeps` inputs. Capture resolves the automatic dependencies after imports.
+Individual inventory reads resolve the requested label against the currently
+available associations. A name that did not resolve at its authoring site remains
+missing for that attachment, even if a later declaration or another node uses
+the same spelling.
 
 Explicit contracts and review inputs use `Realizations.Authoring`:
 

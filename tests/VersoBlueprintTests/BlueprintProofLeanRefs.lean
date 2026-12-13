@@ -155,7 +155,7 @@ This imported statement association also has a proof-facet occurrence.
 
 /- Both facets contribute to node membership, dependency inference, and source inventory. -/
 #eval show CoreM Unit from do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let some node := state.inventory.get? (Name.mkSimple "proof.references")
     | throwError "Missing proof-reference node"
   unless (node.nativeRefsOn `statement).map (·.canonical) == #[`Nat.add_assoc] &&
@@ -165,7 +165,7 @@ This imported statement association also has a proof-facet occurrence.
     throwError "Proof declarations were excluded from node membership"
   unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.without.references"] &&
       (node.usesOn `statement).isEmpty do
-    throwError "Proof attachments changed authored dependency axes"
+    throwError "Expected both proof providers and no statement dependency"
   unless (state.leanNameLabels.getD `Nat.add_comm #[]).map (·.node) ==
       #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.references"] do
     throwError "Proof declarations were excluded from the accepted index"
