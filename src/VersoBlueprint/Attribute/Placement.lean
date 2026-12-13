@@ -45,8 +45,10 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     match ← Data.SourceLocation.ofSyntax? (← getRef) with
     | some location => Data.SourceLocationResult.found location
     | none => Data.SourceLocationResult.unavailable s!"placement source location unavailable for {label}"
+  let mainMod ← getMainModule
+  let sourceModule? := if mainMod.isAnonymous then none else some mainMod
   return some {
-    label, sourceLocation
+    label, sourceLocation, sourceModule?
     role := .defaultPlacement
     foldProofBlock := verso.blueprint.foldProofBlocks.get opts
     foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts

@@ -59,6 +59,10 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
             normalized,
         )
         self.assertIn(
+            'input_file lakeConfigReader where path := "src/VersoBlueprint/LakeWorkspace/ReadConfig.lean" text := true',
+            normalized,
+        )
+        self.assertIn(
             'input_file blueprintMathJs where path := "static-web/math.js" text := true',
             normalized,
         )
@@ -70,7 +74,7 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
             "@[default_target]", 1
         )[0]
         self.assertIn(
-            "needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs]",
+            "needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]",
             library,
         )
 

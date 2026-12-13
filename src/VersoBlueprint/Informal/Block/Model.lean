@@ -141,6 +141,8 @@ structure InlineCodeData extends LiterateDeclarations where
   /-- Source-module and source-position identity of this code block. -/
   blockId : Name
   label : Data.Label
+  /-- Owning Lean module that elaborated this inline code block. -/
+  sourceModule? : Option Name := none
   foldCodeBlock : Bool := false
   foldProofs : Bool := true
 deriving Repr, Inhabited, FromJson, ToJson, Quote
@@ -296,6 +298,8 @@ structure BlockPresentation where
   /-- Source location for this rendered occurrence, ordinarily the user-written label token. -/
   sourceLocation : Data.SourceLocationResult :=
     Data.SourceLocationResult.unavailable "label source location unavailable"
+  /-- Owning Lean module that elaborated this document occurrence. -/
+  sourceModule? : Option Name := none
   foldProofBlock : Bool := false
   foldCodeBlock : Bool := false
   /-- Relation popups open on hover rather than on click

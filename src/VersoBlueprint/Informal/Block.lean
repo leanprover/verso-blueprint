@@ -294,11 +294,14 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
       if isProof then .proof
       else if !hasAuthoredBody && cfg.leanDocstring.isSome then .adoptedStatement
       else .authoredStatement
+    let mainMod ← getMainModule
+    let sourceModule? := if mainMod.isAnonymous then none else some mainMod
     let data : BlockOccurrence := {
       role
       sourceRef
       label
       sourceLocation
+      sourceModule?
       foldProofBlock := verso.blueprint.foldProofBlocks.get opts
       foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
       relationPanelsOpenOnHover := verso.blueprint.relationPanels.openOnHover.get opts

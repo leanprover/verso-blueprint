@@ -18,6 +18,11 @@ input_dir embeddedBlueprintAssets where
   text := true
   filter := .extension <| .mem #["css", "js", "mjs"]
 
+-- Run this reader with the toolchain's Lake library loaded before Lean starts.
+input_file lakeConfigReader where
+  path := "src/VersoBlueprint/LakeWorkspace/ReadConfig.lean"
+  text := true
+
 input_file blueprintMathJs where
   path := "static-web/math.js"
   text := true
@@ -97,7 +102,7 @@ lean_lib VersoBlueprint where
   srcDir := "src"
   roots := #[`VersoBlueprint]
   precompileModules := true
-  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs]
+  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]
 
 -- Lake resolves overlapping module roots in reverse declaration order. Keep
 -- this pure owner after the main library so VIR never imports its shared binary.

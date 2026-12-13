@@ -271,6 +271,7 @@ def resolveCanonical (state : TraverseState) (node : Informal.RenderNode) : Info
   | none => data
   | some occurrence => { data with
       sourceLocation := occurrence.sourceLocation
+      sourceModule? := occurrence.sourceModule?
       sourceRef := occurrence.sourceRef }
 
 /-- Rendering metadata is available even before this node has a document occurrence. -/
