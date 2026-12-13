@@ -146,41 +146,65 @@ private def resolveManualTargets (base : Realizations.RealizationBase) (currentD
       return bases.map fun target => .reachedBase target demand
   return Realizations.canonical selected
 
-private def allowsDependency (base : Realizations.RealizationBase)
-    (excluded : Array Realizations.AuthoredTarget) (target : Realizations.AuthoredTarget) : Bool :=
-  let reached := match target with
-    | .bare label _ => { base with node := label }
-    | .reachedBase target _ => target
-    | .exact key => key.base
-  reached != base && !excluded.any fun exclusion =>
-    match exclusion with
-    | .bare label _ => label == reached.node
-    | .reachedBase target _ => target == reached
-    | .exact key => key.base == reached
+private def splitExclusions (targets : Array AutoDepTarget) : Array Name × Array Name :=
+  targets.foldl (init := (#[], #[])) fun (labels, decls) target =>
+    match target with
+    | .label label =>
+      (if labels.contains label then labels else labels.push label, decls)
+    | .decl decl =>
+      let decl := decl.eraseMacroScopes
+      (labels, if decls.contains decl then decls else decls.push decl)
 
-private def resolveAutoDeps (decl : Name) (base : Realizations.RealizationBase)
+private def resolveAttributeDeps (decl : Name) (base : Realizations.RealizationBase)
+    (context : Realizations.Context)
     (roles : Array Validation.NativeLean.NativeRole) (cfg : BlueprintAttrConfig)
-    (docstring : Option (Name × Array Data.UseRef)) : CoreM (Array Realizations.AuthoredUse) := do
-  let inferred ←
-    if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-      DependencyAnalysis.inferDeclUses base #[decl]
-    else pure #[]
-  let statementExclusions ← resolveManualTargets base decl .statement cfg.uses.exclude
-  let proofExclusions ← resolveManualTargets base decl .complete cfg.proofUses.exclude
+    (docstring : Option (Name × Array Data.UseRef)) :
+    CoreM (Array Realizations.AuthoredUse × Array SourceData.AutoDepSpec) := do
+  let opts ← getOptions
+  let autoDepsEnabled := DependencyAnalysis.enabled opts cfg.autoDeps
+  let (excludedStatementLabels, excludedStatementDecls) := splitExclusions cfg.uses.exclude
+  let (excludedProofLabels, excludedProofDecls) := splitExclusions cfg.proofUses.exclude
   let statement ← resolveManualTargets base decl .statement cfg.uses.add
   let proof ← resolveManualTargets base decl .complete cfg.proofUses.add
-  let configured (role : Name) (targets excluded : Array Realizations.AuthoredTarget) :=
-    (targets.filter (allowsDependency base excluded)).map fun target =>
+  let statementLabelExclusions := excludedStatementLabels.map (Realizations.AuthoredTarget.bare · .statement)
+  let proofLabelExclusions := excludedProofLabels.map (Realizations.AuthoredTarget.bare · .complete)
+  let configured (role : Name) (targets labelExcluded : Array Realizations.AuthoredTarget) :=
+    (targets.filter (SourceData.allowsDependency base labelExcluded)).map fun target =>
       { source := base.keyFor role, target : Realizations.AuthoredUse }
   let bodyRole := Validation.NativeLean.roleForAxis roles `proof
   let proofRole := if bodyRole == .statement then `proof else bodyRole.toName
-  let inferred := inferred.filter fun use =>
-    allowsDependency base (if use.sourceAxis == `proof then proofExclusions else statementExclusions) use.target
   let docs := docstring.toArray.flatMap fun (format, references) =>
     let source := ({ base with format := Realizations.docstringFormat format }).keyFor `statement
-    (SourceData.usesFor source .statement references).filter (allowsDependency base statementExclusions ·.target)
-  return inferred ++ configured `statement statement statementExclusions ++
-    configured proofRole proof proofExclusions ++ docs
+    (SourceData.usesFor source .statement references).filter
+      (SourceData.allowsDependency base statementLabelExclusions ·.target)
+  let statementUses := configured `statement statement statementLabelExclusions ++ docs
+  let proofUses := configured proofRole proof proofLabelExclusions
+  let staticStatement := if excludedStatementDecls.isEmpty then statementUses else #[]
+  let staticProof := if excludedProofDecls.isEmpty then proofUses else #[]
+  let dynamicStatement := if excludedStatementDecls.isEmpty then #[] else statementUses
+  let dynamicProof := if excludedProofDecls.isEmpty then #[] else proofUses
+  let staticUses := staticStatement ++ staticProof
+  let dynamicUses := dynamicStatement ++ dynamicProof
+  let inferredDecls : Array SourceData.AutoDepDecl :=
+    if autoDepsEnabled then #[{ name := decl, bodyRole := bodyRole.toName }] else #[]
+  let autoDeps : Array SourceData.AutoDepSpec :=
+    if !inferredDecls.isEmpty || !dynamicUses.isEmpty then
+      let proofPlanning? :=
+        if !roles.contains .proof && dynamicProof.any (fun use => use.source == base.keyFor `proof) then
+          some context
+        else none
+      #[{
+        base
+        decls := inferredDecls
+        expandHelpers := DependencyAnalysis.verso.blueprint.autoDeps.expandUntagged.get opts
+        authoredUses := dynamicUses
+        proofPlanning?
+        excludedStatementLabels := if inferredDecls.isEmpty then #[] else excludedStatementLabels
+        excludedProofLabels := if inferredDecls.isEmpty then #[] else excludedProofLabels
+        excludedStatementDecls := if inferredDecls.isEmpty && dynamicStatement.isEmpty then #[] else excludedStatementDecls
+        excludedProofDecls := if inferredDecls.isEmpty && dynamicProof.isEmpty then #[] else excludedProofDecls }]
+    else #[]
+  return (staticUses, autoDeps)
 
 private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref : Syntax) : CoreM Unit := do
   let decl := decl.eraseMacroScopes
@@ -197,7 +221,7 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
     else none
   let (base, context) ← Environment.nativeOwner label decl
   let roles ← Validation.NativeLean.declarationRoles info
-  let deps ← resolveAutoDeps decl base roles cfg docstring
+  let (manualUses, autoDeps) ← resolveAttributeDeps decl base context roles cfg docstring
   let opts ← getOptions
   let extRef ←
     registerExternalRefAtCurrentDir opts (Data.ExternalRef.ofName decl .blueprintAttr)
@@ -225,9 +249,10 @@ private def registerBlueprintDecl (decl : Name) (cfg : BlueprintAttrConfig) (ref
   discard <| Environment.contributeAttribute fact {
     introduces := true
     sources
-    planning := if deps.any (fun use => use.source == base.keyFor `proof) && !roles.contains .proof then
+    planning := if manualUses.any (fun use => use.source == base.keyFor `proof) && !roles.contains .proof then
       #[⟨base.keyFor `proof, context⟩] else #[]
-    uses := deps }
+    uses := manualUses
+    autoDeps }
   Data.NodeInfo.save ref label (decl? := some decl)
 
 open Lean in

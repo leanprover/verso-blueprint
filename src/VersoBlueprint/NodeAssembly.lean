@@ -69,6 +69,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
     sources := sources.push source
   let uses ← mergeUses label node.uses incoming.uses
+  let autoDeps := node.autoDeps ++ incoming.autoDeps
   let planning := node.planning ++ incoming.planning
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
@@ -86,7 +87,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, uses, planning, parent, owner, effort, prUrl, issueUrl
+    sources, uses, autoDeps, planning, parent, owner, effort, prUrl, issueUrl
     tags := incoming.tags.foldl pushUnique node.tags
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 
@@ -104,6 +105,9 @@ def registrationIssues (label : Label) (incoming : SourceData.Registration) : Ar
   for use in incoming.uses do
     if !SourceData.validUse label use then
       errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve an exact source and valid target"
+  for spec in incoming.autoDeps do
+    if !spec.valid label then
+      errors := errors.push s!"Label {label}: invalid-auto-deps: Automatic dependency specification must preserve its enclosing concept and valid targets"
   return errors
 
 end Informal.NodeAssembly
@@ -267,18 +271,13 @@ def defaultDocstringIssues (label : Label) (node : NodeInventory) : Array Realiz
 def defaultProseIssues (label : Label) (node : NodeInventory) : Array Realizations.Diagnostic :=
   defaultAuthoredProseIssues label node ++ defaultDocstringIssues label node
 
-/-- Raw keyed destination checks shared by local planning and complete import
-reassembly. They do not establish composed membership or native-name stability. -/
-def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration)
-    (records : List Record) (_complete : Bool := true) : Array String := Id.run do
-  let records := (recordsFor label records).toArray
-  let mut issues := records.flatMap fun record =>
-    record.nativeAssociations.flatMap fun association =>
-      (association.rawIssues label).map fun issue =>
-        s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
-  let sources := payloads.flatMap (·.sources)
+/-- Shared by registration checks and late planning slots from declaration exclusions. -/
+def contextIssues (label : Label) (sources : Array SourceData.SourceSelection)
+    (planning : Array (Realizations.RealizationKey × Realizations.Context))
+    (records : Array Record := #[]) : Array String := Id.run do
+  let mut issues := #[]
   let mut sourceContexts : Std.HashMap (Realizations.RealizationBase × Name) Realizations.Context := {}
-  for (key, context) in payloads.flatMap (·.planning) do
+  for (key, context) in planning do
     let slot := (key.base, key.role)
     if (sourceContexts[slot]?).any (· != context) then
       issues := issues.push s!"Label {label}: source-context-mismatch: Planning source '{key.address}' has conflicting contexts"
@@ -306,6 +305,17 @@ def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registr
       else
         nativeContexts := nativeContexts.insert association.realization association.context
   return issues
+
+/-- Raw keyed destination checks shared by local planning and complete import
+reassembly. They do not establish composed membership or native-name stability. -/
+def sourceDestinationIssues (label : Label) (payloads : Array SourceData.Registration)
+    (records : List Record) (_complete : Bool := true) : Array String := Id.run do
+  let records := (recordsFor label records).toArray
+  let issues := records.flatMap fun record =>
+    record.nativeAssociations.flatMap fun association =>
+      (association.rawIssues label).map fun issue =>
+        s!"Label {label}: {issue.code}: {issue.message} ({issue.subject})"
+  return issues ++ contextIssues label (payloads.flatMap (·.sources)) (payloads.flatMap (·.planning)) records
 
 /-- Check every selected name without rewriting retained source evidence.
 A second erasure must not move the declaration key normalized by display/indexing. -/

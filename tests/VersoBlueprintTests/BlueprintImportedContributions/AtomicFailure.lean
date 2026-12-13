@@ -182,12 +182,10 @@ run_cmd do
 
 -- Standalone producers must agree with the accepted registry, even during recovery.
 run_cmd do
+  -- A conflicting native source context is known at registration time.
   discard <| Environment.contribute `atomic_standalone {
-    uses := #[{
-      source := ⟨`atomic_standalone, `blueprintFixtures, `lean, `proof⟩
-      target := .reachedBase ⟨`atomic_dependency, `blueprintFixtures, `lean⟩ .complete
-      origin := .automatic
-      intent := .technical }] }
+    sources := #[BlueprintNativeFixture.source `atomic_standalone `blueprintFixtures none `lean
+      (.leanInline {}) (project := `otherProject)] }
   discard <| Environment.contribute `atomic_standalone_markup {
     introduces := true
     sources := #[← liftCoreM <| Environment.sourceAt `atomic_standalone_markup `blueprintFixtures.default (some `statement) none `markdown
@@ -199,13 +197,13 @@ run_cmd do
 
 -- Attribute registration must not publish a module-catalog entry when its
 -- contribution is rejected. The shared checker also covers declaration indexes.
-/-- error: Label atomic_standalone declares conflicting proof dependency intents for 'atomic_dependency' (automatic): existing 'technical', new 'regular' -/
+/-- error: Label atomic_standalone: source-context-mismatch: Native realization 'atomic_standalone/blueprintFixtures/lean' has conflicting source contexts -/
 #guard_msgs in
 #check_blueprint_atomic
 @[blueprint "atomic_standalone" (autoDeps := true)]
 theorem rejectedAttributeWitness : True := atomicDependency
 
-/-- error: Label atomic_standalone declares conflicting proof dependency intents for 'atomic_dependency' (automatic): existing 'technical', new 'regular' -/
+/-- error: Label atomic_standalone: source-context-mismatch: Native realization 'atomic_standalone/blueprintFixtures/lean' has conflicting source contexts -/
 #guard_msgs in
 #check_blueprint_atomic
 #docs (Manual) rejectedStandaloneCode "Rejected standalone code" :=
@@ -333,7 +331,7 @@ Manual external-code authoring retains the same authority evidence.
 :::
 :::::::
 
-run_cmd do
+run_cmd liftCoreM do
   for label in #[`attr_authorities, `manual_authorities] do
     let some node ← Environment.getNodeInventory? label | throwError "Missing node"
     let statementUses := (node.uses.filter (·.sourceAxis == `statement)).map (·.reference)
@@ -345,25 +343,23 @@ run_cmd do
         node.usesOn `statement == #[{ label := `atomic_type }] do
       throwError "Normalization erased authority evidence or retained equal duplicates"
 
-/-- error: Label attr_authorities declares conflicting statement dependency intents for 'atomic_type' (automatic): existing 'regular', new 'technical' -/
-#guard_msgs in
-#check_blueprint_atomic
-run_cmd discard <| Environment.contribute `attr_authorities {
-  uses := #[{
-    source := ⟨`attr_authorities, `blueprintFixtures, `lean, `statement⟩
-    target := .reachedBase ⟨`atomic_type, `blueprintFixtures, `lean⟩ .statement
-    origin := .automatic
-    intent := .technical }] }
-
-/-- error: Label manual_authorities declares conflicting statement dependency intents for 'atomic_type' (automatic): existing 'regular', new 'technical' -/
-#guard_msgs in
-#check_blueprint_atomic
-run_cmd discard <| Environment.contribute `manual_authorities {
-  uses := #[{
-    source := ⟨`manual_authorities, `blueprintFixtures, `lean, `statement⟩
-    target := .reachedBase ⟨`atomic_type, `blueprintFixtures, `lean⟩ .statement
-    origin := .automatic
-    intent := .technical }] }
+-- Manual precedence must not hide a conflict between automatic declarations.
+-- Each derived edge is checked against the complete index, including late providers.
+#eval show Elab.Term.TermElabM Unit from do
+  for label in #[`attr_authorities, `manual_authorities] do
+    withoutModifyingEnv do
+      let some _ ← Environment.contribute label {
+        uses := #[{
+          source := ⟨label, `blueprintFixtures, `lean, `statement⟩
+          target := .reachedBase ⟨`atomic_type, `blueprintFixtures, `lean⟩ .statement
+          origin := .automatic
+          intent := .technical }] }
+        | throwError "Registration rejected an intent before resolving dependencies"
+      let .error issue ← Environment.resolveInventory.run
+        | throwError "Manual precedence hid an automatic conflict for {label}"
+      unless issue.code == Realizations.DiagnosticCode.conflictingDependencyIntents &&
+          issue.subject == label.toString do
+        throwError "Unexpected conflict for {label}: {issue.message}"
 
 -- A failed standalone fence leaves all Blueprint stores as they were, even
 -- when an earlier recovered Lean command ran the Blueprint attribute.

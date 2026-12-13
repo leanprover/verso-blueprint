@@ -1,0 +1,192 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+
+import Lean
+import VersoBlueprint.SourceData
+import VersoBlueprint.Validation.Lean
+
+/-!
+Core automatic dependency inference for Verso Blueprint.
+
+Walks compiled declaration types and bodies through unassociated helpers,
+stopping at the first Blueprint-associated declarations on each path. Helper
+expansion is enabled by default and can be disabled for direct-only inference.
+Capture and individual inventory reads use the same interruptible walk.
+-/
+
+namespace Informal
+
+open Lean Realizations
+
+namespace DependencyAnalysis
+
+register_option verso.blueprint.autoDeps : Bool := {
+  defValue := false
+  descr := "Infer Blueprint dependencies by default, using the configured helper expansion policy"
+}
+
+register_option verso.blueprint.autoDeps.expandUntagged : Bool := {
+  defValue := true
+  descr := "Infer dependencies through Lean declarations without Blueprint associations, stopping at associated declarations; false inspects direct references only. Requires autoDeps to be enabled."
+}
+
+/-- Blueprint attachments reached from the type and value of one compiled declaration,
+before assigning a source realization or a target requirement. -/
+structure DeclarationReferences where
+  type : Array RealizationBase := #[]
+  body : Array RealizationBase := #[]
+deriving Inhabited, Repr
+
+def enabled (opts : Options) (local? : Option Bool) : Bool :=
+  local?.getD (verso.blueprint.autoDeps.get opts)
+
+/-- Determine the immutable body-owner role for one compiled declaration at
+registration time. -/
+def bodyOwnerRole (info : ConstantInfo) : CoreM Name := do
+  let roles ← Validation.NativeLean.declarationRoles info
+  return (Validation.NativeLean.roleForAxis roles `proof).toName
+
+/-- Resolve a list of Lean declaration names into persisted `AutoDepDecl` entries
+with their immutable body-owner roles. -/
+def autoDepDecls (decls : Array Name) : CoreM (Array SourceData.AutoDepDecl) := do
+  let env ← getEnv
+  decls.filterMapM fun decl => do
+    let name := decl.eraseMacroScopes
+    match env.find? name with
+    | some info =>
+      let bodyRole ← bodyOwnerRole info
+      return some { name, bodyRole }
+    | none => return none
+
+private def bodyConstants (info : ConstantInfo) : Array Name :=
+  match info with
+  | .defnInfo info => info.value.getUsedConstants
+  | .thmInfo info => info.value.getUsedConstants
+  | .opaqueInfo info => info.value.getUsedConstants
+  | .ctorInfo info => info.type.getUsedConstants
+  | .recInfo info => info.type.getUsedConstants
+  | .inductInfo info => info.ctors.toArray
+  | .axiomInfo _ | .quotInfo _ => #[]
+
+/-- Constructor types are the root inductive's own body, not helper expansion.
+Keep direct-only inference for inductive roots while respecting any explicit
+constructor associations supplied through the contribution API. -/
+private def rootBodyConstants (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+    (info : ConstantInfo) : Array Name := Id.run do
+  let .inductInfo info := info | return bodyConstants info
+  let mut constants := #[]
+  for ctor in info.ctors do
+    let ctorName := ctor.eraseMacroScopes
+    if !(attachmentsFor ctorName).isEmpty then
+      constants := constants.push ctorName
+    else if let some ctorInfo := env.find? ctor then
+      constants := constants ++ ctorInfo.type.getUsedConstants
+  return constants
+
+/--
+The Blueprint frontier of a declaration graph, following LeanArchitect's
+`CollectUsed` boundary: associated declarations and unassociated axioms are
+leaves. The frontier retains each reached attachment's origin.
+An explicit worklist avoids recursion-depth limits on long helper chains.
+The root is reserved to prevent self references crossing axes.
+-/
+private def frontierAttachments
+    (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+    (root : Name) (seeds : Array Name) (expandHelpers : Bool) :
+    CoreM (Array RealizationBase) := do
+  let rootName := root.eraseMacroScopes
+  let mut pending := seeds
+  let mut visited : NameSet := ({} : NameSet).insert rootName
+  let mut attachments : Std.HashSet RealizationBase := {}
+  while !pending.isEmpty do
+    Core.checkSystem "Blueprint dependency inference"
+    let decl := pending.back!.eraseMacroScopes
+    pending := pending.pop
+    if visited.contains decl then
+      continue
+    visited := visited.insert decl
+    let associated := attachmentsFor decl
+    if !associated.isEmpty then
+      for base in associated do
+        attachments := attachments.insert base
+      continue
+    if !expandHelpers then
+      continue
+    match env.find? decl with
+    | none | some (.axiomInfo _) | some (.quotInfo _) => pure ()
+    | some info =>
+      pending := pending ++ info.type.getUsedConstants ++ bodyConstants info
+  return canonical attachments.toArray
+
+/-- Infer references using the complete association index supplied by the caller. -/
+def inferWith (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+    (expandHelpers : Bool) (decl : Name) (info : ConstantInfo) : CoreM DeclarationReferences := do
+  let walk := frontierAttachments env attachmentsFor decl
+  let type ← walk info.type.getUsedConstants expandHelpers
+  let body ← walk (rootBodyConstants env attachmentsFor info) expandHelpers
+  return { type, body }
+
+/-- Resolve exclusions at the same time and against the same associations as positive uses. -/
+private def resolveSpecExclusions (attachmentsFor : Name → Array RealizationBase)
+    (spec : SourceData.AutoDepSpec) : Array AuthoredTarget × Array AuthoredTarget := Id.run do
+  let mut stmtExcl := spec.excludedStatementLabels.map (AuthoredTarget.bare · .statement)
+  for decl in spec.excludedStatementDecls do
+    let name := decl.eraseMacroScopes
+    for base in attachmentsFor name do
+      stmtExcl := stmtExcl.push (.reachedBase base .statement)
+  let mut proofExcl := spec.excludedProofLabels.map (AuthoredTarget.bare · .complete)
+  for decl in spec.excludedProofDecls do
+    let name := decl.eraseMacroScopes
+    for base in attachmentsFor name do
+      proofExcl := proofExcl.push (.reachedBase base .complete)
+  return (stmtExcl, proofExcl)
+
+/-- Attach each inferred use to the role that supplies its source content.
+Computational definitions have a type and an implementation. Proposition
+definitions supply both parts through their statement. -/
+private def inferDeclUsesFor (env : Environment)
+    (attachmentsFor : Name → Array RealizationBase)
+    (spec : SourceData.AutoDepSpec)
+    (stmtExcl proofExcl : Array AuthoredTarget)
+    (decl : SourceData.AutoDepDecl) (info : ConstantInfo) :
+    CoreM (Array AuthoredUse) := do
+  let refs ← inferWith env attachmentsFor spec.expandHelpers decl.name info
+  let mkUses (role : Name) (demand : UseDemand) (targets : Array RealizationBase) :=
+    targets.filterMap fun target =>
+      let use : AuthoredUse := {
+        source := spec.base.keyFor role
+        target := .reachedBase target demand
+        origin := .automatic }
+      if spec.allowsUse stmtExcl proofExcl use then some use else none
+  let bodyDemand := if decl.bodyRole == `statement then UseDemand.statement else .complete
+  let uses := mkUses `statement .statement refs.type ++ mkUses decl.bodyRole bodyDemand refs.body
+  return uses
+
+/-- Resolve all sites together. Only inferred edges are canonicalized. An exclusion
+belongs to the site that declared it, even when another site uses the same label. -/
+def resolveSpecs (env : Environment) (attachmentsFor : Name → Array RealizationBase)
+    (specs : Array SourceData.AutoDepSpec) :
+    CoreM (Array AuthoredUse × Array (RealizationKey × Context)) := do
+  let mut inferred := #[]
+  let mut authored := #[]
+  let mut planning := #[]
+  for spec in specs do
+    Core.checkSystem "Blueprint dependency inference"
+    let (stmtExcl, proofExcl) := resolveSpecExclusions attachmentsFor spec
+    for decl in spec.decls do
+      if let some info := env.find? decl.name.eraseMacroScopes then
+        inferred := inferred ++ (← inferDeclUsesFor env attachmentsFor spec stmtExcl proofExcl decl info)
+    let localUses := spec.authoredUses.filter (spec.allowsUse stmtExcl proofExcl)
+    authored := authored ++ localUses
+    if let some ctx := spec.proofPlanning? then
+      let key := spec.base.keyFor `proof
+      if localUses.any (·.source == key) then
+        planning := planning.push (key, ctx)
+  return (canonical inferred ++ authored, planning)
+
+end DependencyAnalysis
+
+end Informal

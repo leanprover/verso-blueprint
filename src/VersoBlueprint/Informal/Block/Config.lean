@@ -264,15 +264,18 @@ def Config.resolveForDirective {m}
   let tags ← resolveTags cfg isProof
   let prUrl ← resolveHttpUrlOption? cfg isProof "pr_url" cfg.prUrl
   let issueUrl ← resolveHttpUrlOption? cfg isProof "issue_url" cfg.issueUrl
-  let inferredUses ←
+  let autoDeps ←
     if hasExternalRaw && DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
+      let expandHelpers := DependencyAnalysis.verso.blueprint.autoDeps.expandUntagged.get (← getOptions)
       liftM (m := CoreM) do
-        let mut uses := #[]
+        let mut specs : Array SourceData.AutoDepSpec := #[]
         for reference in resolvedExternalCode do
           if reference.present then
             let (base, _) ← Environment.nativeOwner cfg.label reference.canonical
-            uses := uses ++ (← DependencyAnalysis.inferDeclUses base #[reference.canonical])
-        pure uses
+            let decls ← DependencyAnalysis.autoDepDecls #[reference.canonical]
+            if !decls.isEmpty then
+              specs := specs.push { base, decls, expandHelpers }
+        pure specs
     else pure #[]
   let policyOptOuts ← match cfg.policyOptOuts with
     | none => pure #[]
@@ -297,7 +300,7 @@ def Config.resolveForDirective {m}
     effort
     prUrl
     issueUrl
-    uses := inferredUses
+    autoDeps
     metadataUses := cfg.metadataUses
   }
 

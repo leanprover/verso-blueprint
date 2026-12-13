@@ -912,13 +912,20 @@ Visited names prevent cycles and repeated helper expansion within each walk.
 There is no fixed hop limit; Lean's normal heartbeat/cancellation checks still
 apply. This is expression inspection, not reduction or execution of helper code.
 
-Inference runs when the attribute is applied or the corresponding document
-block is elaborated, using the associations available at that point. Register
-the dependencies' Lean-to-Blueprint associations first. The resulting edges
-persist through imports; enabling `autoDeps` in a consuming chapter, placing an
-imported node with `{blueprint_node}`, or including its module with
-`{includeBlueprintModule}` does not rerun inference for that attribute node.
-Adding an association later does not retroactively fill earlier inferred edges.
+Each attribute, document block or inline Lean fence records its own `autoDeps`
+setting, helper expansion policy and exclusions. Capture resolves these inputs
+after all imports, using the complete set of associations. Moving a provider
+later in a file or into another imported module preserves the final dependencies.
+Individual inventory reads use the associations available at the time of the
+read. A conflict involving an inferred edge is reported when resolving the
+inventory or capturing the project.
+
+Enabling inference in an importing chapter, placing an imported node with
+`{blueprint_node}`, or including its module with `{includeBlueprintModule}`
+leaves an existing site's `autoDeps := false` setting intact. A declaration
+exclusion such as `-helper` has no effect if that declaration never receives
+a Blueprint association. Positive declaration references still require an
+association when authored.
 
 Lean associations are many-to-many. One Blueprint label may be associated with
 several Lean code items, and one Lean declaration may be associated with several
@@ -949,10 +956,11 @@ including across imported modules, when helper expansion is enabled. An
 unassociated type alias in the root's type likewise exposes its associated
 dependencies on the statement axis.
 
-If `helper` is itself associated with a Blueprint label before inference runs,
-the dependency is on that helper's label instead. The walk does not continue to
-`prop95` through that boundary. An attribute exclusion removes the resulting
-edge; it does not reopen the excluded declaration and walk through it.
+If `helper` is itself associated with a Blueprint label (whether before or
+after `prop9.6.helper` is authored), the dependency is on that helper's label
+instead. The walk does not continue to `prop95` through that boundary. An
+attribute exclusion removes the resulting edge; it does not reopen the excluded
+declaration and walk through it.
 
 You can still explicitly curate the same edge:
 
@@ -973,11 +981,9 @@ Blueprint nodes merely to expose their dependencies. Review inferred edges
 against the mathematical argument: elaborated terms can expose implicit
 dependencies and still omit mathematical motivation absent from the Lean terms.
 
-This traversal boundary follows LeanArchitect's helper expansion. Unlike
-LeanArchitect's output-time inference, Blueprint records edges during authoring
-elaboration and keeps status checking separate. An association added later does
-not retroactively change persisted edges. Definitions retain body dependencies
-on the proof axis even when they have no informal proof body.
+This traversal follows LeanArchitect's helper expansion. Status checking
+remains separate. Definitions retain body dependencies on the proof axis even
+when they have no informal proof body.
 
 Migration from direct-only inference: existing `autoDeps := true` sites may gain
 helper-mediated edges. Review those edges and use attribute exclusions to curate
