@@ -722,7 +722,7 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   unless listMapEntries[0]!.sourceLocation.ok &&
       listMapEntries[0]!.sourceLocation.location.any fun loc =>
         hasSubstr loc.path "Init/" && loc.path.endsWith ".lean" &&
-        !Informal.RuntimeCache.isHostAbsoluteOrFileUri loc.path do
+        !Informal.SourcePath.isHostAbsoluteOrFileUri loc.path do
     throw <| IO.userError
       s!"Expected out-of-workspace stdlib declaration `List.map` to publish portable module-relative sourceLocation, got {repr listMapEntries[0]!.sourceLocation}"
   let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)

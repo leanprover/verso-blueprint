@@ -1066,12 +1066,12 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
     throw <| IO.userError s!"Generated manifest leaked host path or file URI: {wsDir}"
   for entry in files.manifest.previews do
     if let some loc := entry.sourceLocation.location then
-      if Informal.RuntimeCache.isHostAbsoluteOrFileUri loc.path then
+      if Informal.SourcePath.isHostAbsoluteOrFileUri loc.path then
         throw <| IO.userError s!"Entry {entry.key} emitted non-relative sourceLocation.path: {loc.path}"
     if let some cd := entry.codeData then
       for decl in cd.externalDecls do
         if let some path := decl.provenance.sourcePath? then
-          if Informal.RuntimeCache.isHostAbsoluteOrFileUri path then
+          if Informal.SourcePath.isHostAbsoluteOrFileUri path then
             throw <| IO.userError s!"Decl {decl.canonical} emitted non-relative provenance path: {path}"
 
 /-- error: External markup location path must be project-relative -/

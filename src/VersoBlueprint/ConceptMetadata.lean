@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoBlueprint.Util.Array
-import VersoBlueprint.RuntimeCache
+import VersoBlueprint.Source.Resolution
 import Lean
 import Lean.Data.Json
 import Lean.Data.Lsp
@@ -84,12 +84,12 @@ def ofSyntax? {m}
     return none
   let workspaceRoot ← liftM IO.currentDir
   let relPath? ← liftM <|
-    RuntimeCache.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk fileName)
+    SourcePath.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk fileName)
   let relPath? ← match relPath? with
     | some relPath => pure (some relPath)
     | none => do
         let mainMod ← getMainModule
-        pure (RuntimeCache.moduleRelativeSourcePath? mainMod (System.FilePath.mk fileName))
+        pure (SourcePath.moduleRelativeSourcePath? mainMod (System.FilePath.mk fileName))
   let some relPath := relPath?
     | return none
   let fileMap ← getFileMap
@@ -134,13 +134,13 @@ def reconcileForModule (workspaceRoot : System.FilePath) (sourceModule? : Option
   | some mod =>
     if mod.isAnonymous then
       return result
-    let some relPath ← RuntimeCache.reconcileModuleRelativePath? workspaceRoot mod loc.path
+    let some relPath ← SourceResolution.reconcileModuleRelativePath? workspaceRoot mod loc.path
       | return unavailable s!"source location unavailable for module '{mod}'"
     return found { loc with path := relPath }
   | none =>
-    if RuntimeCache.isHostAbsoluteOrFileUri loc.path then
+    if SourcePath.isHostAbsoluteOrFileUri loc.path then
       let some relPath ←
-          RuntimeCache.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk loc.path)
+          SourcePath.relativizeWorkspacePath? workspaceRoot (System.FilePath.mk loc.path)
         | return unavailable "source location is outside workspace"
       return found { loc with path := relPath }
     return result

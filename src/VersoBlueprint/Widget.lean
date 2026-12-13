@@ -10,6 +10,7 @@ import ProofWidgets.Component.Panel.Basic
 import ProofWidgets.Component.GraphvizDisplay
 import ProofWidgets.Component.Maximizable
 import VersoBlueprint.Data
+import VersoBlueprint.Source.Resolution
 import VersoBlueprint.Environment
 import VersoBlueprint.Graph
 import VersoBlueprint.PreviewManifest
@@ -97,37 +98,23 @@ def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
       | _ => none).head?
   (nodeAtSyntax? <|> nodeAtDeclaration?).map (·.label)
 
+/-- Convert an unowned or local source location path into a canonical `file://` document URI. -/
+def sourceLocationToUri (srcLoc : Informal.Data.SourceLocation) : IO Lsp.DocumentUri := do
+  let path : System.FilePath := srcLoc.path
+  if path.isAbsolute then return System.Uri.pathToUri path
+  return System.Uri.pathToUri (← SourcePath.canonical ((← IO.currentDir) / path))
+
 /-- Convert a recorded source location path into a canonical `file://` document URI,
 returning `none` when an explicit owning module is recorded and its source cannot be
 verified under that owner (avoiding fallback to an unrelated same-named file in `cwd`). -/
 def sourceLocationToUri? (srcLoc : Informal.Data.SourceLocation)
     (moduleName? : Option Name := none) : IO (Option Lsp.DocumentUri) := do
   let path : System.FilePath := srcLoc.path
-  if path.isAbsolute then
-    return some (System.Uri.pathToUri path)
-  match moduleName? with
-  | some mod =>
-      if mod.isAnonymous then
-        let joined := (← IO.currentDir) / path
-        let absPath ← try IO.FS.realPath joined catch _ => pure joined.normalize
-        return some (System.Uri.pathToUri absPath)
-      else
-        return (← Informal.RuntimeCache.resolveOwnedModuleSourceFile? mod path).map System.Uri.pathToUri
-  | none =>
-      let joined := (← IO.currentDir) / path
-      let absPath ← try IO.FS.realPath joined catch _ => pure joined.normalize
-      return some (System.Uri.pathToUri absPath)
-
-/-- Convert an unowned or local source location path into a canonical `file://` document URI. -/
-def sourceLocationToUri (srcLoc : Informal.Data.SourceLocation) : IO Lsp.DocumentUri := do
-  let path : System.FilePath := srcLoc.path
-  let absPath ←
-    if path.isAbsolute then
-      pure path
-    else
-      let joined := (← IO.currentDir) / path
-      try IO.FS.realPath joined catch _ => pure joined.normalize
-  return System.Uri.pathToUri absPath
+  if !path.isAbsolute then
+    if let some mod := moduleName? then
+      unless mod.isAnonymous do
+        return (← SourceResolution.resolveOwnedModuleSourceFile? mod path).map System.Uri.pathToUri
+  return some (← sourceLocationToUri srcLoc)
 
 def moduleFromSourceLocation? (srcLoc : Informal.Data.SourceLocation) : IO (Option Name) := do
   let uri ← sourceLocationToUri srcLoc

@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import VersoManual
-import VersoBlueprint.RuntimeCache
+import VersoBlueprint.Source.Path
 
 namespace Informal.Source
 
@@ -110,7 +110,7 @@ private def addMany {α : Type} (errors : Array ValidationError) (values : Array
 private def relativePathField (field path : String) : Array ValidationError :=
   let trimmed := path.trimAscii.toString
   if trimmed.isEmpty then #[.emptyField field]
-  else if RuntimeCache.isHostAbsoluteOrFileUri trimmed ||
+  else if SourcePath.isHostAbsoluteOrFileUri trimmed ||
       trimmed.contains '\\' ||
       (trimmed.splitOn "/").any (· == "..") then
     #[.pathNotRelative field path]

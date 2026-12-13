@@ -19,7 +19,7 @@ import VersoBlueprint.Lean
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Profiling
 import VersoBlueprint.Resolve
-import VersoBlueprint.RuntimeCache
+import VersoBlueprint.Source.Resolution
 import VersoBlueprint.TeX
 import VersoBlueprint.TraversalIndex
 
@@ -65,12 +65,12 @@ private def inlineCodeOrigin (cdata : InlineCodeData) : IO Output.Html := do
   let wsRoot ← IO.currentDir
   let (path, absPath) ← match cdata.sourceModule? with
     | some mod =>
-        let some abs ← RuntimeCache.resolveOwnedModuleSourceFile? mod (System.FilePath.mk first.path)
+        let some abs ← SourceResolution.resolveOwnedModuleSourceFile? mod (System.FilePath.mk first.path)
           | return .empty
-        let some rel ← RuntimeCache.relativizeWorkspacePath? wsRoot abs | return .empty
+        let some rel ← SourcePath.relativizeWorkspacePath? wsRoot abs | return .empty
         pure (rel, abs)
     | none =>
-        let some rel ← RuntimeCache.relativizeWorkspacePath? wsRoot (System.FilePath.mk first.path)
+        let some rel ← SourcePath.relativizeWorkspacePath? wsRoot (System.FilePath.mk first.path)
           | return .empty
         pure (rel, wsRoot / rel)
   let href? := (← RuntimeCache.pinnedUrl? absPath).map (· ++ fragment)
@@ -393,7 +393,7 @@ private def ExternalMarkupConfig.location? (cfg : ExternalMarkupConfig) :
   | some path, some startLine, some startCharacter, some endLine, some endCharacter =>
       if path.trimAscii.isEmpty then
         throwError "External markup location path must be non-empty"
-      if Informal.RuntimeCache.isHostAbsoluteOrFileUri path ||
+      if Informal.SourcePath.isHostAbsoluteOrFileUri path ||
           path.contains '\\' ||
           (path.splitOn "/").any (· == "..") then
         throwError "External markup location path must be project-relative"

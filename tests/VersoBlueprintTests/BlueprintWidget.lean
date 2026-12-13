@@ -450,7 +450,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.createDirAll (producerOleanDir / "R4SourceLess")
     IO.FS.writeFile (producerOleanDir / "R4SourceLess" / "Chapter.olean") ""
     IO.FS.createDirAll (producerTmp / "src" / "R4SourceLess")
-    let missingLeaf? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let missingLeaf? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [producerTmp / "src"] `R4SourceLess.Chapter "R4SourceLess/Chapter.lean"
     ensure missingLeaf?.isNone
       s!"Expected nonexistent leaf source file under existing namespace dir to return none, got {repr missingLeaf?}"
@@ -462,7 +462,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.createDirAll twinProducerSrc
     IO.FS.writeFile (twinConsumerSrc / "R4Twin.lean") "-- consumer twin\n"
     IO.FS.writeFile (twinProducerSrc / "R4Twin.lean") "-- producer twin\n"
-    let ambiguousTwin? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let ambiguousTwin? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [twinConsumerSrc, twinProducerSrc] `R4Twin "src/R4Twin.lean"
     ensure ambiguousTwin?.isNone
       s!"Expected ambiguous un-owned source candidates to return none, got {repr ambiguousTwin?}"
@@ -475,13 +475,13 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.createDirAll (r5ProdSrc / "R5MissingOlean")
     IO.FS.createDirAll (r5ConsSrc / "R5MissingOlean")
     IO.FS.writeFile (r5ProdSrc / "R5MissingOlean" / "Chapter.lean") "-- prod\n"
-    let r5Unique? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r5Unique? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r5ProdSrc] `R5MissingOlean.Chapter "R5MissingOlean/Chapter.lean"
     let expectedR5Prod ← IO.FS.realPath (r5ProdSrc / "R5MissingOlean" / "Chapter.lean")
     ensure (r5Unique? == some expectedR5Prod)
       s!"Expected missing leaf .olean not to block unique producer source: expected {expectedR5Prod}, got {repr r5Unique?}"
     IO.FS.writeFile (r5ConsSrc / "R5MissingOlean" / "Chapter.lean") "-- cons\n"
-    let r5Ambiguous? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r5Ambiguous? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r5ConsSrc, r5ProdSrc] `R5MissingOlean.Chapter "R5MissingOlean/Chapter.lean"
     ensure r5Ambiguous?.isNone
       s!"Expected missing leaf .olean with two matching roots to stay ambiguous, got {repr r5Ambiguous?}"
@@ -494,7 +494,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (producerTmp / "R5SrcRoot" / "Chapter.lean") "-- wrong root file\n"
     let r5RealSrc := producerTmp / "src" / "R5SrcRoot" / "Chapter.lean"
     IO.FS.writeFile r5RealSrc "-- real src/ file\n"
-    let r5Preferred? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r5Preferred? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [producerTmp / "src"] `R5SrcRoot.Chapter "R5SrcRoot/Chapter.lean"
     let expectedR5Real ← IO.FS.realPath r5RealSrc
     ensure (r5Preferred? == some expectedR5Real)
@@ -517,12 +517,12 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (r6ShadowDir / "R6Module.lean") "-- unrelated shadow\n"
     IO.FS.writeFile (r6ShadowDir / "R6MissingSrc.lean") "-- unrelated missing-src shadow\n"
     Lean.searchPathRef.set (r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
-    let r6Resolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r6Resolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r6ShadowDir, r6SrcDir] `R6Module "src/R6Module.lean"
     let expectedR6 ← IO.FS.realPath r6SrcFile
     ensure (r6Resolved? == some expectedR6)
       s!"Expected custom buildDir package to resolve its own src/R6Module.lean: expected {expectedR6}, got {repr r6Resolved?}"
-    let r6Missing? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r6Missing? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r6ShadowDir, r6SrcDir] `R6MissingSrc "src/R6MissingSrc.lean"
     ensure r6Missing?.isNone
       s!"Expected custom buildDir package with missing source to reject unrelated shadow, got {repr r6Missing?}"
@@ -552,9 +552,9 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile r6CommentShadowFile "-- r6 commented shadow\n"
     Lean.searchPathRef.set (r6ExtBuildOleanDir :: r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
     let expectedR6Lean ← IO.FS.realPath r6LeanFile
-    let r6Forward? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r6Forward? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r6LeanSrcDir, r6CommentSrcDir] `R6LeanMod "src/R6LeanMod.lean"
-    let r6Reversed? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r6Reversed? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r6CommentSrcDir, r6LeanSrcDir] `R6LeanMod "src/R6LeanMod.lean"
     ensure (r6Forward? == some expectedR6Lean && r6Reversed? == some expectedR6Lean)
       s!"Expected evaluated lakefile.lean buildDir to ignore block comment and be order-independent: expected {expectedR6Lean}, forward={repr r6Forward?}, reversed={repr r6Reversed?}"
@@ -569,7 +569,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (r7DeepBuildOleanDir / "R7DeepMod.olean") ""
     IO.FS.writeFile r7DeepFile "-- r7 deep srcDir\n"
     Lean.searchPathRef.set (r7DeepBuildOleanDir :: r6ExtBuildOleanDir :: r6BuildOleanDir :: producerOleanDir :: savedSearchPath)
-    let r7DeepResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r7DeepResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r7DeepSrcDir] `R7DeepMod "a/b/c/d/e/f/g/h/i/R7DeepMod.lean"
     let expectedR7Deep ← IO.FS.realPath r7DeepFile
     ensure (r7DeepResolved? == some expectedR7Deep)
@@ -590,7 +590,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (r8SharedBuildOleanDir / "R8Ambig.olean") ""
     IO.FS.writeFile (r8Third / "src" / "R8Ambig.lean") "-- third package decoy\n"
     Lean.searchPathRef.set (r8SharedBuildOleanDir :: savedSearchPath)
-    let r8Ambig? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r8Ambig? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r8AmbigA / "src", r8AmbigB / "src", r8Third / "src"] `R8Ambig "src/R8Ambig.lean"
     ensure r8Ambig?.isNone
       s!"Expected ambiguous buildDir ownership to return none rather than selecting third package, got {repr r8Ambig?}"
@@ -613,7 +613,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (r9LeanBuildOleanDir / "R9DualMod.olean") ""
     IO.FS.writeFile r9DualFile "-- dual lakefile test\n"
     Lean.searchPathRef.set (r9LeanBuildOleanDir :: savedSearchPath)
-    let r9DualResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r9DualResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r9DualSrc] `R9DualMod "src/R9DualMod.lean"
     let expectedR9Dual ← IO.FS.realPath r9DualFile
     ensure (r9DualResolved? == some expectedR9Dual)
@@ -639,7 +639,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure (r9KBuild.exitCode == 0) s!"Expected lake -Koutput=.kcustom build to succeed: {r9KBuild.stderr}"
     let r9KOleanDir := r9KPkg / ".kcustom" / "lib" / "lean"
     Lean.searchPathRef.set (r9KOleanDir :: savedSearchPath)
-    let r9KResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r9KResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r9KSrc] `R9KMod "src/R9KMod.lean"
     let expectedR9K ← IO.FS.realPath r9KFile
     ensure (r9KResolved? == some expectedR9K)
@@ -652,7 +652,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     IO.FS.writeFile (r9KPkg / "lakefile.lean") <|
       (← IO.FS.readFile (r9KPkg / "lakefile.lean")) ++ "\n-- stale comment\n"
     Informal.RuntimeCache.clear
-    let r9KStaleResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r9KStaleResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r9KSrc] `R9KMod "src/R9KMod.lean"
     let r9KOleanMetaAfter ← (r9KCfg0 / "lakefile.olean").metadata
     let r9KEntriesAfter := ((← r9KCfg0.readDir).map (·.fileName)).qsort (· < ·)
@@ -690,7 +690,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure (r10Build.exitCode == 0) s!"Expected two-package lake build to succeed: {r10Build.stderr}"
     let r10ProdOleanDir := r10Prod / ".fromconsumer" / "lib" / "lean"
     Lean.searchPathRef.set (r10ProdOleanDir :: savedSearchPath)
-    let r10Resolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r10Resolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r10ProdSrc, r10ConsSrc] `R10Mod "src/R10Mod.lean"
     let expectedR10 ← IO.FS.realPath r10ProdFile
     ensure (r10Resolved? == some expectedR10)
@@ -707,6 +707,12 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       "@[default_target]\nlean_lib R11Switch where\n  srcDir := \"src\"\n"
     let r11OldBuild ← IO.Process.output { cmd := "lake", args := #["-d", r11SwitchPkg.toString, "build"] }
     ensure (r11OldBuild.exitCode == 0) s!"Expected initial lean build to succeed: {r11OldBuild.stderr}"
+    -- Warm the cache before switching config languages in the same process.
+    Lean.searchPathRef.set ((r11SwitchPkg / ".old-lean-build" / "lib" / "lean") :: savedSearchPath)
+    let oldLocation ← SourceResolution.resolveOwnedModuleSourceFileWith?
+      [r11SwitchSrc] `R11Switch "src/R11Switch.lean"
+    ensure (oldLocation == some (← IO.FS.realPath r11SwitchFile))
+      "Expected the original Lean config to resolve before the switch"
     IO.FS.removeFile (r11SwitchPkg / "lakefile.lean")
     IO.FS.writeFile (r11SwitchPkg / "lakefile.toml") <|
       "name = \"r11switch\"\nbuildDir = \".new-toml-build\"\ndefaultTargets = [\"R11Switch\"]\n\n[[lean_lib]]\nname = \"R11Switch\"\nsrcDir = \"src\"\n"
@@ -715,7 +721,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     ensure (← (r11SwitchPkg / ".lake" / "config" / "0" / "lakefile.olean").pathExists)
       "Expected obsolete .lake/config/0/lakefile.olean to remain after switching to lakefile.toml"
     Lean.searchPathRef.set ((r11SwitchPkg / ".new-toml-build" / "lib" / "lean") :: savedSearchPath)
-    let r11SwitchResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r11SwitchResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r11SwitchSrc] `R11Switch "src/R11Switch.lean"
     let expectedR11Switch ← IO.FS.realPath r11SwitchFile
     ensure (r11SwitchResolved? == some expectedR11Switch)
@@ -762,12 +768,12 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let r11CopyMatDir := r11Cons / ".lake" / "packages" / "r11copy"
     Lean.searchPathRef.set ((r11GitMatDir / ".gitcustom" / "lib" / "lean") ::
       (r11CopyMatDir / ".copycustom" / "lib" / "lean") :: savedSearchPath)
-    let r11GitResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r11GitResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r11GitMatDir / "src", r11Cons / "src"] `R11GitMod "src/R11GitMod.lean"
     let expectedR11Git ← IO.FS.realPath (r11GitMatDir / "src" / "R11GitMod.lean")
     ensure (r11GitResolved? == some expectedR11Git)
       s!"Expected hyphenated git dep with consumer buildDir to resolve: expected {expectedR11Git}, got {repr r11GitResolved?}"
-    let r11CopyResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r11CopyResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r11CopyMatDir / "src", r11Cons / "src"] `R11CopyMod "src/R11CopyMod.lean"
     let expectedR11Copy ← IO.FS.realPath (r11CopyMatDir / "src" / "R11CopyMod.lean")
     ensure (r11CopyResolved? == some expectedR11Copy)
@@ -787,7 +793,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     }
     ensure (r12RelBuild.exitCode == 0) s!"Expected lake -f release.lean build to succeed: {r12RelBuild.stderr}"
     Lean.searchPathRef.set ((r12RelPkg / ".rel-build" / "lib" / "lean") :: savedSearchPath)
-    let r12RelResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r12RelResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r12RelSrc] `R12RelMod "src/R12RelMod.lean"
     let expectedR12Rel ← IO.FS.realPath r12RelFile
     ensure (r12RelResolved? == some expectedR12Rel)
@@ -800,9 +806,9 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       cmd := "lake", args := #["-d", r12RelPkg.toString, "build", "R12RelMod"]
     }
     ensure (r12DevBuild.exitCode == 0) s!"Expected coexisting default lakefile.toml build to succeed: {r12DevBuild.stderr}"
-    Informal.RuntimeCache.clear
+    -- The newly added default configuration must be visible without clearing the cache.
     Lean.searchPathRef.set ((r12RelPkg / ".dev-build" / "lib" / "lean") :: savedSearchPath)
-    let r12DevResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r12DevResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r12RelSrc] `R12RelMod "src/R12RelMod.lean"
     ensure (r12DevResolved? == some expectedR12Rel)
       s!"Expected default lakefile.toml (.dev-build) to resolve alongside release.olean: expected {expectedR12Rel}, got {repr r12DevResolved?}"
@@ -819,7 +825,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     }
     ensure (r12LibBuild.exitCode == 0) s!"Expected custom leanLibDir build to succeed: {r12LibBuild.stderr}"
     Lean.searchPathRef.set ((r12LibPkg / ".lake" / "build" / "lean-objects") :: savedSearchPath)
-    let r12LibResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r12LibResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r12LibSrc] `R12LibMod "src/R12LibMod.lean"
     let expectedR12Lib ← IO.FS.realPath r12LibFile
     ensure (r12LibResolved? == some expectedR12Lib)
@@ -829,13 +835,13 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     Informal.RuntimeCache.clear
     Lean.searchPathRef.set savedSearchPath
     let t0 ← IO.monoMsNow
-    let preludeResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
+    let preludeResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
     let elapsedMs := (← IO.monoMsNow) - t0
     ensure (preludeResolved?.isSome && elapsedMs < 2000)
       s!"Expected cold Init.Prelude toolchain lookup to resolve fast without workspace scan: resolved={repr preludeResolved?}, elapsedMs={elapsedMs}"
     let tWarm ← IO.monoMsNow
     for _ in [:100] do
-      let _ ← Informal.RuntimeCache.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
+      let _ ← Informal.SourceResolution.resolveOwnedModuleSourceFile? `Init.Prelude "Init/Prelude.lean"
     let warmElapsedMs := (← IO.monoMsNow) - tWarm
     ensure (warmElapsedMs < 500)
       s!"Expected 100 warm Init.Prelude lookups to reuse cached toolchain (<500ms), took {warmElapsedMs}ms"
@@ -866,7 +872,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
         if cur != pinnedSearchPath then
           observedMutation.set true
         IO.sleep 1
-    let r8ChildResolved? ← Informal.RuntimeCache.resolveOwnedModuleSourceFileWith?
+    let r8ChildResolved? ← Informal.SourceResolution.resolveOwnedModuleSourceFileWith?
       [r8ChildSrc] `R8ChildMod "src/R8ChildMod.lean"
     stopFlag.set true
     let _ := watcher.get

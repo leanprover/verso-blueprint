@@ -388,7 +388,7 @@ omitted owning `srcDir`, cache-in-place `selectionRange` disambiguation (with
 Unicode prefix), stale `.olean` rescue, root-vs-`.lake/packages` exclusion, and
 refusal to fabricate a path on true ambiguity. -/
 private def shadowedMainSourceResolutionTest : CoreM Bool := do
-  -- Pure `packageRootFromOLean?` checks
+  -- Exercise the same owner lookup used for declaration and widget sources.
   let lakeOlean : System.FilePath :=
     "/tmp/ws/riemann-hypothesis/.lake/build/lib/lean/Main.olean"
   let hyphenOlean : System.FilePath :=
@@ -397,10 +397,11 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     "/tmp/toolchain/lib/lean/Init/Prelude.olean"
   let cacheOlean : System.FilePath :=
     "/tmp/ws/.worktrees/_lake-artifact-cache/v4.37.0-rc1/deadbeef.olean"
-  unless Informal.packageRootFromOLean? lakeOlean `Main == some "/tmp/ws/riemann-hypothesis" &&
-      Informal.packageRootFromOLean? hyphenOlean (Lean.Name.mkSimple "foo-bar") == some "/tmp/pkg" &&
-      Informal.packageRootFromOLean? stdOlean `Init.Prelude == some "/tmp/toolchain" &&
-      (Informal.packageRootFromOLean? cacheOlean `Main).isNone do
+  let owner := VersoBlueprint.LakeWorkspace.resolveOwnerFromOLean? []
+  unless (← owner lakeOlean `Main) == some (some (System.FilePath.mk "/tmp/ws/riemann-hypothesis")) &&
+      (← owner hyphenOlean (Lean.Name.mkSimple "foo-bar")) == some (some (System.FilePath.mk "/tmp/pkg")) &&
+      (← owner stdOlean `Init.Prelude) == some (some (System.FilePath.mk "/tmp/toolchain")) &&
+      (← owner cacheOlean `Main).isNone do
     return false
   let pid ← IO.Process.getPID
   let root : System.FilePath := s!"/tmp/vbp-shadow-main-test-{pid}"
@@ -612,7 +613,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `onlyInNew (some onlyNewSel)
     -- Also verify explicit stale-cache invalidation when `oldWtMain` was cached.
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldWtMain
     let res15c ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `onlyInNew (some onlyNewSel)
@@ -622,7 +623,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     let (res16a, cache16a) ←
       Informal.resolveModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         (some `sharedDecl) (some sharedSel) #[(`onlyInNew, onlyNewSel)]
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldWtMain
     let res16b ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `sharedDecl (some sharedSel) #[(`onlyInNew, onlyNewSel)]
@@ -701,11 +702,11 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
       endPos := { line := 2, column := 11 }
       endCharUtf16 := 11
     }
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldTieMain
     let res18TieAnchored ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] (some newTieOlean) `Main
         `shared (some shared18Sel) #[(`witness, witnessSel)]
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldTieMain
     let res18TieUnanchored ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] none `Main
         `shared (some shared18Sel) #[(`witness, witnessSel)]
@@ -819,11 +820,16 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     let paths : Lean.SearchPath := [ws, owner]
     let cached := Informal.resolveCachedModuleSourcePath? ws paths (some olean)
       `Claims `first (some sel)
+    -- Without an artifact, strict consumers can still verify the recorded package.
+    let recordedPath := ".lake/packages/Dep/Claims.lean"
+    let strict := Informal.SourceResolution.reconcileModuleRelativePath? ws `Claims recordedPath
+    unless (← strict).isNone do
+      throwError "Recorded dependency resolved to the consumer's declaration"
     let (cold, cacheable) ← Informal.resolveModuleSourcePath? ws paths (some olean)
       `Claims (some `first) (some sel)
     unless cold.isNone && !cacheable do
       throwError "Missing owner accepted a same-named local declaration"
-    Informal.RuntimeCache.storeModuleSourcePath ws `Claims (some (← IO.FS.realPath shadow))
+    Informal.RuntimeCache.storeModuleSourcePath ws `Claims (← IO.FS.realPath shadow)
     unless (← cached).isNone do
       throwError "Warm cache bypassed the missing owner"
     let (fallback, _) ← Informal.resolveModuleSourcePath? ws [] (some olean)
@@ -846,6 +852,8 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
       throwError "Cache-only refresh reattached a missing dependency or invented a link"
     let source := owner / "Claims.lean"
     IO.FS.writeFile source "theorem first : True := True.intro\n"
+    unless (← strict) == some recordedPath do
+      throwError "Strict lookup did not recover the restored package"
     let restored ← refresh ref
     unless restored.provenance == recorded && restored.sourceHref?.isSome do
       throwError "Cache-only refresh did not resolve the restored package"
@@ -1089,18 +1097,23 @@ private def capturePathRelativizationTest : IO Bool := do
     let gitInit ← IO.Process.output { cmd := "git", args := #["-C", repoRoot.toString, "init", "-q"] }
     if gitInit.exitCode != 0 || lnOut.exitCode != 0 || lnDepOut.exitCode != 0 then
       return false
-    let inWs ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir wsFile
-    let sibling ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir siblingFile
-    let lakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir lakePkgFile
-    let symlinkedLakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir symlinkedLakeDepMain
-    let symlinkedLakePkgCanon ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir sharedDepMain
-    let unrelatedLakePkg ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir unrelatedLakePkgFile
-    let outside ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir outsideFile
-    let fileUri ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk s!"file://{wsFile}")
-    let relInput ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "./Chapters/Ch1.lean")
-    let relSibling ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "../Lib/Core.lean")
-    let relEscape ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "../../outside/Init/Prelude.lean")
-    let symlinkEscape ← Informal.RuntimeCache.relativizeWorkspacePath? wsDir (System.FilePath.mk "alias/../Note.lean")
+    let inWs ← Informal.SourcePath.relativizeWorkspacePath? wsDir wsFile
+    let sibling ← Informal.SourcePath.relativizeWorkspacePath? wsDir siblingFile
+    let lakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir lakePkgFile
+    let symlinkedLakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir symlinkedLakeDepMain
+    let symlinkedLakePkgCanon ← Informal.SourcePath.relativizeWorkspacePath? wsDir sharedDepMain
+    let escapedFile := symlinkedLakeDep / "Outside.lean"
+    let link ← IO.Process.output { cmd := "ln", args := #["-s", outsideFile.toString, escapedFile.toString] }
+    unless link.exitCode == 0 do return false
+    unless (← Informal.SourcePath.relativizeWorkspacePath? wsDir escapedFile).isNone do
+      throw <| IO.userError "A file symlink escaping a Lake package was reported as package source"
+    let unrelatedLakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir unrelatedLakePkgFile
+    let outside ← Informal.SourcePath.relativizeWorkspacePath? wsDir outsideFile
+    let fileUri ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk s!"file://{wsFile}")
+    let relInput ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "./Chapters/Ch1.lean")
+    let relSibling ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "../Lib/Core.lean")
+    let relEscape ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "../../outside/Init/Prelude.lean")
+    let symlinkEscape ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "alias/../Note.lean")
     let textRangeErrs :=
       (({ path := "file:///home/alice/paper.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
     let winRangeErrs :=
@@ -1109,11 +1122,11 @@ private def capturePathRelativizationTest : IO Bool := do
       (({ path := "pages\\section.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
     let absPdfErrs :=
       (({ path := "/home/example/private/page.pdf" } : Informal.Source.PdfSpan).validationErrors)
-    let modRel := Informal.RuntimeCache.moduleRelativeLeanPath? `Init.Prelude
-    let modRelAnon := Informal.RuntimeCache.moduleRelativeLeanPath? Name.anonymous
-    let modSrcMatch := Informal.RuntimeCache.moduleRelativeSourcePath?
+    let modRel := Informal.SourcePath.moduleRelativeLeanPath? `Init.Prelude
+    let modRelAnon := Informal.SourcePath.moduleRelativeLeanPath? Name.anonymous
+    let modSrcMatch := Informal.SourcePath.moduleRelativeSourcePath?
       `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Pkg/Sub/Mod.lean")
-    let modSrcMismatch := Informal.RuntimeCache.moduleRelativeSourcePath?
+    let modSrcMismatch := Informal.SourcePath.moduleRelativeSourcePath?
       `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Other.lean")
     let httpsPdfErrs :=
       (({ path := "https://cdn.example.org/paper.pdf" } : Informal.Source.PdfSpan).validationErrors)

@@ -1412,19 +1412,41 @@ ad hoc JSON payloads directly.
 recomputing but should not be serialized into `Informal.Environment.State` or
 Verso traversal domains.
 
-Current examples are source-link support data:
+For source links, it caches Git roots and repository metadata, the active
+toolchain, module paths and custom Lake build directories. Git and toolchain
+facts assume a stable checkout and installation for the life of a build.
+Long-lived callers can call `RuntimeCache.clear` between builds. Layout
+entries are checked against the modification times and sizes of configuration
+inputs. Declaration paths are revalidated against live ownership, candidate
+files and the declaration range before reuse.
 
-- module source path lookups, keyed by workspace root and module name
-- Git root lookups, keyed by source directory
-- GitHub repository URL and commit metadata, keyed by Git root
+### Portable Source Locations
 
-The cached values are only elaboration accelerators. Rendered declarations still
-store concrete source links in their `ExternalRef` snapshots, so generated
-artifacts do not depend on live cache state.
+Capture records the module and a portable path. A receiving workspace must
+establish which file it can use before displaying a source location.
 
-The API accepts fallback resolver actions instead of exposing the backing store.
-That keeps callers independent of the storage strategy and leaves a narrow
-future migration path to a Lake-integrated build-local file cache or daemon.
+- `Source/Path.lean` handles portable paths, including siblings in the same Git
+  checkout and symlinked Lake packages.
+- `LakeLayout.lean` identifies the package behind a materialized Lean library.
+  Standard Lake and toolchain paths take the fast path. For custom layouts,
+  `LakeWorkspace/ReadConfig.lean` batches cold lookups in a separate Lean
+  process with Lake loaded at startup. The reader uses Lake's internal
+  `importConfigFileCore` and `elabConfigFile` to preserve the built package's
+  options and avoid regenerating configuration files during source lookup.
+  Check those two entry points on each toolchain bump.
+- `Source/Resolution.lean` collects canonical files and applies package
+  ownership for inline code, widgets, source locations and external
+  declarations. A missing owner source or ambiguous ownership prevents a
+  local shadow from supplying a link. Cache-in-place imports can retain a
+  package name even when the artifact path provides no owner.
+- `ExternalRefSnapshot.lean` evaluates declaration ranges and additional
+  names when a stale artifact and the available source files disagree.
+  Manifest export reports an unavailable location if no path is verified.
+
+See [UPC-0025](roadmap/cards/UPC-0025-loaded-module-verified-source-query/README.md)
+for the proposed Lean and Lake replacement for this lookup.
+
+### Traversal Indexes
 
 Functionally, the traversal indexes used by Blueprint have this shape. The
 code-side inventory is `Informal.TraversalIndex.allSpecs`; the table below adds

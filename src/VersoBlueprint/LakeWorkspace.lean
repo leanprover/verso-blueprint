@@ -6,24 +6,12 @@ Author: Emilio J. Gallego Arias
 
 import Lake.Load.Workspace
 import VersoBlueprint.Rosetta.PackageTarget
-import VersoBlueprint.RuntimeCache
+import VersoBlueprint.LakeLayout
 
 namespace VersoBlueprint.LakeWorkspace
 
 open System
 open Informal.RosettaReplay
-
-/--
-Resolve Lake relative to the Lean installation selected for the project.
-
-Unlike the `lake` executable, tools built inside a project cannot discover a
-co-located Lean installation from `IO.appPath`. In an Elan toolchain,
-`LAKE_HOME` can also name Lean's sysroot, whose Lake layout is represented by
-`LakeInstall.ofLean` rather than the standalone Lake build layout.
--/
-def findLakeInstallForLean
-    (leanInstall : Lake.LeanInstall) : BaseIO (Option Lake.LakeInstall) :=
-  Informal.RuntimeCache.findLakeInstallForLean leanInstall
 
 def isDirectoryPath (path : FilePath) : IO Bool := do
   try

@@ -19,6 +19,7 @@ import VersoManual.InlineLean.Outputs
 import VersoManual.InlineLean.Scopes
 
 import VersoBlueprint.Data
+import VersoBlueprint.Source.Path
 import VersoBlueprint.ProvedStatus
 import VersoBlueprint.Profiling
 
@@ -117,7 +118,7 @@ private def toHighlightedLeanBlock (shouldShow : Bool) (hls : Highlighted) (str 
   let range := Syntax.getRange? str
   let range := range.map (← getFileMap).utf8RangeToLspRange
   let relFileName? ← liftM <|
-    Informal.RuntimeCache.relativizeWorkspacePath? (← IO.currentDir) (System.FilePath.mk (← getFileName))
+    Informal.SourcePath.relativizeWorkspacePath? (← IO.currentDir) (System.FilePath.mk (← getFileName))
   ``(Block.other
       (Verso.Genre.Manual.InlineLean.Block.lean $(← quoteHighlightViaSerialization hls) $(quote relFileName?) $(quote range))
       #[Block.code $(quote str.getVersoCodeBlock)])
