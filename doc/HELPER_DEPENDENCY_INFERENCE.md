@@ -37,12 +37,12 @@ a filter on the result, not an instruction to expand that tagged declaration.
 | Expansion | `set_option verso.blueprint.autoDeps.expandUntagged false` selects direct-only inference; `true` follows all unassociated helpers. |
 | Boundary | Stop at any Lean-to-Blueprint association, whether created by an attribute, external-Lean statement, or inline code. |
 | Identity | Map each frontier declaration to every associated label; deduplicate and sort labels. |
-| Timing | Infer at authoring elaboration using current associations; persist edges across imports. |
+| Timing | Persist per-site `AutoDepSpec` (`base`, `decls`, `expandHelpers`, exclusions) at authoring elaboration and derive automatic edges against the complete association inventory (incrementally during elaboration and at capture/resolution across imports). |
 | Axes | Walk each declaration's type and body separately. The body of a proposition definition supplies its statement. A theorem's body supplies its proof. A data implementation owns both axes. |
 | Precedence | Preserve references on both axes when both apply. Apply additions and exclusions on their own axis. The merged relationship display prefers authored metadata on that axis. |
 | Status | Do not collect axioms as graph nodes or replace existing status analysis. |
 | Recursion | Iterative worklist, per-walk visited names, reserved root, and regular Lean interruption checks. |
-| Caching | No persisted frontier cache: later association changes must be observed by later inference. |
+| Caching | No persisted frontier cache in `.olean`s: only `AutoDepSpec` is exported, and in-memory incremental refresh tracks the exact queried declaration names so later associations update affected frontiers immediately. |
 
 Each walk keeps its own visited set. When the same theorem occurs in both the
 type and proof of a declaration, both walks reach it and the two uses select

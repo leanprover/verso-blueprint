@@ -21,6 +21,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let registrations := (state.nodeRegistrations.getD label {}).registrations
   let sources := registrations.flatMap (·.sources)
   let uses := registrations.flatMap (·.uses)
+  let autoDeps := registrations.flatMap (·.autoDeps)
+  let some resolvedNode ← Environment.getNodeInventory? label | throwError "Missing resolved storage.source node"
+  let resolvedUses := resolvedNode.uses
   unless sources.size == 8 && state.importedConflicts.isEmpty &&
       state.nodeRegistrations.all (fun _ pending => pending.localRegistrations.isEmpty) do
     throwError "Diamond import duplicated a source or re-exported imported registrations"
@@ -46,7 +49,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
     throwError "Imported Rocq source bytes or their named destination were lost"
   unless uses.any (fun use => use.reference.label == Name.mkSimple "storage.forward" &&
       use.sourceAxis == `statement && use.source.format == `verso && use.reference.origin == .manual) &&
-      uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
+      autoDeps.any (fun spec => spec.base.node == label && spec.base.format == `lean &&
+        spec.decls.any (fun decl => decl.name == `storedInline && decl.bodyRole == `implementation)) &&
+      resolvedUses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
       use.sourceAxis == `proof && use.source.role == `implementation && use.source.format == `lean && use.reference.origin == .automatic) &&
       uses.any (fun use => use.reference.label == Name.mkSimple "storage.native" &&
       use.sourceAxis == `proof && use.source.format == `verso && use.reference.intent == .technical) &&

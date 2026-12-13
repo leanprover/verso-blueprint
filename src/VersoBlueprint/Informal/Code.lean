@@ -335,16 +335,22 @@ private def leanImpl : CodeBlockExpanderOf CodeConfig
       let definedTheorems := res.definedTheorems.map fun decl => CodeDeclData.ofLiterateThm decl decl.sourceLocation
       let decls := (res.definedDefs.map (·.name)) ++ (res.definedTheorems.map (·.name))
       let project ← liftM <| Environment.sourceProject
-      let inferredUses ←
-        if DependencyAnalysis.enabled (← getOptions) cfg.autoDeps then
-          liftM <| DependencyAnalysis.inferDeclUses ⟨cfg.label, project, `lean⟩ decls
+      let opts ← getOptions
+      let autoDeps : Array SourceData.AutoDepSpec ←
+        if DependencyAnalysis.enabled opts cfg.autoDeps then
+          let autoDecls ← liftM <| DependencyAnalysis.autoDepDecls decls
+          if autoDecls.isEmpty then pure #[]
+          else pure #[{
+            base := ⟨cfg.label, project, `lean⟩
+            decls := autoDecls
+            expandHelpers := DependencyAnalysis.verso.blueprint.autoDeps.expandUntagged.get opts }]
         else pure #[]
       let code : Data.Code := {
         moduleName
         definedDefs := res.definedDefs
         definedTheorems := res.definedTheorems }
       let source ← liftM <| Environment.sourceAt cfg.label project none (some `lean) `lean (.leanInline code) codeRef
-      let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source], uses := inferredUses }
+      let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source], autoDeps }
         | return none
       let data : InlineCodeData := {
         blockId

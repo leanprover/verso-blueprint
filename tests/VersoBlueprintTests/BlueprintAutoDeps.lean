@@ -9,3 +9,5 @@ import VersoBlueprintTests.BlueprintAutoDeps.Controls
 import VersoBlueprintTests.BlueprintAutoDeps.Preview
 import VersoBlueprintTests.BlueprintAutoDeps.HelperFrontier
 import VersoBlueprintTests.BlueprintAutoDeps.ExpansionPolicy
+import VersoBlueprintTests.BlueprintAutoDeps.OrderImportedOnly
+import VersoBlueprintTests.BlueprintAutoDeps.AuthoringOrder

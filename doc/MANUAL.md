@@ -912,13 +912,18 @@ Visited names prevent cycles and repeated helper expansion within each walk.
 There is no fixed hop limit; Lean's normal heartbeat/cancellation checks still
 apply. This is expression inspection, not reduction or execution of helper code.
 
-Inference runs when the attribute is applied or the corresponding document
-block is elaborated, using the associations available at that point. Register
-the dependencies' Lean-to-Blueprint associations first. The resulting edges
-persist through imports; enabling `autoDeps` in a consuming chapter, placing an
-imported node with `{blueprint_node}`, or including its module with
-`{includeBlueprintModule}` does not rerun inference for that attribute node.
-Adding an association later does not retroactively fill earlier inferred edges.
+Automatic-dependency settings (`autoDeps`, `verso.blueprint.autoDeps.expandUntagged`,
+and attribute exclusions) are recorded when the attribute is applied or the
+corresponding document block is elaborated, and automatic edges are resolved
+against the complete Lean-to-Blueprint association inventory. Statement and
+proof automatic dependencies therefore do not depend on the order in which
+blocks, attributes, inline Lean fences, or imported modules attach Lean
+declarations to Blueprint labels: adding a later association updates affected
+automatic edges and replaces stale helper-expanded targets when an intermediate
+helper becomes associated. Enabling `autoDeps` in a consuming chapter, placing
+an imported node with `{blueprint_node}`, or including its module with
+`{includeBlueprintModule}` does not enable inference for an already-registered
+site whose own `autoDeps` setting was `false`.
 
 Lean associations are many-to-many. One Blueprint label may be associated with
 several Lean code items, and one Lean declaration may be associated with several
@@ -949,10 +954,11 @@ including across imported modules, when helper expansion is enabled. An
 unassociated type alias in the root's type likewise exposes its associated
 dependencies on the statement axis.
 
-If `helper` is itself associated with a Blueprint label before inference runs,
-the dependency is on that helper's label instead. The walk does not continue to
-`prop95` through that boundary. An attribute exclusion removes the resulting
-edge; it does not reopen the excluded declaration and walk through it.
+If `helper` is itself associated with a Blueprint label (whether before or
+after `prop9.6.helper` is authored), the dependency is on that helper's label
+instead. The walk does not continue to `prop95` through that boundary. An
+attribute exclusion removes the resulting edge; it does not reopen the excluded
+declaration and walk through it.
 
 You can still explicitly curate the same edge:
 
@@ -973,11 +979,14 @@ Blueprint nodes merely to expose their dependencies. Review inferred edges
 against the mathematical argument: elaborated terms can expose implicit
 dependencies and still omit mathematical motivation absent from the Lean terms.
 
-This traversal boundary follows LeanArchitect's helper expansion. Unlike
-LeanArchitect's output-time inference, Blueprint records edges during authoring
-elaboration and keeps status checking separate. An association added later does
-not retroactively change persisted edges. Definitions retain body dependencies
-on the proof axis even when they have no informal proof body.
+This traversal boundary follows LeanArchitect's helper expansion while keeping
+status checking separate. Rather than baking ephemeral edges during authoring
+elaboration, Blueprint persists each site's `autoDeps` specification (`autoDeps`,
+`expandUntagged`, and exclusions) and derives automatic edges against the
+complete Lean-to-Blueprint association inventory, so associations added later
+(within the same module or across imported modules) update affected automatic
+edges identically. Definitions retain body dependencies on the proof axis even
+when they have no informal proof body.
 
 Migration from direct-only inference: existing `autoDeps := true` sites may gain
 helper-mediated edges. Review those edges and use attribute exclusions to curate

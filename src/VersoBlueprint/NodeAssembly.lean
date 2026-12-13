@@ -68,8 +68,11 @@ def mergeContribution (label : Label) (node : NodeInventory)
           let article := if "aeiou".contains role.front then "an" else "a"
           conflict s!"Label {label}: duplicate-source: realization '{source.destination.realization.address}' already has {article} {role} source"
     sources := sources.push source
-  let uses ← mergeUses label node.uses incoming.uses
-  let planning := node.planning ++ incoming.planning
+  let authoredUses ← mergeUses label node.authoredUses incoming.uses
+  let uses := authoredUses
+  let autoDeps := node.autoDeps ++ incoming.autoDeps
+  let authoredPlanning := node.authoredPlanning ++ incoming.planning
+  let planning := authoredPlanning
   let parent ← mergeMetadata label "parents" node.parent incoming.parent
   let owner ← mergeMetadata label "owners" node.owner incoming.owner
   let effort ← mergeMetadata label "effort values" node.effort incoming.effort
@@ -86,7 +89,7 @@ def mergeContribution (label : Label) (node : NodeInventory)
   return { node with
     kind, kindIsExplicit
     count := if node.count == 0 then incoming.count else node.count
-    sources, uses, planning, parent, owner, effort, prUrl, issueUrl
+    sources, uses, authoredUses, autoDeps, planning, authoredPlanning, parent, owner, effort, prUrl, issueUrl
     tags := incoming.tags.foldl pushUnique node.tags
     policyOptOuts := Realizations.canonical (node.policyOptOuts ++ incoming.policyOptOuts) }
 
@@ -104,6 +107,9 @@ def registrationIssues (label : Label) (incoming : SourceData.Registration) : Ar
   for use in incoming.uses do
     if !SourceData.validUse label use then
       errors := errors.push s!"Label {label}: invalid-use-destination: Use must preserve an exact source and valid target"
+  for spec in incoming.autoDeps do
+    if !spec.valid label then
+      errors := errors.push s!"Label {label}: invalid-auto-deps: Automatic dependency specification must preserve its enclosing concept and valid targets"
   return errors
 
 end Informal.NodeAssembly

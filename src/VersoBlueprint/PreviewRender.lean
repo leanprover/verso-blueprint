@@ -180,7 +180,10 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let impls ← getExtensionImpls
   let env ← Lean.getEnv
-  let state := Informal.Environment.informalExt.getState env
+  let state ← if snapshot?.isSome then
+      pure (Informal.Environment.informalExt.getState env)
+    else
+      liftM Informal.Environment.resolvedState
   let assessments := (snapshot?.map (·.assessmentMap)).getD {}
   let projectOpts ← Lean.getOptions
   let root ← workspaceRoot

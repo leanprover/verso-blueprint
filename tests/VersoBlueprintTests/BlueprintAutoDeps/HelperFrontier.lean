@@ -106,7 +106,8 @@ theorem fromPlain : plainAlias := True.intro
 @[blueprint "auto.frontier.from_inline" (autoDeps := true)]
 theorem fromInline : inlineAlias := True.intro
 
--- Inference observes current associations; there is no environment-wide frontier cache.
+-- Later associations refresh earlier autoDeps nodes so statement and proof
+-- automatic edges are independent of authoring order.
 def lateSource : Prop := True
 def lateHelper : Prop := lateSource
 @[blueprint "auto.frontier.before" (autoDeps := true)]
@@ -142,7 +143,8 @@ theorem afterAssociation : lateHelper := True.intro
       statement := #[useRef "auto.frontier.plain_source" .automatic] },
     { labelText := "auto.frontier.from_inline",
       statement := #[useRef "auto.frontier.inline_source" .automatic] },
-    { labelText := "auto.frontier.before" },
+    { labelText := "auto.frontier.before",
+      statement := #[useRef "auto.frontier.late_source" .automatic] },
     { labelText := "auto.frontier.after",
       statement := #[useRef "auto.frontier.late_source" .automatic] }]
   unless failures.isEmpty do throwError "{failures}"

@@ -1500,7 +1500,7 @@ shared ordered recipe in observe; they are not provider-only microbenchmarks. -/
 def capture : TermElabM (Except (Array Diagnostic) Snapshot) := do
   let options ← getOptions
   let env ← getEnv
-  let state := Environment.informalExt.getState env
+  let state ← Environment.resolvedState
   let raw := Raw.ofState state (state.rootProjects env)
   let option := if options.contains `verso.blueprint.policies then some (Environment.verso.blueprint.policies.get options) else none
   let optionPolicies ← match Policies.parseOption option with

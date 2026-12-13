@@ -184,6 +184,74 @@ def SourceSelection.adoptedUses (source : SourceSelection) : Array AuthoredUse :
   | some key, some adoption => usesFor key .statement adoption.directUses
   | _, _ => #[]
 
+/-- Whether an authored dependency target satisfies basic structural validity. -/
+def validTarget : AuthoredTarget → Bool
+  | .bare label _ => !label.isAnonymous
+  | .reachedBase base _ => base.valid
+  | .exact key => key.valid
+
+/-- Whether an inferred or manual dependency target is permitted for `base` after
+applying self-edge suppression and explicit exclusions. -/
+def allowsDependency (base : RealizationBase)
+    (excluded : Array AuthoredTarget) (target : AuthoredTarget) : Bool :=
+  let reached := match target with
+    | .bare label _ => { base with node := label }
+    | .reachedBase target _ => target
+    | .exact key => key.base
+  reached != base && !excluded.any fun exclusion =>
+    match exclusion with
+    | .bare label _ => label == reached.node
+    | .reachedBase target _ => target == reached
+    | .exact key => key.base == reached
+
+/-- One compiled Lean declaration tracked by an automatic-dependency request,
+together with the immutable body-owner role (`statement`, `proof`, or
+`implementation`) determined at registration time. -/
+structure AutoDepDecl where
+  name : Name
+  bodyRole : Name := `statement
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+/-- Persisted site-scoped dependency resolution request. Combines optional
+automatic inference (`decls`) and any site-local authored uses (`authoredUses`)
+that are subject to dynamic declaration exclusions (`excludedStatementDecls` /
+`excludedProofDecls`). Resolved against the complete association inventory so
+statement and proof edges are independent of authoring order while keeping
+exclusions strictly scoped to their declaring contribution. -/
+structure AutoDepSpec where
+  base : RealizationBase
+  decls : Array AutoDepDecl := #[]
+  expandHelpers : Bool := true
+  /-- Site-local authored uses filtered by this site's dynamic declaration
+  exclusions (disjoint from `Registration.uses`). -/
+  authoredUses : Array AuthoredUse := #[]
+  /-- Optional proof planning context emitted iff a site-local proof use in
+  `authoredUses` survives dynamic declaration exclusion. -/
+  proofPlanning? : Option Context := none
+  excludedStatementLabels : Array Name := #[]
+  excludedProofLabels : Array Name := #[]
+  /-- Excluded Lean declarations resolved dynamically against the active association
+  inventory so earlier and later attachments on an excluded declaration behave identically. -/
+  excludedStatementDecls : Array Name := #[]
+  excludedProofDecls : Array Name := #[]
+  deriving Inhabited, Repr, BEq, DecidableEq
+
+def AutoDepSpec.valid (node : Name) (spec : AutoDepSpec) : Bool :=
+  spec.base.valid && spec.base.node == node &&
+    !spec.decls.any (fun decl => decl.name.isAnonymous || decl.bodyRole.isAnonymous) &&
+    spec.authoredUses.all (fun use =>
+      use.source.valid && use.source.node == node && validTarget use.target) &&
+    spec.proofPlanning?.all Context.valid &&
+    !spec.excludedStatementLabels.any Name.isAnonymous &&
+    !spec.excludedProofLabels.any Name.isAnonymous &&
+    !spec.excludedStatementDecls.any Name.isAnonymous &&
+    !spec.excludedProofDecls.any Name.isAnonymous
+
+def AutoDepSpec.allowsUse (spec : AutoDepSpec)
+    (statementExcluded proofExcluded : Array AuthoredTarget) (use : AuthoredUse) : Bool :=
+  let excluded := if use.sourceAxis == `proof then proofExcluded else statementExcluded
+  allowsDependency spec.base excluded use.target
+
 /-- One registration in the existing Blueprint entry/transaction. Metadata is
 language independent; sources and dependencies retain their exact destinations.
 This is raw authoring input, not a partial admitted model or validation result. -/
@@ -194,6 +262,8 @@ structure Registration extends Data.NodeContribution where
   configuredProject : Option Name := none
   sources : Array SourceSelection := #[]
   uses : Array AuthoredUse := #[]
+  /-- Persisted automatic-dependency inference requests from this producer. -/
+  autoDeps : Array AutoDepSpec := #[]
   /-- Explicit planning slots, with their producer's context. -/
   planning : Array (RealizationKey × Context) := #[]
   deriving Repr, Inhabited
@@ -418,9 +488,6 @@ def nativeMembershipIssues (node : Name) (model : Realization)
   return canonical issues
 
 def validUse (node : Name) (use : AuthoredUse) : Bool :=
-  use.source.valid && use.source.node == node && match use.target with
-  | .bare label _ => !label.isAnonymous
-  | .reachedBase base _ => base.valid
-  | .exact key => key.valid
+  use.source.valid && use.source.node == node && validTarget use.target
 
 end Informal.SourceData

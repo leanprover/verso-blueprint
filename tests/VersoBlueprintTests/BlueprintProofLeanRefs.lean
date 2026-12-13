@@ -163,7 +163,7 @@ This imported statement association also has a proof-facet occurrence.
     throwError "A declaration lost its authored facet"
   unless node.leanDecls == #[`Nat.add_assoc, `Nat.add_comm, `Nat.add_left_comm] do
     throwError "Proof declarations were excluded from node membership"
-  unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner"] &&
+  unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.without.references"] &&
       (node.usesOn `statement).isEmpty do
     throwError "Proof attachments changed authored dependency axes"
   unless (state.leanNameLabels.getD `Nat.add_comm #[]).map (·.node) ==
