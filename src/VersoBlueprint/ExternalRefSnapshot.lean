@@ -85,20 +85,17 @@ private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
 private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath)
     (range? : Option Lean.DeclarationRange) : IO (Option String) := do
+  let some sourcePath := sourcePath? | return none
   let template := (externalSourceLinkTemplate opts).trimAscii.toString
   if template.isEmpty then
-    match sourcePath? with
-    | some sourcePath => gitHubSourceHref? workspaceRoot sourcePath range?
-    | none => pure none
+    gitHubSourceHref? workspaceRoot sourcePath range?
   else
     let needsRelPath := template.contains "{path}" || template.contains "{relpath}"
     let needsRepoRelPath := template.contains "{repoRelpath}"
     let needsModule := template.contains "{module}"
     if needsModule && moduleName?.isNone then
       return none
-    let resolved? ← match sourcePath? with
-      | some sourcePath => normalizeSourcePath? workspaceRoot sourcePath
-      | none => pure none
+    let resolved? ← normalizeSourcePath? workspaceRoot sourcePath
     let wsCanon ← try IO.FS.realPath workspaceRoot catch _ => pure workspaceRoot
     let relPath? ← match resolved? with
       | some absPath => RuntimeCache.relativizeWorkspacePath? wsCanon absPath
@@ -160,7 +157,7 @@ private def currentSourcePath? (workspaceRoot : System.FilePath) : Lean.CoreM (O
 private def existingSourcePath? (workspaceRoot path : System.FilePath) :
     IO (Option System.FilePath) := do
   let path := absoluteSourcePath workspaceRoot path
-  if ← path.pathExists then
+  if (← path.pathExists) && !(← path.isDir) then
     normalizeSourcePath? workspaceRoot path
   else
     pure none
@@ -416,34 +413,57 @@ private def moduleSourceCandidates (workspaceRoot : System.FilePath)
   let mut seen : Std.HashSet String := {}
   for dir in srcSearchPath do
     let candidate := Lean.modToFilePath dir moduleName "lean"
-    if ← candidate.pathExists then
-      if let some normalized ← normalizeSourcePath? workspaceRoot candidate then
-        (candidates, seen) := appendUniquePath candidates seen normalized
+    if let some normalized ← existingSourcePath? workspaceRoot candidate then
+      (candidates, seen) := appendUniquePath candidates seen normalized
   return candidates
 
-private def searchPathModuleCandidates (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (pkgRoot? : Option System.FilePath)
-    (moduleName : Lean.Name) : IO (Array System.FilePath) := do
+/-- With cache-in-place imports there may be no package-local `.olean`.
+Use the recorded package name as an owner hint in the consumer, never the
+producer's filename as a resolved path. -/
+private def capturedPackageRoot? (workspaceRoot : System.FilePath)
+    (prior : Data.ExternalDeclProvenance) : IO (Option System.FilePath) := do
+  let .outWorkspace _ (some path) := prior | return none
+  let ".lake" :: "packages" :: pkg :: _ := path.splitOn "/" | return none
+  if pkg.isEmpty || pkg == "." || pkg == ".." || pkg.contains '\\' then return none
+  normalizeSourcePath? workspaceRoot (".lake" / "packages" / pkg : System.FilePath)
+
+/-- Collect the same admissible files for cached and uncached lookups. A stale
+artifact can be contradicted by declaration evidence in its owning source.
+If the owner source is missing, a matching name in another package alone
+cannot establish that the artifact is stale. -/
+private def moduleSourceSearch? (workspaceRoot : System.FilePath)
+    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
+    (moduleName : Lean.Name) (prior : Data.ExternalDeclProvenance := .unknown) :
+    IO (Option (Option System.FilePath × Array System.FilePath)) := do
+  let owner ← match oleanPath? with
+    | some oleanPath =>
+        RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
+          (includeRawDir := false)
+    | none => pure none
+  let pkgRoot? ← match owner with
+    | some none => return none
+    | some (some root) => normalizeSourcePath? workspaceRoot root
+    | none => capturedPackageRoot? workspaceRoot prior
   let mut candidates ← moduleSourceCandidates workspaceRoot srcSearchPath moduleName
-  let mut seen : Std.HashSet String := candidates.foldl (fun acc p => acc.insert p.toString) {}
   if let some pkgRoot := pkgRoot? then
-    let anchored := candidates.filter (isDirectPackageSource pkgRoot)
-    if anchored.isEmpty then
-      for path in ← workspaceModuleSourceCandidates pkgRoot moduleName do
-        (candidates, seen) := appendUniquePath candidates seen path
-  return candidates
+    unless candidates.any (isDirectPackageSource pkgRoot) do
+      let owned := (← workspaceModuleSourceCandidates pkgRoot moduleName).filter
+        (isDirectPackageSource pkgRoot)
+      if owned.isEmpty then return none
+      candidates := candidates ++ owned
+  else
+    if candidates.isEmpty then
+      candidates ← workspaceModuleSourceCandidates workspaceRoot moduleName
+    -- A second refresh of an unresolved dependency must not promote a local shadow.
+    if let .outWorkspace .. := prior then
+      candidates := candidates.filter (!isDirectPackageSource workspaceRoot ·)
+  return some (pkgRoot?, candidates)
 
-private def resolveModuleSourcePathWithCandidates? (workspaceRoot : System.FilePath)
-    (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
-    (moduleName : Lean.Name) (canonical? : Option Lean.Name := none)
+private def resolveModuleSourcePathWithCandidates? (candidates : Array System.FilePath)
+    (pkgRoot? : Option System.FilePath) (canonical? : Option Lean.Name := none)
     (selectionRange? : Option Lean.DeclarationRange := none)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     IO (Option System.FilePath × Bool) := do
-  let mut candidates := searchCandidates
-  if candidates.isEmpty then
-    candidates ← workspaceModuleSourceCandidates workspaceRoot moduleName
-    if candidates.isEmpty then
-      return (none, false)
   let anchored : Array System.FilePath := match pkgRoot? with
     | some pkgRoot => candidates.filter (isDirectPackageSource pkgRoot)
     | none => #[]
@@ -530,17 +550,9 @@ def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange := none)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     IO (Option System.FilePath × Bool) := do
-  let pkgRoot? ← match oleanPath? with
-    | some oleanPath =>
-        match ← RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
-            (includeRawDir := false) with
-        | some none => return (none, false)
-        | some (some root) => normalizeSourcePath? workspaceRoot root
-        | none => pure none
-    | none => pure none
-  let searchCandidates ← searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-    canonical? selectionRange? extraEvidence
+  let some (pkgRoot?, candidates) ← moduleSourceSearch? workspaceRoot srcSearchPath oleanPath? moduleName
+    | return (none, false)
+  resolveModuleSourcePathWithCandidates? candidates pkgRoot? canonical? selectionRange? extraEvidence
 
 private def findOLeanOpt (moduleName : Lean.Name) : IO (Option System.FilePath) := do
   try
@@ -598,6 +610,25 @@ private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
   | none =>
       return none
 
+private def resolveCachedModuleSourcePathWith? (workspaceRoot : System.FilePath)
+    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
+    (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
+    (extraEvidence : Lean.CoreM (Array (Lean.Name × Lean.DeclarationRange)))
+    (prior : Data.ExternalDeclProvenance := .unknown) :
+    Lean.CoreM (Option System.FilePath) := do
+  let some (pkgRoot?, candidates) ← liftM <|
+      moduleSourceSearch? workspaceRoot srcSearchPath oleanPath? moduleName prior
+    | return none
+  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot candidates pkgRoot?
+      moduleName canonical selectionRange? then
+    return cached
+  let (resolved, cacheable) ← liftM <|
+    resolveModuleSourcePathWithCandidates? candidates pkgRoot? (some canonical) selectionRange?
+      (← extraEvidence)
+  if cacheable then
+    RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
+  return resolved
+
 /-- Resolve and cache a module source path using explicit search-path inputs.
 Cached paths are reused only when they remain the sole candidate under the
 current search inputs and match the current declaration's selection range. -/
@@ -607,60 +638,21 @@ def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     Lean.CoreM (Option System.FilePath) := do
-  let ownerState ← liftM <| do
-    match oleanPath? with
-    | some oleanPath =>
-        RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
-          (includeRawDir := false)
-    | none => pure none
-  let pkgRoot? ← match ownerState with
-    | some none => return none
-    | some (some root) => liftM <| normalizeSourcePath? workspaceRoot root
-    | none => pure none
-  let searchCandidates ← liftM <|
-    searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot searchCandidates pkgRoot?
-      moduleName canonical selectionRange? then
-    return cached
-  let (resolved, cacheable) ← liftM <|
-    resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-      (some canonical) selectionRange? extraEvidence
-  if cacheable then
-    RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
-  return resolved
+  resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
+    selectionRange? (pure extraEvidence)
 
 private def sourcePathForModule? (workspaceRoot : System.FilePath)
     (moduleName : Lean.Name) (moduleIdx? : Option Lean.ModuleIdx)
-    (canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange) :
+    (canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
+    (prior : Data.ExternalDeclProvenance := .unknown) :
     Lean.CoreM (Option System.FilePath) := do
   let env ← getEnv
   if moduleIdx?.isNone && moduleName == env.mainModule then
     return ← currentSourcePath? workspaceRoot
   let srcSearchPath ← Lean.getSrcSearchPath
   let oleanPath? ← liftM <| findOLeanOpt moduleName
-  let ownerState ← liftM <| do
-    match oleanPath? with
-    | some oleanPath =>
-        RuntimeCache.resolveOwnerFromOLean? srcSearchPath oleanPath moduleName
-          (includeRawDir := false)
-    | none => pure none
-  let pkgRoot? ← match ownerState with
-    | some none => return none
-    | some (some root) => liftM <| normalizeSourcePath? workspaceRoot root
-    | none => pure none
-  let searchCandidates ← liftM <|
-    searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  if let some cached ←
-      validatedCachedModuleSourcePath? workspaceRoot searchCandidates pkgRoot?
-        moduleName canonical selectionRange? then
-    return cached
-  let extraEvidence ← moduleExtraEvidence env moduleIdx? canonical
-  let (resolved, cacheable) ← liftM <|
-    resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-      (some canonical) selectionRange? extraEvidence
-  if cacheable then
-    RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
-  return resolved
+  resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
+    selectionRange? (moduleExtraEvidence env moduleIdx? canonical) prior
 
 /-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
 toolchain's own modules, and "source" for this project. -/
@@ -715,7 +707,7 @@ private def mkProvenance (workspaceRoot : System.FilePath)
   | some moduleName =>
     let some sourcePath := sourcePath? | return .outWorkspace moduleName none
     let some relPath ← RuntimeCache.relativizeWorkspacePath? workspaceRoot sourcePath
-      | return .outWorkspace moduleName none
+      | return .outWorkspace moduleName (← RuntimeCache.toolchainSourcePath? moduleName sourcePath)
     if !relPath.startsWith "../" && relPath != ".." && !relPath.startsWith ".lake/packages/" then
       return .inWorkspace moduleName relPath
     else
@@ -735,7 +727,7 @@ private def resolveExternalRefSource? (opts : Lean.Options) (workspaceRoot : Sys
     match moduleName? with
     | some moduleName =>
         sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? ref.canonical)
-          ref.canonical ref.selectionRange?
+          ref.canonical ref.selectionRange? ref.provenance
     | none => pure none
   let sourcePath? :=
     liveSourcePath? <|>

@@ -183,6 +183,23 @@ private def xrefTargets (state : TraverseState) : Except String Json := do
   let badJson := (toJson badFiles.manifest).compress
   unless !badErrors.isEmpty && !hasSubstr badJson "/home/example/private/page.pdf" do
     throw <| IO.userError s!"Programmatic absolute PDF path was not rejected/excluded: errors={badErrors}"
+  -- A known module and declaration range alone do not verify a file.
+  let some preview := TraversalIndex.LeanCodePreviews.entry? baseline.state codeKey
+    | throw <| IO.userError "Missing shared declaration preview"
+  let .externalDecl decl := preview.source
+    | throw <| IO.userError "Expected an external declaration"
+  unless decl.range?.isSome do
+    throw <| IO.userError "The unresolved-source fixture needs a real range"
+  let unresolved := { decl with provenance := .outWorkspace `Missing.Claims none, sourceHref? := none }
+  let unresolvedState := TraversalIndex.LeanCodePreviews.saveData baseline.state codeKey
+    (toJson { preview with source := .externalDecl unresolved })
+  let unresolvedFiles ← PreviewManifest.buildPreviewDataFiles impls
+    (fun err => throw <| IO.userError err) (PreviewManifest.PreparedPreviewState.prepare unresolvedState)
+  let some entry := unresolvedFiles.manifest.findEntry? codeKey
+    | throw <| IO.userError "Unresolved source removed the declaration preview"
+  unless !entry.sourceLocation.ok && entry.sourceLocation.location.isNone &&
+      entry.sourceLocation.error.isSome do
+    throw <| IO.userError s!"Unverified source became a concrete location: {repr entry.sourceLocation}"
   -- Imported chapter block whose producer-relative path matches a file in the consumer
   -- workspace must be resolved against its owning module rather than binding to the
   -- consumer's same-named file.

@@ -2603,12 +2603,7 @@ private def declarationRangeToLspRange (range : Lean.DeclarationRange) : Lean.Ls
 
 private def externalDeclSourceLocation (decl : Informal.Data.ExternalRef) :
     Informal.Data.SourceLocationResult :=
-  let path? :=
-    decl.provenance.sourcePath? <|>
-      match decl.provenance with
-      | .outWorkspace moduleName none => RuntimeCache.moduleRelativeLeanPath? moduleName
-      | _ => none
-  match path?, decl.range? with
+  match decl.provenance.sourcePath?, decl.range? with
   | some path, some range =>
       Informal.Data.SourceLocationResult.found {
         path

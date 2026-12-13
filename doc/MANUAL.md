@@ -1536,12 +1536,17 @@ Browser clients can call `resolveSourceMetadata` from `api/data.mjs` or
 render result. The API returns structured source-document metadata, source
 identities, and text/PDF spans.
 Manifest entries also include `sourceLocation`, a lookup result for the authored
-Blueprint label/facet location or Lean declaration source. Browser clients that
-start from semantic names can call `resolveLabel`, or `resolveDeclaration` for
-declaration-keyed previews, from `api/data.mjs` or `api/preview.mjs` to get the
-generated link and source location together. Inline code previews are keyed by
-the source code-block identity and should be loaded through the explicit key in
-`leanCodePreviewKeys`.
+Blueprint label/facet location or Lean declaration source. A module name and
+declaration range alone do not identify a source file. If an imported package's
+source is missing, a same-named local declaration cannot supply its location.
+In that case `sourceLocation.ok` is false and the declaration has no source
+link. Verified Lean toolchain files use module-relative paths.
+
+Browser clients that start from semantic names can call `resolveLabel`, or
+`resolveDeclaration` for declaration-keyed previews, from `api/data.mjs` or
+`api/preview.mjs` to get the generated link and source location together.
+Inline code previews are keyed by the source code-block identity and should be
+loaded through the explicit key in `leanCodePreviewKeys`.
 For a `codeOnlyPreview` entry, the preview API composes those Lean fragments
 into the hover body. Its own block-body cache fragment is inert so full-node
 renderers can render associated code panels separately without duplicating them.

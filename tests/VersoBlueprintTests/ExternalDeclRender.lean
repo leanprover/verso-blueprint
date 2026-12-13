@@ -800,6 +800,61 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
 #guard_msgs in
 #eval shadowedMainSourceResolutionTest
 
+-- The compiled owner is known but its source is missing. A consumer's
+-- declaration at the same position must not win, even with a warm cache.
+#eval show CoreM Unit from do
+  let root : System.FilePath := "/tmp" / s!"vbp-missing-owner-{← IO.monoNanosNow}"
+  let owner := root / ".lake" / "packages" / "Dep"
+  let lib := owner / ".lake" / "build" / "lib" / "lean"
+  let olean := lib / "Claims.olean"
+  let shadow := root / "Claims.lean"
+  let sel : Lean.DeclarationRange := {
+    pos := { line := 1, column := 8 }, charUtf16 := 8
+    endPos := { line := 1, column := 13 }, endCharUtf16 := 13 }
+  try
+    IO.FS.createDirAll lib
+    IO.FS.writeFile olean ""
+    IO.FS.writeFile shadow "theorem first : 0 = 0 := rfl\n"
+    let ws ← IO.FS.realPath root
+    let paths : Lean.SearchPath := [ws, owner]
+    let cached := Informal.resolveCachedModuleSourcePath? ws paths (some olean)
+      `Claims `first (some sel)
+    let (cold, cacheable) ← Informal.resolveModuleSourcePath? ws paths (some olean)
+      `Claims (some `first) (some sel)
+    unless cold.isNone && !cacheable do
+      throwError "Missing owner accepted a same-named local declaration"
+    Informal.RuntimeCache.storeModuleSourcePath ws `Claims (some (← IO.FS.realPath shadow))
+    unless (← cached).isNone do
+      throwError "Warm cache bypassed the missing owner"
+    let (fallback, _) ← Informal.resolveModuleSourcePath? ws [] (some olean)
+      `Claims (some `first) (some sel)
+    unless fallback.isNone do
+      throwError "Workspace scan bypassed the missing owner"
+    -- Cache-in-place imports may have no Claims.olean on LEAN_PATH.
+    -- Only the chapter's portable package name survives in that case.
+    let opts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+      "https://source.example.invalid/{module}#L{line}"
+    let recorded := Informal.Data.ExternalDeclProvenance.outWorkspace `Claims
+      (some ".lake/packages/Dep/Claims.lean")
+    let ref : Informal.Data.ExternalRef := {
+      written := `first, canonical := `first, present := true, provenance := recorded
+      range? := some sel, selectionRange? := some sel }
+    let refresh := Informal.refreshExternalRefSourceHref opts ws
+    let missing ← refresh ref
+    unless missing.provenance == .outWorkspace `Claims none && missing.sourceHref?.isNone &&
+        (← refresh missing).provenance == missing.provenance do
+      throwError "Cache-only refresh reattached a missing dependency or invented a link"
+    let source := owner / "Claims.lean"
+    IO.FS.writeFile source "theorem first : True := True.intro\n"
+    let restored ← refresh ref
+    unless restored.provenance == recorded && restored.sourceHref?.isSome do
+      throwError "Cache-only refresh did not resolve the restored package"
+    unless (← cached) == some (← IO.FS.realPath source) do
+      throwError "Restored owner source did not supersede the shadow"
+  finally
+    Informal.RuntimeCache.clear
+    try IO.FS.removeDirAll root catch _ => pure ()
+
 /-- Cold lookups of `Nat.recOn` (owner-name range `Nat`), `instInhabitedNat`
 (syntax range `instance`), `cond_true` (`_root_.cond_true`), and `String.toName`
 (`_root_.String.toName`) must produce the exact same source links regardless of
@@ -822,19 +877,19 @@ private def registrationOrderIndependenceTest : CoreM Bool := do
   let instWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `instInhabitedNat)
   let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Bool.cond_true)
   let condWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `cond_true)
-  return recColdPath.isNone &&
+  return recColdPath == some "Init/Prelude.lean" &&
     recColdPath == recWarm.provenance.sourcePath? &&
     recColdHref.isSome &&
     recColdHref == recWarm.sourceHref? &&
-    instColdPath.isNone &&
+    instColdPath == some "Init/Prelude.lean" &&
     instColdPath == instWarm.provenance.sourcePath? &&
     instColdHref.isSome &&
     instColdHref == instWarm.sourceHref? &&
-    condColdPath.isNone &&
+    condColdPath == some "Init/Data/Bool.lean" &&
     condColdPath == condWarm.provenance.sourcePath? &&
     condColdHref.isSome &&
     condColdHref == condWarm.sourceHref? &&
-    toNameColdPath.isNone &&
+    toNameColdPath == some "Init/Meta/Defs.lean" &&
     toNameColdHref.isSome
 
 /-- info: true -/

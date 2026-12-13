@@ -702,6 +702,13 @@ def moduleRelativeSourcePath? (moduleName : Name) (filePath : System.FilePath) :
   guard (hasTrailingPathSuffix filePath (rel.splitOn "/"))
   return rel
 
+/-- A verified toolchain source can be displayed relative to its module root
+without exposing the local installation path. -/
+def toolchainSourcePath? (moduleName : Name) (sourcePath : System.FilePath) : IO (Option String) := do
+  let some (sysroot, _) ← cachedActiveToolchain? | return none
+  unless isDirectDescendant sysroot sourcePath do return none
+  return moduleRelativeSourcePath? moduleName sourcePath
+
 /-- Convert `target` into a portable relative path with forward slashes for capture and
 manifest metadata, returning `none` when an absolute path lies outside `workspaceRoot`,
 outside `workspaceRoot`'s Git repository, and outside this workspace's `.lake/packages/`. -/
