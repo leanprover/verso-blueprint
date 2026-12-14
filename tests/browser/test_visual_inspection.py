@@ -846,7 +846,25 @@ def test_dotted_label_compares_its_prose(named_site, page: Page):
     sides = popup.locator(".bp_comparison_side")
     expect(sides.nth(0)).to_contain_text("Reversing a list twice gives the list back.")
     expect(sides.nth(1)).to_contain_text("reverseReverseMock")
+    # A Markdown statement beside the block's own shows its own captured text.
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization.dotted%2FdottedMarkdown")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("returns the list you started with")
+    expect(sides.nth(1)).to_contain_text("reverseReverseMock")
     assert_no_runtime_errors(errors)
+
+
+def test_layers_show_once_for_a_declaration_attached_twice(named_site, page: Page):
+    """A declaration attached to the statement and the proof gives two Lean panels; only
+    the statement's carries the layers."""
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_attached_twice/rocq")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_attached_twice"]')
+    expect(layers).to_have_count(1)
+    expect(layers.locator('input[value="rocq"]')).to_be_checked()
+    expect(layers.locator('.bp_layer[data-bp-layer="rocq"] pre')).to_contain_text("app_length_mock")
+    ids = page.evaluate("""() => [...document.querySelectorAll('[id^="bp-view="]')].map(e => e.id)""")
+    assert len(ids) == len(set(ids)), ids
 
 
 def test_popups_stay_below_the_site_header(named_site, page: Page):

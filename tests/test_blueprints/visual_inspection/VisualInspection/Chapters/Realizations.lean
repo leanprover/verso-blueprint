@@ -37,19 +37,35 @@ private def readerReview : RequirementKey := ⟨.claim readerClaim, `carolReview
 private def dottedNode : Lean.Name := Lean.Name.mkSimple "realization.dotted"
 private def dottedClaim : ClaimKey := ⟨⟨project, `dottedProse⟩, `statement⟩
 private def dottedReview : RequirementKey := ⟨.claim dottedClaim, `danReview⟩
+-- An authored Markdown statement beside the block's own Verso statement.
+private def dottedMarkdownDocument : DocumentKey := ⟨⟨none, project⟩, "Reader/realization.dotted.md"⟩
+private def dottedMarkdown : RealizationKey := ⟨dottedNode, project, `markdown, `statement⟩
+private def dottedMarkdownClaim : ClaimKey := ⟨⟨project, `dottedMarkdown⟩, `statement⟩
+private def dottedMarkdownReview : RequirementKey := ⟨.claim dottedMarkdownClaim, `danMarkdownReview⟩
+
+-- A declaration attached to both the statement and the proof, which gives the card two
+-- Lean panels, with Rocq beside it.
+private def twiceNode : Lean.Name := Lean.Name.mkSimple "realization_attached_twice"
+private def appendDocument : DocumentKey := ⟨⟨some `rocq, project⟩, "Rocq/Append.v"⟩
+private def twiceRocq : RealizationKey := ⟨twiceNode, project, `rocq, `statement⟩
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
 -- MOCK links, claims and reviews: nobody reviewed anything here.
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizations {
-  sources := #[{ key := rocqDocument, format := `rocq }, { key := readerDocument, format := `reader }]
+  sources := #[{ key := rocqDocument, format := `rocq }, { key := readerDocument, format := `reader },
+    { key := dottedMarkdownDocument, format := `markdown }, { key := appendDocument, format := `rocq }]
   realizations := #[
     { key := readerStatement, context := readerDocument.context,
       body := .materialized #[] #[readerDocument] },
     { key := rocqStatement, context := rocqDocument.context,
       body := .materialized #[] #[rocqDocument] },
     { key := rocqProof, context := rocqDocument.context,
-      body := .materialized #[] #[rocqDocument] }]
+      body := .materialized #[] #[rocqDocument] },
+    { key := dottedMarkdown, context := dottedMarkdownDocument.context,
+      body := .materialized #[] #[dottedMarkdownDocument] },
+    { key := twiceRocq, context := appendDocument.context,
+      body := .materialized #[] #[appendDocument] }]
   translations := #[
     { key := ⟨project, `rocqProof⟩, kind := .proves,
       source := #[{ realization := rocqProof }], target := #[{ realization := rocqStatement }] },
@@ -61,6 +77,9 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
       source := #[{ realization := readerStatement }], target := #[{ realization := externalLean }] },
     { key := dottedClaim.translation, kind := .correspondence,
       source := #[{ realization := ⟨dottedNode, project, `verso, `statement⟩ }],
+      target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] },
+    { key := dottedMarkdownClaim.translation, kind := .correspondence,
+      source := #[{ realization := dottedMarkdown }],
       target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] }]
   claims := #[
     { key := proseClaim, required := #[proseReview]
@@ -71,12 +90,15 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
     { key := readerClaim, required := #[readerReview]
       interpretation := "The reader statement restates the attached Lean theorem." },
     { key := dottedClaim, required := #[dottedReview]
-      interpretation := "The prose statement says what the Lean statement says." }]
+      interpretation := "The prose statement says what the Lean statement says." },
+    { key := dottedMarkdownClaim, required := #[dottedMarkdownReview]
+      interpretation := "The Markdown statement says what the Lean statement says." }]
   requirements := #[
     { key := proseReview, expected := .review `mathematicalCorrespondence `AliceMock },
     { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock },
     { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock },
-    { key := dottedReview, expected := .review `mathematicalCorrespondence `DanMock }]
+    { key := dottedReview, expected := .review `mathematicalCorrespondence `DanMock },
+    { key := dottedMarkdownReview, expected := .review `mathematicalCorrespondence `DanMock }]
   -- Recorded for other content, so it shows as out of date.
   reviews := #[{
     id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v6:0000"
@@ -111,7 +133,10 @@ What to check:
   plain-text reader statement, which wraps.
 * A node whose Lean code is split over two blocks shows its layers once, in the
   first block.
-* A node whose label has a dot compares its prose statement with its Lean one.
+* A node whose label has a dot compares its prose statement with its Lean one, and
+  a Markdown statement beside it with its own text.
+* A node attaching one declaration to its statement and its proof shows its layers
+  once, in the statement's panel.
 
 :::definition "realization_insertion_sort"
 Insertion sort inserts each element of a list into the sorted rest.
@@ -166,3 +191,11 @@ theorem reverseReverseMock (l : List Nat) :
     l.reverse.reverse = l :=
   List.reverse_reverse l
 ```
+
+:::lemma_ "realization_attached_twice" (lean := "VisualInspection.Realizations.lengthAppendMock")
+Appending two lists adds their lengths, attached to the statement and the proof.
+:::
+
+:::proof "realization_attached_twice" (lean := "VisualInspection.Realizations.lengthAppendMock")
+Induct on the first list.
+:::

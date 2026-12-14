@@ -191,8 +191,10 @@ not the node's own code, so it and its links count when open. `RealizationDispla
 is the one definition of the count. Documents cannot write links yet; they come
 from `Informal.Realizations.Authoring`.
 
-The Lean mark's preview lists the node's realizations, Lean first, each with its
-status and the links that vouch for it; prose that no link names is left out.
+When a card has more than its Lean code and prose (a realization in another
+language, an authored link, or an open claim), the Lean mark's preview lists its
+realizations, Lean first, each with its status and the links that vouch for it;
+prose that no link names is left out unless it is open.
 Each realization, link, and open claim opens a popup beside itself. A
 realization's popup shows its content (rendered prose, the Lean code block
 defining its declarations, or the captured file of another language), its

@@ -41,6 +41,8 @@ function chunkStore(directory, decoder) {
 let cachedMathPrelude = null;
 /** @type {Map<string, Promise<string | null>>} */
 const documentTexts = new Map();
+/** The last layer the reader chose before the page program mounted. */
+let deferredLayerChoice = null;
 let cachedMathComponent = null;
 
 function openHashDetails() {
@@ -356,8 +358,13 @@ function installLazyBootstrap(preview) {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
+    // Only the last switch replays: every earlier one is already shown by CSS, and
+    // the page program fills every checked layer when it mounts.
+    deferredLayerChoice = target;
     const hash = window.location.hash;
     wakeAnd(() => {
+      if (deferredLayerChoice !== target) return;
+      deferredLayerChoice = null;
       if (target.isConnected && target.checked && window.location.hash === hash) {
         target.dispatchEvent(new Event("change", { bubbles: true }));
       }
