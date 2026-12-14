@@ -334,14 +334,8 @@ def renderDeclSnippet
   rootChildren := rootChildren.push bodyNode
   jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
 
-/-- One resolved item in a declaration-snippet popup list (rendered snippet with
-its decoded chunk handle, missing declaration, or render-error diagnostic). -/
-inductive DeclListSpec where
-  | rendered (handle : Js.Any) (recordKey : String)
-      (badge? : Option DeclHeaderBadge := none)
-      (origin? : Option DeclHeaderOrigin := none)
-  | missing (written : String)
-  | renderError (written : String) (message : String) (sourceHref? : Option String := none)
+/-- A complete row ready for Cast. All chunk and record lookups have succeeded. -/
+abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
 
 /-- Look up a declaration record inside a `ManualDeclChunk` by canonical `recordKey`. -/
 def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
@@ -358,23 +352,19 @@ def fromChunkHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
 
 /-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
-VersoCast stylesheet and zero HTML string splicing. Returns `none` if any `.rendered` item's
-`recordKey` is missing from its chunk. -/
-def renderDeclListFromSpecs?
+VersoCast stylesheet and zero HTML string splicing. -/
+def renderDeclList
     (castStateRef : RuntimeRef (Option CastRenderState))
-    (specs : Array DeclListSpec)
+    (rows : Array LoadedDeclRow)
     (mathFn : @& Js.Any)
-    (panelKey : String := "main") : ReactM (Option Node) := do
-  if specs.isEmpty then return none
+    (panelKey : String := "main") : ReactM Node := do
   let cast ← getOrCreateCastState castStateRef mathFn
   let mut items : Array Node := #[]
-  for h : idx in [:specs.size] do
+  for h : idx in [:rows.size] do
     let key := s!"row:{idx}"
-    match specs[idx] with
-    | .rendered handle recordKey badge? origin? =>
-      let chunk ← fromChunkHandle handle
-      let some snippet := findRecord? chunk recordKey | return none
-      let declNode ← renderDeclSnippet cast chunk.exports snippet panelKey idx badge? origin?
+    match rows[idx] with
+    | .snippet (exports, snippet) badge? origin? =>
+      let declNode ← renderDeclSnippet cast exports snippet panelKey idx badge? origin?
         (includeStylesheet := false)
       items := items.push (← jsx%{
         <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">
@@ -423,11 +413,11 @@ def renderDeclListFromSpecs?
         </li>
       })
   let sheet ← renderCastStylesheet cast.styles
-  return some (← jsx%{
+  jsx%{
     <ul className="bp_code_hover_list bp_external_decl_list">
       {pure sheet}
       {Js.Array.ofArray items}
     </ul>
-  })
+  }
 
 end VersoBlueprint.Vir.DeclSnippet

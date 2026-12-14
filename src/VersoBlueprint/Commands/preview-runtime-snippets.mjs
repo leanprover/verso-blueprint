@@ -14,7 +14,7 @@ export function snippetChunkUrl(chunkName, baseUrl) {
 }
 
 /**
- * Validate a manifest `declSnippet` locator before issuing a network fetch.
+ * Validate a manifest snippet row locator before issuing a network fetch.
  * Rejects path traversal or empty keys.
  *
  * @param {unknown} locator

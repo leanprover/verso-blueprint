@@ -770,9 +770,29 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 32. Lean/VBP manifest readers check the
+The internal manifest schema is version 34. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
+
+Each preview entry has an ordered `declPopupItems` array. A `leanDecl` entry
+has one row. A code-only block with exclusively external declarations has
+one row per occurrence, in the order of `leanCodePreviewKeys`. An empty
+array selects the HTML path for other entries, including groups that mix
+inline and external code. A diagnostic row occupies its place in the list.
+
+| `BlueprintDeclPopupItem.kind` | Payload |
+| --- | --- |
+| `snippet` | `fields.locator` identifies the chunk and record. `fields.badge` and `fields.origin` describe this occurrence. |
+| `missing` | `value` is the written name that could not be resolved. |
+| `renderError` | `fields.written`, `fields.message` and optional `fields.sourceHref` describe the failure. |
+
+The row format follows VIR `json-safe-v1`. Every optional field is present
+as `{kind: "none"}` or `{kind: "some", value: ...}`. The origin link uses
+the literal key `href?`. Only displayed snippet rows require chunks.
+Use `codeData` for the underlying declaration facts, including declarations
+whose preview failed. A row describes one occurrence, so two rows can
+share a locator and display different badges.
+
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
 label. The work queue joins that map to included nodes and picks one stage per

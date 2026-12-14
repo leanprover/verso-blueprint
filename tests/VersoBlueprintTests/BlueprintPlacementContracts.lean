@@ -264,6 +264,8 @@ This statement is outside the selected document.
 :::
 :::::::
 
+theorem siteNodeMixedExternal : True := by trivial
+
 #docs (Genre.Manual) siteNodeDoc "Per-label preview resources" :=
 :::::::
 :::group "site_node_group"
@@ -282,6 +284,13 @@ A proof with no statement occurrence on this site.
 
 ```lean "site_node_inline"
 theorem siteNodeInlineWitness : True := by trivial
+```
+
+:::theorem "site_node_mixed" (lean := "siteNodeMixedExternal")
+:::
+
+```lean "site_node_mixed"
+theorem siteNodeMixedInline : True := by trivial
 ```
 
 :::theorem "site_node_prose_priority" (parent := "site_node_group")
@@ -341,9 +350,19 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let #[codeEntry] := index.codeEntries inlineEntry
     | throw <| IO.userError "Bodyless theorem did not export exactly one included code fragment"
   unless inlineEntry.codeOnlyPreview && inlineEntry.defaultPreview &&
+      inlineEntry.declPopupItems.isEmpty && codeEntry.declPopupItems.isEmpty &&
       codeEntry.targetKind == .inlineLeanCode && codeEntry.matchesCode "siteNodeInlineWitness" &&
       resources.resolves codeEntry.key do
     throw <| IO.userError "Inline-only statement lost its declaration, code fragment, or default"
+
+  let some mixed := index.findEntry? (PreviewCache.statementKey `site_node_mixed)
+    | throw <| IO.userError "Missing mixed inline and external declaration preview"
+  let fragments := index.codeEntries mixed
+  unless mixed.codeOnlyPreview && mixed.declPopupItems.isEmpty &&
+      fragments.any (·.targetKind == .inlineLeanCode) &&
+      fragments.any (fun e => e.targetKind == .leanDecl && e.declPopupItems.size == 1) &&
+      fragments.all (fun e => resources.resolves e.key) do
+    throw <| IO.userError "Mixed groups must preserve all HTML fragments without a partial list of rows"
 
   let parent := `site_node_group
   let some references := files.htmlCache.findHtml? (PreviewCache.statementKey `site_node_references)

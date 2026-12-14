@@ -187,18 +187,21 @@ Work through these changes independently, starting with keyboard access.
   renderer once. Share the highlighter, math and image extension handling and
   reference semantics across Cast consumers. Keep static HTML and React output
   separate. Check both the browser and the widget with project-specific macros.
-- [ ] **Manifest contract.** Check single, grouped, inline, mixed, missing and
-  failed declarations before deriving the single locator from resolved rows.
-  Preserve the distinction between captured content and what a preview displays.
-  Generate precise schema and TypeScript types for all three `DeclPopupItem`
-  variants, replacing `unknown[]`. Align native and VIR decoding and test
-  round trips, malformed rows and any required schema migration.
-- [ ] **Resolution and grafts.** Share the pure decision about availability,
-  badge and provenance. Evaluate one row type parameterized by locator or
-  loaded content in place of parallel `DeclPopupItem` and `DeclListSpec`
-  branches. Give cache-backed grafts structured occurrence data and retire
-  `replaceExternalDeclHeaderBadge`. Test the same declaration with different
-  facet badges, source links and hover tables across documents.
+- [x] **Manifest and row resolution.** Schema 34 uses ordered
+  `declPopupItems` as the sole source of display locators. Static HTML and
+  the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator
+  to a loaded snippet before rendering the same row type. See the
+  [manifest API](API.md) and [migration guide](MIGRATION_v437.md).
+- [ ] **Cache-backed grafts.** Retire `replaceExternalDeclHeaderBadge` in
+  `Graft.Render`. Give the graft context a revision-checked snippet lookup
+  and a destination hover table. Walk `leanCodePreviewKeys` in order. For
+  each external entry, use its snippet locator for content and the graft
+  facet's matching external reference for status and source provenance.
+  Pass that reference and lookup to the shared static row renderer. Keep
+  cached HTML for prose and inline fragments, including in mixed groups.
+  Preserve diagnostics for missing resources and explicit capture errors.
+  Test one declaration in two documents with different badges, source links
+  and hover tables, including an unavailable chunk and an adopted docstring.
 - [ ] **Producer organization.** Separate capture, dense export validation,
   packing, codecs and static HTML as those areas change. Share an effectful
   traversal of code indices and deterministic chunk partitioning and emission.

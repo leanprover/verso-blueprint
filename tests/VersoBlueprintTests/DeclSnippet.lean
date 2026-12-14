@@ -290,6 +290,25 @@ private def declSnippetProducerTests : MetaM Unit := do
 
 #eval declSnippetProducerTests
 
+-- A canonical payload can coexist with a missing or failed occurrence.
+#eval show IO Unit from do
+  let decl : Informal.Data.ExternalRef := {
+    written := `Alias, canonical := `Module.example, sourceHref? := some "#source" }
+  let lookup := fun (name : Name) => if name == decl.canonical then some "record" else none
+  let resolve := Informal.ExternalCode.resolveDeclRow lookup
+  let .snippet "record" (some _) _ := resolve decl
+    | throw <| IO.userError "expected a canonical snippet and an occurrence badge"
+  unless resolve { decl with present := false } == .missing "Alias" do
+    throw <| IO.userError "missing reference should retain the written name"
+  let err := Informal.ExternalDeclRenderError.exception decl.canonical "failed"
+  unless resolve { decl with renderError? := some err } == .renderError "Alias" err.message decl.sourceHref? do
+    throw <| IO.userError "an explicit render error must take precedence over a captured payload"
+  let unavailable := Informal.ExternalDeclRenderError.moduleUnavailable decl.canonical
+  unless Informal.ExternalCode.resolveDeclRow (fun _ => none : Name → Option String) decl ==
+      .renderError "Alias" unavailable.message decl.sourceHref? do
+    throw <| IO.userError "absent payload should produce a diagnostic row"
+
+
 -- 13. End-to-end `registerExternalRef` → `RenderModel` → `PreviewManifest` chunk emission
 tex_prelude "\\newcommand{\\DeclSnipMacro}{\\mathbb{N}}"
 
@@ -325,13 +344,15 @@ def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
   let declEntries := files.manifest.previews.filter (·.targetKind == .leanDecl)
   let some declEntry := declEntries.find? (·.label == ``declSnippetManifestThm)
     | throw <| IO.userError s!"missing .leanDecl manifest entry for {expectedDecl}"
-  let some loc := declEntry.declSnippet
-    | throw <| IO.userError s!"expected declSnippet locator on .leanDecl entry for {expectedDecl}"
+  unless declEntries.all (·.declPopupItems.size == 1) do
+    throw <| IO.userError "expected one popup row per external declaration entry"
+  let #[.snippet loc _ _] := declEntry.declPopupItems
+    | throw <| IO.userError s!"expected a snippet row on .leanDecl entry for {expectedDecl}"
   unless loc.recordKey == expectedDecl && loc.chunkName.startsWith "decls-" && loc.chunkName.endsWith ".json" do
-    throw <| IO.userError s!"unexpected declSnippet locator: {repr loc}"
+    throw <| IO.userError s!"unexpected a snippet row: {repr loc}"
   let blockEntries := files.manifest.previews.filter (·.targetKind == .block)
-  unless !blockEntries.isEmpty && blockEntries.all (·.declSnippet.isNone) do
-    throw <| IO.userError "expected .block manifest entries to have declSnippet = none"
+  unless !blockEntries.isEmpty && blockEntries.all (fun e => e.codeOnlyPreview || e.declPopupItems.isEmpty) do
+    throw <| IO.userError "expected prose blocks to use HTML previews"
   let some emittedChunk := files.declSnippetChunks.find? (·.chunkName == loc.chunkName)
     | throw <| IO.userError s!"missing emitted chunk {loc.chunkName} in files.declSnippetChunks"
   unless emittedChunk.revision == loc.revision &&
@@ -340,7 +361,12 @@ def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
   unless (Json.parse emittedChunk.json).isOk && (emittedChunk.json.splitOn expectedDecl).length > 1 do
     throw <| IO.userError s!"emitted chunk JSON missing {expectedDecl}"
   -- Verify `files.declSnippetChunks` only contains chunks referenced by manifest entries
-  let referencedNames := files.manifest.previews.filterMap (·.declSnippet.map (·.chunkName))
+  let referencedNames := files.manifest.previews.flatMap fun entry =>
+    entry.declPopupItems.filterMap fun
+      | .snippet locator .. => some locator.chunkName
+      | _ => none
+  unless referencedNames.all (fun name => files.declSnippetChunks.any (·.chunkName == name)) do
+    throw <| IO.userError "a popup row refers to a missing snippet chunk"
   unless files.declSnippetChunks.all (fun c => referencedNames.contains c.chunkName) do
     throw <| IO.userError "unreferenced snippet chunk was emitted"
 

@@ -327,13 +327,33 @@
  */
 
 /**
+ * VIR `json-safe-v1` encodes optional row fields with explicit tags.
+ * @template T
+ * @typedef {{kind: "none"} | {kind: "some", value: T}} BlueprintWireOption
+ */
+
+/**
+ * Status at this occurrence of the declaration.
+ * @typedef {{className: string, markSuffix: string, symbol: string, title: string}} BlueprintDeclHeaderBadge
+ */
+
+/**
+ * The wire format preserves the Lean field name `href?`.
+ * @typedef {{origin: string, text: string, "href?": BlueprintWireOption<string>}} BlueprintDeclHeaderOrigin
+ */
+
+/**
+ * Ordered declaration preview row. Only a snippet row requires a chunk load.
+ * @typedef {{kind: "snippet", fields: {locator: BlueprintDeclSnippetLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
+ */
+
+/**
  * Semantic manifest entry emitted for a rendered Blueprint preview or a
  * source-backed external-markup node.
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
- * @property {BlueprintDeclSnippetLocator|null} declSnippet Locator for this external Lean declaration's revisioned snippet chunk, if captured.
- * @property {unknown[]} [declPopupItems] Pre-resolved declaration popup rows (VIR `json-safe-v1` encoded `DeclPopupItem[]`) for `.leanDecl` and external `codeOnlyPreview` entries.
+ * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. An empty array selects the HTML path, including for mixed inline and external previews.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.
@@ -644,7 +664,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {33} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {34} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

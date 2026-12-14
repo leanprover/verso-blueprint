@@ -21,16 +21,19 @@ def declaration_trigger(page, external_markup_manifest):
         assert not errors, errors
 
 
-@pytest.mark.parametrize("failure", ["missing-host", "missing-chunk", "invalid-chunk", "invalid-row"])
+@pytest.mark.parametrize("failure", ["missing-host", "missing-chunk", "invalid-chunk", "invalid-row", "missing-record"])
 def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, failure):
     def invalid_row(route):
         manifest = route.fetch().json()
         entry = next(row for row in manifest["previews"] if row["key"] == key)
-        entry["declPopupItems"] = [{"kind": "invalid"}]
+        if failure == "missing-record":
+            entry["declPopupItems"][0]["fields"]["locator"]["recordKey"] = "MissingRecord"
+        else:
+            entry["declPopupItems"] = [{"kind": "invalid"}]
         route.fulfill(json=manifest)
 
     key = declaration_trigger.get_attribute("data-bp-preview-key")
-    if failure == "invalid-row":
+    if failure in ("invalid-row", "missing-record"):
         page.route("**/blueprint-manifest.json", invalid_row)
     elif failure == "invalid-chunk":
         page.route("**/snippets/*.json", lambda route: route.fulfill(json={"records": []}))
@@ -45,6 +48,41 @@ def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, 
     expect(declaration).to_be_visible()
     expect(declaration).to_contain_text("previewExternalTheorem")
     expect(declaration.locator("[data-verso-token]")).to_have_count(0)
+
+
+@pytest.mark.parametrize("with_snippet", [False, True])
+def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, with_snippet):
+    key = declaration_trigger.get_attribute("data-bp-preview-key")
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+
+    def insert_diagnostics(route):
+        manifest = route.fetch().json()
+        entry = next(row for row in manifest["previews"] if row["key"] == key)
+        snippets = entry["declPopupItems"] if with_snippet else []
+        entry["declPopupItems"] = [
+            {"kind": "missing", "value": "UnknownDecl"},
+            *snippets,
+            {"kind": "renderError", "fields": {
+                "written": "BrokenDecl", "message": "module unavailable",
+                "sourceHref": {"kind": "some", "value": "#source"},
+            }},
+        ]
+        route.fulfill(json=manifest)
+
+    page.route("**/blueprint-manifest.json", insert_diagnostics)
+    declaration_trigger.hover()
+    rows = page.locator("#bp-inline-preview-panel .bp_external_decl_list > li.bp_external_decl_item")
+    expect(rows).to_have_count(3 if with_snippet else 2, timeout=15000)
+    expect(rows.first).to_contain_text("UnknownDecl")
+    if with_snippet:
+        expect(rows.nth(1)).to_contain_text("previewExternalTheorem")
+        expect(rows.nth(1).locator("[data-verso-token]").first).to_be_visible()
+    expect(rows.last).to_contain_text("BrokenDecl")
+    expect(rows.last).to_contain_text("module unavailable")
+    expect(rows.last.locator("a")).to_have_attribute("href", "#source")
+    assert any("/snippets/" in url for url in requests) == with_snippet
+    assert not any("blueprint-html-cache.json" in url for url in requests)
 
 
 @pytest.mark.parametrize("resource", ["/blueprint-manifest.json", "/snippets/"])
