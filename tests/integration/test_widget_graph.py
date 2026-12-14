@@ -1,4 +1,5 @@
 """Replay editor events against the generated graph host in the VIR Client job."""
+import json
 import subprocess
 from pathlib import Path
 
@@ -245,3 +246,39 @@ def test_widget_graph(page):
     run("ide.enabled = false; ide.move(27)")
     expect(doc).to_have_count(0)
     expect(panel).to_have_count(0)
+
+
+def test_statement_ssr_and_hydration(page):
+    """The typed statement produces usable HTML before the browser opens VIR."""
+    fixture = json.loads(subprocess.check_output(
+        ["node", "tests/integration/render_statement.mjs"], cwd=ROOT, text=True,
+    ))
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    # Localhost gives the VIR loader a secure context for resource checks.
+    page.route("http://localhost/", lambda route: route.fulfill(
+        body=f'<!doctype html><meta charset="utf-8"><main>{fixture["html"]}</main>',
+        content_type="text/html",
+    ))
+    page.goto("http://localhost/")
+    statement = page.locator("main .vbp-statement")
+    expect(statement).to_contain_text("A sum in")
+    expect(statement.locator("math")).to_have_count(1)
+    button = statement.get_by_role("button")
+    expect(button).to_contain_text("Example.«sum.even»")
+    original = button.element_handle()
+    page.add_script_tag(content=fixture["script"])
+    page.evaluate("input => window.hydrate(input)", fixture["input"])
+    try:
+        button.click()
+        page.wait_for_function("window.revealed === '0'")
+        assert original.evaluate("node => node === document.querySelector('main button')")
+        assert page.evaluate("window.recovery") is None
+    finally:
+        page.evaluate("window.release()")
+    # React retains Cast's shared stylesheet resource across unmounts.
+    expect(page.locator("main > :not(style[data-precedence])")).to_have_count(0)
+    expect(page.locator('style[data-precedence^="vir-verso-cast-"]')).to_have_count(1)
+    assert not original.evaluate("node => node.isConnected")
+    assert not errors
