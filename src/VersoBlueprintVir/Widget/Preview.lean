@@ -108,7 +108,11 @@ def createStatementPanel (math : @& Js.Any) : RuntimeM (FunctionComponent Props)
       content := content.push (← jsx%{<button @props={attrs}>Open statement</button>})
     else if data.warning.isNone then
       content := content.push (← jsx%{<p key="empty">No statement available in this file or its imports.</p>})
-    let attrs ← js%{ "className" := (← js#"vbp-statement"), "aria-busy" := busy, "aria-label" := (← js#"Statement Preview") }
+    let name := s!"{data.heading.title} {data.label}".trimAscii.toString
+    let attrs ← js%{
+      "className" := (← js#"vbp-statement"), "aria-busy" := busy,
+      "aria-label" := (← JsValue.ofString name)
+    }
     jsx%{<section @props={attrs}>{Js.Array.ofArray content}</section>}
 
 

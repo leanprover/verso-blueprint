@@ -3,9 +3,49 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Widget
+import VersoBlueprint
 
-open Lean Informal.Widget
+open Lean Informal Informal.Widget Verso Verso.Genre.Manual
+
+set_option verso.blueprint.project "VersoBlueprintTests"
+set_option verso.blueprint.policies "[]"
+
+#docs (Genre.Manual) facetDoc "Typed previews" :=
+:::::::
+:::definition "neutral_element"
+A neutral element preserves its argument.
+:::
+
+:::theorem "zero_add" (lean := "Nat.zero_add")
+For every natural number $`n`, we have $`0 + n = n`.
+:::
+
+:::proof "zero_add"
+Induct on the argument to show that zero is a {bpref "neutral_element"}[neutral element].
+:::
+:::::::
+
+/-- Exercise the exact selected occurrence without ever building site HTML. -/
+private def sitePanels : IO (Array Json) := do
+  let model : RenderModel := blueprint_render_model%
+  let (_, state) ← traverseManualBlocks facetDoc.toPart.content
+    (model.withExtensions extension_impls%) (fun msg => throw (IO.userError msg))
+  let panel : String → IO Json := fun key => do
+    let some facet ← IO.ofExcept (RenderingResolution.facetByKey? state key)
+      | throw (IO.userError s!"Missing facet {key}")
+    let entry := PreviewManifest.blockEntryOfFacet state facet
+    let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
+    let data : StatementData := {
+      heading := { caption := entry.title, displayLabel := "" }
+      label := entry.authoredLabel
+      blocks := facet.preview.blocks
+      decls := decls.map fun decl => {
+        name := decl.written.toString, canReveal := false,
+        badge := some (ExternalCode.headerBadgeForDecl decl) } }
+    pure (writeStatementJson data)
+  let .none ← IO.ofExcept (RenderingResolution.facetByKey? state (PreviewCache.proofKey `neutral_element))
+    | throw (IO.userError "A missing proof borrowed its statement")
+  #[PreviewCache.statementKey `zero_add, PreviewCache.proofKey `zero_add].mapM panel
 
 /-- Exercise the same Lean JSON encoders as the Infoview RPCs. -/
 def main (args : List String) : IO Unit := do
@@ -40,7 +80,9 @@ def main (args : List String) : IO Unit := do
   }
   let empty : GraphPanelData := { warnings := panel.warnings }
   let full : GraphPanelData := { panel with shownNodes := 10, focus := none }
+  let facets ← sitePanels
   IO.FS.writeFile path (Json.mkObj [
+    ("facets", Json.arr facets),
     ("bundle", toJson bundle),
     ("previewBundle", toJson previewBundle),
     ("statement", writeStatementJson statement),

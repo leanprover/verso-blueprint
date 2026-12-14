@@ -117,7 +117,7 @@ def test_widget_graph(page):
     # The first preview acquires the Cast program shared by both views.
     assert run("[ide.statements, ide.previewBundles]") == [0, 0]
     run("ide.enabled = true; ide.label = 'sum_even'; ide.declaration = 'Example.«sum.even»'; ide.move(11)")
-    statement = page.get_by_role("region", name="Statement Preview")
+    statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
     expect(statement).to_contain_text("A sum in")
     expect(statement.locator("math")).to_have_count(1)
     page.set_viewport_size({"width": 280, "height": 800})
@@ -262,7 +262,20 @@ def test_statement_ssr_and_hydration(page):
         content_type="text/html",
     ))
     page.goto("http://localhost/")
-    statement = page.locator("main .vbp-statement")
+    # The first panel comes from the editor fixture. The remaining pair comes
+    # directly from Manual traversal with the same label and different facets.
+    statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
+    theorem = page.get_by_role("region", name="Theorem 2 zero_add", exact=True)
+    proof = page.get_by_role("region", name="Proof of Theorem 2 zero_add", exact=True)
+    expect(theorem).to_contain_text("For every natural number")
+    expect(theorem.locator("math")).to_have_count(2)
+    expect(theorem.locator(".decl")).to_have_text("✓ Nat.zero_add")
+    expect(theorem.get_by_role("button")).to_have_count(0)
+    expect(proof).to_contain_text("Induct on the argument")
+    expect(proof.locator(".decl")).to_have_count(0)
+    reference = proof.locator('[data-bp-preview-label="neutral_element"]')
+    expect(reference).to_have_text("neutral element")
+    original_ref = reference.element_handle()
     expect(statement).to_contain_text("A sum in")
     expect(statement.locator("math")).to_have_count(1)
     button = statement.get_by_role("button")
@@ -274,6 +287,7 @@ def test_statement_ssr_and_hydration(page):
         button.click()
         page.wait_for_function("window.revealed === '0'")
         assert original.evaluate("node => node === document.querySelector('main button')")
+        assert original_ref.evaluate("node => node.isConnected")
         assert page.evaluate("window.recovery") is None
     finally:
         page.evaluate("window.release()")

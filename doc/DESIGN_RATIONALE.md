@@ -708,15 +708,19 @@ and source facts in Lean. Share declaration content where possible, and
 apply the owning occurrence's badges and links when rendering. Represent
 an absent body explicitly so a link can remain useful without a popup.
 
-The [statement test](../tests/integration/test_widget_graph.py) exercises the
-first step. It renders a typed `StatementPanelData` through the existing
-widget component in Node and hydrates it in Chromium. Prose, MathML and a
-declaration badge work without a cached fragment. React reuses the button
-and retains the shared Cast stylesheet after the component unmounts.
+The [Lean fixture](../tests/WidgetGraphFixture.lean) traverses a Manual,
+selects a theorem and its proof by key, and passes their blocks and heading
+metadata to the existing widget component. This projection lives in the test.
+The [browser test](../tests/integration/test_widget_graph.py) renders both
+facets alongside an interactive editor preview in Node and hydrates them
+with React. Each environment shares one VIR program across the three panels.
+The theorem has math and a declaration badge. The proof keeps its reference
+to a definition. None of these panels reads a cached HTML fragment.
 
-This exercises a widget fixture. A complete site block must still preserve
-internal links, code token hovers, nested previews and source references.
-Check accessibility with JavaScript disabled and reuse a runtime across blocks.
+The test checks that the reference survives hydration. Following internal
+links, opening nested previews and preserving code token hovers and source
+references still need site-level coverage. Check accessibility with JavaScript
+disabled before using this renderer for complete pages.
 
 Move the page preview, graft and slide readers before retiring the
 rendered-fragment file. Check typed inputs with `vbp check` and compare
