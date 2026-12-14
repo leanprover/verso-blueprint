@@ -265,14 +265,19 @@ private def renderCodeHeadingRenderHealthBadge (health : ExternalRenderHealth) :
   else
     html%{<span class="bp_render_warning_badge bp_code_render_warning_badge" title={health.summaryText}>!</span>}
 
+/-- The heading's Lean mark. `moreLayers` counts the card's realizations in other
+languages it can show instead (`RealizationsSection.otherLayers`), as "+N". -/
 private def renderCodeEntryNode (href : Option String) (title : String) (visual : StatusVisual)
-    (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
+    (renderHealth : ExternalRenderHealth := {}) (moreLayers : Nat := 0) : Output.Html :=
   let linkClass := s!"bp_code_link bp_code_link_status bp_code_link_status_{visual.classSuffix}" ++
     (if visual.absent then " bp_code_link_empty" else "")
+  let more : Output.Html := if moreLayers == 0 then .empty
+    else html%{<span class="bp_code_link_more">{.text s!"+{moreLayers}"}</span>}
   let body : Output.Html := html%{
     {renderCodeHeadingRenderHealthBadge renderHealth}
     <span class="bp_code_status_symbol">{.text visual.symbol}</span>
     <span class="bp_code_link_label">L∃∀N</span>
+    {more}
   }
   match href with
   | some href =>
@@ -306,9 +311,9 @@ private def renderCodeSummaryPreview (previewTitle : String) (trigger : Output.H
 is just "Lean code"; the entry itself links to the code, and so do the names listed. -/
 private def renderCodeEntryWrap (href : Option String) (title : String)
     (previewBody : Output.Html) (visual : StatusVisual)
-    (renderHealth : ExternalRenderHealth := {}) : Output.Html :=
+    (renderHealth : ExternalRenderHealth := {}) (moreLayers : Nat := 0) : Output.Html :=
   renderCodeSummaryPreview ""
-    (renderCodeEntryNode href title visual renderHealth)
+    (renderCodeEntryNode href title visual renderHealth moreLayers)
     previewBody
     (focusable := href.isNone)
     (ariaLabel? := if href.isNone then some title else none)
@@ -521,8 +526,11 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   let source := cdata.source.getD {}
   let renderHealth := externalRenderHealth source.externalDecls
   let statusMark := headingStatusMark data source
+  let otherLayers := RealizationsSection.otherLayers data.realizations
+  let alsoIn := if otherLayers.isEmpty then "" else
+    s!" Also shown in {", ".intercalate (otherLayers.map (RealizationsSection.languageName ·.language)).toList}."
   let title := if source.isEmpty then "No associated Lean declarations" else
-    appendRenderHealthSummary (statusMark.title) renderHealth
+    appendRenderHealthSummary (statusMark.title) renderHealth ++ alsoIn
   let lead? := if source.isEmpty then none else some statusMark
   -- Why the Lean realizations are not complete: the records `vbp query
   -- why-not-complete` prints.
@@ -531,12 +539,16 @@ def renderParts (data : BlockData) (cdata : ComputedData) (hrefOf : Name → Opt
   -- Names open popups only where the card renders them (`RealizationsSection.popupAnchors`).
   let popups := cardPopups && RealizationsSection.shows owner data.realizations
   let why := RealizationsSection.explanationsFor owner data.realizations leanRows popups
-  -- Then every realization, each opening its popup.
-  let why := .seq #[why, RealizationsSection.inventory owner data.realizations popups]
+  -- The Lean parts, each opening its popup; then what the "+N" is: the other
+  -- languages, each shown on the card from here.
+  let why := if popups then
+      .seq #[why, RealizationsSection.leanParts owner data.realizations,
+        RealizationsSection.alsoOnCard owner data.realizations]
+    else why
   { statusMark := if source.isEmpty then none else some statusMark
     codeEntry := renderCodeEntryWrap cdata.codeHref title
       (.seq #[renderSummaryPreview cdata hrefOf lead?, why]) (statusVisual (!source.isEmpty) statusMark)
-      renderHealth }
+      renderHealth (if source.isEmpty then 0 else otherLayers.size) }
 
 end CodeSummary
 end Informal

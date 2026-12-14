@@ -297,6 +297,16 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   align-items: center;
 }
 
+/* "+N": the card's realizations in other languages, which its Lean mark's preview
+   switches the card to. */
+.bp_code_link_more {
+  margin-left: 0.3rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
 .bp_code_status_symbol {
   display: inline-flex;
   align-items: center;
@@ -868,53 +878,24 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   white-space: nowrap;
 }
 
-/* The Lean mark preview's inventory: one row per realization, with the links
-   merged onto the one they vouch for. */
-.bp_inventory {
+/* The Lean mark preview's Lean parts, each opening its popup. */
+.bp_lean_parts {
   display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  margin-top: 0.75rem;
-}
-
-.bp_inventory_rows,
-.bp_inventory_links {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.bp_inventory_rows {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.2rem;
+  margin-top: 0.6rem;
   font-size: 0.85rem;
 }
 
-.bp_inventory_row {
-  display: flex;
-  flex-wrap: wrap;
+.bp_lean_part {
+  display: inline-flex;
+  gap: 0.5rem;
   align-items: baseline;
-  gap: 0.1rem 0.75rem;
 }
 
-.bp_inventory_name {
+/* A realization's name, opening its popup. */
+.bp_realization_name {
   color: var(--bp-color-text-strong);
-}
-
-.bp_inventory_links {
-  display: flex;
-  flex-basis: 100%;
-  flex-direction: column;
-  gap: 0.2rem;
-  padding-left: 1rem;
-}
-
-.bp_inventory_links li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.1rem 0.75rem;
 }
 
 .bp_realization_detail {
@@ -948,69 +929,303 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   gap: 0.1rem 0.9rem;
 }
 
-/* Realization layers: the card's Lean code and its realizations in other languages,
-   one shown at a time. The n-th radio shows the n-th layer, so switching needs no
-   script and works before the page UI loads. */
-.bp_layer_bar {
-  display: inline-flex;
-  flex-wrap: wrap;
-  margin: 0.15rem 0 0.6rem;
-  border: 1px solid var(--bp-color-border);
-  border-radius: var(--bp-radius-md);
-  overflow: hidden;
-  font-size: 0.8rem;
+/* The Lean mark preview's "Also on this card": what its "+N" is, each language with
+   buttons that show it on the card. */
+.bp_layer_shows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
 }
 
-.bp_layer_choice {
-  display: inline-flex;
+.bp_layer_show_rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.bp_layer_show_row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 0.3rem 0.75rem;
+}
+
+.bp_layer_show_name {
+  font-weight: 600;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_layer_show_actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+/* Buttons big enough to tap: at least 24px high. */
+.bp_layer_show,
+.bp_layer_back {
   min-height: 1.5rem;
-  padding: 0 0.7rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--bp-color-border);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-color-surface);
+  color: var(--bp-color-link);
+  font: inherit;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-.bp_layer_choice + .bp_layer_choice {
-  border-left: 1px solid var(--bp-color-border);
+.bp_layer_show:hover,
+.bp_layer_back:hover {
+  border-color: var(--bp-color-border-strong);
 }
 
-.bp_layer_choice input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.bp_layer_choice:has(input:checked) {
-  background: var(--bp-color-focus-surface);
-  color: var(--bp-color-text-strong);
-  box-shadow: inset 0 -2px 0 var(--bp-color-focus-border);
-}
-
-.bp_layer_choice:has(input:focus-visible) {
+.bp_layer_show:focus-visible,
+.bp_layer_back:focus-visible {
   outline: 2px solid var(--bp-color-focus-border);
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 
-.bp_layers > .bp_layer {
+/* A layer other than Lean says how to get back, at the end of its first heading. */
+.bp_layer_back {
+  margin-left: auto;
+}
+
+/* The card's links, always under its statement: a quiet pill when settled; the
+   link's status colours it otherwise. Each discloses its claims and review state in
+   place. Settled links past the first few fold under "N more". */
+.bp_link_pills {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0.1rem;
+}
+
+.bp_link_review,
+.bp_link_more {
+  max-width: 100%;
+}
+
+.bp_link_more[open] {
+  align-self: stretch;
+}
+
+.bp_link_more_summary {
+  display: inline-flex;
+  min-height: 1.5rem;
+  align-items: center;
+  padding: 0 0.6rem;
+  border-radius: var(--bp-radius-pill);
+  color: var(--bp-color-text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.bp_link_more_summary::-webkit-details-marker {
   display: none;
 }
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(1) > input:checked) > .bp_layer:nth-of-type(1),
+.bp_link_more_summary:hover {
+  color: var(--bp-color-text-strong);
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(2) > input:checked) > .bp_layer:nth-of-type(2),
+.bp_link_more[open] > .bp_link_more_summary {
+  display: none;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(3) > input:checked) > .bp_layer:nth-of-type(3),
+.bp_link_more > .bp_link_pills {
+  margin: 0;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(4) > input:checked) > .bp_layer:nth-of-type(4),
+.bp_link_review[open] {
+  align-self: stretch;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(5) > input:checked) > .bp_layer:nth-of-type(5),
+/* Specific enough to win over the code panel's own `summary` rules, should a pill
+   sit inside a panel. */
+.bp_link_review > summary.bp_link_pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.6rem;
+  list-style: none;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(6) > input:checked) > .bp_layer:nth-of-type(6),
+.bp_link_pill::-webkit-details-marker {
+  display: none;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(7) > input:checked) > .bp_layer:nth-of-type(7),
+/* A chevron says it opens in place, and turns when open. */
+.bp_link_pill::after {
+  content: "";
+  align-self: center;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-left: 0.1rem;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-0.1rem) rotate(45deg);
+  transition: transform 120ms ease;
+  opacity: 0.6;
+}
 
-.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(8) > input:checked) > .bp_layer:nth-of-type(8) {
+.bp_link_review[open] > .bp_link_pill::after {
+  transform: translateY(0.1rem) rotate(-135deg);
+}
+
+.bp_link_review_body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.45rem 0 0.2rem 0.6rem;
+  padding: 0.2rem 0 0.2rem 0.9rem;
+  border-left: 2px solid var(--bp-color-border-soft);
+  font-size: 0.88rem;
+  font-style: normal;
+}
+
+.bp_link_review_compare {
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--bp-color-border);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-color-surface);
+  color: var(--bp-color-link);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_link_review_compare:hover {
+  border-color: var(--bp-color-border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bp_link_pill::after {
+    transition: none;
+  }
+}
+
+.bp_link_pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.6rem;
+  padding: 0.15rem 0.65rem;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: var(--bp-radius-pill);
+  background: var(--bp-color-surface);
+  color: var(--bp-color-text);
+  font: inherit;
+  font-size: 0.8rem;
+  font-style: normal;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bp_link_pill:hover,
+.bp_link_review[open] > .bp_link_pill {
+  border-color: var(--bp-color-border-strong);
+}
+
+.bp_link_pill:focus-visible {
+  outline: 2px solid var(--bp-color-focus-border);
+  outline-offset: 1px;
+}
+
+.bp_link_pill_open,
+.bp_link_pill_stale,
+.bp_link_pill_unfinished {
+  border-color: var(--bp-color-status-warning-border-soft);
+  background: var(--bp-color-surface-warn);
+}
+
+.bp_link_pill_ends {
+  font-weight: 600;
+  color: var(--bp-color-text-strong);
+}
+
+.bp_layer_stage > .bp_layer {
+  display: none;
+}
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(1) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(1),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(2) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(2),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(3) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(3),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(4) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(4),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(5) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(5),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(6) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(6),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(7) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(7),
+
+.bp_layers:has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(8) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(8) {
   display: block;
+}
+
+/* Lean beside another layer. The card's own width decides, not the viewport's: a
+   narrow card shows one layer, and offers no side by side. */
+.bp_layers {
+  container: bp-layers / inline-size;
+}
+
+.bp_layer_caption {
+  display: none;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  align-items: baseline;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+@container bp-layers (min-width: 36rem) {
+  .bp_layers:has(.bp_side_by_side input:checked) > .bp_layer_stage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .bp_layers:has(.bp_side_by_side input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(1),
+  .bp_layers:has(.bp_side_by_side input:checked):has(> .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:nth-child(1) > input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(2) {
+    display: block;
+  }
+
+  .bp_layers:has(.bp_side_by_side input:checked) .bp_layer_caption {
+    display: flex;
+  }
+
+  /* In a column, Lean code keeps its width and its source link goes under it. */
+  .bp_layers:has(.bp_side_by_side input:checked) .bp_inline_code_rows {
+    grid-template-columns: minmax(0, 1fr);
+    margin-left: 0;
+  }
+
+  .bp_layers:has(.bp_side_by_side input:checked) .bp_inline_code_end {
+    justify-self: end;
+  }
+
+  /* The chosen layer is the second column; Lean is always the first. */
+  .bp_layers:has(.bp_side_by_side input:checked) > .bp_layer_stage > .bp_layer:nth-of-type(n + 2) {
+    grid-column: 2;
+    grid-row: 1;
+  }
 }
 
 .bp_layer_part + .bp_layer_part {
@@ -1020,6 +1235,7 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
 .bp_layer_part_head {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.2rem 1.2rem;
   margin-bottom: 0.35rem;
   font-size: 0.85rem;
@@ -1037,21 +1253,19 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   overflow: auto;
 }
 
-.bp_layer_links {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  margin: 0 0 0.7rem;
-  padding: 0;
-  list-style: none;
-  font-size: 0.85rem;
+/* While another layer shows alone, the panel's header does not describe it: its Lean
+   count and status step back, and the layer's own heading says what it shows. */
+.bp_code_panel:has(.bp_layers > .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:not(:first-child) > input:checked):not(:has(.bp_side_by_side input:checked)) > summary .bp_code_panel_summary {
+  visibility: hidden;
 }
 
-.bp_layer_links li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.1rem 0.75rem;
+.bp_code_panel:has(.bp_layers > .bp_layer_tools > .bp_layer_bar > .bp_layer_choice:not(:first-child) > input:checked):not(:has(.bp_side_by_side input:checked)) > summary .bp_code_summary_text {
+  opacity: 0.55;
+}
+
+/* Focus moves to a layer when it is chosen, to bring it into view; it is no control. */
+.bp_layer:focus {
+  outline: none;
 }
 
 .bp_contract {
