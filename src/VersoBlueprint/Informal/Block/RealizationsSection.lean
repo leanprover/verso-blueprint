@@ -420,10 +420,11 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
   | some realization =>
     -- The block shows one informal text per role, chosen as its default source is:
     -- captured prose over adopted Markdown or TeX, then the producing project's own
-    -- over an alternative's. Only a sole such choice uses the block's preview; any
-    -- other text shows its captured files, or says they were not captured.
+    -- over an alternative's; a planned text has none yet. Only a sole such choice
+    -- uses the block's preview; any other text shows its captured files, or says
+    -- they were not captured.
     let captured := node.realizations.filter fun r =>
-      r.generated && informalLanguage r.language && r.role == realization.role
+      r.generated && !r.planned && informalLanguage r.language && r.role == realization.role
     let native := captured.filter fun r => r.language == "verso" || r.language == "prose"
     let candidates := if native.isEmpty then captured else native
     let own := candidates.filter fun r => r.key.origin.toString (escape := false) == r.project

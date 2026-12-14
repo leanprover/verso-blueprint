@@ -53,7 +53,8 @@ private def proofOnlyNode : Lean.Name := Lean.Name.mkSimple "realization_proof_o
 private def proofOnlyRocq : RealizationKey := ⟨proofOnlyNode, project, `rocq, `statement⟩
 -- Native prose rewritten from a Markdown extraction the block keeps, linked to it.
 private def rewriteNode : Lean.Name := Lean.Name.mkSimple "realization_rewrite"
--- An alternative Verso statement registered beside the block's own, linked to it.
+-- An alternative Verso statement registered beside the block's own, linked to it,
+-- and a planning stub for a docstring statement, which has no text yet.
 private def alternativeNode : Lean.Name := Lean.Name.mkSimple "realization_alternative"
 
 run_cmd Lean.Elab.Command.liftCoreM do
@@ -61,7 +62,9 @@ run_cmd Lean.Elab.Command.liftCoreM do
   let body : Informal.Data.InformalBody := { sourceText := some text, blocks := #[.para #[.text text]] }
   let source ← Informal.Environment.sourceAt alternativeNode `alternative (some `statement) none `verso
     (.prose body) Lean.Syntax.missing
-  let some _ ← Informal.Environment.contribute alternativeNode { sources := #[source] }
+  let stub : RealizationKey := ⟨alternativeNode, project, `versodocstring, `statement⟩
+  let some _ ← Informal.Environment.contribute alternativeNode
+      { sources := #[source], planning := #[(stub, ⟨none, project⟩)] }
     | throwError "Could not register the alternative statement"
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
