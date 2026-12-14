@@ -25,6 +25,20 @@ def previews() -> dict:
 
 
 class TestDeclSnippetBenchmark(unittest.TestCase):
+    def test_compare_requires_matching_verified_targets(self):
+        cold = {"targetKey": "pair", "renderedDecls": ["A", "B"]}
+        current = {"pagePath": "Summary/", "coldLocalhost": cold, "warm": {"targetKeys": ["pair", "single"]}}
+        self.assertTrue(bench.same_hover_targets(current, current))
+        for change in (
+            {"coldLocalhost": {"coldHoverTotalMs": 300}},
+            {"coldLocalhost": dict(cold, renderedDecls=["B", "A"])},
+            {"coldLocalhost": dict(cold, targetKey="other")},
+            {"warm": {"targetKeys": ["single"]}},
+            {"pagePath": "Other/"},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(bench.same_hover_targets(current, current | change))
+
     def test_manifest_lookup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

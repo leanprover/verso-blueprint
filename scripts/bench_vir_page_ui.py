@@ -904,6 +904,18 @@ def format_delta(cur: float, prev: float, unit: str) -> str:
     return f" ({sign}{diff:.1f} {unit})"
 
 
+def same_hover_targets(current: dict[str, Any], baseline: dict[str, Any]) -> bool:
+    """Older reports can time an HTML fallback and lack verified declaration identities."""
+    cold = current["coldLocalhost"]
+    previous = baseline.get("coldLocalhost", {})
+    return (
+        baseline.get("pagePath") == current["pagePath"]
+        and previous.get("targetKey") == cold["targetKey"]
+        and previous.get("renderedDecls") == cold["renderedDecls"]
+        and baseline.get("warm", {}).get("targetKeys") == current["warm"]["targetKeys"]
+    )
+
+
 def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> None:
     b = result["bundle"]
     bb = baseline["bundle"] if baseline else None
@@ -951,9 +963,12 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
     if "declSnippet" in result:
         ds = result["declSnippet"]
         bds = baseline.get("declSnippet") if baseline else None
+        print("=== VIR DeclSnippet Hover Benchmark ===")
+        if bds and not same_hover_targets(ds, bds):
+            print("Skipping hover deltas because the baseline lacks matching verified targets.")
+            bds = None
         dsc0 = ds["coldLocalhost"]
         bdsc0 = bds.get("coldLocalhost") if bds else None
-        print("=== VIR DeclSnippet Hover Benchmark ===")
         print(
             f"Cold hover (localhost, target={dsc0['targetKey']}, "
             f"decls={len(dsc0['renderedDecls'])}, castTokens={dsc0['castTokenCount']}, "
@@ -968,6 +983,8 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
         if "coldThrottled" in ds:
             dsct = ds["coldThrottled"]
             bdsct = bds.get("coldThrottled") if bds else None
+            if bdsct and bdsct.get("rttMs") != dsct["rttMs"]:
+                bdsct = None
             print(
                 f"Cold hover ({dsct['rttMs']}ms RTT): {dsct['coldHoverTotalMs']} ms"
                 + (format_delta(dsct["coldHoverTotalMs"], bdsct["coldHoverTotalMs"], "ms") if bdsct else "")
