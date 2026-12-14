@@ -448,7 +448,7 @@ inspect the current checkout's selected projects with
 `python3 -m scripts.blueprint_reference_harness projects`.
 
 Development takes place on `v4.37.0`. The reference catalog validates Sphere
-Packing on that line with Lean `v4.37.0-rc1` and FLT on the `v4.35.0`
+Packing and Fourier series on that line with Lean `v4.37.0-rc2` and FLT on the `v4.35.0`
 maintenance line with Lean `v4.35.0-rc3`. Each upstream project determines its
 exact toolchain and dependency pins. The in-repo starter template is a CI
 fixture validated on all maintained lines.
@@ -457,6 +457,8 @@ fixture validated on all maintained lines.
   [rendered site for v4.35.0](https://leanprover.github.io/verso-blueprint/reference-blueprints/v4.35.0/verso-flt/)
 - [`ejgallego/verso-sphere-packing`](https://github.com/ejgallego/verso-sphere-packing),
   [rendered site for v4.37.0](https://ejgallego.github.io/verso-sphere-packing/)
+- [`ejgallego/verso-fourier`](https://github.com/ejgallego/verso-fourier),
+  [rendered site for v4.37.0](https://ejgallego.github.io/verso-fourier/)
 
 ## Rendered Test Blueprints
 

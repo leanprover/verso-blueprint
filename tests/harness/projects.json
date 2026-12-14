@@ -81,6 +81,32 @@
         "{output_dir}"
       ],
       "site_subdir": "html-multi"
+    },
+    {
+      "id": "verso-fourier",
+      "description": "External Fourier series blueprint with heat-equation and Gibbs goals, Mathlib chapters, and runnable verso-run plots.",
+      "source": {
+        "kind": "git_checkout",
+        "repository": "https://github.com/ejgallego/verso-fourier.git",
+        "project_root": "."
+      },
+      "targets": [
+        {
+          "release": "v4.37.0",
+          "ref": "d18205f766668527617fec397636c4c57ca90424",
+          "reference_toolchain": "v4.37.0-rc2",
+          "publish_reference": true
+        }
+      ],
+      "generate_command": [
+        "lake",
+        "exe",
+        "vbp",
+        "build",
+        "--output",
+        "{output_dir}"
+      ],
+      "site_subdir": "html-multi"
     }
   ]
 }
