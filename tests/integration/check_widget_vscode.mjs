@@ -53,6 +53,8 @@ Options:
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
   --allow-warnings               Allow Infoview warning banners (fail by default)
   --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
+  --theme light|dark|hc|hc-light Configure VS Code color theme (light, dark or high contrast)
+  --infoview-width PX            Resize the Lean Infoview split pane to PX pixels (200-1600, headless only)
   --timeout SEC                  Wall-clock seconds to wait for BlueprintGraph SVG nodes to render (default: 180)
   --extensions-dir DIR           Directory containing leanprover.lean4-* (or exact extension directory)
   --code-bin PATH                VS Code executable name or path (default: code)
@@ -145,6 +147,8 @@ export function parseArgs(argv) {
     noCheckHopsExplicit: false,
     allowWarnings: false,
     screenshot: null,
+    theme: null,
+    infoviewWidth: null,
     timeoutSec: 180,
     timeoutExplicit: false,
     extensionsDir: null,
@@ -204,6 +208,22 @@ export function parseArgs(argv) {
       case "--screenshot":
         opts.screenshot = nextValue(i++, arg);
         break;
+      case "--theme": {
+        const theme = nextValue(i++, arg);
+        if (!Object.hasOwn(VSCODE_COLOR_THEMES, theme)) {
+          throw new UsageError(`--theme expects light, dark, hc or hc-light, got: ${theme}`);
+        }
+        opts.theme = theme;
+        break;
+      }
+      case "--infoview-width": {
+        const w = parsePositiveInt(nextValue(i++, arg), arg);
+        if (w < 200 || w > 1600) {
+          throw new UsageError(`--infoview-width expects an integer between 200 and 1600, got: ${w}`);
+        }
+        opts.infoviewWidth = w;
+        break;
+      }
       case "--timeout":
         opts.timeoutSec = parsePositiveInt(nextValue(i++, arg), arg);
         opts.timeoutExplicit = true;
@@ -239,6 +259,7 @@ export function parseArgs(argv) {
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
     if (opts.screenshot !== null) forbidden.push("--screenshot");
+    if (opts.infoviewWidth !== null) forbidden.push("--infoview-width");
     if (opts.timeoutExplicit) forbidden.push("--timeout");
     if (opts.useDisplay) forbidden.push("--use-display");
     if (opts.file === null && opts.line !== null) {
@@ -526,7 +547,14 @@ function anyOwnedProcessAlive(children, userDataDir) {
   return false;
 }
 
-function createIsolatedProfile(scratch, leanExt, { interactive }) {
+const VSCODE_COLOR_THEMES = Object.freeze({
+  light: "Light Modern",
+  dark: "Dark Modern",
+  hc: "Default High Contrast",
+  "hc-light": "Default High Contrast Light",
+});
+
+function createIsolatedProfile(scratch, leanExt, { interactive, theme = null }) {
   const userDataDir = join(scratch, "user");
   const extensionsDir = join(scratch, "extensions");
   mkdirSync(join(userDataDir, "User"), { recursive: true });
@@ -543,6 +571,7 @@ function createIsolatedProfile(scratch, leanExt, { interactive }) {
     "git.enabled": false,
     "editor.editContext": false,
   };
+  if (theme) settings["workbench.colorTheme"] = VSCODE_COLOR_THEMES[theme];
   if (!interactive) {
     settings["security.workspace.trust.enabled"] = false;
   }
@@ -925,7 +954,7 @@ export async function main(argv = process.argv.slice(2)) {
 
   try {
     scratch = mkdtempSync(join(tmpdir(), "vbp-widget-vscode-"));
-    const profile = createIsolatedProfile(scratch, leanExt, { interactive: opts.interactive });
+    const profile = createIsolatedProfile(scratch, leanExt, opts);
     userDataDir = profile.userDataDir;
 
     if (opts.interactive) {
@@ -1071,6 +1100,71 @@ export async function main(argv = process.argv.slice(2)) {
       throw new Error("Connected to Infoview widget, but VS Code workbench CDP target is unavailable");
     }
 
+    // Optionally resize the Lean InfoView editor group via its vertical split sash.
+    if (opts.infoviewWidth !== null) {
+      const locateInfoviewSash = () =>
+        workbench.eval(
+          `(() => {
+            const groups = [...document.querySelectorAll('.editor-group-container')];
+            const infoGroup = groups.find(g => (g.querySelector('.tab.active, .tabs-container')?.textContent ?? '').includes('InfoView'));
+            if (!infoGroup) return null;
+            const rect = infoGroup.getBoundingClientRect();
+            const sashes = [...document.querySelectorAll('.monaco-sash.vertical')]
+              .map(el => el.getBoundingClientRect())
+              .filter(r => r.height > 100 && r.left > 0 && Math.abs((r.left + r.width / 2) - rect.left) <= 24);
+            sashes.sort((a, b) => Math.abs((a.left + a.width / 2) - rect.left) - Math.abs((b.left + b.width / 2) - rect.left));
+            const sash = sashes[0];
+            if (!sash) return { width: Math.round(rect.width), sash: null };
+            return {
+              width: Math.round(rect.width),
+              sash: { x: Math.round(sash.left + sash.width / 2), y: Math.round(sash.top + sash.height / 2) },
+            };
+          })()`,
+        );
+      const before = await locateInfoviewSash();
+      if (!before?.sash) {
+        throw new Error(
+          `Could not locate vertical split sash for --infoview-width ${opts.infoviewWidth}px (current=${before?.width ?? "unknown"}px)`
+        );
+      }
+      const dx = before.width - opts.infoviewWidth;
+      if (Math.abs(dx) > 4) {
+        const startX = before.sash.x;
+        const endX = Math.max(120, startX + dx);
+        const y = before.sash.y;
+        let pressed = false;
+        let lastX = startX;
+        try {
+          await workbench.send("Input.dispatchMouseEvent", {
+            type: "mousePressed", x: startX, y, button: "left", clickCount: 1,
+          });
+          pressed = true;
+          for (const step of [0.25, 0.5, 0.75, 1.0]) {
+            lastX = Math.round(startX + (endX - startX) * step);
+            await workbench.send("Input.dispatchMouseEvent", {
+              type: "mouseMoved", x: lastX, y, button: "left", buttons: 1,
+            });
+          }
+        } finally {
+          if (pressed) {
+            await workbench.send("Input.dispatchMouseEvent", {
+              type: "mouseReleased", x: lastX, y, button: "left", clickCount: 1,
+            }).catch(() => {});
+          }
+        }
+        await sleep(500);
+      }
+      const after = await locateInfoviewSash();
+      const actualWidth = after?.width ?? null;
+      log(`Resized Infoview width: ${before.width}px -> ${actualWidth ?? "?"}px (target: ${opts.infoviewWidth}px)`);
+      if (actualWidth === null || Math.abs(actualWidth - opts.infoviewWidth) > 20) {
+        throw new Error(
+          `--infoview-width ${opts.infoviewWidth}px could not be achieved in the current workbench layout ` +
+            `(measured ${actualWidth ?? "unknown"}px; tolerance ±20px)`
+        );
+      }
+    }
+
     // Allow d3-graphviz initial layout/centering to settle.
     await sleep(1500);
 
@@ -1080,11 +1174,18 @@ export async function main(argv = process.argv.slice(2)) {
           const panel = document.querySelector('.vbp-live-graph-panel');
           const busy = panel?.getAttribute('aria-busy') !== 'false';
           const nodes = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].map(g => {
+            const shape = g.querySelector('ellipse, polygon, path');
+            const bounds = g.getBoundingClientRect();
+            const viewport = g.ownerSVGElement.parentElement.getBoundingClientRect();
             const a = g.querySelector('a');
             const href = a ? (a.getAttribute('href') ?? a.getAttributeNS('http://www.w3.org/1999/xlink', 'href')) : null;
             return {
               title: g.querySelector('title')?.textContent ?? '',
               label: g.querySelector('text')?.textContent?.trim() ?? '',
+              clipped: bounds.left < viewport.left - 1 || bounds.right > viewport.right + 1 ||
+                bounds.top < viewport.top - 1 || bounds.bottom > viewport.bottom + 1,
+              fill: shape && getComputedStyle(shape).fill,
+              classes: g.getAttribute('class'),
               cursor: g.getAttribute('cursor') ?? g.style?.cursor ?? '',
               href,
             };
@@ -1100,13 +1201,27 @@ export async function main(argv = process.argv.slice(2)) {
           }));
           const summary = panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
           const gTransform = document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? '';
-          return { busy, nodes, warnings, errorTexts, hopButtons, summary, gTransform };
+          const theme = document.body.getAttribute('data-vscode-theme-kind') ?? document.body.className;
+          return { theme, busy, nodes, warnings, errorTexts, hopButtons, summary, gTransform };
         })()`,
         context
       );
 
+    // Graphviz paints after the RPC has already updated the toolbar and node count.
+    function hasRenderedCount({ busy, nodes, summary }) {
+      const shown = /\((\d+)(?: \/ \d+)? nodes\)/.exec(summary);
+      return !busy && shown && nodes.length === Number(shown[1]);
+    }
+    function checkFit({ nodes }) {
+      if (nodes.length <= 5) {
+        assert.deepEqual(nodes.filter(n => n.clipped).map(n => n.title), [], "clipped compact graph nodes");
+      }
+    }
     const initial = await readGraphState();
+    checkFit(initial);
     log("Initial graph state:", JSON.stringify({
+      theme: initial.theme,
+      sampleFills: initial.nodes.slice(0, 5).map(n => [n.classes, n.fill]),
       nodeCount: initial.nodes.length,
       summary: initial.summary,
       warnings: initial.warnings,
@@ -1115,6 +1230,11 @@ export async function main(argv = process.argv.slice(2)) {
       sampleTitles: initial.nodes.slice(0, 10).map((n) => n.title),
     }));
 
+    if (opts.theme) {
+      const expected = { light: "vscode-light", dark: "vscode-dark", hc: "vscode-high-contrast", "hc-light": "vscode-high-contrast-light" };
+      assert.ok(initial.theme.split(/\s+/).includes(expected[opts.theme]), `Unexpected Infoview theme ${initial.theme}`);
+    }
+    assert.ok(initial.nodes.every(n => n.classes.includes("vbp-")), "expected semantic graph classes");
     assert.ok(initial.nodes.length > 0, "at least one BlueprintGraph SVG node rendered");
     assert.deepEqual(initial.errorTexts, [], "expected zero widget error messages");
     assert.ok(
@@ -1183,7 +1303,7 @@ export async function main(argv = process.argv.slice(2)) {
           const active = state.hopButtons
             .filter((b) => b.pressed === "true")
             .map((b) => b.label);
-          if (!state.busy && active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
+          if (hasRenderedCount(state) && active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
             log(`After clicking control '${targetPill}':`, JSON.stringify({
               nodes: state.nodes.length,
               summary: state.summary,
@@ -1328,7 +1448,29 @@ export async function main(argv = process.argv.slice(2)) {
       log("Graph transform before -> after click:", initial.gTransform, "->", gTransformAfter);
     }
 
-    const finalState = await readGraphState();
+    let finalState = await readGraphState();
+    const paintDeadline = performance.now() + 10000;
+    while (!hasRenderedCount(finalState) && performance.now() < paintDeadline) {
+      await sleep(250);
+      finalState = await readGraphState();
+    }
+    assert.ok(hasRenderedCount(finalState), `graph did not settle at ${finalState.summary} (${finalState.nodes.length} rendered)`);
+    checkFit(finalState);
+    if (opts.theme) {
+      const legend = await infoview.eval(`(() => {
+        const panel = document.querySelector('.vbp-live-graph-panel');
+        const legend = panel.querySelector('.vbp-live-graph-legend');
+        legend.querySelector('summary').click();
+        return { visible: panel.open && legend.open, overflow: legend.scrollWidth - legend.clientWidth };
+      })()`, context);
+      assert.ok(legend.visible && legend.overflow <= 1, `Legend did not fit: ${JSON.stringify(legend)}`);
+      // Opening the legend can introduce a scrollbar and resize the SVG.
+      // Let the Graphviz resize observer finish its debounced render.
+      await sleep(600);
+      const expanded = await readGraphState();
+      assert.ok(hasRenderedCount(expanded), "legend toggle changed graph visibility");
+      checkFit(expanded);
+    }
     assert.deepEqual(finalState.errorTexts, [], "expected zero widget error messages at end of run");
     assertLauncherRunning(launcher.state, "final assertions");
     await captureScreenshot({ allowError: false });

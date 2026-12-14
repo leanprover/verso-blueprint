@@ -23,7 +23,35 @@ export default function ProofWidgetsLeaf({ children, dot, onClickNode, centerOnV
   return children ?? React.createElement("button", {
     id: "graph", "data-center": centerOnVertex,
     onClick: event => onClickNode(event, { key: "hit" }),
-  }, dot);
+  }, dot, React.createElement("svg", { width: 1, height: 1 },
+    ["unassessed neutral", "blocked incomplete", "ready complete", "checked dependencies", "unknown"].map(pair =>
+      React.createElement("g", { key: pair, className: "node " + pair.split(" ").map(k => "vbp-" + k).join(" ") },
+        React.createElement("ellipse"), React.createElement("text")))));
+}
+
+// Use the browser to normalize CSS color-mix() and SVG paint values to sRGB.
+function measureTheme() {
+  const ctx = document.createElement("canvas").getContext("2d");
+  function luminance(color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, c => {
+      const t = c / 255;
+      return t <= 0.04045 ? t / 12.92 : ((t + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const svg = document.querySelector("#graph svg");
+  let contrast = Infinity, matches = true;
+  for (const node of svg.querySelectorAll(".node")) {
+    const [, border, fill = border] = node.classList;
+    const swatch = cls => getComputedStyle(document.querySelector(".vbp-live-graph-swatch." + cls));
+    const shape = getComputedStyle(node.querySelector("ellipse"));
+    matches &&= shape.fill === swatch(fill).backgroundColor && shape.stroke === swatch(border).borderTopColor;
+    const a = luminance(shape.fill), b = luminance(getComputedStyle(node.querySelector("text")).fill);
+    contrast = Math.min(contrast, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+  }
+  return { contrast, matches, same: svg === state.original };
 }
 
 const state = {
@@ -77,6 +105,7 @@ export function mount(Host) {
   window.IS_REACT_ACT_ENVIRONMENT = true;
   const fire = (name, args) => React.act(async () => { events[name](args); });
   window.ide = Object.assign(state, {
+    measureTheme,
     move: line => React.act(async () => {
       root.render(React.createElement(Host, { pos: { uri, line, character: 0 } }));
     }),

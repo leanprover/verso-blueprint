@@ -18,7 +18,9 @@ const banner = [
   "// Run `npm run build:widget-host` after changing widget host bindings, lean-vir, or React.",
 ].join("\n");
 
-// Lean 4's Infoview import map provides `react-dom` (not `react-dom/client`).
+// The Infoview owns the React root. VIR's generic host also exposes standalone
+// root creation, but the graph is a child component. Neither react-dom's
+// createRoot export nor the react-dom/client module is common to all editors.
 const infoviewReactDomClientPlugin = {
   name: "infoview-react-dom-client",
   setup(esbuild) {
@@ -27,7 +29,7 @@ const infoviewReactDomClientPlugin = {
       path: "vir-react-dom-client",
     }));
     esbuild.onLoad({ filter: /.*/, namespace: "infoview-react-dom-client" }, () => ({
-      contents: 'export { createRoot } from "react-dom";\n',
+      contents: 'export function createRoot() { throw new Error("The Infoview owns the React root"); }',
       loader: "js",
     }));
   },
@@ -62,8 +64,9 @@ if (!result.outputFiles || result.outputFiles.length !== 1) {
 }
 
 const generated = result.outputFiles[0].text;
-if (/from\s*["']react-dom\/client["']/.test(generated)) {
-  console.error("build-widget-host: bundle must import react-dom, not react-dom/client");
+if (/from\s*["']react-dom\/client["']/.test(generated) ||
+    /import\s*\{[^}]*\bcreateRoot\b[^}]*\}\s*from\s*["']react-dom["']/.test(generated)) {
+  console.error("build-widget-host: the Infoview widget must not import a React root factory");
   process.exit(1);
 }
 

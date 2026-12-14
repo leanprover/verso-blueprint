@@ -2399,6 +2399,14 @@ location to reveal its source in the editor. You can maximize the panel or
 collapse it to release the graph display. While collapsed, the panel defers
 graph requests and hides the node count. Reopening it shows the current view.
 
+The graph follows the VS Code color theme, including both high-contrast
+themes. Switching themes recolors the current view without requesting a new
+graph or resetting the zoom. The Infoview colors nodes by their Blueprint
+status even when the generated site uses custom node colors. Expand **Legend**
+below the graph to read the shapes, statement borders, proof fills and dependency arrows. Dotted arrows
+indicate proof-only dependencies. Dashed arrows indicate a statement dependency
+from a definition, and heavier lines indicate both statement and proof uses.
+
 The Lean/VIR panel ships with the package. The Infoview loads it on demand
 from the Lean server, without a separate frontend build. Set
 `set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to

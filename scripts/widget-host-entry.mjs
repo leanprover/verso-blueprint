@@ -209,7 +209,9 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   const focused = !busy && (hops !== null || cursor.focusVersion === view.docVersion);
   return e(GraphBoundary, null, e(GraphPanel, {
     session, panelId, isOpen, busy: isOpen && busy, hops: String(hops ?? ""), cone,
-    onToggle: event => setOpen(event.currentTarget.open),
+    onToggle: event => {
+      if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+    },
     onSelectHops: event => setHops(event.currentTarget.value === "" ? null : Number(event.currentTarget.value)),
     onSelectCone: event => setCone(event.currentTarget.value),
     onRefresh, panel, dot,

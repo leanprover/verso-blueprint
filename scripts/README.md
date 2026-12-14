@@ -60,6 +60,12 @@ controlled Infoview events with the generated host and real VIR panel. The VS Co
 smoke test also exercises Graphviz and source navigation in the editor. It fails
 on warning banners by default. Use `--allow-warnings` for intentional warnings.
 
+To check a narrow Infoview, run
+`scripts/check-widget-vscode.sh --theme dark --infoview-width 320`.
+The theme choices are `light`, `dark`, `hc` and `hc-light`. The headless check
+opens the legend and checks its width when a theme is specified.
+Use `--interactive --theme hc` for a high-contrast session on your desktop.
+
 Use the Python CLIs when you need selection, status, lifecycle, or worktree
 operations:
 

@@ -19,12 +19,35 @@ def test_widget_graph(page):
     run = page.evaluate
     graph = page.locator("#graph")
     chip = page.locator(".vbp-live-graph-focus")
-    panel = page.locator("details")
+    panel = page.locator(".vbp-live-graph-panel")
 
     run("ide.enabled = false; ide.move(0)")
     assert run("[ide.requests, ide.bundles]") == [0, 0]
     run("ide.enabled = true; ide.move(1)")
     expect(graph).to_have_text("graph 1")
+    legend = page.locator(".vbp-live-graph-legend")
+    legend.locator("summary").click()
+    expect(legend).to_contain_text("Statement border")
+    expect(legend.locator("strong").first).to_be_visible()
+    for width in (240, 280, 320, 420):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
+    legend.locator("summary").click()
+    expect(graph).to_be_visible()
+    assert run("ide.requests") == 1
+
+    # Changing editor tokens should restyle the same SVG and swatches in place.
+    run("ide.original = document.querySelector('#graph svg')")
+    for background, foreground in [("#ffffff", "#111827"), ("#1e1e1e", "#d4d4d4"),
+                                   ("#000000", "#ffffff"), ("#ffffff", "#000000")]:
+        result = run("""([paper, ink]) => {
+          document.body.style.setProperty("--vscode-editor-background", paper);
+          document.body.style.setProperty("--vscode-editor-foreground", ink);
+          return ide.measureTheme();
+        }""", [background, foreground])
+        assert result["same"] and result["matches"]
+        assert result["contrast"] >= 4.5
+    assert run("[ide.requests, ide.bundles]") == [1, 1]
     run("ide.label = null; ide.move(2)")
     expect(chip).to_contain_text("seed")
     assert run("ide.requests") == 1
@@ -48,12 +71,12 @@ def test_widget_graph(page):
     expect(chip).to_have_count(0)
     assert graph.get_attribute("data-center") is None
 
-    page.locator("summary").click()
+    panel.locator(".vbp-live-graph-summary").click()
     expect(graph).to_have_count(0)
     run("ide.change(3)")
     run("ide.progress(3, [])")
     assert run("ide.requests") == 3
-    page.locator("summary").click()
+    panel.locator(".vbp-live-graph-summary").click()
     expect(graph).to_have_text("graph 3")
 
     run("ide.progress(3, [{kind: 2}])")
@@ -72,6 +95,15 @@ def test_widget_graph(page):
     expect(page.get_by_role("button", name="Both")).to_be_disabled()
     page.get_by_role("button", name="2", exact=True).click()
     expect(chip).to_contain_text("point")
+
+    run("ide.hold = true; ide.label = 'pending'; ide.move(9)")
+    expect(panel).to_have_attribute("aria-busy", "true")
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(graph).to_have_count(0)
+    assert run("ide.aborts") == 1
+    run("ide.hold = false")
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(chip).to_contain_text("pending")
 
     # The option can change between cursorInfo and graphView. The newer empty
     # reply must recheck the option and quietly unmount, without an error.

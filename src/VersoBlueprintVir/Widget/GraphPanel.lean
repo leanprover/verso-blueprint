@@ -44,6 +44,7 @@ def graphPanelCss : String := r#"
   margin-bottom: 0.25rem;
 }
 .vbp-live-graph-toolbar {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -61,12 +62,14 @@ def graphPanelCss : String := r#"
   display: inline-flex;
   gap: 0.2rem;
 }
-.vbp-live-graph-sep {
-  display: inline-block;
-  width: 1px;
-  height: 14px;
-  background: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-  margin: 0 2px;
+.vbp-live-graph-panel :is(button, summary):focus-visible {
+  outline: 2px solid var(--vscode-focusBorder, currentColor);
+  outline-offset: 1px;
+}
+@container (max-width: 360px) {
+  .vbp-live-graph-meta { display: none; }
+  .vbp-live-graph-hops { flex-wrap: wrap; }
+  .vbp-live-graph-btn { padding-inline: 5px; }
 }
 .vbp-live-graph-btn {
   border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
@@ -89,7 +92,8 @@ def graphPanelCss : String := r#"
 .vbp-live-graph-btn[aria-pressed="true"]:not(:disabled) {
   background: var(--vscode-button-background, #0e639c);
   color: var(--vscode-button-foreground, #ffffff);
-  border-color: var(--vscode-button-background, #0e639c);
+  border-color: var(--vscode-contrastActiveBorder, var(--vscode-button-background, #0e639c));
+  outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
 }
 .vbp-live-graph-refresh {
   margin-left: auto;
@@ -99,7 +103,7 @@ def graphPanelCss : String := r#"
 }
 .vbp-live-graph-focus {
   font-family: var(--vscode-editor-font-family, monospace);
-  max-width: 24ch;
+  max-width: min(24ch, 75%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -110,26 +114,92 @@ def graphPanelCss : String := r#"
   color: var(--vscode-descriptionForeground, inherit);
   opacity: 0.9;
 }
+/* Keep the palette on the panel so SVG and legend change together, even
+   when a node is in a Graphviz tooltip link or the display is maximized. */
+.vbp-live-graph-panel {
+  --vbp-paper: var(--vscode-editor-background, #fff);
+  --vbp-ink: var(--vscode-editor-foreground, #111827);
+  --vbp-line: var(--vscode-descriptionForeground, #6b7280);
+  --vbp-amber: var(--vscode-charts-yellow, #a16207);
+  --vbp-green: var(--vscode-charts-green, #15803d);
+  --vbp-blue: var(--vscode-charts-blue, #2563eb);
+  --vbp-red: var(--vscode-charts-red, #b91c1c);
+}
+.vbp-live-graph-panel .vbp-unassessed { --vbp-border: var(--vbp-line); }
+.vbp-live-graph-panel .vbp-blocked { --vbp-border: var(--vbp-amber); }
+.vbp-live-graph-panel .vbp-ready { --vbp-border: var(--vbp-blue); }
+.vbp-live-graph-panel .vbp-checked { --vbp-border: var(--vbp-green); }
+.vbp-live-graph-panel .vbp-neutral { --vbp-fill: var(--vbp-paper); }
+.vbp-live-graph-panel .vbp-incomplete {
+  --vbp-fill: color-mix(in srgb, var(--vbp-amber) 22%, var(--vbp-paper));
+}
+.vbp-live-graph-panel .vbp-complete {
+  --vbp-fill: color-mix(in srgb, var(--vbp-green) 22%, var(--vbp-paper));
+}
+.vbp-live-graph-panel .vbp-dependencies {
+  --vbp-fill: #166534;
+  --vbp-text: #fff;
+}
+.vbp-live-graph-panel .vbp-unknown {
+  --vbp-border: var(--vbp-red);
+  --vbp-fill: color-mix(in srgb, var(--vbp-red) 20%, var(--vbp-paper));
+}
+.vbp-live-graph svg g.node :is(ellipse, polygon, path) {
+  fill: var(--vbp-fill, var(--vbp-paper));
+  stroke: var(--vbp-border, var(--vbp-line));
+}
+.vbp-live-graph svg g.node text { fill: var(--vbp-text, var(--vbp-ink)); }
+.vbp-live-graph-legend {
+  font-size: 0.9em;
+  color: var(--vbp-ink);
+  margin-top: 0.35rem;
+}
+.vbp-live-graph-legend > summary { cursor: pointer; }
+.vbp-live-graph-legend-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.85rem;
+  margin-block: 0.45rem;
+}
+.vbp-live-graph-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.vbp-live-graph-swatch {
+  flex: none;
+  width: 1.15rem;
+  height: 0.75rem;
+  box-sizing: border-box;
+  background: var(--vbp-fill, var(--vbp-paper));
+  border: 2px solid var(--vbp-border, var(--vbp-line));
+}
+.vbp-live-graph-swatch.vbp-oval { border-radius: 50%; }
+.vbp-live-graph-swatch.vbp-edge { height: 0; border-width: 2px 0 0; }
+.vbp-live-graph-swatch.vbp-dashed { border-style: dashed; }
+.vbp-live-graph-swatch.vbp-dotted { border-style: dotted; }
+.vbp-live-graph-swatch.vbp-thick { border-width: 4px 0 0; }
 .vbp-live-graph {
-  background: var(--vscode-editor-background, transparent);
+  background: var(--vbp-paper);
 }
 .vbp-live-graph svg g.graph > polygon:first-of-type {
   fill: transparent;
   stroke: none;
 }
 .vbp-live-graph svg g.cluster > text {
-  fill: var(--vscode-editor-foreground, currentColor);
+  fill: var(--vbp-ink);
 }
 .vbp-live-graph svg g.cluster > polygon,
 .vbp-live-graph svg g.cluster > path {
-  stroke: var(--vscode-editorWidget-border, var(--vscode-panel-border, #94a3b8));
+  stroke: var(--vbp-line);
 }
 .vbp-live-graph svg g.edge > path {
-  stroke: var(--vscode-descriptionForeground, #6b7280);
+  stroke: var(--vbp-line);
 }
 .vbp-live-graph svg g.edge > polygon {
-  fill: var(--vscode-descriptionForeground, #6b7280);
-  stroke: var(--vscode-descriptionForeground, #6b7280);
+  fill: var(--vbp-line);
+  stroke: var(--vbp-line);
 }
 "#
 
@@ -214,6 +284,41 @@ private def renderButtonGroup
     "aria-label" := (← JsValue.ofString groupLabel)
   }
   jsx%{<span @props={groupProps}>{Js.Array.ofArray buttons}</span>}
+
+private def renderLegendGroup (title : String) (entries : Array (String × String)) : ReactM Node := do
+  let items ← entries.mapM fun (cls, label) => do
+    let swatch ← JsValue.ofString ("vbp-live-graph-swatch " ++ cls)
+    jsx%{
+      <span key={← JsValue.ofString cls} className="vbp-live-graph-legend-item">
+        <span className={swatch} aria-hidden="true"/>
+        {ProofWidgets.Html.text label}
+      </span>
+    }
+  jsx%{
+    <div key={← JsValue.ofString title} className="vbp-live-graph-legend-group">
+      <strong>{ProofWidgets.Html.text title}</strong>
+      {Js.Array.ofArray items}
+    </div>
+  }
+
+private def renderGraphLegend : ReactM Node := do
+  let shapes ← renderLegendGroup "Shape" #[
+    ("vbp-box", "Definition"), ("vbp-oval", "Theorem, lemma or corollary"), GraphLegend.unknown]
+  let statements ← renderLegendGroup "Statement border" #[
+    GraphLegend.unassessed, GraphLegend.blocked, GraphLegend.ready, GraphLegend.checked]
+  let proofs ← renderLegendGroup "Proof fill" #[
+    GraphLegend.neutral, GraphLegend.incomplete, GraphLegend.complete, GraphLegend.dependencies]
+  let edges ← renderLegendGroup "Dependencies" #[
+    ("vbp-edge", "Statement from a theorem"),
+    ("vbp-edge vbp-dashed", "Statement from a definition"),
+    ("vbp-edge vbp-dotted", "Proof only"),
+    ("vbp-edge vbp-thick", "Statement and proof")]
+  jsx%{
+    <details key="legend" className="vbp-live-graph-legend">
+      <summary>{ProofWidgets.Html.text "Legend"}</summary>
+      {pure shapes} {pure statements} {pure proofs} {pure edges}
+    </details>
+  }
 
 /-- Native React `FunctionComponent` rendering the full `BlueprintGraph` Infoview panel. -/
 def createGraphPanel : RuntimeM (FunctionComponent Props) := do
@@ -321,7 +426,6 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         }
         let mut toolbarItems : Array Node := #[
           hopsGroup,
-          ← jsx%{<span key="sep" className="vbp-live-graph-sep" aria-hidden="true"/>},
           dirGroup
         ]
         if !fullGraph then
@@ -341,7 +445,7 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         let graphHeightPx : Nat := min 360 (max 140 (80 + 60 * panel.shownNodes))
         -- In small graphs, centering the top node can pan the bottom rank out of view.
         -- Remount when changing modes to discard the previous zoom transform.
-        let compact := panel.shownNodes <= 3
+        let compact := panel.shownNodes <= 5
         let centerOnVertex ← if compact || !hasFocus then
             pure (Js.erase (← Js.Nullable.null (α := Js.Any)))
           else Js.Object.get props centerOnVertexKey
@@ -364,7 +468,7 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         }
         let maxProps ← js%{ "key" := (← js#"max") }
         let maxEl ← Node.functionComponent maximizableComp maxProps (← Js.Array.ofArray #[graphDiv])
-        pure ((#[toolbar] ++ notices).push maxEl)
+        pure (#[toolbar] ++ notices ++ #[maxEl, ← renderGraphLegend])
 
     let css := graphPanelCss ++ scopedFocusCss panelId activeSvgId?
     let summaryText := if countStr.isEmpty then "Blueprint Graph" else s!"Blueprint Graph ({countStr})"
