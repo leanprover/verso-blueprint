@@ -112,3 +112,44 @@ def test_widget_graph(page):
     expect(panel).to_have_count(0)
     expect(page.get_by_role("alert")).to_have_count(0)
     assert run("ide.cursors") == before + 2
+
+    # Only the declaration under the cursor should acquire the separate Cast program.
+    assert run("[ide.statements, ide.statementBundles]") == [0, 0]
+    run("ide.enabled = true; ide.label = 'sum_even'; ide.declaration = 'Example.«sum.even»'; ide.move(11)")
+    statement = page.get_by_role("region", name="Statement Preview")
+    expect(statement).to_contain_text("A sum in")
+    expect(statement.locator("math")).to_have_count(1)
+    page.set_viewport_size({"width": 280, "height": 800})
+    assert statement.evaluate("el => el.scrollWidth <= el.clientWidth")
+    decl = statement.get_by_role("button", name="Example.«sum.even» — Proved")
+    decl.press("Enter")
+    assert run("ide.lastTarget.range.line") == 42
+    run("ide.move(12)")
+    expect(statement).to_have_attribute("aria-busy", "false")
+    assert run("[ide.statements, ide.statementBundles]") == [1, 1]
+
+    # Different declarations may share a label. Ignore stale navigation and
+    # keep the previous graph focus when the cursor moves onto whitespace.
+    run("ide.holdStatement = true; ide.declaration = 'Other.sum'; ide.move(13)")
+    expect(decl).to_be_disabled()
+    page.wait_for_function("() => typeof ide.resumeStatement === 'function'")
+    run("ide.remote = true; ide.resumeStatement()")
+    statement.get_by_role("button", name="Open statement").click()
+    assert run("ide.lastTarget.uri") == "file:///Other.lean"
+    run("ide.declaration = null; ide.label = null; ide.move(14)")
+    expect(statement).to_have_count(0)
+    expect(chip).to_contain_text("sum_even")
+    assert run("[ide.statements, ide.statementBundles]") == [2, 1]
+
+    # A late reply cannot resurrect a disabled panel. Both programs should
+    # still be warm when the user returns to the declaration.
+    run("ide.resumeStatement = null; ide.label = 'sum_even'; ide.declaration = 'Other.sum'; ide.move(15)")
+    page.wait_for_function("() => typeof ide.resumeStatement === 'function'")
+    run("ide.enabled = false; ide.move(16)")
+    expect(panel).to_have_count(0)
+    run("ide.resumeStatement(); ide.move(17)")
+    expect(statement).to_have_count(0)
+    run("ide.holdStatement = false; ide.enabled = true; ide.remote = false; ide.move(18)")
+    expect(statement).to_contain_text("A sum in")
+    expect(chip).to_contain_text("sum_even")
+    assert run("[ide.bundles, ide.statementBundles]") == [1, 1]

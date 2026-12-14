@@ -27,6 +27,7 @@ If you are starting a first project, read
 - [The Generator Entry Point](#the-generator-entry-point)
 - [Blueprint Options](#blueprint-options)
 - [Editor Infoview Graph](#editor-infoview-graph)
+- [Statement Preview](#statement-preview)
 - [Current Limits](#current-limits)
 
 ## Mental Model
@@ -2386,7 +2387,7 @@ prefixes with document-order block counts.
   - enables timing logs for Blueprint directive and code-block elaboration
 - `verso.blueprint.widget`
   - default: `true`
-  - enables or disables the live `BlueprintGraph` Infoview panel for the file or project
+  - enables or disables both the Infoview graph and Statement Preview for the file or project
 
 ## Editor Infoview Graph
 
@@ -2442,6 +2443,38 @@ from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If the
 manifest is missing, a note explains how to supplement the live nodes.
 Unreadable data produces a warning and leaves the live graph available.
 The panel stays hidden when there are no nodes, notes, or warnings.
+
+## Statement Preview
+
+Place the cursor on a declaration marked with `@[blueprint]` or inside its
+proof. The Infoview shows the statement above the dependency graph. For
+example, move the cursor onto `evenZero` in this file.
+
+```lean
+import VersoBlueprint
+
+open Informal
+
+set_option verso.blueprint.project "Example"
+set_option verso.blueprint.policies "[]"
+set_option doc.verso true
+
+/-- Zero is twice a natural number. -/
+@[blueprint "even_zero"]
+theorem evenZero : ∃ n : Nat, 0 = n + n := ⟨0, rfl⟩
+```
+
+The preview uses the selected authored statement from the current file or
+its imports. A verified adopted or own docstring can supply the statement
+when no authored body takes precedence. An ambiguous choice stays unresolved.
+A proof alone never supplies a statement. If only a generated statement
+location is available, choose **Open statement** to visit it.
+
+The heading shows the Blueprint label and the declarations attached to the
+statement. Select a declaration with a known location to jump to its source.
+While Lean checks an edit, the previous preview can stay visible with its
+navigation disabled. Moving off the declaration clears the preview and leaves
+the graph focused. Set `set_option verso.blueprint.widget false` to disable both.
 
 ## Current Limits
 

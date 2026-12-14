@@ -1,13 +1,16 @@
 // Stand-ins for the Infoview import map. React, the generated host and the
 // embedded VIR program are real. Tests control when the graph RPC completes.
 import * as React from "react";
+import katex from "../../.lake/packages/verso/vendored-js/katex/katex.mjs";
 import { createRoot } from "react-dom/client";
+
+export async function importWidgetModule() { return { default: katex }; }
 
 const uri = "file:///Widget.lean";
 const events = {};
 const editor = {
   events: { serverRestarted: "restart", serverStopped: "stop" },
-  async revealLocation() { state.jumps++; },
+  async revealLocation(target) { state.jumps++; state.lastTarget = target; },
 };
 export const EditorContext = React.createContext(editor);
 export const mapRpcError = error => error;
@@ -56,16 +59,24 @@ function measureTheme() {
 
 const state = {
   version: 1, label: "seed", enabled: true, removed: false, hold: false,
-  cursors: 0, requests: 0, bundles: 0, jumps: 0, aborts: 0,
+  statements: 0, statementBundles: 0, cursors: 0, requests: 0, bundles: 0, jumps: 0, aborts: 0,
 };
 const session = {
   async call(method, params, { abortSignal }) {
-    const { bundle } = window.fixture;
+    const bundle = params.statement ? window.fixture.statementBundle : window.fixture.bundle;
     const { version, label, enabled, removed } = state;
     switch (method.split(".").at(-1)) {
       case "cursorInfo":
         state.cursors++;
-        return { docVersion: version, label, enabled, svgId: label && "node_" + label };
+        return { docVersion: version, label, enabled, declaration: state.declaration, svgId: label && "node_" + label };
+      case "statementView": {
+        state.statements++;
+        if (state.holdStatement) await new Promise(resolve => { state.resumeStatement = resolve; });
+        return {
+          docVersion: version, panel: state.remote ? window.fixture.remote : window.fixture.statement,
+          targets: [[uri, { line: 42 }]], source: ["file:///Other.lean", { line: 4 }], prelude: "",
+        };
+      }
       case "graphView": {
         state.requests++;
         if (state.disableDuringRequest) {
@@ -91,7 +102,8 @@ const session = {
       case "virManifest":
         return { runtimeContentId: bundle.runtimeContentId, programContentId: bundle.programContentId };
       case "virBundle":
-        state.bundles++;
+        if (params.statement) state.statementBundles++;
+        else state.bundles++;
         return bundle;
       default:
         throw new Error(method);

@@ -67,7 +67,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       | _ => none).toArray
 
 -- Verify `InfoTree` records `Data.NodeInfo` for both `@[blueprint]` and informal directives,
--- and `findCursorLabel` resolves cursor positions inside both syntax ranges and formal declaration bodies.
+-- and `findCursorNode` resolves cursor positions inside both syntax ranges and formal declaration bodies.
 #eval show CommandElabM Unit from do
   let env ← getEnv
   let some formalRanges := Widget.declarationRanges? env ``formalWidgetTest
@@ -93,9 +93,9 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       value := Dynamic.mk ({ label := Name.mkSimple "widget.test.formal", decl? := some ``formalWidgetTest } : Data.NodeInfo)
     })
     PersistentArray.empty
-  let foundDecl := Widget.findCursorLabel env declTree fileMap formalPos
-  unless foundDecl == some (Name.mkSimple "widget.test.formal") do
-    throwError "Expected declaration-range cursor lookup to find widget.test.formal, got {foundDecl}"
+  let foundDecl := Widget.findCursorNode env declTree fileMap formalPos
+  unless foundDecl == some { label := Name.mkSimple "widget.test.formal", decl? := some ``formalWidgetTest } do
+    throwError "Expected declaration-range cursor lookup to find widget.test.formal, got {repr foundDecl}"
 
   -- Verify syntax-range matching picks the innermost NodeInfo containing the cursor,
   -- and falls back to the enclosing NodeInfo outside the inner range.
@@ -115,9 +115,9 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let synthMap := FileMap.ofString (String.ofList (List.replicate 120 'a'))
   let innerPos := synthMap.utf8PosToLspPos ⟨25⟩
   let outerPos := synthMap.utf8PosToLspPos ⟨5⟩
-  unless Widget.findCursorLabel env nestedTree synthMap innerPos == some (Name.mkSimple "widget.inner") do
+  unless Widget.findCursorNode env nestedTree synthMap innerPos == some { label := Name.mkSimple "widget.inner" } do
     throwError "Expected deepest nested NodeInfo to win inside inner syntax range"
-  unless Widget.findCursorLabel env nestedTree synthMap outerPos == some (Name.mkSimple "widget.outer") do
+  unless Widget.findCursorNode env nestedTree synthMap outerPos == some { label := Name.mkSimple "widget.outer" } do
     throwError "Expected outer NodeInfo to win outside inner syntax range"
 
   -- Verify cursor snapshot predicate: strict at interior command boundaries, inclusive at EOF
@@ -166,7 +166,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 -- Verify live source locations exist in Environment.State for both `@[blueprint]` and informal directives.
 #eval show TermElabM Unit from do
   let state := Environment.informalExt.getState (← getEnv)
-  let live ← Widget.computeGraphModel state {} (some (← Realizations.Capture.capture)) none
+  let capture ← Realizations.Capture.capture
+  let live ← Widget.computeGraphModel state {} (some capture) none
     (.error (.noFileOrDirectory "blueprint-manifest.json" 2 "no such file"))
   let view := Widget.projectGraphView live { pos := { line := 0, character := 0 } }
   unless view.panel.shownNodes > 0 && view.panel.warnings.isEmpty &&
@@ -178,6 +179,20 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     throwError "Expected live source location for @[blueprint] node {formalLabel}"
   unless (Widget.liveSourceLocation? state informalLabel).isSome do
     throwError "Expected live source location for informal block node {informalLabel}"
+
+  let env ← getEnv
+  let .ok snapshot := capture | throwError "Expected validation to succeed"
+  let statements := Widget.localStatements env env.mainModule (some snapshot)
+  let some statement := statements.get? formalLabel
+    | throwError "Missing statement for the local @[blueprint] declaration"
+  unless statement.checked && !statement.blocks.isEmpty &&
+      statement.node.externalRefs.any (·.canonical == ``formalWidgetTest) do
+    throwError "Expected the verified docstring and its canonical declaration"
+  if (statements.get? informalLabel).isSome then
+    throwError "An informal directive should not create a declaration preview"
+  let unchecked := Widget.localStatements env env.mainModule none
+  unless (unchecked.get? formalLabel).any (fun s => !s.checked && s.blocks.isEmpty) do
+    throwError "An unverified docstring should not appear as a statement"
 
 -- Verify merge semantics, empty-state gating, capture-error fallback, multi-graph warnings,
 -- live-preferred navigation locations, URI encoding, DiskGraphSnapshot projection, manifest
