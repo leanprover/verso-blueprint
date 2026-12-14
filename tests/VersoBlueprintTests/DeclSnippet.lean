@@ -170,7 +170,7 @@ private def declSnippetProducerTests : MetaM Unit := do
   unless stageOutside == stageOpened do
     throwError "Stage DeclPayload is not invariant under chapter-local open/pp options"
 
-  -- 6. Decision 3A: signatureNarrow? omitted when equal to signatureWide, present when wrapped
+  -- 6. signatureNarrow? omitted when equal to signatureWide, present when wrapped
   let (_, zeroSnip) ← captureOne ``Nat.zero
   unless zeroSnip.signatureNarrow?.isNone do
     throwError "expected short signature (Nat.zero) to omit redundant signatureNarrow?"

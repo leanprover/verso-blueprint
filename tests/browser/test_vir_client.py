@@ -757,7 +757,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
     page.on("pageerror", lambda err: page_errors.append(str(err)))
     with serve_site(site_root) as base_url:
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
-        # Option A static-page budget: 0 VIR, 0 React host, 0 snippet chunk requests on initial read.
+        # Static-page budget: 0 VIR, 0 React host, 0 snippet chunk requests on initial read.
         assert not [u for u in requests if "/vir/" in u], requests
         assert not [u for u in requests if "blueprint-react-host.mjs" in u], requests
         assert not [u for u in requests if "/snippets/" in u], requests

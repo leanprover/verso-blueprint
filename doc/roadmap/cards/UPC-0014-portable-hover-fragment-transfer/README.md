@@ -4,72 +4,56 @@ Status: resolved
 Kind: upstream-api
 Priority: medium
 Origin: upstream-verso
-Last reviewed: 2026-12-10
+Last reviewed: 2026-12-14
 Owner: none
 Issue: none linked
-PR: none linked
+PR: [#587](https://github.com/leanprover/verso-blueprint/pull/587)
 Upstream timing: none
 Removal target: `ExternalDeclRenderedHtml` marker/rewrite machinery and `renderedHtmlWithHoverTable` (retired)
 Related cards: UPC-0017
 
 ## Summary
 
-Verso should expose a portable highlighted-fragment API that carries local
-hover ids and payloads until a downstream renderer can register them in its
-destination hover table and rewrite the fragment to final `data-verso-hover`
-ids.
+Blueprint used to capture declaration HTML before a destination hover table
+existed. The original proposal was a portable Verso fragment carrying local
+hover IDs and payloads that a destination could register and rewrite.
 
 ## Impact
 
-Blueprint renders external declaration snippets before a final Manual page or
-preview-cache hover table exists. Reusing normal highlighted-code hovers
-therefore requires a local transfer representation and separate registration
-paths for page HTML, generated cache fragments, and isolated self-contained
-previews.
+Page output, cached fragments and standalone previews each had to transfer
+hover data while keeping references to the correct declaration tokens.
 
 ## Roadmap Decision
 
-Track this as an upstream Verso highlighted-fragment API request. Keep the local
-portable-fragment bridge until Verso can transfer hover payloads between an
-isolated render and a destination hover table without downstream marker
-rewrites.
+Resolved in Blueprint by deferring HTML rendering until the destination is
+known. The proposed upstream fragment API is no longer needed for this use case.
 
 ## Reproduction Status
 
-Covered by external-declaration page, preview-cache, and slide rendering tests.
-The current bridge exercises both destination-table registration and isolated
-self-contained rendering.
+External declaration and slide rendering tests cover page, cache and isolated
+hover rendering. The regression tests check that retired markers stay absent.
 
 ## Preliminary Analysis
 
-Highlighted snippets rendered outside the final page cannot allocate stable
-page hover ids. The reusable boundary is a fragment with local ids plus an
-ordered payload table, followed by a helper that registers each payload in the
-destination dedup table and substitutes the returned ids into the fragment.
+A structured declaration can be reused across destinations. Each renderer
+allocates its own hover IDs, avoiding a second pass over serialized HTML.
 
 ## Scope Boundary
 
-This card owns server-side transfer of highlighted hover payloads between
-rendering contexts. It does not own highlighted-code startup performance or DOM
-robustness (UPC-0008 and UPC-0009), nor static browser asset declaration
-(UPC-0004). [`UPC-0017`](../UPC-0017-layout-independent-signature-highlighting-cache/README.md)
-owns reuse while constructing the highlighted signature before fragment
-transfer; these changes can land and be removed independently.
+This card concerns hover payload transfer. [UPC-0017](../UPC-0017-layout-independent-signature-highlighting-cache/README.md)
+covers signature highlighting reuse. The separate cache-backed graft badge
+replacement is tracked in the [Blueprint roadmap](../../../ROADMAP.md#declaration-previews-after-587).
 
 ## Expected Behavior
 
-Verso can render a highlighted snippet as a portable fragment, inline its hover
-payloads for an isolated consumer, or register those payloads in a destination
-hover state and emit the fragment with final `data-verso-hover` ids.
+Each destination registers highlighted tokens in its own hover table or
+renders self-contained hover content.
 
 ## Evidence
 
-- Local representation and rewrite layer:
-  `Informal.ExternalDeclRenderedHtml` in `ExternalDeclRender.lean`.
-- Local destination-table bridge:
-  `Informal.ExternalCode.renderedHtmlWithHoverTable`.
-- Local coverage: `tests/VersoBlueprintTests/ExternalDeclRender.lean` and
-  Blueprint Slides rendering tests.
+- `src/VersoBlueprint/DeclSnippet.lean` handles capture and native HTML output.
+- `src/VersoBlueprintVir/DeclSnippet.lean` renders interactive declarations.
+- `tests/VersoBlueprintTests/ExternalDeclRender.lean` covers the retired markers.
 
 ## Current Workaround
 

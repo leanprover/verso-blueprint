@@ -21,6 +21,32 @@ def declaration_trigger(page, external_markup_manifest):
         assert not errors, errors
 
 
+@pytest.mark.parametrize("failure", ["missing-host", "missing-chunk", "invalid-chunk", "invalid-row"])
+def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, failure):
+    def invalid_row(route):
+        manifest = route.fetch().json()
+        entry = next(row for row in manifest["previews"] if row["key"] == key)
+        entry["declPopupItems"] = [{"kind": "invalid"}]
+        route.fulfill(json=manifest)
+
+    key = declaration_trigger.get_attribute("data-bp-preview-key")
+    if failure == "invalid-row":
+        page.route("**/blueprint-manifest.json", invalid_row)
+    elif failure == "invalid-chunk":
+        page.route("**/snippets/*.json", lambda route: route.fulfill(json={"records": []}))
+    else:
+        path = "**/blueprint-react-host.mjs" if failure == "missing-host" else "**/snippets/*.json"
+        page.route(path, lambda route: route.fulfill(status=404, body="missing"))
+
+    with page.expect_request("**/blueprint-html-cache.json", timeout=15000):
+        declaration_trigger.hover()
+    panel = page.locator("#bp-inline-preview-panel")
+    declaration = panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"]')
+    expect(declaration).to_be_visible()
+    expect(declaration).to_contain_text("previewExternalTheorem")
+    expect(declaration.locator("[data-verso-token]")).to_have_count(0)
+
+
 @pytest.mark.parametrize("resource", ["/blueprint-manifest.json", "/snippets/"])
 @pytest.mark.parametrize("persisted", [False, True])
 def test_pagehide_during_declaration_load(page, declaration_trigger, resource, persisted):

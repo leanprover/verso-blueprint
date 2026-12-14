@@ -3094,7 +3094,7 @@ def buildPreviewDataFiles
       match item with
       | .snippet loc _ _ => acc.insert loc.chunkName
       | .missing _ | .renderError .. => acc
-  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.load state).chunks.filter fun c =>
+  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).filter fun c =>
     referencedChunks.contains c.chunkName
   pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks
 

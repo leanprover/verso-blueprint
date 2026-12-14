@@ -331,6 +331,18 @@ def PreviewSurface.showContent (s : PreviewSurface)
   s.position anchor? (some behavior)
   return true
 
+private def PreviewSurface.renderReactBody (s : PreviewSurface)
+    (node : @& Lean.Vir.React.Node) : DomM Unit := do
+  let root ← match ← s.reactRootRef.get with
+    | some existing => pure existing
+    | none =>
+      clearChildren s.body
+      let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
+      s.reactRootRef.set (some created)
+      pure created
+  Lean.Vir.React.Root.render root node
+  setHidden s.panel false
+
 def PreviewSurface.showReactNode (s : PreviewSurface)
     (heading : String)
     (node : @& Lean.Vir.React.Node)
@@ -342,15 +354,7 @@ def PreviewSurface.showReactNode (s : PreviewSurface)
     | none => s.behaviorRef.get
   setText s.title heading
   s.setSource (source? <|> anchor?)
-  let root ← match ← s.reactRootRef.get with
-    | some existing => pure existing
-    | none =>
-      clearChildren s.body
-      let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
-      s.reactRootRef.set (some created)
-      pure created
-  Lean.Vir.React.Root.render root node
-  setHidden s.panel false
+  s.renderReactBody node
   s.position anchor? (some behavior)
   return true
 
@@ -362,15 +366,7 @@ def PreviewSurface.replaceBodyReact (s : PreviewSurface)
   setText s.title heading
   if updateSource then
     s.setSource source?
-  let root ← match ← s.reactRootRef.get with
-    | some existing => pure existing
-    | none =>
-      clearChildren s.body
-      let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
-      s.reactRootRef.set (some created)
-      pure created
-  Lean.Vir.React.Root.render root node
-  setHidden s.panel false
+  s.renderReactBody node
 
 def PreviewSurface.replaceBody (s : PreviewSurface)
     (heading html : String)

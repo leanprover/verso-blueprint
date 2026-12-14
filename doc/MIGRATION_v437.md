@@ -365,3 +365,17 @@ or `correspondenceResult === "complete"` in JavaScript to check correspondence.
 Use `Translations.Registry` for exact results and evidence, and
 `RealizationDisplay.Index` to build node display rows. The intermediate registry
 report has been removed.
+
+## Structured declaration previews and schema 33
+
+Run `lake exe vbp build` to regenerate the site and recreate any saved traversal
+checkpoints. Schema 33 stores declaration snippets in revisioned chunks.
+Schema 32 checkpoints cannot be resumed with this layout. Deploy the complete
+generated site together, including `-verso-data/snippets/`, the manifest,
+the HTML cache and the browser assets.
+
+Static pages render the captured declarations directly into HTML. Interactive
+declaration popups use VersoCast with a lazily loaded React host and can fall
+back to the HTML cache. Custom renderers that used `ExternalDeclRenderedHtml` should use
+`Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` with the destination
+hover state. Keep status badges and source links specific to each occurrence.

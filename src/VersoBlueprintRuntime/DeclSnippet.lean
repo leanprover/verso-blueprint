@@ -82,7 +82,7 @@ structure DeclSection (Block : Type) where
 deriving Repr, Inhabited, BEq
 
 /-- Blueprint declaration snippet directly over Verso blocks and dense highlighted
-code indices. `signatureNarrow?` is omitted when equal to `signatureWide` (Decision 3A). -/
+code indices. `signatureNarrow?` is omitted when equal to `signatureWide`. -/
 structure DeclSnippet (Block : Type) where
   decl : String
   declKind : DeclKind

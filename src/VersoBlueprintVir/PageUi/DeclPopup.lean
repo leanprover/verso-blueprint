@@ -53,13 +53,11 @@ private def loadChunksConcurrently
     (onDone : Option (Array VersoBlueprint.Vir.DeclSnippet.DeclListSpec) → DomM Unit) : DomM Unit := do
   -- Launch one promise per snippet row concurrently via `Js.Promise.all`
   -- (`declSnippetCache` deduplicates concurrent requests to the same chunk).
-  let mut snippetIndices : Array Nat := #[]
   let mut promises : Array (Js.Promise Js.Any) := #[]
-  for h : idx in [:items.size] do
-    if let .snippet loc _ _ := items[idx] then
+  for item in items do
+    if let .snippet loc _ _ := item then
       let locObj ← locatorToJsObject loc
       promises := promises.push (← loadChunk.call (toAny locObj) (toAny (← js%{})))
-      snippetIndices := snippetIndices.push idx
   if promises.isEmpty then
     let specs : Array VersoBlueprint.Vir.DeclSnippet.DeclListSpec := items.filterMap fun
       | .missing written => some (.missing written)
@@ -67,18 +65,19 @@ private def loadChunksConcurrently
       | .snippet .. => none
     onDone (if specs.isEmpty then none else some specs)
     return ()
+  let expectedCount := promises.size
   let allProm ← Js.Promise.all (← Js.Array.ofArray promises)
   discard <| DomM.onSettled allProm
     (onFulfilled := fun resultsJs => do
       if !(← isCurrent) then return ()
       let results ← Js.Array.toLeanArray resultsJs
-      if results.size != snippetIndices.size then
+      if results.size != expectedCount then
         onDone none
         return ()
       let mut specs : Array VersoBlueprint.Vir.DeclSnippet.DeclListSpec := Array.mkEmpty items.size
       let mut chunkPos : Nat := 0
-      for h : idx in [:items.size] do
-        match items[idx] with
+      for item in items do
+        match item with
         | .missing written =>
           specs := specs.push (.missing written)
         | .renderError written msg href? =>

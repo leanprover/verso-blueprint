@@ -4,7 +4,7 @@ import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./pr
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
 
-// Thin Option A lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
+// Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
 // navigation; the Lean `DomM` controller mounts only on first popup/relation/template
 // interaction (or explicit ready call), and delegates `pagehide` teardown to
@@ -239,7 +239,7 @@ export function bindTemplatePreviewDescriptorsViaVir(root) {
     mountedController.refreshTemplates(root instanceof Element ? root : null);
     return [];
   }
-  // Option A: stay strictly lazy on static page load (zero `/vir/` requests).
+  // Static page loads must issue no `/vir/` requests.
   // Mark bindable template roots so tests waiting for readiness see them immediately;
   // Lean `PageUi` binds them on first interaction inside any `[data-bp-template-preview-root]`.
   for (const el of collectTemplatePreviewRoots(root)) {

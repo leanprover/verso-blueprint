@@ -21,11 +21,11 @@ Lean `MetaM` producer, deterministic bounded chunk packer, and auto-generated VI
 Manual blocks (`Verso.Doc.Block Verso.Genre.Manual`) and dense
 `SubVerso.Highlighting.Export` tables.
 
-Captures directly inside `Informal.withCanonicalDeclRenderContext` (zero parallel
-prose/code IR, zero hand-written JSON codecs), preserving `#549` declaration
-metadata (`originalKind?`, `bodyHidden`, visibility, modifiers), Decision 3A
-wide/narrow signatures, Verso Manual docstrings via `Informal.Docstring.manualBlocks`,
-and structure/inductive sections with resolved inherited field projections.
+Capture runs inside `Informal.withCanonicalDeclRenderContext` and preserves the
+original declaration kind and visibility (#549), modifiers, wide and narrow
+signatures, Manual docstrings and resolved inherited field projections.
+VIR generates the wire writers. The native `FromJson DeclPopupItem` instance
+reads the same tagged rows when loading a saved manifest.
 -/
 
 namespace VersoBlueprint.DeclSnippet

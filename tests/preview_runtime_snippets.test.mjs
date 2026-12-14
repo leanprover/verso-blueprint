@@ -38,7 +38,7 @@ test("snippetChunkUrl resolves under -verso-data/snippets/", () => {
   assert.equal(url, "/site/-verso-data/snippets/decls-0-1234.json");
 });
 
-test("createDeclSnippetChunkCache deduplicates in-flight fetches, enforces LRU with RAII onEvict, and does not cache failures", async () => {
+test("createDeclSnippetChunkCache deduplicates in-flight fetches, reports LRU eviction, and retries failed requests", async () => {
   const evicted = [];
   const cache = createDeclSnippetChunkCache({
     maxEntries: 2,
