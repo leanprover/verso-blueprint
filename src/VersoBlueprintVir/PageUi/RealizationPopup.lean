@@ -33,6 +33,15 @@ address the controller looks at `:target` again once the browser has followed it
 A popup opened from inside another opens beside the element the first was opened
 beside, since the first closes. One popup is open at a time. Addresses resolve by
 id, so the program parses no strings and pulls no string libraries.
+
+A card's layers are hidden radios and a side by side checkbox
+(`RealizationsSection.layers`). Choosing a layer loads its content the first time and
+writes its address, `#bp-view=<node>/<language>`, into the location; side by side loads
+every layer of the card. The Lean mark's preview chooses them: `[data-bp-layer-show]`
+shows the layer it names, alone or, with `data-bp-layer-side`, beside the Lean code, and
+`[data-bp-link-review]` opens a link's pill on the card. Either closes the preview and
+brings what it changed into view. A layer's "Back to Lean" is a `[data-bp-layer-show]`
+too.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -244,7 +253,58 @@ def mountRealizationPopups
   -- The layer a layer radio shows. Layer names are language names, safe in a selector.
   let layerOf? (choice : Element) : DomM (Option Element) := do
     let some layers ← closestEl choice ".bp_layers" | return none
-    querySel layers s!":scope > .bp_layer[data-bp-layer=\"{← getAttr choice "value"}\"]"
+    querySel layers s!":scope > .bp_layer_stage > .bp_layer[data-bp-layer=\"{← getAttr choice "value"}\"]"
+
+  -- The address names the layer shown, replacing the entry so switching adds no
+  -- history. The bootstrap checks the radio a `#bp-view=…` address targets. The URL
+  -- keeps the page's path: Verso pages set `<base href>`, against which a bare `#…`
+  -- names another page.
+  let chosen (choice : Element) : DomM Unit := do
+    if let some layer ← layerOf? choice then fillLayer layer
+    let window ← Window.current
+    let location ← window.getLocation
+    let page := (← JsValue.toString (← location.getPathname)) ++ (← JsValue.toString (← location.getSearch))
+    let history ← window.getHistory
+    history.replaceState (← history.getState) (← jsStr "") (← jsNullStr s!"{page}#{← getAttr choice "id"}")
+
+  -- Side by side may show a layer whose radio is not checked, so it fills every layer.
+  let fillAllLayers (layers : Element) : DomM Unit := do
+    for layer in ← querySelAllArray layers ":scope > .bp_layer_stage > .bp_layer" do fillLayer layer
+
+  -- A preview panel holding `el`, such as the Lean mark's, closes: it covered the card
+  -- it just changed.
+  let closePanelOf (el : Element) : DomM Unit := do
+    let some panel ← closestEl el ".bp_preview_panel" | return ()
+    discard <| dismissSurface registry panel
+
+  -- A `[data-bp-layer-show]` shows the layer whose radio it names, beside the Lean code
+  -- when it has `data-bp-layer-side`, else alone: it opens a folded code panel, checks
+  -- the radio, sets side by side, closes the preview it was in, and moves focus to the
+  -- layer, which scrolls it into view. "Back to Lean" names the Lean radio.
+  let showLayer (shower : Element) : DomM Unit := do
+    let some choice := Js.Nullable.toOption (← doc.getElementById (← jsStr (← getAttr shower "data-bp-layer-show")))
+      | return ()
+    let some input ← HTMLInputElement.fromElement choice | return ()
+    let some layers ← closestEl choice ".bp_layers" | return ()
+    if let some panel ← closestEl layers "details" then setAttr panel "open" ""
+    input.setChecked true
+    let side ← matchesSel shower "[data-bp-layer-side]"
+    if let some box ← querySel layers ":scope > .bp_layer_tools > .bp_side_by_side > input" then
+      if let some box ← HTMLInputElement.fromElement box then box.setChecked side
+    chosen choice
+    if side then fillAllLayers layers
+    closePanelOf shower
+    if let some layer ← layerOf? choice then focusElement layer
+
+  -- A `[data-bp-link-review]` opens the link pill it names on the card, and a folded
+  -- "N more" holding it, then moves focus to the pill.
+  let openReview (opener : Element) : DomM Unit := do
+    let some pill := Js.Nullable.toOption (← doc.getElementById (← jsStr (← getAttr opener "data-bp-link-review")))
+      | return ()
+    if let some more ← closestEl pill ".bp_link_more" then setAttr more "open" ""
+    setAttr pill "open" ""
+    closePanelOf opener
+    if let some summary ← querySel pill ":scope > summary" then focusElement summary
 
   -- The browser decodes the hash into `:target`, so the program does not. Without a
   -- target, a popup the hash opened closes: the reader went back.
@@ -270,24 +330,20 @@ def mountRealizationPopups
         | none => pure opener
       if isCurrent then close
       else openPopup ctx anchor ((← eventDetail ev) == (0 : Float))
+    else if let some shower ← closestEl target "[data-bp-layer-show]" then
+      showLayer shower
+    else if let some opener ← closestEl target "[data-bp-link-review]" then
+      openReview opener
     -- A link to the hash already in the location fires no `hashchange`. The browser
     -- moves `:target` before the next task, so look then, whichever hash it named.
     else if (← closestEl target "a[href*=\"#bp-\"]").isSome then
       let _ ← Timer.setTimeout openAddressed 0
   scope.on (← Window.current) "hashchange" fun _ => openAddressed
-  -- The address names the layer shown, replacing the entry so switching adds no
-  -- history. The bootstrap checks the radio a `#bp-view=…` address targets. The URL
-  -- keeps the page's path: Verso pages set `<base href>`, against which a bare `#…`
-  -- names another page.
   scope.on doc "change" fun ev => do
     let some target ← ev.targetOption | return ()
-    if !(← matchesSel target ".bp_layer_choice > input") then return ()
-    if let some layer ← layerOf? target then fillLayer layer
-    let window ← Window.current
-    let location ← window.getLocation
-    let page := (← JsValue.toString (← location.getPathname)) ++ (← JsValue.toString (← location.getSearch))
-    let history ← window.getHistory
-    history.replaceState (← history.getState) (← jsStr "") (← jsNullStr s!"{page}#{← getAttr target "id"}")
+    if ← matchesSel target ".bp_layer_choice > input" then chosen target
+    else if ← matchesSel target ".bp_side_by_side > input" then
+      if let some layers ← closestEl target ".bp_layers" then fillAllLayers layers
 
   -- A layer checked before the program mounted, by its address or by the reader,
   -- loads now; the URL already says what it should.

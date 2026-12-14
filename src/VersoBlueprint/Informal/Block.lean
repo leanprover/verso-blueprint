@@ -153,6 +153,10 @@ private def informalBlockToHtml
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent
           | none => blocks.mapM goB
+        -- The card's links, always under the statement. Their comparisons are popups
+        -- of this card (`popupAnchors` below).
+        let content := if data.isProof then content
+          else content.push (RealizationsSection.linkStrip (Data.Label.publicString data.label) card)
         let codeEntry := (headingParts?.map (·.codeEntry)).getD .empty
         let usesEntry := RelatedPanel.renderUsesExtra s data renderPreview
         -- Only top-level (or built-in container) blocks can reliably claim a page's
@@ -168,7 +172,6 @@ private def informalBlockToHtml
           usedBy? := some (HeaderExtra.usedBy (RelatedPanel.renderUsedByExtra s data renderPreview))
           markup? := renderExternalMarkupHeaderExtra? markup
           code? := some (HeaderExtra.code (.seq #[codeEntry,
-            RealizationsSection.openClaims (Data.Label.publicString data.label) card (popups := true),
             RealizationsSection.popupAnchors (Data.Label.publicString data.label) card
               (RealizationsSection.Previews.ofState s data.label)]))
         }

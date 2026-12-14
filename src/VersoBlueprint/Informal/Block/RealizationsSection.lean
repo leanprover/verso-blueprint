@@ -11,20 +11,23 @@ import VersoBlueprint.TraversalIndex
 
 /-!
 A node's realizations on its card. The heading's mark keeps meaning the Lean code's
-status; claims elsewhere that are still open, such as a pending review or an
-unfinished realization in another language, are a count beside it (`openClaims`),
-and hovering the count lists them. Completion decides what is open
-(`Completion.outstandingBesideMark`), and `RealizationDisplay.cards` turns it into each
-card's `OpenClaims`, so every surface that shows the count agrees. Cards read their
-slice from traversal state (`TraversalIndex.RealizationCards`), or from a saved
-manifest's index in grafts.
+status, and its "+N" counts the other languages the card can show. The card's links
+are always on it, under the statement (`linkStrip`): each a pill with its state that
+opens its claims and reviews in place, open ones first. A graft, which renders no
+links, counts its open claims beside the mark instead (`openClaims`). Completion
+decides what is open (`Completion.outstandingBesideMark`) and which links a card shows,
+and `RealizationDisplay.cards` turns that into each card's slice, so every surface
+agrees. Cards read their slice from traversal state
+(`TraversalIndex.RealizationCards`), or from a saved manifest's index in grafts.
 
 Wording comes from the registry results the display view copies; nothing is
 evaluated here.
 
 The Lean code popup says why the node's Lean realizations are not complete
-(`explanationsFor`), with the records `vbp query why-not-complete` prints, then
-lists every realization with the links merged onto it (`inventory`).
+(`explanationsFor`), with the records `vbp query why-not-complete` prints, then what
+the "+N" is (`alsoOnCard`): each other language with buttons that show it on the
+card, beside the Lean code, or open its link's review. The card shows one layer at a
+time, Lean by default (`layers`); another layer says what it is and has a way back.
 
 Each realization opens a popup: its content, its requirements and the links
 touching it. Each link opens a comparison: its claims, what they assume and their
@@ -57,26 +60,30 @@ def languageName : String → String
 def realizationName (language role : String) : String :=
   s!"{languageName language} {role}"
 
-/-- A status as a short phrase and the class suffix that colours it. -/
+/-- A status as a short phrase and the class suffix that colours it. `glyph` is the
+phrase's leading mark, for places too small for the phrase. -/
 structure StatusText where
   text : String
   classSuffix : String
+  glyph : String := ""
 
 /-- A standing as a short phrase. `complete` is the phrase for a complete subject, and
 `reviewers` are named while a review is awaited. -/
 private def standingText (standing : Validation.Standing) (complete : String)
     (reviewers : List String := []) : StatusText :=
+  let marked (glyph phrase classSuffix : String) : StatusText :=
+    { text := s!"{glyph} {phrase}", classSuffix, glyph }
   match standing with
-  | .complete => { text := s!"✓ {complete}", classSuffix := "complete" }
-  | .linked => { text := "⇄ via its link", classSuffix := "linked" }
-  | .waiting => { text := "◐ waiting on prerequisites", classSuffix := "open" }
+  | .complete => marked "✓" complete "complete"
+  | .linked => marked "⇄" "via its link" "linked"
+  | .waiting => marked "◐" "waiting on prerequisites" "open"
   | .awaitingReview =>
     let by_ := if reviewers.isEmpty then "" else s!" by {", ".intercalate reviewers}"
-    { text := s!"◐ awaiting review{by_}", classSuffix := "open" }
-  | .reviewOutOfDate => { text := "↻ review out of date", classSuffix := "stale" }
-  | .unfinished => { text := "⚠ unfinished", classSuffix := "unfinished" }
-  | .stub => { text := "⚠ a stub", classSuffix := "unfinished" }
-  | .missing => { text := "⚠ missing", classSuffix := "unfinished" }
+    marked "◐" s!"awaiting review{by_}" "open"
+  | .reviewOutOfDate => marked "↻" "review out of date" "stale"
+  | .unfinished => marked "⚠" "unfinished" "unfinished"
+  | .stub => marked "⚠" "a stub" "unfinished"
+  | .missing => marked "⚠" "missing" "unfinished"
   | .unassessed => { text := "not assessed", classSuffix := "unassessed" }
 
 def realizationStatus (realization : Realization) : StatusText :=
@@ -206,7 +213,7 @@ private def linkEndName (owner : String) (node : Node) (link : Link) (address : 
 
 private def linkEnds (owner : String) (node : Node) (link : Link) : String :=
   let names (addresses : Array Address) := ", ".intercalate (addresses.map (linkEndName owner node link)).toList
-  let relation := if link.kind == "proves" then "proves" else "→"
+  let relation := if link.kind == "proves" then "proves" else "↔"
   s!"{names link.source} {relation} {names link.target}"
 
 /-- `mathematicalCorrespondence` as `mathematical correspondence`. -/
@@ -263,11 +270,12 @@ private def reviewOutcome : String → String
   | other => other
 
 /-- One recorded result: a review with its reviewer, outcome, selection and
-currency, or the axioms a checked proof relies on. -/
-private def evidenceItem (requirement : Requirement) (evidence : Evidence) : Option Html :=
+currency, or the axioms a checked proof relies on. Without `withMarks`, a review
+leaves out its selection and currency, for where a sentence already says them. -/
+private def evidenceItem (requirement : Requirement) (evidence : Evidence) (withMarks := true) : Option Html :=
   let code (text : String) : Html := {{ <code>{{.text text}}</code> }}
   if evidence.kind == "review" then
-    let marks : Array Html :=
+    let marks : Array Html := if !withMarks then #[] else
       (if evidence.selected then #[Lean.Html.text "selected"] else #[]) ++
       (if evidence.current then #[]
         else if evidence.mismatch == "stale-content" then #[Lean.Html.text "recorded for other content"]
@@ -287,8 +295,8 @@ private def evidenceItem (requirement : Requirement) (evidence : Evidence) : Opt
   else none
 
 /-- What was recorded for a requirement, when it says more than its status. -/
-private def evidenceList (requirement : Requirement) : Html :=
-  let items := requirement.evidence.filterMap (evidenceItem requirement)
+private def evidenceList (requirement : Requirement) (withMarks := true) : Html :=
+  let items := requirement.evidence.filterMap (evidenceItem requirement · withMarks)
   if items.isEmpty then .empty
   else {{ <ul class="bp_evidence_list">{{Html.seq items}}</ul> }}
 
@@ -483,7 +491,14 @@ private def reviewLine (standing : Validation.Standing) (requirements : Array Re
     </p>
   }}
 
-private def claimSection (claim : Claim) (contract : Html) : Html :=
+/-- A review state said once, for a pill whose summary already shows the badge: the
+sentence alone, and only when it says something the badge does not. -/
+private def reviewSentence (standing : Validation.Standing) (requirements : Array Requirement) : Html :=
+  match standing, (reviewDetail standing requirements).2 with
+  | .awaitingReview, _ | _, none => .empty
+  | _, some sentence => {{ <p class="bp_comparison_review">{{.text sentence}}</p> }}
+
+private def claimSection (claim : Claim) (contract : Html) (compact := false) : Html :=
   let assumptions := if claim.assumptions.isEmpty then Html.empty else {{
     <div class="bp_comparison_assumptions">
       <span class="bp_comparison_label">"Assumes"</span>
@@ -494,7 +509,8 @@ private def claimSection (claim : Claim) (contract : Html) : Html :=
     <section class="bp_comparison_claim">
       <p class="bp_comparison_claim_text">{{.text claim.interpretation}}</p>
       {{assumptions}}
-      {{reviewLine claim.standing claim.requirements}}
+      {{if compact then reviewSentence claim.standing claim.requirements
+        else reviewLine claim.standing claim.requirements}}
       {{contract}}
     </section>
   }}
@@ -522,31 +538,71 @@ private def contractList (label : String) (requirements : Array Requirement) : H
 private def checkedThroughNote : Html :=
   {{ <p class="bp_comparison_note bp_checked_through">"Nothing checks this text itself. Its links tie it to checked content, and they are complete."</p> }}
 
-/-- The comparison a link opens: its claims and contract, why it is not complete,
-then the realizations it relates. -/
-private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
+/-- A link's claims, what they assume and their review state, and its contract: each
+requirement with its result and evidence, such as who reviewed and for which
+content. `explained` are requirements said elsewhere, left out. `compact`, for a pill
+whose summary shows the state, says the state once: a claim with one requirement
+lists just its reviews. -/
+private def linkClaims (link : Link) (explained : Array RequirementRef := #[]) (compact := false) : Html :=
   let claims := link.claims.filter (!·.interpretation.isEmpty)
-  -- The contract, less what "Why not complete?" already explains.
-  let explanation? := node.explainLink? link
-  let explained := (explanation?.map (·.blocking.map (·.ref))).getD #[]
   let contract (label : String) (requirements : Array Requirement) :=
-    contractList label (requirements.filter (!explained.contains ·.ref))
+    let requirements := requirements.filter (!explained.contains ·.ref)
+    match compact, requirements with
+    | true, #[requirement] => evidenceList requirement (withMarks := false)
+    | _, _ => contractList label requirements
   -- The link's review state, when it has no claims to say it or reviews of its own.
   -- Its standing includes its claims', so its reviewers do too.
   let linkReview :=
     if claims.isEmpty || link.requirements.any (·.kind == "review") then
-      reviewLine link.standing link.allRequirements
+      if compact then reviewSentence link.standing link.allRequirements
+      else reviewLine link.standing link.allRequirements
     else .empty
   {{
+    <div class="bp_comparison_claims">
+      {{linkReview}}
+      {{Html.seq <| claims.map fun claim => claimSection claim (contract "Requires" claim.requirements) compact}}
+      {{contract "The link requires" link.requirements}}
+    </div>
+  }}
+
+/-- The comparison a link opens: its claims and contract, why it is not complete,
+then the realizations it relates. -/
+private def comparison (previews : Previews) (owner : String) (node : Node) (link : Link) : Html :=
+  -- The contract, less what "Why not complete?" already explains.
+  let explanation? := node.explainLink? link
+  let explained := (explanation?.map (·.blocking.map (·.ref))).getD #[]
+  {{
     <div class="bp_comparison">
-      <div class="bp_comparison_claims">
-        {{linkReview}}
-        {{Html.seq <| claims.map fun claim => claimSection claim (contract "Requires" claim.requirements)}}
-        {{contract "The link requires" link.requirements}}
-      </div>
+      {{linkClaims link explained}}
       {{(explanation?.map (explanationHtml owner (here := link.address))).getD .empty}}
       <div class="bp_comparison_sides">{{comparisonSides previews owner node link}}</div>
     </div>
+  }}
+
+/-- The address of the pill for `link` on `owner`'s card: the id of its disclosure. -/
+def reviewAddress (owner : String) (link : Link) : String :=
+  s!"bp-review={owner}/{link.address}"
+
+/-- A link on the card: a pill naming it (`label`) and its status that discloses its
+claims and review state in place, with a button to compare its realizations side by
+side in its popup. A native disclosure, so it works before the page script loads;
+`#bp-review=<node>/<slug>` opens it. Pills sharing `group` open one at a time. -/
+private def linkPill (owner : String) (link : Link) (label : String) (group : String) : Html :=
+  let status := linkStatus link
+  {{
+    <details id={{reviewAddress owner link}} name={{group}} class={{s!"bp_link_review bp_link_review_{status.classSuffix}"}}>
+      {{.element "summary" #[("class", s!"bp_link_pill bp_link_pill_{status.classSuffix}"),
+          ("aria-label", s!"{label}: {status.text}")] {{
+        <span class="bp_link_pill_ends">{{.text label}}</span>
+        {{statusBadge status}}
+      }}}}
+      <div class="bp_link_review_body">
+        {{linkClaims link (compact := true)}}
+        {{.element "button" #[("type", "button"), ("class", "bp_realization_opener bp_link_review_compare"),
+            ("data-bp-popup-opens", compareAddress owner link), ("aria-haspopup", "dialog"), ("aria-expanded", "false")]
+          (.text "Compare side by side")}}
+      </div>
+    </details>
   }}
 
 private def kindName : String → String
@@ -632,10 +688,26 @@ def popupAnchors (owner : String) (card : Card) (previews : Previews) : Html := 
       (linkEnds owner node link) (comparison previews owner node link)
   return {{ <span class="bp_realization_popups">{{Html.seq (realizations ++ links)}}</span> }}
 
+/-- The node's realizations the card can show in place of its Lean code, one layer per
+language, when it has Lean code to show them beside. Informal text is the block
+itself, so it is no layer. -/
+def otherLayers (node : Node) : Array View :=
+  if node.views.any (·.language == "lean") then
+    node.views.filter fun v => v.language != "lean" && !informalLanguage v.language
+  else #[]
+
+/-- The address of the layer of `owner`'s card in `language`: the id of its radio. -/
+def layerAddress (owner language : String) : String :=
+  s!"bp-view={owner}/{language}"
+
+/-- A layer's status: its standing. -/
+private def layerStatus (view : View) : StatusText :=
+  standingText view.standing "complete"
+
 /-- One layer: the node's realizations in one language. Realizations sharing content,
 such as a Rocq statement and proof in one file, share one heading, named together
-when their status agrees ("Rocq statement and proof"). The links touching them
-follow the headings, then the content. Names open the realizations' popups. -/
+when their status agrees ("Rocq statement and proof"), then the content. Names open
+the realizations' popups. The first heading ends with "Back to Lean". -/
 private def layer (previews : Previews) (owner : String) (node : Node) (view : View) : Html := Id.run do
   let rows := view.realizations.filterMap fun slug => node.realizations.find? (·.slug == slug)
   let rows := rows.insertionSort fun a b => a.role == "statement" && b.role != "statement"
@@ -647,7 +719,7 @@ private def layer (previews : Previews) (owner : String) (node : Node) (view : V
     | some i => parts := parts.modify i fun (key, shared, content) => (key, shared.push r, content)
     | none => parts := parts.push (key, #[r], content)
   let name (r : Realization) (text : String) : Html :=
-    opener true (realizationAddress owner r) "bp_inventory_name" (.text text)
+    opener true (realizationAddress owner r) "bp_realization_name" (.text text)
   let head (shared : Array Realization) : Html :=
     let status := realizationStatus shared[0]!
     if shared.size > 1 && shared.all (fun r => (realizationStatus r).text == status.text) then
@@ -657,99 +729,118 @@ private def layer (previews : Previews) (owner : String) (node : Node) (view : V
     else Html.seq <| shared.map fun r => {{
       <span class="bp_layer_part_name">{{name r (realizationName r.language r.role)}}{{statusBadge (realizationStatus r)}}</span>
     }}
-  let links := node.links.filter fun link => (link.source ++ link.target).any fun a => rows.any (names owner · a)
-  let linksHtml := if links.isEmpty then Html.empty else {{
-    <ul class="bp_layer_links">{{Html.seq <| links.map fun link => {{ <li>{{linkLine true owner node link}}</li> }}}}</ul>
-  }}
+  let back : Html := .element "button" #[("type", "button"), ("class", "bp_layer_back"),
+      ("data-bp-layer-show", layerAddress owner "lean")] (.text "Back to Lean")
   let partHtml := parts.mapIdx fun i (_, shared, content) => {{
     <div class="bp_layer_part">
-      <div class="bp_layer_part_head">{{head shared}}</div>
-      {{if i == 0 then linksHtml else .empty}}
+      <div class="bp_layer_part_head">{{head shared}}{{if i == 0 then back else .empty}}</div>
       <div class="bp_comparison_side_body">{{content}}</div>
     </div>
   }}
-  return .element "section" #[("class", "bp_layer"),
-      ("data-bp-layer", view.language), ("aria-label", languageName view.language)]
+  return .element "section" #[("class", "bp_layer"), ("data-bp-layer", view.language),
+      ("tabindex", "-1"), ("aria-label", languageName view.language)]
     (Html.seq partHtml)
 
-/-- The card's Lean code with its other formal realizations as layers a reader
-switches between, Lean first: radio buttons above, one layer shown at a time. Plain
-CSS does the switching; the page fills document text when a layer is first shown.
-`group` names the radio group, unique on the page. Informal text is the block itself,
-so it is no layer. Just `lean` when the node has nothing else to show. -/
-def layers (owner : String) (card : Card) (previews : Previews) (group : String) (lean : Html) : Html := Id.run do
-  let node := card.node
-  let others := node.views.filter fun v => v.language != "lean" && !informalLanguage v.language
-  if others.isEmpty || !node.views.any (·.language == "lean") then return lean
-  let choice (view : View) (checked : Bool) : Html :=
-    let status := standingText view.standing "complete"
-    -- `#bp-view=<owner>/<language>` addresses the layer.
-    let attrs := #[("type", "radio"), ("name", group), ("value", view.language),
-        ("id", s!"bp-view={owner}/{view.language}")] ++
-      (if checked then #[("checked", "checked")] else #[])
-    .element "label" #[("class", s!"bp_layer_choice bp_realization_status_{status.classSuffix}"), ("title", status.text)]
-      {{ {{.element "input" attrs .empty}}{{.text (languageName view.language)}} }}
-  let leanView := (node.views.find? (·.language == "lean")).get!
-  return {{
-    <div class="bp_layers" data-bp-owner={{owner}}>
-      <div class="bp_layer_bar" role="radiogroup" aria-label="Show this in">
-        {{choice leanView true}}{{Html.seq <| others.map (choice · false)}}
-      </div>
-      <section class="bp_layer" data-bp-layer="lean">{{lean}}</section>
-      {{Html.seq <| others.map (layer previews owner node)}}
-    </div>
-  }}
-
-/-- Where a link is listed in the inventory: under the realization of `owner` it
-vouches for, its first semantic source, else its first semantic target there. -/
-private def listedUnder? (owner : String) (rows : Array Realization) (link : Link) : Option String :=
-  let on (ends : Array Address) := ends.findSome? fun a =>
-    if a.role == .semantic then (rows.find? (names owner · a)).map (·.slug) else none
-  (on link.source).or (on link.target)
-
-/-- Every realization of `owner`, Lean first and statements before proofs, each opening its popup, with the
-links merged onto the realization they vouch for and any others after them.
-Informal text that no link names makes no claim, unless it is open, so it is left out. -/
-def inventory (owner : String) (card : Card) (popups : Bool) : Html := Id.run do
+/-- The node's Lean realizations, for the Lean mark's preview: each opening its popup,
+with its requirements and the axioms its proof relies on, and its status. Nothing when
+the card renders no popups (`shows`). -/
+def leanParts (owner : String) (card : Card) : Html := Id.run do
   unless shows card do return .empty
   let node := card.node
-  let linked (r : Realization) := node.links.any fun link => (link.source ++ link.target).any (names owner r)
-  let openSlugs := card.openRealizations.map (·.slug)
-  let rows := node.realizations.filter fun r =>
-    !informalLanguage r.language || linked r || openSlugs.contains r.slug
-  -- Lean first, then by language, each language's statement before its proof.
-  let before (a b : Realization) : Bool :=
-    let lean (r : Realization) := r.language == "lean"
-    let statement (r : Realization) := r.role == "statement"
-    if lean a != lean b then lean a
-    else if a.language != b.language then a.language < b.language
-    else statement a && !statement b
-  let rows := rows.insertionSort before
-  let linkItems (links : Array Link) : Html :=
-    if links.isEmpty then .empty else {{
-      <ul class="bp_inventory_links">{{Html.seq <| links.map fun link => {{ <li>{{linkLine popups owner node link}}</li> }}}}</ul>
-    }}
-  let items := rows.map fun r =>
-    let mine := node.links.filter (listedUnder? owner rows · == some r.slug)
+  let rows := node.realizations.filter (·.language == "lean")
+  if rows.isEmpty then return .empty
+  let rows := rows.insertionSort fun a b => a.role == "statement" && b.role != "statement"
+  return {{
+    <section class="bp_lean_parts" aria-label="Lean realizations">
+      {{Html.seq <| rows.map fun r => {{
+        <span class="bp_lean_part">
+          {{opener true (realizationAddress owner r) "bp_realization_name" (.text (realizationName r.language r.role))}}
+          {{statusBadge (realizationStatus r)}}
+        </span>
+      }}}}
+    </section>
+  }}
+
+/-- The link to review for a layer: one relating a realization in `view` to the
+node's Lean code, open ones first, else any the card shows touching `view`. -/
+private def layerReview? (owner : String) (card : Card) (view : View) : Option Link :=
+  let inView (address : Address) := address.node == owner && view.realizations.contains address.slug
+  let isLean (address : Address) := address.node == owner && address.system == some `lean
+  let touching := card.links.filter fun link => (link.source ++ link.target).any inView
+  let toLean := touching.filter fun link => (link.source ++ link.target).any isLean
+  let firstOpen (links : Array Link) := (links.find? card.isOpenLink).or links[0]?
+  (firstOpen toLean).or (firstOpen touching)
+
+/-- What the heading's "+N" is, for the Lean mark's preview: each other language the
+card can show, with its status, and buttons that show it in place of the Lean code,
+show it beside the Lean code, or open the review of its link to Lean on the card
+(`[data-bp-layer-show]`, `[data-bp-link-review]`;
+`VersoBlueprintVir.PageUi.RealizationPopup` acts on them). Nothing when the card has a
+single layer. -/
+def alsoOnCard (owner : String) (card : Card) : Html := Id.run do
+  let others := otherLayers card.node
+  if others.isEmpty then return .empty
+  let action (label : String) (attrs : Array (String × String)) : Html :=
+    .element "button" (#[("type", "button"), ("class", "bp_layer_show")] ++ attrs) (.text label)
+  let row (view : View) : Html :=
+    let address := layerAddress owner view.language
+    let review := match layerReview? owner card view with
+      | some link => action "Review" #[("data-bp-link-review", reviewAddress owner link)]
+      | none => .empty
     {{
-      <li class="bp_inventory_row">
-        {{opener popups (realizationAddress owner r) "bp_inventory_name" (.text (realizationName r.language r.role))}}
-        {{statusBadge (realizationStatus r)}}
-        {{linkItems mine}}
+      <li class="bp_layer_show_row">
+        <span class="bp_layer_show_name">{{.text (languageName view.language)}}</span>
+        {{statusBadge (layerStatus view)}}
+        <span class="bp_layer_show_actions">
+          {{action "Show" #[("data-bp-layer-show", address)]}}
+          {{action "Side by side" #[("data-bp-layer-show", address), ("data-bp-layer-side", "")]}}
+          {{review}}
+        </span>
       </li>
     }}
-  let others := node.links.filter (listedUnder? owner rows · |>.isNone)
-  let othersHtml := if others.isEmpty then Html.empty else {{
-    <li class="bp_inventory_row bp_inventory_others">
-      <span class="bp_inventory_name">"Other links"</span>
-      {{linkItems others}}
-    </li>
-  }}
   return {{
-    <section class="bp_inventory" aria-label="Realizations">
-      <span class="bp_comparison_label">"Realizations"</span>
-      <ul class="bp_inventory_rows">{{Html.seq items}}{{othersHtml}}</ul>
+    <section class="bp_layer_shows" aria-label="Also on this card">
+      <span class="bp_comparison_label">{{.text s!"Also on this card · +{others.size}"}}</span>
+      <ul class="bp_layer_show_rows">{{Html.seq (others.map row)}}</ul>
     </section>
+  }}
+
+/-- The card's Lean code with its other formal realizations as layers, Lean first: one
+shown at a time, or Lean beside another when side by side is on and the card is wide
+enough. The layer and side by side are hidden radios and a checkbox, chosen from the
+Lean mark's popup (`alsoOnCard`) or by address (`#bp-view=<node>/<language>`); plain
+CSS does the switching, and the page fills document text when a layer first shows.
+`group` names the radio group, unique on the page. Just `lean` when the node has
+nothing else to show (`otherLayers`). -/
+def layers (owner : String) (card : Card) (previews : Previews) (group : String) (lean : Html) : Html := Id.run do
+  let node := card.node
+  let others := otherLayers node
+  let some leanView := node.views.find? (·.language == "lean") | return lean
+  if others.isEmpty then return lean
+  let choice (view : View) (checked : Bool) : Html :=
+    let attrs := #[("type", "radio"), ("name", group), ("value", view.language),
+        ("id", layerAddress owner view.language)] ++
+      (if checked then #[("checked", "checked")] else #[])
+    .element "label" #[("class", "bp_layer_choice")] (.element "input" attrs .empty)
+  -- Side by side keeps Lean in the first column; the layer chosen, or the first other
+  -- one while Lean is chosen, takes the second. Lean's column says what it is, as the
+  -- other layers' part headings do.
+  return {{
+    <div class="bp_layers" data-bp-owner={{owner}}>
+      <div class="bp_layer_tools" hidden="hidden">
+        <div class="bp_layer_bar">{{choice leanView true}}{{Html.seq <| others.map (choice · false)}}</div>
+        <label class="bp_side_by_side">
+          {{.element "input" #[("type", "checkbox"), ("name", s!"{group}-side-by-side")] .empty}}
+        </label>
+      </div>
+      <div class="bp_layer_stage">
+        <section class="bp_layer" data-bp-layer="lean" tabindex="-1" aria-label="Lean">
+          <div class="bp_layer_caption">"Lean"{{statusBadge (layerStatus leanView)}}</div>
+          {{lean}}
+        </section>
+        {{Html.seq <| others.map (layer previews owner node)}}
+      </div>
+    </div>
   }}
 
 private def claimItem (popups : Bool) (address name : String) (status : StatusText) (interpretations : Array String := #[]) : Html := {{
@@ -789,5 +880,38 @@ def openClaims (owner : String) (card : Card) (popups : Bool) : Html := Id.run d
     (ariaLabel? := some s!"{label}: claims beside the Lean code that are not complete")
     (eyebrow := "Open claims")
     (closeLabel := "Close open claims")
+
+/-- How many links the strip shows before folding the settled rest. -/
+private def stripShown : Nat := 3
+
+/-- The card's links, always on it under the statement: one pill each (`linkPill`),
+open ones first. Open links always show; past `stripShown`, the settled rest, reviewed
+or not assessed, fold under "N more". Each names both ends as read on this card, such
+as "Prose statement ↔ Lean statement". One pill is open at a time. Nothing when the
+card renders no popups (`shows`) or shows no links (`Card.links`). Which links are open
+is completion's (`Card.isOpenLink`), as for the count. -/
+def linkStrip (owner : String) (card : Card) : Html := Id.run do
+  unless shows card do return .empty
+  let node := card.node
+  let links := card.links
+  if links.isEmpty then return .empty
+  let open_ := links.filter card.isOpenLink
+  let settled := links.filter (!card.isOpenLink ·)
+  -- Folding one link saves nothing.
+  let keep := if open_.size + settled.size > stripShown + 1 then stripShown - min stripShown open_.size else settled.size
+  let group := s!"bp-links-{owner}"
+  let pill (link : Link) := linkPill owner link (linkEnds owner node link) group
+  let rest := settled.extract keep settled.size
+  let more := if rest.isEmpty then Html.empty else {{
+    <details class="bp_link_more">
+      <summary class="bp_link_more_summary">{{.text s!"{rest.size} more"}}</summary>
+      <div class="bp_link_pills">{{Html.seq (rest.map pill)}}</div>
+    </details>
+  }}
+  return {{
+    <div class="bp_link_pills bp_card_links" role="group" aria-label="Links">
+      {{Html.seq ((open_ ++ settled.extract 0 keep).map pill)}}{{more}}
+    </div>
+  }}
 
 end Informal.RealizationsSection

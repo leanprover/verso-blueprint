@@ -202,13 +202,18 @@ def bindTemplatePreviewRoot
   -- A hover panel closes as the pointer leaves; a press outside closes a pinned one.
   -- Escape closes either, focusing the trigger first: focusing it shows the panel
   -- again, and hiding afterwards also drops any preview that focus started loading.
+  -- A trigger that wraps a link, such as the Lean mark, takes no focus itself, so its
+  -- link does.
   bindPinnedDismissal scope panel (return !(← isHidden panel))
     (keepOpen := fun target => do
       if (← surface.behaviorRef.get).isHover then return true
       return (← closestEl target ctx.triggerSelector).isSome)
     ctx.hidePanel
     (onEscape := some do
-      if let some trigger ← ctx.activeTriggerRef.get then focusElement trigger
+      if let some trigger ← ctx.activeTriggerRef.get then
+        let focusable := "a[href], button, [tabindex]"
+        if ← matchesSel trigger focusable then focusElement trigger
+        else focusElement ((← querySel trigger focusable).getD trigger)
       ctx.hidePanel)
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave

@@ -203,6 +203,14 @@ def registerSurfaceDismisser (registry : DismissRegistry) (panel : Element)
     updated := updated.push (panel, dismiss)
   registry.set updated
 
+/-- Run the dismisser registered for `panel`, if any. Returns whether one ran. -/
+def dismissSurface (registry : DismissRegistry) (panel : Element) : DomM Bool := do
+  for (registered, dismiss) in ← registry.get do
+    if ← Js.strictEqual registered panel then
+      dismiss
+      return true
+  return false
+
 /-- Whether `ev` is an Escape that should close a preview panel among `panels`: not
 already handled, not part of an input method's composition, not a held key's repeat,
 and not owed to a Cast tooltip in one of them. Cast's document listener runs after

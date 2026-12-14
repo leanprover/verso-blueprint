@@ -532,12 +532,14 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     # `RealizationPopup` (realization and comparison popups, card layers), its own
     # module, with the document chunk type it decodes (`RealizationDocument`). Those
     # two are the members and about 43 KB of the IR they added over 87 and
-    # 1,476,332; the rest is the popup's surface and template plumbing.
+    # 1,476,332; the rest is the popup's surface and template plumbing. Choosing
+    # layers and opening link reviews from the Lean mark adds about 12 KB, 10 KB of
+    # it in `RealizationPopup`.
     assert info["memberCount"] <= 89, info
-    assert info["totalIrBytes"] <= 1_540_000, info
-    assert info["totalGzipBytes"] <= 580_000, info
-    assert info["packBytes"] <= 1_570_000, info
-    assert info["packGzipBytes"] <= 548_000, info
+    assert info["totalIrBytes"] <= 1_553_000, info
+    assert info["totalGzipBytes"] <= 584_000, info
+    assert info["packBytes"] <= 1_584_000, info
+    assert info["packGzipBytes"] <= 553_000, info
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):

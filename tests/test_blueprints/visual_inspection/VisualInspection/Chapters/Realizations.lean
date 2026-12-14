@@ -150,10 +150,10 @@ yet. Nobody reviewed anything here. The Rocq code is shown, not checked.
 
 What to check:
 
-* The heading's Lean mark keeps meaning the Lean code's status; beside it, a
-  count says how many claims elsewhere are still open.
-* Hovering the count lists them: each link says what it relates and whether its
-  review is current.
+* The heading's Lean mark keeps meaning the Lean code's status; its "+1" says
+  the card can show another language, which its preview shows on the card.
+* The card's links are pills under the statement, open ones first: each says
+  what it relates and whether its review is current, and opens in place.
 * A node with only Lean code looks the same as in the other chapters.
 * A node attaching an existing declaration compares its signature with a
   plain-text reader statement, which wraps.
