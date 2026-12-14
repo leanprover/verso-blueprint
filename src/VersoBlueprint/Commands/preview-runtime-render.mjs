@@ -51,38 +51,13 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     );
   }
 
-  // The canonical panel is required even if this occurrence has an override.
-  async function resolveCodeMember(parent, key, overrides, options) {
-    if (typeof key !== "string" || !key.trim()) return { manifest: "empty code preview key" };
-    if (key === parent) return { manifest: "references itself" };
-    const entry = await loadManifestEntry(key, options);
-    if (!entry) return { manifest: "missing from manifest" };
-    if (entry.targetKind !== "leanDecl" && entry.targetKind !== "inlineLeanCode") {
-      return { manifest: "not a Lean code preview entry" };
-    }
-    const cached = await loadHtmlCacheEntry(key, options);
-    if (!cached) return { cache: "missing from HTML cache" };
-    const canonical = readHtml(cached);
-    if (!canonical.trim()) return { cache: "blank in HTML cache" };
-    const html = overrides.has(key) ? overrides.get(key) : canonical;
-    if (typeof html !== "string" || !html.trim()) return { cache: "blank code override" };
-    return { html };
-  }
-
-  function codeOnlyGroupMemberDiagnosticHtml(parent, key, failure, options) {
-    const api = requireBlueprintDataApi(options);
-    if (failure.manifest && api.readManifestStatus?.()?.state === "error") {
-      return manifestDiagnosticHtml(parent, options);
-    }
-    if (failure.cache && api.readHtmlCacheStatus?.()?.state === "error") {
-      return htmlCacheDiagnosticHtml(parent, options);
-    }
+  function codeOnlyGroupMemberDiagnosticHtml(parent, key, detail) {
     return (
       '<div class="bp_html_cache_preview_notice">' +
       "<p><strong>Code-only preview group incomplete.</strong></p>" +
       "<p>Requested preview: <code>" + escapeHtml(parent) + "</code></p>" +
       "<p>Affected code preview: <code>" + escapeHtml(String(key || "(empty)")) + "</code> (" +
-      escapeHtml(failure.manifest || failure.cache) + ")</p>" +
+      escapeHtml(detail) + ")</p>" +
       "<p>Rebuild the site so the manifest and HTML cache match.</p></div>"
     );
   }
@@ -123,20 +98,17 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     // bodies therefore have an inert cache fragment; standalone hovers must
     // compose the associated Lean fragments using explicit manifest metadata.
     if (html && manifestEntry.codeOnlyPreview === true) {
-      const keys = Array.isArray(manifestEntry.leanCodePreviewKeys)
-        ? manifestEntry.leanCodePreviewKeys : [];
-      const overrides = new Map(htmlCacheEntry.codeOverrides);
-      const members = await Promise.all(keys.map(k => resolveCodeMember(key, k, overrides, options)));
-      const failed = members.findIndex(member => !member.html);
-      if (failed >= 0) {
-        const failure = members[failed];
+      const data = requireBlueprintDataApi(options);
+      const group = await data.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
+      if (!group) return resolveBlueprintPreview(key, options);
+      if (group.reason) {
         return {
           ok: false, key, manifestEntry, htmlCacheEntry, html: "",
-          reason: failure.manifest ? "manifest-entry-missing" : "html-cache-entry-missing",
-          diagnosticHtml: codeOnlyGroupMemberDiagnosticHtml(key, keys[failed], failure, options)
+          reason: group.reason,
+          diagnosticHtml: codeOnlyGroupMemberDiagnosticHtml(key, group.key, group.detail)
         };
       }
-      html = members.map(member => member.html).join("\n");
+      html = group.fragments.join("\n");
     }
     if (!html) {
       if (semanticOnlyPreviewBodyMissing(manifestEntry, options)) {
@@ -1076,45 +1048,3 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
       };
     }
   }
-
-  export const previewRuntimeRender = {
-    resolveBlueprintPreview,
-    resolvePreviewHtml,
-    renderHtmlInto,
-    renderBlueprintPreviewInto,
-    renderNodeDiagnosticHtml,
-    normalizeRenderNodeRequest,
-    renderNodePreviewResult,
-    externalMarkupEntryKey,
-    loadExternalMarkupNodeEntry,
-    renderExternalMarkupSource,
-    renderExternalMarkupSelectionInto,
-    callExternalMarkupRenderer,
-    externalMarkupRendererPayload,
-    blueprintContentTargetForNode,
-    loadCanonicalPreviewNode,
-    renderExternalMarkupNodeInto,
-    renderBlueprintNodeInto,
-    canonicalPreviewDocuments,
-    canonicalPreviewHtmlByKey,
-    urlWithoutHash,
-    canonicalPreviewDocumentCache,
-    canonicalPreviewHtmlCache,
-    canonicalPreviewBaseUrl,
-    canonicalPreviewUrl,
-    canonicalPreviewId,
-    canonicalPreviewDiagnosticHtml,
-    canonicalPreviewResult,
-    parseCanonicalPreviewHtml,
-    loadCanonicalPreviewDocument,
-    rebaseUrlAttribute,
-    forEachMatchingElement,
-    canonicalPreviewDocumentBaseUrl,
-    rebaseCanonicalPreviewLinks,
-    clonedPreviewBindingStateAttributes,
-    resetClonedPreviewBindingState,
-    resolveCanonicalBlueprintPreview,
-    renderCanonicalBlueprintPreviewInto
-  };
-
-export default previewRuntimeRender;

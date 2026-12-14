@@ -169,7 +169,7 @@ private def writeSlidesPreviewDataFiles
       (outDir / "-verso-data" / Informal.Slides.blueprintSlidesModulePath)
     pure <|
       hasAllSubstr runtime [
-        "import { createPreview } from \"./api/preview.mjs\";",
+        "import { createPagePreview } from \"./Commands/preview-runtime-api.mjs\";",
         "import { startGraphRuntime } from \"./Commands/graph.mjs\";",
         "import { start as startBlueprintSlides } from \"./Slides/blueprint-slides.mjs\";",
         "startBlueprintSlides(preview)"

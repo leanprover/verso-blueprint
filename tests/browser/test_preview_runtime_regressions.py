@@ -7,6 +7,7 @@ from playwright.sync_api import expect, Locator, Page
 from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
+    standalone_preview_script,
     open_relation_popup,
     open_source_popup,
     record_runtime_errors,
@@ -415,7 +416,7 @@ class TestPreviewRuntimeRegressions:
         # This intentionally uses the low-level status API: the regression is
         # about lazy cache fetch timing, not custom rendering.
         status = page.evaluate(
-            blueprint_render_api_script("return api.readHtmlCacheStatus();")
+            blueprint_render_api_script("return api.dataApi.readHtmlCacheStatus();")
         )
         assert attempts["count"] == 0
         assert status["state"] == "idle"
@@ -426,11 +427,11 @@ class TestPreviewRuntimeRegressions:
             blueprint_render_api_script(
                 """
                 const deadline = Date.now() + 10000;
-                while (api.readHtmlCacheStatus().state !== "ready") {
+                while (api.dataApi.readHtmlCacheStatus().state !== "ready") {
                     if (Date.now() > deadline) {
                         throw new Error(
                             "Timed out waiting for HTML cache ready: " +
-                            JSON.stringify(api.readHtmlCacheStatus())
+                            JSON.stringify(api.dataApi.readHtmlCacheStatus())
                         );
                     }
                     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -456,8 +457,8 @@ class TestPreviewRuntimeRegressions:
         status = page.evaluate(
             blueprint_render_api_script(
                 """
-                await api.loadHtmlCacheEntry("used_source--statement");
-                return api.readHtmlCacheStatus();
+                await api.dataApi.loadHtmlCacheEntry("used_source--statement");
+                return api.dataApi.readHtmlCacheStatus();
                 """
             )
         )
@@ -752,7 +753,7 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Preview-Relationships/")
 
         previews = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const statement = await api.resolvePreview("preview_facets--statement");
                 const proof = await api.resolvePreview("preview_facets--proof");
@@ -804,10 +805,8 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Preview-Relationships/")
 
         previews = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
-                const data = createPreviewData();
                 function resolutionSnapshot(result) {
                     const snapshot = {
                         ok: result.ok,
@@ -830,8 +829,6 @@ class TestPreviewRuntimeRegressions:
                     missingDeclaration: resolutionSnapshot(
                         await api.resolveDeclaration("Missing.Declaration.For.Runtime")
                     ),
-                    dataLabelStatement: resolutionSnapshot(await data.resolveLabel("preview_facets")),
-                    dataDeclaration: resolutionSnapshot(await data.resolveDeclaration("Nat.add"))
                 };
                 """
             )
@@ -870,12 +867,6 @@ class TestPreviewRuntimeRegressions:
             "Informal.LeanCodePreview.Missing.Declaration.For.Runtime"
         )
         assert_source_location_error(previews["missingDeclaration"], "declaration entry missing")
-        assert previews["dataLabelStatement"]["ok"]
-        assert previews["dataLabelStatement"]["key"] == "preview_facets--statement"
-        assert_source_location_path(previews["dataLabelStatement"], "PreviewRelationships.lean")
-        assert previews["dataDeclaration"]["ok"]
-        assert previews["dataDeclaration"]["key"] == "Informal.LeanCodePreview.Nat.add"
-        assert_source_location_path(previews["dataDeclaration"], "Init/Prelude.lean")
 
         assert_no_runtime_errors(errors)
 
@@ -1405,16 +1396,16 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
-    def test_public_data_api_requires_manifest_source_location(
+    def test_preview_client_requires_manifest_source_location(
         self, server: str, page: Page
     ):
         page.goto(f"{server}/Custom-Render-Client/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
-                const data = createPreviewData({
+                const { createPreview } = module;
+                const data = createPreview({
                     fetchJson(url) {
                         if (url.endsWith("blueprint-manifest.json")) {
                             return Promise.resolve({
@@ -1449,17 +1440,17 @@ class TestPreviewRuntimeRegressions:
         assert result["manifestSize"] == 0
         assert "missing sourceLocation" in result["message"]
 
-    def test_public_data_api_rejects_invalid_group_catalogs(
+    def test_preview_client_rejects_invalid_group_catalogs(
         self, server: str, page: Page
     ):
         page.goto(f"{server}/Custom-Render-Client/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
+                const { createPreview } = module;
                 async function loadStatus(payload) {
-                    const data = createPreviewData({
+                    const data = createPreview({
                         fetchJson(url) {
                             if (url.endsWith("blueprint-manifest.json")) {
                                 return Promise.resolve(payload);
@@ -1675,7 +1666,7 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Custom-Render-Client/")
 
         diagnostics = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const host = document.createElement("section");
                 document.body.appendChild(host);
@@ -1845,7 +1836,7 @@ class TestPreviewRuntimeRegressions:
         public_client_methods = runtime_api_methods("publicCustomClientApi")
         bundled_helper_methods = runtime_api_methods("bundledFeatureRenderHelpers")
         rendered = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 await Promise.all([api.loadManifest(), api.loadHtmlCache()]);
                 const manifestStatus = api.readManifestStatus();
@@ -2004,19 +1995,18 @@ class TestPreviewRuntimeRegressions:
             },
         }
 
-    def test_public_apis_resolve_source_documents_from_manifest(self, server: str, page: Page):
+    def test_preview_clients_resolve_source_documents_from_manifest(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Custom-Render-Client/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const {
-                    createPreviewData,
-                    resolveSourceMetadata: resolveSourceMetadataFromDataModule,
+                    createPreview,
+                    resolveSourceMetadata: resolveSourceMetadataFromModule,
                     statementPreviewKey: moduleStatementPreviewKey
-                } = await import(api.dataApiModuleUrl());
-                const { createPreview } = await import(api.previewApiModuleUrl());
+                } = module;
                 const dataCalls = [];
                 const moduleCalls = [];
                 const previewCalls = [];
@@ -2074,7 +2064,7 @@ class TestPreviewRuntimeRegressions:
                     groups: [],
                     graphs: []
                 };
-                const data = createPreviewData({
+                const data = createPreview({
                     fetchJson(url) {
                         dataCalls.push(url);
                         return manifestPayload;
@@ -2095,7 +2085,7 @@ class TestPreviewRuntimeRegressions:
                 const sourceMetadata = await data.resolveSourceMetadata(
                     data.statementPreviewKey("sample_node")
                 );
-                const moduleSourceMetadata = await resolveSourceMetadataFromDataModule(
+                const moduleSourceMetadata = await resolveSourceMetadataFromModule(
                     moduleStatementPreviewKey("sample_node"),
                     {
                         fetchJson(url) {
@@ -2128,7 +2118,7 @@ class TestPreviewRuntimeRegressions:
                     dataHasSourceMetadataResolver:
                         typeof data.resolveSourceMetadata === "function",
                     moduleHasSourceMetadataResolver:
-                        typeof resolveSourceMetadataFromDataModule === "function",
+                        typeof resolveSourceMetadataFromModule === "function",
                     dataSourceMetadataOk: sourceMetadata.ok,
                     dataSourceMetadataDocumentTitle: sourceMetadata.sources[0].document.title,
                     dataSourceMetadataSpans: sourceMetadata.sources[0].spans,
@@ -2201,7 +2191,7 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Custom-Render-Client/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const { createPreview } = await import(api.previewApiModuleUrl());
                 const calls = [];
@@ -2517,7 +2507,7 @@ class TestPreviewRuntimeRegressions:
         wait_for_blueprint_render_api(page)
 
         cache = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const host = document.createElement("div");
                 document.body.appendChild(host);
@@ -2569,7 +2559,7 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Custom-Render-Client/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            standalone_preview_script(
                 """
                 const { createPreview } = await import(api.previewApiModuleUrl());
                 const unavailableSourceLocation = {

@@ -132,23 +132,16 @@ Work:
      binding
      (landed as `Commands/graph.mjs`, imported by the Manual page runtime,
      emitted for `api/graph.mjs`, and retained by the classic slide adapter)
-8. deduplicate the public JSDoc API object typedefs once the documentation and
-   declaration toolchain can express typedef composition cleanly. Today
-   `BlueprintPreviewApi` repeats the data API methods from `BlueprintDataApi`:
-   TypeScript accepts intersection typedefs, but JSDoc/Docdash rejects `&`,
-   while JSDoc-native `@augments` on a typedef is rejected by TypeScript. Keep
-   the public type list contract-backed, generate the JSDoc linker data from
-   it, and keep generated declaration/docs checks in CI so this explicit
-   duplication does not silently drift or collapse to broad types.
+8. settle the standalone embedding contract with a concrete host. Decide which
+   clients need a fragment, a full canonical wrapper or markup callbacks.
+   Document who disposes the mounted view and owns the surrounding DOM.
+   The separate generated data client and its duplicate typedef have been retired.
 9. after the source metadata API stabilizes, expand the compact generated
    source previews into fuller VBP-rendered review interfaces that consume
    manifest `sourceDocuments` and `entry.sources`; keep PDF viewers, text
    excerpts, and crop overlays out of the browser API contract
-10. keep the landed source metadata resolver on the data-layer path:
-   `api/preview.mjs` delegates source-provenance lookup through the same data API
-   primitive as `api/data.mjs`, so preview-key/manifest-entry input
-   normalization, missing-entry reasons, source-document joins, and source-ref
-   normalization semantics have one runtime owner.
+10. keep source metadata selection in Lean and retain a single browser path
+    for joining source references with documents in the preview client.
 11. keep the landed runtime-side semantic-only preview handling aligned with
    generated-data finalization. Generated JSON clears traversal preview
    candidates that lack cache bodies. Preview-enabled HTML generation now

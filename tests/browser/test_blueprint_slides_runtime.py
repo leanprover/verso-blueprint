@@ -252,6 +252,9 @@ class TestBlueprintSlidesRuntime:
         assert all("data-verso-hover=" in html_by_key[entry["key"]] for entry in code_entries)
 
         errors = record_runtime_errors(page)
+        # A deck must initialize and hydrate without either public preview client.
+        page.route("**/-verso-data/api/preview.mjs", lambda route: route.abort())
+        page.route("**/-verso-data/api/data.mjs", lambda route: route.abort())
         page.goto(f"{slides_server}/")
         page.wait_for_function(
             """() => !!(window.VersoBlueprint && window.VersoBlueprint.slides && window.VersoBlueprint.slides.hydrate)"""

@@ -9,7 +9,6 @@ Start from the kind of client you are writing:
 | Client | Import | Main entry point |
 | --- | --- | --- |
 | Render Blueprint previews or generated nodes in the browser | `./-verso-data/api/preview.mjs` | `createPreview()` |
-| Read manifest/cache data without DOM rendering | `./-verso-data/api/data.mjs` | `createPreviewData()` |
 | Read or render graph data | `./-verso-data/api/graph.mjs` | `loadGraphs()` or `renderGraphData()` |
 
 Use the preview API for most custom browser clients. It owns manifest/cache
@@ -62,33 +61,25 @@ const sourceMetadata = await preview.resolveSourceMetadata(statement);
 console.log(sourceMetadata.sources);
 ```
 
-Use the data API when your code owns all UI and only needs structured generated
-data:
+A preview client can read metadata before inserting anything into the DOM.
+Reuse the same instance for each request so the manifest is fetched once.
 
 ```js
-// Import the data-only API when no DOM rendering is needed.
-import {
-  createPreviewData,
-  resolveLabel,
-  resolveSourceMetadata
-} from "./-verso-data/api/data.mjs";
+import { createPreview } from "./-verso-data/api/preview.mjs";
 
-// Create an isolated data loader for this client.
-const data = createPreviewData();
+const data = createPreview();
 
 // Load semantic manifest data and build the same preview key Blueprint uses.
 const manifest = await data.loadManifest();
 const entry = manifest.get(data.statementPreviewKey("Chapter2:Problem2.11.6"));
 const group = entry?.parent ? await data.loadGroup(entry.parent) : null;
-const labelResult = await resolveLabel("Chapter2:Problem2.11.6");
+const labelResult = await data.resolveLabel("Chapter2:Problem2.11.6");
 const sourceMetadata = await data.resolveSourceMetadata(entry);
-const sameSourceMetadata = await resolveSourceMetadata(entry);
 
 if (entry) {
   console.log(entry.href, entry.label, entry.facet, sourceMetadata.sources[0]?.document?.title);
   console.log(group?.title, group?.entries.length);
   console.log(labelResult.sourceLocation);
-  console.log(sameSourceMetadata.sources[0]?.document?.title);
 }
 ```
 
@@ -117,7 +108,7 @@ await renderGraphData(document.querySelector("#graph-host"), graphs[0], {
 ## Modules
 
 The generated-site public browser API is intentionally small: clients should
-import the preview, data, and graph modules below from `-verso-data/api/`.
+import the preview and graph modules below from `-verso-data/api/`.
 The shared types page documents generated declarations and JSDoc typedefs for
 tooling; it is not a generated browser import target. The support modules
 beside the public browser entrypoints in `-verso-data/` are private
@@ -127,10 +118,6 @@ implementation chunks for generated pages, Slides, and those entrypoints.
   hydrate generated fragments, resolve canonical generated-node shells, resolve
   labels/declarations and source metadata for previews, and provide call-scoped
   external-markup fallback renderers.
-- [data API](module-blueprint-data-api.html): load generated manifests,
-  rendered-fragment caches, label/declaration locations, source metadata,
-  preview keys, and generated-data URLs without installing browser-global
-  render hooks.
 - [graph API](module-blueprint-graph-api.html): read graph data embedded in
   generated graph pages, load graph records from a manifest, render manifest
   graph data, or render generated graph blocks with an explicit preview
@@ -146,14 +133,13 @@ document Blueprint's private runtime chunks directly.
 | Path | Use | Avoid |
 | --- | --- | --- |
 | `api/preview.mjs` | Custom browser views that render previews or canonical nodes, resolve label/declaration source locations, resolve source metadata for previews, provide external-markup fallbacks, or hydrate already-inserted fragments. | Reading `window.VersoBlueprint` or importing `Commands/*.mjs`. |
-| `api/data.mjs` | Audit tools, dashboards, migration checks, and Node-like clients that only need generated JSON data, label/declaration source locations, or source metadata. | Parsing rendered HTML to rediscover labels, graph topology, status, source provenance, or dependencies. |
 | `api/graph.mjs` | Graph dashboards and custom pages that read or render finalized graph records. | Calling graph render helpers without an explicit `previewUtils` renderer. |
 | `blueprint-page-runtime.mjs` | Regular generated Manual pages; it starts Blueprint's bundled feature scripts for you. | Custom clients that need isolated loaders, custom fetchers, or independent render options. |
 
 The generated manifest is the semantic data contract. The HTML cache is
 rendered presentation. If a client needs labels, dependency metadata, graph
 records, generated links, or status metadata, read the manifest through
-`api/data.mjs` or `api/preview.mjs`. If it needs to display a preview, insert
+`api/preview.mjs`. If it needs to display a preview, insert
 the cached fragment or canonical generated node through `api/preview.mjs`.
 
 ## Key Types

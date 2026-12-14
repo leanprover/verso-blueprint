@@ -1539,8 +1539,7 @@ entry's ordered inline code metadata (`definedDefs` followed by
 Browser clients can resolve those document ids with `loadSourceDocument` or
 read the complete catalog with `loadSourceDocuments`.
 
-Browser clients can call `resolveSourceMetadata` from `api/data.mjs` or
-`api/preview.mjs` to resolve source refs for a preview key, manifest entry, or
+Browser clients can call `resolveSourceMetadata` from `api/preview.mjs` to resolve source refs for a preview key, manifest entry, or
 render result. The API returns structured source-document metadata, source
 identities, and text/PDF spans.
 Manifest entries also include `sourceLocation`, a lookup result for the authored
@@ -1551,15 +1550,14 @@ In that case `sourceLocation.ok` is false and the declaration has no source
 link. Verified Lean toolchain files use module-relative paths.
 
 Browser clients that start from semantic names can call `resolveLabel`, or
-`resolveDeclaration` for declaration-keyed previews, from `api/data.mjs` or
-`api/preview.mjs` to get the generated link and source location together.
+`resolveDeclaration` for declaration-keyed previews, from `api/preview.mjs` to get the generated link and source location together.
 Inline code previews are keyed by the source code-block identity and should be
 loaded through the explicit key in `leanCodePreviewKeys`.
 For a `codeOnlyPreview` entry, the preview API composes those Lean fragments
 into the hover body. Its own block-body cache fragment is inert so full-node
 renderers can render associated code panels separately without duplicating them.
-Use the data API for metadata-only audit or dashboard clients; use the preview
-API when the same client also renders Blueprint nodes or cached previews.
+Use `lake exe vbp query` to inspect generated data offline. Browser clients
+can read metadata and render previews through the same `createPreview()` instance.
 The built-in source preview is intentionally lightweight; richer PDF page
 viewers and crop overlays remain Blueprint/Verso interface work.
 

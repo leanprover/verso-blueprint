@@ -328,8 +328,7 @@ retain the `sources N` summary so that the chip does not hide aggregated
 provenance.
 Browser clients can resolve source-document ids with `loadSourceDocument`, load
 the complete catalog with `loadSourceDocuments`, or join entry source refs with
-declared documents using `resolveSourceMetadata` from `api/data.mjs` or
-`api/preview.mjs`.
+declared documents using `resolveSourceMetadata` from `api/preview.mjs`.
 Manifest entries also carry source-location lookup results. Custom browser
 clients can call `resolveLabel` for Blueprint labels or `resolveDeclaration`
 for Lean declarations when they need jump-to-source targets.
@@ -377,9 +376,8 @@ The browser APIs emitted under `-verso-data/api/` remain plain JavaScript ESM.
 API documentation is written in JSDoc, rendered with Docdash, and TypeScript
 checks the public API entrypoints plus their direct support modules with
 `allowJs` and `checkJs`.
-The generated-site public browser entrypoints are `api/preview.mjs`,
-`api/data.mjs`, and `api/graph.mjs`; the other emitted JavaScript modules are
-private runtime support chunks for those entrypoints and generated pages.
+Generated sites expose `api/preview.mjs` and `api/graph.mjs`. Manual pages and
+slides use private runtime modules. Use `lake exe vbp query` for offline queries.
 This first pass intentionally focuses on the custom-client API surface; broader
 private runtime coverage and `noImplicitAny` tightening are follow-up cleanup
 items. TypeScript users consume generated declaration files from `dist/types`;

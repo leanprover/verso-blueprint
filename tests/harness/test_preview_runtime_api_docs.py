@@ -12,7 +12,6 @@ from tests.preview_runtime_api import (
     PUBLIC_API_MODULES,
     PUBLIC_API_PACKAGE_EXPORTS,
     PUBLIC_API_TYPE_EXPORTS,
-    PUBLIC_DATA_API_EXPORTS,
     PUBLIC_GENERATED_API_MODULES,
     PUBLIC_GRAPH_API_EXPORTS,
     PUBLIC_PREVIEW_API_EXPORTS,
@@ -74,7 +73,6 @@ PREVIEW_CORE_HELPERS = {
     "dataUrl",
     "manifestUrl",
     "htmlCacheUrl",
-    "dataApiModuleUrl",
     "graphApiModuleUrl",
     "previewApiModuleUrl",
     "previewKey",
@@ -154,7 +152,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("Start from the kind of client you are writing", js_api_docs)
         self.assertIn("## Rendering Paths", js_api_docs)
         self.assertIn("api/preview.mjs", js_api_docs)
-        self.assertIn("api/data.mjs", js_api_docs)
         self.assertIn("api/graph.mjs", js_api_docs)
 
     def test_api_public_api_table_matches_runtime_source(self) -> None:
@@ -209,25 +206,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertFalse(named_exports & helper_methods)
         self.assertFalse(default_methods & helper_methods)
 
-    def test_data_esm_exports_data_only_api(self) -> None:
-        source = (BLUEPRINT_SRC / "blueprint-data-api.mjs").read_text(encoding="utf-8")
-
-        named_exports = esm_named_exports(source)
-        default_methods = js_object_keys(source, "dataApi")
-
-        self.assertEqual(named_exports, PUBLIC_DATA_API_EXPORTS)
-        self.assertEqual(default_methods, PUBLIC_DATA_API_EXPORTS)
-        for render_name in (
-            "renderPreviewInto",
-            "renderCanonicalPreviewInto",
-            "renderNode",
-            "hydrate",
-        ):
-            self.assertNotIn(render_name, named_exports)
-            self.assertNotIn(render_name, default_methods)
-        self.assertIn('from "./Commands/preview-runtime-data.mjs";', source)
-        self.assertNotIn('from "./Commands/preview-runtime-render.mjs";', source)
-
     def test_internal_runtime_helpers_are_not_exported(self) -> None:
         runtime = blueprint_js_source()
 
@@ -257,7 +235,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         runtime = blueprint_js_source()
 
         self.assertIn("const localPreviewHydrators = new Map();", runtime)
-        self.assertIn("function activePreviewHydrators()", runtime)
         self.assertNotIn("window.bpPreviewHydrators", runtime)
         self.assertNotIn("window.bpPreviewTrace", runtime)
 
@@ -265,7 +242,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         runtime = blueprint_js_source()
 
         for marker in (
-            "Runtime-local diagnostics and page-local template capture.",
             "Generated-data URL helpers.",
             "Manifest/cache status, loading, and diagnostics.",
             "Preview resolution joins semantic manifest entries with opaque body fragments.",
@@ -324,10 +300,8 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertNotIn("ClassicPreviewAdapter", slide_assets)
         self.assertNotIn("import VersoBlueprint.BrowserAsset", common)
         self.assertNotIn("BrowserAsset", slide_assets)
-        self.assertIn("function collectPreviewTemplates(root, selector, keyAttr)", base)
         self.assertIn("function readHtml(entry)", base)
         self.assertIn("function escapeHtml(text)", base)
-        self.assertIn("export const previewRuntimeBase = {", base)
         self.assertIn("export function createBlueprintDataApi(options)", data)
         self.assertIn("function loadBlueprintStoreForApi(store, options)", data)
         self.assertIn("function setBlueprintFetchJsonForApi(fetchJson)", data)
@@ -335,7 +309,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("export const previewRuntimeData = {", data)
         self.assertIn("function readBlueprintManifestStatusForApi()", data)
         self.assertNotIn("function loadBlueprintStore(store, options)", data)
         self.assertNotIn("function setBlueprintFetchJson(fetchJson)", data)
@@ -343,19 +316,16 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("async function resolveBlueprintPreview(previewKey, options)", render)
         self.assertIn("function renderHtmlInto(target, html, options)", render)
         self.assertIn("async function resolveCanonicalBlueprintPreview(previewKey, options)", render)
-        self.assertIn("export const previewRuntimeRender = {", render)
         self.assertIn("async function resolveSourceMetadata(source, options)", source_metadata)
         self.assertNotIn("function renderSourceMetadataInto", source_metadata)
         self.assertNotIn("function sourceMetadataHtml", source_metadata)
-        self.assertIn("export const previewRuntimeSourceMetadata = {", source_metadata)
         self.assertNotIn("function sourceMetadataHtml(result, options)", render)
         self.assertNotIn('from "./preview-runtime-source-metadata.mjs";', api)
-        self.assertIn("return dataApi.resolveSourceMetadata(", api)
+        self.assertIn("resolveSourceMetadata:", api)
         self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
-        self.assertIn("export const previewRuntimeHydration = {", hydration)
         self.assertIn("async function resolvePreviewHtml(previewKey, options)", render)
         self.assertIn("async function renderBlueprintNodeInto(target, request, options)", render)
         self.assertIn("function externalMarkupRendererPayload", render)
@@ -382,7 +352,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("export function createPreviewRuntimeApi(options)", api)
         self.assertNotIn("export function installPreviewRuntimeApi(options)", api)
         self.assertNotIn("function onRenderReady(fn)", api)
-        self.assertIn("renderNode: previewRenderApi.renderNode", api)
+        self.assertIn("renderNode:", api)
         for helper in (
             "function loadBlueprintStoreForApi(store, options)",
             "function previewKey(label, facet)",
@@ -447,7 +417,8 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         page_runtime = (BLUEPRINT_SRC / "blueprint-page-runtime.mjs").read_text(
             encoding="utf-8"
         )
-        self.assertIn('from "./api/preview.mjs";', page_runtime)
+        self.assertNotIn('from "./api/', page_runtime)
+        self.assertIn('from "./Commands/preview-runtime-api.mjs";', page_runtime)
         self.assertIn('from "./Commands/page-ui-vir.mjs";', page_runtime)
         self.assertIn('from "./Commands/graph.mjs";', page_runtime)
         self.assertNotIn('from "./Commands/inline-preview.mjs";', page_runtime)
@@ -499,9 +470,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         api_common = (BLUEPRINT_SRC / "blueprint-api-common.mjs").read_text(
             encoding="utf-8"
         )
-        data_esm = (BLUEPRINT_SRC / "blueprint-data-api.mjs").read_text(
-            encoding="utf-8"
-        )
         preview_esm = (BLUEPRINT_SRC / "blueprint-preview-api.mjs").read_text(
             encoding="utf-8"
         )
@@ -513,13 +481,11 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         )
 
         self.assertIn('from "./blueprint-preview-core.mjs";', api_common)
-        self.assertIn('from "./blueprint-api-common.mjs";', data_esm)
         self.assertIn('from "./blueprint-api-common.mjs";', preview_esm)
-        self.assertIn('from "./Commands/preview-runtime-data.mjs";', data_esm)
         self.assertIn('from "./Commands/preview-runtime-api.mjs";', preview_esm)
         self.assertIn('from "../blueprint-preview-core.mjs";', runtime_data)
         self.assertIn('include_str "blueprint-api-common.mjs"', preview_manifest)
-        self.assertIn('include_str "blueprint-data-api.mjs"', preview_manifest)
+        self.assertNotIn("dataApiModule", preview_manifest)
         self.assertIn('include_str "blueprint-preview-core.mjs"', preview_manifest)
         self.assertIn('include_str "blueprint-page-runtime.mjs"', preview_manifest)
         self.assertIn('include_str "Commands/page-ui-vir.mjs"', preview_manifest)
@@ -529,8 +495,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn('include_str "Commands/preview-runtime-api.mjs"', preview_manifest)
         self.assertIn("IO.FS.writeFile (dataDir / previewCoreModuleFilename)", preview_manifest)
         self.assertIn("IO.FS.writeFile (dataDir / apiCommonModuleFilename)", preview_manifest)
-        self.assertIn("IO.FS.writeFile (dataDir / dataApiModuleFilename)", preview_manifest)
-        self.assertIn("IO.FS.writeFile (apiDir / dataApiModuleAliasFilename)", preview_manifest)
         self.assertIn("writePageRuntimeModules dataDir", preview_manifest)
         self.assertIn("writePreviewRuntimeModules dataDir", preview_manifest)
         for helper in PREVIEW_CORE_HELPERS:
@@ -544,9 +508,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             "callDefaultApi",
         ):
             self.assertIn(f"function {helper}", api_common)
-            self.assertNotIn(f"function {helper}", data_esm)
             self.assertNotIn(f"function {helper}", preview_esm)
-        self.assertNotIn("const trimmedLabel = typeof label", data_esm)
         self.assertNotIn("const trimmedLabel = typeof label", preview_esm)
         self.assertNotIn("const trimmedLabel = typeof label", runtime_data)
         self.assertNotIn("namespace.previewCore = existingCore", core)

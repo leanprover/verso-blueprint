@@ -99,8 +99,6 @@ Command modules are split by concern:
   `VersoBlueprint/blueprint-preview-core.mjs`
 - shared generated ESM wrapper helpers in
   `VersoBlueprint/blueprint-api-common.mjs`
-- the standalone generated-data API in
-  `VersoBlueprint/blueprint-data-api.mjs`
 - the private preview base/debug helpers in
   `VersoBlueprint/Commands/preview-runtime-base.mjs`
 - the private preview-data/cache runtime helpers in
@@ -458,22 +456,12 @@ The same flow can be read as four contracts:
 4. **Artifacts to runtime and external consumers.**
    Browser code should treat the generated artifacts as immutable inputs. Page
    markup carries canonical lookup keys and lightweight data attributes.
-   Generated ESM clients that only need data import `api/data.mjs`, call
-   `createPreviewData()`, and receive manifest/cache/graph loaders without DOM
-   rendering dependencies. ESM clients that need rendering import
-   `api/preview.mjs`, call `createPreview()`, and receive a renderer assembled
-   directly from the emitted runtime chunks. Generated
-   regular Manual pages load `blueprint-page-runtime.mjs` as a module script.
-   That runtime calls `createPreview()` and starts Blueprint's graph,
-   relation-panel, inline-preview, and template-preview bindings from one
-   renderer instance. Generated slide decks load
-   `blueprint-slide-runtime.mjs`; that module calls `createPreview()` and
-   passes the renderer explicitly to slide hydration and bundled feature
-   startup. The API loads manifest/cache entries, inserts cached fragments as
-   opaque HTML, hydrates nested preview widgets, renders math, and applies
-   panel behavior.
-   Feature-owned JavaScript such as graph, summary, relation-panel,
-   inline-preview, and slide code binds those generic helpers to a concrete UI.
+   Generated pages and slides start a private preview context via
+   `blueprint-page-runtime.mjs` and `blueprint-slide-runtime.mjs`. It owns
+   the configured loaders, caches, TeX prelude and hydration options.
+   The page bridge closes over that context. Custom browser clients import
+   `createPreview()` from `api/preview.mjs` when they need independent stores.
+   Offline tools use Lean readers or the CLI.
    Inline JavaScript asset order is not used as a readiness guarantee.
    Custom consumers should prefer the manifest/cache pair over scraping page
    HTML or re-solving Blueprint labels.
@@ -669,13 +657,12 @@ runtime hook or moving code between feature modules.
 
 | Path | Startup owner | Semantic source | Rendering and interaction owner |
 | --- | --- | --- | --- |
-| Regular generated Manual pages | `blueprint-page-runtime.mjs` imported from `extraHead` | `blueprint-manifest.json`, `blueprint-html-cache.json`, graph JSON embedded in graph blocks | One `createPreview()` renderer starts inline previews, relation panels, graph blocks, and template-preview descriptor binding. |
+| Regular generated Manual pages | `blueprint-page-runtime.mjs` imported from `extraHead` | `blueprint-manifest.json`, `blueprint-html-cache.json`, graph JSON embedded in graph blocks | One private preview context starts inline previews, relation panels, graph blocks, and template-preview descriptor binding. |
 | Custom ESM preview clients | `api/preview.mjs` and caller-created `createPreview()` renderer | Manifest/cache plus optional canonical generated pages | The public preview API loads data, inserts rendered fragments or canonical nodes, runs math, and hydrates nested Blueprint widgets. |
-| Data-only clients | `api/data.mjs` and caller-created `createPreviewData()` data API | Manifest/cache, source metadata, and manifest graph records | No DOM rendering; callers own all UI and use the data API for URL construction, loading, status, source-metadata resolution, and single-entry lookup. |
 | Graph clients | `api/graph.mjs` | Finalized graph records from the manifest or graph data embedded beside a graph block | Data helpers stay graph-only; render helpers can construct a standard graph block from manifest data or initialize existing graph markup, lazy-load `Commands/graph.mjs`, and require an explicit preview renderer for graph preview panels. |
 | Blueprint-owned panel features | `blueprint-page-runtime.mjs` or `blueprint-slide-runtime.mjs` passes a renderer into feature startup | Manifest/cache entries and feature-owned Lean-emitted attributes | Feature scripts adapt `createPreviewSurface`, `resolvePreviewHtml`, and VIR-backed surface/popover helpers to concrete panel UIs. |
 | Summary and code-summary previews | Lean emits descriptor attributes; `VersoBlueprintVir.PageUi.Template` binds them on first interaction and after hydration via `Commands/page-ui-vir.mjs` | Summary descriptors use manifest/cache lookup keys; code-summary descriptors use local templates | The shared Lean template binder creates surfaces and triggers; no feature-specific startup module owns this path. |
-| Generated Blueprint slide decks | `blueprint-slide-runtime.mjs` imported as a module script | Same manifest/cache and generated node markup as other consumers | One `createPreview()` renderer starts inline previews, relation panels, graph blocks, and slide-node hydration. |
+| Generated Blueprint slide decks | `blueprint-slide-runtime.mjs` imported as a module script | Same manifest/cache and generated node markup as other consumers | One private preview context starts inline previews, relation panels, graph blocks, and slide-node hydration. |
 
 Two invariants keep these paths from drifting apart:
 
@@ -710,9 +697,9 @@ hydration.
 | External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.resolveDeclRow` | external-code panels plus standalone and HTML-cache-backed Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and generated-cache hover-table body strategies |
 | Manifest/cache-backed block shell assembly | `Informal.PreviewManifest.BlockRender.renderWithRenderedContent` | Slides, grafts, and custom generated consumers | single manifest-backed assembly owner; callers only supply config and content |
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
-| Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` shared by the page runtime, `api/data.mjs`, and `api/preview.mjs` | browser runtime, ESM data/preview clients, custom generated pages | single ESM owner for generated-data URL construction and preview-key formatting; runtime stores and ESM helpers delegate to it instead of reimplementing the same string rules |
+| Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` | Generated pages, slides and embeds | One implementation of URL and key construction |
 | Browser graph JSON discovery and graph manifest loading | `blueprint-graph-core.mjs` shared by the page runtime and `api/graph.mjs` | graph command runtime, graph dashboards, custom browser clients | single ESM owner for current-schema, top-level, and render-variant validation plus graph JSON/script discovery; Lean remains the semantic-topology owner, and runtime code reaches the shared reader through the render API rather than compatibility globals |
-| Browser manifest/cache loading and body-fragment insertion | `Commands/preview-runtime-data.mjs` factory-backed data/cache loading exposed through `api/data.mjs`, plus `Commands/preview-runtime-render.mjs` `resolvePreview`, `renderPreviewInto`, and `resolvePreviewHtml` | graph, summary, relation panels, inline previews, custom browser clients | ESM data/cache and render owners; each data API instance owns its stores, delegates URL/key primitives to preview core and graph data to graph core, while the render chunk consumes the supplied data API and joins entries with rendered fragments |
+| Browser manifest/cache loading and body-fragment insertion | `Commands/preview-runtime-data.mjs` and `Commands/preview-runtime-render.mjs` | Graphs, relation panels, inline previews and embeds | A context owns its stores. Lean selects code group members. The host inserts opaque fragments. |
 | Browser canonical generated-node insertion | `Commands/preview-runtime-render.mjs` `resolveCanonicalPreview` and `renderCanonicalPreviewInto` | standalone/custom browser clients that want regular Blueprint node visuals | single ESM canonical-preview owner; source-page loading accepts renderer-local `fetchText`, `loadDocument`, `canonicalBaseUrl`, and cache options |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | single Lean `DomM` shell and lifecycle owner; feature scripts pass only role classes and configuration instead of owning panel slots, trigger lifetimes, dismissal binding, or close-button wiring |
 | Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
@@ -747,31 +734,19 @@ The workflow implies a few constraints for renderers:
   reconstruct relationship panels, code bodies, status badges, or hover payloads
   by scanning raw document HTML.
 
-- **Browser JavaScript hydrates; it does not own semantics.**
-  Runtime code may load cached HTML, insert it into panels, render math, and
-  bind nested preview handlers. It should not decide whether a node is
-  formalized, which dependencies exist, or how related panels are structured.
-  Browser clients that only need data should use `createPreviewData()` from
-  `api/data.mjs`; browser clients that render should use `createPreview()` from
-  `api/preview.mjs`. Regular generated Manual pages import
-  `blueprint-page-runtime.mjs` from `extraHead`; that module creates the page
-  renderer and starts the generated feature hydrators. Generated slide decks
-  import `blueprint-slide-runtime.mjs`; that module creates a slide renderer
-  and passes it explicitly to slide and feature startup. This
-  keeps preview synchronization on one runtime API shape instead of splitting
-  lookup and hydration across feature-owned helpers or relying on incidental
-  inline-script order. Custom clients that need non-default data access should pass `dataBaseUrl` or
-  `fetchJson` to `createPreviewData` or `createPreview`; clients that need
-  non-default canonical-page loading should pass `fetchText`, `loadDocument`,
+- **Lean owns the interpretation of preview data.**
+  The host keeps fetched JSON and opaque HTML fragments. Lean reads the
+  requested entries, selects labels and declarations and checks code groups
+  before publishing a body. Full-site validation belongs to `vbp check`.
+  Custom clients can pass `dataBaseUrl` or `fetchJson` to `createPreview`.
+  For custom canonical-page loading, pass `fetchText`, `loadDocument`,
   or `canonicalBaseUrl` to `createPreview`; clients that need post-insertion
   behavior should pass hydrators to `createPreview({ hydrators })` or to the
   individual render call. They should not register page-global hooks just to
   make a standalone view work.
 
 - **The browser render API has two tiers.**
-  Data-only clients should treat `createPreviewData()` from `api/data.mjs` as
-  the public manifest/cache/graph-loading surface. Render clients should treat
-  `createPreview()`, manifest/cache loading and status readers, keyed lookup,
+  Custom clients should treat `createPreview()`, manifest/cache loading and status readers, keyed lookup,
   `resolvePreview`, `renderPreviewInto`, `resolveCanonicalPreview`,
   `renderCanonicalPreviewInto`, `renderNode`, and `hydrate` as the public
   integration surface. `resolvePreview` and
@@ -805,7 +780,7 @@ The workflow implies a few constraints for renderers:
   until the argument shape is clearer.
 
   The public generated-site module boundary is intentionally narrower than the
-  implementation module graph. `api/data.mjs`, `api/preview.mjs`, and
+  implementation module graph. `api/preview.mjs` and
   `api/graph.mjs` are the browser import targets for clients. The sibling
   `blueprint-*-core.mjs`, `blueprint-api-common.mjs`, and `Commands/*.mjs`
   modules are emitted so generated pages, Slides, and the public API wrappers
@@ -817,16 +792,9 @@ The workflow implies a few constraints for renderers:
   pages, slide decks, and public generated APIs.
   The source is split across private source chunks:
   `blueprint-preview-core.mjs` owns generated-data URL helpers and preview-key
-  construction shared by generated pages, `api/data.mjs`, and
-  `api/preview.mjs`; `blueprint-api-common.mjs` owns the common wrapper
-  mechanics for the generated public ESM APIs, such as default `dataBaseUrl`
-  handling, URL/key forwarding, default API handles, status fallbacks, and
-  method dispatch; `blueprint-data-api.mjs` owns the standalone data-only public
-  module; `preview-runtime-data.mjs` owns factory-backed manifest/cache decoding
-  and loading, load-status readers, entry/source-document lookup,
-  source-metadata resolution, and graph-core delegation, and is emitted as an
-  ESM support module for
-  `api/data.mjs`/`api/preview.mjs`;
+  construction shared by generated pages and `api/preview.mjs`.
+  `blueprint-api-common.mjs` provides the shared URL and default client helpers.
+  `preview-runtime-data.mjs` owns the host stores and indexes.
   `preview-runtime-render.mjs` owns manifest/cache joins, rendered-fragment
   insertion, and canonical-node loading through injected data and canonical page
   loaders; `preview-runtime-source-metadata.mjs` owns source-document joins for
@@ -850,12 +818,11 @@ The workflow implies a few constraints for renderers:
 
   | Boundary | Current responsibility | Split target |
   | --- | --- | --- |
-  | Page runtime entrypoint | Construct one renderer for regular generated Manual pages and start the page-owned feature hydrators without a global window hook. | `blueprint-page-runtime.mjs` emitted as a module script through Manual `extraHead` |
-  | API assembly | Assemble the public render API for `createPreviewRuntimeApi`. | `Commands/preview-runtime-api.mjs` emitted as an ESM support module |
+  | Page runtime entrypoint | Start bundled features with one private context and no public client import. | `blueprint-page-runtime.mjs` and `blueprint-slide-runtime.mjs` |
+  | API assembly | Share configured stores, hydration and feature helpers. Only custom clients need the full renderer. | `Commands/preview-runtime-api.mjs` |
   | Preview URL/key primitives | Resolve `-verso-data` URLs and normalize preview keys for page-runtime and custom ESM clients. | `blueprint-preview-core.mjs` shared implementation file |
-  | Generated ESM wrapper mechanics | Share default `dataBaseUrl` setup, URL/key forwarding, default API handles, fallback statuses, and method dispatch across public ESM entrypoints without sharing their stores. | `blueprint-api-common.mjs` internal support file emitted for `api/data.mjs` and `api/preview.mjs` |
-  | Preview data access | Load manifest/cache JSON through the configured `fetchJson` or ambient `fetch`, keep load status, delegate graph data to graph core, and look up entries plus source documents and source metadata. | `Commands/preview-runtime-data.mjs` emitted as an ESM support module |
-  | Data-only public API | Expose manifest/cache/source-document/source-metadata/graph loading without importing DOM rendering, hydration, or surfaces. | `blueprint-data-api.mjs` re-exported as `api/data.mjs` |
+  | Generated ESM wrapper mechanics | Set up the default preview client, URLs and module-level calls. | `blueprint-api-common.mjs` |
+  | Preview data access | Fetch and cache the generated files, retain indexes and expose status and retry. | `Commands/preview-runtime-data.mjs` |
   | Fragment rendering | Resolve manifest/cache pairs through an injected data API, produce diagnostics, insert rendered fragments, and fetch canonical node wrappers through injectable page loaders. | `Commands/preview-runtime-render.mjs` emitted as an ESM support module |
   | Source metadata lookup | Join `entry.sources` with source-document metadata and return structured data without owning presentation. | `Commands/preview-runtime-source-metadata.mjs` emitted as an ESM support module |
   | Hydration registry and explicit hydrator options | Run math rendering plus generated-page feature hydrators after insertion, while allowing custom clients to pass renderer-local or call-local hydrators. | `Commands/preview-runtime-hydration.mjs` emitted as an ESM support module |
@@ -864,11 +831,8 @@ The workflow implies a few constraints for renderers:
   | Graph runtime utilities | Normalize graph options, size graph canvases, keep graph block state, load scripts, and position graph-specific panels. | `Commands/graph-runtime-core.mjs` private graph runtime chunk imported by the page and slide runtimes and emitted for `api/graph.mjs` |
   | Graph rendering client | Build graph blocks from finalized public graph data, render graph variants, bind graph controls, attach preview/group-hover surfaces, and coordinate graph UI events. | `Commands/graph.mjs` private graph client chunk imported by the page and slide runtimes and emitted for `api/graph.mjs` |
 
-  Splits should remain internal-only until a separate public module boundary is
-  intentional: generated pages should still load the page runtime module and
-  data-only custom clients should start from `api/data.mjs` and
-  `createPreviewData()`, while rendering clients should start from
-  `api/preview.mjs` and `createPreview()`.
+  Generated pages can use a private runtime without constructing the standalone
+  renderer. A new public module needs a specific external use case.
 
 - **Keep readiness and API guards source-level.**
   Regular Manual feature JavaScript must start from `blueprint-page-runtime.mjs`;

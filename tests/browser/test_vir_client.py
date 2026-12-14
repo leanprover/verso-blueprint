@@ -1035,3 +1035,81 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
         }""")
         assert duplicate_ids == [], f"Duplicate IDs across main/child panels: {duplicate_ids}"
         assert not page_errors, page_errors
+
+
+def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_output_dir):
+    data_dir = vir_client_output_dir / "-verso-data"
+    assert not (data_dir / "api/data.mjs").exists()
+    assert not (data_dir / "blueprint-data-api.mjs").exists()
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(f"{vir_client_site}/client.json")
+    page.evaluate("""async () => {
+        await import('./-verso-data/blueprint-page-runtime.mjs');
+    }""")
+    expect(page.locator("body")).to_have_attribute("data-bp-inline-preview-bound", "1")
+    assert not [url for url in requests if "/api/" in url or "/vir/" in url or
+                url.endswith(("blueprint-preview-api.mjs", "blueprint-manifest.json"))]
+
+
+def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_site):
+    """Exercise the emitted VIR program and the public client, including malformed inputs."""
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const { createPreview } = await import('./-verso-data/api/preview.mjs');
+        const src = {ok: false, location: null, error: "no source"};
+        const row = (key, targetKind) => ({key, targetKind, sourceLocation: src});
+        async function run(change) {
+            const group = {...row('parent', 'block'), label: 'parent', codeOnlyPreview: true,
+                leanCodePreviewKeys: ['inline', 'decl']};
+            const manifest = {previews: [group, row('inline', 'inlineLeanCode'), row('decl', 'leanDecl')],
+                nodes: [{label: 'unrelated', assessment: 'bad',
+                    realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
+                groups: [], sourceDocuments: []};
+            const cache = {entries: [
+                {key: 'parent', html: '<div></div>', codeOverrides: [['decl', '<p>override</p>']]},
+                {key: 'inline', html: '<p>inline</p>'}, {key: 'decl', html: '<p>canonical</p>'}
+            ]};
+            change(manifest, cache, group);
+            const calls = [];
+            const preview = createPreview({fetchJson: url => {
+                calls.push(url);
+                return url.endsWith('manifest.json') ? manifest : cache;
+            }});
+            let diagnostic;
+            try { await preview.loadManifestNode('unrelated'); } catch (e) { diagnostic = e.message; }
+            const {ok, reason, html, diagnosticHtml} = await preview.resolvePreview('parent');
+            return {ok, reason, html, diagnosticHtml, diagnostic, calls: calls.length};
+        }
+        return {
+            good: await run(() => {}),
+            noManifest: await run(m => m.previews.pop()),
+            wrongKind: await run(m => m.previews[2].targetKind = 'other'),
+            noCache: await run((m, c) => c.entries.pop()),
+            noParent: await run((m, c) => c.entries.shift()),
+            noKeys: await run((m, c, g) => g.leanCodePreviewKeys = []),
+            self: await run((m, c, g) => g.leanCodePreviewKeys.push('parent')),
+            blank: await run((m, c, g) => g.leanCodePreviewKeys.push('  ')),
+            blankOverride: await run((m, c) => c.entries[0].codeOverrides[0][1] = '  '),
+            blankBody: await run((m, c) => c.entries[2].html = '  ')
+        };
+    }""")
+    assert result["good"]["ok"]
+    assert result["good"]["html"] == "<p>inline</p>\n<p>override</p>"
+    assert result["good"]["calls"] == 2
+    assert "unrelated has invalid assessment" in result["good"]["diagnostic"]
+    for case, reason, detail in [
+        ("noManifest", "manifest-entry-missing", "missing from manifest"),
+        ("wrongKind", "manifest-entry-missing", "not a Lean code preview entry"),
+        ("noCache", "html-cache-entry-missing", "missing from HTML cache"),
+        ("noParent", "html-cache-entry-missing", "Preview entry missing"),
+        ("noKeys", "semantic-preview-body-missing", "Preview body unavailable"),
+        ("self", "manifest-entry-missing", "references itself"),
+        ("blank", "manifest-entry-missing", "empty code preview key"),
+        ("blankOverride", "html-cache-entry-missing", "invalid codeOverrides"),
+        ("blankBody", "html-cache-entry-missing", "has empty html"),
+    ]:
+        failure = result[case]
+        assert not failure["ok"] and not failure["html"], case
+        assert failure["reason"] == reason, case
+        assert detail in failure["diagnosticHtml"], case

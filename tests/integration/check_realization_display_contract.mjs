@@ -138,26 +138,25 @@ try {
     const result = query(candidate);
     assert.equal(result.status, 1, `${name}: ${result.stderr}`);
     assert.match(result.stderr, /could not decode Blueprint manifest/, name);
-    assert.throws(() => decodeBlueprintManifestFile(candidate), /node n has invalid realizations display/, name);
+    assert.throws(() => decodeBlueprintManifestFile(candidate).node(label), /node n has invalid realizations display/, name);
     const api = createBlueprintDataApi({ fetchJson: async () => candidate });
-    assert.equal(await api.loadManifestNode(label), null, name);
-    assert.equal(api.readManifestStatus().state, "error", name);
-    assert.match(api.readManifestStatus().lastError, /node n has invalid realizations display/, name);
+    await assert.rejects(api.loadManifestNode(label), /node n has invalid realizations display/, name);
+    assert.equal(api.readManifestStatus().state, "ready", name);
   }
 
   const inherited = structuredClone(manifest);
   const link = inherited.nodes[0].realizations.links[0];
   delete link.correspondenceResult;
   Object.setPrototypeOf(link, { correspondenceResult: "complete" });
-  assert.throws(() => decodeBlueprintManifestFile(inherited), /node n has invalid realizations display/);
+  assert.throws(() => decodeBlueprintManifestFile(inherited).node(label), /node n has invalid realizations display/);
   const inheritedRealizations = structuredClone(manifest);
   delete inheritedRealizations.nodes[0].realizations;
   Object.setPrototypeOf(inheritedRealizations.nodes[0], { realizations: emptyDisplay });
-  assert.throws(() => decodeBlueprintManifestFile(inheritedRealizations), /node n has invalid realizations display/);
+  assert.throws(() => decodeBlueprintManifestFile(inheritedRealizations).node(label), /node n has invalid realizations display/);
   const uncaptured = structuredClone(manifest);
   delete uncaptured.nodes[0].assessment;
   uncaptured.nodes[0].realizations.views[0].standing = "pending";
-  assert.throws(() => decodeBlueprintManifestFile(uncaptured), /node n has invalid realizations display/);
+  assert.throws(() => decodeBlueprintManifestFile(uncaptured).node(label), /node n has invalid realizations display/);
   console.log(`Realization display contract: 4 valid and ${invalidNodeCases.length} invalid shared CLI/JS fixtures passed`);
 } finally {
   rmSync(site, { recursive: true, force: true });

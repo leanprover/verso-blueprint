@@ -44,6 +44,44 @@ private def readEntryMeta? (obj : Lean.Vir.Js.Any) :
     href := ← VersoBlueprint.Vir.PageUi.jsStringField obj "href"
   }
 
+open Lean.Vir
+open VersoBlueprint.Vir.PageUi
+
+/-- Look directly into the host's keyed store. The host retains the complete
+entry, including source documents and rendered bodies. -/
+private def readByKey? (get : Js.Function1 Js.String Js.Any) (key : String) : RuntimeM (Option EntryMeta) := do
+  readEntryMeta? (← get.call (← jsStr key))
+
+private def groupError (reason key detail : String) : RuntimeM Js.Object :=
+  js%{ "reason" := (← jsStr reason), "key" := (← jsStr key), "detail" := (← jsStr detail) }
+
+/-- Decode only the requested group's member keys. Every member needs a
+canonical code entry and body, even when this occurrence replaces its body.
+Keep HTML as host handles and publish the ordered fragments only on success. -/
+@[vir_export]
+public def VersoBlueprint.Manifest.codeGroup
+    (parent : String) (keys : Js.Any) (entry body overrideBody : Js.Function1 Js.String Js.Any) :
+    RuntimeM Js.Object := do
+  let invalid := groupError "manifest-entry-missing"
+  let some rows ← jsAsArray? keys | return ← invalid parent "missing code preview keys"
+  let mut fragments := #[]
+  for raw in ← rows.toLeanArray do
+    let key ← jsAsString raw
+    if (trim key).isEmpty then return ← invalid key "empty code preview key"
+    if key == parent then return ← invalid key "references itself"
+    let k ← jsStr key
+    let member ← entry.call k
+    unless ← jsIsPresent member do return ← invalid key "missing from manifest"
+    let kind ← jsStringField member "targetKind"
+    unless kind == "leanDecl" || kind == "inlineLeanCode" do
+      return ← invalid key "not a Lean code preview entry"
+    let canonical ← body.call k
+    unless ← jsIsPresent canonical do
+      return ← groupError "html-cache-entry-missing" key "missing from HTML cache"
+    let replacement ← overrideBody.call k
+    fragments := fragments.push (if ← jsIsPresent replacement then replacement else canonical)
+  js%{ "fragments" := (← Js.Array.ofArray fragments) }
+
 private def readIndexedEntry? (indexObj : @& Lean.Vir.Js.Object) (key : String) :
     Lean.Vir.RuntimeM (Option EntryMeta) := do
   readEntryMeta? (← VersoBlueprint.Vir.PageUi.jsField indexObj key)
@@ -58,26 +96,26 @@ private def readCandidateArray (indexObj : @& Lean.Vir.Js.Object) (key : String)
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveLabel
     (defaultByLabel : @& Lean.Vir.Js.Object)
-    (entriesByKey : @& Lean.Vir.Js.Object)
+    (entry : Js.Function1 Js.String Js.Any)
     (entriesByLabel : @& Lean.Vir.Js.Object)
     (rawLabel rawFacet : String)
     (explicitFacet : Bool) :
     Lean.Vir.RuntimeM LookupResult :=
   resolveLabelM
     (readIndexedEntry? defaultByLabel)
-    (readIndexedEntry? entriesByKey)
+    (readByKey? entry)
     (readCandidateArray entriesByLabel)
     rawLabel rawFacet explicitFacet
 
 /-- Zero-copy lazy declaration resolution via Js.Object handles (0 ms VIR prep, zero JSON). -/
 @[vir_export]
 public def VersoBlueprint.Manifest.resolveDeclaration
-    (entriesByKey : @& Lean.Vir.Js.Object)
+    (entry : Js.Function1 Js.String Js.Any)
     (declsByLabel : @& Lean.Vir.Js.Object)
     (rawDecl : String) :
     Lean.Vir.RuntimeM LookupResult :=
   resolveDeclarationM
-    (readIndexedEntry? entriesByKey)
+    (readByKey? entry)
     (readCandidateArray declsByLabel)
     rawDecl
 

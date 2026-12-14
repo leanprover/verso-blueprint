@@ -11,10 +11,6 @@
       "types": "./dist/types/src/VersoBlueprint/blueprint-preview-api.d.mts",
       "import": "./src/VersoBlueprint/blueprint-preview-api.mjs"
     },
-    "./data": {
-      "types": "./dist/types/src/VersoBlueprint/blueprint-data-api.d.mts",
-      "import": "./src/VersoBlueprint/blueprint-data-api.mjs"
-    },
     "./graph": {
       "types": "./dist/types/src/VersoBlueprint/blueprint-graph-api.d.mts",
       "import": "./src/VersoBlueprint/blueprint-graph-api.mjs"

@@ -93,7 +93,6 @@ function declarationFilename(entry) {
 
 const declarationEntries = [
   publicApiContract.typesModule,
-  publicApiContract.modules.data,
   publicApiContract.modules.graph,
   publicApiContract.modules.preview
 ];
@@ -105,7 +104,6 @@ const declarations = Object.fromEntries(await Promise.all(
 ));
 
 const apiTypesDeclaration = declarationFilename(publicApiContract.typesModule);
-const dataDeclaration = declarationFilename(publicApiContract.modules.data);
 const graphDeclaration = declarationFilename(publicApiContract.modules.graph);
 const previewDeclaration = declarationFilename(publicApiContract.modules.preview);
 const apiTypes = declarations[apiTypesDeclaration];
@@ -115,11 +113,6 @@ for (const [relativePath, text] of Object.entries(declarations)) {
   rejectMatches(relativePath, text, /(:|=>|<|,)\s*any\b/, "public API any type");
 }
 
-requireExactExports(
-  dataDeclaration,
-  declarations[dataDeclaration],
-  publicApiContract.exports.data
-);
 requireExactExports(
   graphDeclaration,
   declarations[graphDeclaration],
@@ -156,16 +149,10 @@ requireMatches(
 );
 
 requireMatches(
-  dataDeclaration,
-  declarations[dataDeclaration],
-  /export function createPreviewData\(options\?: BlueprintDataApiOptions\): BlueprintDataApi;/,
-  "typed createPreviewData export"
-);
-requireMatches(
-  dataDeclaration,
-  declarations[dataDeclaration],
+  previewDeclaration,
+  declarations[previewDeclaration],
   /export function loadHtmlCacheEntry\(key: string, options\?: BlueprintDataApiOptions\): Promise<BlueprintHtmlCacheEntry \| null>;/,
-  "typed data loadHtmlCacheEntry export"
+  "typed preview loadHtmlCacheEntry export"
 );
 
 requireMatches(
@@ -202,12 +189,6 @@ const graphInternalApiNames = [
 
 for (const apiName of graphApiNames) {
   rejectMatches(
-    dataDeclaration,
-    declarations[dataDeclaration],
-    new RegExp(`export (?:function|const) ${apiName}\\b`),
-    `${apiName} data API export`
-  );
-  rejectMatches(
     previewDeclaration,
     declarations[previewDeclaration],
     new RegExp(`export (?:function|const) ${apiName}\\b`),
@@ -223,11 +204,6 @@ for (const apiName of graphInternalApiNames) {
   );
 }
 
-const dataApiType = requireTypeBlock(
-  apiTypesDeclaration,
-  apiTypes,
-  "BlueprintDataApi"
-);
 const previewApiType = requireTypeBlock(
   apiTypesDeclaration,
   apiTypes,
@@ -235,9 +211,9 @@ const previewApiType = requireTypeBlock(
 );
 requireMatches(
   apiTypesDeclaration,
-  dataApiType,
+  previewApiType,
   /dataUrl: \(arg0: string\) => string;[\s\S]*?loadManifest: \(arg0: BlueprintDataApiOptions \| undefined\) => Promise<Map<string, BlueprintManifestEntry>>;[\s\S]*?loadHtmlCacheEntry: \(arg0: string, arg1: BlueprintDataApiOptions \| undefined\) => Promise<\(?BlueprintHtmlCacheEntry \| null\)?>;/,
-  "BlueprintDataApi manifest/cache object shape"
+  "BlueprintPreviewApi manifest/cache object shape"
 );
 requireMatches(
   apiTypesDeclaration,
@@ -246,12 +222,6 @@ requireMatches(
   "BlueprintPreviewApi render object shape"
 );
 for (const apiName of graphApiNames) {
-  rejectMatches(
-    apiTypesDeclaration,
-    dataApiType,
-    new RegExp(`\\b${apiName}:`),
-    `${apiName} on BlueprintDataApi`
-  );
   rejectMatches(
     apiTypesDeclaration,
     previewApiType,

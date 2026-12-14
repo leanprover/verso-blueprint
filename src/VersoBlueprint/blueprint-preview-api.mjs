@@ -6,14 +6,14 @@ import { createPreviewRuntimeApi } from "./Commands/preview-runtime-api.mjs";
  *
  * This module is emitted as `-verso-data/api/preview.mjs` in generated sites.
  * Import it when your client needs to display Blueprint content in the DOM.
- * It composes the data API with rendered-fragment insertion, canonical
+ * It combines manifest and cache access with fragment insertion, canonical
  * generated-node loading, math rendering, hydration, and call-scoped
  * external-markup fallback renderers.
  *
  * The renderer returned by {@link createPreview} keeps its own manifest/cache
  * load state. Use it instead of reading `window.VersoBlueprint` or importing
- * private `Commands/*.mjs` chunks. Data-only clients should use
- * `api/data.mjs`; graph-only or graph-rendering clients should use
+ * private `Commands/*.mjs` chunks. Use `vbp query` for offline audits.
+ * Graph clients should use
  * `api/graph.mjs` and pass an explicit preview renderer to graph render
  * helpers.
  *
@@ -132,16 +132,6 @@ export function manifestUrl(baseUrl) {
  */
 export function htmlCacheUrl(baseUrl) {
   return previewUrls.htmlCacheUrl(baseUrl);
-}
-
-/**
- * Resolve the generated data API module URL.
- *
- * @param {string} [baseUrl] Base URL. Defaults to this module URL.
- * @returns {string}
- */
-export function dataApiModuleUrl(baseUrl) {
-  return previewUrls.dataApiModuleUrl(baseUrl);
 }
 
 /**
@@ -506,7 +496,6 @@ const previewApi = {
   dataUrl,
   manifestUrl,
   htmlCacheUrl,
-  dataApiModuleUrl,
   previewApiModuleUrl,
   graphApiModuleUrl,
   createPreview,

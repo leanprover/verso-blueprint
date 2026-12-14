@@ -100,7 +100,6 @@
     "BlueprintResolvedSourceRef",
     "BlueprintSourceMetadataInput",
     "BlueprintSourceMetadataResult",
-    "BlueprintDataApi",
     "BlueprintPreviewApi"
   ];
 })(typeof window === "undefined" ? globalThis : window);

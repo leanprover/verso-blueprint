@@ -131,9 +131,3 @@ export async function resolveSourceMetadata(source, options) {
     }),
   };
 }
-
-export const previewRuntimeSourceMetadata = {
-  resolveSourceMetadata
-};
-
-export default previewRuntimeSourceMetadata;

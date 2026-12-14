@@ -634,8 +634,6 @@ def previewCoreModuleFilename : String := "blueprint-preview-core.mjs"
 
 def apiCommonModuleFilename : String := "blueprint-api-common.mjs"
 
-def dataApiModuleFilename : String := "blueprint-data-api.mjs"
-
 def previewApiModuleFilename : String := "blueprint-preview-api.mjs"
 
 def apiModuleDirname : String := "api"
@@ -643,8 +641,6 @@ def apiModuleDirname : String := "api"
 def previewRuntimeModuleDirname : String := "Commands"
 
 def graphApiModuleAliasFilename : String := "graph.mjs"
-
-def dataApiModuleAliasFilename : String := "data.mjs"
 
 def previewApiModuleAliasFilename : String := "preview.mjs"
 
@@ -656,8 +652,6 @@ private def previewCoreModuleMjs : String := include_str "blueprint-preview-core
 private def apiCommonModuleMjs : String := include_str "blueprint-api-common.mjs"
 
 private def graphApiModuleMjs : String := include_str "blueprint-graph-api.mjs"
-
-private def dataApiModuleMjs : String := include_str "blueprint-data-api.mjs"
 
 private def previewApiModuleMjs : String := include_str "blueprint-preview-api.mjs"
 
@@ -746,10 +740,6 @@ private def graphApiModuleAliasMjs : String :=
   "export * from \"../" ++ graphApiModuleFilename ++ "\";\n" ++
   "export { default } from \"../" ++ graphApiModuleFilename ++ "\";\n"
 
-private def dataApiModuleAliasMjs : String :=
-  "export * from \"../" ++ dataApiModuleFilename ++ "\";\n" ++
-  "export { default } from \"../" ++ dataApiModuleFilename ++ "\";\n"
-
 private def previewApiModuleAliasMjs : String :=
   "export * from \"../" ++ previewApiModuleFilename ++ "\";\n" ++
   "export { default } from \"../" ++ previewApiModuleFilename ++ "\";\n"
@@ -763,7 +753,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
   IO.FS.writeFile (dataDir / previewCoreModuleFilename) previewCoreModuleMjs
   IO.FS.writeFile (dataDir / apiCommonModuleFilename) apiCommonModuleMjs
   IO.FS.writeFile (dataDir / graphApiModuleFilename) graphApiModuleMjs
-  IO.FS.writeFile (dataDir / dataApiModuleFilename) dataApiModuleMjs
   IO.FS.writeFile (dataDir / previewApiModuleFilename) previewApiModuleMjs
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
@@ -783,12 +772,12 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("externalMarkup", toJson (`VersoBlueprint.ExternalMarkup.selectMarkup).toString),
       ("htmlId", toJson (`VersoBlueprint.HtmlId.encode).toString),
       -- Browser-only bindings must not enter the native generator's imports.
+      ("manifestCodeGroup", toJson "VersoBlueprint.Manifest.codeGroup"),
       ("manifestResolveLabel", toJson "VersoBlueprint.Manifest.resolveLabel"),
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
   IO.FS.writeFile (apiDir / graphApiModuleAliasFilename) graphApiModuleAliasMjs
-  IO.FS.writeFile (apiDir / dataApiModuleAliasFilename) dataApiModuleAliasMjs
   IO.FS.writeFile (apiDir / previewApiModuleAliasFilename) previewApiModuleAliasMjs
 
 inductive EntryKind where

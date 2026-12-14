@@ -286,7 +286,7 @@ class TestGraphLayoutRuntime:
             blueprint_render_api_script(
                 """
                 const block = document.querySelector(".bp_graph_fullwidth");
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const pageGraph = graphModule.getGraphData(block);
                 const manifestGraphs = await graphModule.loadGraphs();
                 const manifestGraph = manifestGraphs.find((graph) => graph.key === pageGraph.key) || null;
@@ -295,7 +295,7 @@ class TestGraphLayoutRuntime:
                 const manifestSample = manifestGraph
                     ? manifestGraph.nodes.find((node) => node.label === "used_target") || null
                     : null;
-                const rawManifest = await (await fetch(api.manifestUrl())).json();
+                const rawManifest = await (await fetch(api.dataApi.manifestUrl())).json();
                 const manifestNodesByLabel = new Map(
                     (rawManifest.nodes || []).map((row) => [row.label, row])
                 );
@@ -344,7 +344,7 @@ class TestGraphLayoutRuntime:
                     hasLegacyGlobal: typeof window.bpGraphApi !== "undefined",
                     previewHasGraphData: typeof api.getGraphData === "function",
                     previewHasLoadGraphs: typeof api.loadGraphs === "function",
-                    previewHasGraphApiModuleUrl: typeof api.graphApiModuleUrl === "function",
+                    previewHasGraphApiModuleUrl: typeof api.dataApi.graphApiModuleUrl === "function",
                     pageKey: pageGraph.key,
                     manifestGraphs: manifestGraphs.length,
                     manifestKey: manifestGraph ? manifestGraph.key : "",
@@ -429,7 +429,7 @@ class TestGraphLayoutRuntime:
         keys = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const fullLegend = graphModule.getGraphData(document).legends[0];
                 const fullVariant = {
                     key: "full",
@@ -595,7 +595,7 @@ class TestGraphLayoutRuntime:
                 host.appendChild(clone);
                 document.body.appendChild(host);
 
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const controller = await graphModule.renderGraphBlock(clone, {
                     previewUtils: api,
                     layout: "fill"
@@ -662,7 +662,7 @@ class TestGraphLayoutRuntime:
         result = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const graphs = await graphModule.loadGraphs();
                 const graph = graphs[0] || null;
                 if (!graph) return { ok: false, reason: "missing manifest graph" };

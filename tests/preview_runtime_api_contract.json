@@ -1,12 +1,5 @@
 {
   "modules": {
-    "data": {
-      "source": "src/VersoBlueprint/blueprint-data-api.mjs",
-      "declaration": "dist/types/src/VersoBlueprint/blueprint-data-api.d.mts",
-      "generated": "api/data.mjs",
-      "packageExport": "./data",
-      "jsdocPage": "module-blueprint-data-api.html"
-    },
     "preview": {
       "source": "src/VersoBlueprint/blueprint-preview-api.mjs",
       "declaration": "dist/types/src/VersoBlueprint/blueprint-preview-api.d.mts",
@@ -124,43 +117,12 @@
     "BlueprintResolvedSourceRef",
     "BlueprintSourceMetadataInput",
     "BlueprintSourceMetadataResult",
-    "BlueprintDataApi",
     "BlueprintPreviewApi"
   ],
   "exports": {
-    "data": [
-      "createPreviewData",
-      "currentDataApi",
-      "dataApiModuleUrl",
-      "dataUrl",
-      "getDataApi",
-      "graphApiModuleUrl",
-      "htmlCacheUrl",
-      "loadHtmlCache",
-      "loadHtmlCacheEntry",
-      "loadGroup",
-      "loadGroups",
-      "loadManifest",
-      "loadManifestEntry",
-      "loadManifestNode",
-      "loadSourceDocument",
-      "loadSourceDocuments",
-      "manifestUrl",
-      "previewApiModuleUrl",
-      "previewKey",
-      "readHtmlCacheStatus",
-      "readManifestStatus",
-      "ready",
-      "resolveDeclaration",
-      "resolveLabel",
-      "resolveSourceMetadata",
-      "statementPreviewKey",
-      "version"
-    ],
     "preview": [
       "createPreview",
       "currentRenderApi",
-      "dataApiModuleUrl",
       "dataUrl",
       "getRenderApi",
       "graphApiModuleUrl",

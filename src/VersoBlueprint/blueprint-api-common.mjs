@@ -1,5 +1,4 @@
 import {
-  dataApiModuleUrl as coreDataApiModuleUrl,
   dataUrl as coreDataUrl,
   graphApiModuleUrl as coreGraphApiModuleUrl,
   htmlCacheUrl as coreHtmlCacheUrl,
@@ -60,9 +59,6 @@ export function createPreviewUrlApi(moduleUrl) {
     },
     graphApiModuleUrl: function (baseUrl = defaultBaseUrl) {
       return coreGraphApiModuleUrl(baseUrl);
-    },
-    dataApiModuleUrl: function (baseUrl = defaultBaseUrl) {
-      return coreDataApiModuleUrl(baseUrl);
     },
     previewApiModuleUrl: function (baseUrl = defaultBaseUrl) {
       return corePreviewApiModuleUrl(baseUrl);

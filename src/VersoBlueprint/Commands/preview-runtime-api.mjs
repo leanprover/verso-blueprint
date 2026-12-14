@@ -1,4 +1,3 @@
-import { collectPreviewTemplates, escapeHtml, previewDebug, previewDebugLabel, registerPreviewDataApi } from "./preview-runtime-base.mjs";
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
 import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlueprintPreviewInto, resolveBlueprintPreview, resolveCanonicalBlueprintPreview, resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
@@ -9,7 +8,7 @@ import {
   createPreviewSurfaceViaVir,
   hidePreviewSurfacesViaVir,
   placeAnchoredPanelViaVir,
-  previewMessageHtmlViaVir
+  ensurePageUiMounted
 } from "./page-ui-vir.mjs";
 
 // API assembly and readiness synchronization.
@@ -48,211 +47,65 @@ function bindInitialTemplatePreviewDescriptors(options) {
   bindTemplatePreviews(root, opts);
 }
 
-function previewRuntimeRenderOptions(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const renderOptions = {};
-  if ("dataApi" in opts) renderOptions.dataApi = opts.dataApi;
-  if ("fetchJson" in opts) renderOptions.fetchJson = opts.fetchJson;
-  if ("hydrate" in opts) renderOptions.hydrate = opts.hydrate;
-  if ("renderMath" in opts) renderOptions.renderMath = opts.renderMath;
-  if ("texPrelude" in opts) renderOptions.texPrelude = opts.texPrelude;
-  if ("hydrators" in opts) renderOptions.hydrators = opts.hydrators;
-  if ("inheritPageHydrators" in opts) {
-    renderOptions.inheritPageHydrators = opts.inheritPageHydrators;
-  }
-  if ("templateBinder" in opts) renderOptions.templateBinder = opts.templateBinder;
-  if ("fetchText" in opts) renderOptions.fetchText = opts.fetchText;
-  if ("loadDocument" in opts) renderOptions.loadDocument = opts.loadDocument;
-  if ("canonicalBaseUrl" in opts) renderOptions.canonicalBaseUrl = opts.canonicalBaseUrl;
-  if ("canonicalPreviewDocuments" in opts) {
-    renderOptions.canonicalPreviewDocuments = opts.canonicalPreviewDocuments;
-  }
-  if ("canonicalPreviewHtmlByKey" in opts) {
-    renderOptions.canonicalPreviewHtmlByKey = opts.canonicalPreviewHtmlByKey;
-  }
-  return renderOptions;
-}
-
-function mergePreviewRenderOptions(defaults, options) {
-  const opts = options && typeof options === "object" ? options : {};
-  return Object.assign({}, defaults || {}, opts);
+// A page and an embed each own their configured stores. Only the embedding
+// client needs canonical document caches and the public rendering operations.
+export function createPagePreview(options = {}) {
+  const dataApi = createBlueprintDataApi(options);
+  const context = { ...options, dataApi };
+  const bundledFeatureRenderHelpers = {
+    createPreviewSurface: createPreviewSurfaceViaVir,
+    registerPreviewHydrator: registerPreviewHydrator,
+    createPreviewPanel: createPreviewPanelViaVir,
+    resolvePreviewHtml: (key, opts) => resolvePreviewHtml(key, { ...context, ...opts }),
+    bindAnchoredPopover: bindAnchoredPopoverViaVir,
+    placeAnchoredPanel: placeAnchoredPanelViaVir,
+    hidePreviewSurfaces: hidePreviewSurfacesViaVir,
+    mountPageUi: () => ensurePageUiMounted(context)
+  };
+  bindInitialTemplatePreviewDescriptors(context);
+  return {
+    context,
+    features: bundledFeatureRenderHelpers,
+    hydrate: (root, opts = {}) => hydrateRenderedPreview(root, { ...context, ...opts })
+  };
 }
 
 export function createPreviewRuntimeApi(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  const dataApi = createBlueprintDataApi(opts);
-  const runtimeOptions = Object.assign({}, opts, { dataApi: dataApi });
-
-  const previewDataApi = {
+  const { context, features, hydrate } = createPagePreview(options);
+  const { dataApi } = context;
+  const defaults = {
+    canonicalPreviewDocuments: new Map(),
+    canonicalPreviewHtmlByKey: new Map(),
+    ...context
+  };
+  const publicCustomClientApi = {
     dataUrl: dataApi.dataUrl,
     manifestUrl: dataApi.manifestUrl,
     htmlCacheUrl: dataApi.htmlCacheUrl,
-    loadManifest: function (options) { return dataApi.loadManifest(options); },
+    loadManifest: dataApi.loadManifest,
     readManifestStatus: dataApi.readManifestStatus,
-    loadManifestEntry: function (key, options) { return dataApi.loadManifestEntry(key, options); },
-    loadManifestNode: function (label, options) { return dataApi.loadManifestNode(label, options); },
-    loadGroups: function (options) { return dataApi.loadGroups(options); },
-    loadGroup: function (label, options) { return dataApi.loadGroup(label, options); },
-    loadSourceDocuments: function (options) { return dataApi.loadSourceDocuments(options); },
-    loadSourceDocument: function (id, options) { return dataApi.loadSourceDocument(id, options); },
-    loadHtmlCache: function (options) { return dataApi.loadHtmlCache(options); },
+    loadManifestEntry: dataApi.loadManifestEntry,
+    loadManifestNode: dataApi.loadManifestNode,
+    loadGroups: dataApi.loadGroups,
+    loadGroup: dataApi.loadGroup,
+    loadSourceDocuments: dataApi.loadSourceDocuments,
+    loadSourceDocument: dataApi.loadSourceDocument,
+    loadHtmlCache: dataApi.loadHtmlCache,
     readHtmlCacheStatus: dataApi.readHtmlCacheStatus,
-    loadHtmlCacheEntry: function (key, options) { return dataApi.loadHtmlCacheEntry(key, options); },
-    dataApiModuleUrl: dataApi.dataApiModuleUrl,
+    loadHtmlCacheEntry: dataApi.loadHtmlCacheEntry,
     previewApiModuleUrl: dataApi.previewApiModuleUrl,
     graphApiModuleUrl: dataApi.graphApiModuleUrl,
     previewKey: dataApi.previewKey,
     statementPreviewKey: dataApi.statementPreviewKey,
-    resolveLabel: function (label, options) { return dataApi.resolveLabel(label, options); },
-    resolveDeclaration: function (declName, options) {
-      return dataApi.resolveDeclaration(declName, options);
-    },
-    resolvePreview: function (previewKey, options) {
-      return resolveBlueprintPreview(
-        previewKey,
-        mergePreviewRenderOptions({ dataApi: dataApi }, options)
-      );
-    },
-    resolveCanonicalPreview: function (previewKey, options) {
-      return resolveCanonicalBlueprintPreview(
-        previewKey,
-        mergePreviewRenderOptions({ dataApi: dataApi }, options)
-      );
-    }
+    resolveLabel: dataApi.resolveLabel,
+    resolveDeclaration: dataApi.resolveDeclaration,
+    resolvePreview: (key, opts) => resolveBlueprintPreview(key, { ...defaults, ...opts }),
+    renderPreviewInto: (target, key, opts) => renderBlueprintPreviewInto(target, key, { ...defaults, ...opts }),
+    resolveCanonicalPreview: (key, opts) => resolveCanonicalBlueprintPreview(key, { ...defaults, ...opts }),
+    renderCanonicalPreviewInto: (target, key, opts) => renderCanonicalBlueprintPreviewInto(target, key, { ...defaults, ...opts }),
+    renderNode: (target, request, opts) => renderBlueprintNodeInto(target, request, { ...defaults, ...opts }),
+    resolveSourceMetadata: (source, opts) => dataApi.resolveSourceMetadata(source, { ...defaults, ...opts }),
+    hydrate: hydrate
   };
-
-  const defaultRenderOptions = previewRuntimeRenderOptions(runtimeOptions);
-  if (!(defaultRenderOptions.canonicalPreviewDocuments instanceof Map)) {
-    defaultRenderOptions.canonicalPreviewDocuments = new Map();
-  }
-  if (!(defaultRenderOptions.canonicalPreviewHtmlByKey instanceof Map)) {
-    defaultRenderOptions.canonicalPreviewHtmlByKey = new Map();
-  }
-  const previewRenderApi = {
-    renderPreviewInto: function (target, previewKey, options) {
-      return renderBlueprintPreviewInto(
-        target,
-        previewKey,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
-    renderCanonicalPreviewInto: function (target, previewKey, options) {
-      return renderCanonicalBlueprintPreviewInto(
-        target,
-        previewKey,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
-    renderNode: function (target, request, options) {
-      return renderBlueprintNodeInto(
-        target,
-        request,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
-    resolveSourceMetadata: function (source, options) {
-      return dataApi.resolveSourceMetadata(
-        source,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
-    hydrate: function (element, options) {
-      return hydrateRenderedPreview(
-        element,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    }
-  };
-
-  const previewTemplateHelpers = {
-    collectPreviewTemplates: collectPreviewTemplates
-  };
-
-  const previewContentHelpers = {
-    escapeHtml: escapeHtml,
-    previewMessageHtml: previewMessageHtmlViaVir,
-    createPreviewPanel: createPreviewPanelViaVir,
-    createPreviewSurface: createPreviewSurfaceViaVir,
-    resolvePreviewHtml: resolvePreviewHtml
-  };
-
-  const previewLifecycleHelpers = {
-    bindAnchoredPopover: bindAnchoredPopoverViaVir,
-    placeAnchoredPanel: placeAnchoredPanelViaVir,
-    hidePreviewSurfaces: hidePreviewSurfacesViaVir,
-  };
-
-  const previewHydrationHelpers = {
-    registerPreviewHydrator: registerPreviewHydrator,
-    previewDebug: previewDebug,
-    previewDebugLabel: previewDebugLabel
-  };
-
-  const publicCustomClientApi = {
-    dataUrl: previewDataApi.dataUrl,
-    manifestUrl: previewDataApi.manifestUrl,
-    htmlCacheUrl: previewDataApi.htmlCacheUrl,
-    loadManifest: previewDataApi.loadManifest,
-    readManifestStatus: previewDataApi.readManifestStatus,
-    loadManifestEntry: previewDataApi.loadManifestEntry,
-    loadManifestNode: previewDataApi.loadManifestNode,
-    loadGroups: previewDataApi.loadGroups,
-    loadGroup: previewDataApi.loadGroup,
-    loadSourceDocuments: previewDataApi.loadSourceDocuments,
-    loadSourceDocument: previewDataApi.loadSourceDocument,
-    loadHtmlCache: previewDataApi.loadHtmlCache,
-    readHtmlCacheStatus: previewDataApi.readHtmlCacheStatus,
-    loadHtmlCacheEntry: previewDataApi.loadHtmlCacheEntry,
-    dataApiModuleUrl: previewDataApi.dataApiModuleUrl,
-    previewApiModuleUrl: previewDataApi.previewApiModuleUrl,
-    graphApiModuleUrl: previewDataApi.graphApiModuleUrl,
-    previewKey: previewDataApi.previewKey,
-    statementPreviewKey: previewDataApi.statementPreviewKey,
-    resolveLabel: previewDataApi.resolveLabel,
-    resolveDeclaration: previewDataApi.resolveDeclaration,
-    resolvePreview: previewDataApi.resolvePreview,
-    renderPreviewInto: previewRenderApi.renderPreviewInto,
-    resolveCanonicalPreview: previewDataApi.resolveCanonicalPreview,
-    renderCanonicalPreviewInto: previewRenderApi.renderCanonicalPreviewInto,
-    renderNode: previewRenderApi.renderNode,
-    resolveSourceMetadata: previewRenderApi.resolveSourceMetadata,
-    hydrate: previewRenderApi.hydrate
-  };
-
-  const bundledFeatureRenderHelpers = {
-    collectPreviewTemplates: previewTemplateHelpers.collectPreviewTemplates,
-    escapeHtml: previewContentHelpers.escapeHtml,
-    createPreviewSurface: previewContentHelpers.createPreviewSurface,
-    registerPreviewHydrator: previewHydrationHelpers.registerPreviewHydrator,
-    previewDebug: previewHydrationHelpers.previewDebug,
-    previewDebugLabel: previewHydrationHelpers.previewDebugLabel,
-    previewMessageHtml: previewContentHelpers.previewMessageHtml,
-    createPreviewPanel: previewContentHelpers.createPreviewPanel,
-    resolvePreviewHtml: function (previewKey, options) {
-      return previewContentHelpers.resolvePreviewHtml(
-        previewKey,
-        mergePreviewRenderOptions(defaultRenderOptions, options)
-      );
-    },
-    bindAnchoredPopover: previewLifecycleHelpers.bindAnchoredPopover,
-    placeAnchoredPanel: previewLifecycleHelpers.placeAnchoredPanel,
-    hidePreviewSurfaces: previewLifecycleHelpers.hidePreviewSurfaces
-  };
-
-  const renderApi = Object.assign(
-    {},
-    publicCustomClientApi,
-    bundledFeatureRenderHelpers
-  );
-
-  registerPreviewDataApi(renderApi, dataApi);
-  bindInitialTemplatePreviewDescriptors(runtimeOptions);
-
-  return renderApi;
+  return { ...publicCustomClientApi, ...features };
 }
-
-export const previewRuntimeApi = {
-  createPreviewRuntimeApi
-};
-
-export default previewRuntimeApi;

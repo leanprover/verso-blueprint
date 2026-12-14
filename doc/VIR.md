@@ -66,23 +66,27 @@ Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
 the published `.irpkg` package set substantially and avoids JSON parsing inside
 the Wasm interpreter.
 
-`createPreviewData().resolveLabel` and `.resolveDeclaration` invoke this policy
-through the site's shared VIR program using zero-copy `Js.Object` index handles
-built once during host manifest decoding (`decodeBlueprintManifestFile`). No
+`createPreview().resolveLabel` and `.resolveDeclaration` invoke this policy
+through the shared VIR program. Lean queries the host Map directly by key
+and reads label buckets from `Js.Object` handles. No
 manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
 only the candidate entries for the requested label or declaration and returns a
 typed lookup result whose `key` reattaches the original host entry and
 source-location objects without cloning. Treat loaded manifests as immutable; use
-the existing reset/setter methods to replace them.
+a fresh client to switch sites.
 Pending fetches and runtime startup follow the current cache revision after a
 reset, including warm-cache resets; revision validation and the synchronous VIR
 lookup execute in the same continuation so obsolete completions cannot return a
 previous manifest's entries or a spurious missing-label result.
 
-Fetching, manifest and group decoding, and status/retry behavior remain
-JavaScript for this slice. Raw manifest/cache loading and direct native
-rendering (by preview key, explicit native block facet, or a node's published
-default preview) do not start VIR. Non-direct label resolution, declaration
+JavaScript owns fetching, structural indexes and retries. The host validates
+node display metadata on explicit node lookup. A malformed assessment on an
+unrelated node leaves the preview usable. For a code-only body,
+`VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
+a canonical code entry and body before accepting an override. The result
+contains references to the original HTML strings. The group fails as a unit
+on the first invalid member. Direct single-fragment reads and rendering can
+still skip VIR. Code-only composition, non-direct label resolution, declaration
 lookups, and source-metadata resolution require the matching generated-site
 runtime served over HTTP. Direct Node file loading does not provide that browser
 resource environment. The JSON campaign covers generated-data values, not
@@ -107,8 +111,8 @@ uv run --project tests/browser --extra test python -m pytest tests/browser/test_
 ```
 
 The browser gate replays the full 75-case native oracle campaign through the
-production `createPreviewData()` API and the site's published VIR resources;
-it checks native/browser parity, original host object identity, source
+private preview stores used by `createPreview()` and the published VIR resources.
+It checks native/browser parity, original host object identity, source
 provenance and deferred-fetch / mutation snapshotting, document fetch retries,
 warm-cache and cold-start reset ordering, idle prewarm failure recovery,
 disposal, and large-manifest responsiveness. There is no JavaScript selection

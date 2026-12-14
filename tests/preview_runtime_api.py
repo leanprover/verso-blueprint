@@ -43,7 +43,6 @@ PUBLIC_GENERATED_API_MODULES = {
     entry["generated"]
     for entry in PUBLIC_API_MODULES.values()
 }
-PUBLIC_DATA_API_EXPORTS = set(PUBLIC_API_CONTRACT["exports"]["data"])
 PUBLIC_PREVIEW_API_EXPORTS = set(PUBLIC_API_CONTRACT["exports"]["preview"])
 PUBLIC_GRAPH_API_EXPORTS = set(PUBLIC_API_CONTRACT["exports"]["graph"])
 PUBLIC_API_TYPE_EXPORTS = set(PUBLIC_API_CONTRACT["typeExports"])
@@ -59,7 +58,6 @@ RUNTIME_BOOTSTRAP_JS = {
     Path("Commands/graph.mjs"),
     Path("blueprint-graph-api.mjs"),
     Path("blueprint-graph-core.mjs"),
-    Path("blueprint-data-api.mjs"),
     Path("blueprint-page-runtime.mjs"),
     Path("blueprint-preview-api.mjs"),
     Path("blueprint-preview-core.mjs"),

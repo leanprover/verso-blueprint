@@ -1013,41 +1013,12 @@
  */
 
 /**
- * Data API returned by `createPreviewData`.
- *
- * @typedef {Object} BlueprintDataApi
- * @property {function(string): string} dataUrl
- * @property {function(): string} manifestUrl
- * @property {function(): string} htmlCacheUrl
- * @property {function(): string} dataApiModuleUrl
- * @property {function(): string} previewApiModuleUrl
- * @property {function(): string} graphApiModuleUrl
- * @property {function(string, string=): string} previewKey
- * @property {function(string): string} statementPreviewKey
- * @property {function(): BlueprintStoreStatus} readManifestStatus
- * @property {function(): BlueprintStoreStatus} readHtmlCacheStatus
- * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintManifestEntry>>} loadManifest
- * @property {function(BlueprintDataApiOptions=): Promise<Map.<string, BlueprintHtmlCacheEntry>>} loadHtmlCache
- * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestEntry | null)>} loadManifestEntry
- * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintManifestNode | null)>} loadManifestNode
- * @property {function(BlueprintDataApiOptions=): Promise<BlueprintGroupRelation[]>} loadGroups
- * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintGroupRelation | null)>} loadGroup
- * @property {function(BlueprintDataApiOptions=): Promise<BlueprintSourceDocument[]>} loadSourceDocuments
- * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintSourceDocument | null)>} loadSourceDocument
- * @property {function(string, BlueprintLabelResolveOptions=): Promise<BlueprintResolveLabelResult>} resolveLabel
- * @property {function(string, BlueprintDataApiOptions=): Promise<BlueprintResolveDeclarationResult>} resolveDeclaration
- * @property {function(BlueprintSourceMetadataInput, BlueprintDataApiOptions=): Promise<BlueprintSourceMetadataResult>} resolveSourceMetadata
- * @property {function(string, BlueprintDataApiOptions=): Promise<(BlueprintHtmlCacheEntry | null)>} loadHtmlCacheEntry
- */
-
-/**
  * Preview API returned by `createPreview`.
  *
  * @typedef {Object} BlueprintPreviewApi
  * @property {function(string): string} dataUrl
  * @property {function(): string} manifestUrl
  * @property {function(): string} htmlCacheUrl
- * @property {function(): string} dataApiModuleUrl
  * @property {function(): string} previewApiModuleUrl
  * @property {function(): string} graphApiModuleUrl
  * @property {function(string, string=): string} previewKey

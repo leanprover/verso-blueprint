@@ -1,7 +1,6 @@
 {
   "source": {
     "include": [
-      "src/VersoBlueprint/blueprint-data-api.mjs",
       "src/VersoBlueprint/blueprint-api-types.mjs",
       "src/VersoBlueprint/blueprint-preview-api.mjs",
       "src/VersoBlueprint/blueprint-graph-api.mjs"

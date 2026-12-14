@@ -11,7 +11,6 @@ const publicApiDocPages = [
 const publicApiTypeExports = Array.isArray(publicApiContract.typeExports)
   ? publicApiContract.typeExports
   : [];
-const dataPage = publicApiContract.modules.data.jsdocPage;
 const graphPage = publicApiContract.modules.graph.jsdocPage;
 const previewPage = publicApiContract.modules.preview.jsdocPage;
 const typesPage = publicApiContract.typesModule.jsdocPage;
@@ -247,18 +246,6 @@ requireMatches(
   "typedef-linking script"
 );
 
-requireMatches(
-  dataPage,
-  pages[dataPage],
-  /id="\.createPreviewData"[\s\S]*?&rarr; \{BlueprintDataApi\}/,
-  "createPreviewData return type"
-);
-requireIncludes(
-  dataPage,
-  pages[dataPage],
-  "The manifest is the semantic data source",
-  "data module manifest guidance"
-);
 requireMatches(
   graphPage,
   pages[graphPage],
