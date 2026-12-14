@@ -1083,7 +1083,25 @@ structure Entry where
   /-- Only panels whose presentation differs from the shared declaration.
   The facet owns these fragments, each paired with its canonical code key. -/
   codeOverrides? : Option (Array (String × String)) := none
-deriving Inhabited, Repr, ToJson, FromJson
+deriving Inhabited, Repr, ToJson
+
+/-- An omitted override list shares every canonical fragment. When present it
+must be an array of unique, nonblank key/HTML pairs, as in the browser. -/
+instance : FromJson Entry where
+  fromJson? json := do
+    let key ← json.getObjValAs? String "key"
+    let html ← json.getObjValAs? String "html"
+    let .ok raw := json.getObjVal? "codeOverrides" | return { key, html }
+    let overrides ← (fromJson? (α := Array (String × String)) raw).mapError fun _ =>
+      s!"HTML cache entry '{key}': expected codeOverrides to be an array of string pairs"
+    let mut seen : Std.HashSet String := {}
+    for (codeKey, body) in overrides, i in [:overrides.size] do
+      if PreviewResources.textIsBlank codeKey || PreviewResources.textIsBlank body then
+        throw s!"HTML cache entry '{key}': blank key or body in codeOverrides[{i}]"
+      if seen.contains codeKey then
+        throw s!"HTML cache entry '{key}': duplicate key '{codeKey}' in codeOverrides[{i}]"
+      seen := seen.insert codeKey
+    return { key, html, codeOverrides? := some overrides }
 
 /-- Whether the browser cache decoder accepts this body's content as nonblank. -/
 def Entry.hasBody (entry : Entry) : Bool :=

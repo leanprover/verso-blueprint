@@ -1296,6 +1296,10 @@ panels can reuse `HtmlCache.File.codeHtmlBodies`.
 A declaration can have different badges or source links in two blocks. The
 HTML cache entry for a block may carry `codeOverrides`, an array of
 `[codeKey, html]` pairs for just the panels whose presentation differs.
+Each key must be unique within the entry. Both values must be nonblank strings.
+Omit the field or use an empty array when all panels are shared. An explicit
+`null` is invalid.
+
 The graft and preview APIs select these fragments automatically. Custom
 renderers should walk `leanCodePreviewKeys` in order, require the matching
 canonical fragments and substitute any override from the selected block.

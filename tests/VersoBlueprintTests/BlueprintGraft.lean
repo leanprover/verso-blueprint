@@ -861,15 +861,46 @@ assert.ok((await runCase(cases[1])).html.includes('<code>map</code>'));
 const incomplete = await runCase(cases[1], false);
 assert.equal(incomplete.reason, 'html-cache-entry-missing');
 assert.ok(incomplete.diagnosticHtml.includes('missing-cache'));
-for (const invalid of ['bad', [['key', ' ']], [['key', 'one'], ['key', 'two']]]) \{
-  assert.throws(() => decodeBlueprintHtmlCache(\{entries: [\{...cases[0], codeOverrides: invalid}]}), /codeOverrides/);
-}
 "
   let jsOut ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", jsCheck] }
   unless jsOut.exitCode == 0 do
     throw <| IO.userError s!"Browser code-only preview occurrence override check failed: {jsOut.stderr}"
 
 end CanonicalSpellingFixture
+
+-- The native graft reader and the browser must agree on the same JSON,
+-- including the difference between an omitted field and an explicit null.
+open Lean in
+#eval show IO Unit from do
+  let base := toJson ({ key := "facet", html := "body" } : PreviewManifest.HtmlCache.Entry)
+  let withOverrides := fun value => base.setObjVal! "codeOverrides" value
+  let blank := String.ofList [Char.ofNat 0xFEFF, Char.ofNat 0x00A0]
+  let valid := #[base, withOverrides (.arr #[]),
+    withOverrides (toJson #[("a", "same"), ("b", "same")])]
+  let invalid := #[
+    Json.null, .str "bad", .arr #[.arr #[.str "a"]], .arr #[.arr #[.str "a", .str "body", .str "extra"]],
+    .arr #[.arr #[.str "a", .null]], toJson #[(blank, "body")], toJson #[("a", blank)],
+    toJson #[("a", "one"), ("b", "two"), ("a", "three")]].map withOverrides
+  for entry in valid do
+    let .ok decoded := fromJson? (α := PreviewManifest.HtmlCache.Entry) entry
+      | throw <| IO.userError s!"Rejected valid cache entry {entry}"
+    unless toJson decoded == entry do
+      throw <| IO.userError s!"Cache entry changed on round trip {entry}"
+  for entry in invalid do
+    let .error message := fromJson? (α := PreviewManifest.HtmlCache.Entry) entry
+      | throw <| IO.userError s!"Accepted malformed cache entry {entry}"
+    unless message.contains "codeOverrides" && message.contains "facet" do
+      throw <| IO.userError s!"Cache diagnostic lost field or owner: {message}"
+  let js := s!"
+import assert from 'node:assert/strict';
+import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
+const decode = entry => decodeBlueprintHtmlCache(\{entries: [entry]}).get(entry.key);
+for (const entry of {(toJson valid).compress}) assert.deepEqual(decode(entry), entry);
+for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entry), /codeOverrides/);
+"
+  let result ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", js] }
+  unless result.exitCode == 0 do
+    throw <| IO.userError s!"Browser cache override checks failed: {result.stderr}"
 
 -- Grafted copies of a Manual block must scope duplicated element IDs and
 -- internal ID references (including popovertarget, aria-details, and
