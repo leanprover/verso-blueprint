@@ -41,7 +41,7 @@ function chunkStore(directory, decoder) {
 let cachedMathPrelude = null;
 /** @type {Map<string, Promise<string | null>>} */
 const documentTexts = new Map();
-/** The last layer the reader chose before the page program mounted. */
+/** A token for the last layer switch made before the page program mounted. */
 let deferredLayerChoice = null;
 let cachedMathComponent = null;
 
@@ -359,11 +359,13 @@ function installLazyBootstrap(preview) {
     const target = ev.target;
     if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
     // Only the last switch replays: every earlier one is already shown by CSS, and
-    // the page program fills every checked layer when it mounts.
-    deferredLayerChoice = target;
+    // the page program fills every checked layer when it mounts. Each switch has its
+    // own token, so choosing the same radio again still replays the latest.
+    const choice = {};
+    deferredLayerChoice = choice;
     const hash = window.location.hash;
     wakeAnd(() => {
-      if (deferredLayerChoice !== target) return;
+      if (deferredLayerChoice !== choice) return;
       deferredLayerChoice = null;
       if (target.isConnected && target.checked && window.location.hash === hash) {
         target.dispatchEvent(new Event("change", { bubbles: true }));

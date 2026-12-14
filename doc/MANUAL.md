@@ -214,8 +214,9 @@ When a node has realizations in another formal language, its Lean code panel
 offers them as layers: buttons above the code (`Lean`, `Rocq`, …), Lean first and
 selected, show one language at a time in the panel. A layer lists the links
 touching its realizations, then each realization's content under its name and
-status. A node with several Lean code panels shows its layers in the first one,
-where its Lean mark points. Realizations sharing one file and one status, such as a Rocq statement and
+status. A node with several Lean code panels shows its layers in one: its first
+inline Lean block, where its Lean mark points, else its statement's panel, else its
+proof's. Realizations sharing one file and one status, such as a Rocq statement and
 proof, share one heading. Names and links open their popups. Switching is plain
 CSS, so it works before the page script loads; a layer's files load the first time
 it shows, each from its own file under `-verso-data/documents/`. The address names the layer shown, as

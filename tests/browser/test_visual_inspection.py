@@ -865,6 +865,34 @@ def test_layers_show_once_for_a_declaration_attached_twice(named_site, page: Pag
     expect(layers.locator('.bp_layer[data-bp-layer="rocq"] pre')).to_contain_text("app_length_mock")
     ids = page.evaluate("""() => [...document.querySelectorAll('[id^="bp-view="]')].map(e => e.id)""")
     assert len(ids) == len(set(ids)), ids
+    # With Lean attached to the proof alone, the proof's panel carries them.
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_proof_only/rocq")
+    proof_only = page.locator('.bp_layers[data-bp-owner="realization_proof_only"]')
+    expect(proof_only).to_have_count(1)
+    expect(proof_only.locator('.bp_layer[data-bp-layer="rocq"] pre')).to_contain_text("app_length_mock")
+
+
+def test_last_layer_choice_before_mount_names_the_url(named_site, page: Page):
+    """Of several layer switches made while the page program loads, the last names the
+    layer in the URL, even after the reader moved on and chose the same layer again."""
+    errors = record_runtime_errors(page)
+    held = []
+    hold = {"on": True}
+    page.route("**/-verso-data/vir/**", lambda route: held.append(route) if hold["on"] else route.continue_())
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    page.evaluate("history.replaceState(null, '', location.pathname + '#later')")
+    layers.locator(".bp_layer_choice", has_text="Lean").click()
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    page.wait_for_function("() => true")
+    assert held, "the page program was not requested before the switches"
+    hold["on"] = False
+    for route in held:
+        route.continue_()
+    expect(layers.locator('.bp_layer[data-bp-layer="rocq"] pre')).to_contain_text("Fixpoint insert")
+    expect(page).to_have_url(re.compile(r"#bp-view=realization_sort_perm/rocq$"))
+    assert_no_runtime_errors(errors)
 
 
 def test_popups_stay_below_the_site_header(named_site, page: Page):

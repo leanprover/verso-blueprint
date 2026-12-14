@@ -48,6 +48,9 @@ private def dottedMarkdownReview : RequirementKey := ⟨.claim dottedMarkdownCla
 private def twiceNode : Lean.Name := Lean.Name.mkSimple "realization_attached_twice"
 private def appendDocument : DocumentKey := ⟨⟨some `rocq, project⟩, "Rocq/Append.v"⟩
 private def twiceRocq : RealizationKey := ⟨twiceNode, project, `rocq, `statement⟩
+-- Lean attached only to the proof, so the proof's panel is the card's only one.
+private def proofOnlyNode : Lean.Name := Lean.Name.mkSimple "realization_proof_only"
+private def proofOnlyRocq : RealizationKey := ⟨proofOnlyNode, project, `rocq, `statement⟩
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
@@ -65,6 +68,8 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
     { key := dottedMarkdown, context := dottedMarkdownDocument.context,
       body := .materialized #[] #[dottedMarkdownDocument] },
     { key := twiceRocq, context := appendDocument.context,
+      body := .materialized #[] #[appendDocument] },
+    { key := proofOnlyRocq, context := appendDocument.context,
       body := .materialized #[] #[appendDocument] }]
   translations := #[
     { key := ⟨project, `rocqProof⟩, kind := .proves,
@@ -136,7 +141,8 @@ What to check:
 * A node whose label has a dot compares its prose statement with its Lean one, and
   a Markdown statement beside it with its own text.
 * A node attaching one declaration to its statement and its proof shows its layers
-  once, in the statement's panel.
+  once, in the statement's panel; one attaching it to its proof alone shows them in
+  the proof's.
 
 :::definition "realization_insertion_sort"
 Insertion sort inserts each element of a list into the sorted rest.
@@ -197,5 +203,13 @@ Appending two lists adds their lengths, attached to the statement and the proof.
 :::
 
 :::proof "realization_attached_twice" (lean := "VisualInspection.Realizations.lengthAppendMock")
+Induct on the first list.
+:::
+
+:::lemma_ "realization_proof_only"
+Appending two lists adds their lengths, attached to the proof alone.
+:::
+
+:::proof "realization_proof_only" (lean := "VisualInspection.Realizations.lengthAppendMock")
 Induct on the first list.
 :::

@@ -128,8 +128,10 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               (folded := data.foldCodeBlock)
               (adoptedDocstring? := data.shownAdoptedDocstring?)
               -- One panel per node carries its layers: the first inline block when it
-              -- has one, else the statement's panel, not the proof's.
-              (wrapBody := if (Informal.TraversalIndex.InlineCode.blockIds s data.label).isEmpty && !data.isProof then
+              -- has one, else the statement's panel, else the proof's.
+              (wrapBody := if (Informal.TraversalIndex.InlineCode.blockIds s data.label).isEmpty &&
+                  (!data.isProof || ((Informal.TraversalIndex.Nodes.node? s data.label).map
+                    (·.externalRefs.isEmpty)).getD true) then
                   RealizationsSection.layers (Data.Label.publicString data.label) data.realizations
                     (RealizationsSection.Previews.ofState s data.label) s!"bp-layers-{data.label}"
                 else fun body => body)
