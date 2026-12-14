@@ -56,6 +56,44 @@ open Verso.VersoBlueprintTests.Blueprint.Support
         throw <| IO.userError s!"Unexpected choice diagnostic: {message}"
     | .ok _ => throw <| IO.userError s!"Invalid choice accepted: {diagnostic}"
 
+-- A local display label changes the title, never the identity used to join blocks.
+#eval show IO Unit from do
+  let entry : PreviewManifest.Entry := {
+    label := `heading_target, key := "heading_target", targetKind := .block
+    facet := .statement, kind := some .theorem, title := "Theorem 2"
+    displayCaption := some "  Result  ", displayLabel := some "2" }
+  let render := fun facet => PreviewManifest.BlockRender.renderWithRenderedContent {}
+    { entry with facet } { body := .text "body" }
+    (opts := { displayLabelOverride? := some " A " }) |>.render
+  let statement := render .statement
+  let proof := render .proof
+  unless entry.heading.title == "Result 2" && (entry.heading (some "")).title == "Result" &&
+      hasSubstr statement "data-bp-owner=\"heading_target\"" &&
+      hasSubstr statement ">Result</span>" && hasSubstr statement ">A</span>" &&
+      hasSubstr proof ">Proof<span class=\"bp_proof_of\"> of Result A</span>." do
+    throw <| IO.userError "Statement and proof disagree on the overridden heading"
+
+-- The style family is shared, but every statement retains its own selectors.
+#eval show IO Unit from do
+  for (kind, stem, family) in #[
+      (Data.NodeKind.definition, "definition", "definition"),
+      (.proposition, "proposition", "plain"), (.lemma, "lemma", "plain"),
+      (.theorem, "theorem", "plain"), (.corollary, "corollary", "plain")] do
+    let display : NodeDisplay := { label := `heading_target, kind }
+    let numbered := { display with number? := some "4.2" }
+    let html := (renderInformalBlockShell {
+      style := .ofInProgressKind (.statement kind)
+      labelText := display.label.toString
+      heading := numbered.numberedHeading?.get!
+    } .empty).render
+    unless display.numberedHeading?.isNone && display.title == "heading_target" &&
+        numbered.title == s!"{kind} 4.2" &&
+        hasSubstr html s!"{stem}_thmwrapper theorem-style-{family} bp_kind_{stem} bp_style_{family}" &&
+        !(hasSubstr html s!"{stem}_thmwrapper {stem}_thmwrapper") &&
+        hasSubstr html s!"{stem}_thmheading" && hasSubstr html s!"{stem}_thmcaption" &&
+        hasSubstr html s!"{stem}_thmlabel" && hasSubstr html s!"{stem}_thmcontent" do
+      throw <| IO.userError s!"Incorrect heading for {kind}"
+
 -- Manifest-backed shells retain the same empty-status signals as live headers.
 -- Proofs keep only their own relation controls.
 #eval show IO Unit from do

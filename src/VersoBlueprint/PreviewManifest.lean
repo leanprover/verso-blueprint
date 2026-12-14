@@ -928,14 +928,6 @@ def Entry.usesForFacet (entry : Entry) : Array RelatedEntry :=
     let dependencies := related.dependencies.filter (·.facet == entry.facet)
     if dependencies.isEmpty then none else some { related with dependencies }
 
-/-- Structured heading text for renderers that rebuild an informal block shell. -/
-structure EntryHeading where
-  /-- Heading caption, such as "Definition" or "Theorem". -/
-  caption : String
-  /-- Heading label/number text. -/
-  label : String
-deriving Inhabited, Repr
-
 /-- Primary source ref for internal block-rendering paths that still accept one source attachment. -/
 def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
   entry.sources[0]?
@@ -964,15 +956,15 @@ The optional override is used by embedding surfaces such as slides that want a
 local display label without mutating the manifest entry.
 -/
 def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none) :
-    EntryHeading :=
+    BlockHeading :=
   let kindText :=
     match entry.kind with
     | some kind => toString kind
     | none => "Blueprint"
   let caption := (entry.displayCaption.getD kindText).trimAscii.toString
   let fallbackLabel := entry.label.toString
-  let label := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
-  { caption, label }
+  let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
+  { caption, displayLabel }
 
 /-- Display information independent of a rendered preview resource. -/
 structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
@@ -2270,18 +2262,6 @@ def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Ge
     | some html => IO.FS.writeFile findIndex html
     | none => logError s!"Blueprint xref filter: could not find embedded xref payload in {findIndex}"
 
-private structure BlockHeadingParts where
-  caption : String
-  label : String
-
-/-- Heading parts of a block. A proof's parts name its statement; renderers title
-it "Proof of …". -/
-private def blockHeadingParts? (state : TraverseState) (blockData : Informal.BlockData) :
-    Option BlockHeadingParts := do
-  let display := blockData.display state
-  let number ← display.number?
-  some { caption := toString display.kind, label := number }
-
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
@@ -2479,7 +2459,7 @@ private def blockSemanticManifestEntry
   let preview := resolved.preview
   let blockData := resolved.data
   let reference := RenderingResolution.referenceOfData state resolved.data (some preview.facet)
-  let headingParts? := blockHeadingParts? state blockData
+  let heading? := (blockData.display state).numberedHeading?
   let codeData := blockCodeData? state preview blockData
   {
     key := PreviewCache.key preview.label preview.facet
@@ -2488,8 +2468,8 @@ private def blockSemanticManifestEntry
     facet := preview.facet
     kind := some blockData.kind
     title := reference.title
-    displayCaption := headingParts?.map (·.caption)
-    displayLabel := headingParts?.map (·.label)
+    displayCaption := heading?.map (·.caption)
+    displayLabel := heading?.map (·.displayLabel)
     href := reference.href
     sourceLocation := preview.sourceLocation
     parentTitle := blockParentTitle? state blockData
@@ -2656,8 +2636,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     sourceBackedPreview := true }
   let resource := do
     let selected ← ExternalMarkupRender.selected? markupConfig markup
-    let heading := entry.heading
-    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData heading.caption heading.label selected markup entry.sources
+    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected markup entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
     return { key := entry.key, html := .raw html : RenderedResource }

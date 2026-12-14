@@ -105,6 +105,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               inlineBlocks := Informal.TraversalIndex.InlineCode.blocks s data.label
             } getDeclHref
           | true => none
+        let display := data.display s
         let externalPanel : Output.Html ← do
           if externalDecls.isEmpty then
             pure .empty
@@ -114,7 +115,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             }
             let externalSummary := CodeSummary.renderPanelIndicator data.label externalCdata getDeclHref
             let panelHeader := if data.isProof then proofReferencesPanelHeader (some s!"{data.label}")
-              else codePanelHeader (data.display s)
+              else codePanelHeader display
             ExternalCode.renderPanelWithPageHovers
               panelHeader
               externalSummary.summaryTitle
@@ -140,8 +141,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
         return renderInformalBlockModel {
           data
           context := InformalBlockRenderContext.forBlock data
-            ((data.display s).number?.getD data.label.toString)
-            (proofOf? := some (data.display s).title)
+            (display.numberedHeading?.getD { caption := toString data.kind, displayLabel := data.label.toString })
+            (proofOf? := some display.title)
             (attrs := attrs)
             (headerExtras := headerExtras)
             (sourceDocuments :=

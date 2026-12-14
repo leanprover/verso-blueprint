@@ -1099,6 +1099,13 @@ explicitly requesting that facet.
 | Explicit statement facet identity | `PreviewCache.statementKey label` |
 | Explicit proof facet identity | `PreviewCache.proofKey label` |
 
+Both environment queries prefer the statement and can fall back to a proof.
+Pass `(facet? := some .statement)` to request only the statement, or
+`(facet? := some .proof)` for the proof. If competing editions leave the
+statement ambiguous, the statement query returns `none`. Use
+`capturedSelection?` for verified docstrings. After failed capture,
+`environmentSelection?` marks a direct docstring as `unverifiedDocstring`.
+
 The bundled graph renderer uses that finalized graph data as its block-level
 source of truth. `GraphApi.finishData` attaches DOT render variants at the one
 semantic-to-public topology boundary, so page rendering and custom clients
@@ -1323,6 +1330,14 @@ it the semantic manifest entry plus `BlockRender.RenderedContent`. Use
 rendering, not all code associated with the semantic node. The render options
 map directly to graft behavior:
 `displayLabelOverride?`, `compact`, and `showHeader`.
+
+For custom headings, `entry.heading displayLabelOverride?` returns an
+`Informal.BlockHeading`. Use `caption` and `displayLabel` for separate spans
+or `heading.title` for a single line. A display override affects the statement,
+its proof target and its code panel. Keep using `entry.label` for node identity.
+Callers migrating from `PreviewManifest.EntryHeading` should rename the display
+field from `label` to `displayLabel` and pass the heading directly to
+`InformalBlockRenderContext.forBlock`.
 
 ## Browser ESM APIs
 

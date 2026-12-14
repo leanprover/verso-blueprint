@@ -64,6 +64,7 @@ lean_lib VersoBlueprintVir where
 lean_lib VersoBlueprintVirProgram where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintVir.Manual,
     `VersoBlueprintVir.DeclSnippet,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
@@ -130,6 +131,7 @@ lean_lib VersoBlueprintHtmlId where
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintRuntime.BlockHeading,
     `VersoBlueprintRuntime.DeclSnippet,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,

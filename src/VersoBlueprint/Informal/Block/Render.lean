@@ -13,7 +13,6 @@ import VersoBlueprint.Lib.HoverRender
 namespace Informal
 
 structure BlockKindRenderStyle where
-  kindText : String
   showLabel : Bool := true
   kindCss : String
   wrapperCss : String
@@ -27,7 +26,6 @@ namespace BlockKindRenderStyle
 def ofInProgressKind : Data.InProgressKind → BlockKindRenderStyle
   | .proof =>
     {
-      kindText := "Proof"
       showLabel := false
       kindCss := "proof"
       wrapperCss := "proof_wrapper bp_kind_proof bp_style_proof"
@@ -37,57 +35,16 @@ def ofInProgressKind : Data.InProgressKind → BlockKindRenderStyle
       contentCss := "proof_content"
     }
   | .statement nodeKind =>
-    match nodeKind with
-    | .definition =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "definition"
-        wrapperCss := "definition_thmwrapper theorem-style-definition bp_kind_definition bp_style_definition"
-        headingCss := "definition_thmheading"
-        captionCss := "definition_thmcaption"
-        labelCss := "definition_thmlabel"
-        contentCss := "definition_thmcontent"
-      }
-    | .proposition =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "proposition"
-        wrapperCss := "proposition_thmwrapper theorem-style-plain bp_kind_proposition bp_style_plain"
-        headingCss := "proposition_thmheading"
-        captionCss := "proposition_thmcaption"
-        labelCss := "proposition_thmlabel"
-        contentCss := "proposition_thmcontent"
-      }
-    | .theorem =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "theorem"
-        wrapperCss := "theorem_thmwrapper theorem-style-plain bp_kind_theorem bp_style_plain"
-        headingCss := "theorem_thmheading"
-        captionCss := "theorem_thmcaption"
-        labelCss := "theorem_thmlabel"
-        contentCss := "theorem_thmcontent"
-      }
-    | .lemma =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "lemma"
-        wrapperCss := "lemma_thmwrapper theorem-style-plain bp_kind_lemma bp_style_plain"
-        headingCss := "lemma_thmheading"
-        captionCss := "lemma_thmcaption"
-        labelCss := "lemma_thmlabel"
-        contentCss := "lemma_thmcontent"
-      }
-    | .corollary =>
-      {
-        kindText := s!"{nodeKind}"
-        kindCss := "corollary"
-        wrapperCss := "corollary_thmwrapper theorem-style-plain bp_kind_corollary bp_style_plain"
-        headingCss := "corollary_thmheading"
-        captionCss := "corollary_thmcaption"
-        labelCss := "corollary_thmlabel"
-        contentCss := "corollary_thmcontent"
-      }
+    let kind := (toString nodeKind).toLower
+    let style := if nodeKind.isTheoremLike then "plain" else "definition"
+    {
+      kindCss := kind
+      wrapperCss := s!"theorem-style-{style} bp_kind_{kind} bp_style_{style}"
+      headingCss := s!"{kind}_thmheading"
+      captionCss := s!"{kind}_thmcaption"
+      labelCss := s!"{kind}_thmlabel"
+      contentCss := s!"{kind}_thmcontent"
+    }
 
 end BlockKindRenderStyle
 
@@ -96,7 +53,7 @@ private def blockKindRenderStyle (data : BlockData) : BlockKindRenderStyle :=
 
 /-- Render the caption/label row shared by informal block shells. -/
 def renderBlockTitleRow (style : BlockKindRenderStyle)
-    (labelText numberText captionText : String) :
+    (labelText : String) (heading : BlockHeading) :
     Verso.Output.Html :=
   let titleRowClass :=
     if style.showLabel then
@@ -107,8 +64,8 @@ def renderBlockTitleRow (style : BlockKindRenderStyle)
   let labelClass := s!"bp_label bp_kind_{style.kindCss}_label {style.labelCss}"
   html%{
     <div class={titleRowClass}>
-      <span class={captionClass} title={labelText}>{.text captionText}</span>
-      {if style.showLabel then html%{<span class={labelClass}>{.text numberText}</span>} else .empty}
+      <span class={captionClass} title={labelText}>{.text heading.caption}</span>
+      {if style.showLabel then html%{<span class={labelClass}>{.text heading.displayLabel}</span>} else .empty}
     </div>
   }
 
@@ -639,8 +596,7 @@ Manual traversal remains responsible for resolving the values in this context:
 HTML IDs, header extras, and the resolved display number.
 -/
 structure InformalBlockRenderContext where
-  numberText : String
-  captionText? : Option String := none
+  heading : BlockHeading
   /-- For a proof, the title of the statement it proves. -/
   proofOf? : Option String := none
   attrs : Array (String × String) := #[]
@@ -654,15 +610,12 @@ structure InformalBlockRenderContext where
 /--
 Build shell context for a concrete informal block.
 
-Statements are captioned by their kind; a proof names the statement it proves
-(`proofOf?`), as in "Proof of Theorem 1.1.4". This helper keeps that policy out
-of phase-specific renderers: callers provide both, and the shared renderer uses
-the one that matches the block.
+The heading names the statement. A proof can also supply its target title
+(`proofOf?`), as in "Proof of Theorem 1.1.4".
 -/
 def InformalBlockRenderContext.forBlock
     (data : BlockData)
-    (numberText : String)
-    (statementCaption? : Option String := none)
+    (heading : BlockHeading)
     (proofOf? : Option String := none)
     (attrs : Array (String × String) := #[])
     (titleRowAttrs? : Option (Array (String × String)) := none)
@@ -671,7 +624,6 @@ def InformalBlockRenderContext.forBlock
     (sourceDocuments : Array Source.Document := #[])
     (folded : Bool := false) :
     InformalBlockRenderContext :=
-  let captionText? := if data.isProof then none else statementCaption?
   let proofOf? := if data.isProof then proofOf? else none
   let sourceRefs :=
     if sourceRefs.isEmpty then
@@ -681,8 +633,7 @@ def InformalBlockRenderContext.forBlock
     else
       sourceRefs
   {
-    numberText
-    captionText?
+    heading := if data.isProof then { caption := "Proof", displayLabel := "" } else heading
     proofOf?
     attrs
     titleRowAttrs?
@@ -720,8 +671,7 @@ content container assembly.
 structure InformalBlockShell where
   style : BlockKindRenderStyle
   labelText : String
-  numberText : String
-  captionText : String
+  heading : BlockHeading
   attrs : Array (String × String) := #[]
   titleRowAttrs? : Option (Array (String × String)) := none
   headerExtras : HeaderExtras := {}
@@ -740,7 +690,7 @@ private def renderProofTitleRow (shell : InformalBlockShell) (proofOf : String) 
   html%{
     <div class="bp_heading_title_row">
       <span class={captionClass} title={shell.labelText}>
-        Proof<span class="bp_proof_of">{.text s!" of {proofOf}"}</span>.
+        {.text shell.heading.caption}<span class="bp_proof_of">{.text s!" of {proofOf}"}</span>.
       </span>
     </div>
   }
@@ -748,7 +698,7 @@ private def renderProofTitleRow (shell : InformalBlockShell) (proofOf : String) 
 private def renderShellTitleRow (shell : InformalBlockShell) : Verso.Output.Html :=
   let titleRow := match shell.proofOf? with
     | some proofOf => renderProofTitleRow shell proofOf
-    | none => renderBlockTitleRow shell.style shell.labelText shell.numberText shell.captionText
+    | none => renderBlockTitleRow shell.style shell.labelText shell.heading
   match shell.titleRowAttrs? with
   | some attrs => .element "a" attrs titleRow
   | none => titleRow
@@ -814,8 +764,7 @@ def renderInformalBlockHtml (data : BlockData) (ctx : InformalBlockRenderContext
     {
       style
       labelText
-      numberText := ctx.numberText
-      captionText := ctx.captionText?.getD style.kindText
+      heading := ctx.heading
       attrs := ctx.attrs
       titleRowAttrs? := ctx.titleRowAttrs?
       headerExtras

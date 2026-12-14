@@ -99,35 +99,41 @@ def traversalPreviewCandidateKey?
     (facet? : Option PreviewCache.Facet := none) : Option PreviewKey :=
   (traversalPreviewCandidateKeys s label facet?)[0]?
 
-private def selection? (env : Environment) (label : Name)
+private def selection? (env : Environment) (label : Name) (facet? : Option PreviewCache.Facet)
     (resolveDocstring : SourceData.SourceSelection → Option (Array ManualBlock))
     (unverified : Bool := false) : Option Selection := do
   let node ← (informalExt.getState env).inventory.get? label
   let (facet, (blocks, docstring)) ← PreviewCache.Facet.select? fun facet => do
-    let (blocks, docstring) ← match facet with
-      | .proof => (node.authoredProseView `proof).map fun body => (body.blocks, false)
-      | .statement =>
-        if node.hasAuthoredStatementBody then
-          (node.authoredProseView `statement).map fun body => (body.blocks, false)
-        else do
-          let source ← node.defaultAdoptedStatement? <|> node.ownDocstringStatement?
-          let blocks ← resolveDocstring source
-          return (blocks, true)
+    guard (facet?.all (· == facet))
+    -- Resolve ambiguity before considering a docstring. A missing default
+    -- can mean competing editions, even when a direct docstring exists.
+    let source ← node.defaultCuratedSource? (match facet with
+      | .statement => `statement
+      | .proof => `proof)
+    let (blocks, docstring) ← match source.payload with
+      | .prose body => some (body.blocks, false)
+      | .ownDocstring _ | .attachedDocstring _ => (·, true) <$> resolveDocstring source
+      | _ => none
     guard (!blocks.isEmpty)
     return (blocks, docstring)
   return { Selection.ofBlocks label facet blocks with unverifiedDocstring := docstring && unverified }
 
-/-- Failed capture permits a display-only preview of an attributed own docstring. -/
-def environmentSelection? (env : Environment) (label : Name) : Option Selection :=
-  selection? env label (unverified := true) fun source => do
+/-- Failed capture permits a display-only preview of an attributed own docstring.
+An explicit facet never falls back to another facet. -/
+def environmentSelection? (env : Environment) (label : Name)
+    (facet? : Option PreviewCache.Facet := none) : Option Selection :=
+  selection? env label facet? (unverified := true) fun source => do
     let owner ← source.ownDocstring
     let doc ← (Docstring.directCompiled env owner.canonical).toOption
     guard (Docstring.isNonEmpty doc && Realizations.docstringFormat (Docstring.format doc) == source.format)
     return Docstring.manualBlocks doc
 
+/-- Select a verified preview for one facet, or prefer statement then proof
+when no facet is requested. -/
 def capturedSelection? (env : Environment) (label : Name)
-    (snapshot : Realizations.Capture.Snapshot) : Option Selection :=
-  selection? env label fun source =>
+    (snapshot : Realizations.Capture.Snapshot) (facet? : Option PreviewCache.Facet := none) :
+    Option Selection :=
+  selection? env label facet? fun source =>
     (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).map (·.blocks)
 
 def renderBlocksHtml (blocks? : Option (Array ManualBlock))
