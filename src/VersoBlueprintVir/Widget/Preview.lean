@@ -127,7 +127,6 @@ private def documentCss := r#"
 }
 .vbp-document-body > fieldset { border:0; margin:0; padding:0; min-inline-size:0; }
 .vbp-document-body [tabindex]:focus-visible { outline:2px solid var(--vscode-focusBorder, currentColor); }
-.vbp-checking { font-weight:normal; color:var(--vscode-descriptionForeground, inherit); }
 .vbp-document-body .vbp-current {
   outline:1px solid var(--vscode-focusBorder, currentColor); outline-offset:2px;
   background:var(--vscode-editor-rangeHighlightBackground, transparent);

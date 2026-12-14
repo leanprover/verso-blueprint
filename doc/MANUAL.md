@@ -2393,7 +2393,8 @@ prefixes with document-order block counts.
 ## Editor Infoview Graph
 
 Importing `VersoBlueprint` registers a single collapsible Blueprint panel
-in the Lean Infoview. In a `#doc (Manual)` chapter with graph nodes, choose
+in the Lean Infoview. In a `#doc (Manual)` chapter with graph nodes, notes
+or warnings, choose
 **Preview** to read the chapter or **Graph** to explore dependencies. Preview
 opens first. The Infoview remembers your tab and whether you collapsed the
 panel across file switches. With a tab focused, use ← or → to switch tabs,
@@ -2407,8 +2408,10 @@ center on the focused node. Click a node with a live or generated source
 location to reveal its source in the editor. If the node belongs to this file
 and its block is in the current chapter, the panel also switches to Preview
 and focuses the block. You can maximize the graph or
-collapse it to release the graph display. While collapsed, the panel defers
-graph requests and hides the node count. Reopening it shows the current view.
+collapse it to release the graph display. A collapsed panel hides the node
+count and skips graph rendering. In ordinary Lean files it checks for graph
+content after edits so the panel can appear or disappear without reopening
+the file. A chapter without graph content shows just the preview.
 
 The graph follows the VS Code color theme, including both high-contrast
 themes. Switching themes recolors the current view without requesting a new
@@ -2452,7 +2455,8 @@ after changing the Blueprint. When the generated site contains zero or multiple
 from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If the
 manifest is missing, a note explains how to supplement the live nodes.
 Unreadable data produces a warning and leaves the live graph available.
-The panel stays hidden when there are no nodes, notes, or warnings.
+In ordinary Lean files the panel stays hidden when there are no nodes,
+notes, warnings or statement to show.
 
 ## Statement Preview
 
@@ -2503,7 +2507,8 @@ It respects `verso.blueprint.foldProofBlocks`. An adjacent proof is headed
 **Proof**. A detached proof names its target. The site build supplies final
 numbering and expands build-time content such as summaries and bibliographies.
 
-The previous page stays visible while Lean checks edits. Source navigation
+The previous page stays in place while Lean checks edits. Longer checks show
+a status in the panel heading. Source navigation
 resumes once the page and cursor refer to the same version of the file.
 If Lean recovers a partial page,
 the Infoview warns that content may be incomplete. Moving back to a marked

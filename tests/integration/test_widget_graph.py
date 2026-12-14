@@ -1,5 +1,6 @@
 """Replay editor events against the generated graph host in the VIR Client job."""
 import subprocess
+from functools import cache
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -8,14 +9,22 @@ from playwright.sync_api import expect
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_widget_graph(page):
-    script = subprocess.check_output(
+@cache
+def widget_script():
+    return subprocess.check_output(
         ["node", "tests/widget_graph_fixture.mjs"],
         cwd=ROOT, text=True,
     )
+
+
+def mount_widget(page):
     page.route("http://localhost/**", lambda route: route.fulfill(body="<main></main>", content_type="text/html"))
     page.goto("http://localhost/")
-    page.add_script_tag(content=script)
+    page.add_script_tag(content=widget_script())
+
+
+def test_widget_graph(page):
+    mount_widget(page)
     run = page.evaluate
     graph = page.locator("#graph")
     chip = page.locator(".vbp-live-graph-focus")
@@ -244,7 +253,9 @@ def test_widget_graph(page):
       return port.scrollTop;
     }""")
     assert offset > 100
+    top = doc.bounding_box()["y"]
     run("ide.change(7)")
+    assert abs(doc.bounding_box()["y"] - top) <= 1
     expect(doc).to_be_focused()
     expect(doc.get_by_role("button", name="Example.«sum.even» — Proved")).to_be_disabled()
     before = run("ide.jumps")
@@ -259,16 +270,18 @@ def test_widget_graph(page):
 
     # Insert two lines before the same proof. The new cursor points at the
     # inclusion in the old map until the delayed page catches up.
+    top = doc.bounding_box()["y"]
     run("ide.holdDocument = true; ide.sourceOffset = 2; ide.change(8)")
     run("ide.move(26)")
     run("ide.progress(8, [])")
     page.wait_for_function("() => typeof ide.resumeDocument === 'function'")
-    expect(page.locator(".vbp-checking")).to_be_visible()
+    expect(panel.get_by_text("Checking…")).to_be_visible()
+    assert abs(doc.bounding_box()["y"] - top) <= 1
     expect(current).to_have_count(0)
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
     run("ide.resumeDocument()")
     expect(proof).to_have_attribute("aria-current", "location")
-    expect(page.locator(".vbp-checking")).to_have_count(0)
+    expect(panel.get_by_text("Checking…")).to_have_count(0)
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
 
     # A cursor move on Graph must scroll the newly visible document on return.
@@ -319,3 +332,52 @@ def test_widget_graph(page):
     run("ide.enabled = false; ide.move(28)")
     expect(doc).to_have_count(0)
     expect(panel).to_have_count(0)
+
+
+def test_saved_graph_and_cold_link(page):
+    mount_widget(page)
+    run = page.evaluate
+    run('sessionStorage.setItem("vbp.tab", "graph"); ide.hold = true; ide.manual = true; ide.move(22)')
+    panel = page.locator(".vbp-live-graph-panel")
+    graph = page.locator("#graph")
+    expect(panel).to_have_attribute("aria-busy", "true")
+    expect(panel.get_by_text("Loading graph…")).to_be_visible()
+    assert run("[ide.requests, ide.documents]") == [1, 0]
+    run("ide.hold = false; ide.finish()")
+    expect(graph).to_be_visible()
+    page.add_style_tag(content=""":root {--vscode-button-foreground:white;
+      --vscode-button-background:#005fb8;--vscode-list-hoverBackground:#f2f2f2}""")
+    selected = page.get_by_role("tab", name="Graph")
+    selected.hover()
+    expect(selected).to_have_css("background-color", "rgb(0, 95, 184)")
+    run("ide.change(2)")
+    run("ide.progress(2, [])")
+    expect(graph).to_have_text("graph 2")
+    assert run("[ide.documents, ide.previewBundles]") == [0, 0]
+    run("ide.holdDocument = true")
+    graph.click()
+    page.wait_for_function("() => typeof ide.resumeDocument === 'function'")
+    run("ide.change(3)")
+    run("ide.progress(3, [])")
+    run("ide.holdDocument = false; ide.resumeDocument()")
+    expect(graph).to_have_text("graph 3")
+    expect(selected).to_have_attribute("aria-selected", "true")
+    graph.click()
+    expect(page.locator(".vbp-card-statement")).to_be_focused()
+    assert run("[ide.documents, ide.jumps]") == [2, 2]
+
+
+def test_collapsed_availability(page):
+    mount_widget(page)
+    run = page.evaluate
+    run('sessionStorage.setItem("vbp.panel", "closed"); ide.empty = true; ide.move(1)')
+    panel = page.locator(".vbp-live-graph-panel")
+    expect(panel).to_have_count(0)
+    run("ide.empty = false; ide.change(2)")
+    run("ide.progress(2, [])")
+    expect(panel).to_be_visible()
+    run("ide.move(2)")
+    run("ide.empty = true; ide.change(3)")
+    run("ide.progress(3, [])")
+    expect(panel).to_have_count(0)
+    assert run("[ide.probes, ide.requests, ide.bundles]") == [3, 0, 0]

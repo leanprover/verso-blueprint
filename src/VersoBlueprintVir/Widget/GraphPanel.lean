@@ -301,7 +301,7 @@ private def renderGraphLegend : ReactM Node := do
     </details>
   }
 
-/-- Native React `FunctionComponent` rendering the full `BlueprintGraph` Infoview panel. -/
+/-- Render the graph controls and content inside the host's Blueprint panel. -/
 def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let panelIdKey ← js#"panelId"
   let busyKey ← js#"busy"

@@ -60,6 +60,7 @@ function measureTheme() {
 const state = {
   version: 1, label: "seed", enabled: true, removed: false, hold: false,
   documents: 0, statements: 0, previewBundles: 0, cursors: 0, requests: 0, bundles: 0, jumps: 0, aborts: 0,
+  probes: 0,
 };
 const session = {
   async call(method, params, { abortSignal }) {
@@ -92,6 +93,9 @@ const session = {
           targets: [[uri, { line: 42 }]], source: ["file:///Other.lean", { line: 4 }], prelude: "",
         };
       }
+      case "availability":
+        state.probes++;
+        return { docVersion: version, hasGraph: !state.empty || state.warningOnly };
       case "graphView": {
         state.requests++;
         if (state.disableDuringRequest) {
