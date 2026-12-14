@@ -97,8 +97,8 @@ Work:
    source metadata and hover data. Consume the same content in VIR and
    native grafts. Retire the HTML file and its readers, writers and checks
    together once all consumers have moved.
-8. extend the working widget SSR and hydration test to one complete Blueprint
-   block, using the same Cast component on the server and in the browser. Check readable HTML without
+8. extend the theorem and proof SSR and hydration test to one complete site
+   block using the shared Cast component. Check readable HTML without
    JavaScript, stable links and identifiers, math, declaration hovers and
    hydration. Compare build time, bytes and first interaction with today's
    output before extending this to pages and slides. See the

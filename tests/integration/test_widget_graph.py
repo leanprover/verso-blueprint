@@ -117,7 +117,7 @@ def test_widget_graph(page):
     # The first preview acquires the Cast program shared by both views.
     assert run("[ide.statements, ide.previewBundles]") == [0, 0]
     run("ide.enabled = true; ide.label = 'sum_even'; ide.declaration = 'Example.«sum.even»'; ide.move(11)")
-    statement = page.get_by_role("region", name="Statement Preview")
+    statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
     expect(statement).to_contain_text("A sum in")
     expect(statement.locator("math")).to_have_count(1)
     page.set_viewport_size({"width": 280, "height": 800})
@@ -136,6 +136,8 @@ def test_widget_graph(page):
     page.wait_for_function("() => typeof ide.resumeStatement === 'function'")
     run("ide.remote = true; ide.resumeStatement()")
     statement.get_by_role("button", name="Open statement").click()
+    expect(statement.locator("header strong")).to_have_text("Lemma sum_even")
+    expect(statement.locator("header code")).to_have_count(0)
     assert run("ide.lastTarget.uri") == "file:///Other.lean"
     run("ide.declaration = null; ide.label = null; ide.move(14)")
     expect(statement).to_have_count(0)
@@ -248,7 +250,7 @@ def test_widget_graph(page):
     expect(panel).to_have_count(0)
 
 
-def test_statement_ssr_and_hydration(page):
+def test_statement_ssr_and_hydration(page, browser):
     """The typed statement produces usable HTML before the browser opens VIR."""
     fixture = json.loads(subprocess.check_output(
         ["node", "tests/integration/render_statement.mjs"], cwd=ROOT, text=True,
@@ -256,13 +258,37 @@ def test_statement_ssr_and_hydration(page):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    html = f'<!doctype html><meta charset="utf-8"><main>{fixture["html"]}</main>'
+
+    def check_static_facets(view):
+        theorem = view.get_by_role("region", name="Theorem 2 zero_add", exact=True)
+        proof = view.get_by_role("region", name="Proof of Theorem 2 zero_add", exact=True)
+        expect(theorem).to_contain_text("For every natural number")
+        expect(theorem.locator("math")).to_have_count(2)
+        expect(theorem.locator(".decl")).to_have_text("✓ Nat.zero_add")
+        expect(theorem.get_by_role("img", name="complete: the Lean code checks")).to_have_count(1)
+        expect(theorem.get_by_role("button")).to_have_count(0)
+        expect(proof).to_contain_text("Induct on the argument")
+        expect(proof.locator(".decl")).to_have_count(0)
+        reference = proof.locator('[data-bp-preview-label="neutral_element"]')
+        expect(reference).to_have_text("neutral element")
+        expect(view.locator('style[data-precedence^="vbp-statement-"]')).to_have_count(1)
+        return reference
+
+    # The server output must stand on its own if the runtime never loads.
+    with browser.new_context(java_script_enabled=False) as context:
+        static = context.new_page()
+        static.set_content(html)
+        check_static_facets(static)
+
     # Localhost gives the VIR loader a secure context for resource checks.
-    page.route("http://localhost/", lambda route: route.fulfill(
-        body=f'<!doctype html><meta charset="utf-8"><main>{fixture["html"]}</main>',
-        content_type="text/html",
-    ))
+    page.route("http://localhost/", lambda route: route.fulfill(body=html, content_type="text/html"))
     page.goto("http://localhost/")
-    statement = page.locator("main .vbp-statement")
+    # The first panel comes from the editor fixture. The remaining pair comes
+    # directly from Manual traversal with the same label and different facets.
+    statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
+    reference = check_static_facets(page)
+    original_ref = reference.element_handle()
     expect(statement).to_contain_text("A sum in")
     expect(statement.locator("math")).to_have_count(1)
     button = statement.get_by_role("button")
@@ -274,6 +300,8 @@ def test_statement_ssr_and_hydration(page):
         button.click()
         page.wait_for_function("window.revealed === '0'")
         assert original.evaluate("node => node === document.querySelector('main button')")
+        assert original_ref.evaluate("node => node.isConnected")
+        check_static_facets(page)
         assert page.evaluate("window.recovery") is None
     finally:
         page.evaluate("window.release()")
