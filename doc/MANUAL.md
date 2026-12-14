@@ -214,8 +214,8 @@ made one `-`, and no `-` at either end, such as `formalization-statement` for a
 generated `formalization (statement)` link. A name with none of those characters
 gets `link`, and slugs two links share are numbered `-2`, `-3`….
 
-When a node has realizations in another formal language, the heading's Lean mark
-counts them (`✓ L∃∀N +1`). Its preview names the Lean parts, each opening its
+When a node has realizations in another language, such as Rocq code or a captured
+reader's statement, the heading's Lean mark counts them (`✓ L∃∀N +1`). Its preview names the Lean parts, each opening its
 popup, then says what the "+1" is under "Also on this card": each other language
 with its status and three buttons. "Show" shows that language in place of the Lean
 code; "Side by side" keeps Lean in a first column and shows it in a second, on a
