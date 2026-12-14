@@ -283,6 +283,19 @@ scripts/lean-low-priority lake build VersoBlueprintTests.BlueprintWidget
 ./scripts/check-widget-vscode.sh
 ```
 
+For changes to chapter navigation, check that the initial Preview appears
+before the harness selects Split. Clicking the graph node should select the
+definition in both the editor and the chapter while keeping the graph visible.
+Repeat with a wider Infoview to check that the views fit side by side.
+
+```bash
+scripts/lean-low-priority lake build VersoBlueprintTests.BlueprintWidgetDocument
+./scripts/check-widget-vscode.sh --split --infoview-width 315 --theme light \
+  --file tests/VersoBlueprintTests/BlueprintWidgetDocument.lean --line 14 \
+  --expect-node gcd --click-node gcd --expect-jump-line 20-21 \
+  --expect-preview-label gcd --no-check-hops
+```
+
 The harness runs VS Code in an isolated temporary profile via
 `scripts/with-blueprint-lake-cache` in the target `--workspace` so `lake serve`
 reuses the worktree's shared artifact cache instead of reporting out-of-date

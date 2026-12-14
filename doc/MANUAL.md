@@ -2393,11 +2393,13 @@ prefixes with document-order block counts.
 ## Editor Infoview Graph
 
 Importing `VersoBlueprint` registers a single collapsible Blueprint panel
-in the Lean Infoview. In a `#doc (Manual)` chapter with graph nodes, notes
-or warnings, choose
-**Preview** to read the chapter or **Graph** to explore dependencies. Preview
-opens first. The Infoview remembers your tab and whether you collapsed the
-panel across file switches. With a tab focused, use ← or → to switch tabs,
+in the Lean Infoview. A `#doc (Manual)` chapter opens in **Preview**. When
+there are graph nodes, notes or warnings, you can also choose **Graph** to
+explore dependencies or **Split** to keep both views visible. Split puts the
+graph below the chapter in a narrow Infoview and beside it in a wide one.
+
+The Infoview remembers the selected view and whether you collapsed the panel
+across file switches. With the selector focused, use ← or → to change views,
 Home to select Preview, or End to select Graph. In ordinary Lean files a
 statement and its graph appear together.
 
@@ -2406,9 +2408,10 @@ block or a declaration marked with `@[blueprint]` highlights the corresponding
 node. Small graphs fit the whole neighborhood in the panel. Larger graphs
 center on the focused node. Click a node with a live or generated source
 location to reveal its source in the editor. If the node belongs to this file
-and its block is in the current chapter, the panel also switches to Preview
-and focuses the block. You can maximize the graph or
-collapse it to release the graph display. A collapsed panel hides the node
+and its block is in the current chapter, the panel also focuses the block.
+Graph switches to Preview for this jump. Split keeps both views visible.
+You can maximize the graph or collapse the panel to release the graph
+display. A collapsed panel hides the node
 count and skips graph rendering. In ordinary Lean files it checks for graph
 content after edits so the panel can appear or disappear without reopening
 the file. A chapter without graph content shows just the preview.
@@ -2494,7 +2497,7 @@ the graph focused.
 
 Move into a `#doc (Manual)` chapter to read the whole page in the Lean
 Infoview. The preview follows the cursor through headings and blocks.
-Switching to Graph and back keeps expanded proofs open.
+Switching between Preview, Split and Graph keeps expanded proofs open.
 Double-click a paragraph or heading to jump back to its source. With keyboard
 focus in the preview, use the up and down arrow keys to select a block and
 press Enter to jump. For nested content the jump selects the enclosing

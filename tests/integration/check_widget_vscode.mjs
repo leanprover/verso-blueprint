@@ -51,6 +51,7 @@ Options:
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
   --expect-jump-tab FILENAME     Assert clicking --click-node opens/switches to editor tab FILENAME
   --expect-preview-label LABEL   Assert a local graph click returns to the matching preview block
+  --split                        Exercise Split and keep both chapter and graph visible
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
   --allow-warnings               Allow Infoview warning banners (fail by default)
   --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
@@ -145,6 +146,7 @@ export function parseArgs(argv) {
     expectJumpLine: null,
     expectJumpTab: null,
     expectPreviewLabel: null,
+    split: false,
     checkHops: true,
     noCheckHopsExplicit: false,
     allowWarnings: false,
@@ -202,6 +204,9 @@ export function parseArgs(argv) {
         break;
       case "--expect-preview-label":
         opts.expectPreviewLabel = nextValue(i++, arg);
+        break;
+      case "--split":
+        opts.split = true;
         break;
       case "--no-check-hops":
         opts.checkHops = false;
@@ -262,6 +267,7 @@ export function parseArgs(argv) {
     if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
     if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
     if (opts.expectPreviewLabel !== null) forbidden.push("--expect-preview-label");
+    if (opts.split) forbidden.push("--split");
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
     if (opts.screenshot !== null) forbidden.push("--screenshot");
@@ -1020,6 +1026,8 @@ export async function main(argv = process.argv.slice(2)) {
 
     let context = null;
     let lastInfoviewSnapshot = null;
+    let initialView = null;
+    const graphMode = opts.split ? "split" : "graph";
     let lastProgressLog = performance.now();
 
     while (remainingMs(deadlineMs) > 0) {
@@ -1056,11 +1064,15 @@ export async function main(argv = process.argv.slice(2)) {
                   const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
                   const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
                   const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
-                  document.querySelector('[data-vbp-tab="graph"][aria-selected="false"]')?.click();
+                  const mode = document.querySelector('.vbp-modes input:checked')?.value;
+                  const preview = document.querySelector('.vbp-document-body');
+                  if (mode === "preview" && preview?.clientHeight) {
+                    document.querySelector('.vbp-modes input[value="${graphMode}"]').click();
+                  }
                   const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
                     text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
                     text.includes('Imports are out of date');
-                  return { hasInfoview, hasPanel, nodes, warnings, snippet: text.slice(0, 600) };
+                  return { hasInfoview, hasPanel, nodes, warnings, mode, snippet: text.slice(0, 600) };
                 })()`,
                 id,
                 probeBudget
@@ -1068,6 +1080,7 @@ export async function main(argv = process.argv.slice(2)) {
               .catch(() => null);
 
             if (probe && probe.hasInfoview) {
+              initialView ??= probe.mode;
               lastInfoviewSnapshot = {
                 probe,
                 console: [...client.console],
@@ -1108,8 +1121,21 @@ export async function main(argv = process.argv.slice(2)) {
       throw new Error("Connected to Infoview widget, but VS Code workbench CDP target is unavailable");
     }
 
+    if (initialView || opts.split) assert.equal(initialView, "preview", "fresh chapters open in Preview");
+
     // Optionally resize the Lean InfoView editor group via its vertical split sash.
     if (opts.infoviewWidth !== null) {
+      // The Explorer and the source editor otherwise leave too little room
+      // for two side-by-side panes in the headless workbench.
+      if (opts.infoviewWidth >= 600 && await workbench.eval(
+        'Boolean(document.querySelector(".part.sidebar")?.clientWidth)')) {
+        for (const type of ["keyDown", "keyUp"]) {
+          await workbench.send("Input.dispatchKeyEvent", {
+            type, key: "b", code: "KeyB", windowsVirtualKeyCode: 66, modifiers: 2,
+          });
+        }
+        await sleep(500);
+      }
       const locateInfoviewSash = () =>
         workbench.eval(
           `(() => {
@@ -1450,7 +1476,7 @@ export async function main(argv = process.argv.slice(2)) {
       await sleep(1500);
       if (opts.expectPreviewLabel !== null) {
         const label = await infoview.eval(`(() => {
-          if (!document.querySelector('[data-vbp-tab="preview"][aria-selected="true"]')) return null;
+          if (document.querySelector('.vbp-modes input:checked')?.value !== "${opts.split ? "split" : "preview"}") return null;
           const current = document.querySelector('.vbp-document [aria-current="location"]');
           return current?.dataset.bpLabel ?? current?.querySelector('[data-bp-label]')?.dataset.bpLabel ?? null;
         })()`, context);
@@ -1464,7 +1490,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
 
     // A local graph click may have selected the rendered statement.
-    await infoview.eval(`document.querySelector('[data-vbp-tab="graph"][aria-selected="false"]')?.click()`, context);
+    if (!opts.split) {
+      await infoview.eval(`document.querySelector('.vbp-modes input[value="graph"]:not(:checked)')?.click()`, context);
+    }
     let finalState = await readGraphState();
     const paintDeadline = performance.now() + 10000;
     while (!hasRenderedCount(finalState) && performance.now() < paintDeadline) {
@@ -1489,8 +1517,19 @@ export async function main(argv = process.argv.slice(2)) {
       checkFit(expanded);
     }
     assert.deepEqual(finalState.errorTexts, [], "expected zero widget error messages at end of run");
-    if (opts.expectPreviewLabel !== null) {
-      await infoview.eval(`document.querySelector('[data-vbp-tab="preview"]').click()`, context);
+    if (opts.split) {
+      const layout = await infoview.eval(`(() => {
+        const panes = document.querySelector(".vbp-split");
+        if (!panes) return null;
+        const [preview, graph] = [...panes.children].map(node => node.getBoundingClientRect());
+        return { visible: preview.height > 0 && graph.height > 0, stacked: graph.top >= preview.bottom,
+          width: panes.clientWidth, overflow: panes.scrollWidth - panes.clientWidth };
+      })()`, context);
+      assert.ok(layout?.visible && layout.overflow <= 1, JSON.stringify(layout));
+      log("Split layout:", layout);
+      if (opts.theme) await infoview.eval(`document.querySelector('.vbp-live-graph-legend summary').click()`, context);
+    } else if (opts.expectPreviewLabel !== null) {
+      await infoview.eval(`document.querySelector('.vbp-modes input[value="preview"]').click()`, context);
       await sleep(250);
     }
     assertLauncherRunning(launcher.state, "final assertions");

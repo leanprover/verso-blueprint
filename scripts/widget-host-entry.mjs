@@ -201,7 +201,7 @@ function RuntimePanel({ session, preview, pos, ...props }) {
     });
     return () => ac.abort();
   }, [attempt, preview]);
-  if (!runtime) return e(Loading, { graph: !preview });
+  if (!runtime) return preview === statementPreview ? null : e(Loading, { graph: !preview });
   if (runtime.error) return e(Failure, {
     error: runtime.error, retry, title: preview?.title,
   });
@@ -241,7 +241,11 @@ function useGraph({ session, editor, state, refresh, onRefresh }, open, link) {
   }, [editor, locations, busy, link]);
 
   if (error) return { body: e(Failure, { error, retry: onRefresh }) };
-  if (!view?.panel) return { busy, empty: Boolean(view), loading: !view, body: !view && open && e(Loading, { graph: true }) };
+  if (!view?.panel) {
+    // A probe after a plain-file edit can supersede an earlier empty graph.
+    const empty = Boolean(view && (cursor.manual || view.docVersion === cursor.version));
+    return { busy, empty, loading: !empty, body: !empty && open && e(Loading, { graph: true }) };
+  }
   const { panel, dot } = view;
   // All has no seed. It can still highlight a cursor from the displayed version.
   const focused = !busy && (hops !== null || cursor.focusVersion === view.docVersion);
@@ -254,7 +258,7 @@ function useGraph({ session, editor, state, refresh, onRefresh }, open, link) {
     centerOnVertex: focused ? toDotDecodedKey(cursor.focus) : null,
     attributer, onClickNode, GraphvizDisplay, Maximizable,
   }));
-  return { body, busy, count: view.count };
+  return { body, busy, count: view.count, stale: view.docVersion !== cursor.version };
 }
 
 const MathContext = React.createContext(null);
@@ -429,7 +433,7 @@ function PreviewView({ session, editor, state, onRefresh, pos, preview, reply, v
   const { cursor, processing } = state;
   const { view, error, busy } = reply;
   if (error) return e(Failure, { error, retry: onRefresh, title: preview.title });
-  if (!view?.panel) return visible && busy ? e(Loading) : null;
+  if (!view?.panel) return visible && busy && preview === documentPreview ? e(Loading) : null;
   return e(PanelBoundary, { title: preview.title },
     e(RuntimePanel, { session, preview, editor, view, busy, visible, target, onTarget, pos: { ...pos, ...cursor.pos },
       checking: processing || view.docVersion !== cursor.version }));
@@ -441,16 +445,25 @@ const panelCss = `
 .vbp-status { font-weight:normal; color:var(--vscode-descriptionForeground, inherit) }
 .vbp-live-graph-summary .vbp-status { float:right; max-width:42%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .vbp-loading { min-height:6rem }
-.vbp-tabs { display: flex; padding: 2px; gap: 2px; margin-block: .35rem .55rem;
-  background: var(--vscode-editor-background); border-radius: .35rem;
-  border: 1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,currentColor)) }
-.vbp-tabs button { flex: 1; padding: .25rem; font: inherit; color: inherit; background: transparent;
-  cursor: pointer; border: 1px solid transparent; border-radius: .25rem }
-.vbp-tabs button:not([aria-selected=true]):hover { background: var(--vscode-list-hoverBackground) }
-.vbp-tabs [aria-selected=true] { color: var(--vscode-button-foreground,white);
-  background: var(--vscode-button-background,#005fb8); border-color: var(--vscode-contrastActiveBorder,transparent) }
-.vbp-tabs button:focus-visible, .vbp-document [data-bp-label]:focus {
-  outline: 2px solid var(--vscode-focusBorder,currentColor); outline-offset: 1px }
+.vbp-modes { display:flex; padding:2px; gap:2px; margin-block:.35rem .55rem;
+  background:var(--vscode-editor-background); border-radius:.35rem;
+  border:1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,currentColor)) }
+.vbp-modes label { flex:1; position:relative; text-align:center; min-width:0 }
+.vbp-modes input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0 }
+.vbp-modes span { display:block; padding:.25rem .1rem; border:1px solid transparent; border-radius:.25rem }
+.vbp-modes input:not(:checked):hover + span { background:var(--vscode-list-hoverBackground) }
+.vbp-modes input:checked + span { color:var(--vscode-button-foreground,white);
+  background:var(--vscode-button-background,#005fb8); border-color:var(--vscode-contrastActiveBorder,transparent) }
+.vbp-modes input:focus-visible + span, .vbp-document [data-bp-label]:focus {
+  outline:2px solid var(--vscode-focusBorder,currentColor); outline-offset:1px }
+.vbp-panes > div { min-width:0 }
+.vbp-panes.vbp-split { display:grid; gap:.5rem; align-items:start;
+  container: vbp-split / inline-size;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%, 310px), 1fr)) }
+@container vbp-split (width < calc(620px + .5rem)) {
+  .vbp-split .vbp-document-body { max-height:max(9rem, 33vh) }
+  .vbp-split .vbp-live-graph > div { max-height:max(9rem, 35vh) }
+}
 `;
 
 // Store only UI preferences in this Infoview. Never carry a target or a
@@ -466,55 +479,62 @@ function usePreference(key, fallback) {
   return [value, update];
 }
 
-function Tabs({ id, selected, select }) {
+const modes = { preview: "Preview", split: "Split", graph: "Graph" };
+
+function ViewSelector({ selected, select }) {
+  const name = React.useId();
+  // Native radio buttons give a single tab stop and cyclic arrow navigation.
   function onKeyDown(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    let next;
-    switch (event.key) {
-      case "Home": next = "preview"; break;
-      case "End": next = "graph"; break;
-      case "ArrowLeft":
-      case "ArrowRight": next = selected === "graph" ? "preview" : "graph"; break;
-      default: return;
-    }
+    if (event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
-    select(next);
-    event.currentTarget.querySelector("[data-vbp-tab=" + next + "]").focus();
+    const options = event.currentTarget.querySelectorAll("input");
+    const option = event.key === "Home" ? options[0] : options[options.length - 1];
+    option.focus();
+    option.click();
   }
-  return e("div", { className: "vbp-tabs", role: "tablist", "aria-label": "Blueprint", onKeyDown },
-    ["preview", "graph"].map(name => e("button", {
-      type: "button", role: "tab", key: name, id: id + "-tab-" + name, "data-vbp-tab": name,
-      "aria-controls": id + "-" + name, "aria-selected": selected === name,
-      tabIndex: selected === name ? 0 : -1, onClick: () => select(name),
-    }, name === "preview" ? "Preview" : "Graph")));
+  return e("div", { className: "vbp-modes", role: "radiogroup", "aria-label": "Blueprint view", onKeyDown },
+    Object.entries(modes).map(([value, title]) => e("label", { key: value },
+      e("input", { type: "radio", name, value, checked: selected === value, onChange: () => select(value) }),
+      e("span", null, title))));
+}
+
+// A jump may move the editor before the chapter arrives. Accept its own
+// selection, but never let a late page override a subsequent cursor move.
+function currentTarget(pending, cursor) {
+  if (!pending || pending.version !== cursor.version) return null;
+  const { start, end } = pending.range;
+  if (cursor.pos === pending.origin ||
+      (comparePos(start, cursor.pos) <= 0 && comparePos(cursor.pos, end) <= 0)) return pending;
+  return null;
 }
 
 function BlueprintPanel(props) {
   const { state, pos, session, refresh } = props;
   const { manual, declaration, version } = state.cursor;
   const preview = manual ? documentPreview : declaration ? statementPreview : null;
-  const id = React.useId();
   const [disclosure, setDisclosure] = usePreference("vbp.panel", "open");
-  const [tab, select] = usePreference("vbp.tab", "preview");
+  const [savedMode, select] = usePreference("vbp.view", "preview");
+  const mode = Object.hasOwn(modes, savedMode) ? savedMode : "preview";
   const open = disclosure === "open";
   const [pending, setPending] = React.useState(null);
-  const target = manual && open && pending?.version === version ? pending : null;
+  const target = manual && open ? currentTarget(pending, state.cursor) : null;
   const link = React.useCallback(location => {
-    setPending(manual && location.uri === pos.uri ? { ...location, version } : null);
-  }, [manual, pos.uri, version]);
+    setPending(manual && location.uri === pos.uri ? { ...location, version, origin: state.cursor.pos } : null);
+  }, [manual, pos.uri, version, state.cursor.pos]);
 
-  // A saved Graph selection must not wait for chapter rendering. If the
-  // graph is empty, the document is the only available view.
-  const wantGraph = !manual || tab === "graph";
+  // A saved Graph selection must not wait for chapter rendering. Split starts
+  // both projections together. An empty graph falls back to the chapter.
+  const wantGraph = !manual || mode !== "preview";
   const graph = useGraph(props, open && wantGraph, link);
   const availability = useProjection(session, state, !manual && !open && !state.processing,
     availabilityRPC, {}, [refresh]);
-  const showPreview = !manual || !wantGraph || Boolean(graph.empty);
+  const showPreview = !manual || mode !== "graph" || Boolean(graph.empty);
   const showGraph = wantGraph && !graph.empty;
   const identity = manual ? [refresh] : [declaration, state.cursor.focus, refresh];
   const reply = useProjection(session, state,
     Boolean(preview && open && !state.processing && (showPreview || target)), preview?.rpc, {}, identity);
-  const tabs = manual && (wantGraph ? !graph.empty : Boolean(reply.view?.hasGraph || reply.error));
+  const hasChoice = manual && (wantGraph ? !graph.empty : Boolean(reply.view?.hasGraph || reply.error));
   const onTarget = React.useCallback(found => {
     if (found && !showPreview) select("preview");
     else setPending(null);
@@ -524,16 +544,13 @@ function BlueprintPanel(props) {
   }, [target, reply.error]);
 
   if (!manual) {
-    const available = availability.view?.hasGraph ?? Boolean(graph.body);
-    if (!open && !available && !availability.error) return null;
-    if (open && !reply.view?.panel && !reply.error && (!graph.body || graph.loading)) return null;
+    // Keep the summary mounted (and focused) across the handoff from the
+    // collapsed availability probe to the first full graph request.
+    const probed = availability.view?.hasGraph ?? Boolean(availability.error);
+    const hasGraph = graph.loading || (!open && availability.view) ? probed : Boolean(graph.body);
+    if (!hasGraph && !(open && (reply.view?.panel || reply.error))) return null;
   }
-  function pane(name, visible, children) {
-    return e("div", { hidden: !visible, id: id + "-" + name,
-      role: tabs ? "tabpanel" : undefined, "aria-labelledby": tabs ? id + "-tab-" + name : undefined,
-    }, children);
-  }
-  const checking = open && (state.processing ||
+  const checking = open && (state.processing || (showGraph && graph.stale) ||
     (showPreview && reply.view && reply.view.docVersion !== version));
   // The document stays mounted to preserve proof folds and selection.
   // Graphviz must only measure a visible container.
@@ -543,15 +560,17 @@ function BlueprintPanel(props) {
       if (event.target === event.currentTarget) setDisclosure(event.target.open ? "open" : "closed");
     },
   },
-    e("summary", { className: "vbp-live-graph-summary" }, "Blueprint",
+    e("summary", { className: "vbp-live-graph-summary", "aria-label": "Blueprint" }, "Blueprint",
       open && showGraph && graph.count ? " (" + graph.count + ")" : "",
-      e(Status, { message: checking ? "Checking…" : "" })),
+      e(Status, { message: checking ? "Checking…" : target && !showPreview ? "Opening preview…" : "" })),
     e("style", null, panelCss),
-    tabs && e(Tabs, { id, selected: tab, select: next => { setPending(null); select(next); } }),
-    pane("preview", showPreview, preview && e(PreviewView, {
-      ...props, preview, reply, visible: open && showPreview, key: preview.kind, target, onTarget,
-    })),
-    pane("graph", showGraph, open && showGraph && graph.body));
+    hasChoice && e(ViewSelector, { selected: mode, select: next => { setPending(null); select(next); } }),
+    e("div", { className: hasChoice && mode === "split" ? "vbp-panes vbp-split" : "vbp-panes" },
+      e("div", { hidden: !showPreview }, preview && e(PreviewView, {
+        ...props, preview, reply, visible: open && showPreview, key: preview.kind, target, onTarget,
+      })),
+      e("div", { hidden: !showGraph, role: "region", "aria-label": "Dependency graph" },
+        open && showGraph && graph.body)));
 }
 
 function DocumentGraph({ editor, pos }) {

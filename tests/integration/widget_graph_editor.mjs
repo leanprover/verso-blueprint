@@ -115,7 +115,8 @@ const session = {
           docVersion: version, dot: "graph " + version,
           count: state.empty ? "" : "3 / 10 nodes",
           locs: [{ key: "hit", label: "sum_even", uri: state.linkUri ?? uri,
-            range: { start: { line: state.linkLine ?? 22, character: 0 } } }],
+            range: { start: { line: state.linkLine ?? 22, character: 0 },
+              end: { line: (state.linkLine ?? 22) + 1, character: 8 } } }],
           panel: state.warningOnly ? window.fixture.empty : state.empty ? null :
             focus ? { ...window.fixture.full, focus: { ...window.fixture.panel.focus, value: focus } }
                        : window.fixture.full,
