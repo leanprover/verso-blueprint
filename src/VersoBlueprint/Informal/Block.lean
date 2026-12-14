@@ -28,6 +28,7 @@ import VersoBlueprint.Informal.Block.Traversal
 import VersoBlueprint.Informal.CodeSummary
 import VersoBlueprint.Informal.ExternalCode
 import VersoBlueprint.Informal.ExternalMarkupRender
+import VersoBlueprint.Informal.ForeignCodeBlock
 import VersoBlueprint.Lib.ExtensionDecode
 import VersoBlueprint.Resolve
 import VersoBlueprint.RenderingResolution
@@ -267,6 +268,7 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
     let label := cfg.label
     let hasAuthoredBody ← Source.Metadata.hasVisibleBlocks contents
     let some ((retainedContents, sourceRef), count) ←
+      withDeferredForeignLiveProjections <|
       Environment.withDirective
         (cfg.resolveForDirective kind isProof hasAuthoredBody) blockRef do
         let parsedContents ← parseDirectiveSourceMetadata cfg contents

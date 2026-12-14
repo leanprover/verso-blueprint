@@ -128,6 +128,40 @@ private def parseNonEmptyName (field raw : String) : DocElabM Name := do
   let parsed := trimmed.toName
   return if parsed.isAnonymous then LabelNameParsing.parse trimmed else parsed
 
+/-- Live Rosetta projection queued until an enclosing Blueprint directive
+transaction commits. -/
+private structure DeferredForeignLiveProjection where
+  label : Data.Label
+  language : Name
+  pending : VersoRosetta.PendingRequest
+  fenceRef : Syntax
+
+private initialize deferredForeignLiveProjectionsExt :
+    EnvExtension (Array DeferredForeignLiveProjection) ←
+  registerEnvExtension (pure #[]) (asyncMode := .local)
+
+private def projectLiveForeignCode (label : Data.Label) (language : Name)
+    (pending : VersoRosetta.PendingRequest) (fenceRef : Syntax) : DocElabM Unit :=
+  VersoRosetta.projectLivePendingRequest pending fenceRef (checkProfile? := some fun profile =>
+    Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language pending.context profile.languageId)
+
+/-- Run an enclosing Blueprint directive transaction (`action`) with an isolated
+deferred live-projection queue, flushing queued foreign-code live projections in
+document order only after `action` commits (`some _`) and discarding them on
+rollback (`none`) or exception. -/
+def withDeferredForeignLiveProjections (action : DocElabM (Option α)) : DocElabM (Option α) := do
+  let prev := deferredForeignLiveProjectionsExt.getState (← getEnv)
+  modifyEnv fun env => deferredForeignLiveProjectionsExt.setState env #[]
+  let result ← try action catch err =>
+    modifyEnv fun env => deferredForeignLiveProjectionsExt.setState env prev
+    throw err
+  let queued := deferredForeignLiveProjectionsExt.getState (← getEnv)
+  modifyEnv fun env => deferredForeignLiveProjectionsExt.setState env prev
+  if result.isSome then
+    for entry in queued do
+      projectLiveForeignCode entry.label entry.language entry.pending entry.fenceRef
+  return result
+
 private def foreignCodeImpl
     (language : Name) (displayLanguage : String)
     (profileTag : String := language.toString (escape := false)) :
@@ -172,6 +206,14 @@ private def foreignCodeImpl
         (.text raw sourceText) fenceRef
       let some _ ← Environment.contribute cfg.label { introduces := true, sources := #[source] }
         | ``(Block.concat #[])
+      if let some pending := rosetta? then
+        if ← Environment.inActiveDirective then
+          modifyEnv fun env =>
+            deferredForeignLiveProjectionsExt.setState env <|
+              (deferredForeignLiveProjectionsExt.getState env).push
+                { label := cfg.label, language, pending, fenceRef }
+        else
+          projectLiveForeignCode cfg.label language pending fenceRef
       ``(Block.other (Block.informalForeignCode $(quote data)) #[])
 
 @[code_block]

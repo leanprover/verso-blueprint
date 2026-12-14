@@ -105,8 +105,7 @@ private def validateForeignLanguageAgainstProfiles (profiles : Array Rosetta.Con
   let matching := profiles.filter (·.key == pending.context)
   match matching.toList with
   | [profile] =>
-    unless declaredLanguageMatchesLspId language profile.languageId do
-      throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta profile languageId '{profile.languageId}' for context '{pending.context}'"
+    Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language pending.context profile.languageId
   | _ =>
     throw s!"expected one profile for context {pending.context}"
 
@@ -164,8 +163,7 @@ def analyzeIsabelleBlueprint (part : Part Manual)
     let (factCtx, termCtx?) ← cfg.validateContexts
     pure fun (label : Informal.Data.Label) (language : Name) (pending : VersoRosetta.PendingRequest) => do
       if pending.context == factCtx || termCtx? == some pending.context then
-        unless declaredLanguageMatchesLspId language "isabelle" do
-          throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta profile languageId 'isabelle' for context '{pending.context}'"
+        Informal.ForeignCode.checkDeclaredLanguageMatchesProfile label language pending.context "isabelle"
   runValidatedAnalysis validateIsabelleForeign
     part options srcDirs? packageSrcDirs? workspaceRoot? model?
     (fun requests excerpts =>

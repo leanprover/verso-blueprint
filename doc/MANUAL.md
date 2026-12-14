@@ -1167,7 +1167,12 @@ Current behavior:
 - without a Rosetta analysis bundle, foreign blocks render in the standard
   Blueprint code panel using built-in Rust highlighting or plain formatted text
 - adding `(context := "<ctx>")` (and optional `(key := "<key>")`) compiles a
-  relocatable `VersoRosetta.PendingRequest` with zero live server dependency
+  relocatable `VersoRosetta.PendingRequest` with zero live server dependency;
+  when `set_option rosetta.live true` is enabled in the Lean editor server
+  (`Elab.inServer = true`) with a registered live profile for `<ctx>`, Blueprint
+  foreign code blocks also project live diagnostics, hovers, and semantic tokens
+  into the editor after verifying that the declared language matches the
+  profile's `languageId`
 - standalone `lspCode` blocks, inline `{lspRef}` references, and
   `Block.lspSource` external source excerpts from `VersoRosetta` work directly
   inside Blueprint chapters alongside foreign code panels (collected via

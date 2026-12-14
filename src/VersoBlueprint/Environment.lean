@@ -775,6 +775,9 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     modify fun state => { state with activeDirective := none }
     return some (output.value, node.count)
 
+def inActiveDirective : m Bool := do
+  return (informalExt.getState (← getEnv)).activeDirective.isSome
+
 def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
   match (informalExt.getState (← getEnv)).activeDirective with
   | none => logErrorAt stx m!"uses declaration outside an informal environment"
