@@ -33,16 +33,3 @@
       .replaceAll('"', "&quot;")
       .replaceAll("'", "&#39;");
   }
-
-export function requireBlueprintDataApi(options) {
-  const dataApi = options?.dataApi;
-  if (!dataApi) {
-    throw new Error("Missing Blueprint page data context");
-  }
-  return dataApi;
-}
-
-export function loadManifestEntry(previewKey, options) {
-  const dataApi = requireBlueprintDataApi(options);
-  return dataApi.loadManifestEntry(previewKey, options);
-}

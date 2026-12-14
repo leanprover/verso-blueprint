@@ -1,4 +1,4 @@
-import { escapeHtml, readHtml, requireBlueprintDataApi, loadManifestEntry } from "./preview-runtime-base.mjs";
+import { escapeHtml, readHtml } from "./preview-runtime-base.mjs";
 import { missingPreviewKeyDiagnosticHtml } from "./preview-runtime-data.mjs";
 import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
 
@@ -9,21 +9,8 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
   // future client needs another fact, add it to the manifest instead of parsing
   // cached HTML.
 
-  function loadHtmlCacheEntry(previewKey, options) {
-    const dataApi = requireBlueprintDataApi(options);
-    return dataApi.loadHtmlCacheEntry(previewKey, options);
-  }
-
-  function manifestDiagnosticHtml(previewKey, options) {
-    return requireBlueprintDataApi(options).manifestDiagnosticHtml(previewKey);
-  }
-
-  function htmlCacheDiagnosticHtml(previewKey, options) {
-    return requireBlueprintDataApi(options).htmlCacheDiagnosticHtml(previewKey);
-  }
-
-  function semanticOnlyPreviewBodyMissing(entry, options) {
-    if (!entry || typeof entry !== "object" || requireBlueprintDataApi(options).readHtmlCacheStatus?.()?.state !== "ready") return false;
+  function semanticOnlyPreviewBodyMissing(entry, dataApi) {
+    if (!entry || typeof entry !== "object" || dataApi.readHtmlCacheStatus().state !== "ready") return false;
     if (entry.targetKind === "externalMarkup") return true;
     return (
       entry.codeOnlyPreview === true &&
@@ -55,7 +42,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     );
   }
 
-  export async function resolveBlueprintPreview(previewKey, options) {
+  export async function resolveBlueprintPreview(previewKey, dataApi) {
     const key = typeof previewKey === "string" ? previewKey.trim() : "";
     if (!key) {
       return {
@@ -69,8 +56,8 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
       };
     }
     const results = await Promise.all([
-      loadManifestEntry(key, options),
-      loadHtmlCacheEntry(key, options)
+      dataApi.loadManifestEntry(key),
+      dataApi.loadHtmlCacheEntry(key)
     ]);
     const manifestEntry = results[0] || null;
     const htmlCacheEntry = results[1] || null;
@@ -84,16 +71,14 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
         manifestEntry: null,
         htmlCacheEntry: htmlCacheEntry,
         html: "",
-        diagnosticHtml: manifestDiagnosticHtml(key, options)
+        diagnosticHtml: dataApi.manifestDiagnosticHtml(key)
       };
     }
     // Grafts render the node body and its code panels separately. Code-only
     // bodies therefore have an inert cache fragment; standalone hovers must
     // compose the associated Lean fragments using explicit manifest metadata.
     if (html && manifestEntry.codeOnlyPreview === true) {
-      const data = requireBlueprintDataApi(options);
-      const group = await data.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
-      if (!group) return resolveBlueprintPreview(key, options);
+      const group = await dataApi.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
       if (group.reason) {
         return {
           ok: false, key, manifestEntry, htmlCacheEntry, html: "",
@@ -104,7 +89,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
       html = group.fragments.join("\n");
     }
     if (!html) {
-      if (semanticOnlyPreviewBodyMissing(manifestEntry, options)) {
+      if (semanticOnlyPreviewBodyMissing(manifestEntry, dataApi)) {
         return {
           ok: false,
           key: key,
@@ -122,7 +107,7 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
         manifestEntry: manifestEntry,
         htmlCacheEntry: htmlCacheEntry,
         html: "",
-        diagnosticHtml: htmlCacheDiagnosticHtml(key, options)
+        diagnosticHtml: dataApi.htmlCacheDiagnosticHtml(key)
       };
     }
     return {
@@ -150,36 +135,18 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     return true;
   }
 
-  export async function resolvePreviewHtml(previewKey, options) {
-    const opts = options && typeof options === "object" ? options : {};
+  export async function resolvePreviewHtml(previewKey, dataApi) {
     try {
-      const result = await resolveBlueprintPreview(previewKey, opts);
-      if (result && result.ok && typeof result.html === "string" && result.html.length > 0) {
-        return {
-          ok: true,
-          key: result.key,
-          html: result.html,
-          result: result
-        };
-      }
-      return {
-        ok: false,
-        key: result && typeof result.key === "string" ? result.key : previewKey,
-        reason: result && typeof result.reason === "string" ? result.reason : "",
-        html: result && typeof result.diagnosticHtml === "string" ? result.diagnosticHtml : "",
-        result: result || null
-      };
+      const result = await resolveBlueprintPreview(previewKey, dataApi);
+      return { reason: result.reason, html: result.ok ? result.html : result.diagnosticHtml };
     } catch (_err) {
       return {
-        ok: false,
-        key: previewKey,
         reason: "preview-load-failed",
         html:
           '<div class="bp_preview_message" data-bp-preview-message="error">' +
           '<div class="bp_preview_message_title">Preview unavailable</div>' +
           '<div class="bp_preview_message_detail">The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.</div>' +
-          "</div>",
-        result: null
+          "</div>"
       };
     }
   }

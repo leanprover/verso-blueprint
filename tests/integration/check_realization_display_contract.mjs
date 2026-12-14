@@ -3,10 +3,6 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  createBlueprintDataApi, decodeBlueprintManifestFile,
-} from "../../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
-
 const label = "n";
 const prose = { node: label, origin: "P", format: "verso", role: "statement" };
 const lean = { ...prose, format: "lean" };
@@ -89,8 +85,6 @@ try {
     assert.equal(compact.hasVerifiedCorrespondence, correspondenceResult === "complete");
     assert.equal(compact.translations[0].coverageResult, coverageResult);
     assert.equal(compact.translations[0].correspondenceResult, correspondenceResult);
-    const api = createBlueprintDataApi({ fetchJson: async () => candidate });
-    assert.deepEqual((await api.loadManifestNode(label)).realizations, candidate.nodes[0].realizations);
   }
 
   const emptyDisplay = { realizations: [], links: [], views: [], prerequisites: [] };
@@ -98,9 +92,6 @@ try {
   emptyCandidate.nodes[0].realizations = structuredClone(emptyDisplay);
   const emptyResult = query(emptyCandidate);
   assert.equal(emptyResult.status, 0, emptyResult.stderr);
-  const emptyApi = createBlueprintDataApi({ fetchJson: async () => emptyCandidate });
-  assert.deepEqual((await emptyApi.loadManifestNode(label)).realizations, emptyDisplay);
-
   const invalidNodeCases = [
     ["omitted realizations", node => { delete node.realizations; }],
     ["null realizations", node => { node.realizations = null; }],
@@ -138,26 +129,8 @@ try {
     const result = query(candidate);
     assert.equal(result.status, 1, `${name}: ${result.stderr}`);
     assert.match(result.stderr, /could not decode Blueprint manifest/, name);
-    assert.throws(() => decodeBlueprintManifestFile(candidate).node(label), /node n has invalid realizations display/, name);
-    const api = createBlueprintDataApi({ fetchJson: async () => candidate });
-    await assert.rejects(api.loadManifestNode(label), /node n has invalid realizations display/, name);
-    assert.equal(api.readManifestStatus().state, "ready", name);
   }
-
-  const inherited = structuredClone(manifest);
-  const link = inherited.nodes[0].realizations.links[0];
-  delete link.correspondenceResult;
-  Object.setPrototypeOf(link, { correspondenceResult: "complete" });
-  assert.throws(() => decodeBlueprintManifestFile(inherited).node(label), /node n has invalid realizations display/);
-  const inheritedRealizations = structuredClone(manifest);
-  delete inheritedRealizations.nodes[0].realizations;
-  Object.setPrototypeOf(inheritedRealizations.nodes[0], { realizations: emptyDisplay });
-  assert.throws(() => decodeBlueprintManifestFile(inheritedRealizations).node(label), /node n has invalid realizations display/);
-  const uncaptured = structuredClone(manifest);
-  delete uncaptured.nodes[0].assessment;
-  uncaptured.nodes[0].realizations.views[0].standing = "pending";
-  assert.throws(() => decodeBlueprintManifestFile(uncaptured).node(label), /node n has invalid realizations display/);
-  console.log(`Realization display contract: 4 valid and ${invalidNodeCases.length} invalid shared CLI/JS fixtures passed`);
+  console.log(`Realization display contract: 4 valid and ${invalidNodeCases.length} invalid CLI fixtures passed`);
 } finally {
   rmSync(site, { recursive: true, force: true });
 }

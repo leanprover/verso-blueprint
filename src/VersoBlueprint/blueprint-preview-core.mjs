@@ -1,4 +1,4 @@
-export { dataUrl, graphApiModuleUrl } from "./blueprint-graph-core.mjs";
+export { dataUrl } from "./blueprint-graph-core.mjs";
 import { dataUrl } from "./blueprint-graph-core.mjs";
 
 export function manifestUrl(baseUrl) {
@@ -15,8 +15,4 @@ export function previewKey(label, facet) {
   const trimmedFacet =
     typeof facet === "string" && facet.trim() ? facet.trim() : "statement";
   return trimmedLabel + "--" + trimmedFacet;
-}
-
-export function statementPreviewKey(label) {
-  return previewKey(label, "statement");
 }

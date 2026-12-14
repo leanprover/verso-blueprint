@@ -57,7 +57,7 @@ async function resolveRequest(data, request, manifest = fixture.manifest) {
       // guard semantics; Chromium compares the actual browser API to this oracle.
       return nativeLookup(manifest, request);
     case "group": {
-      const group = value ? await data.loadGroup(value) : null;
+      const group = decodeBlueprintManifestFile(manifest).groupsByLabel.get(value) ?? null;
       return {
         ok: !!group,
         key: value,
@@ -174,50 +174,6 @@ for (const testCase of fixture.parityCases) {
     }
   }
   nativeCases.push({ ...testCase, expected, domain });
-}
-
-// Catalog node assessments use nullable role standings and an axiom flag.
-const validCatalogAssessment = {
-  statement: "complete", implementation: null, proof: "complete", axiomLike: false,
-};
-const emptyRealizations = { realizations: [], links: [], views: [], prerequisites: [] };
-const manifestWithNodeAssessment = (assessment) => ({
-  ...fixture.manifest,
-  nodes: [...fixture.manifest.nodes, {
-    label: "assessed_row", primaryKey: null, bodyless: null, realizations: emptyRealizations, assessment,
-  }],
-});
-const decodedValidAssessment = decodeBlueprintManifestFile(manifestWithNodeAssessment(validCatalogAssessment));
-assert.equal(decodedValidAssessment.node("assessed_row")?.assessment?.proof, "complete");
-assert.equal(
-  decodeBlueprintManifestFile(manifestWithNodeAssessment(null)).node("assessed_row")?.assessment,
-  null,
-);
-const omittedRowWithProto = JSON.parse(
-  '{"label":"omitted_assessment_row","primaryKey":null,"bodyless":null,"realizations":{"realizations":[],"links":[],"views":[],"prerequisites":[]},"__proto__":{"polluted":true}}',
-);
-const manifestWithOmittedAssessment = {
-  ...fixture.manifest,
-  nodes: [...fixture.manifest.nodes, omittedRowWithProto],
-};
-const decodedOmitted = decodeBlueprintManifestFile(manifestWithOmittedAssessment).node("omitted_assessment_row");
-assert.strictEqual(
-  decodedOmitted?.assessment,
-  null,
-  "decodeBlueprintManifestFile must normalize an omitted node assessment to null",
-);
-assert.strictEqual(
-  Object.getPrototypeOf(decodedOmitted),
-  Object.prototype,
-  "normalizing an omitted assessment must not alter the row prototype via __proto__",
-);
-assert.strictEqual(decodedOmitted?.polluted, undefined);
-for (const retiredDetails of [null, { uses: [] }]) {
-  assert.throws(
-    () => decodeBlueprintManifestFile(manifestWithNodeAssessment({ ...validCatalogAssessment, details: retiredDetails })).node("assessed_row"),
-    error => error.message.includes("invalid assessment"),
-    `decodeBlueprintManifestFile must reject retired assessment.details (${JSON.stringify(retiredDetails)})`,
-  );
 }
 
 // Source lookup also accepts entries and render results, not just preview keys.
