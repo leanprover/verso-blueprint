@@ -1,21 +1,8 @@
 import { createPagePreview } from "./Commands/preview-runtime-api.mjs";
 import { startGraphRuntime } from "./Commands/graph.mjs";
-import { ensurePageUiMounted, startPageUi } from "./Commands/page-ui-vir.mjs";
+import { startPageUi } from "./Commands/page-ui-vir.mjs";
 
-export function startBlueprintPageRuntime(options = {}) {
-  const { context, features, hydrate } = createPagePreview({ dataBaseUrl: import.meta.url, ...options });
-  const preview = { ...features, hydrate, dataApi: context.dataApi };
-  startPageUi(context);
-  startGraphRuntime(preview);
-  return preview;
-}
-
-export const blueprintPageRuntime = startBlueprintPageRuntime();
-
-export { ensurePageUiMounted };
-
-export default {
-  blueprintPageRuntime,
-  startBlueprintPageRuntime,
-  ensurePageUiMounted,
-};
+// The ESM instance owns one site context for both Manual pages and slides.
+export const blueprintPageRuntime = createPagePreview({ dataBaseUrl: import.meta.url });
+startPageUi(blueprintPageRuntime);
+startGraphRuntime(blueprintPageRuntime);

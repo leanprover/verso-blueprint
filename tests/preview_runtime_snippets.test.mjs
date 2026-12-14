@@ -226,10 +226,9 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     }
     return { records: {} };
   };
-  const { context: { dataApi } } = createPagePreview({
+  const { dataApi } = createPagePreview({
     dataBaseUrl: "https://cdn.example/site/-verso-data/",
     fetchJson: customFetchJson,
-    bindTemplatePreviews: false,
   });
   assert.ok(dataApi && typeof dataApi.dataUrl === "function");
   assert.equal(typeof dataApi.fetchJson, "function");
@@ -244,4 +243,52 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
   const fetchedSnippet = await dataApi.fetchJson(dataApi.dataUrl("snippets/decls-0-r1.json"));
   assert.deepEqual(fetchedSnippet, { records: {} });
   assert.equal(seenUrls[1], "/site/-verso-data/snippets/decls-0-r1.json");
+});
+
+test("an in-flight preview keeps its site's manifest and body together", async () => {
+  const key = "alpha--statement";
+  const site = title => ({
+    manifest: {
+      previews: [{ key, title, label: "alpha", targetKind: "block", sourceLocation: { ok: false } }],
+      groups: [], nodes: [],
+    },
+    cache: { entries: [{ key, html: "<p>" + title + "</p>" }] },
+  });
+  const first = site("first");
+  const second = site("second");
+  let finishBody;
+  const calls = [];
+  const options = {
+    fetchJson(url) {
+      calls.push(url);
+      if (url.endsWith("manifest.json")) return first.manifest;
+      return new Promise(resolve => { finishBody = resolve; });
+    },
+  };
+  const page = createPagePreview(options);
+  await page.dataApi.loadManifest();
+  const pending = page.resolvePreviewHtml(key);
+  options.fetchJson = url => url.endsWith("manifest.json") ? second.manifest : second.cache;
+  const other = createPagePreview(options);
+  const sameRequest = page.resolvePreviewHtml(key, { ...options, dataApi: other.dataApi });
+  assert.equal((await other.resolvePreviewHtml(key)).html, "<p>second</p>");
+  finishBody(first.cache);
+  assert.equal((await pending).html, "<p>first</p>");
+  assert.equal((await sameRequest).html, "<p>first</p>");
+  assert.equal((await page.dataApi.loadManifestEntry(key)).title, "first");
+  assert.equal((await other.dataApi.loadManifestEntry(key)).title, "second");
+  assert.equal(calls.length, 2);
+});
+
+test("a synchronous provider error does not poison the next manifest load", async () => {
+  let attempts = 0;
+  const { dataApi } = createPagePreview({ fetchJson() {
+    if (++attempts === 1) throw Error("offline");
+    return { previews: [], groups: [], nodes: [] };
+  } });
+  await dataApi.loadManifest();
+  assert.equal(dataApi.readManifestStatus().lastError, "offline");
+  await dataApi.loadManifest();
+  assert.equal(dataApi.readManifestStatus().state, "ready");
+  assert.equal(attempts, 2);
 });

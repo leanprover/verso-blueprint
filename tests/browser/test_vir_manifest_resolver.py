@@ -102,28 +102,11 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
             const manifest = JSON.parse(campaign[0].input).manifest;
             const data = createBlueprintDataApi({fetchJson: async () => manifest});
             await data.resolveLabel('alpha');
-            const beforeReset = calls.label + calls.declaration;
-            data.resetStores();
-            await Promise.all([data.resolveLabel('alpha'), data.resolveDeclaration('Nat.add')]);
-            const resetPreparedOnce = (calls.label + calls.declaration) === beforeReset + 2;
-            const replacementEntry = {...manifest.previews[0], key: 'beta--statement', label: 'beta',
-                authoredLabel: 'beta', parent: null, parentTitle: null};
-            const replacement = {previews: [replacementEntry], groups: [], nodes: [{label: 'beta', realizations: {realizations: [], links: [], views: [], prerequisites: []}}], sourceDocuments: []};
-            let finishOld;
-            const changing = createBlueprintDataApi({fetchJson: () => new Promise(resolve => {finishOld = resolve;})});
-            const oldLookup = changing.resolveLabel('alpha');
-            changing.setFetchJson(async () => replacement);
-            const newLookup = await changing.resolveLabel('beta');
-            finishOld(manifest);
-            const oldResult = await oldLookup;
-            const current = await changing.loadManifest();
-            const staleLoadIgnored = newLookup.manifestEntry === replacementEntry && !oldResult.ok &&
-                current.size === 1 && current.get('beta--statement') === replacementEntry;
             ready.program = originalProgram;
             shared.disposeBlueprintProgram();
             let disposed = false;
             try { await data.resolveLabel('alpha'); } catch (error) {disposed = /disposed/.test(error.message);}
-            return {actual, identity, resetPreparedOnce, staleLoadIgnored, disposed, calls};
+            return {actual, identity, disposed, calls};
         } finally {
             ready.program = originalProgram;
             shared.disposeBlueprintProgram();
@@ -146,47 +129,34 @@ def test_data_api_uses_shared_lean_lookups_and_original_objects(page, vir_client
         if outputs:
             expected.append({"id": case["id"], "outputs": outputs})
     assert result["actual"] == expected
-    for field in ("identity", "resetPreparedOnce", "staleLoadIgnored", "disposed"):
+    for field in ("identity", "disposed"):
         assert result[field]
 
 
-def test_data_api_reset_during_runtime_startup_uses_current_manifest(page, vir_client_site):
+def test_distinct_sites_share_runtime_startup_without_sharing_manifests(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
-    held_requests = []
-    page.route("**/*.wasm", lambda route: held_requests.append(route))
-    # Hold the real cold-start asset request, not a replacement runtime or timer.
-    with page.expect_request("**/*.wasm"):
-        page.evaluate("""async () => {
-            const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-            const entry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
-                facet: 'statement', href: '#old', sourceLocation: {ok: false}};
-            window.changingData = createBlueprintDataApi({fetchJson: async () => ({previews: [entry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})});
-            window.oldLookup = changingData.resolveLabel('alpha');
-        }""")
-    page.evaluate("""async () => {
-        window.currentEntry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
-            facet: 'statement', href: '#current', sourceLocation: {ok: false}};
-        changingData.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]}));
-        window.newLookup = changingData.resolveLabel('alpha');
-        await changingData.loadManifest();
-    }""")
-    assert len(held_requests) == 1
-    held_requests[0].continue_()
+    wasm_requests = []
+    page.on("request", lambda request: wasm_requests.append(request.url) if request.url.endswith(".wasm") else None)
     result = page.evaluate("""async () => {
-        const results = await Promise.all([oldLookup, newLookup]);
-        const current = await changingData.resolveLabel('alpha');
-        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        disposeBlueprintProgram();
-        return {hrefs: results.map(result => result.href),
-            currentObjects: results.every(result => result.manifestEntry === currentEntry &&
-                result.sourceLocation === currentEntry.sourceLocation),
-            retainedCurrent: current.manifestEntry === currentEntry};
+        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const site = href => createBlueprintDataApi({fetchJson: () => ({
+            previews: [{key: 'alpha--statement', label: 'alpha', targetKind: 'block',
+                facet: 'statement', href, sourceLocation: {ok: false}}],
+            groups: [], nodes: []
+        })});
+        const sites = [site('#first'), site('#second')];
+        // Start both lookups in the same turn, before either can finish loading VIR.
+        const lookup = () => Promise.all(sites.map(data => data.resolveLabel('alpha')));
+        const cold = await lookup();
+        const warm = await lookup();
+        return {hrefs: cold.map(row => row.href),
+            stable: cold.every((row, i) => row.manifestEntry === warm[i].manifestEntry)};
     }""")
-    assert result["hrefs"] == ["#current", "#current"]
-    assert result["currentObjects"] and result["retainedCurrent"]
+    assert result == {"hrefs": ["#first", "#second"], "stable": True}
+    assert len(wasm_requests) == 1
 
 
-def test_data_api_discards_obsolete_preparation_errors_and_retries_current_errors(page, vir_client_site):
+def test_data_api_retries_lookup_errors(page, vir_client_site):
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
         const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
@@ -195,7 +165,6 @@ def test_data_api_discards_obsolete_preparation_errors_and_retries_current_error
         const originalProgram = ready.program;
         const oldEntry = {key: 'alpha--statement', label: 'alpha', targetKind: 'block',
             facet: 'statement', href: '#old', sourceLocation: {ok: false}};
-        const currentEntry = {...oldEntry, href: '#current'};
         const data = createBlueprintDataApi({fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})});
         let lookupCalls = 0;
         try {
@@ -212,13 +181,7 @@ def test_data_api_discards_obsolete_preparation_errors_and_retries_current_error
             catch (error) { currentRejected = error.message === 'transient lookup failure'; }
             const retried = await data.resolveLabel('alpha');
             const retryWorks = retried.manifestEntry === oldEntry && lookupCalls === 2;
-            data.setFetchJson(async () => ({previews: [currentEntry], groups: [], nodes: [{label: 'alpha', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]}));
-            const replaced = await data.resolveLabel('alpha');
-            return {
-                currentRejected,
-                retryWorks,
-                obsoleteIgnored: replaced.manifestEntry === currentEntry && lookupCalls === 3,
-            };
+            return {currentRejected, retryWorks};
         } finally {
             ready.program = originalProgram;
             shared.disposeBlueprintProgram();
@@ -316,140 +279,6 @@ def test_source_metadata_uses_lean_policy_and_original_references(page, vir_clie
     for field in ("identity", "noUnnecessaryFetch", "retryWorks", "disposed"):
         assert result[field]
     assert result["fullManifestPrepares"] == 0
-
-
-def test_data_api_reset_while_warm_lookup_is_pending_returns_replacement(page, vir_client_site):
-    page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async () => {
-        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-        const {disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        const oldEntry = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
-            facet: 'statement', href: '#old', sourceLocation: {ok: false}};
-        const replacementEntry = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
-            facet: 'statement', href: '#replacement', sourceLocation: {ok: false}};
-        let replacementFetches = 0;
-        const data = createBlueprintDataApi({
-            fetchJson: async () => ({previews: [oldEntry], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]})
-        });
-        try {
-            const warmed = await data.resolveLabel('n');
-            const pending = data.resolveLabel('n');
-            data.setFetchJson(async () => {
-                replacementFetches++;
-                return {previews: [replacementEntry], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
-            });
-            const resolved = await pending;
-            const after = await data.resolveLabel('n');
-            return {
-                warmedHref: warmed.href,
-                replacementFetches,
-                ok: resolved.ok,
-                reason: resolved.reason,
-                href: resolved.href,
-                sameObject: resolved.manifestEntry === replacementEntry,
-                afterSameObject: after.manifestEntry === replacementEntry,
-            };
-        } finally {
-            disposeBlueprintProgram();
-        }
-    }""")
-    assert result["warmedHref"] == "#old"
-    assert result["replacementFetches"] == 1
-    assert result["ok"] and result["reason"] == ""
-    assert result["href"] == "#replacement"
-    assert result["sameObject"] and result["afterSameObject"]
-
-
-def test_data_api_nested_microtask_reset_on_warm_label_and_declaration_lookups(page, vir_client_site):
-    page.goto(f"{vir_client_site}/client.json")
-    result = page.evaluate("""async () => {
-        const {createBlueprintDataApi} = await import('./-verso-data/Commands/preview-runtime-data.mjs');
-        const shared = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        const ready = await shared.getBlueprintProgram();
-        const originalProgram = ready.program;
-        const oldBlock = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
-            facet: 'statement', href: '#old-block', sourceLocation: {ok: false}};
-        const newBlock = {key: 'n--statement', label: 'n', authoredLabel: 'n', targetKind: 'block',
-            facet: 'statement', href: '#new-block', sourceLocation: {ok: false}};
-        const oldDecl = {key: 'Informal.LeanCodePreview.Foo', label: 'Foo', authoredLabel: 'Foo',
-            targetKind: 'leanDecl', facet: 'statement', href: '#old-decl', sourceLocation: {ok: false}};
-        const newDecl = {key: 'Informal.LeanCodePreview.Foo', label: 'Foo', authoredLabel: 'Foo',
-            targetKind: 'leanDecl', facet: 'statement', href: '#new-decl', sourceLocation: {ok: false}};
-        const oldManifest = {previews: [oldBlock, oldDecl], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
-        const newManifest = {previews: [newBlock, newDecl], groups: [], nodes: [{label: 'n', realizations: {realizations: [], links: [], views: [], prerequisites: []}}]};
-        const runCase = async (kind, depth) => {
-            const trace = [];
-            let trackingLookup = false;
-            let newFetches = 0;
-            ready.program = {call(target, ...args) {
-                if (trackingLookup && (target === ready.entries.manifestResolveLabel ||
-                    target === ready.entries.manifestResolveDeclaration)) {
-                    trace.push('lookup');
-                }
-                return originalProgram.call(target, ...args);
-            }};
-            const data = createBlueprintDataApi({fetchJson: async () => oldManifest});
-            if (kind === 'label') await data.resolveLabel('n');
-            else await data.resolveDeclaration('Foo');
-            trackingLookup = true;
-            const pending = kind === 'label' ? data.resolveLabel('n') : data.resolveDeclaration('Foo');
-            let schedule = () => {
-                trace.push('reset');
-                data.setFetchJson(async () => {
-                    newFetches++;
-                    return newManifest;
-                });
-            };
-            for (let i = 0; i < depth; i++) {
-                const next = schedule;
-                schedule = () => queueMicrotask(next);
-            }
-            schedule();
-            const resolved = await pending;
-            trackingLookup = false;
-            for (let i = 0; i <= depth; i++) await Promise.resolve();
-            const pendingTrace = trace.slice();
-            const pendingNewFetches = newFetches;
-            const after = kind === 'label' ? await data.resolveLabel('n') : await data.resolveDeclaration('Foo');
-            ready.program = originalProgram;
-            const expectedNew = kind === 'label' ? newBlock : newDecl;
-            const expectedOld = kind === 'label' ? oldBlock : oldDecl;
-            return {
-                trace: pendingTrace,
-                newFetches: pendingNewFetches,
-                ok: resolved.ok,
-                isNew: resolved.manifestEntry === expectedNew,
-                isOld: resolved.manifestEntry === expectedOld,
-                afterIsNew: after.manifestEntry === expectedNew,
-            };
-        };
-        try {
-            const results = {};
-            for (const kind of ['label', 'declaration']) {
-                for (const depth of [0, 1, 2, 3]) {
-                    results[`${kind}_${depth}`] = await runCase(kind, depth);
-                }
-            }
-            return results;
-        } finally {
-            ready.program = originalProgram;
-            shared.disposeBlueprintProgram();
-        }
-    }""")
-    for kind in ("label", "declaration"):
-        for depth in (0, 1, 2, 3):
-            entry = result[f"{kind}_{depth}"]
-            assert entry["ok"] and entry["afterIsNew"], (kind, depth, entry)
-            assert entry["trace"] in (["reset", "lookup"], ["lookup", "reset"]), (kind, depth, entry)
-            if entry["trace"][0] == "reset":
-                # If reset fired before VIR lookup, the lookup MUST return the new entry.
-                assert entry["isNew"] and entry["newFetches"] == 1, (kind, depth, entry)
-            else:
-                # If lookup completed synchronously before reset fired, it legitimately saw old.
-                assert entry["isOld"] and entry["newFetches"] == 0, (kind, depth, entry)
-        # Depth 0 and 1 must always intercept before lookup.
-        assert result[f"{kind}_0"]["trace"] == ["reset", "lookup"] and result[f"{kind}_0"]["isNew"]
-        assert result[f"{kind}_1"]["trace"] == ["reset", "lookup"] and result[f"{kind}_1"]["isNew"]
 
 
 def test_data_api_rejects_invalid_lookup_response(page, vir_client_site):

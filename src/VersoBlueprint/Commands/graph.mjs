@@ -1317,52 +1317,6 @@ export async function renderGraphData(host, graphData, options) {
   return renderGraphBlock(block, opts);
 }
 
-export function installGraphRenderApi(previewUtils, options) {
-  if (!previewUtils || typeof previewUtils !== "object") return {};
-  const installed = {
-    ensureGraphRuntimeLibraries: ensureGraphRuntimeLibraries,
-    createGraphBlock: function (graphData, nextOptions) {
-      return createGraphBlock(
-        graphData,
-        Object.assign({}, options || {}, nextOptions || {})
-      );
-    },
-    initGraphBlock: function (graphBlock, nextOptions) {
-      return initGraphBlock(
-        previewUtils,
-        graphBlock,
-        Object.assign({}, options || {}, nextOptions || {})
-      );
-    },
-    renderGraphBlock: function (graphBlock, nextOptions) {
-      return renderGraphBlock(
-        graphBlock,
-        Object.assign({}, options || {}, nextOptions || {}, { previewUtils: previewUtils })
-      );
-    },
-    renderGraphs: function (root, nextOptions) {
-      if (!isGraphSearchRoot(root) && root && typeof root === "object" && !nextOptions) {
-        return renderGraphs(
-          Object.assign({}, options || {}, root, { previewUtils: previewUtils })
-        );
-      }
-      return renderGraphs(
-        root,
-        Object.assign({}, options || {}, nextOptions || {}, { previewUtils: previewUtils })
-      );
-    },
-    renderGraphData: function (host, graphData, nextOptions) {
-      return renderGraphData(
-        host,
-        graphData,
-        Object.assign({}, options || {}, nextOptions || {}, { previewUtils: previewUtils })
-      );
-    }
-  };
-  Object.assign(previewUtils, installed);
-  return installed;
-}
-
 export function bindGraphs(previewUtils, options) {
     const opts = options && typeof options === "object" ? options : {};
     const root = isGraphSearchRoot(opts.root) ? opts.root : document;
@@ -1382,7 +1336,6 @@ export function bindGraphs(previewUtils, options) {
 }
 
 export function startGraphRuntime(previewUtils, options) {
-  installGraphRenderApi(previewUtils, options);
   if (document.readyState === "loading") {
     return new Promise(function (resolve, reject) {
       document.addEventListener("DOMContentLoaded", function () {
@@ -1402,7 +1355,6 @@ export const graphRuntime = {
   renderGraphBlock,
   renderGraphs,
   renderGraphData,
-  installGraphRenderApi,
   bindGraphs,
   startGraphRuntime
 };

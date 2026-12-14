@@ -286,16 +286,16 @@ class TestGraphLayoutRuntime:
             blueprint_render_api_script(
                 """
                 const block = document.querySelector(".bp_graph_fullwidth");
-                const graphModule = await import(api.dataApi.graphApiModuleUrl());
+                const graphModule = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
                 const pageGraph = graphModule.getGraphData(block);
-                const manifestGraphs = await graphModule.loadGraphs();
+                const manifestGraphs = await graphModule.loadManifestGraphs(new URL("-verso-data/blueprint-manifest.json", document.baseURI).href);
                 const manifestGraph = manifestGraphs.find((graph) => graph.key === pageGraph.key) || null;
                 const variants = graphModule.getGraphVariants(block);
                 const sample = pageGraph.nodes.find((node) => node.label === "used_target") || null;
                 const manifestSample = manifestGraph
                     ? manifestGraph.nodes.find((node) => node.label === "used_target") || null
                     : null;
-                const rawManifest = await (await fetch(api.dataApi.manifestUrl())).json();
+                const rawManifest = await (await fetch(new URL("-verso-data/blueprint-manifest.json", document.baseURI))).json();
                 const manifestNodesByLabel = new Map(
                     (rawManifest.nodes || []).map((row) => [row.label, row])
                 );
@@ -344,7 +344,6 @@ class TestGraphLayoutRuntime:
                     hasLegacyGlobal: typeof window.bpGraphApi !== "undefined",
                     previewHasGraphData: typeof api.getGraphData === "function",
                     previewHasLoadGraphs: typeof api.loadGraphs === "function",
-                    previewHasGraphApiModuleUrl: typeof api.dataApi.graphApiModuleUrl === "function",
                     pageKey: pageGraph.key,
                     manifestGraphs: manifestGraphs.length,
                     manifestKey: manifestGraph ? manifestGraph.key : "",
@@ -380,7 +379,6 @@ class TestGraphLayoutRuntime:
         assert graph_data["hasLegacyGlobal"] is False
         assert graph_data["previewHasGraphData"] is False
         assert graph_data["previewHasLoadGraphs"] is False
-        assert graph_data["previewHasGraphApiModuleUrl"] is True
         assert graph_data["pageKey"].startswith("graph:#<")
         assert graph_data["manifestGraphs"] == 1
         assert graph_data["manifestKey"] == graph_data["pageKey"]
@@ -429,7 +427,7 @@ class TestGraphLayoutRuntime:
         keys = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.dataApi.graphApiModuleUrl());
+                const graphModule = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
                 const fullLegend = graphModule.getGraphData(document).legends[0];
                 const fullVariant = {
                     key: "full",
@@ -595,8 +593,8 @@ class TestGraphLayoutRuntime:
                 host.appendChild(clone);
                 document.body.appendChild(host);
 
-                const graphModule = await import(api.dataApi.graphApiModuleUrl());
-                const controller = await graphModule.renderGraphBlock(clone, {
+                const graphRuntime = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
+                const controller = await graphRuntime.renderGraphBlock(clone, {
                     previewUtils: api,
                     layout: "fill"
                 });
@@ -627,10 +625,8 @@ class TestGraphLayoutRuntime:
                 const svg = canvas ? canvas.querySelector("svg") : null;
                 return {
                     ok: true,
-                    moduleRenderGraphBlock: typeof graphModule.renderGraphBlock === "function",
-                    moduleRenderGraphs: typeof graphModule.renderGraphs === "function",
-                    runtimeRenderGraphBlock: typeof api.renderGraphBlock === "function",
-                    runtimeRenderGraphs: typeof api.renderGraphs === "function",
+                    moduleRenderGraphBlock: typeof graphRuntime.renderGraphBlock === "function",
+                    moduleRenderGraphs: typeof graphRuntime.renderGraphs === "function",
                     controller: !!controller && controller === clone.__bpGraphController,
                     layout: clone.getAttribute("data-bp-graph-layout") || "",
                     canvasLayout: canvas ? (canvas.getAttribute("data-bp-graph-layout") || "") : "",
@@ -645,8 +641,6 @@ class TestGraphLayoutRuntime:
         assert result["ok"], result
         assert result["moduleRenderGraphBlock"]
         assert result["moduleRenderGraphs"]
-        assert result["runtimeRenderGraphBlock"]
-        assert result["runtimeRenderGraphs"]
         assert result["controller"]
         assert result["layout"] == "fill"
         assert result["canvasLayout"] == "fill"
@@ -662,15 +656,16 @@ class TestGraphLayoutRuntime:
         result = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.dataApi.graphApiModuleUrl());
-                const graphs = await graphModule.loadGraphs();
+                const graphRuntime = await import(new URL("-verso-data/Commands/graph.mjs", document.baseURI));
+                const graphModule = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
+                const graphs = await graphModule.loadManifestGraphs(new URL("-verso-data/blueprint-manifest.json", document.baseURI).href);
                 const graph = graphs[0] || null;
                 if (!graph) return { ok: false, reason: "missing manifest graph" };
                 const manifestVariantKeys = Array.isArray(graph.variants)
                     ? graph.variants.map((variant) => variant.key)
                     : [];
 
-                const detached = await graphModule.createGraphBlock(graph, {
+                const detached = await graphRuntime.createGraphBlock(graph, {
                     layout: "fill",
                     graphOptions: { direction: "LR", pack: true }
                 });
@@ -690,7 +685,7 @@ class TestGraphLayoutRuntime:
                 });
                 const copiedLegend = structuredClone(graph);
                 copiedLegend.legends[0].groups[0].items[0].label = "<img data-test-legend>";
-                const escaped = await graphModule.createGraphBlock(copiedLegend);
+                const escaped = await graphRuntime.createGraphBlock(copiedLegend);
 
                 const host = document.createElement("section");
                 host.id = "manifest-graph-host";
@@ -698,7 +693,7 @@ class TestGraphLayoutRuntime:
                 host.style.marginTop = "24px";
                 document.body.appendChild(host);
 
-                const controller = await graphModule.renderGraphData(host, graph, {
+                const controller = await graphRuntime.renderGraphData(host, graph, {
                     previewUtils: api,
                     layout: "fill",
                     graphOptions: { direction: "LR", pack: true }
@@ -735,10 +730,8 @@ class TestGraphLayoutRuntime:
                 const packInput = block ? block.querySelector(".bp_graph_pack_input") : null;
                 return {
                     ok: true,
-                    moduleCreateGraphBlock: typeof graphModule.createGraphBlock === "function",
-                    moduleRenderGraphData: typeof graphModule.renderGraphData === "function",
-                    runtimeCreateGraphBlock: typeof api.createGraphBlock === "function",
-                    runtimeRenderGraphData: typeof api.renderGraphData === "function",
+                    moduleCreateGraphBlock: typeof graphRuntime.createGraphBlock === "function",
+                    moduleRenderGraphData: typeof graphRuntime.renderGraphData === "function",
                     manifestVariantKeys,
                     detachedBlock: !!detached && detached.matches(".bp_graph_fullwidth"),
                     detachedKey: detachedData ? detachedData.key : "",
@@ -764,8 +757,6 @@ class TestGraphLayoutRuntime:
         assert result["ok"], result
         assert result["moduleCreateGraphBlock"]
         assert result["moduleRenderGraphData"]
-        assert result["runtimeCreateGraphBlock"]
-        assert result["runtimeRenderGraphData"]
         assert {"full", "group"}.issubset(set(result["manifestVariantKeys"]))
         assert result["detachedBlock"]
         assert result["detachedKey"].startswith("graph:#<")
@@ -831,8 +822,8 @@ class TestGraphLayoutRuntime:
         graph_nodes = json.loads(graph_data.text_content())["nodes"]
         assert any(node["label"] == "used_target" for node in graph_nodes)
         manifest_graphs = page.evaluate(blueprint_render_api_script("""
-            const graph = await import(api.dataApi.graphApiModuleUrl());
-            return graph.loadGraphs();
+            const graph = await import(new URL("-verso-data/blueprint-graph-core.mjs", document.baseURI));
+            return graph.loadManifestGraphs(new URL("-verso-data/blueprint-manifest.json", document.baseURI).href);
         """))
         assert len(manifest_graphs) == 1
         assert manifest_graphs[0]["nodes"] == graph_nodes

@@ -169,10 +169,9 @@ private def writeSlidesPreviewDataFiles
       (outDir / "-verso-data" / Informal.Slides.blueprintSlidesModulePath)
     pure <|
       hasAllSubstr runtime [
-        "import { createPagePreview } from \"./Commands/preview-runtime-api.mjs\";",
-        "import { startGraphRuntime } from \"./Commands/graph.mjs\";",
+        "import { blueprintPageRuntime } from \"./blueprint-page-runtime.mjs\";",
         "import { start as startBlueprintSlides } from \"./Slides/blueprint-slides.mjs\";",
-        "startBlueprintSlides(preview)"
+        "startBlueprintSlides(blueprintPageRuntime)"
       ] &&
       hasAllSubstr slides [
         "export function start(previewUtils",
@@ -186,7 +185,7 @@ private def writeSlidesPreviewDataFiles
         "window.bpSlideNodeRuntime",
         "window.bpSlideNodeRuntimeConfig"
       ] &&
-      !(← (outDir / "-verso-data" / "api" / "preview.mjs").pathExists) &&
+      !(← (outDir / "-verso-data" / "api").pathExists) &&
       (← (outDir / "-verso-data" / "Commands" / "graph.mjs").pathExists)
 
 /-- info: true -/

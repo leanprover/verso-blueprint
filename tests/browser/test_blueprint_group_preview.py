@@ -12,12 +12,9 @@ class TestBlueprintGroupPreview:
         result = page.evaluate(
             """
             async () => {
-              const {blueprintPageRuntime: {dataApi: data}} = await import("../-verso-data/blueprint-page-runtime.mjs");
-              const entry = await data.loadManifestEntry(
-                data.statementPreviewKey("group_target")
-              );
-              const groups = await data.loadGroups();
-              const group = await data.loadGroup(entry.parent);
+              const {previews, groups} = await (await fetch("../-verso-data/blueprint-manifest.json")).json();
+              const entry = previews.find(row => row.key === "group_target--statement");
+              const group = groups.find(row => row.label === entry.parent);
               return {
                 parent: entry.parent,
                 hasEmbeddedGroup: Object.prototype.hasOwnProperty.call(entry, "group"),

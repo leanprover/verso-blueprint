@@ -74,16 +74,18 @@ and reads label buckets from `Js.Object` handles. No
 manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
 only the candidate entries for the requested label or declaration and returns a
 typed lookup result whose `key` reattaches the original host entry and
-source-location objects without cloning. Treat loaded manifests as immutable; use
-a fresh client to switch sites.
-Pending fetches and runtime startup follow the current cache revision after a
-reset, including warm-cache resets; revision validation and the synchronous VIR
-lookup execute in the same continuation so obsolete completions cannot return a
-previous manifest's entries or a spurious missing-label result.
+source-location objects without cloning.
 
-JavaScript owns fetching, structural indexes and retries. The host validates
-node display metadata on explicit node lookup. A malformed assessment on an
-unrelated node leaves the preview usable. For a code-only body,
+Each page context captures its base URL and fetch provider once. A slide deck
+imports the same page module. Concurrent readers share the in-flight request
+for each file, and a failed fetch or decode leaves that file available for
+retry. To read a different site, create a fresh context. Treat the returned
+entries as immutable. The generator and deployment must still publish the
+manifest, HTML cache and program resources from the same build.
+
+The browser checks the indexes needed for preview selection. Lean owns
+assessment and realization decoding. Use `lake exe vbp check` to validate a
+generated site. For a code-only body,
 `VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
 a canonical code entry and body before accepting an override. The result
 contains references to the original HTML strings. The group fails as a unit
@@ -116,7 +118,7 @@ The browser gate replays the full 75-case native oracle campaign through the
 private preview stores used by generated pages and the published VIR resources.
 It checks native/browser parity, original host object identity, source
 provenance and deferred-fetch / mutation snapshotting, document fetch retries,
-warm-cache and cold-start reset ordering, idle prewarm failure recovery,
+isolation between sites during shared startup, idle prewarm failure recovery,
 disposal, and large-manifest responsiveness. There is no JavaScript selection
 fallback, private codec, alternate loader or renderer.
 
@@ -150,8 +152,9 @@ its seven control IDs with browser-owned monotonic counters. No JSON encoding or
 per-character/per-control VIR calls are needed for this export. Graphviz, DOT
 options, DOM construction and layout remain in JavaScript.
 
-The private graph adapter remains asynchronous. Pre-generated page graphs already
-carry their native IDs and do not initialize VIR just to bind their controls.
+The graph runtime reads pre-generated IDs directly. Pages and slides share
+`Commands/graph.mjs`, which mounts the page UI for graph interactions.
+The graph module exposes rendering functions directly to the slide runtime.
 Runtime graph keys must contain valid Unicode scalar values: a JS string with a
 lone UTF-16 surrogate is rejected before the call rather than silently replaced
 by the UTF-8 boundary. Ordinary Unicode, astral characters and empty strings are

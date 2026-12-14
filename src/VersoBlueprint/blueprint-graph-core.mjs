@@ -88,16 +88,6 @@ export function dataUrl(filename, baseUrl) {
 }
 
 /**
- * Resolve the generated graph API module URL.
- *
- * @param {string} [baseUrl] Base URL to resolve from.
- * @returns {string}
- */
-export function graphApiModuleUrl(baseUrl) {
-  return dataUrl("api/graph.mjs", baseUrl);
-}
-
-/**
  * Find the graph canvas associated with a root node.
  *
  * @param {ParentNode | Element | Document | DocumentFragment | null} [root] Search root. Defaults to `document`.
@@ -490,7 +480,6 @@ export function loadGraphs(options) {
 export const graphCore = {
   version,
   dataUrl,
-  graphApiModuleUrl,
   graphCanvasFor,
   readGraphJsonScript,
   decodeGraphData,

@@ -1,3 +1,5 @@
+import { renderGraphs } from "../Commands/graph.mjs";
+
 // Blueprint slide-node hydration.
 
 function defaultWindow() {
@@ -97,9 +99,7 @@ export function hydrate(root, previewUtils, options = {}) {
     prepareBlueprintLinks(node, baseUrl);
     preview.hydrate(node);
   });
-  if (typeof preview.renderGraphs === "function") {
-    preview.renderGraphs(scope, { refresh: true });
-  }
+  renderGraphs(scope, { previewUtils: preview, refresh: true });
 }
 
 export function registerPreviewHydrator(previewUtils) {

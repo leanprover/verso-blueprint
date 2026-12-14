@@ -823,10 +823,9 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
 
 def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_output_dir):
     data_dir = vir_client_output_dir / "-verso-data"
-    for retired in ("api/preview.mjs", "blueprint-preview-api.mjs", "blueprint-api-common.mjs"):
-        assert not (data_dir / retired).exists()
-    assert not (data_dir / "api/data.mjs").exists()
-    assert not (data_dir / "blueprint-data-api.mjs").exists()
+    assert not (data_dir / "api").exists()
+    for retired in ("graph-api", "preview-api", "api-common", "data-api"):
+        assert not (data_dir / f"blueprint-{retired}.mjs").exists()
     requests = []
     page.on("request", lambda request: requests.append(request.url))
     page.goto(f"{vir_client_site}/client.json")
@@ -836,6 +835,28 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
     expect(page.locator("body")).to_have_attribute("data-bp-inline-preview-bound", "1")
     assert not [url for url in requests if "/api/" in url or "/vir/" in url or
                 url.endswith(("blueprint-preview-api.mjs", "blueprint-manifest.json"))]
+
+
+def test_html_surface_uses_its_site_prelude(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    rendered = page.evaluate("""async () => {
+        const { createPagePreview } = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const preview = createPagePreview({
+            fetchJson: () => ({texPrelude: "site macros", entries: [{key: "x", html: "<p>x</p>"}]})
+        });
+        await preview.dataApi.loadHtmlCacheEntry("x");
+        await preview.mountPageUi();
+        const calls = [];
+        window.katex = { render(input) { calls.push(input); } };
+        const panel = preview.createPreviewPanel({roleClass: "bp_probe_panel", parent: document.body});
+        const surface = preview.createPreviewSurface({panel});
+        surface.showContent({
+            heading: "Example",
+            html: '<code class="bp_math inline" data-bp-tex-prelude-id="default">x</code>'
+        });
+        return calls;
+    }""")
+    assert rendered == ["site macros\nx"]
 
 
 def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_site):
@@ -863,10 +884,8 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
                 calls.push(url);
                 return url.endsWith('manifest.json') ? manifest : cache;
             }});
-            let diagnostic;
-            try { await preview.loadManifestNode('unrelated'); } catch (e) { diagnostic = e.message; }
             const {ok, reason, html, diagnosticHtml} = await resolveBlueprintPreview('parent', {dataApi: preview});
-            return {ok, reason, html, diagnosticHtml, diagnostic, calls: calls.length};
+            return {ok, reason, html, diagnosticHtml, calls: calls.length};
         }
         return {
             good: await run(() => {}),
@@ -884,7 +903,6 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
     assert result["good"]["ok"]
     assert result["good"]["html"] == "<p>inline</p>\n<p>override</p>"
     assert result["good"]["calls"] == 2
-    assert "unrelated has invalid assessment" in result["good"]["diagnostic"]
     for case, reason, detail in [
         ("noManifest", "manifest-entry-missing", "missing from manifest"),
         ("wrongKind", "manifest-entry-missing", "not a Lean code preview entry"),

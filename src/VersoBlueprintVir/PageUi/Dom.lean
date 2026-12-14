@@ -29,18 +29,18 @@ open VersoBlueprint.Runtime.PopupPlacement
 
 /-- Host callbacks supplied once by JS during VIR-2a (retired in VIR-2b when render/data move to Lean). -/
 structure HostBridge where
-  /-- `resolvePreview(key, opts)` -> `Promise<BlueprintPreviewResult>` -/
-  resolvePreview : Js.Function2 Js.String Js.Any (Js.Promise Js.Any)
+  /-- `resolvePreview(key)` -> `Promise<BlueprintPreviewResult>` -/
+  resolvePreview : Js.Function1 Js.String (Js.Promise Js.Any)
   /-- `renderHtmlInto(target, html, opts)` -/
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
-  /-- Optional `loadManifestEntry(key, opts)` -> `Promise<ManifestEntry | null>` -/
-  loadManifestEntry? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `loadManifestEntry(key)` -> `Promise<ManifestEntry | null>` -/
+  loadManifestEntry? : Option (Js.Function1 Js.String (Js.Promise Js.Any)) := none
   /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
   resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
-  /-- Optional `loadDeclSnippetChunk(locator, opts)` -> `Promise<{ ok, value }>` -/
-  loadDeclSnippetChunk? : Option (Js.Function2 Js.Any Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `loadDeclSnippetChunk(locator)` -> `Promise<{ ok, value }>` -/
+  loadDeclSnippetChunk? : Option (Js.Function1 Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
@@ -208,7 +208,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
 
 def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)
     (onFulfilled : Js.Any → DomM Unit) (onRejected : DomM Unit) : DomM Unit := do
-  let prom ← bridge.resolvePreview.call (← jsStr lookupKey) (toAny (← js%{}))
+  let prom ← bridge.resolvePreview.call (← jsStr lookupKey)
   let okCb ← Js.Function.ofLeanVoid fun res => (onFulfilled res).toRuntime
   let errCb ← Js.Function.ofLeanVoid fun _ => onRejected.toRuntime
   discard <| Js.Promise.thenVoidWithRejection prom okCb errCb

@@ -676,7 +676,7 @@ hydration.
 | Manifest/cache-backed block shell assembly | `Informal.PreviewManifest.BlockRender.renderWithRenderedContent` | Slides, grafts, and custom generated consumers | single manifest-backed assembly owner; callers only supply config and content |
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
 | Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` | Page stores | Reuses the graph URL helper |
-| Browser graph data | `blueprint-graph-core.mjs` | Private graph adapter | Shared graph projection |
+| Browser graph data | `blueprint-graph-core.mjs` | Page and slide graph runtime | Shared graph projection |
 | Browser preview bodies | `Commands/preview-runtime-render.mjs` | Page and slide previews | Joins entries and rendered fragments |
 | Browser preview panel behavior, shell, and lifecycle | `VersoBlueprintVir.PageUi.Surface` (`createPreviewPanel` — one-line header of eyebrow and title, whose label goes in the title's tooltip, close button, and body — `createPreviewSurface`, `hidePreviewSurfaces`, `previewMessageHtml`) and `VersoBlueprintVir.PageUi.Placement` (`bindDismissHandlers`, `bindPanelRepositioner`, `bindAnchoredPopover`, `bindPreviewTriggers`, `placeAnchoredPanel`), lazily exposed via `Commands/page-ui-vir.mjs` | every popup: code-summary, summary, inline, relation, Slides, graph, and graph-group previews | single Lean `DomM` shell and lifecycle owner; feature scripts pass only role classes and configuration instead of owning panel slots, trigger lifetimes, dismissal binding, or close-button wiring |
 | Browser inline-preview panel behavior, child panel, and nested hover behavior | `VersoBlueprintVir.PageUi.InlinePreview` configured with explicit host policies plus `VersoBlueprintVir.PageUi.Surface` and `Placement` | inline Lean links, bibliography links, nested previews | Lean `DomM` owner for preview lookup and nested-panel rules; pure state transitions live in `VersoBlueprintRuntime.PopupState`, while panel slots, header updates, close-button behavior, trigger lifetime, pointer checks, and resize/scroll binding share `PageUi.Surface` and `PageUi.Placement` |
@@ -993,11 +993,12 @@ rather than page-local template bodies:
    pages. It writes `blueprint-page-runtime.mjs` plus the ESM support modules
    for data access, fragment insertion, diagnostics and hydration. Lean/VIR
    owns panel lifetime, placement, dismissal and template binding.
-4. `Slides/Assets.lean` owns the slide-specific ESM entrypoint and hydration
-   module, while `PreviewManifest.lean` owns the shared runtime modules that
-   slide decks and regular pages both emit.
-5. The graph adapter uses the same page preview context as the Lean/VIR
-   relation, inline and template features.
+4. The slide entrypoint imports the page runtime and registers slide link
+   hydration. The page module owns one preview context per site. The data
+   provider stays fixed for the lifetime of that context so pending requests
+   cannot switch to another site's manifest or fragments.
+5. Pages and slides pass that context to `Commands/graph.mjs`. Graph rendering
+   and preview hydration use separate functions and share the same stores.
 6. `VersoBlueprint.Graft` provides the `{blueprint_node}` grafting command
    and the Slides-only `blueprint_side_by_side` layout. Manual grafts resolve
    their exact traversal preview through `PreviewSource.lean`, project that

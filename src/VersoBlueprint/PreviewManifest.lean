@@ -626,24 +626,16 @@ def manifestInternalSchemaVersionField : String := "vbpInternalSchemaVersion"
 def manifestRegenerationHint : String :=
   "run `lake exe vbp build` to regenerate generated data with this VBP version"
 
-def graphApiModuleFilename : String := "blueprint-graph-api.mjs"
-
 def graphCoreModuleFilename : String := "blueprint-graph-core.mjs"
 
 def previewCoreModuleFilename : String := "blueprint-preview-core.mjs"
 
-def apiModuleDirname : String := "api"
-
 def previewRuntimeModuleDirname : String := "Commands"
-
-def graphApiModuleAliasFilename : String := "graph.mjs"
 
 -- Keep this module rebuilt when the bundled browser modules change.
 private def graphCoreModuleMjs : String := include_str "blueprint-graph-core.mjs"
 
 private def previewCoreModuleMjs : String := include_str "blueprint-preview-core.mjs"
-
-private def graphApiModuleMjs : String := include_str "blueprint-graph-api.mjs"
 
 private def pageRuntimeModuleMjs : String := include_str "blueprint-page-runtime.mjs"
 
@@ -723,18 +715,11 @@ private def writePreviewRuntimeModules (dataDir : System.FilePath) : IO Unit := 
   for module in previewRuntimeModules do
     IO.FS.writeFile (runtimeDir / module.fst) module.snd
 
-private def graphApiModuleAliasMjs : String :=
-  "export * from \"../" ++ graphApiModuleFilename ++ "\";\n" ++
-  "export { default } from \"../" ++ graphApiModuleFilename ++ "\";\n"
-
 /-- Write the private browser runtime under `-verso-data/`. -/
 public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit := do
-  let apiDir := dataDir / apiModuleDirname
   IO.FS.createDirAll dataDir
-  IO.FS.createDirAll apiDir
   IO.FS.writeFile (dataDir / graphCoreModuleFilename) graphCoreModuleMjs
   IO.FS.writeFile (dataDir / previewCoreModuleFilename) previewCoreModuleMjs
-  IO.FS.writeFile (dataDir / graphApiModuleFilename) graphApiModuleMjs
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
@@ -758,7 +743,7 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestResolveDeclaration", toJson "VersoBlueprint.Manifest.resolveDeclaration"),
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
-  IO.FS.writeFile (apiDir / graphApiModuleAliasFilename) graphApiModuleAliasMjs
+
 inductive EntryKind where
   | block
   | leanDecl

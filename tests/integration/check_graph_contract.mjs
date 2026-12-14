@@ -7,7 +7,6 @@ import {
   decodeGraphData, graphDataSchemaVersion, proofStatuses,
   statementStatuses,
 } from "../../src/VersoBlueprint/blueprint-graph-core.mjs";
-import { isNodeAssessment } from "../../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
 
 const tmp = mkdtempSync(join(tmpdir(), "vbp-graph-contract-"));
 try {
@@ -24,6 +23,7 @@ try {
   assert.deepEqual([...statementStatuses].sort(), [...defs["Informal.Graph.StatementStatus"].enum].sort());
   assert.deepEqual([...proofStatuses].sort(), [...defs["Informal.Graph.ProofStatus"].enum].sort());
 
+  const assessmentSchema = defs["Informal.Validation.NodeAssessment"];
   const graphNodeSchema = defs["Informal.Graph.NodeData"];
   assert.ok(graphNodeSchema.required.includes("actionableStage"));
   assert.ok(!Object.hasOwn(graphNodeSchema.properties, "assessment"));
@@ -31,7 +31,15 @@ try {
   assert.equal(projections.length, 8000);
   assert.equal(projections.filter(({ coherentPair }) => coherentPair).length, 6200);
   for (const { assessment: projectedAssessment, node, accepted } of projections) {
-    assert.ok(isNodeAssessment(projectedAssessment));
+    // Check native projections against the emitted schema without shipping a second decoder.
+    assert.deepEqual(Object.keys(projectedAssessment).sort(), [...assessmentSchema.required].sort());
+    for (const [field, value] of Object.entries(projectedAssessment)) {
+      const shape = assessmentSchema.properties[field];
+      const alternatives = shape.anyOf ?? [shape];
+      assert.ok(alternatives.some(alt =>
+        alt.type === (value === null ? "null" : typeof value) && (!alt.enum || alt.enum.includes(value))
+      ), `Invalid projection for ${field}: ${JSON.stringify(value)}`);
+    }
     assert.ok(!Object.hasOwn(node, "assessment"));
     assert.equal(decodeGraphData(singleNodeGraph(node)) !== null, accepted,
       `JS disagrees with Lean for ${JSON.stringify(projectedAssessment)} at ${node.actionableStage}`);
@@ -48,39 +56,11 @@ try {
   assert.equal(decodeGraphData(singleNodeGraph(Object.assign(Object.create(retiredAssessment), node))), null);
   const { actionableStage: _actionableStage, ...missingStage } = node;
   assert.equal(decodeGraphData(singleNodeGraph(missingStage)), null);
-  const assessmentSchema = defs["Informal.Validation.NodeAssessment"];
   assert.equal(assessmentSchema.additionalProperties, false);
   assert.deepEqual(Object.keys(assessment).sort(), [...assessmentSchema.required].sort());
   assert.deepEqual(Object.keys(assessment).sort(), Object.keys(assessmentSchema.properties).sort());
   assert.equal(Object.prototype.hasOwnProperty.call(assessment, "details"), false,
     "Node assessment must omit retired details");
-  const sampleMatchesSchema = (shape, type, sample) => {
-    const alternatives = shape.anyOf ?? [shape];
-    return alternatives.some((alternative) => {
-      if (alternative.type !== type) return false;
-      return !alternative.enum || alternative.enum.includes(sample);
-    });
-  };
-  const sampleValues = [
-    ["boolean", false], ["integer", 0], ["integer", -1], ["number", 1.5], ["string", "invalid"], ["string", "waiting"],
-    ["object", { example: true }], ["array", []], ["null", null],
-  ];
-  for (const [field, shape] of Object.entries(assessmentSchema.properties)) {
-    const missing = { ...assessment };
-    delete missing[field];
-    assert.equal(isNodeAssessment(missing), false, `JS accepts missing assessment.${field}`);
-    assert.equal(isNodeAssessment({ ...missing, unexpected: null }), false,
-      `JS accepts an unexpected field in place of assessment.${field}`);
-    for (const [type, sample] of sampleValues) {
-      assert.equal(isNodeAssessment({ ...assessment, [field]: sample }),
-        sampleMatchesSchema(shape, type, sample),
-        `JS disagrees with the schema on assessment.${field} = ${JSON.stringify(sample)}`);
-    }
-  }
-  assert.equal(isNodeAssessment({ ...assessment, unexpected: null }), false);
-  assert.equal(isNodeAssessment({ ...assessment, details: null }), false);
-  assert.equal(isNodeAssessment({ ...assessment, details: { example: true } }), false);
-
   assert.equal(decodeGraphData({ ...singleNodeGraph(node), schemaVersion: wireGraph.schemaVersion + 1 }), null);
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, statementStatus: "mathlib" })), null);
   for (const warnings of [
@@ -90,14 +70,6 @@ try {
   ]) {
     assert.equal(decodeGraphData(singleNodeGraph({ ...node, warnings })), null);
   }
-  const missingProofRole = { ...assessment };
-  delete missingProofRole.proof;
-  const inheritedAssessment = Object.assign(
-    Object.create({ proof: null }),
-    missingProofRole,
-    { unexpected: 1 }
-  );
-  assert.equal(isNodeAssessment(inheritedAssessment), false);
   const inheritedWarnings = Object.assign(Object.create({ unknownRef: false }), { unexpected: 1 });
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, warnings: inheritedWarnings })), null);
   const { warnings: _droppedWarnings, ...nodeWithoutOwnWarnings } = node;
@@ -106,16 +78,10 @@ try {
     nodeWithoutOwnWarnings
   );
   assert.equal(decodeGraphData(singleNodeGraph(inheritedWarningsField)), null);
-  const nonEnumAssessment = { ...assessment, displayLabel: "extra" };
-  delete nonEnumAssessment.proof;
-  Object.defineProperty(nonEnumAssessment, "proof", { value: null, enumerable: false });
-  assert.equal(isNodeAssessment(nonEnumAssessment), false);
   const nonEnumWarnings = { futureWarning: true };
   Object.defineProperty(nonEnumWarnings, "unknownRef", { value: false, enumerable: false });
   assert.equal(decodeGraphData(singleNodeGraph({ ...node, warnings: nonEnumWarnings })), null);
-  const nullProtoAssessment = Object.assign(Object.create(null), assessment);
   const nullProtoWarnings = Object.assign(Object.create(null), { unknownRef: false });
-  assert.equal(isNodeAssessment(nullProtoAssessment), true);
   assert.ok(decodeGraphData(singleNodeGraph({ ...node, warnings: nullProtoWarnings })));
   assert.ok(decodeGraphData(singleNodeGraph({ ...node, warnings: { unknownRef: true } })));
   console.log(`Graph contract: ${projections.length} Lean/JS projections and ${wireCases.length} Lean/JS wire cases passed`);

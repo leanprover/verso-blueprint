@@ -93,7 +93,6 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     if (html && manifestEntry.codeOnlyPreview === true) {
       const data = requireBlueprintDataApi(options);
       const group = await data.resolveCodeGroup(key, manifestEntry, htmlCacheEntry);
-      if (!group) return resolveBlueprintPreview(key, options);
       if (group.reason) {
         return {
           ok: false, key, manifestEntry, htmlCacheEntry, html: "",
@@ -154,32 +153,15 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     const opts = options && typeof options === "object" ? options : {};
     try {
       const result = await resolveBlueprintPreview(previewKey, opts);
-      if (result && result.ok && typeof result.html === "string" && result.html.length > 0) {
-        return {
-          ok: true,
-          key: result.key,
-          html: result.html,
-          result: result
-        };
-      }
-      return {
-        ok: false,
-        key: result && typeof result.key === "string" ? result.key : previewKey,
-        reason: result && typeof result.reason === "string" ? result.reason : "",
-        html: result && typeof result.diagnosticHtml === "string" ? result.diagnosticHtml : "",
-        result: result || null
-      };
+      return { reason: result.reason, html: result.ok ? result.html : result.diagnosticHtml };
     } catch (_err) {
       return {
-        ok: false,
-        key: previewKey,
         reason: "preview-load-failed",
         html:
           '<div class="bp_preview_message" data-bp-preview-message="error">' +
           '<div class="bp_preview_message_title">Preview unavailable</div>' +
           '<div class="bp_preview_message_detail">The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.</div>' +
-          "</div>",
-        result: null
+          "</div>"
       };
     }
   }

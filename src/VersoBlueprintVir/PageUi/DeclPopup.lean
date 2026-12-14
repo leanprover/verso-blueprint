@@ -74,7 +74,7 @@ private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
   return if next == results.size then some rows else none
 
 private def loadChunksConcurrently
-    (loadChunk : Js.Function2 Js.Any Js.Any (Js.Promise Js.Any))
+    (loadChunk : Js.Function1 Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (items : Array DeclPopupItem)
     (onDone : Option (Array LoadedDeclRow) → DomM Unit) : DomM Unit := do
@@ -83,7 +83,7 @@ private def loadChunksConcurrently
   for item in items do
     if let .snippet loc _ _ := item then
       let locObj ← locatorToJsObject loc
-      promises := promises.push (← loadChunk.call (toAny locObj) (toAny (← js%{})))
+      promises := promises.push (← loadChunk.call (toAny locObj))
   if promises.isEmpty then
     return ← onDone (← loadedRows? items #[])
   let allProm ← Js.Promise.all (← Js.Array.ofArray promises)
@@ -106,7 +106,7 @@ def tryResolveDeclReactPopup
     (panelKey : String := "main") : DomM Unit := do
   match bridge.loadManifestEntry?, bridge.loadDeclSnippetChunk? with
   | some loadManifest, some loadChunk =>
-    let entryProm ← loadManifest.call (← jsStr lookupKey) (toAny (← js%{}))
+    let entryProm ← loadManifest.call (← jsStr lookupKey)
     discard <| DomM.onSettled entryProm
       (onFulfilled := fun entry => do
         if !(← isCurrent) then return ()
