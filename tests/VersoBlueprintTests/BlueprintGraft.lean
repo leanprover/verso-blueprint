@@ -745,27 +745,39 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       hasSubstr renderedManualStr "bp_code_link_status_proved" &&
       !hasSubstr renderedManualStr "bp_external_decl_awaiting" do
     throw <| IO.userError "Same-document Manual graft lost checked proved status or List.map rendering"
-  -- An explicit occurrence `renderError?` on a facet must render as a failed row
-  -- in cache-backed graft HTML rather than displaying the shared successful signature,
-  -- and must not poison the shared canonical hover in either order.
-  let erroredManifest : PreviewManifest.File := {
-    files.manifest with
-    previews := files.manifest.previews.map fun entry =>
-      if entry.key == shortKey then
-        { entry with codeData := entry.codeData.map fun code =>
-          { code with externalDecls := code.externalDecls.map fun d =>
-            { d with renderError? := some (.exception d.canonical "facet-only render error") } } }
-      else entry
-  }
-  let errCtx := Informal.Graft.RenderContext.ofPreviewData? (some erroredManifest) (some files.htmlCache)
-  let errGraftHtml ← Informal.Graft.renderNodeFromManifestCache {} errCtx
-    (graftNode "def:graft.list_map.short")
-  let errGraftStr := errGraftHtml.render
+  -- Change capture inputs before export so every assertion uses a matching
+  -- manifest and cache. The qualified occurrence stays unchanged throughout.
+  let .ok shortNode := TraversalIndex.Nodes.required state shortEntry.label
+    | throw <| IO.userError "Missing short node"
+  let .ok (some facet) := RenderingResolution.facetByKey? state shortKey
+    | throw <| IO.userError "Missing short facet"
+  let #[shortDecl] := shortNode.externalRefs
+    | throw <| IO.userError "Expected one short declaration"
+  let exportFacet := fun (decl : Data.ExternalRef) (adopt : Bool) => do
+    let node := { shortNode with
+      externalRefs := #[decl]
+      statementExternalChecks := #[]
+      adoptedStatement := if adopt then some { decl := decl.canonical, key := "map" } else none }
+    let preview := { facet.preview with
+      blocks := if adopt then facet.preview.blocks else #[]
+      occurrenceRole := some (if adopt then .adoptedStatement else .authoredStatement) }
+    let updated := state.saveDomainObjectData TraversalIndex.Nodes.domainName node.label.toString
+      (Lean.toJson node)
+    let updated := TraversalIndex.TraversalPreviews.saveData updated shortKey (Lean.toJson preview)
+    PreviewManifest.buildPreviewDataFiles manualImpls (fun msg => throw <| IO.userError msg)
+      (PreviewManifest.PreparedPreviewState.prepare updated)
+  let renderGraft := fun (files : PreviewManifest.Files) (label : String) => do
+    let .ok cache := Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson files.htmlCache)
+      | throw <| IO.userError "Cache round trip failed"
+    let context := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some cache)
+    return (← Informal.Graft.renderNodeFromManifestCache {} context (graftNode label)).render
+  let failed ← exportFacet { shortDecl with
+    renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" } false
+  let errGraftStr ← renderGraft failed "def:graft.list_map.short"
   unless hasSubstr errGraftStr "facet-only render error" &&
-      hasSubstr errGraftStr "bp_external_decl_render_error" &&
-      !hasSubstr errGraftStr "bp_external_decl_line" &&
-      !hasSubstr errGraftStr "class=\"bp_external_decl_rendered\"" do
-    throw <| IO.userError s!"Cache-backed graft displayed successful signature for errored occurrence: {errGraftStr}"
+      hasSubstr errGraftStr "#failed" && hasSubstr errGraftStr "bp_external_decl_render_error" &&
+      !hasSubstr errGraftStr "bp_external_decl_line" do
+    throw <| IO.userError "Failed facet reused a successful signature or lost its source"
   -- In both orders (errored-first vs ok-first), the shared canonical preview
   -- keeps the available canonical body rather than being poisoned by one errored ref.
   let okDecl := (qualEntry.codeData.bind (·.externalDecls[0]?)).getD (Data.ExternalRef.ofName `List.map)
@@ -777,29 +789,28 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
       LeanCodePreview.shouldUpgradeExternalDecl (some errDecl) okDecl &&
       !LeanCodePreview.shouldUpgradeExternalDecl (some okDecl) errDecl do
     throw <| IO.userError "Errored occurrence poisoned or prevented upgrading the canonical external preview"
-  -- A cache-backed graft for an unchecked facet must display `awaiting capture`
-  -- rather than inheriting `✓ proved` from the shared canonical cache row.
-  let uncheckedManifest : PreviewManifest.File := {
-    files.manifest with
-    previews := files.manifest.previews.map fun entry =>
-      if entry.key == shortKey then
-        { entry with codeData := entry.codeData.map fun code =>
-          { code with
-            externalChecks := #[]
-            externalDecls := code.externalDecls.map fun d => { d with provedStatus := none } } }
-      else entry
-  }
-  let uncheckedCtx := Informal.Graft.RenderContext.ofPreviewData? (some uncheckedManifest) (some files.htmlCache)
-  let checkedGraftHtml ← Informal.Graft.renderNodeFromManifestCache {} uncheckedCtx
-    (graftNode "def:graft.list_map.qualified")
-  let uncheckedGraftHtml ← Informal.Graft.renderNodeFromManifestCache {} uncheckedCtx
-    (graftNode "def:graft.list_map.short")
-  let checkedGraftStr := checkedGraftHtml.render
-  let uncheckedGraftStr := uncheckedGraftHtml.render
+  let unchecked ← exportFacet { shortDecl with provedStatus := none, sourceHref? := some "#short" } false
+  let checkedGraftStr ← renderGraft unchecked "def:graft.list_map.qualified"
+  let uncheckedGraftStr ← renderGraft unchecked "def:graft.list_map.short"
   unless hasSubstr checkedGraftStr "bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved" &&
+      !hasSubstr checkedGraftStr "#short" && hasSubstr uncheckedGraftStr "#short" &&
       hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_awaiting bp_code_link_status_awaiting" &&
       !hasSubstr uncheckedGraftStr "bp_external_decl_header_status bp_external_decl_ok" do
-    throw <| IO.userError s!"Cache-backed unchecked graft inherited proved badge from canonical cache:\nchecked={checkedGraftStr}\nunchecked={uncheckedGraftStr}"
+    throw <| IO.userError "Cache-backed graft inherited another occurrence's badge or source"
+  -- Each exported document must supply every hover referenced by its own
+  -- cached panels, including occurrence-specific fragments.
+  for (output, html) in #[(files, shortCached.codeBodies[0]!.render), (unchecked, uncheckedGraftStr)] do
+    let ids := (html.splitOn "data-verso-hover=\"").drop 1
+    unless !ids.isEmpty && ids.all (fun suffix =>
+        output.htmlCache.hoverDocs.any fun doc => suffix.startsWith (toString doc.id ++ "\"")) do
+      throw <| IO.userError "Declaration panel referenced a hover outside its cache"
+  let adopted ← exportFacet shortDecl true
+  let adoptedHtml ← renderGraft adopted "def:graft.list_map.short"
+  unless hasSubstr adoptedHtml "bp_external_decl_adopted_note" &&
+      !(hasSubstr (← renderGraft adopted "def:graft.list_map.qualified") "bp_external_decl_adopted_note") do
+    throw <| IO.userError "Docstring adoption escaped its facet"
+  unless ((files.htmlCache.index.findEntry? shortKey).bind (·.codeOverrides?)).isNone do
+    throw <| IO.userError "A spelling change alone duplicated the canonical fragment"
   -- A same-document graft with an empty ExternalDeclSnippets store must preserve the
   -- synthesized missing-fragment warning in its folded panel title.
   let emptySnippetState := TraversalIndex.ExternalDeclSnippets.install state {}
@@ -807,68 +818,52 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   let emptyHtmlManualStr := emptyHtmlManual.render
   unless countSubstr emptyHtmlManualStr "render failed for 1 declaration" >= 2 do
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"
-  -- Browser code-only previews must apply the same missing/failed/status occurrence
-  -- overrides as cache-backed grafts, while preserving missing-cache diagnostics when
-  -- a linked canonical cache entry is absent.
-  let some canonicalCachedHtml := files.htmlCache.index.findHtml? codeKey
-    | throw <| IO.userError "Missing canonical List.map HTML cache entry"
-  let canonicalCachedHtmlJson := (Lean.toJson canonicalCachedHtml).compress
-  let checkedRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, provedStatus := none, renderError? := none } : Data.ExternalRef)).compress
-  let checkedChecksJson := (Lean.toJson (#[(`List.map, some Data.ProvedStatus.proved)] : Informal.ExternalDeclarationChecks)).compress
-  let uncheckedChecksJson := (Lean.toJson (#[] : Informal.ExternalDeclarationChecks)).compress
-  let missingRefJson := (Lean.toJson ({ okDecl with written := `map, present := false, renderError? := none } : Data.ExternalRef)).compress
-  let unavailRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, renderError? := some (.moduleUnavailable `List.map) } : Data.ExternalRef)).compress
-  let excRefJson := (Lean.toJson ({ okDecl with written := `map, present := true, renderError? := some (.exception `List.map "browser-only error") } : Data.ExternalRef)).compress
+  -- Feed actual serialized cache entries to the browser resolver. No
+  -- declaration facts or snippet loader are available to reconstruct a row.
+  let missing ← exportFacet { shortDecl with present := false } false
+  let unavailable ← exportFacet { shortDecl with renderError? := some (.moduleUnavailable `List.map) } false
+  let cases ← #[unchecked, missing, unavailable, failed].mapM fun output => do
+    let some entry := output.htmlCache.index.findEntry? shortKey
+      | throw <| IO.userError "Missing facet cache entry"
+    let some preview := output.manifest.findEntry? shortKey
+      | throw <| IO.userError "Missing code-only preview"
+    unless preview.codeOnlyPreview && preview.declPopupItems.size == 1 do
+      throw <| IO.userError "Expected one code-only popup row"
+    pure entry
   let jsCheck := s!"
 import assert from 'node:assert/strict';
 import \{ resolveBlueprintPreview } from './src/VersoBlueprint/Commands/preview-runtime-render.mjs';
-const canonicalKey = { (Lean.toJson codeKey).compress };
-const canonicalHtml = {canonicalCachedHtmlJson};
-const runCase = async (declObj, externalChecks = [], includeCodeCache = true) => \{
-  const facetEntry = \{
-    key: 'facet--statement',
-    targetKind: 'block',
-    codeOnlyPreview: true,
-    leanCodePreviewKeys: [canonicalKey],
-    codeData: \{ externalDecls: [declObj], externalChecks }
-  };
-  const codeEntry = \{ key: canonicalKey, targetKind: 'leanDecl', label: 'List.map' };
+import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
+const canonicalKey = {(Lean.toJson codeKey).compress};
+const cases = {(Lean.toJson cases).compress};
+const runCase = async (facet, includeCodeCache = true) => \{
+  decodeBlueprintHtmlCache(\{entries: [facet]});
+  const group = \{ key: facet.key, codeOnlyPreview: true, leanCodePreviewKeys: ['inline', canonicalKey] };
   const dataApi = \{
-    loadManifestEntry: async (k) => k === facetEntry.key ? facetEntry : (k === canonicalKey ? codeEntry : null),
-    loadHtmlCacheEntry: async (k) => k === facetEntry.key ? \{ html: '<!--inert-->' } : (k === canonicalKey && includeCodeCache ? \{ html: canonicalHtml } : null),
+    loadManifestEntry: async k => k === facet.key ? group :
+      \{ key: k, targetKind: k === 'inline' ? 'inlineLeanCode' : 'leanDecl' },
+    loadHtmlCacheEntry: async k => k === facet.key ? facet : k === 'inline' ?
+      \{html: '<pre>inline</pre>'} : includeCodeCache ? \{html: 'canonical'} : null,
     readHtmlCacheStatus: () => (\{ state: 'ready' }),
-    manifestDiagnosticHtml: () => '',
     htmlCacheDiagnosticHtml: () => '<p>missing-cache</p>'
   };
-  return resolveBlueprintPreview(facetEntry.key, \{ dataApi });
+  return resolveBlueprintPreview(facet.key, \{ dataApi });
 };
-const checkedRes = await runCase({checkedRefJson}, {checkedChecksJson});
-assert.equal(checkedRes.ok, true);
-assert.ok(checkedRes.html.includes('bp_external_decl_header_status bp_external_decl_ok bp_code_link_status_proved'));
-assert.ok(!checkedRes.html.includes('bp_external_decl_header_status bp_external_decl_awaiting'));
-const uncheckedRes = await runCase({checkedRefJson}, {uncheckedChecksJson});
-assert.equal(uncheckedRes.ok, true);
-assert.ok(uncheckedRes.html.includes('bp_external_decl_header_status bp_external_decl_awaiting bp_code_link_status_awaiting'));
-assert.ok(!uncheckedRes.html.includes('bp_external_decl_header_status bp_external_decl_ok'));
-const missingRes = await runCase({missingRefJson});
-assert.equal(missingRes.ok, true);
-assert.ok(missingRes.html.includes('declaration not found'));
-assert.ok(missingRes.html.includes('<code>map</code>'));
-assert.ok(!missingRes.html.includes('bp_external_decl_line'));
-const unavailRes = await runCase({unavailRefJson});
-assert.equal(unavailRes.ok, true);
-assert.ok(unavailRes.html.includes('Render failed: module unavailable for List.map'));
-assert.ok(unavailRes.html.includes('bp_external_decl_render_error'));
-assert.ok(!unavailRes.html.includes('bp_external_decl_line'));
-const errorRes = await runCase({excRefJson});
-assert.equal(errorRes.ok, true);
-assert.ok(errorRes.html.includes('Render failed: List.map: browser-only error'));
-assert.ok(errorRes.html.includes('bp_external_decl_render_error'));
-assert.ok(!errorRes.html.includes('bp_external_decl_line'));
-const incompleteCacheRes = await runCase({missingRefJson}, [], false);
-assert.equal(incompleteCacheRes.ok, false);
-assert.equal(incompleteCacheRes.reason, 'html-cache-entry-missing');
-assert.ok(incompleteCacheRes.diagnosticHtml.includes('missing-cache'));
+for (const [i, expected] of ['bp_code_link_status_awaiting', 'declaration not found',
+    'module unavailable for List.map', 'facet-only render error'].entries()) \{
+  const facet = cases[i];
+  const result = await runCase(facet);
+  assert.equal(result.ok, true);
+  assert.equal(result.html, '<pre>inline</pre>\\n' + facet.codeOverrides[0][1]);
+  assert.ok(result.html.includes(expected), expected);
+}
+assert.ok((await runCase(cases[1])).html.includes('<code>map</code>'));
+const incomplete = await runCase(cases[1], false);
+assert.equal(incomplete.reason, 'html-cache-entry-missing');
+assert.ok(incomplete.diagnosticHtml.includes('missing-cache'));
+for (const invalid of ['bad', [['key', ' ']], [['key', 'one'], ['key', 'two']]]) \{
+  assert.throws(() => decodeBlueprintHtmlCache(\{entries: [\{...cases[0], codeOverrides: invalid}]}), /codeOverrides/);
+}
 "
   let jsOut ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", jsCheck] }
   unless jsOut.exitCode == 0 do

@@ -290,6 +290,20 @@ private def declSnippetProducerTests : MetaM Unit := do
 
 #eval declSnippetProducerTests
 
+-- Optional fields in persisted popup rows use the same tagged objects as VIR.
+#eval show IO Unit from do
+  let row := toJson (.renderError "Broken" "unavailable" none : DeclPopupItem)
+  let .ok fields := row.getObjVal? "fields" | throw <| IO.userError "missing renderError fields"
+  for invalid in #[
+      Json.null,
+      Json.mkObj [("kind", .str "unknown")],
+      Json.mkObj [("kind", .str "none"), ("value", .str "unexpected")],
+      Json.mkObj [("kind", .str "some")],
+      Json.mkObj [("kind", .str "some"), ("value", .str "#source"), ("extra", .null)]] do
+    let bad := row.setObjVal! "fields" (fields.setObjVal! "sourceHref" invalid)
+    if (fromJson? (α := DeclPopupItem) bad).isOk then
+      throw <| IO.userError s!"accepted invalid sourceHref option {invalid.compress}"
+
 -- A canonical payload can coexist with a missing or failed occurrence.
 #eval show IO Unit from do
   let decl : Informal.Data.ExternalRef := {
@@ -349,7 +363,7 @@ def declSnippetManifestModel : Informal.RenderModel := blueprint_render_model%
   let #[.snippet loc _ _] := declEntry.declPopupItems
     | throw <| IO.userError s!"expected a snippet row on .leanDecl entry for {expectedDecl}"
   unless loc.recordKey == expectedDecl && loc.chunkName.startsWith "decls-" && loc.chunkName.endsWith ".json" do
-    throw <| IO.userError s!"unexpected a snippet row: {repr loc}"
+    throw <| IO.userError s!"unexpected snippet locator: {repr loc}"
   let blockEntries := files.manifest.previews.filter (·.targetKind == .block)
   unless !blockEntries.isEmpty && blockEntries.all (fun e => e.codeOnlyPreview || e.declPopupItems.isEmpty) do
     throw <| IO.userError "expected prose blocks to use HTML previews"

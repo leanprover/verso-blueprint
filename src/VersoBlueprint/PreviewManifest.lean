@@ -1080,6 +1080,9 @@ structure Entry where
   to the semantic manifest entry with the same key.
   -/
   html : String
+  /-- Only panels whose presentation differs from the shared declaration.
+  The facet owns these fragments, each paired with its canonical code key. -/
+  codeOverrides? : Option (Array (String × String)) := none
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Whether the browser cache decoder accepts this body's content as nonblank. -/
@@ -1150,11 +1153,15 @@ Keep the key with the body so a composite renderer can join its declaration fact
 -/
 def Index.codeHtmlEntries (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
     Array (String × String) :=
+  let overrides := ((index.findEntry? entry.key).bind (·.codeOverrides?)).getD #[]
   entry.leanCodePreviewKeys.foldl (init := #[]) fun bodies key =>
     if bodies.any (·.1 == key) then bodies else
       match index.findHtml? key with
       | some html =>
-        if PreviewResources.textIsBlank html then bodies else bodies.push (key, html)
+        if PreviewResources.textIsBlank html then bodies else
+        match overrides.find? (·.1 == key) with
+        | some (_, body) => if PreviewResources.textIsBlank body then bodies else bodies.push (key, body)
+        | none => bodies.push (key, html)
       | none => bodies
 
 def Index.codeHtmlBodies (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
@@ -2003,7 +2010,8 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
       return (field.name, ← popupWireSchema field.type)
     let schema := requiredObjectSchema fields
     if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
-      modify fun st => { st with defs := st.defs.push (name.toString, schema) }
+      unless (← get).seen.contains name do
+        modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
       return jsonSchemaRef name
     return schema
   | .customInductive name _ constructors =>
@@ -2510,6 +2518,7 @@ private structure RenderedResource where
   key : String
   html : Output.Html
   hasProse : Bool := false
+  codeOverrides : Array (String × Output.Html) := #[]
 
 /-- A metadata-only external statement has no rendered resource. Each label
 produces at most one entry for each facet. -/
@@ -2581,32 +2590,40 @@ private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.Ext
   Informal.ExternalCode.resolveDeclRow
     (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state) decl
 
-private def codeOnlyDeclPopupItems
-    (state : TraverseState)
-    (facetCodeData? : Option Informal.BlockCodeData)
-    (codeKeys : Array String) : Array VersoBlueprint.DeclSnippet.DeclPopupItem := Id.run do
-  if codeKeys.isEmpty then return #[]
-  let displayDecls := match facetCodeData? with
-    | some code => code.displayExternalDecls
-    | none => #[]
-  let mut items : Array VersoBlueprint.DeclSnippet.DeclPopupItem := Array.mkEmpty codeKeys.size
-  for key in codeKeys do
-    match Informal.TraversalIndex.LeanCodePreviews.entry? state key with
-    | some { source := .externalDecl codeDecl, .. } =>
-      let effectiveDecl :=
-        (displayDecls.find? (·.canonical == codeDecl.canonical)).getD codeDecl
-      items := items.push (declPopupItemOfRef state effectiveDecl)
-    | _ =>
-      return #[]
-  return items
+/-- Resolve the ordered code panels once for both the popup and cached HTML.
+Inline panels rule out a Cast popup for the group, but other panels in the
+same group still need their own status, source links and diagnostics. -/
+private def renderFacetCode (state : TraverseState) (entry : Entry)
+    (panels : Array Entry) (hasProse : Bool) (hovers : Verso.Code.Hover.State Output.Html) :
+    Array VersoBlueprint.DeclSnippet.DeclPopupItem × Array (String × Output.Html) ×
+      Verso.Code.Hover.State Output.Html := Id.run do
+  let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
+  let adopted := if hasProse then entry.codeData.bind (·.adoptedDocstring) else none
+  let mut items := #[]
+  let mut overrides := #[]
+  let mut hovers := hovers
+  for panel in panels do
+    let #[canonical] := panel.declPopupItems | continue
+    let some decl := decls.find? (·.canonical == panel.label) | do
+      items := items.push canonical
+      continue
+    let row := declPopupItemOfRef state decl
+    items := items.push row
+    if row != canonical || adopted == some panel.label then
+      let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hovers
+        (TraversalIndex.ExternalDeclSnippets.lookupSnippet? state) (adoptedDocstring? := adopted)
+      overrides := overrides.push (panel.key, html)
+      hovers := next
+  return (if entry.codeOnlyPreview && items.size == panels.size then items else #[], overrides, hovers)
 
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
     (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
-    (codeKeys : Std.HashSet String) (kind : EntryKind) (facet : RenderingResolution.Facet)
+    (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
-  let code := (RenderingResolution.codePreviewKeys state facet).filter codeKeys.contains
+  let panels := (RenderingResolution.codePreviewKeys state facet).filterMap codeEntries.get?
+  let code := panels.map (·.key)
   let sourceLocation ←
     Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot preview.sourceModule?
       preview.sourceLocation
@@ -2625,12 +2642,14 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let body? := prose? <|> (do
       guard (preview.facet == .statement)
       (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·))
-    if let some html := body? then
-      return (some ({ entry with sourceBackedPreview := prose?.isNone },
-        some { key := entry.key, html, hasProse := prose?.isSome }), hovers)
-    unless code.isEmpty do
-      let declPopupItems := codeOnlyDeclPopupItems state entry.codeData code
-      return (some ({ entry with codeOnlyPreview := true, declPopupItems }, some { key := entry.key, html := codeOnlyBlockPreviewHtml }), hovers)
+    if body?.isSome || !code.isEmpty then
+      let entry := { entry with
+        sourceBackedPreview := body?.isSome && prose?.isNone
+        codeOnlyPreview := body?.isNone }
+      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels prose?.isSome hovers
+      return (some ({ entry with declPopupItems }, some {
+        key := entry.key, html := body?.getD codeOnlyBlockPreviewHtml, hasProse := prose?.isSome,
+        codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -2646,13 +2665,13 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
     (workspaceRoot : System.FilePath)
-    (state : TraverseState) (inputs : Array SiteInput) (codeKeys : Std.HashSet String)
+    (state : TraverseState) (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Array SiteNode × Verso.Code.Hover.State Output.Html) := do
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeKeys
+    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -2705,7 +2724,6 @@ private def leanCodePreviewManifestEntry
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
   let entry := panel.preview
-  let resolvedFacts := resolveManifestCodeRenderErrors state panel.facts
   {
     key
     targetKind :=
@@ -2721,13 +2739,13 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := resolvedFacts.nonempty?
+    codeData := panel.facts.nonempty?
     declPopupItems :=
       match entry.source with
       | .inlineBlocks .. => #[]
       | .externalDecl decl =>
         let effectiveDecl :=
-          (resolvedFacts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+          (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
         #[declPopupItemOfRef state effectiveDecl]
   }
 
@@ -3060,9 +3078,10 @@ def buildPreviewDataFiles
       buildSourceDocuments logError state
   withTimedBuildProgress verbose "validating source references" <|
     validateSourceRefs logError sourceDocuments inputs
-  let codeKeys := leanCodeHtml.foldl (init := ({} : Std.HashSet String)) fun keys entry => keys.insert entry.key
+  let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index entry =>
+    index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError workspaceRoot state inputs codeKeys externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot state inputs codeEntries externalMarkupConfig hoverState
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
@@ -3094,10 +3113,15 @@ def buildPreviewDataFiles
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
   let resolvedEntries ← htmlEntries.mapM fun entry => do
-    let html ← match resolve entry.html with
-      | .ok html => pure html
-      | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
-    pure ({ key := entry.key, html := html.render } : HtmlCache.Entry)
+    let serialize (key : String) (html : Output.Html) : IO String := do
+      match resolve html with
+      | .ok html => return html.render
+      | .error error => throw (IO.userError s!"Blueprint resource {key}: {error}")
+    let html ← serialize entry.key entry.html
+    let codeOverrides? ← if entry.codeOverrides.isEmpty then pure none else
+      some <$> entry.codeOverrides.mapM fun (key, body) => do
+        return (key, ← serialize s!"{entry.key}/{key}" body)
+    pure ({ key := entry.key, html, codeOverrides? } : HtmlCache.Entry)
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
     let html ← match resolve html with
       | .ok html => pure html
@@ -3105,7 +3129,9 @@ def buildPreviewDataFiles
     pure ({ id, html := html.render } : HtmlCache.HoverDoc)
   if verbose then
     let serializeFinish ← IO.monoMsNow
-    let bytes := resolvedEntries.foldl (fun n entry => n + entry.html.utf8ByteSize) 0
+    let bytes := resolvedEntries.foldl (init := 0) fun n entry =>
+      (entry.codeOverrides?.getD #[]).foldl (init := n + entry.html.utf8ByteSize) fun size (_, html) =>
+        size + html.utf8ByteSize
     let hoverBytes := hoverDocs.foldl (fun n doc => n + doc.html.utf8ByteSize) 0
     logBuildProgress true s!"Finalized and serialized {resolvedEntries.size} preview bodies and {hoverDocs.size} hover payloads in {elapsedMsText (serializeFinish - serializeStart)}; {bytes} body bytes, {hoverBytes} hover bytes"
   let htmlCache : HtmlCache.File := {

@@ -105,33 +105,6 @@ def ExternalDeclHeaderBadge.renderHtml (badge : ExternalDeclHeaderBadge) : Exter
     ("title", badge.title)
   ] (.element "span" #[("class", "bp_code_status_symbol")] (.text badge.symbol))
 
-/-- Replace an already-filled header status badge inside cached external
-declaration HTML with a facet-specific badge while keeping the shared body.
-Retained solely for cross-document cache-backed grafts (`Informal.Graft.Render`)
-that consume pre-rendered `blueprint-html-cache.json` fragments without `ManualDeclChunk`s. -/
-def replaceExternalDeclHeaderBadge (html : String) (badge : ExternalDeclHeaderBadge) : String :=
-  let startNeedle := "<span class=\"bp_external_status_badge bp_external_decl_header_status "
-  let innerSpan := "<span class=\"bp_code_status_symbol\">"
-  let closeSpan := "</span>"
-  match html.startPos.find? startNeedle with
-  | none => html
-  | some startPos =>
-    let searchInner := startPos.nextn startNeedle.length
-    match searchInner.find? innerSpan with
-    | none => html
-    | some innerPos =>
-      let searchClose1 := innerPos.nextn innerSpan.length
-      match searchClose1.find? closeSpan with
-      | none => html
-      | some close1Pos =>
-        let searchClose2 := close1Pos.nextn closeSpan.length
-        match searchClose2.find? closeSpan with
-        | none => html
-        | some close2Pos =>
-          let afterEnd := close2Pos.nextn closeSpan.length
-          html.extract html.startPos startPos ++ badge.renderHtml.render ++
-            html.extract afterEnd html.endPos
-
 /-- Where a declaration comes from: a short origin label, its source path and its link.
 Shared with the VIR browser renderer. -/
 abbrev ExternalDeclHeaderSource := VersoBlueprint.DeclSnippet.DeclHeaderOrigin
