@@ -5,47 +5,34 @@ Author: Emilio J. Gallego Arias
 */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { decodeResourcePack } from "../.lake/packages/lean_vir/web/src/resources/descriptor.js";
 import { acquireWidget } from "../scripts/widget-runtime.mjs";
+import { readWidgetFixture } from "./widget_graph_fixture.mjs";
 
-const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const runtimePackPath = path.join(
-  packageRoot,
-  ".lake/packages/lean_vir/.vir-generated/VirResourceRuntime.virres",
-);
-const widgetPackPath = path.join(
-  packageRoot,
-  ".lake/build/lib/lean/vir-assets/VersoBlueprintVir/Widget/Program.virres",
-);
-
-async function readBundle() {
-  const runtimePack = await decodeResourcePack(readFileSync(runtimePackPath));
-  const wasmPath = runtimePack.descriptor.fileEntries.find((e) => e.role === "wasm").path;
-  const wasmBytes = runtimePack.files.get(wasmPath);
-  const runtimeManifest = {
-    contentId: runtimePack.contentId,
-    descriptor: runtimePack.descriptor,
+test("the last consumer cancels a pending bundle and permits a fresh load", async () => {
+  let count = 0;
+  let start;
+  const started = new Promise(resolve => { start = resolve; });
+  const session = {
+    async call(method, _, { abortSignal }) {
+      if (method.endsWith(".virManifest")) return { runtimeContentId: "a", programContentId: "b" };
+      if (++count === 2) throw new Error("retried");
+      start(abortSignal);
+      return new Promise((_, reject) => {
+        abortSignal.addEventListener("abort", () => reject(abortSignal.reason), { once: true });
+      });
+    },
   };
-
-  const programPack = await decodeResourcePack(readFileSync(widgetPackPath));
-  const setPath = programPack.descriptor.fileEntries.find((e) => e.role === "programSet").path;
-  const setJson = JSON.parse(new TextDecoder().decode(programPack.files.get(setPath)));
-  const irPackageSet = setJson.packages.map((member) => programPack.files.get(member.path));
-  const encode = bytes => Buffer.from(bytes).toString("base64");
-  return {
-    runtimeContentId: runtimePack.contentId,
-    programContentId: programPack.contentId,
-    runtimeManifestJson: JSON.stringify(runtimeManifest),
-    wasmBase64: encode(wasmBytes),
-    irPackagesBase64: irPackageSet.map(encode),
-  };
-}
+  const consumer = new AbortController();
+  const result = acquireWidget(session, consumer.signal);
+  const shared = await started;
+  consumer.abort();
+  assert.ok(shared.aborted);
+  await assert.rejects(result, { name: "AbortError" });
+  await assert.rejects(acquireWidget(session, new AbortController().signal), /retried/);
+});
 
 test("a failed bundle request is evicted and mismatched resource IDs are rejected", async () => {
   let calls = 0;
@@ -63,8 +50,10 @@ test("a failed bundle request is evicted and mismatched resource IDs are rejecte
   assert.equal(calls, 2);
 });
 
+const fixture = readWidgetFixture();
+
 test("shared VIR program survives cancellation and renders the live graph", async () => {
-  const bundle = await readBundle();
+  const { bundle, panel, full: fullPanel, empty: emptyPanel } = fixture;
   let requests = 0;
   const first = new AbortController();
   const session = {
@@ -81,28 +70,25 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
       return bundle;
     },
   };
-  const [, lease] = await Promise.all([
+  const second = new AbortController();
+  const [, shell] = await Promise.all([
     assert.rejects(acquireWidget(session, first.signal), { name: "AbortError" }),
-    acquireWidget(session, new AbortController().signal),
+    acquireWidget(session, second.signal),
   ]);
-  lease.release();
-  lease.release();
-  const warm = await acquireWidget(session, new AbortController().signal);
+  second.abort();
+  second.abort();
+  const third = new AbortController();
+  const warm = await acquireWidget(session, third.signal);
   assert.equal(requests, 1);
-  assert.equal(warm.shell, lease.shell);
-  const render = overrides => renderToStaticMarkup(React.createElement(warm.shell.graphPanel, {
+  assert.equal(warm, shell);
+  const render = overrides => renderToStaticMarkup(React.createElement(warm.graphPanel, {
     panelId: "vbp-lg-test1",
     isOpen: true,
-    hops: 2,
+    hops: "2",
     cone: "up",
-    focusLabel: "«thm:Cohn-Elkies»",
+    panel,
     activeSvgId: "bp_node_42",
     dot: "digraph { a -> b }",
-    hasNodes: true,
-    totalNodes: 10,
-    shownNodes: 3,
-    warnings: ["sample warning"],
-    notes: [{ message: "Showing live nodes only", detail: "missing manifest" }],
     centerOnVertex: "a",
     onSelectHops() {},
     onSelectCone() {},
@@ -120,7 +106,7 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
   try {
     const safeHtml = render({ busy: true });
     assert.match(safeHtml, /Blueprint Graph \(3 \/ 10 nodes\)/);
-    assert.match(safeHtml, /title="Focused on thm:Cohn-Elkies"[^>]*>◎ thm:Cohn-Elkies</, "expected guillemets stripped and focus glyph");
+    assert.match(safeHtml, /title="Focused on thm:Cohn-Elkies"[^>]*>◎ thm:Cohn-Elkies</, "expected the focus display name from Lean");
     assert.match(safeHtml, /#vbp-lg-test1 svg g\.node#bp_node_42/, "expected scoped focus CSS");
     assert.match(safeHtml, /aria-label="Dependency direction"/);
     assert.match(safeHtml, /Uses ↑/);
@@ -132,7 +118,7 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
     assert.match(safeHtml, /data-fit="true"/);
     assert.doesNotMatch(safeHtml, /data-center=/);
 
-    const full = render({ hops: null, activeSvgId: "x} body{display:none", shownNodes: 10 });
+    const full = render({ hops: "", activeSvgId: "x} body{display:none", panel: fullPanel });
     assert.doesNotMatch(full, /display:none/);
     assert.match(full, /aria-label="Dependency direction"[^>]*><button[^>]*disabled=""/);
     assert.match(full, /data-center="a"/);
@@ -140,10 +126,38 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
     const closed = render({ isOpen: false });
     assert.match(closed, /Blueprint Graph/);
     assert.doesNotMatch(closed, /data-stub-dot|<button/);
-    const empty = render({ hasNodes: false });
+    assert.doesNotMatch(closed, /3 \/ 10 nodes/);
+    const empty = render({ panel: emptyPanel });
+    assert.match(empty, /Reload generated Blueprint data/);
     assert.match(empty, /sample warning/);
     assert.doesNotMatch(empty, /data-stub-dot/);
   } finally {
-    warm.release();
+    third.abort();
+  }
+});
+
+test("replacing the warm program preserves active panels until the last release", async () => {
+  const { bundle } = fixture;
+  const session = programContentId => ({
+    async call(method) {
+      if (method.endsWith(".virManifest")) return { runtimeContentId: bundle.runtimeContentId, programContentId };
+      return { ...bundle, programContentId };
+    },
+  });
+  const a = session("project-a"), b = session("project-b");
+  const left = new AbortController(), right = new AbortController();
+  const other = new AbortController(), again = new AbortController();
+  try {
+    const original = await acquireWidget(a, left.signal);
+    const second = await acquireWidget(a, right.signal);
+    assert.equal(second, original);
+    await acquireWidget(b, other.signal);
+    left.abort();
+    const html = renderToStaticMarkup(React.createElement(second.graphPanel, { isOpen: false }));
+    assert.match(html, /Blueprint Graph/);
+    right.abort();
+    assert.notEqual(await acquireWidget(a, again.signal), original);
+  } finally {
+    for (const consumer of [left, right, other, again]) consumer.abort();
   }
 });

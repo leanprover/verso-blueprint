@@ -31,26 +31,42 @@ function toDotDecodedKey(name) {
 function useCursor(session, uri, line, character, refresh) {
   const [cursor, setCursor] = React.useState(null);
   const [processing, setProcessing] = React.useState(false);
+  const [error, setError] = React.useState(null);
   const [revision, advance] = React.useReducer(n => n + 1, 0);
-  const expectedVersion = React.useRef(null);
+  const minVersion = React.useRef(0);
   const key = JSON.stringify([line, character, revision, refresh]);
 
+  function accept(document) {
+    if (document?.uri !== uri || (document.version != null && document.version < minVersion.current)) return false;
+    minVersion.current = document.version ?? minVersion.current;
+    return true;
+  }
+
   useClientNotificationEffect("textDocument/didChange", event => {
-    if (event?.textDocument?.uri !== uri || !event.contentChanges?.length) return;
-    expectedVersion.current = event.textDocument.version;
+    if (!event.contentChanges?.length || !accept(event.textDocument)) return;
     setProcessing(true);
+    setError(null);
     advance();
   }, [uri]);
 
+  // A fatal range (LeanFileProgressKind.fatalError) replaces the final empty
+  // progress notification. Waiting for another notification would strand Retry.
   useServerNotificationEffect("$/lean/fileProgress", event => {
-    if (event?.textDocument?.uri !== uri) return;
-    const busy = event.processing?.length > 0;
-    setProcessing(busy);
-    if (!busy) advance();
+    if (!accept(event.textDocument)) return;
+    const fatal = event.processing.some(range => range.kind === 2);
+    setProcessing(!fatal && event.processing.length > 0);
+    setError(fatal ? "Lean could not finish processing this file." : null);
+    advance();
   }, [uri]);
 
+  const recheck = React.useCallback(version => {
+    minVersion.current = Math.max(minVersion.current, version);
+    setError(null);
+    advance();
+  }, []);
+
   React.useEffect(() => {
-    if (processing) return;
+    if (processing || error) return;
     const ac = new AbortController();
     let timer;
     async function lookup(attempt) {
@@ -58,19 +74,20 @@ function useCursor(session, uri, line, character, refresh) {
         const info = await session.current.call(cursorRPC, { pos: { line, character } },
           { abortSignal: ac.signal });
         if (ac.signal.aborted) return;
-        if (expectedVersion.current != null && info.docVersion < expectedVersion.current) {
+        if (info.docVersion < minVersion.current) {
           throw new Error("Waiting for updated Blueprint source");
         }
-        expectedVersion.current = null;
+        minVersion.current = info.docVersion;
         setCursor(prev => !info.enabled ? null : {
           key, version: info.docVersion, pos: { line, character },
           focus: info.label ?? prev?.focus ?? null,
           svgId: info.label == null ? prev?.svgId : info.svgId,
+          focusVersion: info.label == null ? prev?.focusVersion : info.docVersion,
         });
       } catch {
         if (ac.signal.aborted) return;
         if (attempt < 3) timer = setTimeout(() => lookup(attempt + 1), 1000);
-        else setCursor(null);
+        else setCursor(prev => prev && { ...prev, key, error: "Could not verify the current cursor position." });
       }
     }
     lookup(0);
@@ -78,12 +95,13 @@ function useCursor(session, uri, line, character, refresh) {
       ac.abort();
       clearTimeout(timer);
     };
-  }, [key, processing]);
+  }, [key, processing, error]);
 
-  return { cursor, verified: !processing && cursor?.key === key };
+  const verified = !processing && cursor?.key === key;
+  return { cursor, verified, processing, error: error ?? (verified && cursor.error), recheck };
 }
 
-function useGraph(session, cursor, verified, hops, cone, refresh) {
+function useGraph(session, cursor, verified, active, hops, cone, refresh, recheck) {
   const [graph, setGraph] = React.useState(null);
   const fullGraph = hops === null;
   const focus = fullGraph ? null : cursor.focus;
@@ -92,23 +110,41 @@ function useGraph(session, cursor, verified, hops, cone, refresh) {
   // Cursor position checks options on the server. It is not part of the graph
   // identity, so moving within a neighborhood does not request another view.
   const key = JSON.stringify([cursor.version, focus, fullGraph, upstreamHops, downstreamHops, refresh]);
+  // The projection owns the RPC. A position change only suspends the subscriber
+  // until its scoped option and focus are known, even if the request finishes.
+  const pending = React.useRef(null);
+  React.useEffect(() => () => {
+    pending.current?.controller.abort();
+    pending.current = null;
+  }, [active, key]);
+
   React.useEffect(() => {
-    if (!verified || graph?.key === key) return;
-    const ac = new AbortController();
-    session.current.call(graphRPC, {
-      pos: cursor.pos, focus, fullGraph, upstreamHops, downstreamHops,
-    }, { abortSignal: ac.signal }).then(view => {
-      if (ac.signal.aborted) return;
-      if (view.docVersion !== cursor.version) {
+    if (!active || !verified || graph?.key === key) return;
+    if (!pending.current) {
+      const controller = new AbortController();
+      const result = session.current.call(graphRPC, {
+        pos: cursor.pos, focus, fullGraph, upstreamHops, downstreamHops,
+      }, { abortSignal: controller.signal });
+      pending.current = { controller, result };
+    }
+    let subscribed = true;
+    pending.current.result.then(view => {
+      if (!subscribed) return;
+      pending.current = null;
+      if (view.docVersion > cursor.version) {
+        recheck(view.docVersion);
+      } else if (view.docVersion !== cursor.version) {
         setGraph({ key, error: "Blueprint source changed. Refresh the graph." });
-        return;
+      } else {
+        setGraph({ key, view });
       }
-      setGraph({ key, view });
-    }).catch(error => {
-      if (!ac.signal.aborted) setGraph({ key, error: mapRpcError(error).message });
+    }, error => {
+      if (!subscribed) return;
+      pending.current = null;
+      setGraph({ key, error: mapRpcError(error).message });
     });
-    return () => ac.abort();
-  }, [verified, key, graph?.key]);
+    return () => { subscribed = false; };
+  }, [active, verified, key, graph?.key, recheck]);
   return { view: graph?.view, error: graph?.error, busy: !verified || graph?.key !== key };
 }
 
@@ -122,7 +158,7 @@ class GraphBoundary extends React.Component {
   static getDerivedStateFromError(error) { return { error }; }
   render() {
     if (!this.state.error) return this.props.children;
-    return e(Failure, { error: this.state.error.message, retry: () => this.setState({ error: null }) });
+    return e(Failure, { error: this.state.error.message ?? String(this.state.error), retry: () => this.setState({ error: null }) });
   }
 }
 
@@ -132,7 +168,7 @@ function GraphPanel({ session, ...props }) {
   React.useEffect(() => {
     const ac = new AbortController();
     setRuntime(null);
-    acquireWidget(session.current, ac.signal).then(({ shell }) => {
+    acquireWidget(session.current, ac.signal).then(shell => {
       if (!ac.signal.aborted) setRuntime({ shell });
     }).catch(error => {
       if (!ac.signal.aborted) setRuntime({ error: mapRpcError(error).message });
@@ -144,12 +180,14 @@ function GraphPanel({ session, ...props }) {
   return e(runtime.shell.graphPanel, props);
 }
 
-function GraphView({ session, editor, cursor, verified, refresh, onRefresh }) {
+function GraphView({ session, editor, state, refresh, onRefresh }) {
   const panelId = "vbp-lg-" + React.useId().replace(/[^A-Za-z0-9_-]/g, "");
   const [hops, setHops] = React.useState(2);
   const [cone, setCone] = React.useState("both");
   const [isOpen, setOpen] = React.useState(true);
-  const { view, error, busy } = useGraph(session, cursor, verified, hops, cone, refresh);
+  const { cursor, verified, processing, recheck } = state;
+  const { view, error, busy } = useGraph(session, cursor, verified, isOpen && !processing,
+    hops, cone, refresh, recheck);
   const locations = React.useMemo(() =>
     new Map((view?.locs ?? []).map(([label, loc]) => [toDotDecodedKey(label), loc])), [view]);
   const attributer = React.useCallback(d => {
@@ -165,16 +203,18 @@ function GraphView({ session, editor, cursor, verified, refresh, onRefresh }) {
   }, [editor, locations, busy]);
 
   if (error) return e(Failure, { error, retry: onRefresh });
-  if (!view || (!view.hasNodes && !view.warnings.length && !view.notes.length)) return null;
+  if (!view?.panel) return null;
+  const { panel, dot } = view;
+  // All has no seed. It can still highlight a cursor from the displayed version.
+  const focused = !busy && (hops !== null || cursor.focusVersion === view.docVersion);
   return e(GraphBoundary, null, e(GraphPanel, {
-    session, panelId, isOpen, busy, hops, cone,
+    session, panelId, isOpen, busy: isOpen && busy, hops: String(hops ?? ""), cone,
     onToggle: event => setOpen(event.currentTarget.open),
-    onSelectHops: setHops, onSelectCone: setCone, onRefresh,
-    focusLabel: cursor.focus, activeSvgId: cursor.svgId,
-    centerOnVertex: toDotDecodedKey(cursor.focus),
-    hasNodes: view.hasNodes, dot: view.dot,
-    shownNodes: view.shownNodes, totalNodes: view.totalNodes,
-    warnings: view.warnings, notes: view.notes,
+    onSelectHops: event => setHops(event.currentTarget.value === "" ? null : Number(event.currentTarget.value)),
+    onSelectCone: event => setCone(event.currentTarget.value),
+    onRefresh, panel, dot,
+    activeSvgId: focused ? cursor.svgId : null,
+    centerOnVertex: focused ? toDotDecodedKey(cursor.focus) : null,
     attributer, onClickNode, GraphvizDisplay, Maximizable,
   }));
 }
@@ -183,9 +223,12 @@ function DocumentGraph({ editor, pos }) {
   const session = React.useRef(null);
   session.current = useRpcSession();
   const [refresh, onRefresh] = React.useReducer(n => n + 1, 0);
-  const { cursor, verified } = useCursor(session, pos.uri, pos.line, pos.character, refresh);
-  if (!cursor) return null;
-  return e(GraphView, { session, editor, cursor, verified, refresh, onRefresh });
+  const state = useCursor(session, pos.uri, pos.line, pos.character, refresh);
+  if (state.error) {
+    return state.cursor ? e(Failure, { error: state.error, retry: () => state.recheck(0) }) : null;
+  }
+  if (!state.cursor) return null;
+  return e(GraphView, { session, editor, state, refresh, onRefresh });
 }
 
 export default function BlueprintWidgetHost({ pos }) {

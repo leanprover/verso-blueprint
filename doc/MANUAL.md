@@ -2396,24 +2396,32 @@ block or a declaration marked with `@[blueprint]` highlights the corresponding
 node. Small graphs fit the whole neighborhood in the panel. Larger graphs
 center on the focused node. Click a node with a live or generated source
 location to reveal its source in the editor. You can maximize the panel or
-collapse it to release the graph display.
+collapse it to release the graph display. While collapsed, the panel defers
+graph requests and hides the node count. Reopening it shows the current view.
 
 The Lean/VIR panel ships with the package. The Infoview loads it on demand
 from the Lean server, without a separate frontend build. Set
 `set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to
 disable the panel and skip graph capture and widget resource loading.
 
-By default the panel renders the directed 2-hop neighborhood around the focused
-node (or the current file's nodes before a focus is selected), combining
-upstream prerequisites and downstream dependents without expanding across
-unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
-the hop radius or inspect the full graph, use `Both` / `Uses ↑` / `Used by ↓` to scope
-to prerequisites or dependents only, and use `↻` to reload generated site
-data after running `lake exe vbp build`. Cursor movement queries only a
-lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the
-document-level graph RPC (`BlueprintGraph.graphView`) caches the merged
-`GraphModel` and re-runs only when the document version, hop or direction scope,
-focused neighborhood, or manifest changes.
+By default the panel shows the directed 2-hop neighborhood of the focused node.
+Moving into whitespace keeps the last focus. If that node disappears, the panel
+falls back to the current file's nodes, just as it does before the first focus.
+Choose a radius (`1`, `2`, or `3`) and a direction (`Both`, `Uses ↑` for
+prerequisites, or `Used by ↓` for dependents). Following a prerequisite does
+not bring in its unrelated dependents. Choose `All` to see the entire graph,
+including disconnected components.
+
+Moving the cursor calls a lightweight local lookup (`BlueprintGraph.cursorInfo`).
+The panel reuses a completed or pending graph request while the document version,
+neighborhood and controls stay the same. During verification the previous graph
+can remain visible, with source navigation paused. After a fatal Lean error,
+fix the file or choose `Retry` to check the cursor again.
+
+The document-level request (`BlueprintGraph.graphView`) checks the generated
+manifest and caches the merged graph model. After running `lake exe vbp build`,
+choose `↻` to check for new site data immediately. Reload is also available
+when the panel shows a warning without a graph.
 
 The panel uses live elaboration capture for the current module and its imports,
 preferring live source locations for navigation, then supplements the graph

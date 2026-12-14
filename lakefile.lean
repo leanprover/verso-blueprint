@@ -135,6 +135,7 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
+    `VersoBlueprintRuntime.Widget,
     `VersoBlueprint.Lib.BrowserString
   ]
 

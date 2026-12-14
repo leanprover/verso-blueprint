@@ -49,9 +49,16 @@ To test the Lean/VIR graph panel and host together, run
 scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
 npm run check:widget-host
 node --test tests/widget_graph.test.mjs
+uv run --project tests/browser --locked --extra test python -m pytest tests/integration/test_widget_graph.py -q --browser chromium
 scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidget
 scripts/check-widget-vscode.sh
 ```
+
+The Node and Chromium tests use `tests/WidgetGraphFixture.lean` to exercise the
+RPC encoders. Chromium needs the Playwright browser installed. Its test replays
+controlled Infoview events with the generated host and real VIR panel. The VS Code
+smoke test also exercises Graphviz and source navigation in the editor. It fails
+on warning banners by default. Use `--allow-warnings` for intentional warnings.
 
 Use the Python CLIs when you need selection, status, lifecycle, or worktree
 operations:

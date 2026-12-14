@@ -51,8 +51,7 @@ Options:
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
   --expect-jump-tab FILENAME     Assert clicking --click-node opens/switches to editor tab FILENAME
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
-  --no-warnings                  Fail if any p.warning banner is rendered (even when no manifest exists on disk)
-  --allow-warnings               Do not fail on p.warning banners rendered in the Infoview
+  --allow-warnings               Allow Infoview warning banners (fail by default)
   --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
   --timeout SEC                  Wall-clock seconds to wait for BlueprintGraph SVG nodes to render (default: 180)
   --extensions-dir DIR           Directory containing leanprover.lean4-* (or exact extension directory)
@@ -144,7 +143,6 @@ export function parseArgs(argv) {
     expectJumpTab: null,
     checkHops: true,
     noCheckHopsExplicit: false,
-    noWarnings: false,
     allowWarnings: false,
     screenshot: null,
     timeoutSec: 180,
@@ -200,9 +198,6 @@ export function parseArgs(argv) {
         opts.checkHops = false;
         opts.noCheckHopsExplicit = true;
         break;
-      case "--no-warnings":
-        opts.noWarnings = true;
-        break;
       case "--allow-warnings":
         opts.allowWarnings = true;
         break;
@@ -235,10 +230,6 @@ export function parseArgs(argv) {
 
   if (opts.help) return opts;
 
-  if (opts.noWarnings && opts.allowWarnings) {
-    throw new UsageError("--no-warnings and --allow-warnings cannot be combined");
-  }
-
   if (opts.interactive) {
     const forbidden = [];
     if (opts.expectNodes.length > 0) forbidden.push("--expect-node");
@@ -246,7 +237,6 @@ export function parseArgs(argv) {
     if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
     if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
-    if (opts.noWarnings) forbidden.push("--no-warnings");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
     if (opts.screenshot !== null) forbidden.push("--screenshot");
     if (opts.timeoutExplicit) forbidden.push("--timeout");

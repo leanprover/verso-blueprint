@@ -29,7 +29,7 @@ async function loadProgram(session, manifest, signal) {
   }
   const prepared = await prepareRuntime({
     wasmBytes: decodeBytes(bundle.wasmBase64),
-    runtimeManifest: JSON.parse(bundle.runtimeManifestJson),
+    runtimeManifest: { contentId: bundle.runtimeContentId, descriptor: bundle.runtimeDescriptor },
     expectedRuntimeContentId: manifest.runtimeContentId,
     signal,
     defaultHostBindings: () => createBrowserHostBindings({
@@ -60,6 +60,8 @@ function evictIfIdle(entry) {
   else entry.controller.abort();
 }
 
+// The signal owns this consumer from acquisition until unmount, including after
+// the promise resolves. Aborting it releases exactly one reservation.
 export async function acquireWidget(session, signal) {
   const manifest = await session.call("Informal.Widget.BlueprintWidget.virManifest", {}, { abortSignal: signal });
   signal.throwIfAborted();
@@ -68,6 +70,7 @@ export async function acquireWidget(session, signal) {
   const key = runtimeContentId + ":" + programContentId;
   let entry = programs.get(key);
   if (!entry || (entry.program && entry.program.status !== "active")) {
+    evictIfIdle(entry);
     const controller = new AbortController();
     entry = { key, controller, users: 0, disposed: false };
     programs.set(key, entry);
@@ -92,15 +95,22 @@ export async function acquireWidget(session, signal) {
     evictIfIdle(entry);
   }
   signal.addEventListener("abort", release, { once: true });
+  let cancel;
   try {
-    const shell = await entry.ready;
+    const cancelled = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    const shell = await Promise.race([entry.ready, cancelled]);
     signal.throwIfAborted();
     const previous = warm;
     warm = entry;
     evictIfIdle(previous);
-    return { shell, release };
+    return shell;
   } catch (error) {
     release();
     throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
   }
 }

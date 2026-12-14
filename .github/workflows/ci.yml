@@ -136,6 +136,7 @@ jobs:
           ./scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
           npm run check:widget-host
           node --test tests/widget_graph.test.mjs
+          uv run --project tests/browser --locked --extra test python -m pytest tests/integration/test_widget_graph.py -q --browser chromium
 
   browser-regressions:
     name: Browser Regressions

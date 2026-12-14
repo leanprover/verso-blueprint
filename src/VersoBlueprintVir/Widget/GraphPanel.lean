@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.Widget
 public import Vir.React
 public import Vir.ProofWidgets.Jsx
 
@@ -23,11 +24,10 @@ namespace VersoBlueprint.Vir.Widget
 open Lean.Vir Lean.Vir.React
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
-private def formatPublicLabel (raw : String) : String :=
-  if raw.startsWith "«" && raw.endsWith "»" && raw.length ≥ 2 then
-    ((raw.drop 1).dropEnd 1).toString
-  else
-    raw
+open Informal.Widget
+
+deriving instance Lean.Vir.Js.FromJsonSafe for GraphNote
+deriving instance Lean.Vir.Js.FromJsonSafe for GraphPanelData
 
 /-- Scoped CSS for the Blueprint Graph Infoview panel. -/
 def graphPanelCss : String := r#"
@@ -149,8 +149,8 @@ def scopedFocusCss (panelId : String) (activeSvgId? : Option String) : String :=
   | none => ""
 
 /-- Format node count summary text (`3 / 10 nodes` or `10 nodes`). -/
-def graphCountText (hasNodes : Bool) (shownNodes totalNodes : Nat) : String :=
-  if !hasNodes then
+def graphCountText (shownNodes totalNodes : Nat) : String :=
+  if shownNodes == 0 then
     ""
   else if shownNodes < totalNodes then
     s!"{shownNodes} / {totalNodes} nodes"
@@ -177,74 +177,11 @@ private def readBoolProp (props : @& Props) (key : Js.String) (fallback : Bool :
   | some b => JsValue.toBool b
   | none => pure fallback
 
-private def readNatProp (props : @& Props) (key : Js.String) (fallback : Nat := 0) :
-    RuntimeM Nat := do
-  match ← Js.cast? (target := Js Float) (← Js.Object.get props key) with
-  | some n =>
-    let f ← JsValue.toFloat n
-    if f < 0 then pure fallback else pure f.toUInt64.toNat
-  | none => pure fallback
-
-private def readOptNatProp (props : @& Props) (key : Js.String) : RuntimeM (Option Nat) := do
-  match ← Js.cast? (target := Js Float) (← Js.Object.get props key) with
-  | some n =>
-    let f ← JsValue.toFloat n
-    if f < 0 then pure none else pure (some f.toUInt64.toNat)
-  | none => pure none
-
-private def readStringArrayProp (props : @& Props) (key : Js.String) :
-    RuntimeM (Array String) := do
-  let raw ← Js.Object.get props key
-  if Js.Nullable.isNull (JsHandleView.unsafeCast raw : Js.Nullable Js.Any) ||
-      (← Js.UndefinedOr.isUndefined (JsHandleView.unsafeCast raw : Js.UndefinedOr Js.Any)) then
-    return #[]
-  let lenRaw ← Js.Object.get raw (← js#"length")
-  let len ← match ← Js.cast? (target := Js Float) lenRaw with
-    | some f => pure (← JsValue.toFloat f).toUInt32.toNat
-    | none => return #[]
-  let mut out : Array String := Array.mkEmpty len
-  for i in [:len] do
-    let item ← Js.Object.get raw (← JsValue.ofString (toString i))
-    if let some s ← Js.cast? (target := Js.String) item then
-      out := out.push (← JsValue.toString s)
-  return out
-
-private def readNotesProp (props : @& Props) (key : Js.String) :
-    RuntimeM (Array (String × Option String)) := do
-  let raw ← Js.Object.get props key
-  if Js.Nullable.isNull (JsHandleView.unsafeCast raw : Js.Nullable Js.Any) ||
-      (← Js.UndefinedOr.isUndefined (JsHandleView.unsafeCast raw : Js.UndefinedOr Js.Any)) then
-    return #[]
-  let lenRaw ← Js.Object.get raw (← js#"length")
-  let len ← match ← Js.cast? (target := Js Float) lenRaw with
-    | some f => pure (← JsValue.toFloat f).toUInt32.toNat
-    | none => return #[]
-  let msgKey ← js#"message"
-  let detailKey ← js#"detail"
-  let mut out : Array (String × Option String) := Array.mkEmpty len
-  for i in [:len] do
-    let item ← Js.Object.get raw (← JsValue.ofString (toString i))
-    if let some s ← Js.cast? (target := Js.String) item then
-      out := out.push (← JsValue.toString s, none)
-    else if !Js.Nullable.isNull (JsHandleView.unsafeCast item : Js.Nullable Js.Any) &&
-        !(← Js.UndefinedOr.isUndefined (JsHandleView.unsafeCast item : Js.UndefinedOr Js.Any)) then
-      let msgRaw ← Js.Object.get item msgKey
-      if let some msgJs ← Js.cast? (target := Js.String) msgRaw then
-        let msg ← JsValue.toString msgJs
-        let detailRaw ← Js.Object.get item detailKey
-        let detail? ← match ← Js.cast? (target := Js.String) detailRaw with
-          | some d =>
-            let s ← JsValue.toString d
-            pure (if s.isEmpty then none else some s)
-          | none => pure none
-        out := out.push (msg, detail?)
-  return out
-
-private def hopOptions : Array (String × String × Option Nat) := #[
-    ("1", "1-hop neighborhood", some 1),
-    ("2", "2-hop neighborhood", some 2),
-    ("3", "3-hop neighborhood", some 3),
-    ("All", "Full dependency graph", none)
+private def hopOptions : Array (String × String × String) := #[
+    ("1", "1-hop neighborhood", "1"),
+    ("2", "2-hop neighborhood", "2"),
+    ("3", "3-hop neighborhood", "3"),
+    ("All", "Full dependency graph", "")
   ]
 
 private def coneOptions : Array (String × String × String) := #[
@@ -253,13 +190,12 @@ private def coneOptions : Array (String × String × String) := #[
     ("Used by ↓", "Dependents only (downstream)", "down")
   ]
 
-private def renderButtonGroup {α : Type} [BEq α]
-    (key groupLabel : String) (options : Array (String × String × α))
-    (active : α) (disabled : Bool)
-    (handlers : Js.Array (Js.Function1 SyntheticEvent Unit)) : ReactM Node := do
-  let buttons ← options.mapIdxM fun idx (label, title, value) => do
+private def renderButtonGroup
+    (key groupLabel : String) (options : Array (String × String × String))
+    (active : String) (disabled : Bool)
+    (onClick : Js.Any) : ReactM Node := do
+  let buttons ← options.mapM fun (label, title, value) => do
     let pressed := if !disabled && active == value then "true" else "false"
-    let onClick ← Js.Object.get handlers (← JsValue.ofString (toString idx))
     let btnProps ← js%{
       "key" := (← JsValue.ofString label),
       "type" := (← js#"button"),
@@ -267,6 +203,7 @@ private def renderButtonGroup {α : Type} [BEq α]
       "title" := (← JsValue.ofString title),
       "aria-pressed" := (← JsValue.ofString pressed),
       "disabled" := (← JsValue.ofBool disabled),
+      "value" := (← JsValue.ofString value),
       "onClick" := onClick
     }
     jsx%{<button @props={btnProps}>{ProofWidgets.Html.text label}</button>}
@@ -286,14 +223,9 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let onToggleKey ← js#"onToggle"
   let hopsKey ← js#"hops"
   let coneKey ← js#"cone"
-  let focusLabelKey ← js#"focusLabel"
+  let panelKey ← js#"panel"
   let activeSvgIdKey ← js#"activeSvgId"
   let dotKey ← js#"dot"
-  let hasNodesKey ← js#"hasNodes"
-  let totalNodesKey ← js#"totalNodes"
-  let shownNodesKey ← js#"shownNodes"
-  let warningsKey ← js#"warnings"
-  let notesKey ← js#"notes"
   let centerOnVertexKey ← js#"centerOnVertex"
   let onSelectHopsKey ← js#"onSelectHops"
   let onSelectConeKey ← js#"onSelectCone"
@@ -306,53 +238,37 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let compactOptions ← js%{ "useWorker" := (← JsValue.ofBool false), "fit" := (← JsValue.ofBool true) }
 
   FunctionComponent.ofLean fun props => do
-    -- Memoize button click handlers before branching on panel visibility
-    -- so re-renders never allocate fresh Lean-backed callbacks.
-    let onSelectHopsRaw ← Js.Object.get props onSelectHopsKey
-    let onSelectConeRaw ← Js.Object.get props onSelectConeKey
-    let mkHopHandlers ← Js.Function.ofLean0 do
-      let onSelectHops : Js.Function1 Js.Any Unit := JsHandleView.unsafeCast onSelectHopsRaw
-      let fns ← hopOptions.mapM fun (_, _, value?) => do
-        Js.Function.ofLeanVoid fun (_ : SyntheticEvent) => do
-          let arg : Js.Any ← match value? with
-            | some n => pure (Js.erase (← JsValue.ofFloat n.toFloat))
-            | none => pure (Js.erase (← Js.Nullable.null (α := Js.Any)))
-          Js.Function.callVoid onSelectHops arg
-      Js.Array.ofArray fns
-    let hopHandlers : Js.Array (Js.Function1 SyntheticEvent Unit) ←
-      Hooks.useMemo mkHopHandlers (← js#[onSelectHopsRaw])
-    let mkConeHandlers ← Js.Function.ofLean0 do
-      let onSelectCone : Js.Function1 Js.String Unit := JsHandleView.unsafeCast onSelectConeRaw
-      let fns ← coneOptions.mapM fun (_, _, value) => do
-        Js.Function.ofLeanVoid fun (_ : SyntheticEvent) => do
-          Js.Function.callVoid onSelectCone (← JsValue.ofString value)
-      Js.Array.ofArray fns
-    let coneHandlers : Js.Array (Js.Function1 SyntheticEvent Unit) ←
-      Hooks.useMemo mkConeHandlers (← js#[onSelectConeRaw])
-
     let isOpen ← readBoolProp props isOpenKey true
     let busy ← readBoolProp props busyKey
-
-    let hasNodes ← readBoolProp props hasNodesKey
-    let warnings ← readStringArrayProp props warningsKey
-    let notes ← readNotesProp props notesKey
+    let detailsProps ← js%{
+      "open" := (← JsValue.ofBool isOpen),
+      "onToggle" := (← Js.Object.get props onToggleKey),
+      "aria-busy" := (← JsValue.ofBool busy),
+      "className" := (← js#"vbp-live-graph-panel")
+    }
+    -- The host defers graph queries while closed, so even the previous count can be stale.
+    if !isOpen then
+      return ← jsx%{
+        <details @props={detailsProps}>
+          <style key="css">{Node.text (← JsValue.ofString graphPanelCss)}</style>
+          <summary key="sum" className="vbp-live-graph-summary">{ProofWidgets.Html.text "Blueprint Graph"}</summary>
+        </details>
+      }
+    let .ok panel ← Js.decode? (α := GraphPanelData) (← Js.Object.get props panelKey)
+      | return ← jsx%{<p role="alert">{ProofWidgets.Html.text "Invalid Blueprint graph metadata"}</p>}
     let panelId ← readStringProp props panelIdKey "vbp-lg"
-    let hops? ← readOptNatProp props hopsKey
-    let fullGraph := hops?.isNone
-    let cone ← readStringProp props coneKey "both"
-    let focusLabel? ← readOptStringProp props focusLabelKey
-    let activeSvgId? ← readOptStringProp props activeSvgIdKey
-    let dot ← readStringProp props dotKey ""
-    let totalNodes ← readNatProp props totalNodesKey 0
-    let shownNodes ← readNatProp props shownNodesKey 0
-    let countStr := graphCountText hasNodes shownNodes totalNodes
+    let hops ← readStringProp props hopsKey
+    let fullGraph := hops.isEmpty
+    let hasFocus := fullGraph || panel.focus.isSome
+    let activeSvgId? ← if hasFocus then readOptStringProp props activeSvgIdKey else pure none
+    let countStr := graphCountText panel.shownNodes panel.totalNodes
 
     let noteNode? : Option Node ←
-      if notes.isEmpty then
+      if panel.notes.isEmpty then
         pure none
       else
-        let items ← notes.mapIdxM fun idx (msg, detail?) => do
-          let pProps ← match detail? with
+        let items ← panel.notes.mapIdxM fun idx note => do
+          let pProps ← match note.detail with
             | some detail =>
               js%{
                 "key" := (← JsValue.ofString s!"n:{idx}"),
@@ -364,42 +280,43 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
                 "key" := (← JsValue.ofString s!"n:{idx}"),
                 "className" := (← js#"vbp-live-graph-note")
               }
-          jsx%{<p @props={pProps}>{ProofWidgets.Html.text msg}</p>}
+          jsx%{<p @props={pProps}>{ProofWidgets.Html.text note.message}</p>}
         pure (some (← jsx%{<div key="notes">{Js.Array.ofArray items}</div>}))
 
     let warningNode? : Option Node ←
-      if warnings.isEmpty then
+      if panel.warnings.isEmpty then
         pure none
       else
-        let items ← warnings.mapIdxM fun idx w => do
+        let items ← panel.warnings.mapIdxM fun idx w => do
           jsx%{<p key={← JsValue.ofString s!"w:{idx}"} className="warning">{ProofWidgets.Html.text w}</p>}
         pure (some (← jsx%{<div key="warnings">{Js.Array.ofArray items}</div>}))
 
+    let onRefreshRaw ← Js.Object.get props onRefreshKey
+    let refreshProps ← js%{
+      "key" := (← js#"refresh"),
+      "type" := (← js#"button"),
+      "className" := (← js#"vbp-live-graph-btn vbp-live-graph-refresh"),
+      "title" := (← js#"Reload generated Blueprint data"),
+      "aria-label" := (← js#"Reload generated Blueprint data"),
+      "onClick" := onRefreshRaw
+    }
+    let reload ← jsx%{<button @props={refreshProps}>{ProofWidgets.Html.text "↻"}</button>}
+    let notices := noteNode?.toArray ++ warningNode?.toArray
     let bodyChildren : Array Node ←
-      if !isOpen then
-        pure #[]
-      else if !hasNodes then
-        pure (noteNode?.toArray ++ warningNode?.toArray)
+      if panel.shownNodes == 0 then
+        pure (notices.push reload)
       else
-        let onRefreshRaw ← Js.Object.get props onRefreshKey
-        let refreshProps ← js%{
-          "key" := (← js#"refresh"),
-          "type" := (← js#"button"),
-          "className" := (← js#"vbp-live-graph-btn vbp-live-graph-refresh"),
-          "title" := (← js#"Reload generated Blueprint data"),
-          "aria-label" := (← js#"Reload generated Blueprint data"),
-          "onClick" := onRefreshRaw
-        }
+        let cone ← readStringProp props coneKey "both"
         let hopsGroup ← jsx%{
           <span key="hops-group" className="vbp-live-graph-group">
             <span key="hops-lbl" className="vbp-live-graph-meta">{ProofWidgets.Html.text "Hops:"}</span>
-            {← renderButtonGroup "hops" "Neighborhood hops" hopOptions hops? false hopHandlers}
+            {← renderButtonGroup "hops" "Neighborhood hops" hopOptions hops false (← Js.Object.get props onSelectHopsKey)}
           </span>
         }
         let dirGroup ← jsx%{
           <span key="dir-group" className="vbp-live-graph-group">
             <span key="dir-lbl" className="vbp-live-graph-meta">{ProofWidgets.Html.text "Direction:"}</span>
-            {← renderButtonGroup "cone" "Dependency direction" coneOptions cone fullGraph coneHandlers}
+            {← renderButtonGroup "cone" "Dependency direction" coneOptions cone fullGraph (← Js.Object.get props onSelectConeKey)}
           </span>
         }
         let mut toolbarItems : Array Node := #[
@@ -408,30 +325,29 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
           dirGroup
         ]
         if !fullGraph then
-          if let some focus := focusLabel? then
-            let readable := formatPublicLabel focus
+          if let some readable := panel.focus then
             toolbarItems := toolbarItems.push (← jsx%{
               <span key="focus" className="vbp-live-graph-focus" title={← JsValue.ofString s!"Focused on {readable}"}>
                 {ProofWidgets.Html.text s!"◎ {readable}"}
               </span>
             })
-        toolbarItems := toolbarItems.push (← jsx%{<button @props={refreshProps}>{ProofWidgets.Html.text "↻"}</button>})
+        toolbarItems := toolbarItems.push reload
         let toolbar ← jsx%{<div key="toolbar" className="vbp-live-graph-toolbar">{Js.Array.ofArray toolbarItems}</div>}
 
         let graphvizComp : FunctionComponent Props :=
           JsHandleView.unsafeCast (← Js.Object.get props graphvizDisplayKey)
         let maximizableComp : FunctionComponent Props :=
           JsHandleView.unsafeCast (← Js.Object.get props maximizableKey)
-        let graphHeightPx : Nat := min 360 (max 140 (80 + 60 * shownNodes))
+        let graphHeightPx : Nat := min 360 (max 140 (80 + 60 * panel.shownNodes))
         -- In small graphs, centering the top node can pan the bottom rank out of view.
         -- Remount when changing modes to discard the previous zoom transform.
-        let compact := shownNodes <= 3
-        let centerOnVertex ← if compact then
+        let compact := panel.shownNodes <= 3
+        let centerOnVertex ← if compact || !hasFocus then
             pure (Js.erase (← Js.Nullable.null (α := Js.Any)))
           else Js.Object.get props centerOnVertexKey
         let graphvizStyle ← js%{ "height" := (← JsValue.ofString s!"{graphHeightPx}px") }
         let graphvizProps ← js%{
-          "dot" := (← JsValue.ofString dot),
+          "dot" := (← Js.Object.get props dotKey),
           "key" := (← JsValue.ofString (if compact then "whole" else "focus")),
           "options" := (if compact then compactOptions else graphvizOptions),
           "style" := graphvizStyle,
@@ -448,22 +364,10 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         }
         let maxProps ← js%{ "key" := (← js#"max") }
         let maxEl ← Node.functionComponent maximizableComp maxProps (← Js.Array.ofArray #[graphDiv])
-        let mut out : Array Node := #[toolbar]
-        if let some n := noteNode? then
-          out := out.push n
-        if let some w := warningNode? then
-          out := out.push w
-        out := out.push maxEl
-        pure out
+        pure ((#[toolbar] ++ notices).push maxEl)
 
     let css := graphPanelCss ++ scopedFocusCss panelId activeSvgId?
     let summaryText := if countStr.isEmpty then "Blueprint Graph" else s!"Blueprint Graph ({countStr})"
-    let detailsProps ← js%{
-      "open" := (← JsValue.ofBool isOpen),
-      "onToggle" := (← Js.Object.get props onToggleKey),
-      "aria-busy" := (← JsValue.ofBool busy),
-      "className" := (← js#"vbp-live-graph-panel")
-    }
     jsx%{
       <details @props={detailsProps}>
         <style key="css">{Node.text (← JsValue.ofString css)}</style>

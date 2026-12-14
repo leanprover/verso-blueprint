@@ -16,8 +16,10 @@ import VersoBlueprint.Environment
 import VersoBlueprint.Graph
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Realizations.Capture
+import VersoBlueprintRuntime.Widget
 import VersoBlueprintVir.Widget.Resources
 import Vir.Resources.Validate
+import Vir.Compiler.Interface.JsonSafeWriter
 
 namespace Informal.Widget
 
@@ -350,11 +352,11 @@ def readDiskGraphCached (path : System.FilePath) :
           manifestCacheRef.set none
       return (stamp?, .error err)
 
-/-- Non-error informational note shown under the live Blueprint graph toolbar. -/
-structure GraphNote where
-  message : String
-  detail : Option String := none
-deriving FromJson, ToJson
+-- Generate the matching encoder for the VIR component's Js.FromJsonSafe decoder.
+-- Ordinary Lean JSON encodes Nat and Option differently from VIR json-safe-v1.
+run_elab do
+  Vir.Interface.JsonSafeWriter.generateJson
+    `Informal.Widget.writeGraphPanelJson (Lean.mkConst ``GraphPanelData)
 
 /-- Document-level Blueprint graph state cached across cursor moves and hop-radius switches. -/
 structure CachedGraphModel where
@@ -397,13 +399,19 @@ structure GraphView where
   docVersion : Nat := 0
   dot : String := ""
   locs : Array (Name × (Lsp.DocumentUri × Lsp.Range)) := #[]
-  warnings : Array String := #[]
-  notes : Array GraphNote := #[]
-  hasNodes : Bool := false
-  totalNodes : Nat := 0
-  shownNodes : Nat := 0
-  focusInGraph : Bool := false
-deriving FromJson, ToJson
+  panel : GraphPanelData := {}
+
+/-- Only the panel metadata crosses the VIR boundary. The host can skip loading
+the program for an empty document without knowing how to decode that metadata. -/
+def GraphView.toRpcJson (view : GraphView) : Json :=
+  let panel := view.panel
+  let hidden := panel.shownNodes == 0 && panel.notes.isEmpty && panel.warnings.isEmpty
+  Json.mkObj [
+    ("docVersion", toJson view.docVersion),
+    ("panel", if hidden then Json.null else writeGraphPanelJson panel),
+    ("dot", toJson view.dot),
+    ("locs", toJson view.locs)
+  ]
 
 private structure GraphCacheKey where
   uri : Lsp.DocumentUri
@@ -487,17 +495,17 @@ def computeGraphModel
 /-- Project a cached full graph model into a k-hop neighborhood or full-graph view. -/
 def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : GraphView :=
   if cached.model.nodes.isEmpty then
-    { warnings := cached.warnings, notes := cached.notes, hasNodes := false }
+    { panel := { warnings := cached.warnings, notes := cached.notes } }
   else
     let totalNodes := cached.model.nodes.size
-    let focusInGraph := params.focus.any cached.nodeSet.contains
+    let focus := if params.fullGraph then none else params.focus.filter cached.nodeSet.contains
     let viewModel :=
       if params.fullGraph then
         cached.model
       else
         let up := params.upstreamHops.getD totalNodes
         let down := params.downstreamHops.getD totalNodes
-        match params.focus.filter cached.nodeSet.contains with
+        match focus with
         | some focus => cached.model.neighborhoodOf #[focus] up down
         | none =>
           if !cached.fileNodes.isEmpty then
@@ -511,12 +519,13 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
     {
       dot
       locs
-      warnings := cached.warnings
-      notes := cached.notes
-      hasNodes := true
-      totalNodes
-      shownNodes := viewModel.nodes.size
-      focusInGraph
+      panel := {
+        totalNodes
+        shownNodes := viewModel.nodes.size
+        focus := focus.map Data.Label.publicString
+        warnings := cached.warnings
+        notes := cached.notes
+      }
     }
 
 /-- Snapshot selection predicate for cursor-anchored widget RPCs:
@@ -533,16 +542,21 @@ def snapshotMatchesCursor
   else
     snapEndPos > utf8Pos || isAtEnd
 
+/-- Use the same command boundary and scoped option for both RPCs. The standard
+`withWaitFindSnapAtPos` uses an inclusive boundary even inside a document. -/
+private def withWidgetCursor (doc : FileWorker.EditableDocument) (pos : Lsp.Position)
+    (k : Snapshots.Snapshot → Bool → RequestM (RequestTask α)) : RequestM (RequestTask α) := do
+  let text := doc.meta.text
+  let matchesPos := snapshotMatchesCursor text.source.rawEndPos (text.lspPosToUtf8Pos pos)
+  RequestM.bindWaitFindSnap doc (fun s => matchesPos s.endPos s.isAtEnd)
+      (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {pos}"⟩) fun snap => do
+    k snap (widgetEnabled (effectiveOptionsAt snap.infoTree snap.cmdState text pos))
+
 /-- Fast cursor-local RPC: resolves the Blueprint label at `pos` using only `snapHere`. -/
 @[server_rpc_method]
 def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTask CursorInfo) := do
   let doc ← RequestM.readDoc
-  let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
-  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
-      (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
-    let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
-    let enabled := widgetEnabled opts
+  withWidgetCursor doc params.pos fun snapHere enabled => do
     let label :=
       if enabled then
         findCursorLabel snapHere.env snapHere.infoTree doc.meta.text params.pos
@@ -553,15 +567,11 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
 
 /-- Document-level graph RPC: returns a k-hop or full graph view from the cached merged model. -/
 @[server_rpc_method]
-def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask GraphView) := do
+def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask Json) := do
   let doc ← RequestM.readDoc
-  let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
-  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
-      (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
-    let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
-    if !widgetEnabled opts then
-      return ← RequestM.asTask (pure {})
+  withWidgetCursor doc params.pos fun _ enabled => do
+    if !enabled then
+      return ← RequestM.asTask (pure ({ docVersion := doc.meta.version } : GraphView).toRpcJson)
     RequestM.bindWaitFindSnap doc (·.isAtEnd)
         (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
       let manifestTask ← ServerTask.IO.asTask do
@@ -608,7 +618,7 @@ def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask 
             liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
               graphCacheRef.set (some (key, model))
             pure model
-        return { projectGraphView cached params with docVersion := doc.meta.version }
+        return ({ projectGraphView cached params with docVersion := doc.meta.version } : GraphView).toRpcJson
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
 structure VirWidgetManifest where
@@ -619,33 +629,33 @@ deriving FromJson, ToJson
 /-- Full embedded VIR widget runtime + program bytes served once per Infoview webview. -/
 structure VirWidgetBundle where
   runtimeContentId : String
-  runtimeManifestJson : String
+  runtimeDescriptor : Json
   wasmBase64 : String
   programContentId : String
   irPackagesBase64 : Array String
 deriving FromJson, ToJson
 
-/-- Build the `VirWidgetManifest` for the given VIR widget resources.
-Takes an explicit parameter so Lean does not lift work into the module initializer. -/
+private def widgetProgram (res : Vir.Resources.ResourceSet) : Except String Vir.Resources.Bundle := do
+  let #[program] := res.programs
+    | throw "Expected exactly one embedded Blueprint widget program"
+  return program
+
+/-- Identify the two packs without encoding the payloads. -/
 def virWidgetManifestOf (res : Vir.Resources.ResourceSet) : Except String VirWidgetManifest := do
-  let some program := res.programs[0]?
-    | throw "Missing embedded VersoBlueprintVir.Widget.Program bundle"
+  let program ← widgetProgram res
   return {
     runtimeContentId := res.runtime.contentId
     programContentId := program.contentId
   }
 
-/-- Build the `VirWidgetBundle` (verified runtime envelope, WASM bytes, and ordered IR package
-set bytes) on demand from `res`. Taking `res` as a parameter guarantees the 2+ MB base64
-encoding never runs eagerly during module initialization on native importers or opted-out files. -/
+/-- Encode the WASM and ordered IR packages only when the host requests the bundle. -/
 def buildVirWidgetBundleOf (res : Vir.Resources.ResourceSet) : Except String VirWidgetBundle := do
   let runtime := res.runtime
   let some wasmPath := runtime.entryPath? "wasm"
     | throw "Embedded VIR runtime bundle is missing the 'wasm' role"
   let some wasmFile := runtime.file? wasmPath
     | throw s!"Embedded VIR runtime bundle is missing payload '{wasmPath}'"
-  let some program := res.programs[0]?
-    | throw "Missing embedded VersoBlueprintVir.Widget.Program bundle"
+  let program ← widgetProgram res
   let some setPath := program.entryPath? "programSet"
     | throw "Embedded VIR widget program bundle is missing the 'programSet' role"
   let some setFile := program.file? setPath
@@ -660,22 +670,21 @@ def buildVirWidgetBundleOf (res : Vir.Resources.ResourceSet) : Except String Vir
     let some memberFile := program.file? path
       | throw s!"Embedded VIR widget program bundle is missing member '{path}'"
     irPackagesBase64 := irPackagesBase64.push (Verso.Base64.encode memberFile.bytes)
-  let descriptorText := String.fromUTF8! (Vir.Resources.encodeDescriptor runtime.descriptor)
-  let runtimeManifestJson :=
-    "{\"contentId\":\"" ++ runtime.contentId ++ "\",\"descriptor\":" ++ descriptorText ++ "}"
+  let some descriptorText := String.fromUTF8? (Vir.Resources.encodeDescriptor runtime.descriptor)
+    | throw "Invalid UTF-8 in the embedded VIR runtime descriptor"
   return {
     runtimeContentId := runtime.contentId
-    runtimeManifestJson
+    runtimeDescriptor := ← Json.parse descriptorText
     wasmBase64 := Verso.Base64.encode wasmFile.bytes
     programContentId := program.contentId
     irPackagesBase64
   }
 
-/-- Request-time accessor for the embedded Blueprint widget VIR manifest (never lifted to init). -/
+/-- Request-time accessor for the embedded Blueprint widget VIR manifest. -/
 def embeddedVirWidgetManifest (_ : Unit := ()) : Except String VirWidgetManifest :=
   virWidgetManifestOf VersoBlueprintVir.widgetResources
 
-/-- Request-time encoder for the embedded Blueprint widget VIR bundle (never lifted to init). -/
+/-- Request-time encoder for the embedded Blueprint widget VIR bundle. -/
 def buildEmbeddedVirWidgetBundle (_ : Unit := ()) : Except String VirWidgetBundle :=
   buildVirWidgetBundleOf VersoBlueprintVir.widgetResources
 
