@@ -279,9 +279,11 @@ private def renderCodeEntryNode (href : Option String) (title : String) (visual 
     <span class="bp_code_link_label">L∃∀N</span>
     {more}
   }
+  -- The mark is the card's menu: a press opens its preview, even when it links to the
+  -- card's code; a modified click still opens the link.
   match href with
   | some href =>
-      html%{<a class={linkClass} href={href} title={title}>{body}</a>}
+      html%{<a class={linkClass} href={href} title={title} data-bp-pins-preview="">{body}</a>}
   | none =>
       html%{<span class={linkClass} title={title}>{body}</span>}
 

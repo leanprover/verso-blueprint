@@ -73,6 +73,18 @@ function openHashDetails() {
   }
 }
 
+// A link that opens its preview when pressed, such as the heading's Lean mark, still
+// opens as a link on a modified click: stop the event before any handler pins.
+let modifiedClickBound = false;
+function bindModifiedClicks() {
+  if (modifiedClickBound || typeof document === "undefined") return;
+  modifiedClickBound = true;
+  document.addEventListener("click", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey)) return;
+    if (ev.target instanceof Element && ev.target.closest("a[href][data-bp-pins-preview]")) ev.stopPropagation();
+  }, true);
+}
+
 function bindPageLifecycle() {
   if (!unregisterBeforeDispose) {
     unregisterBeforeDispose = registerBeforeProgramDispose(disposePageUi);
@@ -343,7 +355,9 @@ function installLazyBootstrap(preview) {
       const tplRoot = target.closest("[data-bp-template-preview-root]");
       const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
       const trigger = selector ? target.closest(selector) : null;
-      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]")) chip = trigger;
+      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]:not([data-bp-pins-preview])")) {
+        chip = trigger;
+      }
     }
     if (!chip) return;
     ev.preventDefault();
@@ -391,6 +405,7 @@ export function startPageUi(preview) {
   if (typeof document === "undefined") return;
   claimPage(preview);
   bindPageLifecycle();
+  bindModifiedClicks();
   if (document.readyState === "loading") {
     const generation = mountGeneration;
     document.addEventListener("DOMContentLoaded", () => {

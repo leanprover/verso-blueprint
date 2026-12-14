@@ -187,11 +187,12 @@ def bindTemplatePreviewRoot
     let _ ← surface.setBehavior (PanelBehavior.make "pinned" ctx.defaultBehavior.placement)
     ctx.showTrigger trigger
     if let some close ← querySel panel ".bp_preview_panel_close" then focusElement close
-  -- A link anywhere around what was pressed, inside the trigger or around it, navigates.
+  -- A link anywhere around what was pressed, inside the trigger or around it,
+  -- navigates, except a link that opens its preview, such as the heading's Lean mark.
   let press (ev : Event) : DomM Unit := do
     let some trigger ← ctx.resolveTrigger ev | return ()
     let some target ← ev.targetOption | return ()
-    if (← closestEl target "a[href]").isSome then return ()
+    if (← closestEl target "a[href]:not([data-bp-pins-preview])").isSome then return ()
     ev.preventDefault
     pin trigger
   scope.on root "click" press

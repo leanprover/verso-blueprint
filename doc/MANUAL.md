@@ -215,7 +215,10 @@ generated `formalization (statement)` link. A name with none of those characters
 gets `link`, and slugs two links share are numbered `-2`, `-3`….
 
 When a node has realizations in another language, such as Rocq code or a captured
-reader's statement, the heading's Lean mark counts them (`✓ L∃∀N +1`). Its preview names the Lean parts, each opening its
+reader's statement, the heading's Lean mark counts them (`✓ L∃∀N +1`). The mark is
+the card's menu: hovering or focusing it shows its preview, and a click, tap, Enter
+or Space pins it, even when the mark links to the card's code; a modified click,
+such as Ctrl-click, opens the link. Its preview names the Lean parts, each opening its
 popup, then says what the "+1" is under "Also on this card": each other language
 with its status and three buttons. "Show" shows that language in place of the Lean
 code; "Side by side" keeps Lean in a first column and shows it in a second, on a
