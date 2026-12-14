@@ -1073,18 +1073,19 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       entryName: "Blueprint HTML cache entry",
       duplicateMessage: "Blueprint HTML cache contains duplicate key ",
       validateEntry: function (entry, index) {
+        const owner = "Blueprint HTML cache entry " + index + " (" + entry.key + ")";
         if (typeof entry.html !== "string") {
-          throw new Error("Blueprint HTML cache entry " + index + " is missing html");
+          throw new Error(owner + " is missing html");
         }
         if (!entry.html.trim()) {
-          throw new Error("Blueprint HTML cache entry " + index + " has empty html");
+          throw new Error(owner + " has empty html");
         }
         const overrides = entry.codeOverrides;
         if (overrides !== undefined && (!Array.isArray(overrides) ||
             !overrides.every(pair => Array.isArray(pair) && pair.length === 2 &&
               pair.every(value => typeof value === "string" && value.trim())) ||
             new Map(overrides).size !== overrides.length)) {
-          throw new Error("Blueprint HTML cache entry " + index + " has invalid codeOverrides");
+          throw new Error(owner + " has invalid codeOverrides");
         }
       }
     });

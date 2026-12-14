@@ -830,21 +830,43 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
     unless preview.codeOnlyPreview && preview.declPopupItems.size == 1 do
       throw <| IO.userError "Expected one code-only popup row"
     pure entry
+  let truncatedMissingCache : PreviewManifest.HtmlCache.File := {
+    missing.htmlCache with
+    entries := missing.htmlCache.entries.filter (·.key != codeKey)
+  }
   let jsCheck := s!"
 import assert from 'node:assert/strict';
 import \{ resolveBlueprintPreview } from './src/VersoBlueprint/Commands/preview-runtime-render.mjs';
-import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
+import \{ createBlueprintDataApi, decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
 const canonicalKey = {(Lean.toJson codeKey).compress};
 const cases = {(Lean.toJson cases).compress};
-const runCase = async (facet, includeCodeCache = true) => \{
-  decodeBlueprintHtmlCache(\{entries: [facet]});
-  const group = \{ key: facet.key, codeOnlyPreview: true, leanCodePreviewKeys: ['inline', canonicalKey] };
+const realManifest = {(Lean.toJson missing.manifest).compress};
+const realTruncatedCache = {(Lean.toJson truncatedMissingCache).compress};
+const runCase = async (facet, opts = \{}) => \{
+  const \{
+    includeCodeCache = true,
+    codeCacheEntry = undefined,
+    includeParentCache = true,
+    includeCodeManifest = true,
+    codeKeys = ['inline', canonicalKey],
+    htmlCacheState = 'ready',
+    validateDecode = true
+  } = opts;
+  if (validateDecode) \{
+    decodeBlueprintHtmlCache(\{entries: [facet]});
+  }
+  const group = \{ key: facet.key, codeOnlyPreview: true, leanCodePreviewKeys: codeKeys };
   const dataApi = \{
     loadManifestEntry: async k => k === facet.key ? group :
+      k === canonicalKey && !includeCodeManifest ? null :
       \{ key: k, targetKind: k === 'inline' ? 'inlineLeanCode' : 'leanDecl' },
-    loadHtmlCacheEntry: async k => k === facet.key ? facet : k === 'inline' ?
-      \{html: '<pre>inline</pre>'} : includeCodeCache ? \{html: 'canonical'} : null,
-    readHtmlCacheStatus: () => (\{ state: 'ready' }),
+    loadHtmlCacheEntry: async k => \{
+      if (k === facet.key) return includeParentCache ? facet : null;
+      if (k === 'inline') return \{ html: '<pre>inline</pre>' };
+      if (!includeCodeCache) return null;
+      return codeCacheEntry !== undefined ? codeCacheEntry : \{ html: 'canonical' };
+    },
+    readHtmlCacheStatus: () => (\{ state: htmlCacheState }),
     htmlCacheDiagnosticHtml: () => '<p>missing-cache</p>'
   };
   return resolveBlueprintPreview(facet.key, \{ dataApi });
@@ -858,9 +880,63 @@ for (const [i, expected] of ['bp_code_link_status_awaiting', 'declaration not fo
   assert.ok(result.html.includes(expected), expected);
 }
 assert.ok((await runCase(cases[1])).html.includes('<code>map</code>'));
-const incomplete = await runCase(cases[1], false);
-assert.equal(incomplete.reason, 'html-cache-entry-missing');
-assert.ok(incomplete.diagnosticHtml.includes('missing-cache'));
+const missingMember = await runCase(cases[1], \{ includeCodeCache: false });
+assert.equal(missingMember.ok, false);
+assert.equal(missingMember.html, '');
+assert.equal(missingMember.reason, 'html-cache-entry-missing');
+assert.ok(missingMember.diagnosticHtml.includes('Code-only preview group incomplete'));
+assert.ok(missingMember.diagnosticHtml.includes(cases[1].key));
+assert.ok(missingMember.diagnosticHtml.includes(canonicalKey));
+assert.ok(missingMember.diagnosticHtml.includes('missing from HTML cache'));
+assert.ok(!missingMember.diagnosticHtml.includes('missing-cache'));
+const blankMember = await runCase(cases[1], \{ codeCacheEntry: \{ html: ' \\t\\u00a0\\ufeff ' } });
+assert.equal(blankMember.ok, false);
+assert.equal(blankMember.html, '');
+assert.equal(blankMember.reason, 'html-cache-entry-missing');
+assert.ok(blankMember.diagnosticHtml.includes(cases[1].key));
+assert.ok(blankMember.diagnosticHtml.includes(canonicalKey));
+assert.ok(blankMember.diagnosticHtml.includes('blank in HTML cache'));
+const blankOverride = await runCase(
+  \{ ...cases[1], codeOverrides: [[canonicalKey, '   ']] },
+  \{ validateDecode: false }
+);
+assert.equal(blankOverride.ok, false);
+assert.equal(blankOverride.html, '');
+assert.equal(blankOverride.reason, 'html-cache-entry-missing');
+assert.ok(blankOverride.diagnosticHtml.includes(cases[1].key));
+assert.ok(blankOverride.diagnosticHtml.includes(canonicalKey));
+assert.ok(blankOverride.diagnosticHtml.includes('blank code override'));
+const missingManifest = await runCase(cases[1], \{ includeCodeManifest: false });
+assert.equal(missingManifest.ok, false);
+assert.equal(missingManifest.html, '');
+assert.equal(missingManifest.reason, 'manifest-entry-missing');
+assert.ok(missingManifest.diagnosticHtml.includes(cases[1].key));
+assert.ok(missingManifest.diagnosticHtml.includes(canonicalKey));
+assert.ok(missingManifest.diagnosticHtml.includes('missing from manifest'));
+const missingParent = await runCase(cases[1], \{ includeParentCache: false });
+assert.equal(missingParent.ok, false);
+assert.equal(missingParent.reason, 'html-cache-entry-missing');
+assert.ok(missingParent.diagnosticHtml.includes('missing-cache'));
+const cacheError = await runCase(cases[1], \{ includeCodeCache: false, htmlCacheState: 'error' });
+assert.equal(cacheError.ok, false);
+assert.equal(cacheError.reason, 'html-cache-entry-missing');
+assert.ok(cacheError.diagnosticHtml.includes('missing-cache'));
+const emptyKeys = await runCase(cases[1], \{ codeKeys: [] });
+assert.equal(emptyKeys.ok, false);
+assert.equal(emptyKeys.reason, 'semantic-preview-body-missing');
+assert.ok(emptyKeys.diagnosticHtml.includes(cases[1].key));
+const realApi = createBlueprintDataApi(\{
+  dataBaseUrl: 'https://example.invalid/-verso-data/',
+  fetchJson: async url => url.endsWith('blueprint-manifest.json') ? realManifest : realTruncatedCache
+});
+const realMissing = await resolveBlueprintPreview(cases[1].key, \{ dataApi: realApi });
+assert.equal(realMissing.ok, false);
+assert.equal(realMissing.html, '');
+assert.equal(realMissing.reason, 'html-cache-entry-missing');
+assert.ok(realMissing.diagnosticHtml.includes('Code-only preview group incomplete'));
+assert.ok(realMissing.diagnosticHtml.includes(cases[1].key));
+assert.ok(realMissing.diagnosticHtml.includes(canonicalKey));
+assert.ok(!realMissing.diagnosticHtml.includes('Preview entry missing from HTML cache'));
 "
   let jsOut ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", jsCheck] }
   unless jsOut.exitCode == 0 do
@@ -896,11 +972,188 @@ import assert from 'node:assert/strict';
 import \{ decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
 const decode = entry => decodeBlueprintHtmlCache(\{entries: [entry]}).get(entry.key);
 for (const entry of {(toJson valid).compress}) assert.deepEqual(decode(entry), entry);
-for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entry), /codeOverrides/);
+for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entry), /facet.*codeOverrides/);
 "
   let result ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", js] }
   unless result.exitCode == 0 do
     throw <| IO.userError s!"Browser cache override checks failed: {result.stderr}"
+
+-- Native full code-only grafts must not silently render a truncated group when
+-- bypassing PreviewArtifactIndex, while compact grafts, prose grafts, mixed
+-- valid groups, and low-level cache collectors keep their semantics.
+#eval show IO Unit from do
+  let groupLabel := Lean.Name.mkSimple "code_only_group"
+  let proseLabel := Lean.Name.mkSimple "prose_with_code"
+  let groupKey := PreviewCache.statementKey groupLabel
+  let proseKey := PreviewCache.statementKey proseLabel
+  let inlineKey := "Informal.LeanCodePreview.inline.group"
+  let declKey := "Informal.LeanCodePreview.Group.secondDecl"
+  let blank := String.ofList [Char.ofNat 0xFEFF, Char.ofNat 0x00A0]
+  let groupEntry : PreviewManifest.Entry := {
+    (default : PreviewManifest.Entry) with
+    label := groupLabel
+    key := groupKey
+    targetKind := .block
+    facet := .statement
+    title := "Code-only group"
+    codeOnlyPreview := true
+    leanCodePreviewKeys := #[inlineKey, declKey]
+  }
+  let proseEntry : PreviewManifest.Entry := {
+    (default : PreviewManifest.Entry) with
+    label := proseLabel
+    key := proseKey
+    targetKind := .block
+    facet := .statement
+    title := "Prose with code"
+    codeOnlyPreview := false
+    leanCodePreviewKeys := #[inlineKey, declKey]
+  }
+  let inlineEntry : PreviewManifest.Entry := {
+    (default : PreviewManifest.Entry) with
+    label := Lean.Name.mkSimple "inline.group"
+    key := inlineKey
+    targetKind := .inlineLeanCode
+    facet := .statement
+    title := "Inline group code"
+  }
+  let declEntry : PreviewManifest.Entry := {
+    (default : PreviewManifest.Entry) with
+    label := `Group.secondDecl
+    key := declKey
+    targetKind := .leanDecl
+    facet := .statement
+    title := "Group.secondDecl"
+  }
+  let manifest : PreviewManifest.File := {
+    previews := #[groupEntry, proseEntry, inlineEntry, declEntry]
+  }
+  let fullCache : PreviewManifest.HtmlCache.File := {
+    entries := #[
+      {
+        key := groupKey
+        html := "<div class=\"bp_code_only_preview\"></div>"
+        codeOverrides? := some #[(declKey, "<div class=\"override-second\">override</div>")]
+      },
+      { key := proseKey, html := "<p>Prose body.</p>" },
+      { key := inlineKey, html := "<pre>inline-first</pre>" },
+      { key := declKey, html := "<pre>decl-second</pre>" }
+    ]
+  }
+  let fullNode := ({ label := "code_only_group" } : Informal.Graft.BlueprintNodeConfig).toNode
+  let compactNode := ({ label := "code_only_group", compact := true } : Informal.Graft.BlueprintNodeConfig).toNode
+  let proseNode := ({ label := "prose_with_code" } : Informal.Graft.BlueprintNodeConfig).toNode
+
+  -- Valid mixed code-only group succeeds with both panels in order (including sparse override).
+  let logs ← IO.mkRef (#[] : Array String)
+  let logError (msg : String) : IO Unit := logs.modify (·.push msg)
+  let validCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some fullCache) logError
+  let some validContent ← validCtx.renderedContent? fullNode groupEntry
+    | throw <| IO.userError "Valid mixed code-only group was rejected"
+  unless validContent.codeBodies.size == 2 &&
+      validContent.codeBodies[0]!.render == "<pre>inline-first</pre>" &&
+      validContent.codeBodies[1]!.render == "<div class=\"override-second\">override</div>" &&
+      (← logs.get).isEmpty do
+    throw <| IO.userError "Valid mixed code-only group lost panels or logged unexpected errors"
+  let validRendered := (← Informal.Graft.renderNodeFromManifestCache {} validCtx fullNode).render
+  unless hasSubstr validRendered "inline-first" &&
+      hasSubstr validRendered "override-second" &&
+      !hasSubstr validRendered "Blueprint code-only group incomplete" do
+    throw <| IO.userError s!"Valid mixed code-only graft failed to render both panels: {validRendered}"
+
+  -- Missing second member: low-level collector still returns available body, while full
+  -- code-only graft rejects truncation with a diagnostic naming parent and missing member.
+  let missingSecondCache : PreviewManifest.HtmlCache.File := {
+    fullCache with
+    entries := fullCache.entries.filter (·.key != declKey)
+  }
+  unless (missingSecondCache.index.codeHtmlEntries groupEntry).size == 1 &&
+      missingSecondCache.codeHtmlBodies groupEntry == #["<pre>inline-first</pre>"] do
+    throw <| IO.userError "Low-level codeHtmlEntries/codeHtmlBodies semantics changed"
+  logs.set #[]
+  let missingCtx :=
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some missingSecondCache) logError
+  let .none ← missingCtx.renderedContent? fullNode groupEntry
+    | throw <| IO.userError "Full code-only graft silently truncated a missing member"
+  let missingLogs ← logs.get
+  unless missingLogs.any (fun msg =>
+      hasSubstr msg groupKey && hasSubstr msg declKey && hasSubstr msg "missing from HTML cache") do
+    throw <| IO.userError s!"Missing-member graft log omitted parent or member key: {missingLogs}"
+  logs.set #[]
+  let missingRendered := (← Informal.Graft.renderNodeFromManifestCache {} missingCtx fullNode).render
+  unless hasSubstr missingRendered "Blueprint code-only group incomplete" &&
+      hasSubstr missingRendered groupKey &&
+      hasSubstr missingRendered declKey &&
+      hasSubstr missingRendered "missing from HTML cache" &&
+      !hasSubstr missingRendered "inline-first" do
+    throw <| IO.userError s!"Missing-member graft diagnostic was misleading or partial: {missingRendered}"
+
+  -- Compact graft and prose graft on the same cache remain valid.
+  logs.set #[]
+  let some compactContent ← missingCtx.renderedContent? compactNode groupEntry
+    | throw <| IO.userError "Compact code-only graft was rejected"
+  unless compactContent.codeBodies.isEmpty && (← logs.get).isEmpty do
+    throw <| IO.userError "Compact code-only graft kept code panels or logged an error"
+  let compactRendered := (← Informal.Graft.renderNodeFromManifestCache {} missingCtx compactNode).render
+  unless !hasSubstr compactRendered "Blueprint code-only group incomplete" do
+    throw <| IO.userError s!"Compact graft rendered an unexpected group error: {compactRendered}"
+  logs.set #[]
+  let some proseContent ← missingCtx.renderedContent? proseNode proseEntry
+    | throw <| IO.userError "Prose graft was rejected when a code member was missing"
+  unless proseContent.codeBodies.size == 1 && (← logs.get).isEmpty do
+    throw <| IO.userError "Prose graft changed behavior when a code member was missing"
+  let proseRendered := (← Informal.Graft.renderNodeFromManifestCache {} missingCtx proseNode).render
+  unless hasSubstr proseRendered "Prose body." &&
+      hasSubstr proseRendered "inline-first" &&
+      !hasSubstr proseRendered "Blueprint code-only group incomplete" do
+    throw <| IO.userError s!"Prose graft failed to preserve prose and available code: {proseRendered}"
+
+  -- Blank second member and blank code override are also rejected specifically.
+  let blankSecondCache : PreviewManifest.HtmlCache.File := {
+    fullCache with
+    entries := fullCache.entries.map fun e =>
+      if e.key == declKey then { e with html := blank } else e
+  }
+  logs.set #[]
+  let blankCtx :=
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankSecondCache) logError
+  let .none ← blankCtx.renderedContent? fullNode groupEntry
+    | throw <| IO.userError "Full code-only graft silently truncated a blank member"
+  let blankRendered := (← Informal.Graft.renderNodeFromManifestCache {} blankCtx fullNode).render
+  unless hasSubstr blankRendered "Blueprint code-only group incomplete" &&
+      hasSubstr blankRendered groupKey &&
+      hasSubstr blankRendered declKey &&
+      hasSubstr blankRendered "blank in HTML cache" &&
+      !hasSubstr blankRendered "inline-first" do
+    throw <| IO.userError s!"Blank-member graft diagnostic was misleading or partial: {blankRendered}"
+
+  let blankOverrideCache : PreviewManifest.HtmlCache.File := {
+    fullCache with
+    entries := fullCache.entries.map fun e =>
+      if e.key == groupKey then { e with codeOverrides? := some #[(declKey, blank)] } else e
+  }
+  let blankOverrideCtx :=
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankOverrideCache) logError
+  let blankOverrideRendered :=
+    (← Informal.Graft.renderNodeFromManifestCache {} blankOverrideCtx fullNode).render
+  unless hasSubstr blankOverrideRendered "Blueprint code-only group incomplete" &&
+      hasSubstr blankOverrideRendered groupKey &&
+      hasSubstr blankOverrideRendered declKey &&
+      hasSubstr blankOverrideRendered "blank code override" &&
+      !hasSubstr blankOverrideRendered "inline-first" do
+    throw <| IO.userError s!"Blank-override graft diagnostic was misleading or partial: {blankOverrideRendered}"
+
+  let emptyKeysManifest : PreviewManifest.File := {
+    previews := #[{ groupEntry with leanCodePreviewKeys := #[] }, proseEntry, inlineEntry, declEntry]
+  }
+  let emptyKeysCtx :=
+    Informal.Graft.RenderContext.ofPreviewData? (some emptyKeysManifest) (some fullCache) logError
+  let emptyKeysRendered :=
+    (← Informal.Graft.renderNodeFromManifestCache {} emptyKeysCtx fullNode).render
+  unless hasSubstr emptyKeysRendered "Blueprint code-only group incomplete" &&
+      hasSubstr emptyKeysRendered groupKey &&
+      hasSubstr emptyKeysRendered "no Lean code preview keys" do
+    throw <| IO.userError s!"Empty-keys code-only graft diagnostic was missing: {emptyKeysRendered}"
 
 -- Grafted copies of a Manual block must scope duplicated element IDs and
 -- internal ID references (including popovertarget, aria-details, and

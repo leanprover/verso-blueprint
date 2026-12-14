@@ -48,33 +48,80 @@ public def ofPreviewData?
     logError
   }
 
+private structure ContentDiagnostic where
+  title : String
+  detail : String
+
+/-- Use the same selected panels as the graft. Only inspect the cache again to
+explain why the collector omitted a required member. -/
+private def codeOnlyGroupProblem?
+    (ctx : RenderContext) (entry : Informal.PreviewManifest.Entry)
+    (panels : Array (String × String)) : Option String := Id.run do
+  if entry.leanCodePreviewKeys.isEmpty then return some "no Lean code preview keys"
+  for key in entry.leanCodePreviewKeys do
+    if Informal.PreviewResources.textIsBlank key then return some "empty code preview key"
+    if key == entry.key then return some s!"{key} (references itself)"
+    if let some index := ctx.manifestIndex? then
+      let some member := index.findEntry? key | return some s!"{key} (missing from manifest)"
+      unless member.targetKind == .leanDecl || member.targetKind == .inlineLeanCode do
+        return some s!"{key} (not a Lean code preview entry)"
+    unless panels.any (·.1 == key) do
+      let some body := ctx.htmlCacheIndex.findHtml? key
+        | return some s!"{key} (missing from HTML cache)"
+      if Informal.PreviewResources.textIsBlank body then
+        return some s!"{key} (blank in HTML cache)"
+      return some s!"{key} (blank code override)"
+  return none
+
+private def resolveRenderedContent
+    (ctx : RenderContext)
+    (node : BlueprintNode)
+    (entry : Informal.PreviewManifest.Entry) :
+    IO (Except ContentDiagnostic Informal.PreviewManifest.BlockRender.RenderedContent) := do
+  let bodyHtml ←
+    match ctx.htmlCacheIndex.findHtml? entry.key with
+    | none =>
+        ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
+        return .error {
+          title := "Blueprint HTML cache entry not found"
+          detail := entry.key
+        }
+    | some bodyHtml => pure bodyHtml
+  if Informal.PreviewResources.textIsBlank bodyHtml then
+    ctx.logError s!"Blueprint HTML cache: blank rendered body for {entry.key}"
+    return .error {
+      title := "Blueprint HTML cache entry not found"
+      detail := s!"{entry.key} (blank rendered body)"
+    }
+  let codeEntries := if node.compact then #[] else ctx.htmlCacheIndex.codeHtmlEntries entry
+  if !node.compact && entry.codeOnlyPreview then
+    if let some problem := ctx.codeOnlyGroupProblem? entry codeEntries then
+      ctx.logError s!"Blueprint HTML cache: incomplete code-only group for {entry.key}: {problem}"
+      return .error {
+        title := "Blueprint code-only group incomplete"
+        detail := s!"{entry.key}: {problem}"
+      }
+  let codeData := codeEntries.foldl (init := ({} : Informal.BlockCodeData)) fun facts (key, _) =>
+    let data := ctx.manifestIndex?.bind (·.findEntry? key) |>.bind (·.codeData)
+    facts.append (data.getD {})
+  let codeBodies := codeEntries.map fun (_, html) =>
+    Informal.PreviewManifest.BlockRender.htmlFragment html
+  return .ok {
+    assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
+    realizations := (ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)).map (·.realizations) |>.getD {}
+    body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
+    codeBodies
+    codeData := withFacetExternalChecks codeData entry.codeData
+  }
+
 public def renderedContent?
     (ctx : RenderContext)
     (node : BlueprintNode)
     (entry : Informal.PreviewManifest.Entry) :
     IO (Option Informal.PreviewManifest.BlockRender.RenderedContent) := do
-  match ctx.htmlCacheIndex.findHtml? entry.key with
-  | none =>
-      ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
-      pure none
-  | some bodyHtml =>
-      let codeEntries :=
-        if node.compact then
-          #[]
-        else
-          ctx.htmlCacheIndex.codeHtmlEntries entry
-      let codeData := codeEntries.foldl (init := ({} : Informal.BlockCodeData)) fun facts (key, _) =>
-        let data := ctx.manifestIndex?.bind (·.findEntry? key) |>.bind (·.codeData)
-        facts.append (data.getD {})
-      let codeBodies := codeEntries.map fun (_, html) =>
-        Informal.PreviewManifest.BlockRender.htmlFragment html
-      pure <| some {
-        assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
-        realizations := (ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)).map (·.realizations) |>.getD {}
-        body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
-        codeBodies
-        codeData := withFacetExternalChecks codeData entry.codeData
-      }
+  match ← ctx.resolveRenderedContent node entry with
+  | .ok content => pure (some content)
+  | .error _ => pure none
 
 end RenderContext
 
@@ -137,10 +184,10 @@ public def renderNodeFromManifestCache
     | none =>
         pure <| cfg.renderMissingNode node "Blueprint node not found" node.selectionDescription
     | some entry =>
-        match ← ctx.renderedContent? node entry with
-        | none =>
-            pure <| cfg.renderMissingNode node "Blueprint HTML cache entry not found" entry.key
-        | some content =>
+        match ← ctx.resolveRenderedContent node entry with
+        | .error diag =>
+            pure <| cfg.renderMissingNode node diag.title diag.detail
+        | .ok content =>
             let blockRenderConfig :=
               { cfg.blockRenderConfig with sourceDocuments := index.sourceDocuments }
             pure <| renderNodeWithContent { cfg with blockRenderConfig } node entry content

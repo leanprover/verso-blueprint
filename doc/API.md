@@ -1309,9 +1309,10 @@ does not prevent rendering the complete cached group.
 `renderNodeFromManifestCache` has three diagnostic branches that custom
 interfaces can keep or override with `ManifestRenderConfig.renderMissingNode`:
 missing manifest, missing manifest entry for the normalized node key, and
-missing rendered-fragment body for a manifest entry. The cache-miss branch also
-calls the context's `logError` callback so generators can fail or report broken
-manifest/cache pairs consistently.
+missing rendered-fragment body or incomplete full code-only group for a
+manifest entry. The cache-miss branch also calls the context's `logError`
+callback so generators can fail or report broken manifest/cache pairs
+consistently.
 
 Consumers that already have a semantic manifest entry and rendered body content
 can call `Informal.Graft.renderNodeWithContent` directly. This keeps the graft

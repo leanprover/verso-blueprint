@@ -911,6 +911,55 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         assert not page_errors, page_errors
 
 
+def test_code_only_preview_missing_member_shows_specific_diagnostic(
+    page, external_markup_manifest
+):
+    """A missing member in a code-only group must fail cleanly without a partial popup
+    and name both the parent preview key and the affected member key."""
+    site_root = external_markup_manifest.parent.parent
+    page_errors: list[str] = []
+    requests: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    page.on("request", lambda req: requests.append(req.url))
+
+    parent_key = "panel_docstring_target--statement"
+    missing_member_key = (
+        "Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
+    )
+
+    with serve_site(site_root) as base_url:
+        page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
+        page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
+
+        def drop_second_member(route):
+            cache = route.fetch().json()
+            cache["entries"] = [
+                entry for entry in cache["entries"] if entry["key"] != missing_member_key
+            ]
+            route.fulfill(json=cache)
+
+        page.route("**/snippets/*.json", lambda route: route.fulfill(status=404, body="missing"))
+        page.route("**/blueprint-html-cache.json", drop_second_member)
+
+        trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{parent_key}"]').first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+
+        panel = page.locator("#bp-inline-preview-panel")
+        expect(panel).to_be_visible(timeout=15000)
+        notice = panel.locator(".bp_html_cache_preview_notice")
+        expect(notice).to_be_visible(timeout=15000)
+        expect(panel.locator("li.bp_external_decl_item")).to_have_count(0)
+        expect(notice).to_contain_text("Code-only preview group incomplete.")
+        expect(notice).to_contain_text(parent_key)
+        expect(notice).to_contain_text(missing_member_key)
+        expect(notice).to_contain_text("missing from HTML cache")
+        expect(notice).not_to_contain_text("Preview entry missing from HTML cache")
+        assert any("/snippets/" in u for u in requests), requests
+        assert any("blueprint-html-cache.json" in u for u in requests), requests
+        assert not page_errors, page_errors
+
+
 def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifest):
     """Manifest/relation/prose preview paths boot VIR without loading `blueprint-react-host.mjs`."""
     site_root = external_markup_manifest.parent.parent

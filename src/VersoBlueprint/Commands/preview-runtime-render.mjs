@@ -29,15 +29,8 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     return requireBlueprintDataApi(options).htmlCacheDiagnosticHtml(previewKey);
   }
 
-  function htmlCacheReady(options) {
-    const dataApi = requireBlueprintDataApi(options);
-    if (typeof dataApi.readHtmlCacheStatus !== "function") return false;
-    const status = dataApi.readHtmlCacheStatus();
-    return !!(status && status.state === "ready");
-  }
-
   function semanticOnlyPreviewBodyMissing(entry, options) {
-    if (!entry || typeof entry !== "object" || !htmlCacheReady(options)) return false;
+    if (!entry || typeof entry !== "object" || requireBlueprintDataApi(options).readHtmlCacheStatus?.()?.state !== "ready") return false;
     if (entry.targetKind === "externalMarkup") return true;
     return (
       entry.codeOnlyPreview === true &&
@@ -55,6 +48,42 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
       "does not include a rendered preview body for it.</p>" +
       keyHtml +
       "</div>"
+    );
+  }
+
+  // The canonical panel is required even if this occurrence has an override.
+  async function resolveCodeMember(parent, key, overrides, options) {
+    if (typeof key !== "string" || !key.trim()) return { manifest: "empty code preview key" };
+    if (key === parent) return { manifest: "references itself" };
+    const entry = await loadManifestEntry(key, options);
+    if (!entry) return { manifest: "missing from manifest" };
+    if (entry.targetKind !== "leanDecl" && entry.targetKind !== "inlineLeanCode") {
+      return { manifest: "not a Lean code preview entry" };
+    }
+    const cached = await loadHtmlCacheEntry(key, options);
+    if (!cached) return { cache: "missing from HTML cache" };
+    const canonical = readHtml(cached);
+    if (!canonical.trim()) return { cache: "blank in HTML cache" };
+    const html = overrides.has(key) ? overrides.get(key) : canonical;
+    if (typeof html !== "string" || !html.trim()) return { cache: "blank code override" };
+    return { html };
+  }
+
+  function codeOnlyGroupMemberDiagnosticHtml(parent, key, failure, options) {
+    const api = requireBlueprintDataApi(options);
+    if (failure.manifest && api.readManifestStatus?.()?.state === "error") {
+      return manifestDiagnosticHtml(parent, options);
+    }
+    if (failure.cache && api.readHtmlCacheStatus?.()?.state === "error") {
+      return htmlCacheDiagnosticHtml(parent, options);
+    }
+    return (
+      '<div class="bp_html_cache_preview_notice">' +
+      "<p><strong>Code-only preview group incomplete.</strong></p>" +
+      "<p>Requested preview: <code>" + escapeHtml(parent) + "</code></p>" +
+      "<p>Affected code preview: <code>" + escapeHtml(String(key || "(empty)")) + "</code> (" +
+      escapeHtml(failure.manifest || failure.cache) + ")</p>" +
+      "<p>Rebuild the site so the manifest and HTML cache match.</p></div>"
     );
   }
 
@@ -77,7 +106,8 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
     ]);
     const manifestEntry = results[0] || null;
     const htmlCacheEntry = results[1] || null;
-    let html = readHtml(htmlCacheEntry);
+    const rawHtml = readHtml(htmlCacheEntry);
+    let html = rawHtml.trim() ? rawHtml : "";
     if (!manifestEntry) {
       return {
         ok: false,
@@ -96,21 +126,17 @@ import { normalizeExternalMarkupPreferences, externalMarkupPreferenceDisplay, se
       const keys = Array.isArray(manifestEntry.leanCodePreviewKeys)
         ? manifestEntry.leanCodePreviewKeys : [];
       const overrides = new Map(htmlCacheEntry.codeOverrides);
-      const fragments = await Promise.all(keys.map(async (codeKey) => {
-        if (codeKey === key) return "";
-        const codeEntry = await loadManifestEntry(codeKey, options);
-        if (!codeEntry ||
-            (codeEntry.targetKind !== "leanDecl" && codeEntry.targetKind !== "inlineLeanCode")) {
-          return "";
-        }
-        const cachedHtml = readHtml(await loadHtmlCacheEntry(codeKey, options));
-        if (!cachedHtml) {
-          return "";
-        }
-        return overrides.get(codeKey) ?? cachedHtml;
-      }));
-      html = fragments.length > 0 && fragments.every(body => body.length > 0)
-        ? fragments.join("\n") : "";
+      const members = await Promise.all(keys.map(k => resolveCodeMember(key, k, overrides, options)));
+      const failed = members.findIndex(member => !member.html);
+      if (failed >= 0) {
+        const failure = members[failed];
+        return {
+          ok: false, key, manifestEntry, htmlCacheEntry, html: "",
+          reason: failure.manifest ? "manifest-entry-missing" : "html-cache-entry-missing",
+          diagnosticHtml: codeOnlyGroupMemberDiagnosticHtml(key, keys[failed], failure, options)
+        };
+      }
+      html = members.map(member => member.html).join("\n");
     }
     if (!html) {
       if (semanticOnlyPreviewBodyMissing(manifestEntry, options)) {
