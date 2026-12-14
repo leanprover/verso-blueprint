@@ -36,7 +36,10 @@ private def sitePanels : IO (Array Json) := do
     let entry := PreviewManifest.blockEntryOfFacet state facet
     let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
     let data : StatementData := {
-      heading := { caption := entry.title, displayLabel := "" }
+      -- The proof's reference title includes its relationship to the theorem.
+      -- Its numbered heading alone is identical to the statement's.
+      heading := if entry.facet == .proof then { caption := entry.title, displayLabel := "" }
+                 else entry.heading
       label := entry.authoredLabel
       blocks := facet.preview.blocks
       decls := decls.map fun decl => {
@@ -87,7 +90,10 @@ def main (args : List String) : IO Unit := do
     ("previewBundle", toJson previewBundle),
     ("statement", writeStatementJson statement),
     ("document", writeDocumentJson document),
-    ("remote", writeStatementJson { statement with blocks := #[], canOpen := true }),
+    -- An unnumbered statement can use its authored label as the display label.
+    ("remote", writeStatementJson { statement with
+      blocks := #[], canOpen := true
+      heading := { statement.heading with displayLabel := statement.label } }),
     ("panel", writeGraphPanelJson panel),
     ("empty", writeGraphPanelJson empty),
     ("full", writeGraphPanelJson full)
