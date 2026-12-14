@@ -54,10 +54,12 @@ scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidget
 scripts/check-widget-vscode.sh
 ```
 
-The Node and Chromium tests use `tests/WidgetGraphFixture.lean` to exercise the
-RPC encoders. The statement test uses the same Lean component in React server
-rendering and browser hydration, with Verso's bundled KaTeX. Chromium needs the Playwright browser installed. Its test replays
-controlled Infoview events with the generated host and real VIR panel. The VS Code
+The Node and browser tests use `tests/WidgetGraphFixture.lean` to exercise the
+RPC encoders. The statement test renders an editor preview and a theorem and
+proof selected from a Manual. React server rendering and browser hydration use
+the same Lean component and Verso's bundled KaTeX. Install the Playwright
+browser before running the tests. The graph test replays controlled Infoview
+events with the generated host and real VIR panel. The VS Code
 smoke test also exercises Graphviz and source navigation in the editor. It fails
 on warning banners by default. Use `--allow-warnings` for intentional warnings.
 

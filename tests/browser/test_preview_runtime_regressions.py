@@ -764,8 +764,8 @@ class TestPreviewRuntimeRegressions:
         previews = page.evaluate(
             preview_store_script(
                 """
-                const statement = await resolveBlueprintPreview("preview_facets--statement", api);
-                const proof = await resolveBlueprintPreview("preview_facets--proof", api);
+                const statement = await resolveBlueprintPreview("preview_facets--statement", api.dataApi);
+                const proof = await resolveBlueprintPreview("preview_facets--proof", api.dataApi);
                 return {
                     statement: {
                         ok: statement.ok,
@@ -939,11 +939,10 @@ class TestPreviewRuntimeRegressions:
                             throw new Error("Unexpected custom loader URL: " + url);
                         }
                     });
-                    const groups = await data.loadGroups();
+                    await data.loadManifest();
                     return {
                         state: data.readManifestStatus().state,
-                        message: data.readManifestStatus().lastError,
-                        groupCount: groups.length
+                        message: data.readManifestStatus().lastError
                     };
                 }
                 const sourceLocation = {
@@ -1071,14 +1070,10 @@ class TestPreviewRuntimeRegressions:
         )
 
         assert result["missing"]["state"] == "error"
-        assert result["missing"]["groupCount"] == 0
         assert "missing groups array" in result["missing"]["message"]
         assert result["valid"]["state"] == "ready"
-        assert result["valid"]["groupCount"] == 1
         assert result["validExternal"]["state"] == "ready"
-        assert result["validExternal"]["groupCount"] == 1
         assert result["bodylessMember"]["state"] == "ready"
-        assert result["bodylessMember"]["groupCount"] == 1
         assert result["unbackedBodylessMember"]["state"] == "error"
         assert (
             "group sample_group member group_member has no matching manifest entry"
@@ -1098,7 +1093,6 @@ class TestPreviewRuntimeRegressions:
             in result["mismatchedBodylessTitle"]["message"]
         )
         assert result["duplicate"]["state"] == "error"
-        assert result["duplicate"]["groupCount"] == 0
         assert "duplicate group sample_group" in result["duplicate"]["message"]
         assert (
             "duplicate member group_member in group sample_group"
@@ -1219,7 +1213,6 @@ class TestPreviewRuntimeRegressions:
             preview_store_script(
                 """
                 const dataCalls = [];
-                const previewCalls = [];
                 const unavailableSourceLocation = {
                     ok: false,
                     location: null,
@@ -1280,34 +1273,18 @@ class TestPreviewRuntimeRegressions:
                         return manifestPayload;
                     }
                 });
-                const preview = createBlueprintDataApi({
-                    fetchJson(url) {
-                        previewCalls.push(url);
-                        return manifestPayload;
-                    }
-                });
-                const sourceDocuments = await data.loadSourceDocuments();
-                const entry = await data.loadManifestEntry(data.statementPreviewKey("sample_node"));
+                const entry = await data.loadManifestEntry("sample_node--statement");
                 const sourceDocument = await data.loadSourceDocument(entry.sources[0].document);
                 const sameDocument = await data.loadSourceDocument("paper");
                 const missingDocument = await data.loadSourceDocument("missing");
                 const emptyDocument = await data.loadSourceDocument("");
                 const sourceMetadata = await data.resolveSourceMetadata(
-                    data.statementPreviewKey("sample_node")
+                    "sample_node--statement"
                 );
                 const manifest = await data.loadManifest();
-                const previewSourceDocument = await preview.loadSourceDocument("paper");
-                const previewSourceDocuments = await preview.loadSourceDocuments();
-                const previewEntry = await preview.loadManifestEntry(
-                    preview.statementPreviewKey("sample_node")
-                );
-                const previewSourceMetadata = await preview.resolveSourceMetadata(previewEntry);
-
                 return {
                     dataCalls: dataCalls.length,
-                    previewCalls: previewCalls.length,
                     manifestSize: manifest.size,
-                    sourceDocumentCount: sourceDocuments.length,
                     sourceDocumentId: sourceDocument && sourceDocument.id,
                     sourceDocumentTitle: sourceDocument && sourceDocument.title,
                     sourceDocumentPdf: sourceDocument && sourceDocument.pdf,
@@ -1320,20 +1297,13 @@ class TestPreviewRuntimeRegressions:
                     dataSourceMetadataOk: sourceMetadata.ok,
                     dataSourceMetadataDocumentTitle: sourceMetadata.sources[0].document.title,
                     dataSourceMetadataSpans: sourceMetadata.sources[0].spans,
-                    previewSourceMetadataOk: previewSourceMetadata.ok,
-                    previewSourceMetadataSpans: previewSourceMetadata.sources[0].spans,
-                    previewSourceDocumentId: previewSourceDocument && previewSourceDocument.id,
-                    previewSourceDocumentCount: previewSourceDocuments.length,
-                    previewEntrySourceDocument: previewEntry && previewEntry.sources[0].document
                 };
                 """
             )
         )
 
         assert result["dataCalls"] == 1
-        assert result["previewCalls"] == 1
         assert result["manifestSize"] == 1
-        assert result["sourceDocumentCount"] == 1
         assert result["sourceDocumentId"] == "paper"
         assert result["sourceDocumentTitle"] == "Representation Theory"
         assert result["sourceDocumentPdf"] == "source/paper.pdf"
@@ -1344,7 +1314,6 @@ class TestPreviewRuntimeRegressions:
         assert result["dataHasSourceMetadataResolver"] is True
         assert result["dataSourceMetadataOk"] is True
         assert result["dataSourceMetadataDocumentTitle"] == "Representation Theory"
-        assert result["previewSourceMetadataOk"] is True
         expected_spans = [
             {
                 "page": "42",
@@ -1365,14 +1334,7 @@ class TestPreviewRuntimeRegressions:
                 "pdf": None,
             },
         ]
-        for key in (
-            "dataSourceMetadataSpans",
-            "previewSourceMetadataSpans",
-        ):
-            assert result[key] == expected_spans, key
-        assert result["previewSourceDocumentId"] == "paper"
-        assert result["previewSourceDocumentCount"] == 1
-        assert result["previewEntrySourceDocument"] == "paper"
+        assert result["dataSourceMetadataSpans"] == expected_spans
         assert_no_runtime_errors(errors)
 
     def test_preview_store_resolves_source_metadata(self, server: str, page: Page):
@@ -1512,7 +1474,7 @@ class TestPreviewRuntimeRegressions:
                 });
 
                 const native = await preview.resolveSourceMetadata(
-                    preview.statementPreviewKey("sample_node")
+                    "sample_node--statement"
                 );
                 const externalEntry = await preview.loadManifestEntry("externalMarkup:external_node");
                 const external = await preview.resolveSourceMetadata(externalEntry);
@@ -1526,7 +1488,7 @@ class TestPreviewRuntimeRegressions:
                 const externalFromRenderResult = await preview.resolveSourceMetadata(renderResult);
                 const failedRenderResult = {
                     ok: false,
-                    key: preview.statementPreviewKey("sample_node"),
+                    key: "sample_node--statement",
                     reason: "html-cache-entry-missing",
                     manifestEntry: null,
                     diagnosticHtml: "<p>Missing rendered body</p>"
@@ -1704,10 +1666,10 @@ class TestPreviewRuntimeRegressions:
                     trigger instanceof Element
                         ? (trigger.getAttribute("data-bp-preview-key") || "").trim()
                         : "";
-                const first = await resolveBlueprintPreview(previewKey, api);
+                const first = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
                 const firstHtml = first.diagnosticHtml;
-                const second = await resolveBlueprintPreview(previewKey, api);
+                const second = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterSecond = api.dataApi.readHtmlCacheStatus();
                 return {
                     previewKey: previewKey,
@@ -1811,8 +1773,8 @@ class TestPreviewRuntimeRegressions:
                     }
                 });
                 const key = "externalMarkup:semantic_only_external";
-                const resolved = await resolveBlueprintPreview(key, {dataApi: preview});
-                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", {dataApi: preview});
+                const resolved = await resolveBlueprintPreview(key, preview);
+                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", preview);
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
@@ -2425,8 +2387,8 @@ class TestPreviewRuntimeRegressions:
 
         # Remounting re-binds cleanly and relation popups work again.
         page.evaluate("""async () => {
-            const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
-            await mod.ensurePageUiMounted();
+            const { blueprintPageRuntime } = await import('/-verso-data/blueprint-page-runtime.mjs');
+            await blueprintPageRuntime.mountPageUi();
         }""")
         reopened = open_relation_popup(page, second_chip)
         expect(reopened).to_be_visible()

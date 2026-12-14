@@ -1,4 +1,4 @@
-import { loadGraphs } from "../../src/VersoBlueprint/blueprint-graph-api.mjs";
+import { loadGraphs } from "../../src/VersoBlueprint/blueprint-graph-core.mjs";
 import type {
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,

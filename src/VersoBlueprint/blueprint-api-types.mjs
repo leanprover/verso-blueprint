@@ -1,8 +1,7 @@
 /** Internal checks for generated data used by the browser runtime. */
 
 /**
- * Custom JSON loader used by standalone clients that cannot or do not want to
- * use the page's global `fetch`.
+ * JSON loader for graph data.
  *
  * @callback BlueprintFetchJson
  * @param {string} url URL to load.
@@ -693,46 +692,11 @@
  */
 
 /**
- * Runtime dependency URLs accepted by graph rendering helpers.
- *
- * @typedef {Object} BlueprintGraphRuntimeLibraries
- * @property {string} [d3] URL for D3 when the page has not loaded it already.
- * @property {string} [graphviz] URL for d3-graphviz when the page has not loaded it already.
- */
-
-/**
- * Options accepted by graph rendering helpers in `api/graph.mjs`.
- *
- * @typedef {Object} BlueprintGraphRenderOptions
- * @property {Record<string, unknown>} [previewUtils] Render-capable Blueprint preview API required by rendering operations; `createGraphBlock` does not use it.
- * @property {"page" | "block" | "fill" | string} [layout] Graph sizing mode.
- * @property {BlueprintGraphLayoutOptions} [graphOptions] Initial graph-control values for graph data rendered from manifest records.
- * @property {"pinned" | "hover" | string} [previewMode] Initial graph node preview behavior for graph data rendered from manifest records.
- * @property {"docked" | "anchored" | string} [previewPlacement] Initial graph node preview placement for graph data rendered from manifest records.
- * @property {boolean} [replace] In `renderGraphData`, replace host children by default; set to `false` to append.
- * @property {boolean} [refresh] Re-render immediately after initialization.
- * @property {BlueprintGraphRuntimeLibraries} [libraries] Runtime dependency URL overrides.
- */
-
-/**
  * Layout options accepted by graph controllers.
  *
  * @typedef {Object} BlueprintGraphLayoutOptions
  * @property {string} [direction] Graphviz rank direction.
  * @property {boolean} [pack] Enable or disable Graphviz packing.
- */
-
-/**
- * Controller returned by graph rendering helpers.
- *
- * @typedef {Object} BlueprintGraphController
- * @property {function(): void} render Re-render the active graph view immediately.
- * @property {function(): void} scheduleRender Schedule a debounced render.
- * @property {function(string): void} setView Select a graph variant by key.
- * @property {function(BlueprintGraphLayoutOptions): void} setOptions Update graph layout options.
- * @property {function(string): void} setDirection Update the Graphviz rank direction.
- * @property {function(boolean): void} setPack Enable or disable Graphviz packing.
- * @property {function(string, string=): void} setPreviewBehavior Update graph preview behavior.
  */
 
 export {};

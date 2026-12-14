@@ -45,6 +45,15 @@ private def statementCss := r#"
 .vbp-statement pre, .vbp-statement math[display="block"] { overflow-x:auto }
 "#
 
+/-- React 19 retains a shared sheet across unmounts. Different versions of
+the widget can coexist in one editor, so derive the resource ID from its CSS. -/
+private def statementSheetId := s!"vbp-statement-{hash statementCss}"
+
+private def statementStyle : ReactM Node := do
+  let id ← JsValue.ofString statementSheetId
+  let props ← js%{ "key" := (← js#"css"), "href" := id, "precedence" := id }
+  jsx%{<style @props={props}>{ProofWidgets.Html.text statementCss}</style>}
+
 private def renderHeading (title label : String) (decls : Array StatementDecl)
     (reveal busy : Js.Any) (offset : Nat) : ReactM Node := do
   let mut items : Array Node := #[
@@ -54,19 +63,22 @@ private def renderHeading (title label : String) (decls : Array StatementDecl)
   for (decl, idx) in decls.zipIdx do
     let status := (decl.badge.map (·.title)).getD "Status unknown"
     let title := s!"{decl.name} — {status}"
-    let text := s!"{(decl.badge.map (·.symbol)).getD "?"} {decl.name}"
+    let symbol := (decl.badge.map (·.symbol)).getD "?"
     let attrs ← js%{
       "key" := (← JsValue.ofString s!"decl:{idx}"), "title" := (← JsValue.ofString title),
-      "aria-label" := (← JsValue.ofString title), "className" := (← js#"decl")
+      "className" := (← js#"decl")
     }
     if decl.canReveal then
+      Js.Object.set attrs (← js#"aria-label") (← JsValue.ofString title)
       Js.Object.set attrs (← js#"type") (← js#"button")
       Js.Object.set attrs (← js#"value") (← JsValue.ofString (toString (offset + idx)))
       Js.Object.set attrs (← js#"onClick") reveal
       Js.Object.set attrs (← js#"disabled") busy
-      items := items.push (← jsx%{<button @props={attrs}>{ProofWidgets.Html.text text}</button>})
+      items := items.push (← jsx%{<button @props={attrs}>{ProofWidgets.Html.text s!"{symbol} {decl.name}"}</button>})
     else
-      items := items.push (← jsx%{<span @props={attrs}>{ProofWidgets.Html.text text}</span>})
+      let mark ← js%{ "role" := (← js#"img"), "aria-label" := (← JsValue.ofString status) }
+      let badge ← jsx%{<span @props={mark}>{ProofWidgets.Html.text symbol}</span>}
+      items := items.push (← jsx%{<span @props={attrs}>{pure badge}{ProofWidgets.Html.text s!" {decl.name}"}</span>})
   jsx%{<header key="header">{Js.Array.ofArray items}</header>}
 
 private def previewRenderers (styles : VersoCast.Renderer.Styles)
@@ -93,9 +105,15 @@ def createStatementPanel (math : @& Js.Any) : RuntimeM (FunctionComponent Props)
     let data : Statement ← LeanRef.fromJSL (JsHandleView.unsafeCast (← Js.Object.get props (← js#"statement")))
     let busy ← Js.Object.get props (← js#"busy")
     let reveal ← Js.Object.get props (← js#"onReveal")
-    let heading ← renderHeading data.heading.title data.label data.decls reveal busy 0
+    let title := data.heading.title.trimAscii.toString
+    let label := data.label.trimAscii.toString
+    -- An unnumbered heading can already contain the authored label.
+    let chip :=
+      if title == label || data.heading.displayLabel.trimAscii.toString == label then "" else label
+    let name := s!"{title} {chip}".trimAscii.toString
+    let heading ← renderHeading title chip data.decls reveal busy 0
     let mut content : Array Node := #[
-      ← jsx%{<style key="css">{ProofWidgets.Html.text statementCss}</style>},
+      ← statementStyle,
       heading]
     if let some warning := data.warning then
       content := content.push (← jsx%{<p key="warning" role="status">{ProofWidgets.Html.text warning}</p>})
@@ -108,7 +126,10 @@ def createStatementPanel (math : @& Js.Any) : RuntimeM (FunctionComponent Props)
       content := content.push (← jsx%{<button @props={attrs}>Open statement</button>})
     else if data.warning.isNone then
       content := content.push (← jsx%{<p key="empty">No statement available in this file or its imports.</p>})
-    let attrs ← js%{ "className" := (← js#"vbp-statement"), "aria-busy" := busy, "aria-label" := (← js#"Statement Preview") }
+    let attrs ← js%{
+      "className" := (← js#"vbp-statement"), "aria-busy" := busy,
+      "aria-label" := (← JsValue.ofString (if name.isEmpty then "Statement Preview" else name))
+    }
     jsx%{<section @props={attrs}>{Js.Array.ofArray content}</section>}
 
 
@@ -204,7 +225,7 @@ def createDocumentPanel (math : @& Js.Any) : RuntimeM (FunctionComponent Props) 
     let renderers := documentRenderers base data reveal plain
     let body ← VersoCast.Renderer.render styles data.page { chrome := .bare } renderers
     jsx%{<div>
-      <style>{ProofWidgets.Html.text statementCss}</style>
+      {← statementStyle}
       <style>{ProofWidgets.Html.text documentCss}</style>
       {pure body}</div>}
 

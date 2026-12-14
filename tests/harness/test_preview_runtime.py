@@ -57,11 +57,10 @@ def blueprint_js_source() -> str:
 
 class PreviewRuntimeTests(unittest.TestCase):
     def test_browser_modules_are_private(self) -> None:
-        for name in ("blueprint-preview-api.mjs", "blueprint-api-common.mjs", "blueprint-data-api.mjs"):
+        for name in ("blueprint-preview-api.mjs", "blueprint-api-common.mjs", "blueprint-data-api.mjs", "blueprint-graph-api.mjs"):
             self.assertFalse((BLUEPRINT_SRC / name).exists())
         for entry in ("blueprint-page-runtime.mjs", "Slides/blueprint-slide-runtime.mjs"):
             runtime = (BLUEPRINT_SRC / entry).read_text(encoding="utf-8")
-            self.assertIn("createPagePreview(", runtime)
             self.assertNotIn('from "./api/', runtime)
 
     def test_template_preview_descriptors_are_runtime_bound(self) -> None:
@@ -138,20 +137,14 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("BrowserAsset", slide_assets)
         self.assertIn("function readHtml(entry)", base)
         self.assertIn("function escapeHtml(text)", base)
-        self.assertIn("export function createBlueprintDataApi(options)", data)
-        self.assertIn("function loadBlueprintStoreForApi(store, options)", data)
-        self.assertIn("function setBlueprintFetchJsonForApi(fetchJson)", data)
-        self.assertIn("function previewKey(label, facet)", data)
+        self.assertNotIn("setFetchJson", data)
+        self.assertNotIn("resetStores", data)
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("function readBlueprintManifestStatusForApi()", data)
-        self.assertNotIn("function loadBlueprintStore(store, options)", data)
-        self.assertNotIn("function setBlueprintFetchJson(fetchJson)", data)
-        self.assertNotIn("function readBlueprintManifestStatus()", data)
-        self.assertIn("async function resolveBlueprintPreview(previewKey, options)", render)
+        self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
         self.assertIn("function renderHtmlInto(target, html, options)", render)
-        self.assertIn("async function resolveSourceMetadata(source, options)", source_metadata)
+        self.assertIn("async function resolveSourceMetadata(source, dataApi)", source_metadata)
         self.assertNotIn("function renderSourceMetadataInto", source_metadata)
         self.assertNotIn("function sourceMetadataHtml", source_metadata)
         self.assertNotIn("function sourceMetadataHtml(result, options)", render)
@@ -160,7 +153,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
-        self.assertIn("async function resolvePreviewHtml(previewKey, options)", render)
+        self.assertIn("async function resolvePreviewHtml(previewKey, dataApi)", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
@@ -183,7 +176,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         for helper in (
             "function loadBlueprintStoreForApi(store, options)",
             "function previewKey(label, facet)",
-            "async function resolveBlueprintPreview(previewKey, options)",
+            "async function resolveBlueprintPreview(previewKey, dataApi)",
             "function renderBlueprintMath(root)",
             "function createPreviewSurface(options)",
             "function bindTemplatePreview(options)",
@@ -243,7 +236,6 @@ class PreviewRuntimeTests(unittest.TestCase):
 
     def test_graph_helpers_are_owned_by_graph_core(self) -> None:
         core = (BLUEPRINT_SRC / "blueprint-graph-core.mjs").read_text(encoding="utf-8")
-        graph_esm = (BLUEPRINT_SRC / "blueprint-graph-api.mjs").read_text(encoding="utf-8")
         graph_runtime = (BLUEPRINT_SRC / "Commands" / "graph.mjs").read_text(
             encoding="utf-8"
         )
@@ -257,12 +249,7 @@ class PreviewRuntimeTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn('from "./blueprint-graph-core.mjs";', graph_esm)
         self.assertIn('from "../blueprint-graph-core.mjs";', graph_runtime)
-        self.assertIn(
-            'throw new Error("Blueprint graph rendering requires the page preview context.");',
-            graph_esm,
-        )
         self.assertNotIn("callRuntimeGraphCore", common)
         self.assertNotIn("VersoBlueprint.__private", common)
         self.assertNotIn("VersoBlueprintGraphCore", common)
@@ -274,8 +261,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("window.bpGraphApi", runtime_data)
         for helper in GRAPH_CORE_HELPERS:
             self.assertIn(f"function {helper}", core)
-        for helper in GRAPH_CORE_HELPERS - {"getGraphData", "getGraphVariants"}:
-            self.assertNotIn(f"function {helper}", graph_esm)
         for helper in GRAPH_CORE_IMPLEMENTATION_HELPERS:
             self.assertNotIn(f"function {helper}", graph_runtime)
             self.assertNotIn(f"function {helper}", runtime)
@@ -299,7 +284,6 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn('include_str "Commands/graph-runtime-core.mjs"', preview_manifest)
         self.assertIn('include_str "Commands/graph.mjs"', preview_manifest)
         self.assertIn("export function startGraphRuntime(previewUtils, options)", graph_runtime)
-        self.assertIn("installGraphRenderApi(previewUtils, options);", graph_runtime)
         self.assertIn("export const graphRuntimeCore = {", graph_core)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_core)
         self.assertNotIn("globalScope.VersoBlueprintGraphRuntimeCore", graph_lean)

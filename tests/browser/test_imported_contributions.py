@@ -30,7 +30,7 @@ def assert_rendered_previews(page, keys, expected_text):
           for (const key of keys) {
             const host = document.createElement("div");
             document.body.appendChild(host);
-            const result = await resolveBlueprintPreview(key, blueprintPageRuntime);
+            const result = await resolveBlueprintPreview(key, blueprintPageRuntime.dataApi);
             renderHtmlInto(host, result.html, blueprintPageRuntime);
             results.push({ ok: result.ok, text: host.textContent });
           }

@@ -1,3 +1,5 @@
+import { renderGraphs } from "../Commands/graph.mjs";
+
 // Blueprint slide-node hydration.
 
 function defaultWindow() {
@@ -87,7 +89,7 @@ export function prepareBlueprintLinks(root, baseUrl) {
   });
 }
 
-export function hydrate(root, previewUtils, options = {}) {
+export async function hydrate(root, previewUtils, options = {}) {
   const preview = ensurePreviewUtils(previewUtils);
   const scope = root && typeof root.querySelectorAll === "function" ? root : document;
   const runtime = currentSlideRuntime(options.globalScope);
@@ -97,9 +99,7 @@ export function hydrate(root, previewUtils, options = {}) {
     prepareBlueprintLinks(node, baseUrl);
     preview.hydrate(node);
   });
-  if (typeof preview.renderGraphs === "function") {
-    preview.renderGraphs(scope, { refresh: true });
-  }
+  await renderGraphs(scope, { previewUtils: preview, refresh: true });
 }
 
 export function registerPreviewHydrator(previewUtils) {
@@ -114,19 +114,20 @@ export function start(previewUtils, options = {}) {
   const preview = ensurePreviewUtils(previewUtils);
   const runtime = currentSlideRuntime(options.globalScope);
   runtime.hydrate = function (root) {
-    hydrate(root, preview, options);
-    return Promise.resolve();
+    return hydrate(root, preview, options);
+  };
+  // Reveal and DOM event callbacks have no caller to await the graph work.
+  const hydrateRoot = root => {
+    runtime.hydrate(root || document).catch(error => {
+      console.error("Blueprint slide hydration failed", error);
+    });
   };
   if (runtime.started) {
-    hydrate(document, preview, options);
+    hydrateRoot(document);
     return runtime;
   }
   runtime.started = true;
-
   registerPreviewHydrator(preview);
-  const hydrateRoot = function (root) {
-    hydrate(root || document, preview, options);
-  };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", function () {
       hydrateRoot(document);

@@ -2,8 +2,8 @@ import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
 import { resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
 import {
+  assertPageOwner,
   bindAnchoredPopoverViaVir,
-  bindTemplatePreviewDescriptorsViaVir,
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   hidePreviewSurfacesViaVir,
@@ -11,59 +11,25 @@ import {
   ensurePageUiMounted
 } from "./page-ui-vir.mjs";
 
-// API assembly and readiness synchronization.
-
-function defaultTemplatePreviewRoot(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (opts.root && typeof opts.root.querySelectorAll === "function") {
-    return opts.root;
-  }
-  return typeof document !== "undefined" ? document : null;
-}
-
-function templatePreviewDescriptorBinder(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  return typeof opts.templateBinder === "function"
-    ? opts.templateBinder
-    : bindTemplatePreviewDescriptorsViaVir;
-}
-
-function bindInitialTemplatePreviewDescriptors(options) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (opts.bindTemplatePreviews === false) return;
-  const root = defaultTemplatePreviewRoot(opts);
-  if (!root || typeof root.querySelectorAll !== "function") return;
-  const bindTemplatePreviews = templatePreviewDescriptorBinder(opts);
-  if (
-    typeof document !== "undefined" &&
-    root === document &&
-    document.readyState === "loading"
-  ) {
-    document.addEventListener("DOMContentLoaded", function () {
-      bindTemplatePreviews(root, opts);
-    }, { once: true });
-    return;
-  }
-  bindTemplatePreviews(root, opts);
-}
-
+// Constructing a site only prepares its stores. Document operations belong to
+// the site selected by startPageUi (or the first explicit mount).
 export function createPagePreview(options = {}) {
   const dataApi = createBlueprintDataApi(options);
-  const context = { ...options, dataApi };
-  const bundledFeatureRenderHelpers = {
-    createPreviewSurface: createPreviewSurfaceViaVir,
-    registerPreviewHydrator: registerPreviewHydrator,
-    createPreviewPanel: createPreviewPanelViaVir,
-    resolvePreviewHtml: (key, opts) => resolvePreviewHtml(key, { ...context, ...opts }),
-    bindAnchoredPopover: bindAnchoredPopoverViaVir,
-    placeAnchoredPanel: placeAnchoredPanelViaVir,
-    hidePreviewSurfaces: hidePreviewSurfacesViaVir,
-    mountPageUi: () => ensurePageUiMounted(context)
+  const onPage = fn => (...args) => {
+    assertPageOwner(preview);
+    return fn(...args);
   };
-  bindInitialTemplatePreviewDescriptors(context);
-  return {
-    context,
-    features: bundledFeatureRenderHelpers,
-    hydrate: (root, opts = {}) => hydrateRenderedPreview(root, { ...context, ...opts })
-  };
+  const preview = Object.freeze({
+    dataApi,
+    resolvePreviewHtml: key => resolvePreviewHtml(key, dataApi),
+    mountPageUi: () => ensurePageUiMounted(preview),
+    hydrate: onPage((root, opts) => hydrateRenderedPreview(root, { ...opts, dataApi })),
+    registerPreviewHydrator: onPage(registerPreviewHydrator),
+    createPreviewSurface: onPage(createPreviewSurfaceViaVir),
+    createPreviewPanel: onPage(createPreviewPanelViaVir),
+    bindAnchoredPopover: onPage(bindAnchoredPopoverViaVir),
+    placeAnchoredPanel: onPage(placeAnchoredPanelViaVir),
+    hidePreviewSurfaces: onPage(hidePreviewSurfacesViaVir)
+  });
+  return preview;
 }
