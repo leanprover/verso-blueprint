@@ -37,6 +37,8 @@ structure HostBridge where
   hydrate : Js.Function2 Element Js.Any Unit
   /-- Optional `loadManifestEntry(key, opts)` -> `Promise<ManifestEntry | null>` -/
   loadManifestEntry? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
+  resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `loadDeclSnippetChunk(locator, opts)` -> `Promise<{ ok, value }>` -/
   loadDeclSnippetChunk? : Option (Js.Function2 Js.Any Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
@@ -212,6 +214,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
     loadManifestEntry? := ← getFnOpt "loadManifestEntry"
+    resolveLabel? := ← getFnOpt "resolveLabel"
     loadDeclSnippetChunk? := ← getFnOpt "loadDeclSnippetChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }

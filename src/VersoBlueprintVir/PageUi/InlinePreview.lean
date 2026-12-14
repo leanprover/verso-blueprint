@@ -195,42 +195,31 @@ private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
         applyBindingHighlight panel (← getAttr tok "data-binding") false
 
-private def InlineCtx.showChildHtml (ctx : InlineCtx) (childSurface : PreviewSurface)
-    (trigger : Element) (key : String) (token : Nat) (html : String) : DomM Unit := do
-  let committed ← ctx.stateRef.modifyGet fun s =>
-    let (next, ok) := s.commitChildShow token
-    (ok, next)
-  if !committed then return ()
-  if html.isEmpty then
-    ctx.hideChild
-    return ()
-  cancelTimerRef ctx.mainHideTimerRef
-  cancelTimerRef ctx.childHideTimerRef
-  let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-  let heading := if rawTitle.isEmpty then key else rawTitle
-  ctx.childActiveTriggerRef.set (some trigger)
-  let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {})
-
-private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
-  let some childSurface ← ctx.childSurfaceRef.get | return ()
-  let key ← getAttrTrimmed trigger "data-bp-preview-id"
-  if key.isEmpty then
-    ctx.hideChild
-    return ()
-  let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  if lookupKey.isEmpty then
-    ctx.hideChild
-    return ()
-  let token ← ctx.stateRef.modifyGet fun s =>
-    let (next, t) := s.beginChildShow
-    (t, next)
+private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewSurface)
+    (trigger : Element) (key lookupKey : String) (token : Nat) (titleOverride : String := "") :
+    DomM Unit := do
   let isCurrent : DomM Bool := return (← ctx.stateRef.get).isChildRequestCurrent token
+  let resolveHeading : DomM String := do
+    if !titleOverride.isEmpty then return titleOverride
+    let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
+    return if rawTitle.isEmpty then key else rawTitle
   let fallbackHtml : DomM Unit :=
     ctx.bridge.resolvePreviewAsync lookupKey
       (fun res => do
         let html ← readResolvedPreviewHtml res
         if !(← isCurrent) then return ()
-        ctx.showChildHtml childSurface trigger key token html)
+        let heading ← resolveHeading
+        let committed ← ctx.stateRef.modifyGet fun s =>
+          let (next, ok) := s.commitChildShow token
+          (ok, next)
+        if !committed then return ()
+        if html.isEmpty then
+          ctx.hideChild
+          return ()
+        cancelTimerRef ctx.mainHideTimerRef
+        cancelTimerRef ctx.childHideTimerRef
+        ctx.childActiveTriggerRef.set (some trigger)
+        let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {}))
       (do if ← isCurrent then ctx.hideChild)
   tryResolveDeclReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
     (onReact := fun node => do
@@ -240,11 +229,54 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
       if !committed then return ()
       cancelTimerRef ctx.mainHideTimerRef
       cancelTimerRef ctx.childHideTimerRef
-      let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
-      let heading := if rawTitle.isEmpty then key else rawTitle
+      let heading ← resolveHeading
       ctx.childActiveTriggerRef.set (some trigger)
       let _ ← childSurface.showReactNode heading node (some trigger) (some trigger) (some {}))
     (onFallback := fallbackHtml)
+    (panelKey := "child")
+
+private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
+  let some childSurface ← ctx.childSurfaceRef.get | return ()
+  let key ← getAttrTrimmed trigger "data-bp-preview-id"
+  if key.isEmpty then
+    ctx.hideChild
+    return ()
+  let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
+  let token ← ctx.stateRef.modifyGet fun s =>
+    let (next, t) := s.beginChildShow
+    (t, next)
+  if !lookupKey.isEmpty then
+    ctx.showChildForKey childSurface trigger key lookupKey token
+    return ()
+  -- Canonical label resolution for docstring `{uses}`/`{bpref}` references (handles
+  -- quoted names, proof-only previews, and missing statements via `ManifestPolicy.resolveLabel`).
+  let label ← getAttrTrimmed trigger "data-bp-preview-label"
+  if label.isEmpty then
+    ctx.hideChild
+    return ()
+  match ctx.bridge.resolveLabel? with
+  | none => ctx.hideChild
+  | some resolveLabel =>
+    let isCurrent : DomM Bool := return (← ctx.stateRef.get).isChildRequestCurrent token
+    let prom ← resolveLabel.call (← jsStr label) (toAny (← js%{}))
+    let onOk ← domFn1Void fun res => do
+      if !(← isCurrent) then return ()
+      if !(← jsIsPresent res) || !(← jsBoolField res "ok") then
+        ctx.hideChild
+        return ()
+      let resolvedKey ← jsStringField res "key"
+      if resolvedKey.isEmpty then
+        ctx.hideChild
+        return ()
+      let titleOverride ← do
+        if let some entry ← jsFieldOpt res "manifestEntry" then
+          let title ← jsStringField entry "title"
+          if !title.isEmpty then pure title else pure label
+        else pure label
+      ctx.showChildForKey childSurface trigger key resolvedKey token titleOverride
+    let onErr ← domFn1Void fun _ => do
+      if ← isCurrent then ctx.hideChild
+    discard <| Js.Promise.thenVoidWithRejection prom onOk onErr
 
 private def InlineCtx.commitMainAndRender (ctx : InlineCtx) (mainSurface : PreviewSurface)
     (trigger : Element) (key : String) (token : Nat)
@@ -330,6 +362,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
           ctx.activeTriggerRef.set (some trigger)
           let _ ← mainSurface.showReactNode heading node (some trigger) (some trigger) (some nextBehavior))
     (onFallback := fallbackHtml)
+    (panelKey := "main")
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()

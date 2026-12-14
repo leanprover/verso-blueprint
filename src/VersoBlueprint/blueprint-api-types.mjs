@@ -644,7 +644,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {32} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {33} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

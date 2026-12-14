@@ -99,7 +99,7 @@ def createBlueprintManualRenderers
           "key" := (← JsValue.ofString key),
           "className" := (← js#"bp_inline_preview_ref"),
           "data-bp-preview-id" := (← JsValue.ofString label),
-          "data-bp-preview-key" := (← JsValue.ofString s!"{label}--statement")
+          "data-bp-preview-label" := (← JsValue.ofString label)
         }
         return some (← jsx%{<span @props={props}>{Js.Array.ofArray body}</span>})
       else
@@ -203,8 +203,8 @@ private def renderDocBlocks?
   let some blocks := blocks? | return none
   if blocks.isEmpty then return none
   let body ← VersoCast.Renderer.renderBlocks styles blocks { chrome := .bare } renderers
-  let inner ← jsx%{<div key={← JsValue.ofString s!"{key}:ds"} className="docstring">{pure body}</div>}
   if wrapDocs then
+    let inner ← jsx%{<div key={← JsValue.ofString s!"{key}:ds"} className="docstring">{pure body}</div>}
     return some (← jsx%{<div key={← JsValue.ofString key} className="docs">{pure inner}</div>})
   else
     return some (← jsx%{<div key={← JsValue.ofString key} className="docstring">{pure body}</div>})
@@ -253,11 +253,11 @@ private def renderMember
 private def renderSection
     (cast : CastRenderState)
     (exports : DenseSubVersoExport)
-    (decl : String)
+    (panelKey decl : String)
     (rowIdx idx : Nat)
     (sec : ManualDeclSection) : ReactM (Option Node) := do
   let key := s!"sec:{idx}"
-  let labelId := Informal.HtmlId.prefixed "bp-popup-decl-section" s!"{decl}:{sec.label}:{rowIdx}:{idx}"
+  let labelId := Informal.HtmlId.prefixed "bp-popup-decl-section" s!"{panelKey}:{decl}:{sec.label}:{rowIdx}:{idx}"
   let mut rows : Array Node := #[]
   if !sec.parents.isEmpty then
     let mut parentItems : Array Node := #[]
@@ -295,6 +295,7 @@ def renderDeclSnippet
     (cast : CastRenderState)
     (exports : DenseSubVersoExport)
     (snippet : ManualDeclSnippet)
+    (panelKey : String := "main")
     (rowIdx : Nat := 0)
     (badge? : Option DeclHeaderBadge := none)
     (origin? : Option DeclHeaderOrigin := none)
@@ -310,7 +311,7 @@ def renderDeclSnippet
   if let some docNode ← renderDocBlocks? cast.styles cast.renderers "doc" snippet.docstring? (wrapDocs := false) then
     bodyChildren := bodyChildren.push docNode
   for idx in [:snippet.sections.size] do
-    if let some secNode ← renderSection cast exports snippet.decl rowIdx idx snippet.sections[idx]! then
+    if let some secNode ← renderSection cast exports panelKey snippet.decl rowIdx idx snippet.sections[idx]! then
       bodyChildren := bodyChildren.push secNode
   let rootProps ← js%{
     "className" := (← JsValue.ofString s!"declaration decl {pres.kindClass}"),
@@ -362,7 +363,8 @@ VersoCast stylesheet and zero HTML string splicing. Returns `none` if any `.rend
 def renderDeclListFromSpecs?
     (castStateRef : RuntimeRef (Option CastRenderState))
     (specs : Array DeclListSpec)
-    (mathFn : @& Js.Any) : ReactM (Option Node) := do
+    (mathFn : @& Js.Any)
+    (panelKey : String := "main") : ReactM (Option Node) := do
   if specs.isEmpty then return none
   let cast ← getOrCreateCastState castStateRef mathFn
   let mut items : Array Node := #[]
@@ -372,7 +374,7 @@ def renderDeclListFromSpecs?
     | .rendered handle recordKey badge? origin? =>
       let chunk ← fromChunkHandle handle
       let some snippet := findRecord? chunk recordKey | return none
-      let declNode ← renderDeclSnippet cast chunk.exports snippet idx badge? origin?
+      let declNode ← renderDeclSnippet cast chunk.exports snippet panelKey idx badge? origin?
         (includeStylesheet := false)
       items := items.push (← jsx%{
         <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">

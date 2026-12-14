@@ -354,6 +354,8 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       ((json.setObjVal! "version" (Lean.toJson (2 : Nat))).compress,
         "Unsupported Blueprint HTML checkpoint version 2"),
       ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (30 : Nat))).compress, "data schemas do not match"),
+      ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (PreviewManifest.manifestInternalSchemaVersion - 1))).compress,
+        "data schemas do not match"),
       ((json.setObjVal! "graphSchemaVersion" (Lean.toJson (11 : Nat))).compress, "data schemas do not match")] do
     IO.FS.writeFile path contents
     let (result, errors) ← runHtmlCheck (Informal.HtmlDocument.load .multi cfg path)

@@ -121,7 +121,8 @@ def tryResolveDeclReactPopup
     (lookupKey : String)
     (isCurrent : DomM Bool)
     (onReact : Lean.Vir.React.Node → DomM Unit)
-    (onFallback : DomM Unit) : DomM Unit := do
+    (onFallback : DomM Unit)
+    (panelKey : String := "main") : DomM Unit := do
   match bridge.loadManifestEntry?, bridge.loadDeclSnippetChunk? with
   | some loadManifest, some loadChunk =>
     let entryProm ← loadManifest.call (← jsStr lookupKey) (toAny (← js%{}))
@@ -140,7 +141,7 @@ def tryResolveDeclReactPopup
             let mathFn ← resolveMathComponent bridge
             if let some node ← Lean.Vir.React.ReactM.run
                 (VersoBlueprint.Vir.DeclSnippet.renderDeclListFromSpecs?
-                  castStateRef specs mathFn) then
+                  castStateRef specs mathFn panelKey) then
               onReact node
               return ()
             onFallback

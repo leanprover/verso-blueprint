@@ -5,6 +5,8 @@ import {
   normalizeDeclSnippetLocator,
   snippetChunkUrl,
 } from "../src/VersoBlueprint/Commands/preview-runtime-snippets.mjs";
+import { getRegisteredPreviewDataApi } from "../src/VersoBlueprint/Commands/preview-runtime-base.mjs";
+import { createPreviewRuntimeApi } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
 
 test("normalizeDeclSnippetLocator rejects invalid and path-traversal locators", () => {
   assert.equal(normalizeDeclSnippetLocator(null), null);
@@ -127,4 +129,122 @@ test("createDeclSnippetChunkCache deduplicates in-flight fetches, enforces LRU w
   cache.clear();
   assert.equal(cache.size(), 0);
   assert.deepEqual(evicted.map((v) => v.handle).sort(), ["H0", "H1", "H2", "H3"]);
+});
+
+test("createDeclSnippetChunkCache drops stale pre-clear in-flight loads without decoding or overwriting fresh entries", async () => {
+  const cache = createDeclSnippetChunkCache({ maxEntries: 8 });
+  const loc = { chunkName: "decls-race-r1.json", revision: "r1", recordKey: "Race" };
+
+  /** @type {(v: unknown) => void} */
+  let resolveStale = () => {};
+  const staleGate = new Promise((resolve) => {
+    resolveStale = resolve;
+  });
+  let decodeCalls = 0;
+
+  // 1. Start stale load.
+  const stalePromise = cache.load(loc, {
+    urlResolver: (name) => "https://custom.example/data/snippets/" + name,
+    fetchJson: () => staleGate,
+    decode: (raw) => {
+      decodeCalls += 1;
+      return { tag: "stale", raw };
+    },
+  });
+
+  // 2. Clear cache before stale load completes.
+  cache.clear();
+
+  // 3. Load fresh value for the same key and let it settle cleanly.
+  const freshResult = await cache.load(loc, {
+    urlResolver: (name) => "https://custom.example/data/snippets/" + name,
+    fetchJson: async () => ({ version: "fresh" }),
+    decode: (raw) => {
+      decodeCalls += 1;
+      return { tag: "fresh", raw };
+    },
+  });
+  assert.equal(freshResult.ok, true);
+  assert.equal(freshResult.value.tag, "fresh");
+  assert.equal(decodeCalls, 1);
+
+  // 4. Complete the original stale fetch -> must NOT decode and must NOT overwrite fresh entry!
+  resolveStale({ version: "stale" });
+  const staleResult = await stalePromise;
+  assert.equal(staleResult.ok, false);
+  assert.equal(decodeCalls, 1);
+
+  // 5. Verify cache still holds the fresh value.
+  const after = await cache.load(loc, {
+    urlResolver: (name) => "https://custom.example/data/snippets/" + name,
+    fetchJson: async () => {
+      throw new Error("should hit cache");
+    },
+  });
+  assert.equal(after.ok, true);
+  assert.equal(after.value.tag, "fresh");
+});
+
+test("createDeclSnippetChunkCache bounds more than 8 distinct chunks and rejects malformed payloads", async () => {
+  const evicted = [];
+  const cache = createDeclSnippetChunkCache({
+    maxEntries: 8,
+    onEvict: (entry) => evicted.push(entry.revision),
+  });
+  const malformed = await cache.load(
+    { chunkName: "decls-bad-r0.json", revision: "r0", recordKey: "Bad" },
+    { fetchJson: async () => "not-an-object" },
+  );
+  assert.equal(malformed.ok, false);
+  assert.equal(cache.size(), 0);
+
+  for (let i = 0; i < 10; i++) {
+    const res = await cache.load(
+      { chunkName: `decls-${i}-r${i}.json`, revision: `r${i}`, recordKey: `D${i}` },
+      { fetchJson: async () => ({ idx: i }), decode: (raw) => raw },
+    );
+    assert.equal(res.ok, true);
+  }
+  assert.equal(cache.size(), 8);
+  assert.deepEqual(evicted, ["r0", "r1"]);
+});
+
+test("createPreviewRuntimeApi registers private dataApi for custom dataBaseUrl, fetchJson, and texPrelude", async () => {
+  const seenUrls = [];
+  const customFetchJson = async (url) => {
+    seenUrls.push(String(url));
+    if (String(url).endsWith("blueprint-manifest.json")) {
+      return {
+        vbpInternalSchemaVersion: 33,
+        nodes: [],
+        previews: [],
+        groups: [],
+        graphs: [],
+        sourceDocuments: [],
+        texPrelude: "\\newcommand{\\R}{\\mathbb{R}}",
+        frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
+      };
+    }
+    return { records: {} };
+  };
+  const preview = createPreviewRuntimeApi({
+    dataBaseUrl: "https://cdn.example/site/-verso-data/",
+    fetchJson: customFetchJson,
+    bindTemplatePreviews: false,
+  });
+  assert.equal("_dataApi" in preview, false);
+  const dataApi = getRegisteredPreviewDataApi(preview);
+  assert.ok(dataApi && typeof dataApi.dataUrl === "function");
+  assert.equal(typeof dataApi.fetchJson, "function");
+  assert.equal(typeof dataApi.readManifestTexPrelude, "function");
+  assert.equal(
+    dataApi.dataUrl("snippets/decls-0-r1.json"),
+    "/site/-verso-data/snippets/decls-0-r1.json",
+  );
+  await preview.loadManifest();
+  assert.equal(dataApi.readManifestTexPrelude(), "\\newcommand{\\R}{\\mathbb{R}}");
+  assert.equal(seenUrls[0], "/site/-verso-data/blueprint-manifest.json");
+  const fetchedSnippet = await dataApi.fetchJson(dataApi.dataUrl("snippets/decls-0-r1.json"));
+  assert.deepEqual(fetchedSnippet, { records: {} });
+  assert.equal(seenUrls[1], "/site/-verso-data/snippets/decls-0-r1.json");
 });

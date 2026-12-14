@@ -878,3 +878,80 @@ def test_code_only_preview_popup_renders_via_verso_cast_react_without_html_cache
         assert any("/snippets/" in u for u in requests), requests
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert not page_errors, page_errors
+
+
+def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifest):
+    """Manifest/relation/prose preview paths boot VIR without loading `blueprint-react-host.mjs`."""
+    site_root = external_markup_manifest.parent.parent
+    requests: list[str] = []
+    page_errors: list[str] = []
+    page.on("request", lambda req: requests.append(req.url))
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    with serve_site(site_root) as base_url:
+        page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
+        page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
+
+        # Resolve a label via the VIR manifest bridge (no declaration popup opened).
+        resolved = page.evaluate("""async () => {
+            const { createPreview } = await import(new URL('../-verso-data/api/preview.mjs', location.href).href);
+            const preview = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
+            return await preview.resolveLabel("panel_docstring_target");
+        }""")
+        assert resolved and resolved.get("ok") is True, resolved
+        assert any("/vir/" in u for u in requests), requests
+        assert not any("blueprint-react-host.mjs" in u for u in requests), requests
+        assert not any("/snippets/" in u for u in requests), requests
+        assert not page_errors, page_errors
+
+
+def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
+    page, external_markup_manifest
+):
+    """Hovering a `{uses}`/`{bpref}` reference inside a declaration docstring resolves
+    canonically via `resolveLabel` into `#bp-inline-preview-child-panel` with no duplicate IDs."""
+    site_root = external_markup_manifest.parent.parent
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    with serve_site(site_root) as base_url:
+        page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
+        page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
+        page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
+
+        source_trigger = page.locator(
+            '.bp_inline_preview_ref[data-bp-preview-key="Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceSource"]'
+        ).first
+        source_trigger.scroll_into_view_if_needed()
+        source_trigger.hover()
+
+        main_panel = page.locator("#bp-inline-preview-panel")
+        expect(main_panel).to_be_visible(timeout=15000)
+        doc_ref = main_panel.locator(
+            '.bp_inline_preview_ref[data-bp-preview-label="panel_docstring_target"]'
+        ).first
+        expect(doc_ref).to_be_visible(timeout=15000)
+        # Canonical reference carries `data-bp-preview-label` instead of hardcoded `--statement`.
+        assert doc_ref.get_attribute("data-bp-preview-key") is None
+
+        doc_ref.hover()
+        child_panel = page.locator("#bp-inline-preview-child-panel")
+        expect(child_panel).to_be_visible(timeout=15000)
+        expect(
+            child_panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceTarget"]')
+        ).to_be_visible(timeout=15000)
+        expect(
+            child_panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"]')
+        ).to_be_visible(timeout=15000)
+
+        # Ensure zero duplicate DOM IDs across simultaneously open main and child panels.
+        duplicate_ids = page.evaluate("""() => {
+            const counts = new Map();
+            for (const el of document.querySelectorAll('#bp-inline-preview-panel [id], #bp-inline-preview-child-panel [id]')) {
+                const id = el.id;
+                counts.set(id, (counts.get(id) || 0) + 1);
+            }
+            return [...counts.entries()].filter(([, n]) => n > 1);
+        }""")
+        assert duplicate_ids == [], f"Duplicate IDs across main/child panels: {duplicate_ids}"
+        assert not page_errors, page_errors

@@ -52,8 +52,12 @@ async function defaultFetchSnippetJson(url) {
 
 /**
  * Create a bounded LRU declaration-snippet chunk cache with in-flight request
- * deduplication and RAII eviction callbacks (so cached VIR handles are always
- * released on eviction or page teardown).
+ * deduplication and generation-guarded invalidation (so stale pre-clear loads
+ * never decode or overwrite newer cache entries after `clear()` or teardown).
+ *
+ * Note: VIR `JSL` handles stored in cached entries are GC-managed via
+ * `FinalizationRegistry` and deterministic `program.dispose()`, so the LRU
+ * bounds strong references without needing an explicit per-handle `.release()`.
  *
  * @param {{ maxEntries?: number, onEvict?: ((entry: { cacheKey: string, url: string, revision: string, value: unknown }) => void) | null }} [config]
  */
@@ -68,6 +72,7 @@ export function createDeclSnippetChunkCache(config) {
   const entries = new Map();
   /** @type {Map<string, Promise<{ ok: true, cacheKey: string, url: string, revision: string, value: unknown } | { ok: false, url: string, error: string }>>} */
   const inFlight = new Map();
+  let generation = 0;
 
   /** @param {{ cacheKey: string, url: string, revision: string, value: unknown }} entry */
   function safeEvict(entry) {
@@ -79,7 +84,7 @@ export function createDeclSnippetChunkCache(config) {
 
   /**
    * @param {unknown} rawLocator
-   * @param {{ baseUrl?: string | URL, fetchJson?: (url: string) => Promise<unknown>, decode?: (rawJson: unknown, locator: { chunkName: string, revision: string, recordKey: string }) => unknown }} [options]
+   * @param {{ baseUrl?: string | URL, urlResolver?: (chunkName: string) => string, fetchJson?: (url: string) => Promise<unknown>, decode?: (rawJson: unknown, locator: { chunkName: string, revision: string, recordKey: string }) => unknown }} [options]
    */
   async function load(rawLocator, options) {
     const locator = normalizeDeclSnippetLocator(rawLocator);
@@ -87,7 +92,10 @@ export function createDeclSnippetChunkCache(config) {
       return { ok: false, url: "", error: "invalid declaration snippet locator" };
     }
     const baseUrl = options && options.baseUrl !== undefined ? options.baseUrl : undefined;
-    const url = snippetChunkUrl(locator.chunkName, baseUrl);
+    const url =
+      options && typeof options.urlResolver === "function"
+        ? options.urlResolver(locator.chunkName)
+        : snippetChunkUrl(locator.chunkName, baseUrl);
     const cacheKey = url + "@" + locator.revision;
 
     const existing = entries.get(cacheKey);
@@ -114,11 +122,19 @@ export function createDeclSnippetChunkCache(config) {
         ? options.fetchJson
         : defaultFetchSnippetJson;
     const decode = options && typeof options.decode === "function" ? options.decode : null;
+    const opGeneration = generation;
 
     /** @type {Promise<{ ok: true, cacheKey: string, url: string, revision: string, value: unknown } | { ok: false, url: string, error: string }>} */
     const promise = (async () => {
       try {
         const rawJson = await fetchJson(url);
+        if (opGeneration !== generation) {
+          return /** @type {const} */ ({
+            ok: false,
+            url,
+            error: "declaration snippet cache cleared during load",
+          });
+        }
         if (!rawJson || typeof rawJson !== "object") {
           return /** @type {const} */ ({
             ok: false,
@@ -127,6 +143,13 @@ export function createDeclSnippetChunkCache(config) {
           });
         }
         const value = decode ? decode(rawJson, locator) : rawJson;
+        if (opGeneration !== generation) {
+          return /** @type {const} */ ({
+            ok: false,
+            url,
+            error: "declaration snippet cache cleared during decode",
+          });
+        }
         const record = { cacheKey, url, revision: locator.revision, value };
         entries.set(cacheKey, record);
         while (entries.size > maxEntries) {
@@ -154,7 +177,7 @@ export function createDeclSnippetChunkCache(config) {
 
     inFlight.set(cacheKey, promise);
     promise.finally(() => {
-      if (inFlight.get(cacheKey) === promise) {
+      if (opGeneration === generation && inFlight.get(cacheKey) === promise) {
         inFlight.delete(cacheKey);
       }
     });
@@ -162,6 +185,7 @@ export function createDeclSnippetChunkCache(config) {
   }
 
   function clear() {
+    generation += 1;
     inFlight.clear();
     const all = [...entries.values()];
     entries.clear();

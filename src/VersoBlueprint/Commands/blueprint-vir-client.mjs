@@ -1,11 +1,22 @@
 // One lazy Blueprint program per page, shared by the application bridges.
 // Invocation and resource semantics remain VIR's; encoding stays with callers.
 // Sole `pagehide` teardown owner: registered hooks drain in LIFO order before `program.dispose()`.
+//
+// `blueprint-react-host.mjs` is loaded strictly on demand via `ensureBlueprintReactHost()`
+// so graph, relation-panel, external-markup, and manifest-only callers pay zero React bytes.
 let readyPromise;
 let program;
 let disposed = false;
 let prewarmCancel = null;
 const beforeDisposeHooks = new Set();
+
+/** @type {Record<string, unknown>} */
+const dynamicHostBindings = {};
+/** @type {Promise<{ createMathComponent: unknown }> | undefined} */
+let reactHostPromise;
+/** @type {{ hostBindings: Record<string, unknown>, dispose: () => void } | null} */
+let mountedReactHost = null;
+let mountedCreateMathComponent = null;
 
 /** @param {() => void} fn */
 export function registerBeforeProgramDispose(fn) {
@@ -14,42 +25,61 @@ export function registerBeforeProgramDispose(fn) {
   return () => { beforeDisposeHooks.delete(fn); };
 }
 
+/**
+ * Lazily import `blueprint-react-host.mjs` and attach its `react.*` host bindings
+ * to the shared VIR program's live `hostBindings` table. Safe to call concurrently;
+ * unmounts all React roots in LIFO order on `disposeBlueprintProgram()`.
+ */
+export async function ensureBlueprintReactHost() {
+  if (disposed) throw new Error("Blueprint VIR program is disposed");
+  if (mountedReactHost) {
+    return { createMathComponent: mountedCreateMathComponent };
+  }
+  if (!reactHostPromise) {
+    const pending = (async () => {
+      const reactHostModule = await import(new URL("./blueprint-react-host.mjs", import.meta.url).href);
+      if (disposed) throw new Error("Blueprint VIR program is disposed");
+      const reactHost = reactHostModule.createReactHostBindings();
+      if (disposed) {
+        reactHost.dispose();
+        throw new Error("Blueprint VIR program is disposed");
+      }
+      Object.assign(dynamicHostBindings, reactHost.hostBindings);
+      mountedReactHost = reactHost;
+      mountedCreateMathComponent = reactHostModule.createMathComponent || null;
+      return { createMathComponent: mountedCreateMathComponent };
+    })().catch(error => {
+      if (reactHostPromise === pending) reactHostPromise = undefined;
+      throw error;
+    });
+    reactHostPromise = pending;
+  }
+  const host = await reactHostPromise;
+  if (disposed) throw new Error("Blueprint VIR program is disposed");
+  return host;
+}
+
 export async function getBlueprintProgram() {
   if (disposed) throw new Error("Blueprint VIR program is disposed");
   if (!readyPromise) {
     const pending = (async () => {
       const configUrl = new URL("./blueprint-vir.mjs", import.meta.url);
       const { default: config } = await import(configUrl.href);
-      const [{ createProgram }, reactHostModule] = await Promise.all([
-        import(new URL(config.runtimeModule, import.meta.url).href),
-        import(new URL("./blueprint-react-host.mjs", import.meta.url).href),
-      ]);
-      const reactHost = reactHostModule.createReactHostBindings();
-      let opened;
-      try {
-        opened = await createProgram({
-          runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
-          programPackUrl: new URL(config.programPack, import.meta.url),
-          hostBindings: reactHost.hostBindings,
-        });
-      } catch (err) {
-        reactHost.dispose();
-        throw err;
-      }
+      const { createProgram } = await import(new URL(config.runtimeModule, import.meta.url).href);
+      const opened = await createProgram({
+        runtimeManifestUrl: new URL(config.runtimeManifest, import.meta.url),
+        programPackUrl: new URL(config.programPack, import.meta.url),
+        hostBindings: dynamicHostBindings,
+      });
       if (disposed) {
-        try {
-          reactHost.dispose();
-        } finally {
-          opened.dispose();
-        }
+        opened.dispose();
         throw new Error("Blueprint VIR program is disposed");
       }
-      registerBeforeProgramDispose(() => reactHost.dispose());
       program = opened;
       return {
         program,
         entries: config.entries,
-        createMathComponent: reactHostModule.createMathComponent,
+        ensureReactHost: ensureBlueprintReactHost,
       };
     })().catch(error => {
       if (readyPromise === pending) readyPromise = undefined;
@@ -100,9 +130,19 @@ export function disposeBlueprintProgram() {
   for (const fn of hooks) {
     try { fn(); } catch (_err) {}
   }
+  if (mountedReactHost) {
+    const reactHost = mountedReactHost;
+    mountedReactHost = null;
+    mountedCreateMathComponent = null;
+    try { reactHost.dispose(); } catch (_err) {}
+    for (const key of Object.keys(reactHost.hostBindings)) {
+      delete dynamicHostBindings[key];
+    }
+  }
   program?.dispose();
   program = undefined;
   readyPromise = undefined;
+  reactHostPromise = undefined;
 }
 
 if (typeof window !== "undefined") {
