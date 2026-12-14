@@ -53,6 +53,16 @@ private def proofOnlyNode : Lean.Name := Lean.Name.mkSimple "realization_proof_o
 private def proofOnlyRocq : RealizationKey := ⟨proofOnlyNode, project, `rocq, `statement⟩
 -- Native prose rewritten from a Markdown extraction the block keeps, linked to it.
 private def rewriteNode : Lean.Name := Lean.Name.mkSimple "realization_rewrite"
+-- An alternative Verso statement registered beside the block's own, linked to it.
+private def alternativeNode : Lean.Name := Lean.Name.mkSimple "realization_alternative"
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  let text := "An alternative statement."
+  let body : Informal.Data.InformalBody := { sourceText := some text, blocks := #[.para #[.text text]] }
+  let source ← Informal.Environment.sourceAt alternativeNode `alternative (some `statement) none `verso
+    (.prose body) Lean.Syntax.missing
+  let some _ ← Informal.Environment.contribute alternativeNode { sources := #[source] }
+    | throwError "Could not register the alternative statement"
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
@@ -90,7 +100,10 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
       target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] },
     { key := ⟨project, `rewriteExtraction⟩, kind := .correspondence,
       source := #[{ realization := ⟨rewriteNode, project, `markdown, `statement⟩ }],
-      target := #[{ realization := ⟨rewriteNode, project, `verso, `statement⟩ }] }]
+      target := #[{ realization := ⟨rewriteNode, project, `verso, `statement⟩ }] },
+    { key := ⟨project, `alternativeStatement⟩, kind := .correspondence,
+      source := #[{ realization := ⟨alternativeNode, `alternative, `verso, `statement⟩ }],
+      target := #[{ realization := ⟨alternativeNode, project, `verso, `statement⟩ }] }]
   claims := #[
     { key := proseClaim, required := #[proseReview]
       interpretation := "The prose statement says what the Lean statement says." },
@@ -226,3 +239,7 @@ Reversing a list keeps its length, rewritten in Verso.
 ```md "realization_rewrite" (slot := statement)
 The original Markdown extraction: the length of a reversed list is unchanged.
 ```
+
+:::lemma_ "realization_alternative"
+Reversing a list keeps its elements, in the block's own words.
+:::

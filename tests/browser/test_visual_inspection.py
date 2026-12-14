@@ -870,6 +870,19 @@ def test_markdown_extraction_compares_with_its_rewrite(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_alternative_statement_leaves_the_block_its_prose(named_site, page: Page):
+    """An alternative Verso statement beside the block's own does not take the block's
+    prose, whichever sorts first."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_alternative%2FalternativeStatement")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides).to_have_count(2)
+    expect(sides.nth(0)).not_to_contain_text("in the block's own words")
+    expect(sides.nth(1)).to_contain_text("in the block's own words")
+    assert_no_runtime_errors(errors)
+
+
 def test_layers_show_once_for_a_declaration_attached_twice(named_site, page: Page):
     """A declaration attached to the statement and the proof gives two Lean panels; only
     the statement's carries the layers."""

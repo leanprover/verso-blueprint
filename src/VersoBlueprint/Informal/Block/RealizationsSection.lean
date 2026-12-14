@@ -418,14 +418,18 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
     (s!"node:{address.node}",
       {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
   | some realization =>
-    -- The block shows one informal text per role: its own prose when captured, else
-    -- the Markdown or TeX it adopted, when that is the only captured text. Only that
-    -- realization uses the block's preview; any other shows its captured files, or
-    -- says they were not captured.
+    -- The block shows one informal text per role, chosen as its default source is:
+    -- captured prose over adopted Markdown or TeX, then the producing project's own
+    -- over an alternative's. Only a sole such choice uses the block's preview; any
+    -- other text shows its captured files, or says they were not captured.
     let captured := node.realizations.filter fun r =>
       r.generated && informalLanguage r.language && r.role == realization.role
-    let native (r : Realization) := r.language == "verso" || r.language == "prose"
-    let shown := (captured.find? native).orElse fun _ => if captured.size == 1 then captured[0]? else none
+    let native := captured.filter fun r => r.language == "verso" || r.language == "prose"
+    let candidates := if native.isEmpty then captured else native
+    let own := candidates.filter fun r => r.key.origin.toString (escape := false) == r.project
+    let shown : Option Realization := match if own.isEmpty then candidates else own with
+      | #[only] => some only
+      | _ => none
     if informalLanguage realization.language then
       let blockText := shown.any (·.slug == realization.slug)
       match if blockText then previews.prose address.node realization.role else none with
