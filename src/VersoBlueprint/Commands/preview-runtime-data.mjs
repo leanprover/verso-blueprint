@@ -1,4 +1,4 @@
-import { dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
+import { dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
@@ -127,7 +127,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const fetchFn = globalScope && globalScope.fetch;
       if (typeof fetchFn !== "function") {
         return Promise.reject(
-          new Error("Blueprint preview API requires fetch or createPreview({ fetchJson })")
+          new Error("Blueprint preview loading requires fetch or fetchJson")
         );
       }
       const fetchOptions =
@@ -144,10 +144,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
     function blueprintManifestUrlForApi() {
       return coreManifestUrl(dataBaseUrl);
-    }
-
-    function previewApiModuleUrlForApi() {
-      return corePreviewApiModuleUrl(dataBaseUrl);
     }
 
     function graphApiModuleUrlForApi() {
@@ -558,7 +554,6 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       dataUrl: blueprintDataUrlForApi,
       fetchJson: fetchBlueprintJsonForApi,
       manifestUrl: blueprintManifestUrlForApi,
-      previewApiModuleUrl: previewApiModuleUrlForApi,
       graphApiModuleUrl: graphApiModuleUrlForApi,
       htmlCacheUrl: blueprintHtmlCacheUrlForApi,
       readManifestStatus: readBlueprintManifestStatusForApi,

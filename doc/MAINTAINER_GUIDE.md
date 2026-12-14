@@ -1125,15 +1125,10 @@ release includes:
 - `_site/test-blueprints/preview_runtime_showcase/`
 - `_site/test-blueprints/<slug>/`
 
-It intentionally does not include `_site/js-api/`; CI validates and uploads the
-generated JavaScript API docs as a review artifact, while the deploy workflow
-rebuilds the published copy for Pages.
-
 The combined Pages artifact produced by `reference-blueprints-deploy.yml`
 includes:
 
 - `_site/index.html`
-- `_site/js-api/`
 - `_site/reference-blueprints/<release-id>/<project-id>/` for each selected
   reference target across all deployable release targets
 - `_site/reference-blueprints/<release-id>/<project-id>/pdf/main.pdf` for each

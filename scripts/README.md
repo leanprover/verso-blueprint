@@ -55,7 +55,8 @@ scripts/check-widget-vscode.sh
 ```
 
 The Node and Chromium tests use `tests/WidgetGraphFixture.lean` to exercise the
-RPC encoders. Chromium needs the Playwright browser installed. Its test replays
+RPC encoders. The statement test uses the same Lean component in React server
+rendering and browser hydration, with Verso's bundled KaTeX. Chromium needs the Playwright browser installed. Its test replays
 controlled Infoview events with the generated host and real VIR panel. The VS Code
 smoke test also exercises Graphviz and source navigation in the editor. It fails
 on warning banners by default. Use `--allow-warnings` for intentional warnings.
@@ -116,9 +117,6 @@ script map, not a second command reference.
   Thin wrapper for patch-review artifact generation: always rebuilds the full
   reference blueprint catalog and then generates all or selected local test
   blueprints.
-- `generate-js-api-docs.sh`
-  Generate the Docdash JavaScript API reference and run the generated-docs
-  smoke check used by CI and Pages assembly.
 - `generate-test-blueprints.sh`
   Thin wrapper for the local test-blueprint generator.
 - `validate-test-blueprints.sh`

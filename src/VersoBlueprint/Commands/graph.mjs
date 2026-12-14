@@ -1235,7 +1235,7 @@ export function getGraphRenderApi(options) {
     return Promise.resolve(opts.previewUtils);
   }
   return Promise.reject(
-    new Error("Blueprint graph rendering requires options.previewUtils from createPreview().")
+    new Error("Blueprint graph rendering requires the page preview context.")
   );
 }
 

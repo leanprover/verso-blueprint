@@ -1536,12 +1536,6 @@ previews are keyed by the source code-block identity and use
 source code-block identity plus the declaration's position in the owning block
 entry's ordered inline code metadata (`definedDefs` followed by
 `definedTheorems`).
-Browser clients can resolve those document ids with `loadSourceDocument` or
-read the complete catalog with `loadSourceDocuments`.
-
-Browser clients can call `resolveSourceMetadata` from `api/preview.mjs` to resolve source refs for a preview key, manifest entry, or
-render result. The API returns structured source-document metadata, source
-identities, and text/PDF spans.
 Manifest entries also include `sourceLocation`, a lookup result for the authored
 Blueprint label/facet location or Lean declaration source. A module name and
 declaration range alone do not identify a source file. If an imported package's
@@ -1549,15 +1543,9 @@ source is missing, a same-named local declaration cannot supply its location.
 In that case `sourceLocation.ok` is false and the declaration has no source
 link. Verified Lean toolchain files use module-relative paths.
 
-Browser clients that start from semantic names can call `resolveLabel`, or
-`resolveDeclaration` for declaration-keyed previews, from `api/preview.mjs` to get the generated link and source location together.
-Inline code previews are keyed by the source code-block identity and should be
-loaded through the explicit key in `leanCodePreviewKeys`.
-For a `codeOnlyPreview` entry, the preview API composes those Lean fragments
-into the hover body. Its own block-body cache fragment is inert so full-node
-renderers can render associated code panels separately without duplicating them.
-Use `lake exe vbp query` to inspect generated data offline. Browser clients
-can read metadata and render previews through the same `createPreview()` instance.
+The generated site resolves labels and declarations through Lean running in
+VIR. Code-only previews show the associated Lean fragments in source order.
+Use `lake exe vbp query` to inspect the generated data offline.
 The built-in source preview is intentionally lightweight; richer PDF page
 viewers and crop overlays remain Blueprint/Verso interface work.
 
@@ -1711,13 +1699,9 @@ The command-side options and the runtime graph controls are compatible:
 Group metadata may be used to organize the presentation, but grouping does not
 change dependency edges.
 
-Graph data is also available through documented Lean, manifest, and browser APIs.
-Lean callers build a semantic `GraphModel` before traversal and cross one
-finalization boundary to obtain an immutable `GraphData` record after traversal,
-while browser clients can read generated manifest graph records or data embedded
-in a rendered graph block. See
-[`API.md#graph-data-apis`](./API.md#graph-data-apis) for the full graph API
-contract and examples.
+Lean callers build a semantic `GraphModel` before traversal and finalize it
+into an immutable `GraphData` record after traversal. The bundled graph
+renderer uses the same projection. See [Graph Data APIs](./API.md#graph-data-apis).
 
 The graph uses two orthogonal status tracks:
 
@@ -1957,25 +1941,11 @@ rendering through KaTeX.
 
 ## Metadata Export and Preview Data
 
-Blueprint builds emit two preview-data files:
-
-- `html-multi/-verso-data/blueprint-manifest.json`
-- `html-multi/-verso-data/blueprint-html-cache.json`
-
-Most authors do not need these files for routine writing. They are mainly
-useful for:
-
-- runtime preview support in generated sites
-- tooling and integration work
-- metadata export for other tools
-- inspection and debugging
-
-For informal blocks, these files are the same semantic manifest and opaque
-rendered-fragment cache used by generated previews, grafts, Slides, and custom
-clients. See [`API.md#generated-data-files`](./API.md#generated-data-files)
-for the current consumer contract. The manifest may also include VBP-internal
-generated-data markers for stale-artifact diagnostics; those markers are not
-part of the public interface.
+Use `lake exe vbp query` to inspect the site and `lake exe vbp check` to
+validate it. The generator currently writes a private manifest and rendered
+fragments for previews, grafts and slides. Regenerate them together when
+changing VBP revisions. See [Generated Data Files](./API.md#generated-data-files)
+for implementation details.
 
 After building the relevant Lean targets, useful inspection flags on a
 Blueprint generator are:
@@ -2120,21 +2090,11 @@ See [`API.md#lean-graft-and-render-apis`](./API.md#lean-graft-and-render-apis)
 for the reusable `Informal.Graft` data shapes, manifest/cache lookup helpers,
 and lower-level block-shell rendering APIs.
 
-### Browser-side Consumers
+### Browser runtime
 
-Browser-side custom interfaces should start through
-the generated ESM modules under `-verso-data/`; use `createPreview()` from
-`api/preview.mjs` when the client needs the render API object. Use
-`renderPreviewInto` for body fragments,
-`renderCanonicalPreviewInto` for the full generated Blueprint node wrapper, and
-`loadGraphs` for standalone graph-data clients.
-
-Use [`API.md#choosing-an-api`](./API.md#choosing-an-api) when deciding between
-the generated ESM modules and Lean-side graft helpers.
-See [`API.md#browser-esm-apis`](./API.md#browser-esm-apis) for ordinary
-`import { ... } from ...` usage, module path rules, and copyable inline
-examples. See [`API.md#browser-runtime-api`](./API.md#browser-runtime-api) for
-the public render API table.
+Manual pages and slides load their bundled preview and graph features
+automatically. Keep the generated assets together when deploying a site.
+They use a private format shared by the Lean generator and its runtime.
 
 ### Troubleshooting Grafts
 
@@ -2158,18 +2118,9 @@ the public render API table.
 
 ## Blueprint APIs
 
-The detailed public API reference lives in [`API.md`](./API.md). It covers:
-
-- the generated `blueprint-manifest.json` and `blueprint-html-cache.json` files
-- [which API to use for each integration shape](./API.md#choosing-an-api)
-- [finalized graph data](./API.md#graph-data-apis) from Lean, the manifest,
-  and browser clients
-- [`Informal.Graft` and manifest/cache rendering helpers](./API.md#lean-graft-and-render-apis)
-  for custom generators
-- [generated ESM modules](./API.md#browser-esm-apis) such as `api/preview.mjs`
-  and `api/graph.mjs`
-- [the public browser runtime API](./API.md#browser-runtime-api) and the
-  boundary around bundled helper APIs
+See [Choosing an API](./API.md#choosing-an-api) for the CLI and Lean interfaces,
+[graph data](./API.md#graph-data-apis) for the Lean graph model, and
+[grafts](./API.md#lean-graft-and-render-apis) for rendering in another document.
 
 ## The Generator Entry Point
 
@@ -2271,11 +2222,11 @@ renders a pointer to the HTML output, and `Not in PDF` is absent from
 | Attached Lean code | Code panels, Lean declaration summaries, hovers, and preview data | Static only | Static code content when present; no hovers, status widgets, or runtime previews |
 | Attached Rust code | Styled and foldable Rust code panels | Static only | Static verbatim Rust code block |
 | External Markdown or TeX markup attachments | Stored in the manifest; headers show attachment badges; bodyless Markdown-backed nodes can render source-backed HTML cache fragments | Partial | Explicit external-markup blocks render only when shown with `(display := summary)` or `(display := source)`; source-backed HTML cache bodies are not converted into PDF bodies |
-| Source provenance and source-PDF spans | Source chips, manifest entries, and data/preview API access for source document ids and text/PDF spans | Not in PDF | Not shown as source chips or page overlays in the PDF |
+| Source provenance and source-PDF spans | Source chips, document ids and text/PDF spans | Not in PDF | Not shown as source chips or page overlays in the PDF |
 | Dependency graph and progress summary pages | Interactive graph and summary views with runtime controls and previews | Notice only | Static notice pointing readers to the HTML output |
 | Grafted Blueprint nodes, including `{includeBlueprintModule}` and attribute-owned `{blueprint_node}` placements | Rendered from current traversal preview data and emitted to the preview manifest and HTML cache | Partial | Inserted graft nodes render as a static notice |
 | Browser preview runtime, relation panels, and interactive controls | Supported in generated HTML | Not in PDF | Not available in PDF |
-| Preview manifest, HTML cache, and JavaScript APIs | Emitted for generated-data and browser consumers | Not in PDF | Not embedded in `main.pdf`; still emitted alongside HTML unless those outputs are disabled |
+| Private preview data and browser runtime | Emitted for pages and slides | Not in PDF | Not embedded in `main.pdf`; still emitted alongside HTML unless those outputs are disabled |
 | Slides and other generator-side consumers | Supported through their own HTML/data render paths | Not in PDF | Not part of the `--pdf` output path |
 
 ## Blueprint Options

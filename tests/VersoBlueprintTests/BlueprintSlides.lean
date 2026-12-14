@@ -186,7 +186,7 @@ private def writeSlidesPreviewDataFiles
         "window.bpSlideNodeRuntime",
         "window.bpSlideNodeRuntimeConfig"
       ] &&
-      (← (outDir / "-verso-data" / "api" / "preview.mjs").pathExists) &&
+      !(← (outDir / "-verso-data" / "api" / "preview.mjs").pathExists) &&
       (← (outDir / "-verso-data" / "Commands" / "graph.mjs").pathExists)
 
 /-- info: true -/

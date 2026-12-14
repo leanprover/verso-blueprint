@@ -632,28 +632,18 @@ def graphCoreModuleFilename : String := "blueprint-graph-core.mjs"
 
 def previewCoreModuleFilename : String := "blueprint-preview-core.mjs"
 
-def apiCommonModuleFilename : String := "blueprint-api-common.mjs"
-
-def previewApiModuleFilename : String := "blueprint-preview-api.mjs"
-
 def apiModuleDirname : String := "api"
 
 def previewRuntimeModuleDirname : String := "Commands"
 
 def graphApiModuleAliasFilename : String := "graph.mjs"
 
-def previewApiModuleAliasFilename : String := "preview.mjs"
-
--- Keep this module rebuilt when the standalone browser ESM APIs change.
+-- Keep this module rebuilt when the bundled browser modules change.
 private def graphCoreModuleMjs : String := include_str "blueprint-graph-core.mjs"
 
 private def previewCoreModuleMjs : String := include_str "blueprint-preview-core.mjs"
 
-private def apiCommonModuleMjs : String := include_str "blueprint-api-common.mjs"
-
 private def graphApiModuleMjs : String := include_str "blueprint-graph-api.mjs"
-
-private def previewApiModuleMjs : String := include_str "blueprint-preview-api.mjs"
 
 private def pageRuntimeModuleMjs : String := include_str "blueprint-page-runtime.mjs"
 
@@ -689,8 +679,6 @@ private def previewRuntimeHydrationModuleMjs : String := include_str "Commands/p
 
 private def previewRuntimeApiModuleMjs : String := include_str "Commands/preview-runtime-api.mjs"
 
-private def externalMarkupModuleMjs : String := include_str "Commands/preview-runtime-external-markup.mjs"
-
 private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-client.mjs"
 
 private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
@@ -708,7 +696,6 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
   ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
-  ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("blueprint-react-host.mjs", reactHostModuleMjs),
   ("manifest-resolver.mjs", manifestResolverModuleMjs)
@@ -740,20 +727,14 @@ private def graphApiModuleAliasMjs : String :=
   "export * from \"../" ++ graphApiModuleFilename ++ "\";\n" ++
   "export { default } from \"../" ++ graphApiModuleFilename ++ "\";\n"
 
-private def previewApiModuleAliasMjs : String :=
-  "export * from \"../" ++ previewApiModuleFilename ++ "\";\n" ++
-  "export { default } from \"../" ++ previewApiModuleFilename ++ "\";\n"
-
-/-- Write the generated ESM runtime and public browser API modules under `-verso-data/`. -/
+/-- Write the private browser runtime under `-verso-data/`. -/
 public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit := do
   let apiDir := dataDir / apiModuleDirname
   IO.FS.createDirAll dataDir
   IO.FS.createDirAll apiDir
   IO.FS.writeFile (dataDir / graphCoreModuleFilename) graphCoreModuleMjs
   IO.FS.writeFile (dataDir / previewCoreModuleFilename) previewCoreModuleMjs
-  IO.FS.writeFile (dataDir / apiCommonModuleFilename) apiCommonModuleMjs
   IO.FS.writeFile (dataDir / graphApiModuleFilename) graphApiModuleMjs
-  IO.FS.writeFile (dataDir / previewApiModuleFilename) previewApiModuleMjs
   writePageRuntimeModules dataDir
   writePreviewRuntimeModules dataDir
   let site ← IO.ofExcept <|
@@ -778,8 +759,6 @@ public def writeBlueprintRuntimeModules (dataDir : System.FilePath) : IO Unit :=
       ("manifestInspectSource", toJson "VersoBlueprint.Manifest.inspectSource")])]
   writeDataFile dataDir "Commands/blueprint-vir.mjs" ("export default " ++ config.compress ++ ";\n")
   IO.FS.writeFile (apiDir / graphApiModuleAliasFilename) graphApiModuleAliasMjs
-  IO.FS.writeFile (apiDir / previewApiModuleAliasFilename) previewApiModuleAliasMjs
-
 inductive EntryKind where
   | block
   | leanDecl

@@ -12,7 +12,7 @@ class TestBlueprintGroupPreview:
         result = page.evaluate(
             """
             async () => {
-              const data = await import("../-verso-data/api/preview.mjs");
+              const {blueprintPageRuntime: {dataApi: data}} = await import("../-verso-data/blueprint-page-runtime.mjs");
               const entry = await data.loadManifestEntry(
                 data.statementPreviewKey("group_target")
               );

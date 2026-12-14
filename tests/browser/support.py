@@ -95,16 +95,6 @@ def blueprint_render_api_script(body: str) -> str:
     """
 
 
-def standalone_preview_script(body: str) -> str:
-    return f"""
-    async () => {{
-        const module = await import(new URL("-verso-data/api/preview.mjs", document.baseURI).href);
-        const api = module.createPreview();
-        {body}
-    }}
-    """
-
-
 def wait_for_blueprint_render_api(page: Page) -> None:
     page.evaluate(blueprint_render_api_script("return true;"))
 

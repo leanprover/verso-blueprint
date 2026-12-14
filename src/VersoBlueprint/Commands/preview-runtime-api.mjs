@@ -1,5 +1,5 @@
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
-import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlueprintPreviewInto, resolveBlueprintPreview, resolveCanonicalBlueprintPreview, resolvePreviewHtml } from "./preview-runtime-render.mjs";
+import { resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
 import {
   bindAnchoredPopoverViaVir,
@@ -47,8 +47,6 @@ function bindInitialTemplatePreviewDescriptors(options) {
   bindTemplatePreviews(root, opts);
 }
 
-// A page and an embed each own their configured stores. Only the embedding
-// client needs canonical document caches and the public rendering operations.
 export function createPagePreview(options = {}) {
   const dataApi = createBlueprintDataApi(options);
   const context = { ...options, dataApi };
@@ -68,44 +66,4 @@ export function createPagePreview(options = {}) {
     features: bundledFeatureRenderHelpers,
     hydrate: (root, opts = {}) => hydrateRenderedPreview(root, { ...context, ...opts })
   };
-}
-
-export function createPreviewRuntimeApi(options) {
-  const { context, features, hydrate } = createPagePreview(options);
-  const { dataApi } = context;
-  const defaults = {
-    canonicalPreviewDocuments: new Map(),
-    canonicalPreviewHtmlByKey: new Map(),
-    ...context
-  };
-  const publicCustomClientApi = {
-    dataUrl: dataApi.dataUrl,
-    manifestUrl: dataApi.manifestUrl,
-    htmlCacheUrl: dataApi.htmlCacheUrl,
-    loadManifest: dataApi.loadManifest,
-    readManifestStatus: dataApi.readManifestStatus,
-    loadManifestEntry: dataApi.loadManifestEntry,
-    loadManifestNode: dataApi.loadManifestNode,
-    loadGroups: dataApi.loadGroups,
-    loadGroup: dataApi.loadGroup,
-    loadSourceDocuments: dataApi.loadSourceDocuments,
-    loadSourceDocument: dataApi.loadSourceDocument,
-    loadHtmlCache: dataApi.loadHtmlCache,
-    readHtmlCacheStatus: dataApi.readHtmlCacheStatus,
-    loadHtmlCacheEntry: dataApi.loadHtmlCacheEntry,
-    previewApiModuleUrl: dataApi.previewApiModuleUrl,
-    graphApiModuleUrl: dataApi.graphApiModuleUrl,
-    previewKey: dataApi.previewKey,
-    statementPreviewKey: dataApi.statementPreviewKey,
-    resolveLabel: dataApi.resolveLabel,
-    resolveDeclaration: dataApi.resolveDeclaration,
-    resolvePreview: (key, opts) => resolveBlueprintPreview(key, { ...defaults, ...opts }),
-    renderPreviewInto: (target, key, opts) => renderBlueprintPreviewInto(target, key, { ...defaults, ...opts }),
-    resolveCanonicalPreview: (key, opts) => resolveCanonicalBlueprintPreview(key, { ...defaults, ...opts }),
-    renderCanonicalPreviewInto: (target, key, opts) => renderCanonicalBlueprintPreviewInto(target, key, { ...defaults, ...opts }),
-    renderNode: (target, request, opts) => renderBlueprintNodeInto(target, request, { ...defaults, ...opts }),
-    resolveSourceMetadata: (source, opts) => dataApi.resolveSourceMetadata(source, { ...defaults, ...opts }),
-    hydrate: hydrate
-  };
-  return { ...publicCustomClientApi, ...features };
 }

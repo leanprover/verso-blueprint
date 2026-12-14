@@ -98,27 +98,24 @@ def test_vir_client_matches_native_and_disposes(page, vir_client_site):
     assert result["disposed"]
 
 
-def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
+def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
     requests = []
     page.on("request", lambda request: requests.append(request.url))
     # No example script: exercise the normal renderer without eager startup.
     page.goto(f"{vir_client_site}/client.json")
     native = page.evaluate("""async () => {
-        const { renderBlueprintNodeInto } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const host = document.createElement('section');
+        const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
-        window.renderNative = () => renderBlueprintNodeInto(host, {label: 'native'}, {
+        window.renderNative = () => resolveBlueprintPreview(native.key, {
             dataApi: {loadManifestEntry: async () => native,
                 loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'})},
-            canonicalPreviewHtmlByKey: new Map([[native.key, {html: '<p>Native shell</p>', href: ''}]]),
-            hydrate: false,
         });
-        return (await window.renderNative()).renderMode;
+        return (await window.renderNative()).html;
     }""")
-    assert native == "native"
+    assert native == "<p>Native body</p>"
     assert not [url for url in requests if "/vir/" in url]
     result = page.evaluate("""async () => {
-        const selector = await import('./-verso-data/Commands/preview-runtime-external-markup.mjs');
+        const selector = await import('./selector.mjs');
         const client = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
         const entry = {key: 'external--statement', label: 'external', targetKind: 'externalMarkup',
             defaultPreview: true, externalMarkup: [{language: 'markdown', slot: 'original', raw: 'Source'}]};
@@ -139,26 +136,11 @@ def test_production_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         let disposed = false;
         try { await selector.selectExternalMarkup(entry, [preference]); }
         catch (error) { disposed = error.message.includes('disposed'); }
-        const {renderBlueprintNodeInto} = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const host = document.createElement('section');
-        const failed = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: preference}, {
-            dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false,
-        });
-        const diagnostic = host.textContent;
-        const quiet = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: preference}, {
-            dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false, diagnostics: false,
-        });
-        return {identities, retained, disposed, shared: Boolean(shared && shared.ok), reason: failed.reason, diagnostic,
-            quiet: quiet.reason === failed.reason && host.childNodes.length === 0,
-            nativeAfterDisposal: (await window.renderNative()).renderMode};
+        return {identities, retained, disposed, shared: Boolean(shared && shared.ok),
+            nativeAfterDisposal: (await window.renderNative()).html};
     }""")
     assert result["identities"] and result["retained"] and result["disposed"] and result["shared"]
-    assert result["reason"] == "external-markup-selection-failed"
-    assert "External markup selection failed" in result["diagnostic"]
-    assert result["quiet"]
-    assert result["nativeAfterDisposal"] == "native"
+    assert result["nativeAfterDisposal"] == native
     # Concurrent first requests open one program and one runtime, not eight.
     manifests = [url for url in requests if "/vir/" in url and url.endswith("/bundle.json")]
     packs = [url for url in requests if "/vir/" in url and url.endswith(".virres")]
@@ -176,7 +158,7 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
         const {encodeGraphKey} = await import('./-verso-data/Commands/graph-runtime-id.mjs');
         const {createGraphBlock} = await import('./-verso-data/Commands/graph.mjs');
         const {getBlueprintProgram, disposeBlueprintProgram} = await import('./-verso-data/Commands/blueprint-vir-client.mjs');
-        const {selectExternalMarkup} = await import('./-verso-data/Commands/preview-runtime-external-markup.mjs');
+        const {selectExternalMarkup} = await import('./selector.mjs');
         const graph = {schemaVersion: 12, key: 'graph:α-🦀', nodes: [], edges: [], groups: [],
             legends: [{kind: 'full', note: '', groups: [{key: 'status', title: 'Status', items: [{label: 'Node'}]}]}],
             variants: [{key: 'full', label: 'Full graph', dot: 'digraph {}', selectOnNodeId: [],
@@ -235,7 +217,7 @@ def test_shared_program_encodes_graph_keys_and_creates_controls(page, vir_client
     assert len([url for url in requests if "/vir/" in url and url.endswith(".wasm")]) == 1
 
 
-def test_production_selector_disposes_a_pending_open(page, vir_client_site):
+def test_vir_selector_disposes_a_pending_open(page, vir_client_site):
     page.route("**/Commands/blueprint-vir.mjs", lambda route: route.fulfill(
         content_type="text/javascript", body="""export default {
             runtimeModule: './pending-runtime.mjs', runtimeManifest: './runtime.json',
@@ -249,7 +231,7 @@ def test_production_selector_disposes_a_pending_open(page, vir_client_site):
         }"""))
     page.goto(f"{vir_client_site}/client.json")
     page.evaluate("""async () => {
-        const selector = await import('./-verso-data/Commands/preview-runtime-external-markup.mjs');
+        const selector = await import('./selector.mjs');
         window.pendingSelection = Promise.all(Array.from({length: 3}, () =>
             selector.selectExternalMarkup({}, []).then(() => false, error => error.message.includes('disposed'))));
     }""")
@@ -262,35 +244,27 @@ def test_production_selector_disposes_a_pending_open(page, vir_client_site):
     assert result == {"rejected": [True, True, True], "opens": 1, "disposals": 1}
 
 
-def test_production_selector_reports_missing_assets(page, vir_client_site):
+def test_vir_selector_reports_missing_assets(page, vir_client_site):
     page.route("**/Commands/blueprint-vir.mjs", lambda route: route.abort())
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const {renderBlueprintNodeInto} = await import('./-verso-data/Commands/preview-runtime-render.mjs');
-        const host = document.createElement('section');
-        const entry = {key: 'external--statement', label: 'external', targetKind: 'externalMarkup',
-            defaultPreview: true, externalMarkup: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
-        const result = await renderBlueprintNodeInto(host, {label: 'external', externalMarkup: {display: 'source'}}, {
-            dataApi: {loadManifestEntry: async () => entry, loadHtmlCacheEntry: async () => null,
-                htmlCacheDiagnosticHtml: () => 'No native body'}, hydrate: false,
-        });
-        return {reason: result.reason, text: host.textContent};
+        const { selectExternalMarkup } = await import('./selector.mjs');
+        const entry = {externalMarkup: [{language: 'markdown', slot: '', raw: 'Do not bypass Lean'}]};
+        try { await selectExternalMarkup(entry, [{display: 'source'}]); }
+        catch (error) { return error.message; }
+        return "unexpected fallback";
     }""")
-    assert result["reason"] == "external-markup-selection-failed"
-    assert "External markup selection failed" in result["text"]
-    assert "Do not bypass Lean" not in result["text"]
+    assert "blueprint-vir.mjs" in result
 
 
 def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
     page.goto(vir_client_site)
     result = page.evaluate("""async () => {
         const client = await (await fetch('client.json')).json();
-        const moduleUrl = new URL('./-verso-data/Commands/preview-runtime-external-markup.mjs', location.href);
+        const moduleUrl = new URL('./-verso-data/Commands/blueprint-vir.mjs', location.href);
         const { default: config } = await import('./-verso-data/Commands/blueprint-vir.mjs');
         const { createProgram } = await import(new URL(config.runtimeModule, moduleUrl));
-        const { createExternalMarkupSelector, selectionInput } = await import(moduleUrl);
-        const { renderExternalMarkupSelectionInto } =
-            await import('./-verso-data/Commands/preview-runtime-render.mjs');
+        const { createExternalMarkupSelector, selectionInput } = await import('./selector.mjs');
         const program = await createProgram({
             runtimeManifestUrl: new URL(config.runtimeManifest, moduleUrl),
             programPackUrl: new URL(config.programPack, moduleUrl),
@@ -362,7 +336,7 @@ def test_vir_external_markup_matches_native_and_expected(page, vir_client_site):
             descriptorSize = JSON.stringify(selectionInput(entry, preferences)).length;
             const selection = select(entry, preferences);
             try {
-                await renderExternalMarkupSelectionInto(document.createElement('div'), selection, {});
+                selection.preference.render(selection.markup, document.createElement('div'));
             } catch (error) { callbackIdentity = error === callbackError; }
             compare({externalMarkup: [{language: 'markdown', slot: 7, raw: ' '}]},
                     [{language: 'Markdown', slot: '7', display: ' SOURCE '}],
@@ -513,195 +487,6 @@ def test_vir_external_markup_generated_manifest(page, vir_client_site, external_
                            if markup["language"] == "markdown" and markup["raw"])
     expect(page.locator("#preview code")).to_have_text(expected_source)
     expect(page.locator("#node-info")).to_contain_text(selected["key"])
-
-
-def test_public_render_node_native_stays_lazy_and_vir_failures_return_diagnostics(
-    page, external_markup_manifest
-):
-    site_dir = external_markup_manifest.parent.parent
-    with serve_site(site_dir) as url:
-        requests = []
-        page.on("request", lambda request: requests.append(request.url))
-        page.goto(f"{url}/Preview-Relationships/")
-        native = page.evaluate("""async () => {
-            const { createPreview } = await import('../-verso-data/api/preview.mjs');
-            const api = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
-            const host = document.createElement('section');
-            document.body.appendChild(host);
-            const result = await api.renderNode(host, { label: 'group_peer_one' }, { renderMath: false });
-            const text = host.textContent || '';
-            host.remove();
-            return { ok: result.ok, renderMode: result.renderMode, text };
-        }""")
-        assert native["ok"] and native["renderMode"] == "native"
-        assert not [req for req in requests if "/vir/" in req]
-
-        page.route("**/Commands/blueprint-vir.mjs", lambda route: route.abort())
-        page.goto(f"{url}/Preview-Relationships/")
-        blocked = page.evaluate("""async () => {
-            const { createPreview } = await import('../-verso-data/api/preview.mjs');
-            const api = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
-            const nativeHost = document.createElement('section');
-            document.body.appendChild(nativeHost);
-            const nativeResult = await api.renderNode(
-                nativeHost, { label: 'group_peer_one' }, { renderMath: false }
-            );
-            nativeHost.remove();
-
-            const extHost = document.createElement('section');
-            document.body.appendChild(extHost);
-            const extResult = await api.renderNode(
-                extHost,
-                { label: 'custom_client_external_markdown_metadata', externalMarkup: { display: 'source' } },
-                { renderMath: false }
-            );
-            const extText = extHost.textContent || '';
-            const extQuiet = await api.renderNode(
-                extHost,
-                { label: 'custom_client_external_markdown_metadata', externalMarkup: { display: 'source' } },
-                { renderMath: false, diagnostics: false }
-            );
-            const extQuietEmpty = extHost.childNodes.length === 0;
-            extHost.remove();
-
-            const missingHost = document.createElement('section');
-            document.body.appendChild(missingHost);
-            const missingResult = await api.renderNode(
-                missingHost, { label: 'nonexistent_label_requiring_vir' }, { renderMath: false }
-            );
-            const missingText = missingHost.textContent || '';
-            const missingQuiet = await api.renderNode(
-                missingHost,
-                { label: 'nonexistent_label_requiring_vir' },
-                { renderMath: false, diagnostics: false }
-            );
-            const missingQuietEmpty = missingHost.childNodes.length === 0;
-            missingHost.remove();
-
-            return {
-                nativeOk: nativeResult.ok,
-                nativeMode: nativeResult.renderMode,
-                extOk: extResult.ok,
-                extMode: extResult.renderMode,
-                extReason: extResult.reason,
-                extText,
-                extQuietReason: extQuiet.reason,
-                extQuietEmpty,
-                missingOk: missingResult.ok,
-                missingMode: missingResult.renderMode,
-                missingReason: missingResult.reason,
-                missingText,
-                missingQuietReason: missingQuiet.reason,
-                missingQuietEmpty,
-            };
-        }""")
-        assert blocked["nativeOk"] and blocked["nativeMode"] == "native"
-        assert not blocked["extOk"] and blocked["extMode"] == "diagnostic"
-        assert blocked["extReason"] == "external-markup-selection-failed"
-        assert "External markup selection failed" in blocked["extText"]
-        assert blocked["extQuietReason"] == "external-markup-selection-failed" and blocked["extQuietEmpty"]
-        assert not blocked["missingOk"] and blocked["missingMode"] == "diagnostic"
-        assert blocked["missingReason"] == "label-resolution-failed"
-        assert "Blueprint label resolution failed" in blocked["missingText"]
-        assert blocked["missingQuietReason"] == "label-resolution-failed" and blocked["missingQuietEmpty"]
-
-        # Proof-only and authored-label published defaults render natively without VIR.
-        defaults = page.evaluate("""async () => {
-            const { createPreview } = await import('../-verso-data/api/preview.mjs');
-            const manifest = {
-                previews: [
-                    {
-                        key: 'site_node_proof_only--proof',
-                        targetKind: 'block',
-                        label: 'site_node_proof_only',
-                        authoredLabel: 'site_node_proof_only',
-                        facet: 'proof',
-                        defaultPreview: true,
-                        href: 'Proof/#site_node_proof_only--proof',
-                        sourceLocation: { ok: false, location: null, error: 'unavailable' },
-                    },
-                    {
-                        key: '«external-spec»--statement',
-                        targetKind: 'block',
-                        label: '«external-spec»',
-                        authoredLabel: 'external-spec',
-                        facet: 'statement',
-                        defaultPreview: true,
-                        href: 'Spec/#external-spec',
-                        sourceLocation: { ok: false, location: null, error: 'unavailable' },
-                    },
-                ],
-                groups: [],
-                nodes: [
-                    { label: 'site_node_proof_only', realizations: { realizations: [], links: [], views: [], prerequisites: [] } },
-                    { label: '«external-spec»', realizations: { realizations: [], links: [], views: [], prerequisites: [] } },
-                ],
-                graphs: [],
-                sourceDocuments: [],
-            };
-            const htmlCache = {
-                entries: [
-                    { key: 'site_node_proof_only--proof', html: '<p>Proof-only default body.</p>' },
-                    { key: '«external-spec»--statement', html: '<p>Authored-label default body.</p>' },
-                ],
-            };
-            const api = createPreview({
-                bindTemplatePreviews: false,
-                inheritPageHydrators: false,
-                fetchJson: async (url) => {
-                    if (url.endsWith('blueprint-manifest.json')) return manifest;
-                    if (url.endsWith('blueprint-html-cache.json')) return htmlCache;
-                    throw new Error('Unexpected fetch: ' + url);
-                },
-            });
-            const canonical = new Map([
-                ['site_node_proof_only--proof', {
-                    html: '<div class="bp_wrapper"><div class="bp_content"><p>Proof-only default body.</p></div></div>',
-                    href: 'Proof/#site_node_proof_only--proof',
-                }],
-                ['«external-spec»--statement', {
-                    html: '<div class="bp_wrapper"><div class="bp_content"><p>Authored-label default body.</p></div></div>',
-                    href: 'Spec/#external-spec',
-                }],
-            ]);
-            const proofHost = document.createElement('section');
-            document.body.appendChild(proofHost);
-            const proofRes = await api.renderNode(
-                proofHost,
-                { label: 'site_node_proof_only' },
-                { renderMath: false, canonicalPreviewHtmlByKey: canonical }
-            );
-            const proofText = proofHost.textContent || '';
-            proofHost.remove();
-
-            const authoredHost = document.createElement('section');
-            document.body.appendChild(authoredHost);
-            const authoredRes = await api.renderNode(
-                authoredHost,
-                { label: 'external-spec' },
-                { renderMath: false, canonicalPreviewHtmlByKey: canonical }
-            );
-            const authoredText = authoredHost.textContent || '';
-            authoredHost.remove();
-
-            return {
-                proofOk: proofRes.ok,
-                proofMode: proofRes.renderMode,
-                proofFacet: proofRes.facet,
-                proofKey: proofRes.key,
-                proofText,
-                authoredOk: authoredRes.ok,
-                authoredMode: authoredRes.renderMode,
-                authoredKey: authoredRes.key,
-                authoredText,
-            };
-        }""")
-        assert defaults["proofOk"] and defaults["proofMode"] == "native"
-        assert defaults["proofFacet"] == "proof" and defaults["proofKey"] == "site_node_proof_only--proof"
-        assert "Proof-only default body." in defaults["proofText"]
-        assert defaults["authoredOk"] and defaults["authoredMode"] == "native"
-        assert defaults["authoredKey"] == "«external-spec»--statement"
-        assert "Authored-label default body." in defaults["authoredText"]
 
 
 def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_client_site):
@@ -974,9 +759,8 @@ def test_non_decl_vir_calls_do_not_load_react_host(page, external_markup_manifes
 
         # Resolve a label via the VIR manifest bridge (no declaration popup opened).
         resolved = page.evaluate("""async () => {
-            const { createPreview } = await import(new URL('../-verso-data/api/preview.mjs', location.href).href);
-            const preview = createPreview({ bindTemplatePreviews: false, inheritPageHydrators: false });
-            return await preview.resolveLabel("panel_docstring_target");
+            const { blueprintPageRuntime } = await import('../-verso-data/blueprint-page-runtime.mjs');
+            return await blueprintPageRuntime.dataApi.resolveLabel("panel_docstring_target");
         }""")
         assert resolved and resolved.get("ok") is True, resolved
         assert any("/vir/" in u for u in requests), requests
@@ -1039,6 +823,8 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
 
 def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_output_dir):
     data_dir = vir_client_output_dir / "-verso-data"
+    for retired in ("api/preview.mjs", "blueprint-preview-api.mjs", "blueprint-api-common.mjs"):
+        assert not (data_dir / retired).exists()
     assert not (data_dir / "api/data.mjs").exists()
     assert not (data_dir / "blueprint-data-api.mjs").exists()
     requests = []
@@ -1053,10 +839,11 @@ def test_page_startup_is_private_and_lazy(page, vir_client_site, vir_client_outp
 
 
 def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_site):
-    """Exercise the emitted VIR program and the public client, including malformed inputs."""
+    """Exercise the emitted VIR program and the page stores, including malformed inputs."""
     page.goto(f"{vir_client_site}/client.json")
     result = page.evaluate("""async () => {
-        const { createPreview } = await import('./-verso-data/api/preview.mjs');
+        const { createBlueprintDataApi } = await import('./-verso-data/Commands/preview-runtime-data.mjs');
+        const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const src = {ok: false, location: null, error: "no source"};
         const row = (key, targetKind) => ({key, targetKind, sourceLocation: src});
         async function run(change) {
@@ -1072,13 +859,13 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
             ]};
             change(manifest, cache, group);
             const calls = [];
-            const preview = createPreview({fetchJson: url => {
+            const preview = createBlueprintDataApi({fetchJson: url => {
                 calls.push(url);
                 return url.endsWith('manifest.json') ? manifest : cache;
             }});
             let diagnostic;
             try { await preview.loadManifestNode('unrelated'); } catch (e) { diagnostic = e.message; }
-            const {ok, reason, html, diagnosticHtml} = await preview.resolvePreview('parent');
+            const {ok, reason, html, diagnosticHtml} = await resolveBlueprintPreview('parent', {dataApi: preview});
             return {ok, reason, html, diagnosticHtml, diagnostic, calls: calls.length};
         }
         return {

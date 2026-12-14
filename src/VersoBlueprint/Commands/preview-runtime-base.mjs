@@ -37,7 +37,7 @@
 export function requireBlueprintDataApi(options) {
   const dataApi = options?.dataApi;
   if (!dataApi) {
-    throw new Error("Blueprint data API missing; call through createPreview() or createBlueprintDataApi()");
+    throw new Error("Missing Blueprint page data context");
   }
   return dataApi;
 }

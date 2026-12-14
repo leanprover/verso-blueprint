@@ -5,7 +5,7 @@ import {
   normalizeDeclSnippetLocator,
   snippetChunkUrl,
 } from "../src/VersoBlueprint/Commands/preview-runtime-snippets.mjs";
-import { createPagePreview, createPreviewRuntimeApi } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
+import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
 
 test("normalizeDeclSnippetLocator rejects invalid and path-traversal locators", () => {
   assert.equal(normalizeDeclSnippetLocator(null), null);
@@ -231,7 +231,6 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     fetchJson: customFetchJson,
     bindTemplatePreviews: false,
   });
-  assert.equal("dataApi" in createPreviewRuntimeApi({}), false);
   assert.ok(dataApi && typeof dataApi.dataUrl === "function");
   assert.equal(typeof dataApi.fetchJson, "function");
   assert.equal(typeof dataApi.readManifestTexPrelude, "function");

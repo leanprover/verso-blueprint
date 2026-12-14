@@ -1,52 +1,9 @@
-from __future__ import annotations
-
-import json
 from pathlib import Path
-import re
 import unittest
 
-from tests.preview_runtime_api import (
-    BLUEPRINT_SRC,
-    PACKAGE_ROOT,
-    PUBLIC_API_JSDOC_SOURCES,
-    PUBLIC_API_MODULES,
-    PUBLIC_API_PACKAGE_EXPORTS,
-    PUBLIC_API_TYPE_EXPORTS,
-    PUBLIC_GENERATED_API_MODULES,
-    PUBLIC_GRAPH_API_EXPORTS,
-    PUBLIC_PREVIEW_API_EXPORTS,
-    RUNTIME_BOOTSTRAP_JS,
-    blueprint_js_files,
-    blueprint_js_source,
-    documented_bundled_helper_methods,
-    documented_public_api_methods,
-    esm_named_exports,
-    js_object_keys,
-    js_object_methods,
-)
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+BLUEPRINT_SRC = PACKAGE_ROOT / "src" / "VersoBlueprint"
 
-API_DOC = PACKAGE_ROOT / "doc" / "API.md"
-DESIGN_RATIONALE = PACKAGE_ROOT / "doc" / "DESIGN_RATIONALE.md"
-JSDOC_CONFIG = PACKAGE_ROOT / "jsdoc.json"
-JSDOC_TYPE_NAMES = PACKAGE_ROOT / "doc" / "jsdoc-static" / "jsdoc-type-names.js"
-PACKAGE_JSON = PACKAGE_ROOT / "package.json"
-INTERNAL_ONLY_HELPERS = {
-    "bindCloseOnce",
-    "bindDismissHandlers",
-    "bindHoverablePanelLifetime",
-    "bindPanelRepositioner",
-    "bindTemplatePreview",
-    "bindTemplatePreviewDescriptor",
-    "bindTemplatePreviewDescriptors",
-    "pointerWithinPanel",
-    "readHtml",
-    "readPanelBehavior",
-    "readBlueprintManifestEntry",
-    "readBlueprintHtmlCacheEntry",
-    "renderHtmlInto",
-    "resetPanelPosition",
-    "shouldKeepOpen",
-}
 GRAPH_CORE_HELPERS = {
     "dataUrl",
     "graphCanvasFor",
@@ -69,15 +26,6 @@ GRAPH_CORE_IMPLEMENTATION_HELPERS = {
     "getGraphVariants",
     "loadJson",
 }
-PREVIEW_CORE_HELPERS = {
-    "dataUrl",
-    "manifestUrl",
-    "htmlCacheUrl",
-    "graphApiModuleUrl",
-    "previewApiModuleUrl",
-    "previewKey",
-    "statementPreviewKey",
-}
 GRAPH_RUNTIME_CORE_HELPERS = {
     "debounce",
     "normalizeGraphOptions",
@@ -96,124 +44,25 @@ GRAPH_RUNTIME_CORE_HELPERS = {
 }
 
 
-class PreviewRuntimeApiDocsTests(unittest.TestCase):
-    def test_package_json_exports_only_public_js_api_modules(self) -> None:
-        package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+def blueprint_js_files() -> list[Path]:
+    return sorted([*BLUEPRINT_SRC.rglob("*.js"), *BLUEPRINT_SRC.rglob("*.mjs")])
 
-        preview_entry = PUBLIC_API_MODULES["preview"]
-        self.assertEqual(package["type"], "module")
-        self.assertEqual(package["main"], f"./{preview_entry['source']}")
-        self.assertEqual(package["module"], f"./{preview_entry['source']}")
-        self.assertEqual(package["types"], f"./{preview_entry['declaration']}")
-        self.assertEqual(set(package["exports"]), set(PUBLIC_API_PACKAGE_EXPORTS))
-        for export_name, entry in PUBLIC_API_PACKAGE_EXPORTS.items():
-            self.assertEqual(
-                package["exports"][export_name],
-                {
-                    "types": f"./{entry['declaration']}",
-                    "import": f"./{entry['source']}",
-                },
-            )
 
-    def test_jsdoc_documents_only_public_js_api_modules(self) -> None:
-        jsdoc_config = json.loads(JSDOC_CONFIG.read_text(encoding="utf-8"))
-        source_includes = set(jsdoc_config["source"]["include"])
+def blueprint_js_source() -> str:
+    return "\n\n".join(
+        path.read_text(encoding="utf-8")
+        for path in blueprint_js_files()
+    )
 
-        self.assertEqual(source_includes, PUBLIC_API_JSDOC_SOURCES)
-        self.assertEqual(
-            jsdoc_config["docdash"]["scripts"],
-            ["jsdoc-type-names.js", "jsdoc-type-links.js"],
-        )
-        self.assertFalse(any("/Commands/" in source for source in source_includes))
-        self.assertFalse(any(source.endswith("-core.mjs") for source in source_includes))
-        self.assertFalse(any(source.endswith("-common.mjs") for source in source_includes))
 
-    def test_jsdoc_type_linker_matches_public_type_contract(self) -> None:
-        source = JSDOC_TYPE_NAMES.read_text(encoding="utf-8")
-        match = re.search(r"\bglobalScope\.blueprintJSDocTypeNames\s*=\s*\[([\s\S]*?)\];", source)
-
-        self.assertIsNotNone(match)
-        type_names = set(re.findall(r'"([^"]+)"', match.group(1)))
-        self.assertEqual(type_names, PUBLIC_API_TYPE_EXPORTS)
-
-    def test_api_doc_module_table_matches_public_generated_modules(self) -> None:
-        api_doc = API_DOC.read_text(encoding="utf-8")
-        js_api_docs = (PACKAGE_ROOT / "doc" / "JS_API_DOCS.md").read_text(
-            encoding="utf-8"
-        )
-
-        documented_modules = set(
-            re.findall(r"\| `(api/[A-Za-z][A-Za-z0-9_-]*\.mjs)` \|", api_doc)
-        )
-        self.assertEqual(documented_modules, PUBLIC_GENERATED_API_MODULES)
-        self.assertIn("Only the files listed in this table are public", api_doc)
-        for entry in PUBLIC_API_MODULES.values():
-            self.assertIn(entry["jsdoc_page"], js_api_docs)
-        self.assertIn("Start from the kind of client you are writing", js_api_docs)
-        self.assertIn("## Rendering Paths", js_api_docs)
-        self.assertIn("api/preview.mjs", js_api_docs)
-        self.assertIn("api/graph.mjs", js_api_docs)
-
-    def test_api_public_api_table_matches_runtime_source(self) -> None:
-        runtime = blueprint_js_source()
-        api_doc = API_DOC.read_text(encoding="utf-8")
-
-        source_methods = js_object_methods(runtime, "publicCustomClientApi")
-        documented_methods = documented_public_api_methods(api_doc)
-
-        self.assertEqual(documented_methods, source_methods)
-        self.assertIn("`createPreview()`", api_doc)
-        self.assertNotIn("namespace.onRenderReady = onRenderReady", runtime)
-
-    def test_api_public_api_table_excludes_bundled_feature_helpers(self) -> None:
-        runtime = blueprint_js_source()
-        api_doc = API_DOC.read_text(encoding="utf-8")
-
-        documented_methods = documented_public_api_methods(api_doc)
-        helper_methods = js_object_methods(runtime, "bundledFeatureRenderHelpers")
-
-        self.assertFalse(documented_methods & helper_methods)
-
-    def test_api_bundled_helper_table_matches_runtime_source(self) -> None:
-        runtime = blueprint_js_source()
-        api_doc = API_DOC.read_text(encoding="utf-8")
-
-        helper_methods = js_object_methods(runtime, "bundledFeatureRenderHelpers")
-        documented_methods = documented_bundled_helper_methods(api_doc)
-
-        self.assertEqual(documented_methods, helper_methods)
-
-    def test_runtime_api_tiers_remain_disjoint(self) -> None:
-        runtime = blueprint_js_source()
-
-        source_methods = js_object_methods(runtime, "publicCustomClientApi")
-        helper_methods = js_object_methods(runtime, "bundledFeatureRenderHelpers")
-
-        self.assertFalse(source_methods & helper_methods)
-
-    def test_preview_esm_exports_public_custom_client_api(self) -> None:
-        runtime = blueprint_js_source()
-        source = (BLUEPRINT_SRC / "blueprint-preview-api.mjs").read_text(encoding="utf-8")
-
-        public_methods = js_object_methods(runtime, "publicCustomClientApi")
-        named_exports = esm_named_exports(source)
-        default_methods = js_object_keys(source, "previewApi")
-        helper_methods = js_object_methods(runtime, "bundledFeatureRenderHelpers")
-
-        self.assertLessEqual(public_methods, PUBLIC_PREVIEW_API_EXPORTS)
-        self.assertEqual(named_exports, PUBLIC_PREVIEW_API_EXPORTS)
-        self.assertEqual(default_methods, PUBLIC_PREVIEW_API_EXPORTS)
-        self.assertFalse(named_exports & helper_methods)
-        self.assertFalse(default_methods & helper_methods)
-
-    def test_internal_runtime_helpers_are_not_exported(self) -> None:
-        runtime = blueprint_js_source()
-
-        source_methods = js_object_methods(runtime, "publicCustomClientApi")
-        helper_methods = js_object_methods(runtime, "bundledFeatureRenderHelpers")
-
-        self.assertFalse(INTERNAL_ONLY_HELPERS & source_methods)
-        self.assertFalse(INTERNAL_ONLY_HELPERS & helper_methods)
+class PreviewRuntimeTests(unittest.TestCase):
+    def test_browser_modules_are_private(self) -> None:
+        for name in ("blueprint-preview-api.mjs", "blueprint-api-common.mjs", "blueprint-data-api.mjs"):
+            self.assertFalse((BLUEPRINT_SRC / name).exists())
+        for entry in ("blueprint-page-runtime.mjs", "Slides/blueprint-slide-runtime.mjs"):
+            runtime = (BLUEPRINT_SRC / entry).read_text(encoding="utf-8")
+            self.assertIn("createPagePreview(", runtime)
+            self.assertNotIn('from "./api/', runtime)
 
     def test_template_preview_descriptors_are_runtime_bound(self) -> None:
         runtime = blueprint_js_source()
@@ -237,19 +86,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertIn("const localPreviewHydrators = new Map();", runtime)
         self.assertNotIn("window.bpPreviewHydrators", runtime)
         self.assertNotIn("window.bpPreviewTrace", runtime)
-
-    def test_preview_runtime_component_boundaries_are_named(self) -> None:
-        runtime = blueprint_js_source()
-
-        for marker in (
-            "Generated-data URL helpers.",
-            "Manifest/cache status, loading, and diagnostics.",
-            "Preview resolution joins semantic manifest entries with opaque body fragments.",
-            "Canonical generated-node rendering.",
-            "Lazy bootstrap for the Lean VIR Page UI engine",
-            "API assembly and readiness synchronization.",
-        ):
-            self.assertIn(marker, runtime)
 
     def test_preview_runtime_helpers_live_in_private_chunks(self) -> None:
         common = (BLUEPRINT_SRC / "Commands" / "Common.lean").read_text(
@@ -315,20 +151,16 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         self.assertNotIn("function readBlueprintManifestStatus()", data)
         self.assertIn("async function resolveBlueprintPreview(previewKey, options)", render)
         self.assertIn("function renderHtmlInto(target, html, options)", render)
-        self.assertIn("async function resolveCanonicalBlueprintPreview(previewKey, options)", render)
         self.assertIn("async function resolveSourceMetadata(source, options)", source_metadata)
         self.assertNotIn("function renderSourceMetadataInto", source_metadata)
         self.assertNotIn("function sourceMetadataHtml", source_metadata)
         self.assertNotIn("function sourceMetadataHtml(result, options)", render)
         self.assertNotIn('from "./preview-runtime-source-metadata.mjs";', api)
-        self.assertIn("resolveSourceMetadata:", api)
         self.assertIn("function hydrateRenderedPreview(root, options)", hydration)
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
         self.assertIn("async function resolvePreviewHtml(previewKey, options)", render)
-        self.assertIn("async function renderBlueprintNodeInto(target, request, options)", render)
-        self.assertIn("function externalMarkupRendererPayload", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
@@ -348,11 +180,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             BLUEPRINT_SRC / "Informal" / "Block" / "relation-panel.mjs",
         ):
             self.assertFalse(deleted_js.exists(), f"{deleted_js} should be retired by VIR PageUi")
-        self.assertIn("const publicCustomClientApi = {", api)
-        self.assertIn("export function createPreviewRuntimeApi(options)", api)
-        self.assertNotIn("export function installPreviewRuntimeApi(options)", api)
-        self.assertNotIn("function onRenderReady(fn)", api)
-        self.assertIn("renderNode:", api)
         for helper in (
             "function loadBlueprintStoreForApi(store, options)",
             "function previewKey(label, facet)",
@@ -362,17 +189,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             "function bindTemplatePreview(options)",
         ):
             self.assertNotIn(helper, api)
-
-    def test_design_rationale_explains_html_cache_boundary(self) -> None:
-        design = DESIGN_RATIONALE.read_text(encoding="utf-8")
-
-        self.assertIn("### Body Fragments vs Full Node Wrappers", design)
-        self.assertIn(
-            "The rendered-fragment cache should not grow into a second node-wrapper cache",
-            design,
-        )
-        self.assertIn("renderCanonicalPreviewInto", design)
-        self.assertIn("manifestEntry.href", design)
 
     def test_slide_runtime_uses_verso_blueprint_namespace(self) -> None:
         runtime = (BLUEPRINT_SRC / "Slides" / "blueprint-slides.mjs").read_text(
@@ -402,7 +218,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
 
         for path in blueprint_js_files():
             relative_path = path.relative_to(BLUEPRINT_SRC)
-            if relative_path in RUNTIME_BOOTSTRAP_JS or relative_path == Path("Slides/blueprint-slides.mjs"):
+            if relative_path == Path("Slides/blueprint-slides.mjs"):
                 continue
             source = path.read_text(encoding="utf-8")
             display_path = relative_path.as_posix()
@@ -443,9 +259,8 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
 
         self.assertIn('from "./blueprint-graph-core.mjs";', graph_esm)
         self.assertIn('from "../blueprint-graph-core.mjs";', graph_runtime)
-        self.assertEqual(esm_named_exports(graph_esm), PUBLIC_GRAPH_API_EXPORTS)
         self.assertIn(
-            'throw new Error("Blueprint graph rendering requires options.previewUtils from createPreview().");',
+            'throw new Error("Blueprint graph rendering requires the page preview context.");',
             graph_esm,
         )
         self.assertNotIn("callRuntimeGraphCore", common)
@@ -464,56 +279,6 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
         for helper in GRAPH_CORE_IMPLEMENTATION_HELPERS:
             self.assertNotIn(f"function {helper}", graph_runtime)
             self.assertNotIn(f"function {helper}", runtime)
-
-    def test_preview_helpers_are_owned_by_preview_core(self) -> None:
-        core = (BLUEPRINT_SRC / "blueprint-preview-core.mjs").read_text(encoding="utf-8")
-        api_common = (BLUEPRINT_SRC / "blueprint-api-common.mjs").read_text(
-            encoding="utf-8"
-        )
-        preview_esm = (BLUEPRINT_SRC / "blueprint-preview-api.mjs").read_text(
-            encoding="utf-8"
-        )
-        runtime_data = (BLUEPRINT_SRC / "Commands" / "preview-runtime-data.mjs").read_text(
-            encoding="utf-8"
-        )
-        preview_manifest = (BLUEPRINT_SRC / "PreviewManifest.lean").read_text(
-            encoding="utf-8"
-        )
-
-        self.assertIn('from "./blueprint-preview-core.mjs";', api_common)
-        self.assertIn('from "./blueprint-api-common.mjs";', preview_esm)
-        self.assertIn('from "./Commands/preview-runtime-api.mjs";', preview_esm)
-        self.assertIn('from "../blueprint-preview-core.mjs";', runtime_data)
-        self.assertIn('include_str "blueprint-api-common.mjs"', preview_manifest)
-        self.assertNotIn("dataApiModule", preview_manifest)
-        self.assertIn('include_str "blueprint-preview-core.mjs"', preview_manifest)
-        self.assertIn('include_str "blueprint-page-runtime.mjs"', preview_manifest)
-        self.assertIn('include_str "Commands/page-ui-vir.mjs"', preview_manifest)
-        self.assertIn('include_str "Commands/graph.mjs"', preview_manifest)
-        self.assertNotIn('include_str "Commands/inline-preview.mjs"', preview_manifest)
-        self.assertNotIn('include_str "Informal/Block/relation-panel.mjs"', preview_manifest)
-        self.assertIn('include_str "Commands/preview-runtime-api.mjs"', preview_manifest)
-        self.assertIn("IO.FS.writeFile (dataDir / previewCoreModuleFilename)", preview_manifest)
-        self.assertIn("IO.FS.writeFile (dataDir / apiCommonModuleFilename)", preview_manifest)
-        self.assertIn("writePageRuntimeModules dataDir", preview_manifest)
-        self.assertIn("writePreviewRuntimeModules dataDir", preview_manifest)
-        for helper in PREVIEW_CORE_HELPERS:
-            self.assertIn(f"function {helper}", core)
-        for helper in (
-            "optionsWithDefaultDataBaseUrl",
-            "createDefaultApiHandle",
-            "createPreviewUrlApi",
-            "fallbackStoreStatus",
-            "callDefaultApiSync",
-            "callDefaultApi",
-        ):
-            self.assertIn(f"function {helper}", api_common)
-            self.assertNotIn(f"function {helper}", preview_esm)
-        self.assertNotIn("const trimmedLabel = typeof label", preview_esm)
-        self.assertNotIn("const trimmedLabel = typeof label", runtime_data)
-        self.assertNotIn("namespace.previewCore = existingCore", core)
-        self.assertNotIn("VersoBlueprint.__private", core)
-        self.assertNotIn("VersoBlueprintPreviewCore", core)
 
     def test_graph_runtime_helpers_live_in_private_graph_chunk(self) -> None:
         graph_core = (BLUEPRINT_SRC / "Commands" / "graph-runtime-core.mjs").read_text(
