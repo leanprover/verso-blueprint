@@ -1303,6 +1303,10 @@ panels can reuse `HtmlCache.File.codeHtmlBodies`.
 A declaration can have different badges or source links in two blocks. The
 HTML cache entry for a block may carry `codeOverrides`, an array of
 `[codeKey, html]` pairs for just the panels whose presentation differs.
+Each key must be unique within the entry. Both values must be nonblank strings.
+Omit the field or use an empty array when all panels are shared. An explicit
+`null` is invalid.
+
 The graft and preview APIs select these fragments automatically. Custom
 renderers should walk `leanCodePreviewKeys` in order, require the matching
 canonical fragments and substitute any override from the selected block.
@@ -1312,9 +1316,10 @@ does not prevent rendering the complete cached group.
 `renderNodeFromManifestCache` has three diagnostic branches that custom
 interfaces can keep or override with `ManifestRenderConfig.renderMissingNode`:
 missing manifest, missing manifest entry for the normalized node key, and
-missing rendered-fragment body for a manifest entry. The cache-miss branch also
-calls the context's `logError` callback so generators can fail or report broken
-manifest/cache pairs consistently.
+missing rendered-fragment body or incomplete full code-only group for a
+manifest entry. The cache-miss branch also calls the context's `logError`
+callback so generators can fail or report broken manifest/cache pairs
+consistently.
 
 Consumers that already have a semantic manifest entry and rendered body content
 can call `Informal.Graft.renderNodeWithContent` directly. This keeps the graft

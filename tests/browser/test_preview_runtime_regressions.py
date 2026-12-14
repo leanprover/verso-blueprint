@@ -70,7 +70,7 @@ class TestPreviewRuntimeRegressions:
             nonblank: ['<span></span>', ' body ', String.fromCodePoint(0x200B)].map(decode)
           };
         }""")
-        assert all(message == "Blueprint HTML cache entry 0 has empty html"
+        assert all(message == "Blueprint HTML cache entry 0 (target) has empty html"
                    for message in result["blank"])
         assert result["nonblank"] == ["accepted"] * 3
 
