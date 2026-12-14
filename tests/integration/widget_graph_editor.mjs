@@ -80,6 +80,7 @@ const session = {
         if (state.holdDocument) await new Promise(resolve => { state.resumeDocument = resolve; });
         return {
           docVersion: version, panel: window.fixture.document, sources, includedParts,
+          hasGraph: !state.empty || state.warningOnly,
           targets: [[uri, { line: 42 }], [uri, { line: 43 }]], warning: state.warning, prelude: "",
         };
       }
@@ -108,8 +109,11 @@ const session = {
         const focus = removed ? null : params.focus;
         return {
           docVersion: version, dot: "graph " + version,
-          locs: [["hit", [uri, {}]]],
-          panel: focus ? { ...window.fixture.full, focus: { ...window.fixture.panel.focus, value: focus } }
+          count: state.empty ? "" : "3 / 10 nodes",
+          locs: [{ key: "hit", label: "sum_even", uri: state.linkUri ?? uri,
+            range: { start: { line: state.linkLine ?? 22, character: 0 } } }],
+          panel: state.warningOnly ? window.fixture.empty : state.empty ? null :
+            focus ? { ...window.fixture.full, focus: { ...window.fixture.panel.focus, value: focus } }
                        : window.fixture.full,
         };
       }

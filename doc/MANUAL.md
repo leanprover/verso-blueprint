@@ -2392,12 +2392,21 @@ prefixes with document-order block counts.
 
 ## Editor Infoview Graph
 
-Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
-panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
+Importing `VersoBlueprint` registers a single collapsible Blueprint panel
+in the Lean Infoview. In a `#doc (Manual)` chapter with graph nodes, choose
+**Preview** to read the chapter or **Graph** to explore dependencies. Preview
+opens first. The Infoview remembers your tab and whether you collapsed the
+panel across file switches. With a tab focused, use ← or → to switch tabs,
+Home to select Preview, or End to select Graph. In ordinary Lean files a
+statement and its graph appear together.
+
+Moving the cursor inside an informal Blueprint
 block or a declaration marked with `@[blueprint]` highlights the corresponding
 node. Small graphs fit the whole neighborhood in the panel. Larger graphs
 center on the focused node. Click a node with a live or generated source
-location to reveal its source in the editor. You can maximize the panel or
+location to reveal its source in the editor. If the node belongs to this file
+and its block is in the current chapter, the panel also switches to Preview
+and focuses the block. You can maximize the graph or
 collapse it to release the graph display. While collapsed, the panel defers
 graph requests and hides the node count. Reopening it shows the current view.
 
@@ -2479,8 +2488,9 @@ the graph focused.
 
 ## Document Preview
 
-Move into a `#doc (Manual)` chapter to read the whole page above the graph in
-the Lean Infoview. The preview follows the cursor through headings and blocks.
+Move into a `#doc (Manual)` chapter to read the whole page in the Lean
+Infoview. The preview follows the cursor through headings and blocks.
+Switching to Graph and back keeps expanded proofs open.
 Double-click a paragraph or heading to jump back to its source. With keyboard
 focus in the preview, use the up and down arrow keys to select a block and
 press Enter to jump. For nested content the jump selects the enclosing

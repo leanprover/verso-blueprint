@@ -50,6 +50,7 @@ Options:
   --click-node SUBSTR            Click the rendered SVG node whose title contains SUBSTR
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
   --expect-jump-tab FILENAME     Assert clicking --click-node opens/switches to editor tab FILENAME
+  --expect-preview-label LABEL   Assert a local graph click returns to the matching preview block
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
   --allow-warnings               Allow Infoview warning banners (fail by default)
   --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
@@ -143,6 +144,7 @@ export function parseArgs(argv) {
     clickNode: null,
     expectJumpLine: null,
     expectJumpTab: null,
+    expectPreviewLabel: null,
     checkHops: true,
     noCheckHopsExplicit: false,
     allowWarnings: false,
@@ -197,6 +199,9 @@ export function parseArgs(argv) {
         break;
       case "--expect-jump-tab":
         opts.expectJumpTab = nextValue(i++, arg);
+        break;
+      case "--expect-preview-label":
+        opts.expectPreviewLabel = nextValue(i++, arg);
         break;
       case "--no-check-hops":
         opts.checkHops = false;
@@ -256,6 +261,7 @@ export function parseArgs(argv) {
     if (opts.clickNode !== null) forbidden.push("--click-node");
     if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
     if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
+    if (opts.expectPreviewLabel !== null) forbidden.push("--expect-preview-label");
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
     if (opts.screenshot !== null) forbidden.push("--screenshot");
@@ -297,8 +303,9 @@ export function parseArgs(argv) {
     }
   }
 
-  if ((opts.expectJumpLine !== null || opts.expectJumpTab !== null) && opts.clickNode === null) {
-    throw new UsageError("--expect-jump-line and --expect-jump-tab require --click-node");
+  if ((opts.expectJumpLine !== null || opts.expectJumpTab !== null || opts.expectPreviewLabel !== null)
+      && opts.clickNode === null) {
+    throw new UsageError("Jump and preview expectations require --click-node");
   }
 
   if (opts.screenshot !== null) {
@@ -1049,6 +1056,7 @@ export async function main(argv = process.argv.slice(2)) {
                   const nodes = document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)}).length;
                   const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
                   const hasPanel = Boolean(document.querySelector('.vbp-live-graph-panel'));
+                  document.querySelector('[data-vbp-tab="graph"][aria-selected="false"]')?.click();
                   const hasInfoview = hasPanel || text.includes('Lean Infoview') || text.includes('Tactic state') ||
                     text.includes('Expected type') || text.includes('All Messages') || text.includes('No info found') ||
                     text.includes('Imports are out of date');
@@ -1191,8 +1199,7 @@ export async function main(argv = process.argv.slice(2)) {
             };
           });
           const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
-          const errorTexts = [...document.querySelectorAll('.vbp-live-graph-panel p')]
-            .filter(p => !p.matches('.warning, .vbp-live-graph-note'))
+          const errorTexts = [...document.querySelectorAll('.vbp-live-graph-panel [role="alert"]')]
             .map(p => p.textContent?.trim() ?? '')
             .filter(Boolean);
           const hopButtons = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].map(b => ({
@@ -1441,6 +1448,14 @@ export async function main(argv = process.argv.slice(2)) {
 
       // Let centering animation settle before capturing screenshot.
       await sleep(1500);
+      if (opts.expectPreviewLabel !== null) {
+        const label = await infoview.eval(`(() => {
+          if (!document.querySelector('[data-vbp-tab="preview"][aria-selected="true"]')) return null;
+          const current = document.querySelector('.vbp-document [aria-current="location"]');
+          return current?.dataset.bpLabel ?? current?.querySelector('[data-bp-label]')?.dataset.bpLabel ?? null;
+        })()`, context);
+        assert.equal(label, opts.expectPreviewLabel, "graph jump selects the current preview block");
+      }
       const gTransformAfter = await infoview.eval(
         `document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? ''`,
         context
@@ -1448,6 +1463,8 @@ export async function main(argv = process.argv.slice(2)) {
       log("Graph transform before -> after click:", initial.gTransform, "->", gTransformAfter);
     }
 
+    // A local graph click may have selected the rendered statement.
+    await infoview.eval(`document.querySelector('[data-vbp-tab="graph"][aria-selected="false"]')?.click()`, context);
     let finalState = await readGraphState();
     const paintDeadline = performance.now() + 10000;
     while (!hasRenderedCount(finalState) && performance.now() < paintDeadline) {
@@ -1472,6 +1489,10 @@ export async function main(argv = process.argv.slice(2)) {
       checkFit(expanded);
     }
     assert.deepEqual(finalState.errorTexts, [], "expected zero widget error messages at end of run");
+    if (opts.expectPreviewLabel !== null) {
+      await infoview.eval(`document.querySelector('[data-vbp-tab="preview"]').click()`, context);
+      await sleep(250);
+    }
     assertLauncherRunning(launcher.state, "final assertions");
     await captureScreenshot({ allowError: false });
     assertLauncherRunning(launcher.state, "completion");

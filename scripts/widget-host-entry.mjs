@@ -104,10 +104,13 @@ function useCursor(session, uri, line, character, refresh) {
   return { cursor, verified, processing, error: error ?? (verified && cursor.error), recheck };
 }
 
-function useProjection(session, state, active, rpc, params, identity) {
+function useProjection(session, state, active, rpc, params, identity, probe = false) {
   const { cursor, verified, recheck } = state;
   const [reply, setReply] = React.useState(null);
-  const key = JSON.stringify([cursor.version, ...identity]);
+  // When entering a file with the disclosure already closed, check once
+  // whether it has any graph content before offering a way to open it.
+  active ||= probe && !reply;
+  const key = JSON.stringify([rpc, cursor.version, ...identity]);
   // The projection owns the RPC. A position change only suspends the subscriber
   // until its scoped option and focus are known, even if the request finishes.
   const pending = React.useRef(null);
@@ -117,6 +120,10 @@ function useProjection(session, state, active, rpc, params, identity) {
   }, [active, key]);
 
   React.useEffect(() => {
+    if (!rpc) {
+      setReply(null);
+      return;
+    }
     if (!active || !verified || reply?.key === key) return;
     if (!pending.current) {
       const controller = new AbortController();
@@ -130,17 +137,19 @@ function useProjection(session, state, active, rpc, params, identity) {
       if (view.docVersion > cursor.version) {
         recheck(view.docVersion);
       } else if (view.docVersion !== cursor.version) {
-        setReply({ key, error: "Blueprint source changed. Refresh the preview." });
+        setReply({ rpc, key, error: "Blueprint source changed. Refresh the preview." });
       } else {
-        setReply({ key, view });
+        setReply({ rpc, key, view });
       }
     }, error => {
       if (!subscribed) return;
       pending.current = null;
-      setReply({ key, error: mapRpcError(error).message });
+      setReply({ rpc, key, error: mapRpcError(error).message });
     });
     return () => { subscribed = false; };
   }, [active, verified, key, reply?.key, recheck]);
+  // During an edit retain only a reply for the same kind of projection.
+  if (reply?.rpc !== rpc) return { busy: true };
   return { view: reply?.view, error: reply?.error, busy: !verified || reply?.key !== key };
 }
 
@@ -184,11 +193,10 @@ function RuntimePanel({ session, preview, pos, ...props }) {
   return e(runtime.shell.graphPanel, props);
 }
 
-function GraphView({ session, editor, state, refresh, onRefresh }) {
+function useGraph({ session, editor, state, refresh, onRefresh }, open, link) {
   const panelId = "vbp-lg-" + React.useId().replace(/[^A-Za-z0-9_-]/g, "");
   const [hops, setHops] = React.useState(2);
   const [cone, setCone] = React.useState("both");
-  const [isOpen, setOpen] = React.useState(true);
   const { cursor, processing } = state;
   const fullGraph = hops === null;
   const focus = fullGraph ? null : cursor.focus;
@@ -197,10 +205,10 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   // Cursor position checks options on the server. It is not part of the graph
   // identity, so moving within a neighborhood does not request another view.
   const params = { focus, fullGraph, upstreamHops, downstreamHops };
-  const { view, error, busy } = useProjection(session, state, isOpen && !processing,
-    graphRPC, params, [params, refresh]);
+  const { view, error, busy } = useProjection(session, state, open && !processing,
+    graphRPC, params, [params, refresh], !cursor.manual && !processing);
   const locations = React.useMemo(() =>
-    new Map((view?.locs ?? []).map(([label, loc]) => [toDotDecodedKey(label), loc])), [view]);
+    new Map((view?.locs ?? []).map(loc => [toDotDecodedKey(loc.key), loc])), [view]);
   const attributer = React.useCallback(d => {
     if (d?.tag === "g" && d.attributes?.class?.split(/\s+/).includes("node") && locations.has(d.key)) {
       d.attributes.cursor = "pointer";
@@ -209,20 +217,18 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   const onClickNode = React.useCallback((_event, d) => {
     const target = locations.get(d?.key);
     if (busy || !target) return;
-    const [uri, range] = target;
+    const { uri, range, label } = target;
+    link(uri, range, label);
     editor.revealLocation({ uri, range }).catch(() => {});
-  }, [editor, locations, busy]);
+  }, [editor, locations, busy, link]);
 
-  if (error) return e(Failure, { error, retry: onRefresh });
-  if (!view?.panel) return null;
+  if (error) return { body: e(Failure, { error, retry: onRefresh }) };
+  if (!view?.panel) return {};
   const { panel, dot } = view;
   // All has no seed. It can still highlight a cursor from the displayed version.
   const focused = !busy && (hops !== null || cursor.focusVersion === view.docVersion);
-  return e(PanelBoundary, null, e(RuntimePanel, {
-    session, panelId, isOpen, busy: isOpen && busy, hops: String(hops ?? ""), cone,
-    onToggle: event => {
-      if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
-    },
+  const body = e(PanelBoundary, null, e(RuntimePanel, {
+    session, panelId, busy, hops: String(hops ?? ""), cone,
     onSelectHops: event => setHops(event.currentTarget.value === "" ? null : Number(event.currentTarget.value)),
     onSelectCone: event => setCone(event.currentTarget.value),
     onRefresh, panel, dot,
@@ -230,6 +236,7 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
     centerOnVertex: focused ? toDotDecodedKey(cursor.focus) : null,
     attributer, onClickNode, GraphvizDisplay, Maximizable,
   }));
+  return { body, busy, count: view.count };
 }
 
 const MathContext = React.createContext(null);
@@ -268,7 +275,7 @@ function sourceAt(sources, element, includedParts) {
 
 // Cursor movement updates only the current marker and this panel's scroll
 // position. It never rebuilds the page or scrolls the enclosing Infoview.
-function DocumentPane({ view, pos, busy, checking, editor, children }) {
+function DocumentPane({ view, pos, busy, checking, visible, editor, children }) {
   const box = React.useRef(null);
   const sources = React.useMemo(() =>
     new Map(view.sources.map(entry => [entry.path, entry.range])), [view]);
@@ -290,7 +297,7 @@ function DocumentPane({ view, pos, busy, checking, editor, children }) {
 
   const current = React.useMemo(() => {
     // An edit can move the cursor before its new source map arrives.
-    if (checking) return;
+    if (checking || !visible) return;
     let end;
     for (const range of sources.values()) {
       if (comparePos(pos, range.start) < 0) break;
@@ -299,7 +306,7 @@ function DocumentPane({ view, pos, busy, checking, editor, children }) {
       if (delta === 0) end = range;
     }
     return end;
-  }, [sources, pos.line, pos.character, checking]);
+  }, [sources, pos.line, pos.character, checking, visible]);
 
   React.useLayoutEffect(() => {
     const port = box.current;
@@ -347,8 +354,8 @@ function DocumentPane({ view, pos, busy, checking, editor, children }) {
       editor.revealLocation({ uri: pos.uri, range }).catch(() => {});
     }
   }
-  return e("details", { className: "vbp-document", open: true, "aria-busy": busy },
-    e("summary", null, "Document Preview", checking && e("span", { className: "vbp-checking" }, " · Checking…")),
+  return e("div", { className: "vbp-document", "aria-busy": busy },
+    checking && e("span", { className: "vbp-checking", role: "status" }, "Checking…"),
     view.warning && e("p", { role: "status" }, view.warning),
     e("div", {
       className: "vbp-document-body", ref: box, role: "region", "aria-label": "Document Preview",
@@ -358,7 +365,7 @@ function DocumentPane({ view, pos, busy, checking, editor, children }) {
     }, e("fieldset", { disabled: busy }, children)));
 }
 
-function PreviewPanel({ renderer, katex, preview, view, busy, checking, editor, pos }) {
+function PreviewPanel({ renderer, katex, preview, view, busy, checking, visible, editor, pos }) {
   const Component = React.useMemo(() => renderer.createPanel(Formula), [renderer]);
   const data = React.useMemo(() => renderer.decode(view.panel), [renderer, view]);
   const onReveal = React.useCallback(event => {
@@ -374,18 +381,134 @@ function PreviewPanel({ renderer, katex, preview, view, busy, checking, editor, 
     e(MathContext.Provider, { value: { katex, prelude: view.prelude } },
       e(Component, { [preview.kind]: data, busy: statementBusy, onReveal: statementBusy ? undefined : onReveal })),
     [Component, data, preview, katex, view.prelude, statementBusy, onReveal]);
-  return preview === documentPreview ? e(DocumentPane, { view, pos, busy, checking, editor }, content) : content;
+  return preview === documentPreview ? e(DocumentPane, { view, pos, busy, checking, visible, editor }, content) : content;
 }
 
-function PreviewView({ session, editor, state, refresh, onRefresh, pos, preview }) {
+function PreviewView({ session, editor, state, onRefresh, pos, preview, reply, visible }) {
   const { cursor, processing } = state;
-  const identity = preview === documentPreview ? [refresh] : [cursor.declaration, cursor.focus, refresh];
-  const { view, error, busy } = useProjection(session, state, !processing, preview.rpc, {}, identity);
+  const { view, error, busy } = reply;
   if (error) return e(Failure, { error, retry: onRefresh, title: preview.title });
   if (!view?.panel) return null;
   return e(PanelBoundary, { title: preview.title },
-    e(RuntimePanel, { session, preview, editor, view, busy, pos: { ...pos, ...cursor.pos },
+    e(RuntimePanel, { session, preview, editor, view, busy, visible, pos: { ...pos, ...cursor.pos },
       checking: processing || view.docVersion !== cursor.version }));
+}
+
+const panelCss = `
+.vbp-live-graph-panel { margin: .25rem 0 }
+.vbp-live-graph-summary { cursor: pointer; user-select: none; font-weight: 600; margin-bottom: .3rem }
+.vbp-tabs { display: flex; padding: 2px; gap: 2px; margin-block: .35rem .55rem;
+  background: var(--vscode-editor-background); border-radius: .35rem;
+  border: 1px solid var(--vscode-contrastBorder,var(--vscode-panel-border,currentColor)) }
+.vbp-tabs button { flex: 1; padding: .25rem; font: inherit; color: inherit; background: transparent;
+  cursor: pointer; border: 1px solid transparent; border-radius: .25rem }
+.vbp-tabs button:hover { background: var(--vscode-list-hoverBackground) }
+.vbp-tabs [aria-selected=true] { color: var(--vscode-button-foreground,white);
+  background: var(--vscode-button-background,#005fb8); border-color: var(--vscode-contrastActiveBorder,transparent) }
+.vbp-tabs button:focus-visible, .vbp-document [data-bp-label]:focus {
+  outline: 2px solid var(--vscode-focusBorder,currentColor); outline-offset: 1px }
+`;
+
+// Store only UI preferences in this Infoview. Never carry a target or a
+// document reply across the URI/server boundary.
+function usePreference(key, fallback) {
+  const [value, setValue] = React.useState(() => {
+    try { return sessionStorage.getItem(key) ?? fallback; } catch { return fallback; }
+  });
+  const update = React.useCallback(next => {
+    setValue(next);
+    try { sessionStorage.setItem(key, next); } catch { /* Storage is optional. */ }
+  }, [key]);
+  return [value, update];
+}
+
+function Tabs({ id, selected, select }) {
+  function onKeyDown(event) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next;
+    switch (event.key) {
+      case "Home": next = "preview"; break;
+      case "End": next = "graph"; break;
+      case "ArrowLeft":
+      case "ArrowRight": next = selected === "graph" ? "preview" : "graph"; break;
+      default: return;
+    }
+    event.preventDefault();
+    select(next);
+    event.currentTarget.querySelector("[data-vbp-tab=" + next + "]").focus();
+  }
+  return e("div", { className: "vbp-tabs", role: "tablist", "aria-label": "Blueprint", onKeyDown },
+    ["preview", "graph"].map(name => e("button", {
+      type: "button", role: "tab", key: name, id: id + "-tab-" + name, "data-vbp-tab": name,
+      "aria-controls": id + "-" + name, "aria-selected": selected === name,
+      tabIndex: selected === name ? 0 : -1, onClick: () => select(name),
+    }, name === "preview" ? "Preview" : "Graph")));
+}
+
+function BlueprintPanel(props) {
+  const { state, pos, session, refresh } = props;
+  const { manual, declaration } = state.cursor;
+  const preview = manual ? documentPreview : declaration ? statementPreview : null;
+  const id = React.useId();
+  const [disclosure, setDisclosure] = usePreference("vbp.panel", "open");
+  const [tab, select] = usePreference("vbp.tab", "preview");
+  const open = disclosure === "open";
+  const identity = manual ? [refresh] : [declaration, state.cursor.focus, refresh];
+  const reply = useProjection(session, state, Boolean(preview && open && !state.processing),
+    preview?.rpc, {}, identity);
+  const tabs = manual && Boolean(reply.view?.hasGraph || reply.error);
+  const showGraph = !manual || (tabs && tab === "graph");
+  const showPreview = !tabs || tab === "preview";
+  const page = React.useRef(null);
+  const pending = React.useRef(null);
+  const first = manual && reply.view?.sources[0]?.range.start;
+  const link = React.useCallback((uri, range, label) => {
+    // A same-file target can still be a declaration before the chapter.
+    if (!first || uri !== pos.uri || comparePos(range.start, first) < 0) return;
+    const body = page.current?.querySelector('.vbp-document[aria-busy="false"]');
+    if (!body) return;
+    const matches = Array.from(body.querySelectorAll("[data-bp-label]"))
+      .filter(node => node.dataset.bpLabel === label);
+    const card = matches.find(node => node.classList.contains("vbp-card-statement")) ?? matches[0];
+    if (!card) return;
+    pending.current = card;
+    select("preview");
+  }, [first, pos.uri, select]);
+
+  const graph = useGraph(props, open && showGraph, link);
+  React.useLayoutEffect(() => {
+    const card = pending.current;
+    pending.current = null;
+    if (!card || !showPreview || !page.current?.contains(card)) return;
+    const port = card.closest(".vbp-document-body");
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+    port.scrollTop += card.getBoundingClientRect().top - port.getBoundingClientRect().top - 10;
+  }, [showPreview]);
+
+  if (!graph.body && !reply.view?.panel && !reply.error && !(manual && !open)) return null;
+  function pane(name, visible, children, ref) {
+    return e("div", { ref, hidden: !visible, id: id + "-" + name,
+      role: tabs ? "tabpanel" : undefined, "aria-labelledby": tabs ? id + "-tab-" + name : undefined,
+    }, children);
+  }
+  // The document stays mounted to preserve proof folds and selection.
+  // Graphviz must only measure a visible container.
+  const title = preview ? "Blueprint" : "Blueprint Graph";
+  return e("details", { className: "vbp-live-graph-panel", open,
+    "aria-busy": Boolean(open && showGraph && graph.busy),
+    onToggle: event => {
+      if (event.target === event.currentTarget) setDisclosure(event.target.open ? "open" : "closed");
+    },
+  },
+    e("summary", { className: "vbp-live-graph-summary" }, title,
+      open && showGraph && graph.count ? " (" + graph.count + ")" : ""),
+    e("style", null, panelCss),
+    tabs && e(Tabs, { id, selected: tab, select }),
+    pane("preview", showPreview, preview && e(PreviewView, {
+      ...props, preview, reply, visible: open && showPreview, key: preview.kind,
+    }), page),
+    pane("graph", showGraph, open && showGraph && graph.body));
 }
 
 function DocumentGraph({ editor, pos }) {
@@ -397,11 +520,7 @@ function DocumentGraph({ editor, pos }) {
     return state.cursor ? e(Failure, { error: state.error, retry: () => state.recheck(0) }) : null;
   }
   if (!state.cursor) return null;
-  const props = { session, editor, state, refresh, onRefresh };
-  const preview = state.cursor.manual ? documentPreview : state.cursor.declaration ? statementPreview : null;
-  return e(React.Fragment, null,
-    preview ? e(PreviewView, { ...props, pos, preview, key: preview.kind }) : null,
-    e(GraphView, props));
+  return e(BlueprintPanel, { session, editor, state, refresh, onRefresh, pos });
 }
 
 export default function BlueprintWidgetHost({ pos }) {

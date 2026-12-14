@@ -25,6 +25,8 @@ def test_widget_graph(page):
     assert run("[ide.requests, ide.bundles]") == [0, 0]
     run("ide.enabled = true; ide.move(1)")
     expect(graph).to_have_text("graph 1")
+    expect(panel.locator(".vbp-live-graph-summary")).to_contain_text("3 / 10 nodes")
+    expect(page.get_by_role("tablist")).to_have_count(0)
     legend = page.locator(".vbp-live-graph-legend")
     legend.locator("summary").click()
     expect(legend).to_contain_text("Statement border")
@@ -160,6 +162,13 @@ def test_widget_graph(page):
     doc = page.get_by_role("region", name="Document Preview")
     expect(statement).to_have_count(0)
     expect(doc).to_contain_text("Parity")
+    preview_tab = page.get_by_role("tab", name="Preview")
+    graph_tab = page.get_by_role("tab", name="Graph")
+    expect(preview_tab).to_have_attribute("aria-selected", "true")
+    expect(graph).to_have_count(0)
+    expect(page.get_by_role("tabpanel")).to_have_count(1)
+    expect(panel.locator("summary.vbp-live-graph-summary")).to_have_count(1)
+    assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
     current = doc.locator('[aria-current="location"]')
     expect(current).to_have_count(1)
     expect(current).to_contain_text("A sum in")
@@ -194,10 +203,29 @@ def test_widget_graph(page):
     assert run("ide.lastTarget.range.line") == 43
     assert not proof.evaluate("el => el.open")
     proof.get_by_text("Proof", exact=True).click()
+    before = run("ide.requests")
     run("ide.label = 'other'; ide.move(24)")
+    assert run("ide.requests") == before
     expect(proof).to_have_attribute("open", "")
     expect(proof).to_have_attribute("aria-current", "location")
+    preview_tab.press("ArrowLeft")
+    expect(graph_tab).to_be_focused()
     expect(chip).to_contain_text("other")
+    graph_tab.press("ArrowRight")
+    expect(preview_tab).to_be_focused()
+    expect(graph).to_have_count(0)
+    preview_tab.press("End")
+    expect(graph).to_be_visible()
+    graph_tab.press("Home")
+    expect(preview_tab).to_be_focused()
+    graph_tab.click()
+    before = run("ide.jumps")
+    graph.click()
+    expect(preview_tab).to_have_attribute("aria-selected", "true")
+    expect(doc.locator(".vbp-card-statement")).to_be_focused()
+    expect(proof).to_have_attribute("open", "")
+    assert run("ide.jumps") == before + 1
+    assert run("ide.lastTarget.range.start.line") == 22
     assert run("[ide.documents, ide.previewBundles]") == [1, 1]
 
     doc.focus()
@@ -242,6 +270,52 @@ def test_widget_graph(page):
     expect(proof).to_have_attribute("aria-current", "location")
     expect(page.locator(".vbp-checking")).to_have_count(0)
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
-    run("ide.enabled = false; ide.move(27)")
+
+    # A cursor move on Graph must scroll the newly visible document on return.
+    graph_tab.click()
+    run("ide.move(28)")
+    preview_tab.click()
+    expect(current).to_have_text("Included chapter")
+    assert current.evaluate("""el => {
+      const bounds = el.getBoundingClientRect();
+      const panel = el.closest(".vbp-document-body").getBoundingClientRect();
+      return bounds.top >= panel.top && bounds.bottom <= panel.bottom;
+    }""")
+    before = run("[ide.documents, ide.requests]")
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(doc).not_to_be_visible()
+    run("ide.move(24)")
+    assert run("[ide.documents, ide.requests]") == before
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(doc).to_be_visible()
+    expect(proof).to_have_attribute("open", "")
+
+    # Remote navigation must stay on Graph, even with a matching label here.
+    run("ide.linkUri = 'file:///Other.lean'; ide.label = 'external'; ide.move(27)")
+    graph_tab.click()
+    expect(chip).to_contain_text("external")
+    graph.click()
+    assert run("ide.lastTarget.uri") == "file:///Other.lean"
+    expect(graph_tab).to_have_attribute("aria-selected", "true")
+    run("ide.linkUri = null; ide.linkLine = 10; ide.label = 'before'; ide.move(26)")
+    expect(chip).to_contain_text("before")
+    graph.click()
+    assert run("ide.lastTarget.range.start.line") == 10
+    expect(graph_tab).to_have_attribute("aria-selected", "true")
+    run("ide.holdDocument = false; ide.restart()")
+    expect(graph_tab).to_have_attribute("aria-selected", "true")
+    expect(graph).to_be_visible()
+    run("ide.empty = true; ide.warningOnly = true; ide.change(9)")
+    run("ide.progress(9, [])")
+    expect(panel.get_by_text("sample warning")).to_be_visible()
+    expect(graph).to_have_count(0)
+    run("ide.warningOnly = false; ide.change(10)")
+    run("ide.progress(10, [])")
+    expect(page.get_by_role("tablist")).to_have_count(0)
+    expect(doc).to_be_visible()
+    panel.locator(".vbp-live-graph-summary").click()
+    run("ide.manual = false; ide.restart()")
+    expect(panel).to_have_count(0)
+    run("ide.enabled = false; ide.move(28)")
     expect(doc).to_have_count(0)
     expect(panel).to_have_count(0)

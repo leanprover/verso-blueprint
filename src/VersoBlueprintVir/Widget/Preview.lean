@@ -120,7 +120,6 @@ def decodeDocument (data : Document) : RuntimeM Js.Any :=
 
 private def documentCss := r#"
 .vbp-document { margin-block:.45rem .8rem; overflow-wrap:anywhere; }
-.vbp-document > summary { cursor:pointer; font-weight:600; }
 .vbp-document-body {
   max-height:52vh; overflow:auto; resize:vertical; min-height:6rem;
   padding:.35rem .55rem; margin-block:.35rem;
