@@ -34,7 +34,9 @@ def test_widget_graph(page):
     assert run("[ide.requests, ide.bundles]") == [0, 0]
     run("ide.enabled = true; ide.move(1)")
     expect(graph).to_have_text("graph 1")
-    expect(panel.locator(".vbp-live-graph-summary")).to_contain_text("3 / 10 nodes")
+    summary = panel.locator(".vbp-live-graph-summary")
+    expect(summary).to_have_text("Blueprint (3 / 10 nodes)")
+    expect(summary).to_have_accessible_name("Blueprint (3 / 10 nodes)")
     expect(page.get_by_role("radiogroup")).to_have_count(0)
     legend = page.locator(".vbp-live-graph-legend")
     legend.locator("summary").click()
@@ -84,6 +86,7 @@ def test_widget_graph(page):
 
     panel.locator(".vbp-live-graph-summary").click()
     expect(graph).to_have_count(0)
+    expect(summary).to_have_accessible_name("Blueprint")
     run("ide.change(3)")
     run("ide.progress(3, [])")
     assert run("ide.requests") == 3
@@ -366,6 +369,7 @@ def test_saved_graph_and_cold_link(page):
     run("ide.holdDocument = true; ide.resumeDocument = null")
     graph.click()
     expect(panel.get_by_text("Opening preview…")).to_be_visible()
+    expect(panel.locator(".vbp-live-graph-summary")).to_have_accessible_name("Blueprint (3 / 10 nodes)")
     run("ide.move(26)")
     run("ide.holdDocument = false; ide.resumeDocument()")
     expect(panel.get_by_text("Opening preview…")).to_have_count(0)

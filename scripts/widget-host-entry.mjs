@@ -552,6 +552,8 @@ function BlueprintPanel(props) {
   }
   const checking = open && (state.processing || (showGraph && graph.stale) ||
     (showPreview && reply.view && reply.view.docVersion !== version));
+  // Keep the node count in the disclosure name, separate from live progress.
+  const summary = open && showGraph && graph.count ? "Blueprint (" + graph.count + ")" : "Blueprint";
   // The document stays mounted to preserve proof folds and selection.
   // Graphviz must only measure a visible container.
   return e("details", { className: "vbp-live-graph-panel", open,
@@ -560,8 +562,7 @@ function BlueprintPanel(props) {
       if (event.target === event.currentTarget) setDisclosure(event.target.open ? "open" : "closed");
     },
   },
-    e("summary", { className: "vbp-live-graph-summary", "aria-label": "Blueprint" }, "Blueprint",
-      open && showGraph && graph.count ? " (" + graph.count + ")" : "",
+    e("summary", { className: "vbp-live-graph-summary", "aria-label": summary }, summary,
       e(Status, { message: checking ? "Checking…" : target && !showPreview ? "Opening preview…" : "" })),
     e("style", null, panelCss),
     hasChoice && e(ViewSelector, { selected: mode, select: next => { setPending(null); select(next); } }),
