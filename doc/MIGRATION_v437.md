@@ -397,3 +397,11 @@ const locator = row?.kind === "snippet" ? row.fields.locator : undefined;
 For groups, retain `missing` and `renderError` rows in display order. Use the
 complete HTML preview when the array is empty. The [manifest API](API.md)
 describes the tagged options, including the origin link's literal `href?` key.
+
+## Cached declaration panels
+
+Regenerate the site with `lake exe vbp build` and deploy its HTML cache,
+manifest and browser modules together. Custom grafts that rewrote badge
+markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
+Custom browser clients can call `resolvePreview` for code-only groups. See
+the [cache lookup rules](API.md#lean-graft-and-render-apis) for direct readers.

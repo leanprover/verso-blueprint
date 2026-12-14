@@ -1293,6 +1293,15 @@ client-facing node lists, use `PreviewManifest.File.nodes` or `vbp query labels`
 A bodyless occurrence has a node row even when it supplies no preview resource. Code
 panels can reuse `HtmlCache.File.codeHtmlBodies`.
 
+A declaration can have different badges or source links in two blocks. The
+HTML cache entry for a block may carry `codeOverrides`, an array of
+`[codeKey, html]` pairs for just the panels whose presentation differs.
+The graft and preview APIs select these fragments automatically. Custom
+renderers should walk `leanCodePreviewKeys` in order, require the matching
+canonical fragments and substitute any override from the selected block.
+Keep the cache's hover table with its fragments. A missing snippet chunk
+does not prevent rendering the complete cached group.
+
 `renderNodeFromManifestCache` has three diagnostic branches that custom
 interfaces can keep or override with `ManifestRenderConfig.renderMissingNode`:
 missing manifest, missing manifest entry for the normalized node key, and

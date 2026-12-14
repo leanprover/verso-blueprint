@@ -872,7 +872,17 @@ def test_code_only_preview_popup_keeps_the_whole_group(
                 group["declPopupItems"][1]["fields"]["locator"]["recordKey"] = "MissingRecord"
                 route.fulfill(json=manifest)
 
+            def mark_occurrence(route):
+                cache = route.fetch().json()
+                entries = {entry["key"]: entry for entry in cache["entries"]}
+                key = "Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
+                entries["panel_docstring_target--statement"]["codeOverrides"] = [
+                    [key, f'<div data-test-facet="second">{entries[key]["html"]}</div>']
+                ]
+                route.fulfill(json=cache)
+
             page.route("**/blueprint-manifest.json", break_second_record)
+            page.route("**/blueprint-html-cache.json", mark_occurrence)
 
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]').first
         trigger.scroll_into_view_if_needed()
@@ -891,6 +901,9 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         tokens = panel.locator('code.hl.lean .token[data-verso-token="true"]')
         if missing_second_record:
             expect(tokens).to_have_count(0)
+            expect(panel.locator('[data-test-facet="second"] [data-decl]')).to_have_attribute(
+                "data-decl", "PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
+            )
         else:
             expect(tokens.first).to_be_visible()
         assert any("/snippets/" in u for u in requests), requests

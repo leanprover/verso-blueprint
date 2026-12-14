@@ -192,19 +192,12 @@ Work through these changes independently, starting with keyboard access.
   the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator
   to a loaded snippet before rendering the same row type. See the
   [manifest API](API.md) and [migration guide](MIGRATION_v437.md).
-- [ ] **Cache-backed grafts.** Retire `replaceExternalDeclHeaderBadge` in
-  `Graft.Render`. Give the graft context a revision-checked snippet lookup
-  and a destination hover table. Walk `leanCodePreviewKeys` in order. For
-  each external entry, use its snippet locator for content and the graft
-  facet's matching external reference for status and source provenance.
-  Pass that reference and lookup to the shared static row renderer. Keep
-  cached HTML for prose and inline fragments, including in mixed groups.
-  Also retire `applyOccurrenceExternalDeclOverride` in the browser by
-  emitting occurrence-specific cached fragments where overrides are needed.
-  The fallback must work even when a chunk fails or React cannot load.
-  Preserve diagnostics for missing resources and explicit capture errors.
-  Test one declaration in two documents with different badges, source links
-  and hover tables, including an unavailable chunk and an adopted docstring.
+- [x] **Cache-backed grafts.** Resolve declaration occurrences while the
+  producer has the snippets and the cache's hover table. Share canonical
+  panels and emit a [facet-specific fragment](API.md#lean-graft-and-render-apis)
+  only for a different badge, source, diagnostic or adopted docstring.
+  Grafts and browser fallback use these opaque fragments in manifest order,
+  including when React or a chunk is unavailable.
 - [ ] **Producer organization.** Separate capture, dense export validation,
   packing, codecs and static HTML as those areas change. Share an effectful
   traversal of code indices and deterministic chunk partitioning and emission.

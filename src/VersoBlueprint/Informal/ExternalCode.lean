@@ -356,20 +356,21 @@ def renderPreviewHtml
     renderExternalDeclList <| renderExternalDeclRows lookupSnippet linkedDecls adoptedDocstring?
 
 /--
-Render the canonical hover-preview body for external Lean code references into
+Render external Lean code references into
 the generated HTML-cache hover table.
 
 Unlike `renderPreviewHtml`, this registers highlighted-code hovers directly in
 `hoverState` so generated cache entries carry normal `data-verso-hover` attributes
 and the payloads live in `HtmlCache.hoverDocs`, matching other cached Lean fragments.
-An entry is shared by every block that attaches the declaration, so it keeps the
-docstring even where a block adopted it.
+Canonical entries retain the docstring. A facet that shows it as prose can
+request a separate panel with the adoption note.
 -/
 def renderPreviewHtmlWithCacheHovers
     (externalDecls : Array Data.ExternalRef)
     (hoverState : Verso.Code.Hover.State Output.Html)
     (lookupSnippet : DeclSnippetLookup)
-    (getDeclHref : Name → Option String := fun _ => none) :
+    (getDeclHref : Name → Option String := fun _ => none)
+    (adoptedDocstring? : Option Name := none) :
     Output.Html × Verso.Code.Hover.State Output.Html :=
   if externalDecls.isEmpty then
     (.empty, hoverState)
@@ -377,7 +378,7 @@ def renderPreviewHtmlWithCacheHovers
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref (fun _ => #[]))
     let (rows, hoverState) :=
       (renderExternalDeclRowsWith (m := ExternalDeclCacheHoverRender) lookupSnippet
-        renderWithHovers linkedDecls).run hoverState
+        renderWithHovers linkedDecls adoptedDocstring?).run hoverState
     (renderExternalDeclList rows, hoverState)
 
 /--
