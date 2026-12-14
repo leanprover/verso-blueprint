@@ -107,8 +107,8 @@ def test_vir_selector_is_lazy_shared_and_disposed(page, vir_client_site):
         const { resolveBlueprintPreview } = await import('./-verso-data/Commands/preview-runtime-render.mjs');
         const native = {key: 'native--statement', label: 'native', targetKind: 'block', defaultPreview: true};
         window.renderNative = () => resolveBlueprintPreview(native.key, {
-            dataApi: {loadManifestEntry: async () => native,
-                loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'})},
+            loadManifestEntry: async () => native,
+            loadHtmlCacheEntry: async () => ({html: '<p>Native body</p>'}),
         });
         return (await window.renderNative()).html;
     }""")
@@ -884,7 +884,7 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
                 calls.push(url);
                 return url.endsWith('manifest.json') ? manifest : cache;
             }});
-            const {ok, reason, html, diagnosticHtml} = await resolveBlueprintPreview('parent', {dataApi: preview});
+            const {ok, reason, html, diagnosticHtml} = await resolveBlueprintPreview('parent', preview);
             return {ok, reason, html, diagnosticHtml, calls: calls.length};
         }
         return {
@@ -918,3 +918,43 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
         assert not failure["ok"] and not failure["html"], case
         assert failure["reason"] == reason, case
         assert detail in failure["diagnosticHtml"], case
+
+
+def test_page_ui_claims_one_site_until_disposed(page, vir_client_site):
+    page.goto(f"{vir_client_site}/client.json")
+    result = page.evaluate("""async () => {
+        const {createPagePreview} = await import('./-verso-data/Commands/preview-runtime-api.mjs');
+        const {startPageUi, disposePageUi} = await import('./-verso-data/Commands/page-ui-vir.mjs');
+        const root = document.createElement('div');
+        root.dataset.bpTemplatePreviewRoot = '';
+        root.dataset.bpTemplatePreviewTriggerSelector = 'button';
+        root.appendChild(document.createElement('button'));
+        document.body.appendChild(root);
+        const first = createPagePreview();
+        const second = createPagePreview();
+        const bound = () => root.hasAttribute('data-bp-template-preview-bound');
+        const refused = async action => {
+            try { await action(); return false; }
+            catch (error) { return error.message.includes('another preview context'); }
+        };
+        const before = bound();
+        startPageUi(first);
+        const after = bound();
+        const lazy = await refused(second.mountPageUi);
+        const mounting = first.mountPageUi();
+        const pending = await refused(second.mountPageUi);
+        const controller = await mounting;
+        const shared = controller === await first.mountPageUi();
+        const mounted = await refused(second.mountPageUi);
+        const surface = await refused(() => second.createPreviewPanel({}));
+        disposePageUi();
+        const replacement = await second.mountPageUi();
+        const stale = await refused(() => first.hidePreviewSurfaces(document));
+        disposePageUi();
+        return {before, after, lazy, pending, shared, mounted, surface, stale,
+                replaced: !!replacement && replacement !== controller};
+    }""")
+    assert result == {
+        "before": False, "after": True, "lazy": True, "pending": True, "shared": True,
+        "mounted": True, "surface": True, "stale": True, "replaced": True,
+    }

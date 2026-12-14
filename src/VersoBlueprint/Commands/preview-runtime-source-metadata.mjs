@@ -1,5 +1,4 @@
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
-import { requireBlueprintDataApi } from "./preview-runtime-base.mjs";
 
 const EMPTY_PROBE = { isObject: false, key: "", hasMarker: false, sourceDocIds: [] };
 const EMPTY_PROBED = { probe: EMPTY_PROBE, slots: [] };
@@ -67,8 +66,7 @@ function snapshotSourceInput(source) {
 
 // Lean owns entry selection and reference normalization. The host owns fetching
 // and reattaches original objects; it never exposes serialized entry/span clones.
-export async function resolveSourceMetadata(source, options) {
-  const opts = options && typeof options === "object" ? options : {};
+export async function resolveSourceMetadata(source, dataApi) {
   // Capture input probes, source slots, and host references once before any async boundary.
   const snapshot = snapshotSourceInput(source);
   const { program, entries } = await getBlueprintProgram();
@@ -89,7 +87,7 @@ export async function resolveSourceMetadata(source, options) {
   let fetchedEntry = null;
   let resolvedSlots = [];
   if (result.reason === "manifest-entry-missing") {
-    fetchedEntry = await requireBlueprintDataApi(opts).loadManifestEntry(result.key, opts);
+    fetchedEntry = await dataApi.loadManifestEntry(result.key);
     if (fetchedEntry) {
       const resolvedProbed = probeEntry(fetchedEntry);
       resolvedSlots = resolvedProbed.slots;
@@ -114,10 +112,9 @@ export async function resolveSourceMetadata(source, options) {
   if (capturedSlots.length !== result.documentIds.length) {
     throw new Error("Source reference count mismatch");
   }
-  const dataApi = requireBlueprintDataApi(opts);
   const documents = new Map();
   const ids = [...new Set(result.documentIds.filter(Boolean))];
-  await Promise.all(ids.map(async id => documents.set(id, await dataApi.loadSourceDocument(id, opts))));
+  await Promise.all(ids.map(async id => documents.set(id, await dataApi.loadSourceDocument(id))));
   return {
     ...resolved,
     sources: result.documentIds.map((documentId, index) => {

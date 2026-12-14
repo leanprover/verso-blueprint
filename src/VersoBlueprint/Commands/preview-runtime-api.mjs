@@ -2,8 +2,8 @@ import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
 import { resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
 import {
+  assertPageOwner,
   bindAnchoredPopoverViaVir,
-  bindTemplatePreviewDescriptorsViaVir,
   createPreviewPanelViaVir,
   createPreviewSurfaceViaVir,
   hidePreviewSurfacesViaVir,
@@ -11,24 +11,25 @@ import {
   ensurePageUiMounted
 } from "./page-ui-vir.mjs";
 
+// Constructing a site only prepares its stores. Document operations belong to
+// the site selected by startPageUi (or the first explicit mount).
 export function createPagePreview(options = {}) {
   const dataApi = createBlueprintDataApi(options);
-  const context = Object.freeze({ ...options, dataApi });
-  if (typeof document !== "undefined") {
-    const bind = () => bindTemplatePreviewDescriptorsViaVir(document);
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind, { once: true });
-    else bind();
-  }
-  return Object.freeze({
+  const onPage = fn => (...args) => {
+    assertPageOwner(preview);
+    return fn(...args);
+  };
+  const preview = Object.freeze({
     dataApi,
-    hydrate: (root, opts) => hydrateRenderedPreview(root, { ...context, ...opts, dataApi }),
-    createPreviewSurface: createPreviewSurfaceViaVir,
-    registerPreviewHydrator: registerPreviewHydrator,
-    createPreviewPanel: createPreviewPanelViaVir,
-    resolvePreviewHtml: key => resolvePreviewHtml(key, context),
-    bindAnchoredPopover: bindAnchoredPopoverViaVir,
-    placeAnchoredPanel: placeAnchoredPanelViaVir,
-    hidePreviewSurfaces: hidePreviewSurfacesViaVir,
-    mountPageUi: () => ensurePageUiMounted(context)
+    resolvePreviewHtml: key => resolvePreviewHtml(key, dataApi),
+    mountPageUi: () => ensurePageUiMounted(preview),
+    hydrate: onPage((root, opts) => hydrateRenderedPreview(root, { ...opts, dataApi })),
+    registerPreviewHydrator: onPage(registerPreviewHydrator),
+    createPreviewSurface: onPage(createPreviewSurfaceViaVir),
+    createPreviewPanel: onPage(createPreviewPanelViaVir),
+    bindAnchoredPopover: onPage(bindAnchoredPopoverViaVir),
+    placeAnchoredPanel: onPage(placeAnchoredPanelViaVir),
+    hidePreviewSurfaces: onPage(hidePreviewSurfacesViaVir)
   });
+  return preview;
 }

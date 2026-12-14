@@ -288,8 +288,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       resolveCodeGroup,
       dataUrl,
       fetchJson: fetchData,
-      readManifestStatus: () => readStatus(manifestStore),
-      readHtmlCacheStatus: () => readStatus(htmlStore),
+      readManifestStatus: () => ({ ...readStatus(manifestStore) }),
+      readHtmlCacheStatus: () => ({ ...readStatus(htmlStore) }),
       readHtmlCacheTexPrelude,
       readManifestTexPrelude,
       manifestDiagnosticHtml,
@@ -300,7 +300,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       resolveDeclaration,
       loadManifestEntry: key => loadEntry(manifestStore, key),
       loadHtmlCacheEntry: key => loadEntry(htmlStore, key),
-      resolveSourceMetadata: source => resolveSourceMetadata(source, {dataApi})
+      resolveSourceMetadata: source => resolveSourceMetadata(source, dataApi)
     });
     return dataApi;
   }

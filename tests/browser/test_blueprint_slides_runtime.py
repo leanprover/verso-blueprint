@@ -620,3 +620,42 @@ class TestBlueprintSlidesRuntime:
         )
 
         assert_no_runtime_errors(errors)
+
+
+def test_slide_hydration_propagates_graph_mount_failure(slides_server, page: Page):
+    """Awaited hydration rejects. Reveal callbacks report failures locally."""
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("**/empty.html", lambda route: route.fulfill(
+        content_type="text/html", body="<!doctype html><body></body>",
+    ))
+    page.goto(f"{slides_server}/empty.html")
+    with page.expect_console_message(lambda msg: "Blueprint slide hydration failed" in msg.text) as logged:
+        result = page.evaluate("""async () => {
+            const {start} = await import('./-verso-data/Slides/blueprint-slides.mjs');
+            const events = {};
+            window.Reveal = {on(name, callback) { events[name] = callback; }};
+            window.d3 = {select: () => ({graphviz() {}})};
+            const graph = document.createElement('div');
+            graph.className = 'bp_graph_fullwidth';
+            let rejectMount;
+            const runtime = start({
+                hydrate() {}, registerPreviewHydrator() {},
+                mountPageUi() { return new Promise((_, reject) => { rejectMount = reject; }); }
+            });
+            let state = 'pending';
+            const done = runtime.hydrate(graph).then(() => { state = 'done'; },
+                                                    error => { state = error.message; });
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const before = state;
+            rejectMount(new Error('explicit mount failed'));
+            await done;
+            events.ready({currentSlide: graph});
+            await new Promise(resolve => setTimeout(resolve, 0));
+            rejectMount(new Error('event mount failed'));
+            return {before, after: state};
+        }""")
+    assert logged.value.type == "error"
+    assert logged.value.args[1].evaluate("error => error.message") == "event mount failed"
+    assert result == {"before": "pending", "after": "explicit mount failed"}
+    assert not errors

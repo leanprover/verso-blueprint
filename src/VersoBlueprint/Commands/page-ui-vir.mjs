@@ -10,6 +10,7 @@ import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
 // interaction (or explicit ready call), and delegates `pagehide` teardown to
 // `blueprint-vir-client.mjs` so controllers always dispose before `program.dispose()`.
 
+let pageOwner = null;
 let mountPromise = null;
 let mountGeneration = 0;
 let mountedController = null;
@@ -105,7 +106,7 @@ function buildHostBridge(preview, expectedGen) {
     },
     resolveLabel: dataApi.resolveLabel,
     resolvePreview(key) {
-      return resolveBlueprintPreview(key, preview);
+      return resolveBlueprintPreview(key, dataApi);
     },
     async loadDeclSnippetChunk(locator) {
       const result = await declSnippetCache.load(locator, {
@@ -134,10 +135,10 @@ function buildHostBridge(preview, expectedGen) {
       return resolveMathComponentForPrelude(preview, explicitPrelude);
     },
     renderHtmlInto(target, html, opts) {
-      renderHtmlInto(target, html, { ...preview, ...opts, dataApi });
+      renderHtmlInto(target, html, { ...opts, dataApi });
     },
     hydrate(root, opts) {
-      hydrateRenderedPreview(root, { ...preview, ...opts, dataApi });
+      hydrateRenderedPreview(root, { ...opts, dataApi });
     }
   };
 }
@@ -148,7 +149,20 @@ export function currentPageUi() {
     : null;
 }
 
+export function assertPageOwner(preview) {
+  if (!preview?.dataApi || pageOwner !== preview) {
+    throw new Error("Blueprint document belongs to another preview context or has been disposed");
+  }
+}
+
+function claimPage(preview) {
+  if (!preview?.dataApi) throw new Error("Missing Blueprint page context");
+  if (pageOwner) assertPageOwner(preview);
+  else pageOwner = preview;
+}
+
 export async function ensurePageUiMounted(preview) {
+  claimPage(preview);
   if (mountedController) return mountedController;
   if (!mountPromise) {
     const gen = mountGeneration;
@@ -156,15 +170,13 @@ export async function ensurePageUiMounted(preview) {
     mountPromise = (async () => {
       const ready = await getBlueprintProgram();
       if (gen !== mountGeneration) return null;
-      if (cleanupBootstrap) {
-        cleanupBootstrap();
-        cleanupBootstrap = null;
-      }
-      mountedProgram = ready.program;
       mountedController = ready.program.call(
         "VersoBlueprint.PageUi.mountPage",
         buildHostBridge(preview, gen)
       );
+      mountedProgram = ready.program;
+      cleanupBootstrap?.();
+      cleanupBootstrap = null;
       return mountedController;
     })().catch(error => {
       if (gen === mountGeneration) mountPromise = null;
@@ -207,8 +219,8 @@ setTemplatePreviewDescriptorBinder(bindTemplatePreviewDescriptorsViaVir);
 
 function installLazyBootstrap(preview) {
   if (typeof document === "undefined" || !(document.body instanceof Element)) return;
+  bindTemplatePreviewDescriptorsViaVir(document);
   document.body.setAttribute("data-bp-inline-preview-bound", "1");
-  bindPageLifecycle();
   openHashDetails();
   if (bootstrapBound || mountedController) return;
   bootstrapBound = true;
@@ -297,8 +309,13 @@ function installLazyBootstrap(preview) {
 
 export function startPageUi(preview) {
   if (typeof document === "undefined") return;
+  claimPage(preview);
+  bindPageLifecycle();
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => installLazyBootstrap(preview), { once: true });
+    const generation = mountGeneration;
+    document.addEventListener("DOMContentLoaded", () => {
+      if (generation === mountGeneration) installLazyBootstrap(preview);
+    }, { once: true });
   } else {
     installLazyBootstrap(preview);
   }
@@ -306,6 +323,7 @@ export function startPageUi(preview) {
 
 export function disposePageUi() {
   mountGeneration += 1;
+  pageOwner = null;
   mountPromise = null;
   if (unregisterBeforeDispose) {
     const unregister = unregisterBeforeDispose;

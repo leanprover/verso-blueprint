@@ -142,9 +142,9 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertNotIn("function blueprintGraphApi()", data)
         self.assertNotIn("function callBlueprintGraphCore(name, args, fallback)", data)
         self.assertNotIn("function callRuntimeGraphCore(name, args, fallback)", common)
-        self.assertIn("async function resolveBlueprintPreview(previewKey, options)", render)
+        self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
         self.assertIn("function renderHtmlInto(target, html, options)", render)
-        self.assertIn("async function resolveSourceMetadata(source, options)", source_metadata)
+        self.assertIn("async function resolveSourceMetadata(source, dataApi)", source_metadata)
         self.assertNotIn("function renderSourceMetadataInto", source_metadata)
         self.assertNotIn("function sourceMetadataHtml", source_metadata)
         self.assertNotIn("function sourceMetadataHtml(result, options)", render)
@@ -153,7 +153,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
-        self.assertIn("async function resolvePreviewHtml(previewKey, options)", render)
+        self.assertIn("async function resolvePreviewHtml(previewKey, dataApi)", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)
@@ -176,7 +176,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         for helper in (
             "function loadBlueprintStoreForApi(store, options)",
             "function previewKey(label, facet)",
-            "async function resolveBlueprintPreview(previewKey, options)",
+            "async function resolveBlueprintPreview(previewKey, dataApi)",
             "function renderBlueprintMath(root)",
             "function createPreviewSurface(options)",
             "function bindTemplatePreview(options)",

@@ -5,4 +5,6 @@ import { startPageUi } from "./Commands/page-ui-vir.mjs";
 // The ESM instance owns one site context for both Manual pages and slides.
 export const blueprintPageRuntime = createPagePreview({ dataBaseUrl: import.meta.url });
 startPageUi(blueprintPageRuntime);
-startGraphRuntime(blueprintPageRuntime);
+startGraphRuntime(blueprintPageRuntime).catch(error => {
+  console.error("Blueprint graph initialization failed", error);
+});

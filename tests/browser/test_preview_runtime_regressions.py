@@ -764,8 +764,8 @@ class TestPreviewRuntimeRegressions:
         previews = page.evaluate(
             preview_store_script(
                 """
-                const statement = await resolveBlueprintPreview("preview_facets--statement", api);
-                const proof = await resolveBlueprintPreview("preview_facets--proof", api);
+                const statement = await resolveBlueprintPreview("preview_facets--statement", api.dataApi);
+                const proof = await resolveBlueprintPreview("preview_facets--proof", api.dataApi);
                 return {
                     statement: {
                         ok: statement.ok,
@@ -1666,10 +1666,10 @@ class TestPreviewRuntimeRegressions:
                     trigger instanceof Element
                         ? (trigger.getAttribute("data-bp-preview-key") || "").trim()
                         : "";
-                const first = await resolveBlueprintPreview(previewKey, api);
+                const first = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
                 const firstHtml = first.diagnosticHtml;
-                const second = await resolveBlueprintPreview(previewKey, api);
+                const second = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterSecond = api.dataApi.readHtmlCacheStatus();
                 return {
                     previewKey: previewKey,
@@ -1773,8 +1773,8 @@ class TestPreviewRuntimeRegressions:
                     }
                 });
                 const key = "externalMarkup:semantic_only_external";
-                const resolved = await resolveBlueprintPreview(key, {dataApi: preview});
-                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", {dataApi: preview});
+                const resolved = await resolveBlueprintPreview(key, preview);
+                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", preview);
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });

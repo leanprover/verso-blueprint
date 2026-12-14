@@ -79,9 +79,15 @@ source-location objects without cloning.
 Each page context captures its base URL and fetch provider once. A slide deck
 imports the same page module. Concurrent readers share the in-flight request
 for each file, and a failed fetch or decode leaves that file available for
-retry. To read a different site, create a fresh context. Treat the returned
-entries as immutable. The generator and deployment must still publish the
-manifest, HTML cache and program resources from the same build.
+retry. Creating a context has no DOM effects. Separate contexts can read
+independent sites, but exactly one owns the document UI. Page startup or an
+explicit mount claims it before any asynchronous work. Dispose the old UI
+before mounting another site. Treat the returned entries as immutable.
+Publish the manifest, HTML cache and program resources from the same build.
+
+Awaiting `VersoBlueprint.slides.hydrate(root)` waits for graph initialization.
+A failed mount rejects that promise. Startup and Reveal callbacks report
+failures to the console because the event dispatcher does not await them.
 
 The browser checks the indexes needed for preview selection. Lean owns
 assessment and realization decoding. Use `lake exe vbp check` to validate a
