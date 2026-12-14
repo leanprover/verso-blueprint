@@ -841,23 +841,29 @@ def test_layers_show_once_per_node(named_site, page: Page):
     expect(page.locator(".bp_code_panel", has_text="insertionSort_perm")).to_have_count(1)
 
 
-def test_linked_lean_mark_follows_its_link(named_site, page: Page):
-    """A Lean mark that links to the card's own code follows the link when clicked, before
-    and after the page program mounts, instead of pinning its preview."""
+def test_linked_lean_mark_opens_its_popup(named_site, page: Page):
+    """The heading's Lean mark is the card's menu: a click or Enter pins its popup even
+    when it links to the card's code, before and after the page program mounts. A
+    modified click still opens the link."""
     errors = record_runtime_errors(page)
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     mark = page.locator('.bp_wrapper[title="realization_sort_perm"] .bp_extra_slot_code a.bp_code_link')
-    href = mark.get_attribute("href")
-    assert href and "#" in href, href
-    fragment = href.split("#", 1)[1]
+    url = page.url
     mark.click()
-    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
-    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
-    expect(page.locator('.bp_layer[data-bp-layer="rocq"] pre').first).to_contain_text("Fixpoint insert")
-    mark.click()
-    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
+    pinned = page.locator(".bp_code_summary_preview_panel").filter(visible=True)
+    expect(pinned.locator(".bp_preview_panel_close")).to_be_focused()
+    assert page.url == url
+    page.keyboard.press("Escape")
+    expect(mark).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(pinned.locator(".bp_preview_panel_close")).to_be_focused()
+    assert page.url == url
+    page.keyboard.press("Escape")
+    with page.context.expect_page() as opened:
+        mark.click(modifiers=["Control"])
+    assert "#" in opened.value.url, opened.value.url
+    assert page.url == url
     assert_no_runtime_errors(errors)
-
 
 def test_layer_address_does_not_overwrite_later_navigation(named_site, page: Page):
     """A layer address fills its layer once the program mounts, without taking back the
@@ -895,13 +901,13 @@ def test_document_retries_after_a_failed_load(named_site, page: Page):
             route.continue_()
 
     page.route("**/-verso-data/documents/**", fail_once)
-    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
     layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
     rocq = layers.locator('.bp_layer[data-bp-layer="rocq"] pre')
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
     expect(rocq).to_contain_text("could not be loaded")
-    layers.locator(".bp_layer_choice", has_text="Lean").click()
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    page.evaluate("location.hash = 'bp-view=realization_sort_perm/lean'")
+    expect(layers.locator('input[value="lean"]')).to_be_checked()
+    page.evaluate("location.hash = 'bp-view=realization_sort_perm/rocq'")
     expect(rocq).to_contain_text("Fixpoint insert")
     assert_no_runtime_errors(errors)
 
@@ -984,10 +990,16 @@ def test_last_layer_choice_before_mount_names_the_url(named_site, page: Page):
     page.route("**/-verso-data/vir/**", lambda route: held.append(route) if hold["on"] else route.continue_())
     page.goto(f"{named_site('visual_inspection')}/Realizations/")
     layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+
+    def choose(language):
+        # The radios are hidden; a choice checks one and fires `change`.
+        layers.locator(f'input[value="{language}"]').evaluate(
+            "e => { e.checked = true; e.dispatchEvent(new Event('change', { bubbles: true })); }")
+
+    choose("rocq")
     page.evaluate("history.replaceState(null, '', location.pathname + '#later')")
-    layers.locator(".bp_layer_choice", has_text="Lean").click()
-    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    choose("lean")
+    choose("rocq")
     page.wait_for_function("() => true")
     assert held, "the page program was not requested before the switches"
     hold["on"] = False
