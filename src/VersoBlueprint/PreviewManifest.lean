@@ -2003,7 +2003,8 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
       return (field.name, ← popupWireSchema field.type)
     let schema := requiredObjectSchema fields
     if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
-      modify fun st => { st with defs := st.defs.push (name.toString, schema) }
+      unless (← get).seen.contains name do
+        modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
       return jsonSchemaRef name
     return schema
   | .customInductive name _ constructors =>
@@ -2705,7 +2706,6 @@ private def leanCodePreviewManifestEntry
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
   let entry := panel.preview
-  let resolvedFacts := resolveManifestCodeRenderErrors state panel.facts
   {
     key
     targetKind :=
@@ -2721,13 +2721,13 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := resolvedFacts.nonempty?
+    codeData := panel.facts.nonempty?
     declPopupItems :=
       match entry.source with
       | .inlineBlocks .. => #[]
       | .externalDecl decl =>
         let effectiveDecl :=
-          (resolvedFacts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+          (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
         #[declPopupItemOfRef state effectiveDecl]
   }
 

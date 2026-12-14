@@ -21,19 +21,23 @@ def declaration_trigger(page, external_markup_manifest):
         assert not errors, errors
 
 
-@pytest.mark.parametrize("failure", ["missing-host", "missing-chunk", "invalid-chunk", "invalid-row", "missing-record"])
+@pytest.mark.parametrize("failure", [
+    "missing-host", "missing-chunk", "invalid-chunk", "invalid-row", "invalid-option", "missing-record",
+])
 def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, failure):
     def invalid_row(route):
         manifest = route.fetch().json()
         entry = next(row for row in manifest["previews"] if row["key"] == key)
-        if failure == "missing-record":
+        if failure == "invalid-option":
+            entry["declPopupItems"][0]["fields"]["badge"] = {"kind": "none", "value": "unexpected"}
+        elif failure == "missing-record":
             entry["declPopupItems"][0]["fields"]["locator"]["recordKey"] = "MissingRecord"
         else:
             entry["declPopupItems"] = [{"kind": "invalid"}]
         route.fulfill(json=manifest)
 
     key = declaration_trigger.get_attribute("data-bp-preview-key")
-    if failure in ("invalid-row", "missing-record"):
+    if failure in ("invalid-row", "invalid-option", "missing-record"):
         page.route("**/blueprint-manifest.json", invalid_row)
     elif failure == "invalid-chunk":
         page.route("**/snippets/*.json", lambda route: route.fulfill(json={"records": []}))

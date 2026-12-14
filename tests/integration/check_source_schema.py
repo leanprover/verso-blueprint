@@ -96,6 +96,7 @@ def main() -> int:
         ("untagged origin link", (0, "fields", "origin", "value", "href?"), "link"),
         ("invalid missing declaration", (2, "value"), 23),
         ("invalid error message", (3, "fields", "message"), None),
+        ("extra option field", (3, "fields", "sourceHref"), {"kind": "some", "value": "#source", "extra": None}),
         ("extra option value", (4, "fields", "sourceHref"), {"kind": "none", "value": ""}),
     ]:
         invalid = deepcopy(with_rows)

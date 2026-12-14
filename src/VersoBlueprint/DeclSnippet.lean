@@ -52,7 +52,11 @@ run_elab do
     (Lean.mkConst ``DeclPopupItem)
 
 private def fromJsonSafeOption (decode : Lean.Json → Except String α) (j : Lean.Json) : Except String (Option α) := do
-  match ← j.getObjValAs? String "kind" with
+  let kind ← j.getObjValAs? String "kind"
+  -- Match the closed tagged options accepted by the VIR decoder and schema.
+  unless (← j.getObj?).all (fun key _ => key == "kind" || (kind == "some" && key == "value")) do
+    throw s!"unexpected field in json-safe Option '{kind}'"
+  match kind with
   | "none" => pure none
   | "some" => some <$> decode (← j.getObjVal? "value")
   | other => throw s!"unexpected json-safe Option kind: {other}"
