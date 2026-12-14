@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 */
 
 // Infoview owns document events, RPC sessions and navigation. The VIR program
-// renders the panel with the Graphviz and maximization components supplied here.
+// renders the graph and previews, using editor components and offline math supplied here.
 import * as React from "react";
 import {
   EditorContext, importWidgetModule, mapRpcError, useClientNotificationEffect, useEvent,
@@ -17,6 +17,7 @@ import { acquireWidget } from "./widget-runtime.mjs";
 
 const e = React.createElement;
 const cursorRPC = "Informal.Widget.BlueprintGraph.cursorInfo";
+const documentRPC = "Informal.Widget.BlueprintWidget.documentView";
 const statementRPC = "Informal.Widget.BlueprintWidget.statementView";
 const graphRPC = "Informal.Widget.BlueprintGraph.graphView";
 
@@ -81,7 +82,7 @@ function useCursor(session, uri, line, character, refresh) {
         minVersion.current = info.docVersion;
         setCursor(prev => !info.enabled ? null : {
           key, version: info.docVersion, pos: { line, character },
-          declaration: info.declaration,
+          declaration: info.declaration, manual: info.manual,
           focus: info.label ?? prev?.focus ?? null,
           svgId: info.label == null ? prev?.svgId : info.svgId,
           focusVersion: info.label == null ? prev?.focusVersion : info.docVersion,
@@ -157,27 +158,29 @@ class PanelBoundary extends React.Component {
   }
 }
 
-function RuntimePanel({ session, statement = false, pos, ...props }) {
+function RuntimePanel({ session, preview, pos, ...props }) {
   const [runtime, setRuntime] = React.useState(null);
   const [attempt, retry] = React.useReducer(n => n + 1, 0);
   React.useEffect(() => {
     const ac = new AbortController();
     setRuntime(null);
     Promise.all([
-      acquireWidget(session.current, ac.signal, statement),
-      statement ? importWidgetModule(session.current, pos, "STATEMENT_MATH_HASH") : null,
+      acquireWidget(session.current, ac.signal, Boolean(preview)),
+      preview ? importWidgetModule(session.current, pos, "PREVIEW_MATH_HASH") : null,
     ]).then(([shell, math]) => {
       if (!ac.signal.aborted) setRuntime({ shell, katex: math?.default });
     }).catch(error => {
       if (!ac.signal.aborted) setRuntime({ error: mapRpcError(error).message });
     });
     return () => ac.abort();
-  }, [attempt, statement]);
+  }, [attempt, preview]);
   if (!runtime) return null;
   if (runtime.error) return e(Failure, {
-    error: runtime.error, retry, title: statement ? "Statement Preview" : undefined,
+    error: runtime.error, retry, title: preview?.title,
   });
-  if (statement) return e(StatementPanel, { ...runtime, ...props });
+  if (preview) return e(PreviewPanel, {
+    renderer: runtime.shell[preview.kind], katex: runtime.katex, preview, pos, ...props,
+  });
   return e(runtime.shell.graphPanel, props);
 }
 
@@ -241,28 +244,148 @@ function Formula({ source, children, ...attributes }) {
   return e("span", { ...attributes, dangerouslySetInnerHTML: { __html: html } });
 }
 
-function StatementPanel({ shell, katex, view, busy, editor }) {
-  const Component = React.useMemo(() => shell.createPanel(Formula), [shell]);
-  const statement = React.useMemo(() => shell.decode(view.panel), [shell, view]);
-  function onReveal(event) {
-    if (busy) return;
+const statementPreview = { kind: "statement", title: "Statement Preview", rpc: statementRPC };
+const documentPreview = { kind: "document", title: "Document Preview", rpc: documentRPC };
+
+function comparePos(a, b) {
+  return a.line - b.line || a.character - b.character;
+}
+
+// Map a rendered descendant to its top-level Cast block, including children
+// of transparent concatenations that have no wrapper in the DOM.
+function sourceAt(sources, element, includedParts) {
+  let path = element.closest("[data-verso-block]")?.dataset.versoBlock;
+  while (path) {
+    if (sources.has(path)) return sources.get(path);
+    // Only reverse navigation falls back to the local inclusion. Its body
+    // belongs to another file and must not become part of the current marker.
+    if (includedParts?.has(path)) return sources.get(path + "-heading");
+    const cut = path.lastIndexOf("-");
+    if (cut < 0) break;
+    path = path.slice(0, cut);
+  }
+}
+
+// Cursor movement updates only the current marker and this panel's scroll
+// position. It never rebuilds the page or scrolls the enclosing Infoview.
+function DocumentPane({ view, pos, busy, checking, editor, children }) {
+  const box = React.useRef(null);
+  const sources = React.useMemo(() =>
+    new Map(view.sources.map(entry => [entry.path, entry.range])), [view]);
+  const includedParts = React.useMemo(() => new Set(view.includedParts), [view]);
+  const index = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const byRange = new Map();
+    for (const block of box.current.querySelectorAll("[data-verso-block]")) {
+      const range = sourceAt(sources, block);
+      if (!range) continue;
+      const roots = byRange.get(range) ?? [];
+      if (roots.at(-1)?.contains(block)) continue;
+      block.tabIndex = -1;
+      roots.push(block);
+      byRange.set(range, roots);
+    }
+    index.current = byRange;
+  }, [sources]);
+
+  const current = React.useMemo(() => {
+    // An edit can move the cursor before its new source map arrives.
+    if (checking) return;
+    let end;
+    for (const range of sources.values()) {
+      if (comparePos(pos, range.start) < 0) break;
+      const delta = comparePos(pos, range.end);
+      if (delta < 0) return range;
+      if (delta === 0) end = range;
+    }
+    return end;
+  }, [sources, pos.line, pos.character, checking]);
+
+  React.useLayoutEffect(() => {
+    const port = box.current;
+    const marked = index.current.get(current) ?? [];
+    for (const block of marked) block.classList.add("vbp-current");
+    if (marked.length) {
+      marked[0].setAttribute("aria-current", "location");
+      const area = port.getBoundingClientRect();
+      const bounds = marked[0].getBoundingClientRect();
+      const outside = bounds.bottom <= area.top || bounds.top >= area.bottom;
+      const clipped = bounds.top < area.top || bounds.bottom > area.bottom;
+      if (outside || (clipped && bounds.height <= area.height)) {
+        port.scrollTop += bounds.top - area.top - 10;
+      }
+    }
+    return () => {
+      marked[0]?.removeAttribute("aria-current");
+      for (const block of marked) block.classList.remove("vbp-current");
+    };
+  }, [current, sources]);
+
+  function revealSource(event) {
+    if (busy || event.target.closest("a,button,input,select,textarea,summary")) return;
+    const port = box.current;
+    const range = event.target === port ? current : sourceAt(sources, event.target, includedParts);
+    if (event.type === "keydown") {
+      if (event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const ranges = Array.from(index.current.keys());
+        const i = ranges.indexOf(range);
+        const next = event.key === "ArrowDown" ? i + 1 : (i < 0 ? ranges.length : i) - 1;
+        const block = index.current.get(ranges[next])?.[0];
+        if (block) {
+          event.preventDefault();
+          block.focus({ preventScroll: true });
+          const bounds = block.getBoundingClientRect();
+          port.scrollTop += bounds.top - port.getBoundingClientRect().top - 10;
+        }
+        return;
+      }
+      if (event.key !== "Enter") return;
+    }
+    if (range) {
+      event.preventDefault();
+      editor.revealLocation({ uri: pos.uri, range }).catch(() => {});
+    }
+  }
+  return e("details", { className: "vbp-document", open: true, "aria-busy": busy },
+    e("summary", null, "Document Preview", checking && e("span", { className: "vbp-checking" }, " · Checking…")),
+    view.warning && e("p", { role: "status" }, view.warning),
+    e("div", {
+      className: "vbp-document-body", ref: box, role: "region", "aria-label": "Document Preview",
+      title: "Double-click to reveal source. Use ↑ and ↓ to choose a block, then Enter to reveal it.",
+      "aria-keyshortcuts": "ArrowUp ArrowDown Enter",
+      onDoubleClick: revealSource, onKeyDown: revealSource, tabIndex: 0,
+    }, e("fieldset", { disabled: busy }, children)));
+}
+
+function PreviewPanel({ renderer, katex, preview, view, busy, checking, editor, pos }) {
+  const Component = React.useMemo(() => renderer.createPanel(Formula), [renderer]);
+  const data = React.useMemo(() => renderer.decode(view.panel), [renderer, view]);
+  const onReveal = React.useCallback(event => {
+    if (event.currentTarget.matches(":disabled")) return;
     const key = event.currentTarget.value;
     const target = key === "statement" ? view.source : view.targets[Number(key)];
     if (!target) return;
     const [uri, range] = target;
     editor.revealLocation({ uri, range }).catch(() => {});
-  }
-  return e(MathContext.Provider, { value: { katex, prelude: view.prelude } }, e(Component, { statement, busy, onReveal }));
+  }, [editor, view]);
+  const statementBusy = preview === statementPreview && busy;
+  const content = React.useMemo(() =>
+    e(MathContext.Provider, { value: { katex, prelude: view.prelude } },
+      e(Component, { [preview.kind]: data, busy: statementBusy, onReveal: statementBusy ? undefined : onReveal })),
+    [Component, data, preview, katex, view.prelude, statementBusy, onReveal]);
+  return preview === documentPreview ? e(DocumentPane, { view, pos, busy, checking, editor }, content) : content;
 }
 
-function StatementView({ session, editor, state, refresh, onRefresh, pos }) {
+function PreviewView({ session, editor, state, refresh, onRefresh, pos, preview }) {
   const { cursor, processing } = state;
-  const { view, error, busy } = useProjection(session, state, !processing, statementRPC, {},
-    [cursor.declaration, cursor.focus, refresh]);
-  if (error) return e(Failure, { error, retry: onRefresh, title: "Statement Preview" });
+  const identity = preview === documentPreview ? [refresh] : [cursor.declaration, cursor.focus, refresh];
+  const { view, error, busy } = useProjection(session, state, !processing, preview.rpc, {}, identity);
+  if (error) return e(Failure, { error, retry: onRefresh, title: preview.title });
   if (!view?.panel) return null;
-  return e(PanelBoundary, { title: "Statement Preview" },
-    e(RuntimePanel, { session, statement: true, editor, view, busy, pos }));
+  return e(PanelBoundary, { title: preview.title },
+    e(RuntimePanel, { session, preview, editor, view, busy, pos: { ...pos, ...cursor.pos },
+      checking: processing || view.docVersion !== cursor.version }));
 }
 
 function DocumentGraph({ editor, pos }) {
@@ -275,8 +398,9 @@ function DocumentGraph({ editor, pos }) {
   }
   if (!state.cursor) return null;
   const props = { session, editor, state, refresh, onRefresh };
+  const preview = state.cursor.manual ? documentPreview : state.cursor.declaration ? statementPreview : null;
   return e(React.Fragment, null,
-    state.cursor.declaration ? e(StatementView, { ...props, pos }) : null,
+    preview ? e(PreviewView, { ...props, pos, preview, key: preview.kind }) : null,
     e(GraphView, props));
 }
 

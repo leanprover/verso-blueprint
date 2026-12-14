@@ -59,16 +59,30 @@ function measureTheme() {
 
 const state = {
   version: 1, label: "seed", enabled: true, removed: false, hold: false,
-  statements: 0, statementBundles: 0, cursors: 0, requests: 0, bundles: 0, jumps: 0, aborts: 0,
+  documents: 0, statements: 0, previewBundles: 0, cursors: 0, requests: 0, bundles: 0, jumps: 0, aborts: 0,
 };
 const session = {
   async call(method, params, { abortSignal }) {
-    const bundle = params.statement ? window.fixture.statementBundle : window.fixture.bundle;
+    const bundle = params.preview ? window.fixture.previewBundle : window.fixture.bundle;
     const { version, label, enabled, removed } = state;
     switch (method.split(".").at(-1)) {
       case "cursorInfo":
         state.cursors++;
-        return { docVersion: version, label, enabled, declaration: state.declaration, svgId: label && "node_" + label };
+        return { docVersion: version, label, enabled, manual: state.manual, declaration: state.declaration, svgId: label && "node_" + label };
+      case "documentView": {
+        state.documents++;
+        const offset = state.sourceOffset ?? 0;
+        const pos = line => ({ line: line + offset, character: 0 });
+        const includedParts = ["part-root-part-0"];
+        const sources = ["part-root-heading", "part-root-block-0", "part-root-block-1",
+          includedParts[0] + "-heading"].map((path, i) =>
+          ({ path, range: { start: pos(20 + i * 2), end: pos(22 + i * 2) } }));
+        if (state.holdDocument) await new Promise(resolve => { state.resumeDocument = resolve; });
+        return {
+          docVersion: version, panel: window.fixture.document, sources, includedParts,
+          targets: [[uri, { line: 42 }], [uri, { line: 43 }]], warning: state.warning, prelude: "",
+        };
+      }
       case "statementView": {
         state.statements++;
         if (state.holdStatement) await new Promise(resolve => { state.resumeStatement = resolve; });
@@ -102,7 +116,7 @@ const session = {
       case "virManifest":
         return { runtimeContentId: bundle.runtimeContentId, programContentId: bundle.programContentId };
       case "virBundle":
-        if (params.statement) state.statementBundles++;
+        if (params.preview) state.previewBundles++;
         else state.bundles++;
         return bundle;
       default:

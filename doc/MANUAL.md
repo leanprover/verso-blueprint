@@ -28,6 +28,7 @@ If you are starting a first project, read
 - [Blueprint Options](#blueprint-options)
 - [Editor Infoview Graph](#editor-infoview-graph)
 - [Statement Preview](#statement-preview)
+- [Document Preview](#document-preview)
 - [Current Limits](#current-limits)
 
 ## Mental Model
@@ -2387,7 +2388,7 @@ prefixes with document-order block counts.
   - enables timing logs for Blueprint directive and code-block elaboration
 - `verso.blueprint.widget`
   - default: `true`
-  - enables or disables both the Infoview graph and Statement Preview for the file or project
+  - enables or disables the Infoview graph, Statement Preview and Document Preview
 
 ## Editor Infoview Graph
 
@@ -2474,7 +2475,31 @@ The heading shows the Blueprint label and the declarations attached to the
 statement. Select a declaration with a known location to jump to its source.
 While Lean checks an edit, the previous preview can stay visible with its
 navigation disabled. Moving off the declaration clears the preview and leaves
-the graph focused. Set `set_option verso.blueprint.widget false` to disable both.
+the graph focused.
+
+## Document Preview
+
+Move into a `#doc (Manual)` chapter to read the whole page above the graph in
+the Lean Infoview. The preview follows the cursor through headings and blocks.
+Double-click a paragraph or heading to jump back to its source. With keyboard
+focus in the preview, use the up and down arrow keys to select a block and
+press Enter to jump. For nested content the jump selects the enclosing
+top-level block. Double-clicking an included chapter's heading or body
+jumps to the local `{include}` directive. Select a declaration name to
+visit its Lean definition when available.
+
+The preview shows live labels, proof headings, formulas, and Lean code.
+It respects `verso.blueprint.foldProofBlocks`. An adjacent proof is headed
+**Proof**. A detached proof names its target. The site build supplies final
+numbering and expands build-time content such as summaries and bibliographies.
+
+The previous page stays visible while Lean checks edits. Source navigation
+resumes once the page and cursor refer to the same version of the file.
+If Lean recovers a partial page,
+the Infoview warns that content may be incomplete. Moving back to a marked
+declaration before the chapter switches to Statement Preview. A local
+`#docs` value does not take over the Infoview. Use
+`set_option verso.blueprint.widget false` to disable the graph and both previews.
 
 ## Current Limits
 

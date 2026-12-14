@@ -20,8 +20,8 @@ function decodeBytes(encoded) {
   return bytes;
 }
 
-async function loadProgram(session, manifest, signal, statement) {
-  const bundle = await session.call("Informal.Widget.BlueprintWidget.virBundle", { statement }, { abortSignal: signal });
+async function loadProgram(session, manifest, signal, preview) {
+  const bundle = await session.call("Informal.Widget.BlueprintWidget.virBundle", { preview }, { abortSignal: signal });
   signal.throwIfAborted();
   if (bundle.runtimeContentId !== manifest.runtimeContentId ||
       bundle.programContentId !== manifest.programContentId) {
@@ -42,12 +42,16 @@ async function loadProgram(session, manifest, signal, statement) {
   });
   try {
     signal.throwIfAborted();
-    let panel;
-    const shell = statement ? {
-      createPanel: math => panel ??= program.call("VersoBlueprint.Vir.Widget.createStatementPanel", math),
-      decode: panel => program.callWith({ argumentRepresentation: "json-safe-v1" },
-        "VersoBlueprint.Vir.Widget.decodeStatement", panel),
-    } : program.call("VersoBlueprint.Vir.Widget.createShell", null);
+    function renderer(kind) {
+      let component;
+      return {
+        createPanel: math => component ??= program.call(`VersoBlueprint.Vir.Widget.create${kind}Panel`, math),
+        decode: panel => program.callWith({ argumentRepresentation: "json-safe-v1" },
+          `VersoBlueprint.Vir.Widget.decode${kind}`, panel),
+      };
+    }
+    const shell = preview ? { statement: renderer("Statement"), document: renderer("Document") }
+      : program.call("VersoBlueprint.Vir.Widget.createShell", null);
     return { program, shell };
   } catch (error) {
     program.dispose();
@@ -57,18 +61,18 @@ async function loadProgram(session, manifest, signal, statement) {
 
 function evictIfIdle(entry) {
   if (!entry || entry.users !== 0 || entry.disposed) return;
-  if (entry === warm.get(entry.statement) && entry.program?.status === "active") return;
+  if (entry === warm.get(entry.preview) && entry.program?.status === "active") return;
   entry.disposed = true;
   if (programs.get(entry.key) === entry) programs.delete(entry.key);
-  if (warm.get(entry.statement) === entry) warm.delete(entry.statement);
+  if (warm.get(entry.preview) === entry) warm.delete(entry.preview);
   if (entry.program) entry.program.dispose();
   else entry.controller.abort();
 }
 
 // The signal owns this consumer from acquisition until unmount, including after
 // the promise resolves. Aborting it releases exactly one reservation.
-export async function acquireWidget(session, signal, statement = false) {
-  const manifest = await session.call("Informal.Widget.BlueprintWidget.virManifest", { statement }, { abortSignal: signal });
+export async function acquireWidget(session, signal, preview = false) {
+  const manifest = await session.call("Informal.Widget.BlueprintWidget.virManifest", { preview }, { abortSignal: signal });
   signal.throwIfAborted();
   const { runtimeContentId, programContentId } = manifest;
   if (!runtimeContentId || !programContentId) throw new Error("Missing Blueprint widget resource IDs");
@@ -77,9 +81,9 @@ export async function acquireWidget(session, signal, statement = false) {
   if (!entry || (entry.program && entry.program.status !== "active")) {
     evictIfIdle(entry);
     const controller = new AbortController();
-    entry = { key, statement, controller, users: 0, disposed: false };
+    entry = { key, preview, controller, users: 0, disposed: false };
     programs.set(key, entry);
-    entry.ready = loadProgram(session, manifest, controller.signal, statement).then(({ program, shell }) => {
+    entry.ready = loadProgram(session, manifest, controller.signal, preview).then(({ program, shell }) => {
       if (entry.disposed) {
         program.dispose();
         controller.signal.throwIfAborted();
@@ -108,8 +112,8 @@ export async function acquireWidget(session, signal, statement = false) {
     });
     const shell = await Promise.race([entry.ready, cancelled]);
     signal.throwIfAborted();
-    const previous = warm.get(statement);
-    warm.set(statement, entry);
+    const previous = warm.get(preview);
+    warm.set(preview, entry);
     evictIfIdle(previous);
     return shell;
   } catch (error) {

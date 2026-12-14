@@ -26,4 +26,20 @@ structure StatementPanelData (Block : Type) where
   canOpen : Bool := false
   warning : Option String := none
 
+/-- A heading belongs to a particular occurrence. The same proof can be
+adjacent to a statement on one page and detached on another. -/
+structure DocumentHeading where
+  label : String
+  title : String
+  proof : Bool := false
+  folded : Bool := false
+  decls : Array StatementDecl := #[]
+  targetOffset : Nat := 0
+
+/-- Each Blueprint block indexes its own heading. Other blocks retain their
+original Manual data and all blocks keep their source positions. -/
+structure DocumentPanelData (Part : Type) where
+  page : Part
+  headings : Array DocumentHeading := #[]
+
 end Informal.Widget
