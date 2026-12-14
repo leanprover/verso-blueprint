@@ -202,15 +202,19 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     throwError "Expected the live theorem and its adjacent proof"
   let mark (label : Name) (role : OccurrenceRole) : PreviewSource.ManualBlock :=
     .other (Informal.Block.informal { label, role, count := 0, foldProofBlock := true }) #[]
-  let hidden : PreviewSource.ManualBlock := .other {
-    name := `Informal.Block.externalMarkup
-    data := Json.mkObj [("display", .str "hidden"), ("raw", .str "private markup")] } #[]
+  let external (language : Data.ExternalMarkupLanguage) (display : ExternalMarkupDisplayMode)
+      (raw : String) : PreviewSource.ManualBlock :=
+    .other (Informal.Block.externalMarkup {
+      label := formalLabel, display, markup := { language, slot := "paper", raw } }) #[]
+  let hidden := external .tex .hidden "private markup"
   let proof := mark formalLabel .proof
   let cite : Doc.Inline Manual := .other {
     name := `Informal.Cite.Inline.bpCite
     data := toJson ({ kind := some .page, index := some "12" } : Informal.Cite.CiteInlineData) } #[]
   let blocks := #[.concat #[mark formalLabel .authoredStatement, hidden], proof,
-    .para #[.text "Later"], proof, proof, .dl #[⟨#[cite], #[]⟩]]
+    .para #[.text "Later"], proof, proof, .dl #[⟨#[cite], #[]⟩],
+    external .tex .summary "summary payload", external .markdown .summary "summary payload",
+    external .tex .source "visible source"]
   let (doc, targets) ← Widget.documentView env "file:///Widget.lean" { page with content := blocks }
     (some snapshot) false
   unless doc.headings.map (·.title) == #["Theorem", "Proof", "Proof of widget.test.formal", "Proof"] &&
@@ -222,8 +226,11 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let wire := (Widget.writeDocumentJson doc).compress
   unless hasSubstr wire "p. 12" do
     throwError "Expected the citation locator in a description term"
-  if hasSubstr wire "private markup" then
-    throwError "Hidden external markup should not be sent to the Infoview"
+  unless hasSubstr wire "External TeX markup (paper)" &&
+      hasSubstr wire "External Markdown markup (paper)" && hasSubstr wire "visible source" do
+    throwError "Expected language and slot in markup summaries, and source in source mode"
+  if hasSubstr wire "private markup" || hasSubstr wire "summary payload" then
+    throwError "Hidden and summary modes should not send raw markup to the Infoview"
 
 -- Verify merge semantics, empty-state gating, capture-error fallback, multi-graph warnings,
 -- live-preferred navigation locations, URI encoding, DiskGraphSnapshot projection, manifest

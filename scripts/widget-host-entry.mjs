@@ -253,10 +253,13 @@ function comparePos(a, b) {
 
 // Map a rendered descendant to its top-level Cast block, including children
 // of transparent concatenations that have no wrapper in the DOM.
-function sourceAt(sources, element) {
+function sourceAt(sources, element, includedParts) {
   let path = element.closest("[data-verso-block]")?.dataset.versoBlock;
   while (path) {
     if (sources.has(path)) return sources.get(path);
+    // Only reverse navigation falls back to the local inclusion. Its body
+    // belongs to another file and must not become part of the current marker.
+    if (includedParts?.has(path)) return sources.get(path + "-heading");
     const cut = path.lastIndexOf("-");
     if (cut < 0) break;
     path = path.slice(0, cut);
@@ -265,10 +268,11 @@ function sourceAt(sources, element) {
 
 // Cursor movement updates only the current marker and this panel's scroll
 // position. It never rebuilds the page or scrolls the enclosing Infoview.
-function DocumentPane({ view, pos, busy, editor, children }) {
+function DocumentPane({ view, pos, busy, checking, editor, children }) {
   const box = React.useRef(null);
   const sources = React.useMemo(() =>
     new Map(view.sources.map(entry => [entry.path, entry.range])), [view]);
+  const includedParts = React.useMemo(() => new Set(view.includedParts), [view]);
   const index = React.useRef(null);
   React.useLayoutEffect(() => {
     const byRange = new Map();
@@ -285,6 +289,8 @@ function DocumentPane({ view, pos, busy, editor, children }) {
   }, [sources]);
 
   const current = React.useMemo(() => {
+    // An edit can move the cursor before its new source map arrives.
+    if (checking) return;
     let end;
     for (const range of sources.values()) {
       if (comparePos(pos, range.start) < 0) break;
@@ -293,13 +299,14 @@ function DocumentPane({ view, pos, busy, editor, children }) {
       if (delta === 0) end = range;
     }
     return end;
-  }, [sources, pos.line, pos.character]);
+  }, [sources, pos.line, pos.character, checking]);
 
   React.useLayoutEffect(() => {
     const port = box.current;
     const marked = index.current.get(current) ?? [];
-    for (const block of marked) block.setAttribute("aria-current", "location");
+    for (const block of marked) block.classList.add("vbp-current");
     if (marked.length) {
+      marked[0].setAttribute("aria-current", "location");
       const area = port.getBoundingClientRect();
       const bounds = marked[0].getBoundingClientRect();
       const outside = bounds.bottom <= area.top || bounds.top >= area.bottom;
@@ -308,37 +315,40 @@ function DocumentPane({ view, pos, busy, editor, children }) {
         port.scrollTop += bounds.top - area.top - 10;
       }
     }
-    return () => marked.forEach(block => block.removeAttribute("aria-current"));
+    return () => {
+      marked[0]?.removeAttribute("aria-current");
+      for (const block of marked) block.classList.remove("vbp-current");
+    };
   }, [current, sources]);
 
   function revealSource(event) {
     if (busy || event.target.closest("a,button,input,select,textarea,summary")) return;
     const port = box.current;
+    const range = event.target === port ? current : sourceAt(sources, event.target, includedParts);
     if (event.type === "keydown") {
       if (event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        const blocks = Array.from(index.current.values(), roots => roots[0]);
-        const from = event.target === port ? index.current.get(current)?.[0] : event.target;
-        const i = from ? blocks.indexOf(from) : -1;
-        const next = event.key === "ArrowDown" ? i + 1 : (i < 0 ? blocks.length : i) - 1;
-        if (blocks[next]) {
+        const ranges = Array.from(index.current.keys());
+        const i = ranges.indexOf(range);
+        const next = event.key === "ArrowDown" ? i + 1 : (i < 0 ? ranges.length : i) - 1;
+        const block = index.current.get(ranges[next])?.[0];
+        if (block) {
           event.preventDefault();
-          blocks[next].focus({ preventScroll: true });
-          const bounds = blocks[next].getBoundingClientRect();
+          block.focus({ preventScroll: true });
+          const bounds = block.getBoundingClientRect();
           port.scrollTop += bounds.top - port.getBoundingClientRect().top - 10;
         }
         return;
       }
       if (event.key !== "Enter") return;
     }
-    const range = event.target === port ? current : sourceAt(sources, event.target);
     if (range) {
       event.preventDefault();
       editor.revealLocation({ uri: pos.uri, range }).catch(() => {});
     }
   }
   return e("details", { className: "vbp-document", open: true, "aria-busy": busy },
-    e("summary", null, "Document Preview", busy && e("span", { className: "vbp-checking" }, " · Checking…")),
+    e("summary", null, "Document Preview", checking && e("span", { className: "vbp-checking" }, " · Checking…")),
     view.warning && e("p", { role: "status" }, view.warning),
     e("div", {
       className: "vbp-document-body", ref: box, role: "region", "aria-label": "Document Preview",
@@ -348,7 +358,7 @@ function DocumentPane({ view, pos, busy, editor, children }) {
     }, e("fieldset", { disabled: busy }, children)));
 }
 
-function PreviewPanel({ renderer, katex, preview, view, busy, editor, pos }) {
+function PreviewPanel({ renderer, katex, preview, view, busy, checking, editor, pos }) {
   const Component = React.useMemo(() => renderer.createPanel(Formula), [renderer]);
   const data = React.useMemo(() => renderer.decode(view.panel), [renderer, view]);
   const onReveal = React.useCallback(event => {
@@ -364,7 +374,7 @@ function PreviewPanel({ renderer, katex, preview, view, busy, editor, pos }) {
     e(MathContext.Provider, { value: { katex, prelude: view.prelude } },
       e(Component, { [preview.kind]: data, busy: statementBusy, onReveal: statementBusy ? undefined : onReveal })),
     [Component, data, preview, katex, view.prelude, statementBusy, onReveal]);
-  return preview === documentPreview ? e(DocumentPane, { view, pos, busy, editor }, content) : content;
+  return preview === documentPreview ? e(DocumentPane, { view, pos, busy, checking, editor }, content) : content;
 }
 
 function PreviewView({ session, editor, state, refresh, onRefresh, pos, preview }) {
@@ -374,7 +384,8 @@ function PreviewView({ session, editor, state, refresh, onRefresh, pos, preview 
   if (error) return e(Failure, { error, retry: onRefresh, title: preview.title });
   if (!view?.panel) return null;
   return e(PanelBoundary, { title: preview.title },
-    e(RuntimePanel, { session, preview, editor, view, busy, pos: { ...pos, ...cursor.pos } }));
+    e(RuntimePanel, { session, preview, editor, view, busy, pos: { ...pos, ...cursor.pos },
+      checking: processing || view.docVersion !== cursor.version }));
 }
 
 function DocumentGraph({ editor, pos }) {

@@ -71,12 +71,16 @@ const session = {
         return { docVersion: version, label, enabled, manual: state.manual, declaration: state.declaration, svgId: label && "node_" + label };
       case "documentView": {
         state.documents++;
-        const pos = line => ({ line, character: 0 });
-        const sources = ["part-root-heading", "part-root-block-0", "part-root-block-1"].map((path, i) =>
+        const offset = state.sourceOffset ?? 0;
+        const pos = line => ({ line: line + offset, character: 0 });
+        const includedParts = ["part-root-part-0"];
+        const sources = ["part-root-heading", "part-root-block-0", "part-root-block-1",
+          includedParts[0] + "-heading"].map((path, i) =>
           ({ path, range: { start: pos(20 + i * 2), end: pos(22 + i * 2) } }));
+        if (state.holdDocument) await new Promise(resolve => { state.resumeDocument = resolve; });
         return {
-          docVersion: version, panel: window.fixture.document, sources,
-          targets: [[uri, { line: 42 }]], warning: state.warning, prelude: "",
+          docVersion: version, panel: window.fixture.document, sources, includedParts,
+          targets: [[uri, { line: 42 }], [uri, { line: 43 }]], warning: state.warning, prelude: "",
         };
       }
       case "statementView": {

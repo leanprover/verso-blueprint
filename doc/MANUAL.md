@@ -2484,16 +2484,18 @@ the Lean Infoview. The preview follows the cursor through headings and blocks.
 Double-click a paragraph or heading to jump back to its source. With keyboard
 focus in the preview, use the up and down arrow keys to select a block and
 press Enter to jump. For nested content the jump selects the enclosing
-top-level block. Included chapters map back to their inclusion heading.
-Select a declaration name to visit its Lean
-definition when available.
+top-level block. Double-clicking an included chapter's heading or body
+jumps to the local `{include}` directive. Select a declaration name to
+visit its Lean definition when available.
 
 The preview shows live labels, proof headings, formulas, and Lean code.
 It respects `verso.blueprint.foldProofBlocks`. An adjacent proof is headed
 **Proof**. A detached proof names its target. The site build supplies final
 numbering and expands build-time content such as summaries and bibliographies.
 
-The preview updates after Lean checks edits. If Lean recovers a partial page,
+The previous page stays visible while Lean checks edits. Source navigation
+resumes once the page and cursor refer to the same version of the file.
+If Lean recovers a partial page,
 the Infoview warns that content may be incomplete. Moving back to a marked
 declaration before the chapter switches to Statement Preview. A local
 `#docs` value does not take over the Infoview. Use

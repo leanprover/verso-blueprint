@@ -21,4 +21,20 @@ public meta def inManual (env : Lean.Environment) : Bool :=
   (Verso.Doc.Concrete.docEnvironmentExt.getState env).ctx.genre.consumeMData.isConstOf
     ``Verso.Genre.Manual
 
+/-- Cast maps an inclusion's heading to the local module name. Retain the
+part path too so a jump from imported prose can use that same local range. -/
+private meta partial def includedParts (part : Verso.Doc.Elab.FinishedPart)
+    (path : String) (acc : Array String) : Array String :=
+  match part with
+  | .included _ => acc.push path
+  | .mk _ _ _ _ _ _ children _ =>
+    children.zipIdx.foldl (fun acc (child, i) =>
+      includedParts child (VersoCast.RenderPath.child path "part" i) acc) acc
+
+public meta def documentSources (env : Lean.Environment) (text : Lean.FileMap) :
+    VersoCast.SourceMap × Array String :=
+  let state := Verso.Doc.Concrete.docEnvironmentExt.getState env
+  let part := state.partState.partContext.toPartFrame.close text.source.rawEndPos
+  (⟨VersoCast.SourceMap.Concrete.entries text part⟩, includedParts part VersoCast.RenderPath.root #[])
+
 end Informal.Widget

@@ -137,6 +137,10 @@ jobs:
           npm run check:widget-host
           node --test tests/widget_graph.test.mjs
           uv run --project tests/browser --locked --extra test python -m pytest tests/integration/test_widget_graph.py -q --browser chromium
+      - name: Check document preview against the Lean server
+        run: |
+          ./scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidgetDocument:olean
+          timeout 120 ./scripts/lean-low-priority lake env lean --run tests/WidgetDocumentRpc.lean
 
   browser-regressions:
     name: Browser Regressions

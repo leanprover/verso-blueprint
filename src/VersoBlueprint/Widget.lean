@@ -16,6 +16,7 @@ import VersoBlueprint.Data
 import VersoBlueprint.Source.Resolution
 import VersoBlueprint.Environment
 import VersoBlueprint.Graph
+import VersoBlueprint.Informal.ExternalMarkupView
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprintRuntime.Widget
@@ -582,8 +583,8 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
       label, svgId, declaration, manual := enabled && inManual snapHere.env
       docVersion := doc.meta.version, enabled })
 
-/-- Only retain statement data for labels introduced by attributes in this file.
-The full validation snapshot can be released after this projection. -/
+/-- Retain statement data only for labels introduced by attributes in this file.
+Manual chapters also keep the validation snapshot for included declarations. -/
 structure LocalStatement where
   node : RenderNode
   blocks : Array PreviewSource.ManualBlock
@@ -825,9 +826,19 @@ private partial def placeBlocks (blocks : Blocks) (previous : Option Name := non
         pure (.dl (← items.mapM fun i => do
           pure { term := i.term.map previewInline, desc := (← placeBlocks i.desc).1 }))
       | .other ext children => do
-        if ext.name == `Informal.Block.groupMetadata || ext.name == `Informal.Source.Block.sourceDocument ||
-            (ext.name == `Informal.Block.externalMarkup &&
-              (ext.data.getObjValAs? String "display").toOption.getD "hidden" == "hidden") then
+        if ext.name == `Informal.Block.externalMarkup then
+          let markup? := (ext.data.getObjValAs? Data.ExternalMarkup "markup").toOption
+          match (ext.data.getObjValAs? String "display").toOption, markup? with
+          | some "summary", some markup =>
+            pure (.para #[.text (ExternalMarkupView.displaySummary markup)])
+          | some "source", some markup =>
+            let data := Json.mkObj [("title", .str (ExternalMarkupView.displaySummary markup)),
+              ("raw", .str markup.raw)]
+            pure (.other { ext with data } #[])
+          | _, _ =>
+            next := prev
+            pure (.other { ext with data := .null } #[])
+        else if ext.name == `Informal.Block.groupMetadata || ext.name == `Informal.Source.Block.sourceDocument then
           next := prev
           pure (.other { ext with data := .null } #[])
         else
@@ -901,7 +912,7 @@ def BlueprintWidget.documentView (params : CursorInfoParams) : RequestM (Request
       VersoCast.Manual.Preview.Server.withPage (expectedVersion? := some doc.meta.version) fun page => do
         let (panel, targets) ← liftM (m := IO) <| Informal.Widget.documentView page.env
           doc.meta.uri page.document snapshot? page.hasErrors
-        let sources := VersoCast.SourceMap.Concrete.ofEnvironment page.env doc.meta.text
+        let (sources, includedParts) := documentSources page.env doc.meta.text
         let warning :=
           if page.hasErrors then some "Lean reported errors. This preview may be incomplete."
           else if snapshot?.isNone && !(informalExt.getState page.env).inventory.isEmpty then
@@ -910,6 +921,7 @@ def BlueprintWidget.documentView (params : CursorInfoParams) : RequestM (Request
         return Json.mkObj [
           ("docVersion", toJson doc.meta.version), ("panel", writeDocumentJson panel),
           ("targets", toJson targets), ("sources", toJson sources.entries),
+          ("includedParts", toJson includedParts),
           ("warning", toJson warning), ("prelude", toJson (Macros.texPreludeOfEnv page.env)) ]
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
@@ -1016,7 +1028,7 @@ def BlueprintWidget.virBundle (params : WidgetResourceParams) : RequestM (Reques
     | .error err => throw ⟨.internalError, err⟩
 
 /-- Adapt the UMD bundle already shipped by Verso to an Infoview module.
-Only Statement Preview requests it. No external scripts or fonts are needed. -/
+Both previews share it. No external scripts or fonts are needed. -/
 @[widget_module]
 def previewMath : Lean.Widget.Module where
   javascript := "const module = {exports: {}}; const exports = module.exports;\n" ++

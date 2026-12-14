@@ -20,14 +20,19 @@ def main (args : List String) : IO Unit := do
     blocks := #[.para #[.text "A sum in ", .math .inline "\\mathbb{N}", .text " is even."]] }
   let document : DocumentData := {
     page := {
-      title := #[.text "Parity"], titleString := "Parity", metadata := none, subParts := #[]
+      title := #[.text "Parity"], titleString := "Parity", metadata := none
+      subParts := #[{
+        title := #[.text "Included chapter"], titleString := "Included chapter", metadata := none
+        content := #[.para #[.text "Imported paragraph."]], subParts := #[] }]
       content := #[
-        .concat #[.other { name := `Informal.Block.informal, data := toJson 0 } statement.blocks],
+        .concat #[.other { name := `Informal.Block.informal, data := toJson 0 } statement.blocks,
+          .para #[.text "Same source range."]],
         .other { name := `Informal.Block.informal, data := toJson 1 } #[.para #[.text "Add the witnesses."]],
         .other { name := `Informal.Block.externalMarkup, data := .null } #[]] }
     headings := #[
       { title := "Lemma", label := statement.label, decls := statement.decls },
-      { title := "Proof", label := statement.label, proof := true, folded := true }] }
+      { title := "Proof", label := statement.label, proof := true, folded := true
+        decls := #[{ name := "Example.proof", canReveal := true, badge := none }], targetOffset := 1 }] }
   let panel : GraphPanelData := {
     shownNodes := 3, totalNodes := 10, focus := some "thm:Cohn-Elkies"
     warnings := #["sample warning"]

@@ -40,7 +40,7 @@ private def statementCss := r#"
 .vbp-statement button:not(:disabled) { cursor:pointer }
 .vbp-statement button:hover:not(:disabled) { background:var(--vscode-button-secondaryHoverBackground) }
 .vbp-statement button:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor) }
-.vbp-statement [role="status"] { color:var(--vscode-editorWarning-foreground, inherit) }
+.vbp-statement [role="status"], .vbp-document > [role="status"] { color:var(--vscode-editorWarning-foreground, inherit) }
 .vbp-statement p { margin-block:.35rem }
 .vbp-statement pre, .vbp-statement math[display="block"] { overflow-x:auto }
 "#
@@ -129,7 +129,7 @@ private def documentCss := r#"
 .vbp-document-body > fieldset { border:0; margin:0; padding:0; min-inline-size:0; }
 .vbp-document-body [tabindex]:focus-visible { outline:2px solid var(--vscode-focusBorder, currentColor); }
 .vbp-checking { font-weight:normal; color:var(--vscode-descriptionForeground, inherit); }
-.vbp-document-body [aria-current="location"] {
+.vbp-document-body .vbp-current {
   outline:1px solid var(--vscode-focusBorder, currentColor); outline-offset:2px;
   background:var(--vscode-editor-rangeHighlightBackground, transparent);
 }
@@ -182,12 +182,10 @@ private def documentRenderers (base : VersoCast.Renderer.Renderers Verso.Genre.M
       let props ← attrs "blueprint-code" plain
       return some (← jsx%{<div @props={props}>{Js.Array.ofArray (← children.render ())}</div>})
     if ext.name == `Informal.Block.informalForeignCode || ext.name == `Informal.Block.externalMarkup then
-      let payload := (ext.data.getObjVal? "markup").toOption.getD ext.data
-      let title := (payload.getObjValAs? String "displayLanguage").toOption.getD "External markup"
-      let raw := (payload.getObjValAs? String "raw").toOption.getD ""
+      let field := if ext.name == `Informal.Block.externalMarkup then "title" else "displayLanguage"
+      let title := (ext.data.getObjValAs? String field).toOption.getD "Source"
+      let raw := (ext.data.getObjValAs? String "raw").toOption.getD ""
       let props ← attrs "blueprint-source" plain
-      if (ext.data.getObjValAs? String "display").toOption == some "summary" then
-        return some (← jsx%{<div @props={props}>{ProofWidgets.Html.text title}</div>})
       return some (← jsx%{<details @props={props}><summary>{ProofWidgets.Html.text title}</summary>
         <pre><code>{ProofWidgets.Html.text raw}</code></pre></details>})
     if let some note := placeholder? ext.name then

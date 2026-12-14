@@ -113,7 +113,7 @@ def test_widget_graph(page):
     expect(page.get_by_role("alert")).to_have_count(0)
     assert run("ide.cursors") == before + 2
 
-    # Only the declaration under the cursor should acquire the separate Cast program.
+    # The first preview acquires the Cast program shared by both views.
     assert run("[ide.statements, ide.previewBundles]") == [0, 0]
     run("ide.enabled = true; ide.label = 'sum_even'; ide.declaration = 'Example.«sum.even»'; ide.move(11)")
     statement = page.get_by_role("region", name="Statement Preview")
@@ -160,7 +160,11 @@ def test_widget_graph(page):
     doc = page.get_by_role("region", name="Document Preview")
     expect(statement).to_have_count(0)
     expect(doc).to_contain_text("Parity")
-    expect(doc.locator('[aria-current="location"]')).to_contain_text("A sum in")
+    current = doc.locator('[aria-current="location"]')
+    expect(current).to_have_count(1)
+    expect(current).to_contain_text("A sum in")
+    sibling = doc.get_by_text("Same source range.")
+    expect(doc.locator(".vbp-current")).to_have_count(2)
     expect(doc.locator("math")).to_have_count(1)
     expect(doc.locator('[data-verso-kind="unsupported-extension"]')).to_have_count(0)
     assert doc.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -169,7 +173,27 @@ def test_widget_graph(page):
     doc.get_by_text("A sum in", exact=False).last.dblclick()
     assert run("ide.lastTarget.range.start.line") == 22
     proof = doc.locator("details.vbp-card-proof")
-    proof.locator("summary").click()
+    for key, line in [("ArrowDown", 24), ("ArrowUp", 20)]:
+        sibling.click()
+        page.keyboard.press(key)
+        page.keyboard.press("Enter")
+        assert run("ide.lastTarget.range.start.line") == line
+    for text in ["Included chapter", "Imported paragraph."]:
+        before = run("ide.jumps")
+        doc.get_by_text(text).dblclick()
+        assert run("ide.jumps") == before + 1
+        assert run("ide.lastTarget.range.start.line") == 26
+    run("ide.move(26)")
+    expect(current).to_have_text("Included chapter")
+    proof_link = proof.get_by_role("button", name="Example.proof — Status unknown")
+    before = run("ide.jumps")
+    proof_link.click()
+    assert not proof.evaluate("el => el.open")
+    proof_link.press("Enter")
+    assert run("ide.jumps") == before + 2
+    assert run("ide.lastTarget.range.line") == 43
+    assert not proof.evaluate("el => el.open")
+    proof.get_by_text("Proof", exact=True).click()
     run("ide.label = 'other'; ide.move(24)")
     expect(proof).to_have_attribute("open", "")
     expect(proof).to_have_attribute("aria-current", "location")
@@ -204,6 +228,20 @@ def test_widget_graph(page):
     expect(proof).to_have_attribute("open", "")
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
     assert run("[ide.documents, ide.previewBundles]") == [2, 1]
+
+    # Insert two lines before the same proof. The new cursor points at the
+    # inclusion in the old map until the delayed page catches up.
+    run("ide.holdDocument = true; ide.sourceOffset = 2; ide.change(8)")
+    run("ide.move(26)")
+    run("ide.progress(8, [])")
+    page.wait_for_function("() => typeof ide.resumeDocument === 'function'")
+    expect(page.locator(".vbp-checking")).to_be_visible()
+    expect(current).to_have_count(0)
+    assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
+    run("ide.resumeDocument()")
+    expect(proof).to_have_attribute("aria-current", "location")
+    expect(page.locator(".vbp-checking")).to_have_count(0)
+    assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
     run("ide.enabled = false; ide.move(27)")
     expect(doc).to_have_count(0)
     expect(panel).to_have_count(0)
