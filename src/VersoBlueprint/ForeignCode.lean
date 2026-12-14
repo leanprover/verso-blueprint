@@ -39,6 +39,20 @@ def canonicalLanguageId (raw : String) : String :=
   | "thy" | "isabelle" => "isabelle"
   | other => other
 
+/-- Check whether an authored Blueprint foreign language name matches an LSP
+`languageId` (e.g. `` `rocq `` matches `"coq"`, `` `isabelle `` matches `"isabelle"`). -/
+def declaredLanguageMatchesLspId (declared : Name) (languageId : String) : Bool :=
+  let decl := canonicalLanguageId (declared.toString (escape := false))
+  let lsp := canonicalLanguageId languageId
+  !decl.isEmpty && !lsp.isEmpty && decl == lsp
+
+/-- Validate that a Blueprint foreign code block's declared `language` matches
+`languageId` for `context`. -/
+def checkDeclaredLanguageMatchesProfile (label : Data.Label) (language : Name)
+    (context languageId : String) : Except String Unit := do
+  unless declaredLanguageMatchesLspId language languageId do
+    throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta profile languageId '{languageId}' for context '{context}'"
+
 /-- Default panel header label for a foreign language name. -/
 def defaultDisplayLanguage (raw : String) : String :=
   match canonicalLanguageId raw with

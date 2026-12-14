@@ -19,13 +19,6 @@ open Verso.Genre.Manual
 
 namespace Informal.RosettaReplay
 
-/-- Check whether an authored Blueprint foreign language name matches an LSP
-`languageId` (e.g. `` `rocq `` matches `"coq"`, `` `isabelle `` matches `"isabelle"`). -/
-def declaredLanguageMatchesLspId (declared : Name) (languageId : String) : Bool :=
-  let decl := Informal.ForeignCode.canonicalLanguageId (declared.toString (escape := false))
-  let lsp := Informal.ForeignCode.canonicalLanguageId languageId
-  !decl.isEmpty && !lsp.isEmpty && decl == lsp
-
 private partial def mapBlocksM [Monad m]
     (onOther : Array (Informal.Data.Label × String) → Verso.Genre.Manual.Block →
       Array (Verso.Doc.Block Manual) →
@@ -191,10 +184,10 @@ def validateForeignBlocks
 private def validateForeignLanguageAgainstBundle (bundle : Rosetta.Bundle)
     (label : Informal.Data.Label) (language : Name) (snapshot : Rosetta.RequestSnapshot) :
     Except String Unit := do
-  unless declaredLanguageMatchesLspId language snapshot.languageId do
+  unless Informal.ForeignCode.declaredLanguageMatchesLspId language snapshot.languageId do
     throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta analysis languageId '{snapshot.languageId}' for context '{snapshot.context}'"
   if let some ctx := bundle.contexts.find? (·.key == snapshot.context) then
-    unless declaredLanguageMatchesLspId language ctx.languageId do
+    unless Informal.ForeignCode.declaredLanguageMatchesLspId language ctx.languageId do
       throw s!"foreign code block '{label}' declares language '{language.toString (escape := false)}', which does not match Rosetta context '{ctx.key}' languageId '{ctx.languageId}'"
 
 private def isWithinDir (root file : System.FilePath) : Bool :=
