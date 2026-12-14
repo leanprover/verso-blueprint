@@ -327,7 +327,7 @@ unit test for each isolated component is not sufficient when data is projected
 through the environment, traversal store, preview manifest, HTML cache, and
 browser runtime.
 
-Browser tests that need the public Blueprint render API should use
+Browser tests that exercise the private page runtime can use
 `blueprint_render_api_script` or `wait_for_blueprint_render_api` from
 `tests/browser/support.py`. Those helpers import
 `-verso-data/blueprint-page-runtime.mjs` for regular Manual pages. Slide
@@ -340,8 +340,8 @@ Several browser assets are embedded into Lean modules with `include_str`, for
 example the preview runtime, graph, summary, bibliography, block, slide, and
 math assets. The root `lakefile.lean` declares filtered CSS, JavaScript, and MJS
 inputs, plus the out-of-tree math asset, and attaches them to the
-`VersoBlueprint` library with `needs`. The standalone preview showcase declares
-its own JavaScript input directory.
+`VersoBlueprint` library with `needs`. The preview showcase uses these same
+assets.
 
 The private `katex-lint.mjs` Node worker is also a declared text input, but it
 is not a generated-site browser asset. `VersoBlueprint.MathLint` embeds that
@@ -1263,7 +1263,7 @@ Current project-specific reference:
    [`GETTING_STARTED.md`](./GETTING_STARTED.md) for the user-facing project
    shape.
 2. Read [`MANUAL.md`](./MANUAL.md) for authoring, rendering, and options.
-3. Read [`API.md`](./API.md) for documented Lean, generated-data, and browser APIs.
+3. Read [`API.md`](./API.md) for Lean APIs and generated-site internals.
 4. Return here for repository-local commands, outputs, and worktree behavior.
 5. Read [`CONTRIBUTING.md`](./CONTRIBUTING.md) for branch, commit, PR, and
    local coordination conventions.

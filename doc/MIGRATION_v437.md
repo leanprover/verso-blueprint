@@ -156,16 +156,24 @@ For actionable nodes, `lake exe vbp query work-queue --site _out/site-v437` expo
 
 ## 7. Custom Clients, Stylesheets, and Popup Scripts
 
-These changes matter only to projects that read generated data directly, restyle
-Blueprint's own classes, or build popups with the page runtime.
+The standalone JavaScript entry points `-verso-data/api/data.mjs` and
+`-verso-data/api/preview.mjs` have been removed. Generated data and browser
+modules are private to each build. Replace client imports with the appropriate
+[Lean API](API.md) or CLI command.
+
+- For inspection and validation, use `lake exe vbp query` and `lake exe vbp check`.
+- For embedding in a Manual or slide deck, use [Lean grafts](API.md#lean-graft-and-render-apis).
+- For interactive previews, use the bundled [Lean/VIR runtime](VIR.md).
+  Rebuild with `lake exe vbp build` and deploy the complete site together.
+
+Projects with custom styles or popup scripts should also check these changes.
 
 - **Declaration kinds.** `externalDecls[].kind` in the manifest, and the
   declaration kinds `vbp` reports, are now the declaration's own kind read from
   the Lean environment (`"theorem"`, `"definition"`, `"structure"`, `"class"`,
   `"instance"`, `"inductive"`, ...). They are no longer the role of the block the
   declaration is attached to. An `axiom` exported with its body hidden reports
-  its original kind. The internal manifest schema is version 21; rebuild
-  generated sites rather than reading older ones.
+  its original kind.
 - **Lean declaration rows.** A row's first line is its signature, ending in a
   `.bp_external_decl_end` span with the status badge slot and a
   `.bp_code_origin` link. Code written in the Blueprint has the same link in
@@ -180,9 +188,8 @@ Blueprint's own classes, or build popups with the page runtime.
   link are gone. A trigger's `data-bp-preview-header-label` becomes the title's
   tooltip, and its `data-bp-preview-header-href` becomes the title's link.
   `data-bp-preview-footer-html` and `data-bp-relation-href` are no longer read.
-  In `preview-runtime-surface.mjs`, `createPreviewSurface` no longer takes
-  `footerSelector`, `footerHtmlAttr`, or `renderFooter`, and a surface has no
-  `footer` or `setFooterSource`. A label slot exists only when the popup names
+  Lean now owns the popup surface in `VersoBlueprintVir/PageUi/Surface.lean`.
+  Remove custom footer hooks. A label slot exists only when the popup names
   one with `headerLabelSelector`. A template trigger with an empty
   `data-bp-preview-title` now opens a popup without a title, instead of falling
   back to its key.
@@ -403,5 +410,5 @@ describes the tagged options, including the origin link's literal `href?` key.
 Regenerate the site with `lake exe vbp build` and deploy its HTML cache,
 manifest and browser modules together. Custom grafts that rewrote badge
 markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
-Custom browser clients can call `resolvePreview` for code-only groups. See
-the [cache lookup rules](API.md#lean-graft-and-render-apis) for direct readers.
+The bundled preview runtime resolves code-only groups in display order.
+See the [cache lookup rules](API.md#lean-graft-and-render-apis).

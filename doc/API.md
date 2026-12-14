@@ -1044,7 +1044,7 @@ Each key must be unique within the entry. Both values must be nonblank strings.
 Omit the field or use an empty array when all panels are shared. An explicit
 `null` is invalid.
 
-The graft and preview APIs select these fragments automatically. Custom
+Lean grafts and the bundled preview runtime select these fragments automatically. Custom
 renderers should walk `leanCodePreviewKeys` in order, require the matching
 canonical fragments and substitute any override from the selected block.
 Keep the cache's hover table with its fragments. A missing snippet chunk

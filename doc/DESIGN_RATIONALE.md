@@ -107,7 +107,6 @@ Command modules are split by concern:
   `VersoBlueprint/Commands/preview-runtime-source-metadata.mjs`
 - the private preview hydration helpers in
   `VersoBlueprint/Commands/preview-runtime-hydration.mjs`
-- the Lean VIR Page UI engine (`VersoBlueprintVir/PageUi/{Surface,Placement,InlinePreview,RelationPanel,Template,HashDetails}.lean`) lazily booted by `VersoBlueprint/Commands/page-ui-vir.mjs`
 - the page and slide bootstrap in
   `VersoBlueprint/Commands/preview-runtime-api.mjs`
 - the private graph runtime helpers in

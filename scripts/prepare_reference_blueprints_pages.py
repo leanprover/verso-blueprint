@@ -11,8 +11,7 @@ import shutil
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Prepare a GitHub Pages site for generated reference blueprints, "
-            "test blueprints, and optional JavaScript API docs."
+            "Prepare a GitHub Pages site for generated reference and test blueprints."
         )
     )
     parser.add_argument(

@@ -3,10 +3,12 @@
 `import VersoBlueprintVir` exposes VIR's resource values and export markers.
 It does not acquire or initialize a browser runtime. Generated Blueprint sites
 also publish a Lake-prepared Blueprint client program and its
-matching runtime. Browser loading remains lazy: native previews do not start VIR.
+matching runtime. Reading a static page does not require VIR. Interactive
+features such as graph controls and popups start the program on demand.
+Lean manages the page UI through `DomM`. Declaration previews load the React
+host lazily and use verso-cast to render Lean content.
 
-The Lean integration consists of pure functions called from JavaScript.
-It does not use VIR's experimental DOM, React or infoview APIs.
+The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
 must match. Lake acquires the exact precompiled runtime over HTTPS, requiring
 `curl`. There is no local Wasm build or fallback runtime.
@@ -127,11 +129,10 @@ through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
 `Commands/blueprint-vir-client.mjs` owns the single lazy program, opt-in idle
-pre-warming (`prewarmBlueprintProgram`), and disposal. It is the sole
-`pagehide` owner: UI layers (such as `Commands/page-ui-vir.mjs` and future
-React portals) register cleanup callbacks via `registerBeforeProgramDispose`,
-which drain in strict LIFO order while the VIR program is still open before
-`program.dispose()` runs.
+pre-warming (`prewarmBlueprintProgram`), and disposal. It handles `pagehide`
+and runs callbacks registered via `registerBeforeProgramDispose` in reverse
+order. This lets the page UI unmount React roots and Cast portals while the
+program is live. The client then disposes the React host and the VIR program.
 Application bridges own argument encoding, result checks and JS object identity;
 they use VIR's existing `program.call`, not a separate invocation framework.
 The page shares the program across concurrent requests. It retains it across
