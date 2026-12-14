@@ -215,8 +215,8 @@ link's address is the one queries also print (`address`): the first 12 hex digit
 of the SHA-256 of its typed key, so it does not change when other links are added
 or renamed.
 
-When a node has realizations in another formal language, the heading's Lean mark
-counts them (`✓ L∃∀N +1`). Its preview names the Lean parts, each opening its
+When a node has realizations in another language, such as Rocq code or a captured
+reader's statement, the heading's Lean mark counts them (`✓ L∃∀N +1`). Its preview names the Lean parts, each opening its
 popup, then says what the "+1" is under "Also on this card": each other language
 with its status and three buttons. "Show" shows that language in place of the Lean
 code; "Side by side" keeps Lean in a first column and shows it in a second, on a

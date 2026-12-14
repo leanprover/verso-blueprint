@@ -101,6 +101,13 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   padding-left: 0.9rem;
 }
 
+/* The heading's Lean mark is small text; its link's target reaches 24px without
+   moving the heading. */
+.bp_extra_slot_code .bp_code_link {
+  padding-block: 0.25rem;
+  margin-block: -0.25rem;
+}
+
 .bp_extra_slot_code {
   grid-area: code;
   justify-content: flex-end;
@@ -1065,13 +1072,19 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   display: none;
 }
 
-/* A chevron says it opens in place, and turns when open. */
-.bp_link_pill::after {
+/* A chevron says it opens in place, and turns when open. It ends the status, which
+   does not wrap, so a narrow card never leaves it alone on a line. */
+.bp_link_pill > .bp_realization_status {
+  white-space: nowrap;
+}
+
+.bp_link_pill > .bp_realization_status::after {
   content: "";
-  align-self: center;
+  display: inline-block;
+  vertical-align: middle;
   width: 0.4rem;
   height: 0.4rem;
-  margin-left: 0.1rem;
+  margin-left: 0.5rem;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: translateY(-0.1rem) rotate(45deg);
@@ -1079,7 +1092,7 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
   opacity: 0.6;
 }
 
-.bp_link_review[open] > .bp_link_pill::after {
+.bp_link_review[open] > .bp_link_pill > .bp_realization_status::after {
   transform: translateY(0.1rem) rotate(-135deg);
 }
 
@@ -1096,6 +1109,7 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
 }
 
 .bp_link_review_compare {
+  min-height: 1.5rem;
   padding: 0.15rem 0.6rem;
   border: 1px solid var(--bp-color-border);
   border-radius: var(--bp-radius-md);
@@ -1112,7 +1126,7 @@ details.bp_code_panel[open] > summary .bp_code_panel_count {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bp_link_pill::after {
+  .bp_link_pill > .bp_realization_status::after {
     transition: none;
   }
 }
