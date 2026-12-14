@@ -2392,18 +2392,22 @@ prefixes with document-order block counts.
 
 Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
 panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
-block or a declaration marked with `@[blueprint]` focuses, highlights, and
-centers the corresponding node. Nodes with live or generated source locations
-are clickable and reveal their source in the editor, the graph adapts to the
-active VS Code theme, and the panel can be maximized to the full viewport. Set
+block or a declaration marked with `@[blueprint]` highlights the corresponding
+node. Small graphs fit the whole neighborhood in the panel. Larger graphs
+center on the focused node. Click a node with a live or generated source
+location to reveal its source in the editor. You can maximize the panel or
+collapse it to release the graph display.
+
+The Lean/VIR panel ships with the package. The Infoview loads it on demand
+from the Lean server, without a separate frontend build. Set
 `set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to
-disable the panel without running capture.
+disable the panel and skip graph capture and widget resource loading.
 
 By default the panel renders the directed 2-hop neighborhood around the focused
 node (or the current file's nodes before a focus is selected), combining
 upstream prerequisites and downstream dependents without expanding across
 unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
-the hop radius or inspect the full graph, use `Both` / `Deps` / `Used` to scope
+the hop radius or inspect the full graph, use `Both` / `Uses ↑` / `Used by ↓` to scope
 to prerequisites or dependents only, and use `↻` to reload generated site
 data after running `lake exe vbp build`. Cursor movement queries only a
 lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the
@@ -2418,10 +2422,10 @@ with generated data from `_out/site/html-multi/-verso-data/blueprint-manifest.js
 import closure. Run `lake exe vbp build` to refresh the generated site data
 after changing the Blueprint. When the generated site contains zero or multiple
 `blueprint_graph` blocks, the panel reconstructs the project-wide graph directly
-from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If generated
-data is missing or unreadable, the panel retains the live graph and displays a
-warning. Files with no Blueprint nodes, no generated data, and no warnings hide
-the panel completely without running capture.
+from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If the
+manifest is missing, a note explains how to supplement the live nodes.
+Unreadable data produces a warning and leaves the live graph available.
+The panel stays hidden when there are no nodes, notes, or warnings.
 
 ## Current Limits
 

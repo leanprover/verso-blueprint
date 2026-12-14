@@ -40,6 +40,19 @@ Use the shell wrappers for day-to-day maintenance:
   `BlueprintGraph` widget (or pass `--interactive` to open a VS Code window
   with the workspace's Lake artifact-cache environment pre-wired).
 
+For Infoview host development, run `npm ci` and then `npm run build:widget-host`
+after editing `scripts/widget-host-entry.mjs`, `scripts/widget-runtime.mjs`, or
+updating lean-vir. Commit the regenerated `src/VersoBlueprint/blueprint-widget-host.mjs`.
+To test the Lean/VIR graph panel and host together, run
+
+```bash
+scripts/lean-low-priority lake build VersoBlueprintVirWidgetResources
+npm run check:widget-host
+node --test tests/widget_graph.test.mjs
+scripts/lean-low-priority lake build +VersoBlueprintTests.BlueprintWidget
+scripts/check-widget-vscode.sh
+```
+
 Use the Python CLIs when you need selection, status, lifecycle, or worktree
 operations:
 

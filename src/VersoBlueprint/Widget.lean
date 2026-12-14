@@ -9,12 +9,15 @@ import Lean.Server.Utils
 import ProofWidgets.Component.Panel.Basic
 import ProofWidgets.Component.GraphvizDisplay
 import ProofWidgets.Component.Maximizable
+import VersoUtil.Base64
 import VersoBlueprint.Data
 import VersoBlueprint.Source.Resolution
 import VersoBlueprint.Environment
 import VersoBlueprint.Graph
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Realizations.Capture
+import VersoBlueprintVir.Widget.Resources
+import Vir.Resources.Validate
 
 namespace Informal.Widget
 
@@ -80,7 +83,7 @@ def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
       match info with
       | .ofCustomInfo ⟨stx, data⟩ => do
         let nodeInfo ← data.get? Data.NodeInfo
-        guard (stx.getRange?.map (·.contains utf8Pos) |>.getD false)
+        guard (stx.getRange?.map (fun r => r.start ≤ utf8Pos && utf8Pos ≤ r.stop) |>.getD false)
         pure nodeInfo
       | _ => none).head?
   /- Info nodes for a `@[blueprint]` attribute are placed on the attribute's syntax only,
@@ -347,6 +350,12 @@ def readDiskGraphCached (path : System.FilePath) :
           manifestCacheRef.set none
       return (stamp?, .error err)
 
+/-- Non-error informational note shown under the live Blueprint graph toolbar. -/
+structure GraphNote where
+  message : String
+  detail : Option String := none
+deriving FromJson, ToJson
+
 /-- Document-level Blueprint graph state cached across cursor moves and hop-radius switches. -/
 structure CachedGraphModel where
   model : Informal.Graph.GraphModel := {}
@@ -354,6 +363,7 @@ structure CachedGraphModel where
   locations : NameMap (Lsp.DocumentUri × Lsp.Range) := {}
   fileNodes : Array Name := #[]
   warnings : Array String := #[]
+  notes : Array GraphNote := #[]
 
 /-- Parameters for the fast, cursor-local InfoTree lookup RPC (`BlueprintGraph.cursorInfo`). -/
 structure CursorInfoParams where
@@ -384,9 +394,11 @@ deriving FromJson, ToJson
 
 /-- Rendered Blueprint graph view returned by `BlueprintGraph.graphView`. -/
 structure GraphView where
+  docVersion : Nat := 0
   dot : String := ""
   locs : Array (Name × (Lsp.DocumentUri × Lsp.Range)) := #[]
   warnings : Array String := #[]
+  notes : Array GraphNote := #[]
   hasNodes : Bool := false
   totalNodes : Nat := 0
   shownNodes : Nat := 0
@@ -416,6 +428,7 @@ def computeGraphModel
     IO CachedGraphModel := do
   let liveRoots := state.inventory.toArray.map (·.1)
   let mut warnings : Array String := #[]
+  let mut notes : Array GraphNote := #[]
   let mut liveGraphModel : Informal.Graph.GraphModel := {}
   match liveCapture? with
   | none => pure ()
@@ -442,14 +455,20 @@ def computeGraphModel
           let some srcLoc := diskSourceLocation? snap node | return none
           moduleFromSourceLocation? srcLoc
         graphModel ← mergeGraphModelWith disk.model liveGraphModel importedMods (resolveMod disk)
+  | .error (err@(.noFileOrDirectory ..)) =>
+    if !liveRoots.isEmpty || manifestStamp?.isSome then
+      notes := notes.push {
+        message := "Showing live nodes only — run lake exe vbp build for the whole blueprint."
+        detail := some (toString err)
+      }
   | .error err =>
     if !liveRoots.isEmpty || manifestStamp?.isSome then
       warnings := warnings.push <|
-        s!"Could not load generated Blueprint data — run `lake exe vbp build` to see the whole graph. ({err})"
+        s!"Could not load generated Blueprint data — run lake exe vbp build to see the whole graph. ({err})"
 
   let model := graphModel.canonicalize
   if model.nodes.isEmpty then
-    return { warnings }
+    return { warnings, notes }
 
   let nodeSet := model.nodes.foldl (init := ({} : NameSet)) fun acc node => acc.insert node.label
   let locsArr ← collectNodeLocations state diskSnapshot? model.nodes
@@ -463,12 +482,12 @@ def computeGraphModel
         match locations.get? node.label with
         | some (nodeUri, _) => if nodeUri == uri then some node.label else none
         | none => none
-  return { model, nodeSet, locations, fileNodes, warnings }
+  return { model, nodeSet, locations, fileNodes, warnings, notes }
 
 /-- Project a cached full graph model into a k-hop neighborhood or full-graph view. -/
 def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : GraphView :=
   if cached.model.nodes.isEmpty then
-    { warnings := cached.warnings, hasNodes := false }
+    { warnings := cached.warnings, notes := cached.notes, hasNodes := false }
   else
     let totalNodes := cached.model.nodes.size
     let focusInGraph := params.focus.any cached.nodeSet.contains
@@ -493,18 +512,34 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
       dot
       locs
       warnings := cached.warnings
+      notes := cached.notes
       hasNodes := true
       totalNodes
       shownNodes := viewModel.nodes.size
       focusInGraph
     }
 
+/-- Snapshot selection predicate for cursor-anchored widget RPCs:
+- Inside the document (`utf8Pos < sourceEndPos`), require strict `snapEndPos > utf8Pos` so cursor
+  position `(line, 0)` at the start of a command/block selects that command's snapshot instead of
+  the preceding command's trailing boundary.
+- At exact EOF (`utf8Pos ≥ sourceEndPos`), use inclusive `snapEndPos ≥ utf8Pos` so files without a
+  trailing newline select the final substantive declaration/block snapshot instead of the empty
+  terminal EOI snapshot. -/
+def snapshotMatchesCursor
+    (sourceEndPos utf8Pos snapEndPos : String.Pos.Raw) (isAtEnd : Bool) : Bool :=
+  if utf8Pos ≥ sourceEndPos then
+    snapEndPos ≥ utf8Pos || isAtEnd
+  else
+    snapEndPos > utf8Pos || isAtEnd
+
 /-- Fast cursor-local RPC: resolves the Blueprint label at `pos` using only `snapHere`. -/
 @[server_rpc_method]
 def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTask CursorInfo) := do
   let doc ← RequestM.readDoc
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     let enabled := widgetEnabled opts
@@ -521,7 +556,8 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
 def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask GraphView) := do
   let doc ← RequestM.readDoc
   let utf8Pos := doc.meta.text.lspPosToUtf8Pos params.pos
-  RequestM.bindWaitFindSnap doc (·.endPos ≥ utf8Pos)
+  let sourceEndPos : String.Pos.Raw := ⟨doc.meta.text.source.utf8ByteSize⟩
+  RequestM.bindWaitFindSnap doc (fun s => snapshotMatchesCursor sourceEndPos utf8Pos s.endPos s.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, s!"no snapshot found at {params.pos}"⟩) fun snapHere => do
     let opts := effectiveOptionsAt snapHere.infoTree snapHere.cmdState doc.meta.text params.pos
     if !widgetEnabled opts then
@@ -572,442 +608,110 @@ def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask 
             liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
               graphCacheRef.set (some (key, model))
             pure model
-        return projectGraphView cached params
+        return { projectGraphView cached params with docVersion := doc.meta.version }
+
+/-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
+structure VirWidgetManifest where
+  runtimeContentId : String
+  programContentId : String
+deriving FromJson, ToJson
+
+/-- Full embedded VIR widget runtime + program bytes served once per Infoview webview. -/
+structure VirWidgetBundle where
+  runtimeContentId : String
+  runtimeManifestJson : String
+  wasmBase64 : String
+  programContentId : String
+  irPackagesBase64 : Array String
+deriving FromJson, ToJson
+
+/-- Build the `VirWidgetManifest` for the given VIR widget resources.
+Takes an explicit parameter so Lean does not lift work into the module initializer. -/
+def virWidgetManifestOf (res : Vir.Resources.ResourceSet) : Except String VirWidgetManifest := do
+  let some program := res.programs[0]?
+    | throw "Missing embedded VersoBlueprintVir.Widget.Program bundle"
+  return {
+    runtimeContentId := res.runtime.contentId
+    programContentId := program.contentId
+  }
+
+/-- Build the `VirWidgetBundle` (verified runtime envelope, WASM bytes, and ordered IR package
+set bytes) on demand from `res`. Taking `res` as a parameter guarantees the 2+ MB base64
+encoding never runs eagerly during module initialization on native importers or opted-out files. -/
+def buildVirWidgetBundleOf (res : Vir.Resources.ResourceSet) : Except String VirWidgetBundle := do
+  let runtime := res.runtime
+  let some wasmPath := runtime.entryPath? "wasm"
+    | throw "Embedded VIR runtime bundle is missing the 'wasm' role"
+  let some wasmFile := runtime.file? wasmPath
+    | throw s!"Embedded VIR runtime bundle is missing payload '{wasmPath}'"
+  let some program := res.programs[0]?
+    | throw "Missing embedded VersoBlueprintVir.Widget.Program bundle"
+  let some setPath := program.entryPath? "programSet"
+    | throw "Embedded VIR widget program bundle is missing the 'programSet' role"
+  let some setFile := program.file? setPath
+    | throw s!"Embedded VIR widget program bundle is missing payload '{setPath}'"
+  let some setText := String.fromUTF8? setFile.bytes
+    | throw s!"Invalid UTF-8 in '{setPath}'"
+  let setJson ← Json.parse setText
+  let packages ← (← setJson.getObjVal? "packages").getArr?
+  let mut irPackagesBase64 : Array String := Array.mkEmpty packages.size
+  for pkg in packages do
+    let path ← pkg.getObjValAs? String "path"
+    let some memberFile := program.file? path
+      | throw s!"Embedded VIR widget program bundle is missing member '{path}'"
+    irPackagesBase64 := irPackagesBase64.push (Verso.Base64.encode memberFile.bytes)
+  let descriptorText := String.fromUTF8! (Vir.Resources.encodeDescriptor runtime.descriptor)
+  let runtimeManifestJson :=
+    "{\"contentId\":\"" ++ runtime.contentId ++ "\",\"descriptor\":" ++ descriptorText ++ "}"
+  return {
+    runtimeContentId := runtime.contentId
+    runtimeManifestJson
+    wasmBase64 := Verso.Base64.encode wasmFile.bytes
+    programContentId := program.contentId
+    irPackagesBase64
+  }
+
+/-- Request-time accessor for the embedded Blueprint widget VIR manifest (never lifted to init). -/
+def embeddedVirWidgetManifest (_ : Unit := ()) : Except String VirWidgetManifest :=
+  virWidgetManifestOf VersoBlueprintVir.widgetResources
+
+/-- Request-time encoder for the embedded Blueprint widget VIR bundle (never lifted to init). -/
+def buildEmbeddedVirWidgetBundle (_ : Unit := ()) : Except String VirWidgetBundle :=
+  buildVirWidgetBundleOf VersoBlueprintVir.widgetResources
+
+private initialize virBundleCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
+private initialize virBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
+
+/-- Lightweight content-ID check so the Infoview webview skips re-fetching WASM/IR bytes
+when its cached VIR widget runtime already matches the active Lean server. -/
+@[server_rpc_method]
+def BlueprintWidget.virManifest (_params : Json) : RequestM (RequestTask VirWidgetManifest) := do
+  RequestM.asTask do
+    match embeddedVirWidgetManifest () with
+    | .ok manifest => return manifest
+    | .error err => throw ⟨.internalError, err⟩
+
+/-- Serve the embedded VIR runtime WASM and `VersoBlueprintVir.Widget.Program` IR packages
+directly from Lean's compiled `.olean` resources (zero end-user disk setup). -/
+@[server_rpc_method]
+def BlueprintWidget.virBundle (_params : Json) : RequestM (RequestTask VirWidgetBundle) := do
+  RequestM.asTask do
+    let result ← liftM (m := IO) <| withLazyMutex virBundleCacheMutexRef do
+      if let some bundle ← virBundleCacheRef.get then
+        return Except.ok bundle
+      let result := buildEmbeddedVirWidgetBundle ()
+      if let .ok bundle := result then virBundleCacheRef.set (some bundle)
+      return result
+    match result with
+    | .ok bundle => return bundle
+    | .error err => throw ⟨.internalError, err⟩
 
 structure BlueprintGraph.Props extends PanelWidgetProps where
   deriving Server.RpcEncodable
 
 @[widget_module]
 def BlueprintGraph : Component BlueprintGraph.Props where
-  javascript := r#"
-    import * as React from 'react'
-    import { EditorContext, mapRpcError, useRpcSession } from '@leanprover/infoview'
-    import GraphvizDisplay from 'widget_module:hash,GRAPHVIZ_DISPLAY_HASH'
-    import Maximizable from 'widget_module:hash,MAXIMIZABLE_HASH'
-
-    const CURSOR_INFO_RPC = 'Informal.Widget.BlueprintGraph.cursorInfo'
-    const GRAPH_VIEW_RPC = 'Informal.Widget.BlueprintGraph.graphView'
-    const DEFAULT_HOPS = 2
-    const HOP_OPTIONS = [
-      { label: '1', title: '1-hop neighborhood', value: 1 },
-      { label: '2', title: '2-hop neighborhood', value: 2 },
-      { label: '3', title: '3-hop neighborhood', value: 3 },
-      { label: 'All', title: 'Full dependency graph', value: null },
-    ]
-    const CONE_OPTIONS = [
-      { label: 'Both', title: 'Prerequisites and dependents', value: 'both' },
-      { label: 'Deps', title: 'Prerequisites only (upstream)', value: 'up' },
-      { label: 'Used', title: 'Dependents only (downstream)', value: 'down' },
-    ]
-    const GRAPHVIZ_OPTIONS = { useWorker: false }
-    const EMPTY_LOCS = []
-
-    const WIDGET_CSS = `
-      .vbp-live-graph-panel {
-        margin: 0.25rem 0;
-      }
-      .vbp-live-graph-summary {
-        cursor: pointer;
-        user-select: none;
-        font-weight: 600;
-        margin-bottom: 0.25rem;
-      }
-      .vbp-live-graph-toolbar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.35rem;
-        margin: 0.25rem 0 0.35rem 0;
-        font-size: 0.85em;
-        color: var(--vscode-descriptionForeground, inherit);
-      }
-      .vbp-live-graph-hops {
-        display: inline-flex;
-        gap: 0.2rem;
-      }
-      .vbp-live-graph-btn {
-        border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-        background: var(--vscode-editor-background, transparent);
-        color: var(--vscode-editor-foreground, inherit);
-        border-radius: 3px;
-        padding: 1px 6px;
-        font-size: 0.9em;
-        cursor: pointer;
-      }
-      .vbp-live-graph-btn:hover {
-        background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.18));
-      }
-      .vbp-live-graph-btn[aria-pressed="true"] {
-        background: var(--vscode-button-background, #0e639c);
-        color: var(--vscode-button-foreground, #ffffff);
-        border-color: var(--vscode-button-background, #0e639c);
-      }
-      .vbp-live-graph-meta {
-        opacity: 0.85;
-      }
-      .vbp-live-graph-focus {
-        font-family: var(--vscode-editor-font-family, monospace);
-        max-width: 24ch;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .vbp-live-graph {
-        background: var(--vscode-editor-background, transparent);
-      }
-      .vbp-live-graph svg g.graph > polygon:first-of-type {
-        fill: transparent;
-        stroke: none;
-      }
-      .vbp-live-graph svg g.cluster > text {
-        fill: var(--vscode-editor-foreground, currentColor);
-      }
-      .vbp-live-graph svg g.cluster > polygon,
-      .vbp-live-graph svg g.cluster > path {
-        stroke: var(--vscode-editorWidget-border, var(--vscode-panel-border, #94a3b8));
-      }
-      .vbp-live-graph svg g.edge > path {
-        stroke: var(--vscode-descriptionForeground, #6b7280);
-      }
-      .vbp-live-graph svg g.edge > polygon {
-        fill: var(--vscode-descriptionForeground, #6b7280);
-        stroke: var(--vscode-descriptionForeground, #6b7280);
-      }
-    `
-
-    const SAFE_SVG_ID_RE = /^[A-Za-z0-9_-]+$/
-
-    function formatLabel(name) {
-      if (!name) return ''
-      return name.startsWith('«') && name.endsWith('»') ? name.slice(1, -1) : name
-    }
-
-    function toDotDecodedKey(name) {
-      if (!name) return name
-      return name
-        .replace(/\\+"/g, m => '\\'.repeat((m.length - 1) * 2) + '"')
-        .replace(/\\+$/g, m => '\\'.repeat(m.length * 2))
-    }
-
-    function renderButtonGroup(ariaLabel, options, activeValue, onSelect) {
-      return React.createElement(
-        'span',
-        { className: 'vbp-live-graph-hops', role: 'group', 'aria-label': ariaLabel },
-        options.map(opt => React.createElement(
-          'button',
-          {
-            key: String(opt.label),
-            type: 'button',
-            className: 'vbp-live-graph-btn',
-            title: opt.title,
-            'aria-pressed': activeValue === opt.value ? 'true' : 'false',
-            onClick: () => onSelect(opt.value),
-          },
-          opt.label,
-        )),
-      )
-    }
-
-    export default function BlueprintGraphPanel(props) {
-      const ec = React.useContext(EditorContext)
-      const rs = useRpcSession()
-      const rsRef = React.useRef(rs)
-      rsRef.current = rs
-      const rawPanelId = React.useId()
-      const panelId = 'vbp-lg-' + rawPanelId.replace(/[^A-Za-z0-9_-]/g, '')
-
-      const uri = props.pos?.uri ?? ''
-      const line = props.pos?.line ?? 0
-      const character = props.pos?.character ?? 0
-      const posKey = `${uri}:${line}:${character}`
-
-      const [cursorState, setCursorState] = React.useState({
-        uri: '',
-        checkedPosKey: '',
-        ready: false,
-        enabled: false,
-        docVersion: 0,
-        currLabel: null,
-        currSvgId: null,
-        focusLabel: null,
-        focusSvgId: null,
-      })
-      const [hops, setHops] = React.useState(DEFAULT_HOPS)
-      const [cone, setCone] = React.useState('both')
-      const [refreshSeq, setRefreshSeq] = React.useState(0)
-      const [docEventSeq, setDocEventSeq] = React.useState(0)
-      const [cursorRetrySeq, setCursorRetrySeq] = React.useState(0)
-      const cursorRetryCountRef = React.useRef(0)
-      const [graphState, setGraphState] = React.useState({
-        loading: true,
-        error: null,
-        view: null,
-      })
-
-      // Reset bounded cursor retry counter when navigating to a new location.
-      React.useEffect(() => {
-        cursorRetryCountRef.current = 0
-      }, [rs, uri, line, character, refreshSeq, docEventSeq])
-
-      // Re-evaluate cursor options and document version when edits finish at a stationary cursor.
-      React.useEffect(() => {
-        if (!uri || !ec?.api?.subscribeServerNotifications || !ec?.events?.gotServerNotification) return
-        let active = true
-        ec.api.subscribeServerNotifications('$/lean/fileProgress').catch(() => {})
-        const sub = ec.events.gotServerNotification.on(([method, params]) => {
-          if (!active || method !== '$/lean/fileProgress') return
-          if (params?.textDocument?.uri !== uri) return
-          const processing = params?.processing ?? []
-          if (processing.length === 0) {
-            setDocEventSeq(n => n + 1)
-          }
-        })
-        return () => {
-          active = false
-          sub?.dispose?.()
-          ec.api.unsubscribeServerNotifications?.('$/lean/fileProgress')?.catch?.(() => {})
-        }
-      }, [ec, uri])
-
-      // Fast cursor-local lookup: only waits on snapHere and returns ~70 bytes.
-      React.useEffect(() => {
-        if (!props.pos) return
-        const ac = new AbortController()
-        let retryTimer = null
-        rs.call(CURSOR_INFO_RPC, { pos: { line, character } }, { abortSignal: ac.signal })
-          .then(info => {
-            if (ac.signal.aborted) return
-            cursorRetryCountRef.current = 0
-            const nextEnabled = info?.enabled !== false
-            const nextLabel = nextEnabled ? (info?.label ?? null) : null
-            const nextSvgId = nextEnabled ? (info?.svgId ?? null) : null
-            const nextVersion = info?.docVersion ?? 0
-            setCursorState(prev => {
-              const sameFile = prev.uri === uri
-              const nextFocus = nextLabel !== null ? nextLabel : (sameFile && nextEnabled ? prev.focusLabel : null)
-              const nextFocusSvgId = nextLabel !== null ? nextSvgId : (sameFile && nextEnabled ? prev.focusSvgId : null)
-              if (prev.ready && sameFile && prev.checkedPosKey === posKey
-                  && prev.enabled === nextEnabled && prev.docVersion === nextVersion
-                  && prev.currLabel === nextLabel && prev.currSvgId === nextSvgId
-                  && prev.focusLabel === nextFocus && prev.focusSvgId === nextFocusSvgId) {
-                return prev
-              }
-              return {
-                uri,
-                checkedPosKey: posKey,
-                ready: true,
-                enabled: nextEnabled,
-                docVersion: nextVersion,
-                currLabel: nextLabel,
-                currSvgId: nextSvgId,
-                focusLabel: nextFocus,
-                focusSvgId: nextFocusSvgId,
-              }
-            })
-          })
-          .catch(() => {
-            if (ac.signal.aborted) return
-            // Invalidate previous option/cursor state on lookup failure so neither rendering
-            // nor graphView proceeds for an unverified position; schedule bounded retry.
-            setCursorState(prev => ({
-              ...prev,
-              uri,
-              checkedPosKey: '',
-              ready: false,
-              enabled: false,
-              currLabel: null,
-              currSvgId: null,
-            }))
-            if (cursorRetryCountRef.current < 3) {
-              cursorRetryCountRef.current += 1
-              retryTimer = setTimeout(() => setCursorRetrySeq(n => n + 1), 1000)
-            }
-          })
-        return () => {
-          ac.abort()
-          if (retryTimer !== null) clearTimeout(retryTimer)
-        }
-      }, [rs, uri, line, character, posKey, refreshSeq, docEventSeq, cursorRetrySeq])
-
-      // Document-level graph fetch: only re-runs when cursor option is verified enabled AND
-      // a graph-affecting input actually changed (ordinary cursor moves inside the same node skip graphView).
-      const fullGraph = hops === null
-      const effectiveFocus = fullGraph ? null : cursorState.focusLabel
-      const upstreamHops = fullGraph ? null : (cone === 'down' ? 0 : hops)
-      const downstreamHops = fullGraph ? null : (cone === 'up' ? 0 : hops)
-      const posRef = React.useRef({ line, character })
-      posRef.current = { line, character }
-      const lastFetchedKeyRef = React.useRef(null)
-      const optionVerified = cursorState.ready && cursorState.enabled && cursorState.uri === uri && cursorState.checkedPosKey === posKey
-      const graphRequestKey = JSON.stringify([uri, cursorState.docVersion, effectiveFocus, fullGraph, upstreamHops, downstreamHops, refreshSeq])
-      React.useEffect(() => {
-        if (!optionVerified) return
-        if (lastFetchedKeyRef.current === graphRequestKey) return
-        const ac = new AbortController()
-        setGraphState(prev => ({ ...prev, loading: prev.view === null, error: null }))
-        rsRef.current.call(
-          GRAPH_VIEW_RPC,
-          { pos: posRef.current, focus: effectiveFocus, fullGraph, upstreamHops, downstreamHops },
-          { abortSignal: ac.signal },
-        )
-          .then(view => {
-            if (ac.signal.aborted) return
-            lastFetchedKeyRef.current = graphRequestKey
-            setGraphState({ loading: false, error: null, view })
-          })
-          .catch(err => {
-            if (ac.signal.aborted) return
-            lastFetchedKeyRef.current = null
-            setGraphState(prev => ({ loading: false, error: mapRpcError(err).message, view: prev.view }))
-          })
-        return () => ac.abort()
-      }, [optionVerified, graphRequestKey])
-
-      const view = graphState.view
-      const locs = view?.locs ?? EMPTY_LOCS
-      const locMap = React.useMemo(() => {
-        const m = new Map()
-        for (const [label, loc] of locs) {
-          m.set(toDotDecodedKey(label), loc)
-        }
-        return m
-      }, [locs])
-
-      // Scope focus highlight via CSS on Graphviz's emitted node id so it survives resizes and async re-renders.
-      const activeSvgId = cursorState.currSvgId ?? cursorState.focusSvgId
-      const focusCss = activeSvgId && SAFE_SVG_ID_RE.test(activeSvgId)
-        ? `
-            #${panelId} svg g.node#${activeSvgId} {
-              filter: drop-shadow(0 0 4px var(--vscode-focusBorder, #007fd4));
-            }
-            #${panelId} svg g.node#${activeSvgId} ellipse,
-            #${panelId} svg g.node#${activeSvgId} polygon {
-              stroke-width: 3.2px;
-            }
-          `
-        : ''
-
-      const attributer = React.useCallback(function(d) {
-        if (!d || typeof d !== 'object' || d.tag !== 'g' || !d.attributes
-          || !String(d.attributes.class ?? '').split(/\s+/).includes('node')
-          || !('key' in d) || !locMap.has(d.key)) return
-        d.attributes.cursor = 'pointer'
-      }, [locMap])
-
-      const onClickNode = React.useCallback((_ev, d) => {
-        if (!d || typeof d !== 'object' || !('key' in d) || !locMap.has(d.key)) return
-        const [targetUri, range] = locMap.get(d.key)
-        ec.revealLocation({ uri: targetUri, range })
-      }, [ec, locMap])
-
-      const countText = view && view.hasNodes
-        ? (view.shownNodes < view.totalNodes
-            ? `${view.shownNodes} / ${view.totalNodes} nodes`
-            : `${view.totalNodes} nodes`)
-        : ''
-
-      const warnings = view?.warnings ?? []
-      const warningElems = warnings.length > 0
-        ? React.createElement(
-            'div',
-            null,
-            warnings.map((w, i) => React.createElement('p', { key: i, className: 'warning' }, w)),
-          )
-        : null
-
-      if (!cursorState.ready || !cursorState.enabled) {
-        return null
-      }
-      if (!view && !graphState.error) {
-        return null
-      }
-      if (view && !view.hasNodes && warnings.length === 0 && !graphState.error) {
-        return null
-      }
-
-      let body
-      if (graphState.error && !view) {
-        body = React.createElement('p', { style: { color: 'var(--vscode-errorForeground, red)' } }, graphState.error)
-      } else if (!view || !view.hasNodes) {
-        body = React.createElement(
-          React.Fragment,
-          null,
-          warningElems,
-          graphState.error
-            ? React.createElement('p', { style: { color: 'var(--vscode-errorForeground, red)' } }, graphState.error)
-            : null,
-        )
-      } else {
-        const toolbar = React.createElement(
-          'div',
-          { className: 'vbp-live-graph-toolbar' },
-          React.createElement('span', { className: 'vbp-live-graph-meta' }, 'Hops:'),
-          renderButtonGroup('Neighborhood hops', HOP_OPTIONS, hops, setHops),
-          !fullGraph ? renderButtonGroup('Dependency direction', CONE_OPTIONS, cone, setCone) : null,
-          React.createElement(
-            'button',
-            {
-              type: 'button',
-              className: 'vbp-live-graph-btn',
-              title: 'Reload generated Blueprint data',
-              'aria-label': 'Reload generated Blueprint data',
-              onClick: () => setRefreshSeq(n => n + 1),
-            },
-            '↻',
-          ),
-          countText ? React.createElement('span', { className: 'vbp-live-graph-meta' }, countText) : null,
-          !fullGraph && cursorState.focusLabel
-            ? React.createElement(
-                'span',
-                {
-                  className: 'vbp-live-graph-focus',
-                  title: `Focused on ${formatLabel(cursorState.focusLabel)}`,
-                },
-                formatLabel(cursorState.focusLabel),
-              )
-            : null,
-        )
-
-        body = React.createElement(
-          React.Fragment,
-          null,
-          toolbar,
-          React.createElement(
-            Maximizable,
-            null,
-            React.createElement(
-              'div',
-              { id: panelId, className: 'vbp-live-graph' },
-              React.createElement(GraphvizDisplay, {
-                dot: view.dot,
-                options: GRAPHVIZ_OPTIONS,
-                renderDebounceMs: 200,
-                centerOnVertex: cursorState.currLabel ? toDotDecodedKey(cursorState.currLabel) : undefined,
-                attributer,
-                onClickNode,
-              }),
-            ),
-            warningElems,
-          ),
-          graphState.error
-            ? React.createElement('p', { style: { color: 'var(--vscode-errorForeground, red)' } }, graphState.error)
-            : null,
-        )
-      }
-
-      return React.createElement(
-        'details',
-        { open: true, hidden: !optionVerified, className: 'vbp-live-graph-panel' },
-        React.createElement('style', null, WIDGET_CSS + focusCss),
-        React.createElement(
-          'summary',
-          { className: 'vbp-live-graph-summary' },
-          countText ? `Blueprint Graph (${countText})` : 'Blueprint Graph',
-        ),
-        body,
-      )
-    }
-  "#
+  javascript := (include_str "blueprint-widget-host.mjs")
     |>.replace "GRAPHVIZ_DISPLAY_HASH" (toString GraphvizDisplay.javascriptHash)
     |>.replace "MAXIMIZABLE_HASH" (toString Maximizable.javascriptHash)
 
