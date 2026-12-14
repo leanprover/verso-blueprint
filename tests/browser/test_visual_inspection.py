@@ -855,6 +855,21 @@ def test_dotted_label_compares_its_prose(named_site, page: Page):
     assert_no_runtime_errors(errors)
 
 
+def test_markdown_extraction_compares_with_its_rewrite(named_site, page: Page):
+    """A Markdown extraction kept beside the block's own prose shows its own text, not
+    the prose the block renders."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization_rewrite%2FrewriteExtraction")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides).to_have_count(2)
+    expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("original Markdown extraction")
+    expect(sides.nth(0)).not_to_contain_text("rewritten in Verso")
+    expect(sides.nth(0).locator("figcaption")).to_have_count(0)
+    expect(sides.nth(1)).to_contain_text("rewritten in Verso")
+    assert_no_runtime_errors(errors)
+
+
 def test_layers_show_once_for_a_declaration_attached_twice(named_site, page: Page):
     """A declaration attached to the statement and the proof gives two Lean panels; only
     the statement's carries the layers."""

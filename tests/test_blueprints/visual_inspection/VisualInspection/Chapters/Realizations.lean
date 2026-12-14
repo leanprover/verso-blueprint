@@ -51,6 +51,8 @@ private def twiceRocq : RealizationKey := ⟨twiceNode, project, `rocq, `stateme
 -- Lean attached only to the proof, so the proof's panel is the card's only one.
 private def proofOnlyNode : Lean.Name := Lean.Name.mkSimple "realization_proof_only"
 private def proofOnlyRocq : RealizationKey := ⟨proofOnlyNode, project, `rocq, `statement⟩
+-- Native prose rewritten from a Markdown extraction the block keeps, linked to it.
+private def rewriteNode : Lean.Name := Lean.Name.mkSimple "realization_rewrite"
 
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
@@ -85,7 +87,10 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
       target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] },
     { key := dottedMarkdownClaim.translation, kind := .correspondence,
       source := #[{ realization := dottedMarkdown }],
-      target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] }]
+      target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] },
+    { key := ⟨project, `rewriteExtraction⟩, kind := .correspondence,
+      source := #[{ realization := ⟨rewriteNode, project, `markdown, `statement⟩ }],
+      target := #[{ realization := ⟨rewriteNode, project, `verso, `statement⟩ }] }]
   claims := #[
     { key := proseClaim, required := #[proseReview]
       interpretation := "The prose statement says what the Lean statement says." },
@@ -213,3 +218,11 @@ Appending two lists adds their lengths, attached to the proof alone.
 :::proof "realization_proof_only" (lean := "VisualInspection.Realizations.lengthAppendMock")
 Induct on the first list.
 :::
+
+:::lemma_ "realization_rewrite"
+Reversing a list keeps its length, rewritten in Verso.
+:::
+
+```md "realization_rewrite" (slot := statement)
+The original Markdown extraction: the length of a reversed list is unchanged.
+```

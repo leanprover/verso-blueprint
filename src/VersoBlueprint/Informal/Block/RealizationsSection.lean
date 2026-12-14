@@ -394,11 +394,13 @@ private def documentFigures (documents : Array Document) : Html :=
   Html.seq <| documents.map fun document =>
     -- Prose wraps; code keeps its lines and scrolls.
     let prose := [".txt", ".md", ".markdown", ".tex"].any fun (suffix : String) => document.name.endsWith suffix
+    -- A document written inline, such as a Markdown fence, has no file name.
+    let named := !document.name.isEmpty
     if document.text.isEmpty then
-      {{ <p class="bp_comparison_note">{{.text s!"{document.name}: its text was not captured."}}</p> }}
+      {{ <p class="bp_comparison_note">{{.text (if named then s!"{document.name}: its text was not captured." else "Its text was not captured.")}}</p> }}
     else {{
       <figure class={{if prose then "bp_comparison_document bp_comparison_document_prose" else "bp_comparison_document"}}>
-        <figcaption>{{.text document.name}}</figcaption>
+        {{if named then {{ <figcaption>{{.text document.name}}</figcaption> }} else .empty}}
         {{.element "pre" #[("data-bp-document-file", documentFile document)] .empty}}
       </figure>
     }}
@@ -416,14 +418,16 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
     (s!"node:{address.node}",
       {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
   | some realization =>
-    -- Informal text is what the block shows: its prose, or the Markdown or TeX it adopted.
-    -- The block shows one text per role, so when the node has several, only the one
-    -- captured from the block uses it; an authored one shows its captured files, or
+    -- The block shows one informal text per role: its own prose when captured, else
+    -- the Markdown or TeX it adopted, when that is the only captured text. Only that
+    -- realization uses the block's preview; any other shows its captured files, or
     -- says they were not captured.
-    let informalTexts := node.realizations.filter fun r =>
-      informalLanguage r.language && r.role == realization.role
+    let captured := node.realizations.filter fun r =>
+      r.generated && informalLanguage r.language && r.role == realization.role
+    let native (r : Realization) := r.language == "verso" || r.language == "prose"
+    let shown := (captured.find? native).orElse fun _ => if captured.size == 1 then captured[0]? else none
     if informalLanguage realization.language then
-      let blockText := informalTexts.size == 1 || realization.generated
+      let blockText := shown.any (·.slug == realization.slug)
       match if blockText then previews.prose address.node realization.role else none with
       | some key => (s!"previews:{[key]}", previewSlots [key])
       | none => documents realization
