@@ -184,13 +184,13 @@ This imported statement association also has a proof-facet occurrence.
     | throwError "Missing mixed proof associations"
   let refs := mixed.nativeRefsOn `proof
   let env ← getEnv
-  let lookupHtml := Informal.externalDeclHtmlLookup? env
+  let lookupSnippet := Informal.externalDeclSnippetPairLookup? env
   unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
       (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
         ref.range?.isSome && ref.selectionRange?.isSome &&
-        ref.renderError?.isNone && (lookupHtml ref.canonical).isSome) do
+        ref.renderError?.isNone && (lookupSnippet ref.canonical).isSome) do
     throwError "Registration lost source facts or inspected a proof body"
-  let preview := (ExternalCode.renderPreviewHtml refs lookupHtml).render
+  let preview := (ExternalCode.renderPreviewHtml refs lookupSnippet).render
   -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
   unless countSubstr preview "bp_external_decl_awaiting bp_code_link_status_awaiting" == 2 &&
       countSubstr preview s!"title=\"{statusMeaning "…"}\"" == 2 &&

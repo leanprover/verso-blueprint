@@ -161,8 +161,7 @@ private def externalDeclStatusView (item : LinkedExternalDecl) : ExternalDeclSta
       headerText := statusView.externalHeaderText }
 
 private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
-  open Verso.Output.Html in
-  let declTxt := {{<code>{{.text s!"{item.decl.written}"}}</code>}}
+  let declTxt := html%{<code>{Lean.Html.text s!"{item.decl.written}"}</code>}
   if let some href := item.href then
     Informal.LeanCodeLink.renderResolved
       item.decl.canonical declTxt "" (some href)
@@ -171,12 +170,11 @@ private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
     declTxt
 
 private def externalDeclSourceRef? (item : LinkedExternalDecl) : Option Output.Html :=
-  open Verso.Output.Html in
   if !item.decl.present then
     none
   else
     item.decl.sourceHref?.map fun href =>
-      {{<a class="bp_code_link" href={{href}}>"open source"</a>}}
+      html%{<a class="bp_code_link" href={href}>open source</a>}
 
 private structure ExternalDeclRowData where
   liAttrs : Array (String × String) := #[]
@@ -185,44 +183,46 @@ private structure ExternalDeclRowData where
   footer : Output.Html := .empty
 
 private def externalDeclHead (item : LinkedExternalDecl) (status : ExternalDeclStatusView) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <div class="bp_external_decl_head">
-      {{externalDeclNode item}}
-      <span class={{status.className}}>{{.text status.panelText}}</span>
+      {externalDeclNode item}
+      <span class={status.className}>{Lean.Html.text status.panelText}</span>
     </div>
-  }}
+  }
 
 private def externalDeclRenderedMeta
     (item : LinkedExternalDecl) (status : ExternalDeclStatusView) : Output.Html :=
-  open Verso.Output.Html in
   let metaText := status.panelText
   let statusBadge : Output.Html :=
     if !metaText.isEmpty then
-      {{<span class={{s!"bp_external_status_badge bp_external_decl_footer_status {status.className}"}}>{{.text metaText}}</span>}}
+      html%{<span class={s!"bp_external_status_badge bp_external_decl_footer_status {status.className}"}>{Lean.Html.text metaText}</span>}
     else
       .empty
   let sourceRef? := externalDeclSourceRef? item
-  {{
+  html%{
     <div class="bp_external_decl_meta bp_external_decl_rendered_meta">
-      {{statusBadge}}
-      {{if let some sourceRef := sourceRef? then
-        {{<span class="bp_external_decl_rendered_source">{{sourceRef}}</span>}}
-       else .empty}}
+      {statusBadge}
+      {if let some sourceRef := sourceRef? then
+        html%{<span class="bp_external_decl_rendered_source">{sourceRef}</span>}
+       else .empty}
     </div>
-  }}
+  }
 
-/-- Resolve whether a present external declaration has a stored canonical HTML
-fragment. If missing and no explicit render error is already recorded, attach
+/-- Canonical snippet lookup `(exports, snippet)` keyed by declaration `Name`. -/
+abbrev DeclSnippetLookup :=
+  Name → Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet)
+
+/-- Resolve whether a present external declaration has a stored canonical snippet
+payload. If missing and no explicit render error is already recorded, attach
 `moduleUnavailable` so headings, folded panels, and rows agree on the warning. -/
-def withResolvedRenderError (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+def withResolvedRenderError (hasSnippet : Name → Bool)
     (decl : Data.ExternalRef) : Data.ExternalRef :=
   if !decl.present || decl.renderError?.isSome then
     decl
+  else if hasSnippet decl.canonical then
+    decl
   else
-    match lookupHtml decl.canonical with
-    | some _ => decl
-    | none => { decl with renderError? := some (.moduleUnavailable decl.canonical) }
+    { decl with renderError? := some (.moduleUnavailable decl.canonical) }
 
 /-- Compute the declaration header status badge for one external reference
 occurrence (shared by live page/panel rendering and cache-backed grafts). -/
@@ -236,12 +236,15 @@ def headerBadgeForDecl (decl : Data.ExternalRef) : ExternalDeclHeaderBadge :=
 
 /--
 All external declaration body strategies share the same success wrapper and
-render-failure presentation. They differ only in how successful rendered HTML
-is adapted to its destination hover table.
+render-failure presentation. They differ only in whether highlighted-code hovers
+register into a destination `Verso.Code.Hover.State` or inline self-contained tooltips.
 -/
 private def externalDeclRenderedWith [Monad m]
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
-    (renderHtml : ExternalDeclRenderedHtml → m String)
+    (lookupSnippet : DeclSnippetLookup)
+    (renderSnippet : VersoBlueprint.DeclSnippet.DenseSubVersoExport →
+      VersoBlueprint.DeclSnippet.ManualDeclSnippet →
+      ExternalDeclHeaderBadge →
+      Option ExternalDeclHeaderSource → m Output.Html)
     (_status : ExternalDeclStatusView)
     (item : LinkedExternalDecl) : m Output.Html := do
   match item.decl.renderError? with
@@ -250,91 +253,55 @@ private def externalDeclRenderedWith [Monad m]
       #[("class", "bp_external_decl_stmt bp_external_decl_render_error")]
       (.text s!"Render failed: {err.message}")
   | none =>
-    match lookupHtml item.decl.canonical with
+    match lookupSnippet item.decl.canonical with
     | none =>
       let err := ExternalDeclRenderError.moduleUnavailable item.decl.canonical
       pure <| .element "pre"
         #[("class", "bp_external_decl_stmt bp_external_decl_render_error")]
         (.text s!"Render failed: {err.message}")
-    | some renderedHtml =>
-      let renderedHtml := renderedHtml
-        |>.withHeaderBadge (headerBadgeForDecl item.decl)
-        |>.withHeaderOrigin (externalDeclHeaderSourceOfRef? item.decl)
-      let renderedHtml ← renderHtml renderedHtml
-      pure <| .element "div" #[("class", "bp_external_decl_rendered")] (.raw renderedHtml)
+    | some (exports, snippet) =>
+      let renderedHtml ← renderSnippet exports snippet
+        (headerBadgeForDecl item.decl)
+        (externalDeclHeaderSourceOfRef? item.decl)
+      pure <| .element "div" #[("class", "bp_external_decl_rendered")] renderedHtml
 
 private def externalDeclRendered
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (status : ExternalDeclStatusView) (item : LinkedExternalDecl) : Output.Html :=
-  Id.run <| externalDeclRenderedWith lookupHtml
-    (fun renderedHtml => pure renderedHtml.selfContained) status item
+  Id.run <| externalDeclRenderedWith lookupSnippet
+    (fun exports snippet badge origin? =>
+      pure <| Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet (some badge) origin?)
+    status item
 
-private def registerHoverPayload [Monad m] [MonadStateOf (Verso.Code.Hover.State Output.Html) m]
-    (payload : ExternalDeclHoverPayload) : m Nat :=
-  modifyGet fun st =>
-    let (id, dedup) := st.dedup.insert (.raw payload.html)
-    (id, { st with dedup })
-
-private def renderedHtmlWithHoverTable [Monad m]
-    (registerHoverPayload : ExternalDeclHoverPayload → m Nat)
-    (renderedHtml : ExternalDeclRenderedHtml) : m String := do
-  -- This is the local version of the future upstream Verso helper described in
-  -- doc/ROADMAP.md: register portable fragment hovers, then remap local ids.
-  let rewrites ← renderedHtml.hoverPayloads.mapM fun payload => do
-    let hoverId ← registerHoverPayload payload
-    pure {
-      localId := payload.localId
-      attrReplacement := s!"data-verso-hover=\"{hoverId}\""
-      inlineReplacement := ""
-    }
-  pure <| renderedHtml.rewriteHovers rewrites
-
-/--
-Convert compact external declaration HTML into normal page HTML.
-
-Each snippet-local hover payload is inserted into the real Verso page hover
-table. Identical payloads therefore share a page hover id, while preview-only
-HTML can still remain self-contained through `externalDeclRendered`.
-
-The template rewrite is deliberately only an id-scope translation:
-`data-bp-external-hover-local` means "this id is valid only for the external
-declaration snapshot", and `data-verso-hover` means "this id is valid in the
-current page's Verso hover table". The payload body is registered through
-Verso's normal dedup table before the page id is emitted.
--/
-private def renderedHtmlWithPageHovers [Monad m]
-    (renderedHtml : ExternalDeclRenderedHtml) :
-    Verso.Doc.Html.HtmlT Verso.Genre.Manual m String := do
-  renderedHtmlWithHoverTable registerHoverPayload renderedHtml
-
-private def externalDeclRenderedWithPageHovers [Monad m]
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+private def externalDeclRenderedWithHovers [Monad m]
+    [MonadStateOf (Verso.Code.Hover.State Output.Html) m]
+    (lookupSnippet : DeclSnippetLookup)
     (status : ExternalDeclStatusView)
-    (item : LinkedExternalDecl) :
-    Verso.Doc.Html.HtmlT Verso.Genre.Manual m Output.Html :=
-  externalDeclRenderedWith lookupHtml renderedHtmlWithPageHovers status item
+    (item : LinkedExternalDecl) : m Output.Html :=
+  externalDeclRenderedWith lookupSnippet
+    (fun exports snippet badge origin? =>
+      Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers exports snippet (some badge) origin?)
+    status item
 
 private def missingExternalDeclBody : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <pre class="bp_external_decl_stmt bp_code_hover_none">
-      {{.text s!"declaration not found ({Data.ExternalDeclLookupError.message .notPresentAtRegistration})"}}
+      {Lean.Html.text s!"declaration not found ({Data.ExternalDeclLookupError.message .notPresentAtRegistration})"}
     </pre>
-  }}
+  }
 
 /-- Said in place of a docstring that the block shows as its statement. -/
 private def adoptedDocstringNote : Output.Html :=
-  open Verso.Output.Html in
-  {{<p class="bp_external_decl_adopted_note">"Its docstring is the statement above."</p>}}
+  html%{<p class="bp_external_decl_adopted_note">Its docstring is the statement above.</p>}
 
 /-- A row renders its declaration's docstring unless the block adopted it as its
 statement (`adoptedDocstring?`), in which case a note stands in for it. -/
 private def externalDeclRowDataWith [Monad m]
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
     (adoptedDocstring? : Option Name)
     (item : LinkedExternalDecl) : m ExternalDeclRowData := do
-  let item := { item with decl := withResolvedRenderError lookupHtml item.decl }
+  let item := { item with decl := withResolvedRenderError (fun n => (lookupSnippet n).isSome) item.decl }
   let status := externalDeclStatusView item
   if !item.decl.present then
     pure {
@@ -368,58 +335,44 @@ private def externalDeclRowDataWith [Monad m]
       }
 
 private def renderExternalDeclRow (row : ExternalDeclRowData) : Output.Html :=
-  open Verso.Output.Html in
-  {{
-    <li {{row.liAttrs}}>
-      {{row.head}}
-      {{row.body}}
-      {{row.footer}}
+  html%{
+    <li {...row.liAttrs}>
+      {row.head}
+      {row.body}
+      {row.footer}
     </li>
-  }}
+  }
 
 /--
 Render external declaration rows while leaving the declaration body strategy
 abstract.
 
 Isolated preview rendering passes the self-contained body renderer. Normal page
-rendering and generated-cache rendering pass hover-table body renderers, but all
-paths share the row status, anchors, and footer layout.
+rendering and generated-cache rendering pass direct hover-table body renderers,
+but all paths share the row status, anchors, and footer layout.
 -/
 private def renderExternalDeclRowsWith [Monad m]
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
     (linkedDecls : Array LinkedExternalDecl)
     (adoptedDocstring? : Option Name := none) : m (Array Output.Html) :=
   linkedDecls.mapM fun item => do
-    let rowData ← externalDeclRowDataWith lookupHtml renderBody adoptedDocstring? item
+    let rowData ← externalDeclRowDataWith lookupSnippet renderBody adoptedDocstring? item
     pure <| renderExternalDeclRow rowData
 
 private def renderExternalDeclRows
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (linkedDecls : Array LinkedExternalDecl)
     (adoptedDocstring? : Option Name) : Array Output.Html :=
-  Id.run <| renderExternalDeclRowsWith lookupHtml
-    (fun status item => pure <| externalDeclRendered lookupHtml status item)
+  Id.run <| renderExternalDeclRowsWith lookupSnippet
+    (fun status item => pure <| externalDeclRendered lookupSnippet status item)
     linkedDecls adoptedDocstring?
 
 private def renderExternalDeclList (rows : Array Output.Html) : Output.Html :=
-  open Verso.Output.Html in
-  {{<ul class="bp_code_hover_list bp_external_decl_list">{{.seq rows}}</ul>}}
+  html%{<ul class="bp_code_hover_list bp_external_decl_list">{Output.Html.seq rows}</ul>}
 
 private abbrev ExternalDeclCacheHoverRender :=
   StateM (Verso.Code.Hover.State Output.Html)
-
-private def renderedHtmlWithCacheHovers
-    (renderedHtml : ExternalDeclRenderedHtml) :
-    ExternalDeclCacheHoverRender String := do
-  renderedHtmlWithHoverTable registerHoverPayload renderedHtml
-
-private def externalDeclRenderedWithCacheHovers
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
-    (status : ExternalDeclStatusView)
-    (item : LinkedExternalDecl) :
-    ExternalDeclCacheHoverRender Output.Html :=
-  externalDeclRenderedWith lookupHtml renderedHtmlWithCacheHovers status item
 
 /--
 Render the canonical hover-preview body for external Lean code references.
@@ -431,7 +384,7 @@ whose docstring the block shows as its statement.
 -/
 def renderPreviewHtml
     (externalDecls : Array Data.ExternalRef)
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (getDeclHref : Name → Option String := fun _ => none)
     (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[])
     (adoptedDocstring? : Option Name := none) : Output.Html :=
@@ -439,22 +392,22 @@ def renderPreviewHtml
     .empty
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref getDeclAnchorAttrs)
-    renderExternalDeclList <| renderExternalDeclRows lookupHtml linkedDecls adoptedDocstring?
+    renderExternalDeclList <| renderExternalDeclRows lookupSnippet linkedDecls adoptedDocstring?
 
 /--
 Render the canonical hover-preview body for external Lean code references into
 the generated HTML-cache hover table.
 
-Unlike `renderPreviewHtml`, this does not expand isolated hover payloads inline.
-Generated cache entries carry normal `data-verso-hover` attributes and the
-payloads live in `HtmlCache.hoverDocs`, matching other cached Lean fragments.
+Unlike `renderPreviewHtml`, this registers highlighted-code hovers directly in
+`hoverState` so generated cache entries carry normal `data-verso-hover` attributes
+and the payloads live in `HtmlCache.hoverDocs`, matching other cached Lean fragments.
 An entry is shared by every block that attaches the declaration, so it keeps the
 docstring even where a block adopted it.
 -/
 def renderPreviewHtmlWithCacheHovers
     (externalDecls : Array Data.ExternalRef)
     (hoverState : Verso.Code.Hover.State Output.Html)
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (getDeclHref : Name → Option String := fun _ => none) :
     Output.Html × Verso.Code.Hover.State Output.Html :=
   if externalDecls.isEmpty then
@@ -462,22 +415,22 @@ def renderPreviewHtmlWithCacheHovers
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref (fun _ => #[]))
     let (rows, hoverState) :=
-      (renderExternalDeclRowsWith lookupHtml
-        (externalDeclRenderedWithCacheHovers lookupHtml) linkedDecls).run hoverState
+      (renderExternalDeclRowsWith (m := ExternalDeclCacheHoverRender) lookupSnippet
+        (externalDeclRenderedWithHovers lookupSnippet) linkedDecls).run hoverState
     (renderExternalDeclList rows, hoverState)
 
 /--
 Render an external-code panel into a real page `Html.State`.
 
-This is the normal page-rendering path for `(lean := ...)` references. It
-remaps declaration-local highlighted-code hover ids into Verso's page hover
-table, so repeated external declaration docstrings are emitted once per page
-instead of once per occurrence.
+This is the normal page-rendering path for `(lean := ...)` references. It renders
+directly from canonical `DeclSnippet` payloads into Verso's page hover table, so
+repeated external declaration docstrings are emitted once per page without any
+intermediate hover-marker rewriting.
 -/
 def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
     (summaryTitle : String) (indicator : Output.Html)
     (externalDecls : Array Data.ExternalRef)
-    (lookupHtml : Name → Option ExternalDeclRenderedHtml)
+    (lookupSnippet : DeclSnippetLookup)
     (getDeclHref : Name → Option String)
     (getDeclAnchorAttrs : Data.ExternalRef → Array (String × String) := fun _ => #[])
     (folded : Bool := false)
@@ -487,8 +440,8 @@ def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
     pure .empty
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref getDeclAnchorAttrs)
-    let rows ← renderExternalDeclRowsWith lookupHtml
-      (externalDeclRenderedWithPageHovers lookupHtml) linkedDecls adoptedDocstring?
+    let rows ← renderExternalDeclRowsWith lookupSnippet
+      (externalDeclRenderedWithHovers lookupSnippet) linkedDecls adoptedDocstring?
     pure <| mkCodePanel panelHeader summaryTitle indicator
       (renderExternalDeclList rows)
       (folded := folded)

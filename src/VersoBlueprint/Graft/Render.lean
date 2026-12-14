@@ -91,12 +91,12 @@ public def renderedContent?
 end RenderContext
 
 public def renderNotice (baseClass kind title detail : String) : Html :=
-  {{
-    <div class={{baseClass ++ " " ++ baseClass ++ "_" ++ kind}}>
-      <strong>{{VersoBlueprint.Html.text title}}</strong><br/>
-      {{VersoBlueprint.Html.text detail}}
+  html%{
+    <div class={baseClass ++ " " ++ baseClass ++ "_" ++ kind}>
+      <strong>{VersoBlueprint.Html.text title}</strong><br/>
+      {VersoBlueprint.Html.text detail}
     </div>
-  }}
+  }
 
 private def defaultRenderMissingNode (node : BlueprintNode) (title detail : String) : Html :=
   .element "div" node.renderedAttrs <|

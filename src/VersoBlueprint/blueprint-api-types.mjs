@@ -333,6 +333,7 @@
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
  * @property {BlueprintDeclSnippetLocator|null} declSnippet Locator for this external Lean declaration's revisioned snippet chunk, if captured.
+ * @property {unknown[]} [declPopupItems] Pre-resolved declaration popup rows (VIR `json-safe-v1` encoded `DeclPopupItem[]`) for `.leanDecl` and external `codeOnlyPreview` entries.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.
@@ -643,7 +644,7 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {32} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {33} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

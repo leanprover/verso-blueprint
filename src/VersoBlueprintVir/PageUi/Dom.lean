@@ -35,6 +35,14 @@ structure HostBridge where
   renderHtmlInto : Js.Function3 Element Js.String Js.Any Unit
   /-- `hydrate(root, opts)` -/
   hydrate : Js.Function2 Element Js.Any Unit
+  /-- Optional `loadManifestEntry(key, opts)` -> `Promise<ManifestEntry | null>` -/
+  loadManifestEntry? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `resolveLabel(label, opts)` -> `Promise<BlueprintResolveLabelResult>` -/
+  resolveLabel? : Option (Js.Function2 Js.String Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `loadDeclSnippetChunk(locator, opts)` -> `Promise<{ ok, value }>` -/
+  loadDeclSnippetChunk? : Option (Js.Function2 Js.Any Js.Any (Js.Promise Js.Any)) := none
+  /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
+  resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
 
 def jsStr (s : String) : RuntimeM Js.String :=
   JsValue.ofString s
@@ -182,10 +190,20 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
     let raw ← Js.Object.get obj (← jsStr name)
     return JsHandleView.unsafeCast raw
+  let getFnOpt {α : Type} [JsHandleView α] (name : String) : DomM (Option α) := do
+    let raw ← Js.Object.get obj (← jsStr name)
+    if ← jsIsPresent raw then
+      return some (JsHandleView.unsafeCast raw)
+    else
+      return none
   return {
     resolvePreview := ← getFn "resolvePreview"
     renderHtmlInto := ← getFn "renderHtmlInto"
     hydrate := ← getFn "hydrate"
+    loadManifestEntry? := ← getFnOpt "loadManifestEntry"
+    resolveLabel? := ← getFnOpt "resolveLabel"
+    loadDeclSnippetChunk? := ← getFnOpt "loadDeclSnippetChunk"
+    resolveMathComponent? := ← getFnOpt "resolveMathComponent"
   }
 
 def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)

@@ -1910,11 +1910,13 @@ The current private source chunks are:
 | `preview-runtime-render.mjs` | Manifest/cache joins, rendered-fragment insertion, diagnostics, and canonical generated-node fetching. |
 | `preview-runtime-source-metadata.mjs` | Source-provenance lookup and source-document joins for structured metadata. |
 | `preview-runtime-hydration.mjs` | Math rendering, fragment hydration, and feature hydrator dispatch. |
-| `page-ui-vir.mjs` | Thin Option A lazy bootstrap that mounts Lean `VersoBlueprintVir.PageUi` (inline previews, relation popups, template previews, hash-target `<details>` opening, plus `Placement` and `Surface` panel/popover/lifecycle controllers used by graphs and bundled previews) on first interaction with zero `/vir/` requests on static page load. |
+| `page-ui-vir.mjs` | Mounts Lean `VersoBlueprintVir.PageUi` on first interaction for inline, relation and template previews. Connects the configured data loader and project TeX prelude to the renderer. Static reading and fragment navigation issue no `/vir/` requests. |
+| `preview-runtime-snippets.mjs` | Validates declaration locators, shares concurrent chunk loads and retains up to eight decoded chunks per page. |
+| `blueprint-vir-client.mjs` | Loads the shared VIR program and disposes mounted controllers and React roots before disposing the program. |
+| `blueprint-react-host.mjs` | Supplies React bindings and the KaTeX component on demand for VersoCast declaration popups. |
 | `preview-runtime-api.mjs` | Public render API assembly and `createPreviewRuntimeApi`. |
 
-Two adjacent implementation files are shared by bundled pages and generated ESM
-modules:
+Bundled pages and generated ESM modules share the following implementation files.
 
 | Chunk | Private responsibility |
 | --- | --- |
