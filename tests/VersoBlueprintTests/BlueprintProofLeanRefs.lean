@@ -155,7 +155,7 @@ This imported statement association also has a proof-facet occurrence.
 
 /- Both facets contribute to node membership, dependency inference, and source inventory. -/
 #eval show CoreM Unit from do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let some node := state.inventory.get? (Name.mkSimple "proof.references")
     | throwError "Missing proof-reference node"
   unless (node.nativeRefsOn `statement).map (·.canonical) == #[`Nat.add_assoc] &&
@@ -163,9 +163,9 @@ This imported statement association also has a proof-facet occurrence.
     throwError "A declaration lost its authored facet"
   unless node.leanDecls == #[`Nat.add_assoc, `Nat.add_comm, `Nat.add_left_comm] do
     throwError "Proof declarations were excluded from node membership"
-  unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner"] &&
+  unless (node.usesOn `proof).map (·.label) == #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.without.references"] &&
       (node.usesOn `statement).isEmpty do
-    throwError "Proof attachments changed authored dependency axes"
+    throwError "Expected both proof providers and no statement dependency"
   unless (state.leanNameLabels.getD `Nat.add_comm #[]).map (·.node) ==
       #[Name.mkSimple "proof.helper.owner", Name.mkSimple "proof.references"] do
     throwError "Proof declarations were excluded from the accepted index"
@@ -184,13 +184,13 @@ This imported statement association also has a proof-facet occurrence.
     | throwError "Missing mixed proof associations"
   let refs := mixed.nativeRefsOn `proof
   let env ← getEnv
-  let lookupHtml := Informal.externalDeclHtmlLookup? env
+  let lookupSnippet := Informal.externalDeclSnippetPairLookup? env
   unless refs.map (·.provedStatus) == #[none, none, some .missing] &&
       (refs.extract 0 2).all (fun ref => ref.present && ref.kind == .thm &&
         ref.range?.isSome && ref.selectionRange?.isSome &&
-        ref.renderError?.isNone && (lookupHtml ref.canonical).isSome) do
+        ref.renderError?.isNone && (lookupSnippet ref.canonical).isSome) do
     throwError "Registration lost source facts or inspected a proof body"
-  let preview := (ExternalCode.renderPreviewHtml refs lookupHtml).render
+  let preview := (ExternalCode.renderPreviewHtml refs lookupSnippet).render
   -- Both uncaptured rows show the awaiting mark, whose tooltip says so.
   unless countSubstr preview "bp_external_decl_awaiting bp_code_link_status_awaiting" == 2 &&
       countSubstr preview s!"title=\"{statusMeaning "…"}\"" == 2 &&

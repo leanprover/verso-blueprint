@@ -313,6 +313,8 @@ structure Raw where
   projects : Array Name := #[]
   optionPolicies : Option (Array TranslationPolicy) := none
 
+/-- Supply a resolved inventory. The pure capture pipeline cannot infer dependencies
+from Lean declarations and rejects outstanding inference inputs. -/
 def Raw.ofState (state : Environment.State) (projects : Array Name := #[]) : Raw := {
   nodes := state.inventory.toArray
   registered := state.nodeRegistrations.toArray.foldl (init := {}) fun names (name, registrations) =>
@@ -635,7 +637,10 @@ private def prepareNative [Monad m] (providers : Providers m) (step : Declaratio
   return .ok first
 
 private def ordinaryNodeIssue (raw : Raw) (node : NodeStep) : Option Diagnostic :=
-  if !raw.registered.contains node.label then
+  if !node.accepted.autoDeps.isEmpty then
+    some { code := DiagnosticCode.invalidNode, subject := node.label.toString
+           message := "Unresolved automatic dependencies. Use Environment.resolvedState before Capture.Raw.ofState." }
+  else if !raw.registered.contains node.label then
     if node.accepted.sources.any (·.isNamedDocstring) then
       some { code := DiagnosticCode.namedDocstringMissingConcept, subject := node.label.toString
              message := "A named docstring requires a concept declaration or other concept evidence" }
@@ -1500,7 +1505,9 @@ shared ordered recipe in observe; they are not provider-only microbenchmarks. -/
 def capture : TermElabM (Except (Array Diagnostic) Snapshot) := do
   let options ← getOptions
   let env ← getEnv
-  let state := Environment.informalExt.getState env
+  let state ← match ← Environment.resolveInventory.run with
+    | .ok state => pure state
+    | .error issue => return .error #[issue]
   let raw := Raw.ofState state (state.rootProjects env)
   let option := if options.contains `verso.blueprint.policies then some (Environment.verso.blueprint.policies.get options) else none
   let optionPolicies ← match Policies.parseOption option with

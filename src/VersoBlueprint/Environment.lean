@@ -8,6 +8,7 @@ import Lean.CoreM
 import Lean.EnvExtension
 import VersoManual
 import VersoBlueprint.Data
+import VersoBlueprint.DependencyAnalysis.Core
 import VersoBlueprint.NodeAssembly
 import VersoBlueprint.Realizations.Policy
 import VersoBlueprint.Validation.Lean
@@ -50,6 +51,7 @@ structure DirectiveDraft extends Data.NodeContribution where
   hasAuthoredBody : Bool := true
   priority : Option String := none
   uses : Array Realizations.AuthoredUse := #[]
+  autoDeps : Array SourceData.AutoDepSpec := #[]
   metadataUses : Array Data.UseRef := #[]
 deriving Inhabited, Repr
 
@@ -353,7 +355,8 @@ def State.addNode (state : State) (label : Label) (moduleName : Name)
 
 /-- Resolve every imported label against the complete decoded evidence set. -/
 def State.reassembleImported (state : State) : State := Id.run do
-  let mut assembled := { state with inventory := {}, leanNameLabels := {}, nextCount := 1 }
+  let mut assembled := { state with
+    inventory := {}, leanNameLabels := {}, nextCount := 1 }
   let records := state.factRecords.reverse
   for (label, pending) in state.nodeRegistrations.toArray do
     match assembleNode label pending records with
@@ -561,18 +564,53 @@ private def hasErrorsSince [MonadLiftT CoreM m] (messageCount : Nat) : m Bool :=
   let messages := (← liftM Core.getMessageLog).reportedPlusUnreported
   return (messages.toArray.extract messageCount messages.size).any (·.severity == .error)
 
+/-- Derive a view for a reader. Never publish inferred uses into the extension.
+A conflict with a derived edge can only be decided after all providers are known. -/
+private def resolveNode (env : Environment) (state : State) (label : Label) (node : NodeInventory) :
+    ExceptT Realizations.Diagnostic CoreM NodeInventory := do
+  if node.autoDeps.isEmpty then return node
+  let attachmentsFor (decl : Name) := state.leanNameLabels.getD decl.eraseMacroScopes #[]
+  let (derived, extraPlanning) ← DependencyAnalysis.resolveSpecs env attachmentsFor node.autoDeps
+  let (uses, conflicts) := (NodeAssembly.mergeUses label derived node.uses).run #[]
+  if let some message := conflicts[0]? then
+    throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.conflictingDependencyIntents, subject := label.toString, message }
+  let planning := node.planning ++ extraPlanning
+  unless extraPlanning.isEmpty do
+    if let some message := (NodeAssembly.contextIssues label node.sources planning)[0]? then
+      throwThe Realizations.Diagnostic { code := Realizations.DiagnosticCode.sourceContextMismatch, subject := label.toString, message }
+  return { node with uses, planning, autoDeps := #[] }
+
+/-- Resolve a single capture against the complete index, preserving structured diagnostics. -/
+def resolveInventory : ExceptT Realizations.Diagnostic CoreM State := do
+  let env ← getEnv
+  let state := informalExt.getState env
+  let mut inventory := state.inventory
+  for (label, node) in state.inventory.toArray do
+    unless node.autoDeps.isEmpty do
+      inventory := inventory.insert label (← resolveNode env state label node)
+  return { state with inventory }
+
+private def checkedView (action : ExceptT Realizations.Diagnostic CoreM α) : CoreM α := do
+  match ← action.run with
+  | .ok value => return value
+  | .error issue => throwError "{issue.code}: {issue.message}"
+
+/-- Complete inventory for readers without a capture snapshot. -/
+def resolvedState : CoreM State := checkedView resolveInventory
+
 /-- Publish a complete node registration, including the module catalog for an
 attribute. An attribute cannot publish after reporting a newly found import conflict. -/
-private def commitContribution (label : Label) (contribution : SourceData.Registration) (facts : List Record)
-    (attributeGuard : Option (m Bool) := none) : m (Option NodeInventory) := do
+private def commitContribution (label : Label) (contribution : SourceData.Registration)
+    (facts : List Record) (attributeGuard : Option (m Bool) := none) : m (Option NodeInventory) := do
   let contribution := { contribution with
     configuredProject := contribution.configuredProject <|> (← sourceProject?) }
   reportImportedConflicts
   let mainModule ← getMainModule
-  let state := informalExt.getState (← getEnv)
-  match state.addNode label mainModule contribution facts with
-  | .ok (state, node) =>
-    let mut state := state
+  let env ← getEnv
+  let before := informalExt.getState env
+  match before.addNode label mainModule contribution facts with
+  | .ok (after, node) =>
+    let mut state := after
     if let some mayPublish := attributeGuard then
       unless ← mayPublish do return none
       state := state.recordAttributeLabel mainModule label
@@ -659,7 +697,8 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     introduces := current.kind.isSome
     sources, planning
-    uses := current.uses ++ owner.toArray.flatMap (fun key => SourceData.usesFor key demand current.metadataUses) }
+    uses := current.uses ++ owner.toArray.flatMap (fun key => SourceData.usesFor key demand current.metadataUses)
+    autoDeps := current.autoDeps }
 
 private def DirectiveDraft.selectedFact? (current : DirectiveDraft) (ref : Syntax) : CoreM (Option Record) := do
   let externalRefs := current.externalRefs
@@ -743,8 +782,12 @@ def addUse (stx : Syntax) (useRef : UseRef) : m Unit := do
     modify fun state =>
       { state with activeDirective := some { current with metadataUses := current.metadataUses.push useRef } }
 
-def getNodeInventory? (label : Label) : m (Option NodeInventory) := do
-  return (informalExt.getState (← getEnv)).inventory.get? label
+/-- Resolve just one label when a reader does not need the whole project. -/
+def getNodeInventory? (label : Label) : CoreM (Option NodeInventory) := do
+  let env ← getEnv
+  let state := informalExt.getState env
+  let some node := state.inventory.get? label | return none
+  return some (← checkedView (resolveNode env state label node))
 
 def attachmentsForLeanDecl (decl : Name) : m (Array Realizations.RealizationBase) := do
   return (informalExt.getState (← getEnv)).leanNameLabels.getD decl.eraseMacroScopes #[]

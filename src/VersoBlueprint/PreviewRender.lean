@@ -180,7 +180,10 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let impls ← getExtensionImpls
   let env ← Lean.getEnv
-  let state := Informal.Environment.informalExt.getState env
+  let state ← if snapshot?.isSome then
+      pure (Informal.Environment.informalExt.getState env)
+    else
+      liftM Informal.Environment.resolvedState
   let assessments := (snapshot?.map (·.assessmentMap)).getD {}
   let projectOpts ← Lean.getOptions
   let root ← workspaceRoot
@@ -189,11 +192,11 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     let proofExternalRefs ← liftM <| node.proofExternalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
     pure { node with externalRefs, proofExternalRefs }
   let docstringBlocks := (snapshot?.map (·.renderDocstringBlocks)).getD {}
-  let externalDeclHtml ← checkedExternalDeclHtmlStore
+  let externalDeclSnippets ← checkedExternalDeclSnippetStore
   let projectPreludeChunks := Macros.texPreludeChunksOfEnv env
   let impls := TraversalIndex.withInitializer impls fun traverseState =>
     TraversalIndex.installRenderSources traverseState nodes docstringBlocks
-      projectPreludeChunks externalDeclHtml
+      projectPreludeChunks externalDeclSnippets
   monadLift <| do
     let (rendered, traversal) ← traverseManualBlocks blocks impls discardRenderError
     -- Graph blocks register during traversal, including graphs introduced by grafts.

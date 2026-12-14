@@ -79,6 +79,33 @@ def main() -> int:
             return
         raise AssertionError(f"Schema accepted {name}")
 
+    with_rows = deepcopy(manifest)
+    with_rows["previews"][primary_index]["declPopupItems"] = fixture["popupRows"]
+    validator.validate(with_rows)
+    invalid = deepcopy(with_rows)
+    invalid["previews"][primary_index]["declSnippet"] = fixture["popupRows"][0]["fields"]["locator"]
+    reject("obsolete declaration locator", invalid)
+    invalid = deepcopy(with_rows)
+    del invalid["previews"][primary_index]["declPopupItems"]
+    reject("missing declaration rows", invalid)
+    for name, path, replacement in [
+        ("unknown popup row", (0, "kind"), "unknown"),
+        ("incomplete locator", (0, "fields", "locator"), {"recordKey": "Foo.bar"}),
+        ("untagged badge", (0, "fields", "badge"), None),
+        ("missing option value", (0, "fields", "origin"), {"kind": "some"}),
+        ("untagged origin link", (0, "fields", "origin", "value", "href?"), "link"),
+        ("invalid missing declaration", (2, "value"), 23),
+        ("invalid error message", (3, "fields", "message"), None),
+        ("extra option field", (3, "fields", "sourceHref"), {"kind": "some", "value": "#source", "extra": None}),
+        ("extra option value", (4, "fields", "sourceHref"), {"kind": "none", "value": ""}),
+    ]:
+        invalid = deepcopy(with_rows)
+        target = invalid["previews"][primary_index]["declPopupItems"]
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = replacement
+        reject(name, invalid)
+
     invalid = deepcopy(with_frontier)
     del invalid["frontier"]["actions"][0]["action"]["createTarget"]["target"]["role"]
     reject("createTarget without an exact role", invalid)

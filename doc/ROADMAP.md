@@ -167,10 +167,51 @@ Work:
    Keep runtime `semantic-preview-body-missing` diagnostics distinct from stale
    or broken cache loads. Future consumers should share this presentation hook
    instead of introducing another resource-discovery or rendering pass.
-12. keep the external-declaration hover transfer behind its current local
-   bridge until the portable-fragment contract tracked by
-   [`UPC-0014`](./roadmap/cards/UPC-0014-portable-hover-fragment-transfer/README.md)
-   lands upstream; then remove Blueprint's local marker/rewrite machinery.
+
+### Declaration previews after [#587](https://github.com/leanprover/verso-blueprint/pull/587)
+
+Keep declaration content canonical. Resolve badges, source links and reference
+destinations for each occurrence. Static HTML and VersoCast own their respective
+hover IDs and rendering resources. [UPC-0014](./roadmap/cards/UPC-0014-portable-hover-fragment-transfer/README.md)
+records why the old hover marker transfer is retired.
+
+Work through these changes independently, starting with keyboard access.
+
+- [ ] **Navigation and Markdown.** Resolve docstring references through the
+  manifest in the current document. Render a link for a valid destination, a
+  keyboard-accessible control for a preview-only action and text otherwise.
+  Preserve custom text, math, quoted names and proof-only targets. Test Tab,
+  activation, nested Escape, focus restoration and unavailable destinations.
+  Review Markdown token hovers and link handling with the same navigation rules.
+- [ ] **Shared Manual rendering.** Integrate the Infoview widget's shared Manual
+  renderer once. Share the highlighter, math and image extension handling and
+  reference semantics across Cast consumers. Keep static HTML and React output
+  separate. Check both the browser and the widget with project-specific macros.
+- [x] **Manifest and row resolution.** Schema 34 uses ordered
+  `declPopupItems` as the sole source of display locators. Static HTML and
+  the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator
+  to a loaded snippet before rendering the same row type. See the
+  [manifest API](API.md) and [migration guide](MIGRATION_v437.md).
+- [x] **Cache-backed grafts.** Resolve declaration occurrences while the
+  producer has the snippets and the cache's hover table. Share canonical
+  panels and emit a [facet-specific fragment](API.md#lean-graft-and-render-apis)
+  only for a different badge, source, diagnostic or adopted docstring.
+  Grafts and browser fallback use these opaque fragments in manifest order,
+  including when React or a chunk is unavailable.
+- [ ] **Producer organization.** Separate capture, dense export validation,
+  packing, codecs and static HTML as those areas change. Share an effectful
+  traversal of code indices and deterministic chunk partitioning and emission.
+  Preserve independent equivalence, order-invariance and exact Lean name tests.
+- [ ] **VIR lifetime and host APIs.** Evaluate a lazy upstream React provider
+  and an opt-in lifetime guard for both promise continuations. Remove local
+  bindings only after matching the lazy-load, live rejection, pagehide and
+  back-forward cache tests. Measure retained handles and Wasm memory over
+  repeated mount, eviction of more than eight real chunks and disposal.
+- [ ] **Performance.** Measure cold and warm label resolution and declaration
+  hover latency, transferred bytes, manifest size and incremental rebuilds on
+  Sphere Packing and another large reference blueprint. Profile repeated native
+  chunk decoding. Use those results to decide whether to cache native chunks
+  or load declaration code separately while sharing the VIR runtime.
 
 ### Data Model and Status Semantics
 

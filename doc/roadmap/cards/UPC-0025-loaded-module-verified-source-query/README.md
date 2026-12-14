@@ -4,12 +4,12 @@ Status: open
 Kind: upstream-api
 Priority: high
 Origin: upstream-lake
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-13
 Owner: none
 Issue: none linked
 PR: none linked
 Upstream timing: next supported-toolchain bump
-Removal target: the imported-module heuristic branch in `sourcePathForModule?` (`validatedCachedModuleSourcePath?`, `moduleExtraEvidence`, `resolveModuleSourcePathWithCandidates?`) plus `packageRootFromOLean?`, `classifySelectionRange`, `readCandidateMatch`, `moduleSourceCandidates`, `searchPathModuleCandidates`, `resolveModuleSourcePath?`, and `resolveCachedModuleSourcePath?` in `src/VersoBlueprint/ExternalRefSnapshot.lean`; the `RuntimeCache.State.moduleSourcePaths` cache entries in `src/VersoBlueprint/RuntimeCache.lean`; and the heuristic source-disambiguation tests in `tests/VersoBlueprintTests/ExternalDeclRender.lean`
+Removal target: imported-module candidate discovery in `Source/Resolution.lean`, package ownership in `LakeLayout.lean` and `LakeWorkspace/ReadConfig.lean`, declaration scoring in `ExternalRefSnapshot.lean`, and the corresponding path and layout caches in `RuntimeCache.lean`
 Related cards: UPC-0020, UPC-0023, UPC-0024
 
 ## Summary
@@ -114,9 +114,9 @@ Reproduced and covered by:
   `src/VersoBlueprint/ExternalRefSnapshot.lean` validates cached entries via
   `validatedCachedModuleSourcePath?` (backed by lookup/storage in
   `RuntimeCache.State.moduleSourcePaths` in `src/VersoBlueprint/RuntimeCache.lean`)
-  and otherwise combines `.olean`-derived package-root anchoring
-  (`packageRootFromOLean?`), workspace and `LEAN_SRC_PATH` candidate enumeration
-  (`moduleSourceCandidates`, `searchPathModuleCandidates`), and
+  and otherwise combines package ownership (`resolveOwnerFromOLean?` in
+  `LakeLayout.lean`), the shared candidate search (`SourceResolution.search?`
+  in `Source/Resolution.lean`), and
   declaration-range source-slice scoring (`classifySelectionRange`,
   `readCandidateMatch`, `moduleExtraEvidence`,
   `resolveModuleSourcePathWithCandidates?`) to disambiguate colliding module

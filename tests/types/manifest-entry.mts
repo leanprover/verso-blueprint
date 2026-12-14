@@ -26,14 +26,39 @@ if (entry?.codeOnlyPreview) {
   const invalidKeys: number[] = entry.leanCodePreviewKeys;
 }
 
-
-if (entry?.declSnippet) {
-  const chunkName: string = entry.declSnippet.chunkName;
-  const revision: string = entry.declSnippet.revision;
-  const recordKey: string = entry.declSnippet.recordKey;
-  // @ts-expect-error Snippet chunk names are strings, not numbers.
-  const invalidChunk: number = entry.declSnippet.chunkName;
-  void [chunkName, revision, recordKey, invalidChunk];
+if (entry) {
+  // @ts-expect-error Locators belong to snippet rows only.
+  void entry.declSnippet;
+  for (const row of entry.declPopupItems) {
+    switch (row.kind) {
+      case "snippet": {
+        const { locator, badge, origin } = row.fields;
+        const key: string = locator.recordKey;
+        // @ts-expect-error Chunk names are strings.
+        const badName: number = locator.chunkName;
+        if (badge.kind === "some") badge.value.symbol.toUpperCase();
+        if (origin.kind === "some") {
+          const link = origin.value["href?"];
+          if (link.kind === "some") link.value.toUpperCase();
+        }
+        void [key, badName];
+        break;
+      }
+      case "missing":
+        row.value.toUpperCase();
+        // @ts-expect-error Missing declarations have no chunk.
+        void row.fields.locator;
+        break;
+      case "renderError":
+        row.fields.message.toUpperCase();
+        if (row.fields.sourceHref.kind === "some") row.fields.sourceHref.value.toUpperCase();
+        break;
+      default: {
+        const unreachable: never = row;
+        void unreachable;
+      }
+    }
+  }
 }
 
 // Declaration evidence is typed independently of preview/loading status.
@@ -108,7 +133,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 32,
+  vbpInternalSchemaVersion: 34,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

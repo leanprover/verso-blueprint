@@ -16,6 +16,22 @@ open Verso.VersoBlueprintTests.Blueprint.Support
 
 namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 
+-- A statement-only surface must stay empty for a proof-only node. General
+-- previews keep their proof fallback, before and after capture.
+#eval show Lean.Elab.Term.TermElabM Unit from do
+  let env ← getEnv
+  let .ok snapshot ← Realizations.Capture.capture | throwError "Preview capture failed"
+  let statement := Name.mkSimple "preview.imported"
+  let proof := Name.mkSimple "preview.proof_fallback"
+  for select in #[fun label facet? => PreviewSource.environmentSelection? env label facet?,
+      fun label facet? => PreviewSource.capturedSelection? env label snapshot facet?] do
+    unless (select proof (some .statement)).isNone &&
+        (select statement (some .proof)).isNone &&
+        (select proof none).any (·.key == PreviewCache.proofKey proof) &&
+        (select proof (some .proof)).any (·.key == PreviewCache.proofKey proof) &&
+        (select statement (some .statement)).any (·.key == PreviewCache.statementKey statement) do
+      throwError "Preview selection did not respect the requested facet"
+
 /-- info: true -/
 #guard_msgs in
 #eval

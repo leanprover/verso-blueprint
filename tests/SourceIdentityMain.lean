@@ -11,6 +11,17 @@ def main (args : List String) : IO Unit := do
   let cases ← sourceCases.mapM fun (name, source) => do
     let snapshot ← render source
     pure <| Json.mkObj [("name", toJson name), ("manifest", toJson snapshot.files.manifest)]
+  let popupRows : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[
+    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
+      (some { className := "bp_external_decl_ok", markSuffix := "proved", symbol := "✓", title := "complete" })
+      (some { origin := "Lean core", text := "Init/Prelude.lean", href? := some "https://example.com" }),
+    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.baz" } none none,
+    .missing "MissingDecl",
+    .renderError "BrokenDecl" "exception" (some "https://example.com"),
+    .renderError "BrokenDecl2" "unavailable" none
+  ]
+  unless (fromJson? (toJson popupRows)).toOption == some popupRows do
+    throw <| IO.userError "declaration popup rows failed to round-trip"
   let statuses : Array Data.ProvedStatus := #[
     .incomplete {},
     .incomplete { unverified := #[{ location := .proof, declaration := `hidden, reason := .bodyUnavailable }] },
@@ -37,5 +48,5 @@ def main (args : List String) : IO Unit := do
       Array Action).map (fun action => { action, anchors := #[key] }) }
   IO.FS.writeFile output <| (Json.mkObj [
     ("schema", PreviewManifest.schemaJson), ("cases", toJson cases),
-    ("statusCases", toJson statuses), ("frontier", toJson frontier)
+    ("popupRows", toJson popupRows), ("statusCases", toJson statuses), ("frontier", toJson frontier)
   ]).compress

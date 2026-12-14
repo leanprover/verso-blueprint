@@ -141,7 +141,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The internal manifest schema is now **32** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The internal manifest schema is now **34** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 3 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 Status consumers should read `validation.standing` with nullable
@@ -365,3 +365,43 @@ or `correspondenceResult === "complete"` in JavaScript to check correspondence.
 Use `Translations.Registry` for exact results and evidence, and
 `RealizationDisplay.Index` to build node display rows. The intermediate registry
 report has been removed.
+
+## Structured declaration previews and schema 33
+
+Run `lake exe vbp build` to regenerate the site and recreate any saved traversal
+checkpoints. Schema 33 stores declaration snippets in revisioned chunks.
+Schema 32 checkpoints cannot be resumed with this layout. Deploy the complete
+generated site together, including `-verso-data/snippets/`, the manifest,
+the HTML cache and the browser assets.
+
+Static pages render the captured declarations directly into HTML. Interactive
+declaration popups use VersoCast with a lazily loaded React host and can fall
+back to the HTML cache. Custom renderers that used `ExternalDeclRenderedHtml` should use
+`Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` with the destination
+hover state. Keep status badges and source links specific to each occurrence.
+
+## Declaration popup rows and schema 34
+
+Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 34
+removes `entry.declSnippet`. Schema 33 checkpoints are rejected. The chunk
+format is unchanged.
+
+Read `entry.declPopupItems` in order. To find the locator for a single
+`leanDecl` preview, check the first row's tag.
+
+```ts
+const row = entry.declPopupItems[0];
+const locator = row?.kind === "snippet" ? row.fields.locator : undefined;
+```
+
+For groups, retain `missing` and `renderError` rows in display order. Use the
+complete HTML preview when the array is empty. The [manifest API](API.md)
+describes the tagged options, including the origin link's literal `href?` key.
+
+## Cached declaration panels
+
+Regenerate the site with `lake exe vbp build` and deploy its HTML cache,
+manifest and browser modules together. Custom grafts that rewrote badge
+markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
+Custom browser clients can call `resolvePreview` for code-only groups. See
+the [cache lookup rules](API.md#lean-graft-and-render-apis) for direct readers.

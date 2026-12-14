@@ -38,15 +38,19 @@ private meta def attributeNodeOccurrence? (cfg : BlueprintNodeConfig) :
     DocElabM (Option BlockOccurrence) := do
   if cfg.toNode.facet != "statement" then return none
   let label := LabelNameParsing.parse cfg.label
-  let some node ← Environment.getNodeInventory? label | return none
+  -- Placement only needs the authored attachment, even in a partially elaborated document.
+  let state := Informal.Environment.informalExt.getState (← getEnv)
+  let some node := state.inventory.get? label | return none
   if !nodeHasBlueprintAttributeAttachments node then return none
   let opts ← getOptions
   let sourceLocation :=
     match ← Data.SourceLocation.ofSyntax? (← getRef) with
     | some location => Data.SourceLocationResult.found location
     | none => Data.SourceLocationResult.unavailable s!"placement source location unavailable for {label}"
+  let mainMod ← getMainModule
+  let sourceModule? := if mainMod.isAnonymous then none else some mainMod
   return some {
-    label, sourceLocation
+    label, sourceLocation, sourceModule?
     role := .defaultPlacement
     foldProofBlock := verso.blueprint.foldProofBlocks.get opts
     foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts

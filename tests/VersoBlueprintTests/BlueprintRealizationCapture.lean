@@ -69,9 +69,13 @@ private def implementationKey (label : String) (declaration : Name) : Requiremen
   ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `implementation⟩
 
+private def resolvedRaw : CoreM Capture.Raw := do
+  return { Capture.Raw.ofState (← Environment.resolvedState) with optionPolicies := some #[] }
+
 -- Real imported sources and fresh kernel observations; no mocked provider facts.
 run_cmd liftTermElabM do
-  let before := Environment.informalExt.getState (← getEnv)
+  let rawBefore := Environment.informalExt.getState (← getEnv)
+  let before ← Environment.resolvedState
   ensure before.authoringRecords.isEmpty "Control accidentally enrolled opt-in defaults"
   let start ← IO.monoMsNow
   let plan := Capture.plan { Capture.Raw.ofState before with optionPolicies := some #[] }
@@ -104,7 +108,7 @@ run_cmd liftTermElabM do
   -- Answers are identified by the request they answer, not by a plan position.
   -- A separately built plan of the same source state, whose requests sit at
   -- different positions, accepts the same answers and yields the same snapshot.
-  let rebuiltRaw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let rebuiltRaw ← resolvedRaw
   let reorderedPlan := Capture.plan { rebuiltRaw with nodes := rebuiltRaw.nodes.reverse }
   ensure (reorderedPlan.checks.map (·.witness) != plan.checks.map (·.witness))
     "Cross-plan control must place its requests at different positions"
@@ -454,7 +458,7 @@ run_cmd liftTermElabM do
   ensure ((registry.requirements.filter (·.key.name == `expectedProof)).isEmpty)
     "Capture invented independent expected propositions"
   let after := Environment.informalExt.getState (← getEnv)
-  ensure (reprStr before == reprStr after) "Capture mutated persistent Blueprint state"
+  ensure (reprStr rawBefore == reprStr after) "Capture mutated persistent Blueprint state"
 
 -- Only explicit external inputs may use the document reader.
 run_cmd liftTermElabM do
@@ -486,7 +490,7 @@ run_cmd liftTermElabM do
 
 run_cmd liftTermElabM do
   let label := Name.mkSimple "storage.source"
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let some registered := state.inventory.get? label | throwError "Missing fenced source fixture"
   let sources := registered.sources.filter fun source =>
     source.format == `tex || source.context.system == some `rust
@@ -554,7 +558,7 @@ fn example() {
 :::::::
 
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let indentedLabel := Name.mkSimple "capture.fence.indent.indented"
   let colZeroLabel := Name.mkSimple "capture.fence.indent.colzero"
   let sharedLabel := Name.mkSimple "capture.fence.indent.shared"
@@ -654,7 +658,7 @@ run_cmd liftTermElabM do
         payload := .leanInline { moduleName, definedDefs := #[{ kind := .defn, name := native }] } }
       let some _ ← Environment.contribute label { introduces := true, sources := #[selection] }
         | throwError "Inline test registration rejected"
-    let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+    let raw ← resolvedRaw
     let plan := Capture.plan { raw with
       nodes := raw.nodes.filter (fun (label, _) => labels.any (fun entry => label == Name.mkSimple entry.1)),
       authored := #[] }
@@ -695,7 +699,7 @@ run_cmd liftTermElabM do
 -- Source-association diagnostics retain typed ownership and readable subjects. They appear
 -- on the owning non-Lean node's assessment and do not leak to another node.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let label := Name.mkSimple "storage.source"
   let .some registered := state.inventory.get? label | throwError "Missing foreign-source diagnostic fixture"
   let destination : SourceData.SourceDestination := ⟨⟨label, `rocqTranslation, `rocq⟩, some `implementation⟩
@@ -780,7 +784,7 @@ run_cmd liftTermElabM do
 -- read at capture. With a reader that fails for every path, a prose-only
 -- realization keeps its exact selected text, selected document key and binding.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let label := Name.mkSimple "storage.source"
   let .some registered := state.inventory.get? label | throwError "Missing prose source fixture"
   let proseSources := registered.sources.filter fun source => source.payload matches .prose ..
@@ -818,7 +822,7 @@ run_cmd liftTermElabM do
 -- native theorem (no doc-comment prose, no inline block) keeps the same native
 -- check results, realization completion and bindings as under the real reader.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let label := Name.mkSimple "capture.complete"
   let .some registered := state.inventory.get? label | throwError "Missing plain native fixture"
   let proofModel := (⟨label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey)
@@ -871,7 +875,7 @@ run_cmd liftTermElabM do
 -- A plain native declaration is captured using only its compiled owner and
 -- ranges, even with a reader that rejects every path.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let label := Name.mkSimple "storage.native"
   let owner := `VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Owner
   let .some registered := state.inventory.get? label | throwError "Missing imported plain native fixture"
@@ -893,7 +897,7 @@ run_cmd liftTermElabM do
 -- Docstrings from Lean fences and incremental documents come from the same
 -- compiled metadata as top-level declarations.
 run_cmd liftTermElabM do
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let raw ← resolvedRaw
   for (label, comment) in #[("capture.fencedAttribute", "A fenced declaration owns this 𝒫 comment."),
       ("capture.incrementalFencedAttribute", "An own comment in an incremental document.")] do
     let label := Name.mkSimple label
@@ -953,7 +957,7 @@ run_cmd liftCoreM <| Authoring.configureProject `blueprintFixtures
 run_cmd liftCoreM <| Authoring.expectNative `expectedComplete (Name.mkSimple "capture.complete") `RealizationCaptureFixture.expectedTrue
 
 run_cmd liftTermElabM do
-  let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let plan := Capture.plan (← resolvedRaw)
   let observations ← obtain (← Capture.observe plan)
   let snapshot ← obtain (Capture.evaluate plan observations)
   ensure ((snapshot.registry.resultForRequirement (key "capture.complete" `RealizationCaptureFixture.complete `expectedProof)).complete)
@@ -1030,7 +1034,7 @@ run_cmd liftTermElabM do
 
 -- A compiled specification requires no document observation.
 run_cmd liftTermElabM do
-  let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let plan := Capture.plan (← resolvedRaw)
   let reads ← IO.mkRef 0
   let observed ← obtain (← Capture.observe plan (fun _ => do
     reads.modify (· + 1)
@@ -1058,7 +1062,7 @@ private def withDifferentRange (association : SourceData.NativeAssociation) :
 
 -- Two distinct range snapshots of one declaration must agree when both prepare.
 run_cmd liftTermElabM do
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let raw ← resolvedRaw
   let target := Name.mkSimple "capture.complete"
   let some (_, node) := raw.nodes.find? (·.1 == target) | throwError "Missing native source control"
   let #[association] := node.nativeAssociations | throwError "Expected one registered native source"
@@ -1106,7 +1110,7 @@ run_cmd liftTermElabM do
 
 -- A dependency cannot choose between two ordinary custom bases for the same role.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let target := Name.mkSimple "capture.complete"
   let source := Name.mkSimple "capture.dependent"
   let some targetNode := state.inventory.get? target | throwError "Missing complete declaration"
@@ -1161,7 +1165,7 @@ run_cmd liftTermElabM do
         issue.provenance.size == 2 && issue.provenance.any (·.generated) && issue.provenance.any (! ·.generated))
         s!"Expected a collision naming both producers, got {repr issues}"
     rejectsCollision (← Capture.capture)
-    let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+    let raw ← resolvedRaw
     let forged := raw.authored.map fun record =>
       if record.authored.requirements.contains contract then
         { record with provenance.generated := true }
@@ -1175,7 +1179,7 @@ run_cmd liftTermElabM do
 
 -- A Lean source may only contribute a recognized native role.
 run_cmd liftTermElabM do
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let raw ← resolvedRaw
   let label := Name.mkSimple "capture.complete"
   let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing native role control"
   let #[association] := node.nativeAssociations | throwError "Expected one native attachment"
@@ -1414,7 +1418,7 @@ theorem declaredLater : True := True.intro
 
 run_cmd liftTermElabM do
   let env ← getEnv
-  let state := Environment.informalExt.getState env
+  let state ← Environment.resolvedState
   let plan := Capture.plan (Capture.Raw.ofState state)
   let observations ← obtain (← Capture.observe plan)
   let snapshot ← obtain (Capture.evaluate plan observations)
@@ -1493,7 +1497,7 @@ run_cmd liftTermElabM do
   let snapshot ← obtain (← Capture.capture)
   let missing := Name.mkSimple "capture.forwardNative"
   let resolved := Name.mkSimple "capture.resolvedLater"
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let panels := TraversalIndex.Nodes.capture state (some snapshot)
   let checks (label : Name) := (panels.find? (·.label == label)).map (·.statementExternalChecks)
   let summary ← Commands.buildSummary snapshot
@@ -1507,7 +1511,7 @@ run_cmd liftTermElabM do
 
 -- A shared declaration's genuine check still needs evidence at each label.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let passed := Name.mkSimple "capture.complete"
   let incomplete := Name.mkSimple "capture.admitted"
@@ -1552,7 +1556,7 @@ run_cmd liftTermElabM do
 
 -- Facet panels use the selected realization even when a label and object are shared.
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let label := Name.mkSimple "storage.native"
   let some registered := state.inventory.get? label | throwError "Missing imported plain native fixture"
@@ -1632,7 +1636,7 @@ run_cmd liftTermElabM do
     (Name.mkSimple "capture.bareOwnerHighlight", ``bareOwnerHighlight, true),
     (Name.mkSimple "capture.bareSnippetHighlight", ``bareSnippetHighlight, true),
     (Name.mkSimple "capture.localNameDoc", ``localNameDoc, false)]
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let raw ← resolvedRaw
   let plan := Capture.plan { raw with
     nodes := raw.nodes.filter (fun (label, _) => cases.any (·.1 == label)), authored := #[] }
   let observations ← obtain (← Capture.observe plan)
@@ -1745,7 +1749,7 @@ run_cmd liftTermElabM do
 -- Prose and a compiled docstring at the same origin have distinct formats.
 run_cmd liftTermElabM do
   let label := Name.mkSimple "capture.complete"
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+  let raw ← resolvedRaw
   let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing mixed-origin fixture"
   let some statement := node.ownDocstringStatement? | throwError "Missing owned statement"
   let proof : SourceData.SourceSelection := {

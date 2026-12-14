@@ -92,6 +92,38 @@ function blueprintDataApi(options) {
   return opts.dataApi && typeof opts.dataApi === "object" ? opts.dataApi : null;
 }
 
+/** @type {WeakMap<object, unknown>} */
+const previewDataApiRegistry = new WeakMap();
+
+/**
+ * Associate a public preview API instance with its backing internal data API so
+ * sibling runtime modules (such as `page-ui-vir.mjs`) share the exact configured
+ * base URL, fetcher, and manifest TeX prelude without widening the public API.
+ *
+ * @param {object} previewApi
+ * @param {unknown} dataApi
+ */
+export function registerPreviewDataApi(previewApi, dataApi) {
+  if (previewApi && typeof previewApi === "object" && dataApi && typeof dataApi === "object") {
+    previewDataApiRegistry.set(previewApi, dataApi);
+  }
+}
+
+/**
+ * Look up the internal data API registered for a public preview API instance.
+ *
+ * @param {unknown} previewApi
+ * @returns {any}
+ */
+export function getRegisteredPreviewDataApi(previewApi) {
+  if (!previewApi || typeof previewApi !== "object") return null;
+  if (previewDataApiRegistry.has(previewApi)) {
+    return previewDataApiRegistry.get(previewApi) || null;
+  }
+  const obj = /** @type {{ dataApi?: unknown }} */ (previewApi);
+  return obj.dataApi && typeof obj.dataApi === "object" ? obj.dataApi : null;
+}
+
 export function requireBlueprintDataApi(options) {
   const dataApi = blueprintDataApi(options);
   if (!dataApi) {

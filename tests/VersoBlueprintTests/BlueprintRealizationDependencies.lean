@@ -499,7 +499,7 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
 run_cmd liftTermElabM do
-  let state := Environment.informalExt.getState (← getEnv)
+  let state ← Environment.resolvedState
   let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
   let capture (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
     let plan := Capture.plan raw

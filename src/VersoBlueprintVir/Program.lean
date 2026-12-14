@@ -9,6 +9,7 @@ meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintRuntime.ManifestPolicy
+public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
 public import Vir.Browser
 public import Vir.Js
@@ -123,6 +124,14 @@ public def VersoBlueprint.PageUi.clearPlacement
     (panel : @& Lean.Vir.Browser.Element) :
     Lean.Vir.Browser.DomM Unit :=
   VersoBlueprint.Vir.PageUi.clearPlacement panel
+
+/-- Decode a revisioned `ManualDeclChunk` via `json-safe-v1` into a self-owning `JSL` handle
+for bounded LRU caching on the browser side. -/
+@[vir_export]
+public def VersoBlueprint.DeclSnippet.decodeChunk
+    (chunk : VersoBlueprint.Vir.DeclSnippet.ManualDeclChunk) :
+    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
+  VersoBlueprint.Vir.DeclSnippet.toChunkHandle chunk
 
 /-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/

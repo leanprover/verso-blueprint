@@ -17,7 +17,7 @@ open Verso.Genre Manual
 def renderExternalMarkupEntryHtml
     (cfg : Informal.ExternalMarkupRender.Config)
     (blockData : Informal.BlockData)
-    (headingCaption headingLabel : String)
+    (heading : BlockHeading)
     (selectedMarkup : Informal.Data.ExternalMarkup)
     (headerMarkup : Array Informal.Data.ExternalMarkup := #[selectedMarkup])
     (sourceRefs : Array Informal.Source.Ref := #[])
@@ -25,8 +25,7 @@ def renderExternalMarkupEntryHtml
   let content ← Informal.ExternalMarkupRender.content? cfg selectedMarkup
   let html := Informal.renderInformalBlockModel {
     data := blockData
-    context := Informal.InformalBlockRenderContext.forBlock blockData headingLabel
-      (statementCaption? := some headingCaption)
+    context := Informal.InformalBlockRenderContext.forBlock blockData heading
       (attrs := Informal.ExternalMarkupRender.sourceBackedAttrs selectedMarkup)
       (headerExtras := {
         markup? := Informal.renderExternalMarkupHeaderExtra? headerMarkup

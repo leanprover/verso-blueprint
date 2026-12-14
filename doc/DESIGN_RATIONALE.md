@@ -695,6 +695,8 @@ hydration.
 
 | Component | Single owner | Used by | Duplication status |
 | --- | --- | --- | --- |
+| Statement caption and display label | `Informal.BlockHeading` | `NodeDisplay.numberedHeading?` for document occurrences and `PreviewManifest.Entry.heading` for manifest entries | `BlockHeading.title` also supplies proof and code panel titles |
+| Blueprint inline math, external images and references in Cast | `VersoBlueprint.Vir.Manual.createBlueprintManualRenderers` | declaration docstrings | the page owns the highlighter and KaTeX component |
 | Node wrapper, heading, title row, label, body container, and folded/open details shape | `Informal.Block.Render.renderInformalBlockModel` through `renderInformalBlockShell` | normal Manual blocks, manifest/cache rendering, grafted nodes, Slides nodes | single Lean owner |
 | Statement metadata panel for owner, effort, priority, tags, PR link, and issue link | `Informal.Block.Render.renderStatementMetadataPanel` fed by `MetadataPresentation` | normal Manual blocks and manifest/cache-backed nodes | single node owner; summary renders separate badge views from the same metadata model |
 | Header-extra slot ordering and wrapper classes | `Informal.Block.Render.renderHeaderExtras` | group, uses, used-by, code, and custom extras in normal and manifest-backed nodes | single layout owner |
@@ -705,7 +707,7 @@ hydration.
 | Declaration-level Lean status labels, classes, and symbols | `Informal.Data.ProvedStatus.presentation` | code-summary declaration rows, summary detail rows, heading status marks, heading code-entry icons, external-code rows/footers, rendered external declaration header badges | single presentation owner for declaration status; renderers still own their surrounding HTML |
 | Code-summary semantics, declaration rows, status marks, and indicators | `Informal.CodeSummary` using `ProvedStatus.presentation` for declaration-status vocabulary | node heading code extra and code-panel summary indicator | single code-summary owner; declaration status presentation is delegated to `ProvedStatus` |
 | Companion Lean/external-code panel shell | `Informal.mkCodePanel` | inline Lean panels, external declaration panels, Rust panels, manifest/cache-backed code panels | single panel-shell owner |
-| External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.externalDeclRenderedWith` | external-code panels plus standalone and HTML-cache-backed Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and generated-cache hover-table body strategies |
+| External declaration rows and rendered declaration body strategy | `Informal.ExternalCode.renderExternalDeclRowsWith` and `Informal.ExternalCode.resolveDeclRow` | external-code panels plus standalone and HTML-cache-backed Lean-code previews | shared row/status/footer and success/error-shell owners with self-contained, page-hover, and generated-cache hover-table body strategies |
 | Manifest/cache-backed block shell assembly | `Informal.PreviewManifest.BlockRender.renderWithRenderedContent` | Slides, grafts, and custom generated consumers | single manifest-backed assembly owner; callers only supply config and content |
 | Graft node lookup, diagnostics, and outer graft attrs | `Informal.Graft.renderNodeFromManifestCache` / `renderNodeWithContent` | Manual grafts, Slides grafts, external generated consumers | single graft owner |
 | Browser generated-data URLs and preview keys | `blueprint-preview-core.mjs` shared by the page runtime, `api/data.mjs`, and `api/preview.mjs` | browser runtime, ESM data/preview clients, custom generated pages | single ESM owner for generated-data URL construction and preview-key formatting; runtime stores and ESM helpers delegate to it instead of reimplementing the same string rules |
@@ -1412,19 +1414,41 @@ ad hoc JSON payloads directly.
 recomputing but should not be serialized into `Informal.Environment.State` or
 Verso traversal domains.
 
-Current examples are source-link support data:
+For source links, it caches Git roots and repository metadata, the active
+toolchain, module paths and custom Lake build directories. Git and toolchain
+facts assume a stable checkout and installation for the life of a build.
+Long-lived callers can call `RuntimeCache.clear` between builds. Layout
+entries are checked against the modification times and sizes of configuration
+inputs. Declaration paths are revalidated against live ownership, candidate
+files and the declaration range before reuse.
 
-- module source path lookups, keyed by workspace root and module name
-- Git root lookups, keyed by source directory
-- GitHub repository URL and commit metadata, keyed by Git root
+### Portable Source Locations
 
-The cached values are only elaboration accelerators. Rendered declarations still
-store concrete source links in their `ExternalRef` snapshots, so generated
-artifacts do not depend on live cache state.
+Capture records the module and a portable path. A receiving workspace must
+establish which file it can use before displaying a source location.
 
-The API accepts fallback resolver actions instead of exposing the backing store.
-That keeps callers independent of the storage strategy and leaves a narrow
-future migration path to a Lake-integrated build-local file cache or daemon.
+- `Source/Path.lean` handles portable paths, including siblings in the same Git
+  checkout and symlinked Lake packages.
+- `LakeLayout.lean` identifies the package behind a materialized Lean library.
+  Standard Lake and toolchain paths take the fast path. For custom layouts,
+  `LakeWorkspace/ReadConfig.lean` batches cold lookups in a separate Lean
+  process with Lake loaded at startup. The reader uses Lake's internal
+  `importConfigFileCore` and `elabConfigFile` to preserve the built package's
+  options and avoid regenerating configuration files during source lookup.
+  Check those two entry points on each toolchain bump.
+- `Source/Resolution.lean` collects canonical files and applies package
+  ownership for inline code, widgets, source locations and external
+  declarations. A missing owner source or ambiguous ownership prevents a
+  local shadow from supplying a link. Cache-in-place imports can retain a
+  package name even when the artifact path provides no owner.
+- `ExternalRefSnapshot.lean` evaluates declaration ranges and additional
+  names when a stale artifact and the available source files disagree.
+  Manifest export reports an unavailable location if no path is verified.
+
+See [UPC-0025](roadmap/cards/UPC-0025-loaded-module-verified-source-query/README.md)
+for the proposed Lean and Lake replacement for this lookup.
+
+### Traversal Indexes
 
 Functionally, the traversal indexes used by Blueprint have this shape. The
 code-side inventory is `Informal.TraversalIndex.allSpecs`; the table below adds

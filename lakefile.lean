@@ -6,7 +6,8 @@ require verso from git "https://github.com/leanprover/verso"@"v4.37.0-rc2"
 require «verso-slides» from git "https://github.com/leanprover/verso-slides"@"v4.37.0-rc2"
 require subverso from git "https://github.com/leanprover/subverso"@"verso-v4.37.0-rc2"
 require proofwidgets from git "https://github.com/leanprover-community/ProofWidgets4"@"v0.0.122"
-require lean_vir from git "https://github.com/leanprover/lean-vir"@"v4.37.0-rc2"
+require lean_vir from git "https://github.com/leanprover/lean-vir"@"da9c49a4e7f409c82ac27eb779ca4fdbf77627a3"
+require «verso-cast» from git "https://github.com/ejgallego/verso-cast"@"62e07dc6c0893b66737e640b5c1728114336607f"
 require rosetta from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576"
 require «verso-rosetta» from git "https://github.com/ejgallego/rosetta"@"0c16f8181db0850dd8e5009cf8477dcaea27b576" / "verso"
 
@@ -17,6 +18,11 @@ input_dir embeddedBlueprintAssets where
   path := "src/VersoBlueprint"
   text := true
   filter := .extension <| .mem #["css", "js", "mjs"]
+
+-- Run this reader with the toolchain's Lake library loaded before Lean starts.
+input_file lakeConfigReader where
+  path := "src/VersoBlueprint/LakeWorkspace/ReadConfig.lean"
+  text := true
 
 input_file blueprintMathJs where
   path := "static-web/math.js"
@@ -58,9 +64,12 @@ lean_lib VersoBlueprintVir where
 lean_lib VersoBlueprintVirProgram where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintVir.Manual,
+    `VersoBlueprintVir.DeclSnippet,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
     `VersoBlueprintVir.PageUi.Surface,
+    `VersoBlueprintVir.PageUi.DeclPopup,
     `VersoBlueprintVir.PageUi.InlinePreview,
     `VersoBlueprintVir.PageUi.RelationPanel,
     `VersoBlueprintVir.PageUi.Template,
@@ -72,6 +81,18 @@ lean_lib VersoBlueprintVirResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Resources]
   needs := #[`+VersoBlueprintVir.Program:virResourcePack]
+
+lean_lib VersoBlueprintVirWidgetProgram where
+  srcDir := "src"
+  roots := #[
+    `VersoBlueprintVir.Widget.GraphPanel,
+    `VersoBlueprintVir.Widget.Program
+  ]
+
+lean_lib VersoBlueprintVirWidgetResources where
+  srcDir := "src"
+  roots := #[`VersoBlueprintVir.Widget.Resources]
+  needs := #[`+VersoBlueprintVir.Widget.Program:virResourcePack]
 
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
@@ -97,7 +118,7 @@ lean_lib VersoBlueprint where
   srcDir := "src"
   roots := #[`VersoBlueprint]
   precompileModules := true
-  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs]
+  needs := #[embeddedBlueprintAssets, blueprintMathJs, mathLintWorkerJs, lakeConfigReader]
 
 -- Lake resolves overlapping module roots in reverse declaration order. Keep
 -- this pure owner after the main library so VIR never imports its shared binary.
@@ -110,11 +131,13 @@ lean_lib VersoBlueprintHtmlId where
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintRuntime.BlockHeading,
     `VersoBlueprintRuntime.DeclSnippet,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
+    `VersoBlueprintRuntime.Widget,
     `VersoBlueprint.Lib.BrowserString
   ]
 

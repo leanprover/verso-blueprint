@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprintVir.Resources
@@ -143,8 +144,7 @@ def blueprintHtmlAssets : HtmlAssets :=
 def pageRuntimeModuleFilename : String := "blueprint-page-runtime.mjs"
 
 private def blueprintPageRuntimeHead : Verso.Output.Html :=
-  open Verso.Output.Html in
-  {{<script type="module" src={{"-verso-data/" ++ pageRuntimeModuleFilename}}></script>}}
+  html%{<script type="module" src={"-verso-data/" ++ pageRuntimeModuleFilename}></script>}
 
 private def blueprintCspExtraScriptSources :
     Array Verso.Output.Html.ContentSecurityPolicy.Source :=
@@ -549,41 +549,40 @@ private def buildMetadataCodeHtml (value : String) (href? : Option String) : Out
   | none => code
 
 def buildMetadataHtml (metadata : BuildMetadata) : Output.Html :=
-  open Verso.Output.Html in
-  {{
+  html%{
     <div class="bp_build_metadata" aria-label="Build metadata">
       <span class="bp_build_metadata_item">
-        <span class="bp_build_metadata_label">"Compiled"</span>
-        <span class="bp_build_metadata_value">{{VersoBlueprint.Html.text metadata.compiledAt}}</span>
+        <span class="bp_build_metadata_label">Compiled</span>
+        <span class="bp_build_metadata_value">{VersoBlueprint.Html.text metadata.compiledAt}</span>
       </span>
       <span class="bp_build_metadata_item">
-        {{buildMetadataLabelHtml "Project" metadata.projectRepositoryUrl}}
-        {{buildMetadataCodeHtml metadata.commit metadata.projectCommitUrl}}
-        <span class="bp_build_metadata_subject">{{VersoBlueprint.Html.text metadata.subject}}</span>
+        {buildMetadataLabelHtml "Project" metadata.projectRepositoryUrl}
+        {buildMetadataCodeHtml metadata.commit metadata.projectCommitUrl}
+        <span class="bp_build_metadata_subject">{VersoBlueprint.Html.text metadata.subject}</span>
       </span>
       <span class="bp_build_metadata_item">
-        <span class="bp_build_metadata_label">"Lean"</span>
-        <span class="bp_build_metadata_value">{{VersoBlueprint.Html.text metadata.leanToolchain}}</span>
+        <span class="bp_build_metadata_label">Lean</span>
+        <span class="bp_build_metadata_value">{VersoBlueprint.Html.text metadata.leanToolchain}</span>
       </span>
       <span class="bp_build_metadata_item">
-        {{buildMetadataLabelHtml "VersoBlueprint" metadata.blueprintRepositoryUrl}}
-        {{buildMetadataCodeHtml metadata.blueprintVersion metadata.blueprintCommitUrl}}
+        {buildMetadataLabelHtml "VersoBlueprint" metadata.blueprintRepositoryUrl}
+        {buildMetadataCodeHtml metadata.blueprintVersion metadata.blueprintCommitUrl}
       </span>
-      {{if let some upstream := metadata.upstreamBlueprint then
-        {{<span class="bp_build_metadata_item">
-            {{buildMetadataLabelHtml "Upstream" upstream.repositoryUrl}}
-            {{buildMetadataCodeHtml upstream.commit upstream.commitUrl}}
-            <span class="bp_build_metadata_subject">{{VersoBlueprint.Html.text upstream.subject}}</span>
-          </span>}}
-        else .empty}}
-      {{if let some mathlibVersion := metadata.mathlibVersion then
-        {{<span class="bp_build_metadata_item">
-            {{buildMetadataLabelHtml "Mathlib" metadata.mathlibRepositoryUrl}}
-            {{buildMetadataCodeHtml mathlibVersion metadata.mathlibCommitUrl}}
-          </span>}}
-        else .empty}}
+      {if let some upstream := metadata.upstreamBlueprint then
+        html%{<span class="bp_build_metadata_item">
+            {buildMetadataLabelHtml "Upstream" upstream.repositoryUrl}
+            {buildMetadataCodeHtml upstream.commit upstream.commitUrl}
+            <span class="bp_build_metadata_subject">{VersoBlueprint.Html.text upstream.subject}</span>
+          </span>}
+        else .empty}
+      {if let some mathlibVersion := metadata.mathlibVersion then
+        html%{<span class="bp_build_metadata_item">
+            {buildMetadataLabelHtml "Mathlib" metadata.mathlibRepositoryUrl}
+            {buildMetadataCodeHtml mathlibVersion metadata.mathlibCommitUrl}
+          </span>}
+        else .empty}
     </div>
-  }}
+  }
 
 def buildMetadataHtmlString (metadata : BuildMetadata) : String :=
   Lean.Html.render <| buildMetadataHtml metadata
@@ -700,6 +699,10 @@ private def externalMarkupModuleMjs : String := include_str "Commands/preview-ru
 
 private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-client.mjs"
 
+private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
+
+private def previewRuntimeSnippetsModuleMjs : String := include_str "Commands/preview-runtime-snippets.mjs"
+
 private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
 
 private def previewRuntimeModules : Array (String × String) := #[
@@ -709,9 +712,11 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
+  ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("preview-runtime-external-markup.mjs", externalMarkupModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
+  ("blueprint-react-host.mjs", reactHostModuleMjs),
   ("manifest-resolver.mjs", manifestResolverModuleMjs)
 ]
 
@@ -891,8 +896,10 @@ structure Entry extends Informal.BlockMetadata where
   defaultPreview : Bool := false
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
-  /-- Locator for this external Lean declaration's revisioned snippet chunk, if captured. -/
-  declSnippet : Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := none
+  /-- Ordered declaration occurrences. External declaration entries have one row.
+  Code-only groups use these rows only when every member is external. An empty
+  array selects the normal HTML path for other previews, including mixed groups. -/
+  declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
   The manifest builder populates it; `issueUrl` stays authoritative, and an entry
@@ -920,14 +927,6 @@ def Entry.usesForFacet (entry : Entry) : Array RelatedEntry :=
   entry.uses.filterMap fun related =>
     let dependencies := related.dependencies.filter (·.facet == entry.facet)
     if dependencies.isEmpty then none else some { related with dependencies }
-
-/-- Structured heading text for renderers that rebuild an informal block shell. -/
-structure EntryHeading where
-  /-- Heading caption, such as "Definition" or "Theorem". -/
-  caption : String
-  /-- Heading label/number text. -/
-  label : String
-deriving Inhabited, Repr
 
 /-- Primary source ref for internal block-rendering paths that still accept one source attachment. -/
 def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
@@ -957,15 +956,15 @@ The optional override is used by embedding surfaces such as slides that want a
 local display label without mutating the manifest entry.
 -/
 def Entry.heading (entry : Entry) (displayLabelOverride? : Option String := none) :
-    EntryHeading :=
+    BlockHeading :=
   let kindText :=
     match entry.kind with
     | some kind => toString kind
     | none => "Blueprint"
   let caption := (entry.displayCaption.getD kindText).trimAscii.toString
   let fallbackLabel := entry.label.toString
-  let label := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
-  { caption, label }
+  let displayLabel := ((displayLabelOverride? <|> entry.displayLabel).getD fallbackLabel).trimAscii.toString
+  { caption, displayLabel }
 
 /-- Display information independent of a rendered preview resource. -/
 structure NodeOccurrenceMetadata extends Informal.BlockMetadata where
@@ -1073,6 +1072,9 @@ structure Entry where
   to the semantic manifest entry with the same key.
   -/
   html : String
+  /-- Only panels whose presentation differs from the shared declaration.
+  The facet owns these fragments, each paired with its canonical code key. -/
+  codeOverrides? : Option (Array (String × String)) := none
 deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Whether the browser cache decoder accepts this body's content as nonblank. -/
@@ -1143,11 +1145,15 @@ Keep the key with the body so a composite renderer can join its declaration fact
 -/
 def Index.codeHtmlEntries (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
     Array (String × String) :=
+  let overrides := ((index.findEntry? entry.key).bind (·.codeOverrides?)).getD #[]
   entry.leanCodePreviewKeys.foldl (init := #[]) fun bodies key =>
     if bodies.any (·.1 == key) then bodies else
       match index.findHtml? key with
       | some html =>
-        if PreviewResources.textIsBlank html then bodies else bodies.push (key, html)
+        if PreviewResources.textIsBlank html then bodies else
+        match overrides.find? (·.1 == key) with
+        | some (_, body) => if PreviewResources.textIsBlank body then bodies else bodies.push (key, body)
+        | none => bodies.push (key, html)
       | none => bodies
 
 def Index.codeHtmlBodies (index : Index) (entry : _root_.Informal.PreviewManifest.Entry) :
@@ -1193,7 +1199,7 @@ structure Files where private mk ::
   htmlCache : HtmlCache.File := {}
   /--
   Revisioned, VIR `json-safe-v1`-encoded declaration snippet chunks referenced
-  by `Entry.declSnippet` locators, written under `-verso-data/snippets/`.
+  by snippet rows in `Entry.declPopupItems`, written under `-verso-data/snippets/`.
   -/
   declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
 deriving Repr
@@ -1979,6 +1985,42 @@ private def schemaWithDescription (schema : Json) (docs : String) : Json :=
       | .error _ => docs
     schema.setObjVal! "description" (Json.str combined)
 
+private def requiredObjectSchema (fields : Array (String × Json)) : Json :=
+  Json.mkObj [
+    ("type", Json.str "object"), ("properties", Json.mkObj fields.toList),
+    ("required", toJson (fields.map (·.1))), ("additionalProperties", Json.bool false)]
+
+/-- Use the writer's logical fields and constructor shapes. In particular, VIR
+encodes options as tagged objects and preserves the question mark in `href?`.
+Reject new unsupported fields during elaboration instead of weakening the schema. -/
+private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
+    StateT SchemaState MetaM Json := do
+  match model with
+  | .string => return Json.mkObj [("type", Json.str "string")]
+  | .structure name _ descriptor =>
+    let fields ← descriptor.fields.mapM fun field => do
+      return (field.name, ← popupWireSchema field.type)
+    let schema := requiredObjectSchema fields
+    if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
+      unless (← get).seen.contains name do
+        modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
+      return jsonSchemaRef name
+    return schema
+  | .customInductive name _ constructors =>
+    let variants ← constructors.mapM fun ctor => do
+      let tag := Vir.Interface.constructorLabel name ctor.constructorName
+      let kind := ("kind", Json.mkObj [("const", Json.str tag)])
+      match Vir.Interface.constructorPayload ctor.fields with
+      | .none => return requiredObjectSchema #[kind]
+      | .value field =>
+        return requiredObjectSchema #[kind, ("value", ← popupWireSchema field.type)]
+      | .fields fields =>
+        let props ← fields.mapM fun field => do
+          return (field.name, ← popupWireSchema field.type)
+        return requiredObjectSchema #[kind, ("fields", requiredObjectSchema props)]
+    return Json.mkObj [("oneOf", Json.arr variants)]
+  | _ => throwError "Unsupported declaration popup wire type: {model.label}"
+
 private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json := do
   let ty ← Meta.whnf ty
   let args := Expr.getAppArgs ty
@@ -2034,6 +2076,17 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
         ("enum", toJson (#[Translations.EndpointRole.semantic, .context]))]
   | .const ``Validation.Standing _ =>
       pure <| Json.mkObj [("type", Json.str "string"), ("enum", toJson Validation.Standing.all)]
+  | .const ``VersoBlueprint.DeclSnippet.DeclRow _ =>
+      let name := ``VersoBlueprint.DeclSnippet.DeclPopupItem
+      unless ← Meta.isDefEq ty (mkConst name) do
+        throwError "Only declaration rows with snippet locators can appear in the manifest"
+      unless (← get).seen.contains name do
+        let model ← match ← Vir.Interface.interfaceType ty with
+          | .ok model => pure model
+          | .error err => throwError err.toMessageData
+        let schema ← popupWireSchema model
+        modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
+      return jsonSchemaRef name
   | .const name _ =>
       let st ← get
       if st.seen.contains name then
@@ -2096,12 +2149,7 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
                     let decl ← binder.fvarId!.getDecl
                     pure (decl.userName.getString!, decl.type)
                 let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
-                let object := Json.mkObj [
-                  ("type", Json.str "object"), ("properties", Json.mkObj properties.toList),
-                  ("required", toJson (properties.map (·.1))), ("additionalProperties", Json.bool false)]
-                let tag := ctorName.getString!
-                return Json.mkObj [("type", Json.str "object"), ("properties", Json.mkObj [(tag, object)]),
-                  ("required", toJson #[tag]), ("additionalProperties", Json.bool false)]
+                return requiredObjectSchema #[(ctorName.getString!, requiredObjectSchema properties)]
               pure <| Json.mkObj [("oneOf", Json.arr variants)]
             else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively
@@ -2214,18 +2262,6 @@ def emitPublicXref (mode : Mode) (logError : String → IO Unit) (cfg : Verso.Ge
     | some html => IO.FS.writeFile findIndex html
     | none => logError s!"Blueprint xref filter: could not find embedded xref payload in {findIndex}"
 
-private structure BlockHeadingParts where
-  caption : String
-  label : String
-
-/-- Heading parts of a block. A proof's parts name its statement; renderers title
-it "Proof of …". -/
-private def blockHeadingParts? (state : TraverseState) (blockData : Informal.BlockData) :
-    Option BlockHeadingParts := do
-  let display := blockData.display state
-  let number ← display.number?
-  some { caption := toString display.kind, label := number }
-
 private def externalMarkupArray (state : TraverseState) (label : Name) :
     Array Informal.Data.ExternalMarkup :=
   (Informal.TraversalIndex.ExternalMarkup.data? state label).map (·.markup.toArray) |>.getD #[]
@@ -2249,13 +2285,13 @@ private def externalDeclsFromLeanPreviewKeys
     | some { source := .externalDecl decl, .. } => some decl
     | _ => none
 
-/-- Resolve missing canonical external-declaration HTML fragments into explicit
+/-- Resolve missing canonical external-declaration snippet payloads into explicit
 render-error diagnostics before emitting manifest `codeData`. -/
 private def resolveManifestCodeRenderErrors (state : TraverseState)
     (code : Informal.BlockCodeData) : Informal.BlockCodeData :=
-  let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? state
+  let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state
   { code with
-    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError lookupHtml) }
+    externalDecls := code.externalDecls.map (Informal.ExternalCode.withResolvedRenderError hasSnippet) }
 
 private def blockCodeData?
     (state : TraverseState)
@@ -2362,8 +2398,9 @@ private def leanCodePreviewSourceRefs (state : TraverseState) (inputs : Array Si
   for input in inputs do
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
-        for key in RenderingResolution.codePreviewKeys state facet do
-          sources := sources.insert key (pushUnique (sources[key]?.getD #[]) sourceRef)
+        if sourceRef.validationErrors.isEmpty then
+          for key in RenderingResolution.codePreviewKeys state facet do
+            sources := sources.insert key (pushUnique (sources[key]?.getD #[]) sourceRef)
   return sources
 
 private def relatedEntryForBlock
@@ -2422,7 +2459,7 @@ private def blockSemanticManifestEntry
   let preview := resolved.preview
   let blockData := resolved.data
   let reference := RenderingResolution.referenceOfData state resolved.data (some preview.facet)
-  let headingParts? := blockHeadingParts? state blockData
+  let heading? := (blockData.display state).numberedHeading?
   let codeData := blockCodeData? state preview blockData
   {
     key := PreviewCache.key preview.label preview.facet
@@ -2431,8 +2468,8 @@ private def blockSemanticManifestEntry
     facet := preview.facet
     kind := some blockData.kind
     title := reference.title
-    displayCaption := headingParts?.map (·.caption)
-    displayLabel := headingParts?.map (·.label)
+    displayCaption := heading?.map (·.caption)
+    displayLabel := heading?.map (·.displayLabel)
     href := reference.href
     sourceLocation := preview.sourceLocation
     parentTitle := blockParentTitle? state blockData
@@ -2443,7 +2480,9 @@ private def blockSemanticManifestEntry
     foldCodeBlock := preview.foldCodeBlock
     relationPanelsOpenOnHover := preview.relationPanelsOpenOnHover
     externalMarkup
-    sources := preview.sourceRef.toArray
+    sources := match preview.sourceRef with
+      | some sourceRef => if sourceRef.validationErrors.isEmpty then #[sourceRef] else #[]
+      | none => #[]
     uses := buildUsesRelations state blockData
     usedBy := buildUsedByRelations state blockData
   }
@@ -2459,6 +2498,7 @@ private structure RenderedResource where
   key : String
   html : Output.Html
   hasProse : Bool := false
+  codeOverrides : Array (String × Output.Html) := #[]
 
 /-- A metadata-only external statement has no rendered resource. Each label
 produces at most one entry for each facet. -/
@@ -2508,13 +2548,69 @@ private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode)
       groups := groups.push { label := parent, title, declared, entries := #[member] }
   return groups
 
+private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
+    (sourceModule? : Option Name) (codeData? : Option Informal.BlockCodeData) :
+    IO (Option Informal.BlockCodeData) := do
+  let some codeData := codeData? | return none
+  let definedDefs ← codeData.literateDeclarations.definedDefs.mapM fun decl => do
+    let sourceLocation ←
+      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
+    pure { decl with sourceLocation }
+  let definedTheorems ← codeData.literateDeclarations.definedTheorems.mapM fun decl => do
+    let sourceLocation ←
+      Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot sourceModule? decl.sourceLocation
+    pure { decl with sourceLocation }
+  return some {
+    codeData with
+    literateDeclarations := { definedDefs, definedTheorems }
+  }
+
+private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.ExternalRef) :
+    VersoBlueprint.DeclSnippet.DeclPopupItem :=
+  Informal.ExternalCode.resolveDeclRow
+    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state) decl
+
+/-- Resolve the ordered code panels once for both the popup and cached HTML.
+Inline panels rule out a Cast popup for the group, but other panels in the
+same group still need their own status, source links and diagnostics. -/
+private def renderFacetCode (state : TraverseState) (entry : Entry)
+    (panels : Array Entry) (hasProse : Bool) (hovers : Verso.Code.Hover.State Output.Html) :
+    Array VersoBlueprint.DeclSnippet.DeclPopupItem × Array (String × Output.Html) ×
+      Verso.Code.Hover.State Output.Html := Id.run do
+  let decls := (entry.codeData.map (·.displayExternalDecls)).getD #[]
+  let adopted := if hasProse then entry.codeData.bind (·.adoptedDocstring) else none
+  let mut items := #[]
+  let mut overrides := #[]
+  let mut hovers := hovers
+  for panel in panels do
+    let #[canonical] := panel.declPopupItems | continue
+    let some decl := decls.find? (·.canonical == panel.label) | do
+      items := items.push canonical
+      continue
+    let row := declPopupItemOfRef state decl
+    items := items.push row
+    if row != canonical || adopted == some panel.label then
+      let (html, next) := ExternalCode.renderPreviewHtmlWithCacheHovers #[decl] hovers
+        (TraversalIndex.ExternalDeclSnippets.lookupSnippet? state) (adoptedDocstring? := adopted)
+      overrides := overrides.push (panel.key, html)
+      hovers := next
+  return (if entry.codeOnlyPreview && items.size == panels.size then items else #[], overrides, hovers)
+
 private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO Unit)
+    (workspaceRoot : System.FilePath)
     (state : TraverseState) (markupConfig : ExternalMarkupRender.Config) (markup : Array Data.ExternalMarkup)
-    (codeKeys : Std.HashSet String) (kind : EntryKind) (facet : RenderingResolution.Facet)
+    (codeEntries : Std.HashMap String Entry) (kind : EntryKind) (facet : RenderingResolution.Facet)
     (hovers : Verso.Code.Hover.State Output.Html) : IO (Option SiteEntry × Verso.Code.Hover.State Output.Html) := do
   let preview := facet.preview
-  let code := (RenderingResolution.codePreviewKeys state facet).filter codeKeys.contains
-  let entry := blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code)
+  let panels := (RenderingResolution.codePreviewKeys state facet).filterMap codeEntries.get?
+  let code := panels.map (·.key)
+  let sourceLocation ←
+    Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot preview.sourceModule?
+      preview.sourceLocation
+  let entry := {
+    blockSemanticManifestEntry state facet (externalMarkup := markup) (codeKeys := code) with
+    sourceLocation
+  }
   let mut hovers := hovers
   if kind == .block then
     let mut prose? := none
@@ -2526,32 +2622,35 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let body? := prose? <|> (do
       guard (preview.facet == .statement)
       (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·))
-    if let some html := body? then
-      return (some ({ entry with sourceBackedPreview := prose?.isNone },
-        some { key := entry.key, html, hasProse := prose?.isSome }), hovers)
-    unless code.isEmpty do
-      return (some ({ entry with codeOnlyPreview := true }, some { key := entry.key, html := codeOnlyBlockPreviewHtml }), hovers)
+    if body?.isSome || !code.isEmpty then
+      let entry := { entry with
+        sourceBackedPreview := body?.isSome && prose?.isNone
+        codeOnlyPreview := body?.isNone }
+      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels prose?.isSome hovers
+      return (some ({ entry with declPopupItems }, some {
+        key := entry.key, html := body?.getD codeOnlyBlockPreviewHtml, hasProse := prose?.isSome,
+        codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
     sourceBackedPreview := true }
   let resource := do
     let selected ← ExternalMarkupRender.selected? markupConfig markup
-    let heading := entry.heading
-    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData heading.caption heading.label selected markup entry.sources
+    let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected markup entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
     return { key := entry.key, html := .raw html : RenderedResource }
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
-    (state : TraverseState) (inputs : Array SiteInput) (codeKeys : Std.HashSet String)
+    (workspaceRoot : System.FilePath)
+    (state : TraverseState) (inputs : Array SiteInput) (codeEntries : Std.HashMap String Entry)
     (config : ExternalMarkupRender.Config) (hovers : Verso.Code.Hover.State Output.Html) :
     IO (Array SiteNode × Verso.Code.Hover.State Output.Html) := do
   let mut nodes := #[]
   let mut hovers := hovers
   for input in inputs do
-    let render := renderSiteFacet impls logError state config input.markup codeKeys
+    let render := renderSiteFacet impls logError workspaceRoot state config input.markup codeEntries
     let (statement?, next) ← match input.statement? with
       | some (kind, facet) => render kind facet hovers
       | none => pure (none, hovers)
@@ -2619,16 +2718,20 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := (resolveManifestCodeRenderErrors state panel.facts).nonempty?
-    declSnippet :=
+    codeData := panel.facts.nonempty?
+    declPopupItems :=
       match entry.source with
-      | .inlineBlocks .. => none
-      | .externalDecl decl => Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical
+      | .inlineBlocks .. => #[]
+      | .externalDecl decl =>
+        let effectiveDecl :=
+          (panel.facts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
+        #[declPopupItemOfRef state effectiveDecl]
   }
 
 private def buildLeanCodeEntries
     (impls : ExtensionImpls)
     (logError : String → IO Unit)
+    (workspaceRoot : System.FilePath)
     (state : TraverseState)
     (inputs : Array SiteInput)
     (hoverState : Verso.Code.Hover.State Output.Html)
@@ -2678,8 +2781,22 @@ private def buildLeanCodeEntries
       hoverState := rendered.hoverState
       let htmlIsEmpty := PreviewResources.htmlIsBlank rendered.html
       let blankCheckFinish ← if verbose then IO.monoMsNow else pure 0
-      let manifestEntry? := if htmlIsEmpty then none else
-        some (leanCodePreviewManifestEntry state sourceRefs key panel)
+      let manifestEntry? ←
+        if htmlIsEmpty then
+          pure none
+        else
+          let baseEntry := leanCodePreviewManifestEntry state sourceRefs key panel
+          match panel.preview.source with
+          | .inlineBlocks _ _ _ =>
+              let sourceLocation ←
+                Informal.Data.SourceLocationResult.reconcileForModule workspaceRoot
+                  panel.preview.sourceModule? baseEntry.sourceLocation
+              let codeData ←
+                reconcileCodeDeclSourceLocations workspaceRoot panel.preview.sourceModule?
+                  baseEntry.codeData
+              pure (some { baseEntry with sourceLocation, codeData })
+          | .externalDecl _ =>
+              pure (some baseEntry)
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
         entries := entries.push manifestEntry
@@ -2754,7 +2871,12 @@ private def buildSourceDocuments
     | .error err =>
       logError s!"Blueprint manifest: malformed source-document entry {err.canonicalName}: {err.message}"
     | .ok stored =>
-      documents := documents.push stored.data
+      let errs := stored.data.validationErrors
+      if errs.isEmpty then
+        documents := documents.push stored.data
+      else
+        for err in errs do
+          logError s!"Blueprint manifest: invalid source-document '{stored.data.id}': {err.message}"
   pure <| documents.qsort (fun a b => a.id < b.id)
 
 /-- Check a text span against its document's files: the document declares `textRoot`,
@@ -2781,13 +2903,17 @@ private def validateSourceRefs
     for facet in input.facets do
       if let some sourceRef := facet.preview.sourceRef then
         let key := PreviewCache.key facet.preview.label facet.preview.facet
+        let refErrs := sourceRef.validationErrors
+        for err in refErrs do
+          logError s!"Blueprint manifest: invalid source ref for facet {key}: {err.message}"
         match documents.find? (·.id == sourceRef.document) with
         | none =>
           logError s!"Blueprint manifest: source ref for facet {key} references unknown source document '{sourceRef.document}'"
         | some document =>
           for span in sourceRef.spans do
             if let some range := span.text then
-              validateTextSpan logError projectRoot key document range
+              if range.validationErrors.isEmpty then
+                validateTextSpan logError projectRoot key document range
 
 /-- Merge graph-only nodes with capture or finalized statuses into the
 manifest node and group catalogs, and report any finalized status conflicts
@@ -2919,9 +3045,10 @@ def buildPreviewDataFiles
     prepareSiteInputs state logError
   let state := materializeExternalCodePreviews state inputs
   let hoverState := HtmlCache.initialHoverState
+  let workspaceRoot ← IO.currentDir
   let (leanCodePreviews, leanCodeHtml, hoverState) ←
     withTimedBuildProgress verbose "building Lean code preview entries" <|
-      buildLeanCodeEntries impls logError state inputs hoverState (verbose := verbose)
+      buildLeanCodeEntries impls logError workspaceRoot state inputs hoverState (verbose := verbose)
   let (citationPreviews, citationHtml, hoverState) ←
     withTimedBuildProgress verbose "building citation preview entries" <|
       buildCitationEntries impls logError state hoverState
@@ -2930,9 +3057,10 @@ def buildPreviewDataFiles
       buildSourceDocuments logError state
   withTimedBuildProgress verbose "validating source references" <|
     validateSourceRefs logError sourceDocuments inputs
-  let codeKeys := leanCodeHtml.foldl (init := ({} : Std.HashSet String)) fun keys entry => keys.insert entry.key
+  let codeEntries := leanCodePreviews.foldl (init := ({} : Std.HashMap String Entry)) fun index entry =>
+    index.insert entry.key entry
   let (siteNodes, hoverState) ← withTimedBuildProgress verbose "building node previews" <|
-    buildSiteNodes impls logError state inputs codeKeys externalMarkupConfig hoverState
+    buildSiteNodes impls logError workspaceRoot state inputs codeEntries externalMarkupConfig hoverState
   let siteEntries := siteNodes.flatMap SiteNode.entries
   let previews := (siteEntries.map (·.1) ++ leanCodePreviews ++ citationPreviews).qsort (fun a b => a.key < b.key)
   let htmlEntries := (siteEntries.filterMap (·.2) ++ leanCodeHtml ++ citationHtml).qsort (fun a b => a.key < b.key)
@@ -2964,10 +3092,15 @@ def buildPreviewDataFiles
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
   let resolvedEntries ← htmlEntries.mapM fun entry => do
-    let html ← match resolve entry.html with
-      | .ok html => pure html
-      | .error error => throw (IO.userError s!"Blueprint resource {entry.key}: {error}")
-    pure ({ key := entry.key, html := html.render } : HtmlCache.Entry)
+    let serialize (key : String) (html : Output.Html) : IO String := do
+      match resolve html with
+      | .ok html => return html.render
+      | .error error => throw (IO.userError s!"Blueprint resource {key}: {error}")
+    let html ← serialize entry.key entry.html
+    let codeOverrides? ← if entry.codeOverrides.isEmpty then pure none else
+      some <$> entry.codeOverrides.mapM fun (key, body) => do
+        return (key, ← serialize s!"{entry.key}/{key}" body)
+    pure ({ key := entry.key, html, codeOverrides? } : HtmlCache.Entry)
   let hoverDocs ← hoverState.dedup.contentId.toArray.mapM fun (id, html) => do
     let html ← match resolve html with
       | .ok html => pure html
@@ -2975,7 +3108,9 @@ def buildPreviewDataFiles
     pure ({ id, html := html.render } : HtmlCache.HoverDoc)
   if verbose then
     let serializeFinish ← IO.monoMsNow
-    let bytes := resolvedEntries.foldl (fun n entry => n + entry.html.utf8ByteSize) 0
+    let bytes := resolvedEntries.foldl (init := 0) fun n entry =>
+      (entry.codeOverrides?.getD #[]).foldl (init := n + entry.html.utf8ByteSize) fun size (_, html) =>
+        size + html.utf8ByteSize
     let hoverBytes := hoverDocs.foldl (fun n doc => n + doc.html.utf8ByteSize) 0
     logBuildProgress true s!"Finalized and serialized {resolvedEntries.size} preview bodies and {hoverDocs.size} hover payloads in {elapsedMsText (serializeFinish - serializeStart)}; {bytes} body bytes, {hoverBytes} hover bytes"
   let htmlCache : HtmlCache.File := {
@@ -2984,10 +3119,11 @@ def buildPreviewDataFiles
     texPrelude
   }
   let referencedChunks := previews.foldl (init := ({} : Std.HashSet String)) fun acc entry =>
-    match entry.declSnippet with
-    | some loc => acc.insert loc.chunkName
-    | none => acc
-  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.load state).chunks.filter fun c =>
+    entry.declPopupItems.foldl (init := acc) fun acc item =>
+      match item with
+      | .snippet loc _ _ => acc.insert loc.chunkName
+      | .missing _ | .renderError .. => acc
+  let declSnippetChunks := (Informal.TraversalIndex.ExternalDeclSnippets.loadChunks state).filter fun c =>
     referencedChunks.contains c.chunkName
   pure <| Files.mk (manifest.finalizePreviewReferences index) htmlCache declSnippetChunks
 

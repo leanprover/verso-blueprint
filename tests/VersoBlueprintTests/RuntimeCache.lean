@@ -11,31 +11,20 @@ namespace Verso.VersoBlueprintTests.RuntimeCache
 
 open Lean
 
-private def pathText? (path? : Option System.FilePath) : Option String :=
-  path?.map (·.toString)
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  show CoreM Bool from do
-    liftM (m := CoreM) Informal.RuntimeCache.clear
-    let calls ← liftM (m := CoreM) (IO.mkRef (0 : Nat))
-    let root := System.FilePath.mk "/tmp/verso-blueprint-runtime-cache-test"
-    let firstPath := root / "First.lean"
-    let secondPath := root / "Second.lean"
-    let first ←
-      Informal.RuntimeCache.cachedModuleSourcePath? root `VersoRuntimeCacheTest.Module do
-        liftM (m := CoreM) <| (calls.modify (· + 1) : IO Unit)
-        pure (some firstPath)
-    let second ←
-      Informal.RuntimeCache.cachedModuleSourcePath? root `VersoRuntimeCacheTest.Module do
-        liftM (m := CoreM) <| (calls.modify (· + 10) : IO Unit)
-        pure (some secondPath)
-    let callCount ← liftM (m := CoreM) (calls.get : IO Nat)
-    pure <|
-      callCount == 1 &&
-        pathText? first == some firstPath.toString &&
-        pathText? second == some firstPath.toString
+open Informal.RuntimeCache in
+#eval show IO Unit from do
+  clear
+  let root := System.FilePath.mk "/tmp/verso-blueprint-runtime-cache-test"
+  let other := root / "other"
+  let path := root / "First.lean"
+  storeModuleSourcePath root `A path
+  storeModuleSourcePath other `A (other / "First.lean")
+  unless (← lookupModuleSourcePath? root `A) == some path &&
+      (← lookupModuleSourcePath? root `B).isNone do
+    throw <| IO.userError "Module paths must be scoped by workspace and module"
+  clear
+  unless (← lookupModuleSourcePath? root `A).isNone do
+    throw <| IO.userError "Clearing the cache retained a source path"
 
 /-- info: true -/
 #guard_msgs in

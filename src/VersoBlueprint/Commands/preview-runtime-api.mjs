@@ -1,4 +1,4 @@
-import { collectPreviewTemplates, escapeHtml, previewDebug, previewDebugLabel } from "./preview-runtime-base.mjs";
+import { collectPreviewTemplates, escapeHtml, previewDebug, previewDebugLabel, registerPreviewDataApi } from "./preview-runtime-base.mjs";
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
 import { renderBlueprintNodeInto, renderBlueprintPreviewInto, renderCanonicalBlueprintPreviewInto, resolveBlueprintPreview, resolveCanonicalBlueprintPreview, resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
@@ -245,6 +245,7 @@ export function createPreviewRuntimeApi(options) {
     bundledFeatureRenderHelpers
   );
 
+  registerPreviewDataApi(renderApi, dataApi);
   bindInitialTemplatePreviewDescriptors(runtimeOptions);
 
   return renderApi;

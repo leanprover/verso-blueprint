@@ -770,9 +770,29 @@ carries the captured validation. When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 32. Lean/VBP manifest readers check the
+The internal manifest schema is version 34. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
+
+Each preview entry has an ordered `declPopupItems` array. A `leanDecl` entry
+has one row. A code-only block with exclusively external declarations has
+one row per occurrence, in the order of `leanCodePreviewKeys`. An empty
+array selects the HTML path for other entries, including groups that mix
+inline and external code. A diagnostic row occupies its place in the list.
+
+| `BlueprintDeclPopupItem.kind` | Payload |
+| --- | --- |
+| `snippet` | `fields.locator` identifies the chunk and record. `fields.badge` and `fields.origin` describe this occurrence. |
+| `missing` | `value` is the written name that could not be resolved. |
+| `renderError` | `fields.written`, `fields.message` and optional `fields.sourceHref` describe the failure. |
+
+The row format follows VIR `json-safe-v1`. Every optional field is present
+as `{kind: "none"}` or `{kind: "some", value: ...}`. The origin link uses
+the literal key `href?`. Only displayed snippet rows require chunks.
+Use `codeData` for the underlying declaration facts, including declarations
+whose preview failed. A row describes one occurrence, so two rows can
+share a locator and display different badges.
+
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
 label. The work queue joins that map to included nodes and picks one stage per
@@ -1079,6 +1099,13 @@ explicitly requesting that facet.
 | Explicit statement facet identity | `PreviewCache.statementKey label` |
 | Explicit proof facet identity | `PreviewCache.proofKey label` |
 
+Both environment queries prefer the statement and can fall back to a proof.
+Pass `(facet? := some .statement)` to request only the statement, or
+`(facet? := some .proof)` for the proof. If competing editions leave the
+statement ambiguous, the statement query returns `none`. Use
+`capturedSelection?` for verified docstrings. After failed capture,
+`environmentSelection?` marks a direct docstring as `unverifiedDocstring`.
+
 The bundled graph renderer uses that finalized graph data as its block-level
 source of truth. `GraphApi.finishData` attaches DOT render variants at the one
 semantic-to-public topology boundary, so page rendering and custom clients
@@ -1273,6 +1300,15 @@ client-facing node lists, use `PreviewManifest.File.nodes` or `vbp query labels`
 A bodyless occurrence has a node row even when it supplies no preview resource. Code
 panels can reuse `HtmlCache.File.codeHtmlBodies`.
 
+A declaration can have different badges or source links in two blocks. The
+HTML cache entry for a block may carry `codeOverrides`, an array of
+`[codeKey, html]` pairs for just the panels whose presentation differs.
+The graft and preview APIs select these fragments automatically. Custom
+renderers should walk `leanCodePreviewKeys` in order, require the matching
+canonical fragments and substitute any override from the selected block.
+Keep the cache's hover table with its fragments. A missing snippet chunk
+does not prevent rendering the complete cached group.
+
 `renderNodeFromManifestCache` has three diagnostic branches that custom
 interfaces can keep or override with `ManifestRenderConfig.renderMissingNode`:
 missing manifest, missing manifest entry for the normalized node key, and
@@ -1294,6 +1330,14 @@ it the semantic manifest entry plus `BlockRender.RenderedContent`. Use
 rendering, not all code associated with the semantic node. The render options
 map directly to graft behavior:
 `displayLabelOverride?`, `compact`, and `showHeader`.
+
+For custom headings, `entry.heading displayLabelOverride?` returns an
+`Informal.BlockHeading`. Use `caption` and `displayLabel` for separate spans
+or `heading.title` for a single line. A display override affects the statement,
+its proof target and its code panel. Keep using `entry.label` for node identity.
+Callers migrating from `PreviewManifest.EntryHeading` should rename the display
+field from `label` to `displayLabel` and pass the heading directly to
+`InformalBlockRenderContext.forBlock`.
 
 ## Browser ESM APIs
 
@@ -1910,11 +1954,13 @@ The current private source chunks are:
 | `preview-runtime-render.mjs` | Manifest/cache joins, rendered-fragment insertion, diagnostics, and canonical generated-node fetching. |
 | `preview-runtime-source-metadata.mjs` | Source-provenance lookup and source-document joins for structured metadata. |
 | `preview-runtime-hydration.mjs` | Math rendering, fragment hydration, and feature hydrator dispatch. |
-| `page-ui-vir.mjs` | Thin Option A lazy bootstrap that mounts Lean `VersoBlueprintVir.PageUi` (inline previews, relation popups, template previews, hash-target `<details>` opening, plus `Placement` and `Surface` panel/popover/lifecycle controllers used by graphs and bundled previews) on first interaction with zero `/vir/` requests on static page load. |
+| `page-ui-vir.mjs` | Mounts Lean `VersoBlueprintVir.PageUi` on first interaction for inline, relation and template previews. Connects the configured data loader and project TeX prelude to the renderer. Static reading and fragment navigation issue no `/vir/` requests. |
+| `preview-runtime-snippets.mjs` | Validates declaration locators, shares concurrent chunk loads and retains up to eight decoded chunks per page. |
+| `blueprint-vir-client.mjs` | Loads the shared VIR program and disposes mounted controllers and React roots before disposing the program. |
+| `blueprint-react-host.mjs` | Supplies React bindings and the KaTeX component on demand for VersoCast declaration popups. |
 | `preview-runtime-api.mjs` | Public render API assembly and `createPreviewRuntimeApi`. |
 
-Two adjacent implementation files are shared by bundled pages and generated ESM
-modules:
+Bundled pages and generated ESM modules share the following implementation files.
 
 | Chunk | Private responsibility |
 | --- | --- |

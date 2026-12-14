@@ -19,7 +19,10 @@ This is not an admitted validation registry: source facts and rendered snapshots
 cannot establish proof completion. Destinations and scopes remain explicit. -/
 structure NodeInventory extends NodeMetadata where
   sources : Array SourceData.SourceSelection := #[]
+  /-- The extension stores authored uses. A resolved view also includes inferred uses. -/
   uses : Array Realizations.AuthoredUse := #[]
+  /-- Pending per-site inputs, consumed when producing a resolved view. -/
+  autoDeps : Array SourceData.AutoDepSpec := #[]
   planning : Array (Realizations.RealizationKey × Realizations.Context) := #[]
   nativeAssociations : Array SourceData.NativeAssociation := #[]
   /-- The module that introduced the label. An authored introduction takes precedence. -/

@@ -269,6 +269,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
     }
 
+    function readBlueprintManifestTexPreludeForApi() {
+      const decoded = blueprintManifestStoreForApi.decodedFile;
+      if (!decoded || typeof decoded !== "object") return null;
+      return typeof decoded.texPrelude === "string" ? decoded.texPrelude : "";
+    }
+
     function blueprintStoreDiagnosticHtmlForApi(store, previewKey) {
       const status = readBlueprintStoreStatusForApi(store);
       const trimmedKey = typeof previewKey === "string" ? previewKey.trim() : "";
@@ -588,6 +594,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       readManifestStatus: readBlueprintManifestStatusForApi,
       readHtmlCacheStatus: readBlueprintHtmlCacheStatusForApi,
       readHtmlCacheTexPrelude: readBlueprintHtmlCacheTexPreludeForApi,
+      readManifestTexPrelude: readBlueprintManifestTexPreludeForApi,
       storeDiagnosticHtml: blueprintStoreDiagnosticHtmlForApi,
       manifestDiagnosticHtml: blueprintManifestDiagnosticHtmlForApi,
       htmlCacheDiagnosticHtml: blueprintHtmlCacheDiagnosticHtmlForApi,
@@ -1050,7 +1057,11 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,
-      sourceDocumentsById: sourceData.sourceDocumentsById
+      sourceDocumentsById: sourceData.sourceDocumentsById,
+      texPrelude:
+        data && typeof data === "object" && typeof data.texPrelude === "string"
+          ? data.texPrelude
+          : ""
     };
   }
 
@@ -1067,6 +1078,13 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         }
         if (!entry.html.trim()) {
           throw new Error("Blueprint HTML cache entry " + index + " has empty html");
+        }
+        const overrides = entry.codeOverrides;
+        if (overrides !== undefined && (!Array.isArray(overrides) ||
+            !overrides.every(pair => Array.isArray(pair) && pair.length === 2 &&
+              pair.every(value => typeof value === "string" && value.trim())) ||
+            new Map(overrides).size !== overrides.length)) {
+          throw new Error("Blueprint HTML cache entry " + index + " has invalid codeOverrides");
         }
       }
     });

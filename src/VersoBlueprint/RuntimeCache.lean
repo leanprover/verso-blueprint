@@ -11,18 +11,19 @@ namespace Informal.RuntimeCache
 
 open Lean
 
-/--
-Process-local runtime facts that are expensive enough to avoid recomputing but
-should not be serialized into the Lean environment.
+/-- A snapshot of the inputs used to discover custom Lake output directories. -/
+structure LakeLayout where
+  inputs : Array (System.FilePath × IO.FS.SystemTime × UInt64)
+  directories : Array (System.FilePath × System.FilePath)
 
-This is intentionally a small in-process backend. The public helpers below take
-fallback resolver actions, which keeps callers independent of the storage
-strategy and leaves room for a later Lake/build-local file cache.
--/
+/-- Runtime facts stay local to one process. A module path is only a hint.
+Revalidate it against live source files before reuse. -/
 structure State where
-  moduleSourcePaths : Std.HashMap String (Option System.FilePath) := {}
-  gitRootsBySourceDir : Std.HashMap String (Option System.FilePath) := {}
-  gitRepoInfoByRoot : Std.HashMap String (Option Git.RepositoryInfo) := {}
+  moduleSourcePaths : Std.HashMap (System.FilePath × Name) System.FilePath := {}
+  gitRootsBySourceDir : Std.HashMap System.FilePath (Option System.FilePath) := {}
+  gitRepoInfoByRoot : Std.HashMap System.FilePath (Option Git.RepositoryInfo) := {}
+  lakeLayouts : Std.HashMap System.FilePath LakeLayout := {}
+  activeToolchain? : Option (Option (System.FilePath × System.FilePath)) := none
 deriving Inhabited
 
 initialize stateRef : IO.Ref State ← IO.mkRef {}
@@ -36,47 +37,15 @@ start a new logical build without restarting the Lean process.
 def clear : IO Unit :=
   stateRef.set {}
 
-private def pathKey (path : System.FilePath) : String :=
-  path.toString
+/-- Missing source files may reappear, so only store successful resolutions. -/
+def storeModuleSourcePath (workspaceRoot : System.FilePath) (moduleName : Name)
+    (path : System.FilePath) : IO Unit :=
+  stateRef.modify fun s =>
+    { s with moduleSourcePaths := s.moduleSourcePaths.insert (workspaceRoot, moduleName) path }
 
-private def moduleSourcePathKey (workspaceRoot : System.FilePath) (moduleName : Name) : String :=
-  workspaceRoot.toString ++ "\n" ++ toString moduleName
-
-/--
-Look up a cached module source path for a workspace root without populating
-the cache on a miss.
--/
-def lookupModuleSourcePath?
-    (workspaceRoot : System.FilePath) (moduleName : Name) :
-    CoreM (Option (Option System.FilePath)) := do
-  let key := moduleSourcePathKey workspaceRoot moduleName
-  let state ← liftM (m := CoreM) (stateRef.get : IO State)
-  pure state.moduleSourcePaths[key]?
-
-/--
-Store a resolved module source path in the process-local runtime cache.
--/
-def storeModuleSourcePath
-    (workspaceRoot : System.FilePath) (moduleName : Name)
-    (resolved : Option System.FilePath) : CoreM Unit := do
-  let key := moduleSourcePathKey workspaceRoot moduleName
-  liftM (m := CoreM) <| (stateRef.modify (fun state =>
-    { state with moduleSourcePaths := state.moduleSourcePaths.insert key resolved }) : IO Unit)
-
-/--
-Cache a source-path lookup for a module in one workspace root.
-
-Negative results are cached too, so fallback probing does not repeat for every
-external declaration that mentions the same missing module source.
--/
-def cachedModuleSourcePath?
-    (workspaceRoot : System.FilePath) (moduleName : Name)
-    (resolve : CoreM (Option System.FilePath)) : CoreM (Option System.FilePath) := do
-  if let some cached ← lookupModuleSourcePath? workspaceRoot moduleName then
-    return cached
-  let resolved ← resolve
-  storeModuleSourcePath workspaceRoot moduleName resolved
-  pure resolved
+def lookupModuleSourcePath? (workspaceRoot : System.FilePath) (moduleName : Name) :
+    IO (Option System.FilePath) := do
+  return (← stateRef.get).moduleSourcePaths[(workspaceRoot, moduleName)]?
 
 /--
 Cache the nearest Git root for a source directory.
@@ -87,12 +56,11 @@ rev-parse --show-toplevel` answers a directory question.
 def cachedGitRoot?
     (sourceDir : System.FilePath)
     (resolve : IO (Option System.FilePath)) : IO (Option System.FilePath) := do
-  let key := pathKey sourceDir
-  if let some cached := (← stateRef.get).gitRootsBySourceDir[key]? then
+  if let some cached := (← stateRef.get).gitRootsBySourceDir[sourceDir]? then
     return cached
   let resolved ← resolve
   stateRef.modify fun state =>
-    { state with gitRootsBySourceDir := state.gitRootsBySourceDir.insert key resolved }
+    { state with gitRootsBySourceDir := state.gitRootsBySourceDir.insert sourceDir resolved }
   pure resolved
 
 /--
@@ -104,12 +72,11 @@ checkout does not move during a single Lean elaboration process.
 def cachedGitRepoInfo?
     (gitRoot : System.FilePath)
     (resolve : IO (Option Git.RepositoryInfo)) : IO (Option Git.RepositoryInfo) := do
-  let key := pathKey gitRoot
-  if let some cached := (← stateRef.get).gitRepoInfoByRoot[key]? then
+  if let some cached := (← stateRef.get).gitRepoInfoByRoot[gitRoot]? then
     return cached
   let resolved ← resolve
   stateRef.modify fun state =>
-    { state with gitRepoInfoByRoot := state.gitRepoInfoByRoot.insert key resolved }
+    { state with gitRepoInfoByRoot := state.gitRepoInfoByRoot.insert gitRoot resolved }
   pure resolved
 
 /-- The pinned GitHub URL of a file or directory: `{repository}/blob/{commit}/{path}`, or `none`
@@ -127,5 +94,19 @@ def pinnedUrl? (path : System.FilePath) : IO (Option String) := do
     else if pathText.startsWith (gitRoot ++ "/") then pure (pathText.drop (gitRoot.length + 1)).toString
     else return none
   return some s!"{repo.githubUrl}/blob/{repo.commit}/{relative}"
+
+/-- Retain only the most recent layout for each workspace. -/
+def lakeLayout? (root : System.FilePath) : IO (Option LakeLayout) := do
+  return (← stateRef.get).lakeLayouts[root]?
+
+def storeLakeLayout (root : System.FilePath) (layout : LakeLayout) : IO Unit :=
+  stateRef.modify fun s => { s with lakeLayouts := s.lakeLayouts.insert root layout }
+
+def cachedToolchain? (resolve : IO (Option (System.FilePath × System.FilePath))) :
+    IO (Option (System.FilePath × System.FilePath)) := do
+  if let some cached := (← stateRef.get).activeToolchain? then return cached
+  let result ← resolve
+  stateRef.modify fun s => { s with activeToolchain? := some result }
+  return result
 
 end Informal.RuntimeCache

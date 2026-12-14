@@ -66,20 +66,8 @@ public def renderedContent?
       let codeData := codeEntries.foldl (init := ({} : Informal.BlockCodeData)) fun facts (key, _) =>
         let data := ctx.manifestIndex?.bind (·.findEntry? key) |>.bind (·.codeData)
         facts.append (data.getD {})
-      let facetDisplayDecls : Array Informal.Data.ExternalRef :=
-        (entry.codeData.map (·.displayExternalDecls)).getD #[]
-      let codeBodies := codeEntries.map fun (key, html) =>
-        let override? : Option Html := do
-          let codeEntry ← ctx.manifestIndex?.bind (·.findEntry? key)
-          guard (codeEntry.targetKind == Informal.PreviewManifest.EntryKind.leanDecl)
-          let facetDecl ← facetDisplayDecls.find? (·.canonical == codeEntry.label)
-          if !facetDecl.present || facetDecl.renderError?.isSome then
-            some (Informal.ExternalCode.renderPreviewHtml #[facetDecl] (fun _ => none))
-          else
-            some (Informal.PreviewManifest.BlockRender.htmlFragment
-              (Informal.replaceExternalDeclHeaderBadge html
-                (Informal.ExternalCode.headerBadgeForDecl facetDecl)))
-        override?.getD (Informal.PreviewManifest.BlockRender.htmlFragment html)
+      let codeBodies := codeEntries.map fun (_, html) =>
+        Informal.PreviewManifest.BlockRender.htmlFragment html
       pure <| some {
         assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
         realizations := (ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)).map (·.realizations) |>.getD {}
@@ -91,12 +79,12 @@ public def renderedContent?
 end RenderContext
 
 public def renderNotice (baseClass kind title detail : String) : Html :=
-  {{
-    <div class={{baseClass ++ " " ++ baseClass ++ "_" ++ kind}}>
-      <strong>{{VersoBlueprint.Html.text title}}</strong><br/>
-      {{VersoBlueprint.Html.text detail}}
+  html%{
+    <div class={baseClass ++ " " ++ baseClass ++ "_" ++ kind}>
+      <strong>{VersoBlueprint.Html.text title}</strong><br/>
+      {VersoBlueprint.Html.text detail}
     </div>
-  }}
+  }
 
 private def defaultRenderMissingNode (node : BlueprintNode) (title detail : String) : Html :=
   .element "div" node.renderedAttrs <|

@@ -11,7 +11,7 @@ import VersoBlueprint.ExternalDeclRender
 import VersoBlueprint.DeclSnippet
 import VersoBlueprint.ExternalModuleSource
 import VersoBlueprint.Git
-import VersoBlueprint.RuntimeCache
+import VersoBlueprint.Source.Resolution
 
 namespace Informal
 
@@ -34,16 +34,6 @@ private def externalSourceLinkTemplate (opts : Lean.Options) : String :=
     verso.blueprint.externalCode.sourceLinkTemplate.name
     verso.blueprint.externalCode.sourceLinkTemplate.defValue
 
-private def workspaceRelativeSourcePath? (workspaceRoot sourcePath : System.FilePath) : Option String :=
-  let root := workspaceRoot.toString
-  let sep := System.FilePath.pathSeparator.toString
-  let rootPrefix := if root.endsWith sep then root else root ++ sep
-  let sourcePathText := sourcePath.toString
-  if sourcePathText.startsWith rootPrefix then
-    some (sourcePathText.drop rootPrefix.length).toString
-  else
-    none
-
 private def instantiateSourceLinkTemplate (template : String) (vars : Array (String × String)) : String :=
   vars.foldl (init := template) fun acc kv =>
     acc.replace ("{" ++ kv.1 ++ "}") kv.2
@@ -59,20 +49,6 @@ private def sourceLineFragment? (range? : Option Lean.DeclarationRange) : Option
   else
     some s!"#L{startLine}"
 
-private def absoluteSourcePath (workspaceRoot sourcePath : System.FilePath) : System.FilePath :=
-  if sourcePath.isAbsolute then
-    sourcePath
-  else
-    workspaceRoot / sourcePath.toString
-
-private def normalizeSourcePath? (workspaceRoot sourcePath : System.FilePath) :
-    IO (Option System.FilePath) := do
-  let sourcePath := absoluteSourcePath workspaceRoot sourcePath
-  try
-    some <$> IO.FS.realPath sourcePath
-  catch _ =>
-    pure (some sourcePath)
-
 private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System.FilePath) := do
   let sourceDir := sourcePath.parent.getD sourcePath
   RuntimeCache.cachedGitRoot? sourceDir (Git.toplevelAt? sourceDir)
@@ -80,42 +56,50 @@ private def gitRootForSource? (sourcePath : System.FilePath) : IO (Option System
 private def gitHubSourceHref? (workspaceRoot sourcePath : System.FilePath)
     (range? : Option Lean.DeclarationRange) : IO (Option String) := do
   let fragment := sourceLineFragment? range? |>.getD ""
-  return (← RuntimeCache.pinnedUrl? (absoluteSourcePath workspaceRoot sourcePath)).map (· ++ fragment)
+  return (← RuntimeCache.pinnedUrl? (workspaceRoot / sourcePath)).map (· ++ fragment)
 
 private def sourceLinkHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath)
     (range? : Option Lean.DeclarationRange) : IO (Option String) := do
+  let some sourcePath := sourcePath? | return none
   let template := (externalSourceLinkTemplate opts).trimAscii.toString
   if template.isEmpty then
-    match sourcePath? with
-    | some sourcePath => gitHubSourceHref? workspaceRoot sourcePath range?
-    | none => pure none
+    gitHubSourceHref? workspaceRoot sourcePath range?
   else
-    match sourcePath? with
-    | none => pure none
-    | some sourcePath =>
-      let relPath := (workspaceRelativeSourcePath? workspaceRoot sourcePath).getD sourcePath.toString
-      let repoRelPath ← if template.contains "{repoRelpath}" then do
-        let gitRoot? ← gitRootForSource? sourcePath
-        pure <| (gitRoot?.bind (workspaceRelativeSourcePath? · sourcePath)).getD relPath
-      else pure relPath
-      let line := (range?.map (fun r => toString r.pos.line)).getD ""
-      let column := (range?.map (fun r => toString r.pos.column)).getD ""
-      let endLine := (range?.map (fun r => toString r.endPos.line)).getD ""
-      let endColumn := (range?.map (fun r => toString r.endPos.column)).getD ""
-      let href :=
-        instantiateSourceLinkTemplate template #[
-          ("path", sourcePath.toString),
-          ("relpath", relPath),
-          ("repoRelpath", repoRelPath),
-          ("module", (moduleName?.map toString).getD ""),
-          ("line", line),
-          ("column", column),
-          ("endLine", endLine),
-          ("endColumn", endColumn)
-        ]
-      let href := href.trimAscii.toString
-      if href.isEmpty then pure none else pure (some href)
+    let needsRelPath := template.contains "{path}" || template.contains "{relpath}"
+    let needsRepoRelPath := template.contains "{repoRelpath}"
+    let needsModule := template.contains "{module}"
+    if needsModule && moduleName?.isNone then
+      return none
+    let resolved ← SourcePath.canonical (workspaceRoot / sourcePath)
+    let relPath? ← SourcePath.relativizeWorkspacePath? workspaceRoot resolved
+    if needsRelPath && relPath?.isNone then return none
+    let mut repoRelPath? := relPath?
+    if needsRepoRelPath then
+      if let some gitRoot ← gitRootForSource? resolved then
+        let root ← SourcePath.canonical gitRoot
+        repoRelPath? := SourcePath.relativeWithinRoot? root root resolved <|> relPath?
+    if needsRepoRelPath && repoRelPath?.isNone then
+      return none
+    let relPath := relPath?.getD ""
+    let repoRelPath := repoRelPath?.getD ""
+    let line := (range?.map (fun r => toString r.pos.line)).getD ""
+    let column := (range?.map (fun r => toString r.pos.column)).getD ""
+    let endLine := (range?.map (fun r => toString r.endPos.line)).getD ""
+    let endColumn := (range?.map (fun r => toString r.endPos.column)).getD ""
+    let href :=
+      instantiateSourceLinkTemplate template #[
+        ("path", relPath),
+        ("relpath", relPath),
+        ("repoRelpath", repoRelPath),
+        ("module", (moduleName?.map toString).getD ""),
+        ("line", line),
+        ("column", column),
+        ("endLine", endLine),
+        ("endColumn", endColumn)
+      ]
+    let href := href.trimAscii.toString
+    if href.isEmpty then pure none else pure (some href)
 
 private def moduleSourcePathText (moduleName : Lean.Name) : String :=
   (toString moduleName).replace "." "/" ++ ".lean"
@@ -135,62 +119,7 @@ private def currentSourcePath? (workspaceRoot : System.FilePath) : Lean.CoreM (O
   if fileName.isEmpty || fileName.startsWith "<" then
     pure none
   else
-    liftM <| normalizeSourcePath? workspaceRoot (System.FilePath.mk fileName)
-
-private def existingSourcePath? (workspaceRoot path : System.FilePath) :
-    IO (Option System.FilePath) := do
-  let path := absoluteSourcePath workspaceRoot path
-  if ← path.pathExists then
-    normalizeSourcePath? workspaceRoot path
-  else
-    pure none
-
-private def workspacePathPrefix (workspaceRoot : System.FilePath) : String :=
-  let root := workspaceRoot.toString
-  let sep := System.FilePath.pathSeparator.toString
-  if root.endsWith sep then root else root ++ sep
-
-private def isPathInWorkspace (workspaceRoot sourcePath : System.FilePath) : Bool :=
-  let root := workspaceRoot.toString
-  let rootPrefix := workspacePathPrefix workspaceRoot
-  let src := sourcePath.toString
-  src == root || src.startsWith rootPrefix
-
-private def isDirectPackageSource (pkgRoot candidate : System.FilePath) : Bool :=
-  let rootComps := pkgRoot.components.filter (!·.isEmpty)
-  let candComps := candidate.components.filter (!·.isEmpty)
-  if candComps.length < rootComps.length || candComps.take rootComps.length != rootComps then
-    false
-  else
-    let relComps := candComps.drop rootComps.length
-    !relComps.any (fun c => c == ".lake" || c == ".git")
-
-private def stripTrailingComponents (path : System.FilePath) (suffix : List String) :
-    Option System.FilePath :=
-  let comps := path.components
-  if comps.length < suffix.length then
-    none
-  else
-    let prefixLen := comps.length - suffix.length
-    if comps.drop prefixLen == suffix then
-      let kept := comps.take prefixLen
-      if kept.isEmpty then none else some (System.mkFilePath kept)
-    else
-      none
-
-/-- Derive the owning package or toolchain root from a materialized `.olean`
-path (`<pkgRoot>/.lake/build/lib/lean/<mod>.olean` or `<toolchain>/lib/lean/<mod>.olean`).
-Content-addressed cache paths return `none`. -/
-def packageRootFromOLean? (oleanPath : System.FilePath) (moduleName : Lean.Name) :
-    Option System.FilePath := do
-  let oleanSuffix :=
-    (Lean.modToFilePath (System.FilePath.mk "") moduleName "olean").components.filter (!·.isEmpty)
-  if oleanSuffix.isEmpty then
-    none
-  else
-    let libDir ← stripTrailingComponents oleanPath oleanSuffix
-    stripTrailingComponents libDir [".lake", "build", "lib", "lean"] <|>
-      stripTrailingComponents libDir ["lib", "lean"]
+    return some (← SourcePath.canonical (workspaceRoot / fileName))
 
 private inductive SelectionRangeMatch where
   | exactName
@@ -373,70 +302,13 @@ private def readCandidateMatch (path : System.FilePath) (canonical : Lean.Name)
   catch _ =>
     return { primary := .mismatch }
 
-private def appendUniquePath (candidates : Array System.FilePath) (seen : Std.HashSet String)
-    (path : System.FilePath) : Array System.FilePath × Std.HashSet String :=
-  let key := path.toString
-  if seen.contains key then
-    (candidates, seen)
-  else
-    (candidates.push path, seen.insert key)
-
-private def workspaceModuleSourceCandidates (workspaceRoot : System.FilePath)
-    (moduleName : Lean.Name) : IO (Array System.FilePath) := do
-  let mut candidates : Array System.FilePath := #[]
-  let mut seen : Std.HashSet String := {}
-  let rootCandidate := Lean.modToFilePath workspaceRoot moduleName "lean"
-  if let some path ← existingSourcePath? workspaceRoot rootCandidate then
-    (candidates, seen) := appendUniquePath candidates seen path
-  try
-    for entry in ← workspaceRoot.readDir do
-      let name := entry.fileName
-      if name == ".lake" || name == ".git" then
-        continue
-      if ← entry.path.isDir then
-        let subCandidate := Lean.modToFilePath entry.path moduleName "lean"
-        if let some path ← existingSourcePath? workspaceRoot subCandidate then
-          (candidates, seen) := appendUniquePath candidates seen path
-  catch _ =>
-    pure ()
-  return candidates
-
-private def moduleSourceCandidates (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (moduleName : Lean.Name) : IO (Array System.FilePath) := do
-  let mut candidates : Array System.FilePath := #[]
-  let mut seen : Std.HashSet String := {}
-  for dir in srcSearchPath do
-    let candidate := Lean.modToFilePath dir moduleName "lean"
-    if ← candidate.pathExists then
-      if let some normalized ← normalizeSourcePath? workspaceRoot candidate then
-        (candidates, seen) := appendUniquePath candidates seen normalized
-  return candidates
-
-private def searchPathModuleCandidates (workspaceRoot : System.FilePath)
-    (srcSearchPath : Lean.SearchPath) (pkgRoot? : Option System.FilePath)
-    (moduleName : Lean.Name) : IO (Array System.FilePath) := do
-  let mut candidates ← moduleSourceCandidates workspaceRoot srcSearchPath moduleName
-  let mut seen : Std.HashSet String := candidates.foldl (fun acc p => acc.insert p.toString) {}
-  if let some pkgRoot := pkgRoot? then
-    let anchored := candidates.filter (isDirectPackageSource pkgRoot)
-    if anchored.isEmpty then
-      for path in ← workspaceModuleSourceCandidates pkgRoot moduleName do
-        (candidates, seen) := appendUniquePath candidates seen path
-  return candidates
-
-private def resolveModuleSourcePathWithCandidates? (workspaceRoot : System.FilePath)
-    (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
-    (moduleName : Lean.Name) (canonical? : Option Lean.Name := none)
+private def resolveModuleSourcePathWithCandidates? (candidates : Array System.FilePath)
+    (pkgRoot? : Option System.FilePath) (canonical? : Option Lean.Name := none)
     (selectionRange? : Option Lean.DeclarationRange := none)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     IO (Option System.FilePath × Bool) := do
-  let mut candidates := searchCandidates
-  if candidates.isEmpty then
-    candidates ← workspaceModuleSourceCandidates workspaceRoot moduleName
-    if candidates.isEmpty then
-      return (none, false)
   let anchored : Array System.FilePath := match pkgRoot? with
-    | some pkgRoot => candidates.filter (isDirectPackageSource pkgRoot)
+    | some pkgRoot => candidates.filter (SourcePath.isDirectDescendant pkgRoot)
     | none => #[]
   if let (some canonical, some selRange) := (canonical?, selectionRange?) then
     let mut strong : Array (System.FilePath × CandidateEvidenceScore) := #[]
@@ -458,7 +330,7 @@ private def resolveModuleSourcePathWithCandidates? (workspaceRoot : System.FileP
         match pkgRoot? with
         | some pkgRoot =>
             if (!requireAnchor && !requireAnchorIfPresent) ||
-                isDirectPackageSource pkgRoot pool[0]! then
+                SourcePath.isDirectDescendant pkgRoot pool[0]! then
               (some pool[0]!, true)
             else
               (none, false)
@@ -467,7 +339,7 @@ private def resolveModuleSourcePathWithCandidates? (workspaceRoot : System.FileP
       else if pool.size > 1 then
         match pkgRoot? with
         | some pkgRoot =>
-            let poolAnchored := pool.filter (isDirectPackageSource pkgRoot)
+            let poolAnchored := pool.filter (SourcePath.isDirectDescendant pkgRoot)
             if poolAnchored.size == 1 then
               -- A tie-break among multiple matching candidates is provisional:
               -- another declaration in the same module may distinguish them.
@@ -521,18 +393,10 @@ def resolveModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange := none)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     IO (Option System.FilePath × Bool) := do
-  let pkgRoot? ← match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
-    | none => pure none
-  let searchCandidates ← searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-    canonical? selectionRange? extraEvidence
-
-private def findOLeanOpt (moduleName : Lean.Name) : IO (Option System.FilePath) := do
-  try
-    some <$> Lean.findOLean moduleName
-  catch _ =>
-    pure none
+  let some ⟨pkgRoot?, candidates⟩ ←
+      SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName (declaration := true)
+    | return (none, false)
+  resolveModuleSourcePathWithCandidates? candidates pkgRoot? canonical? selectionRange? extraEvidence
 
 private def moduleExtraEvidence (env : Environment) (moduleIdx? : Option Lean.ModuleIdx)
     (skip : Lean.Name) : Lean.CoreM (Array (Lean.Name × Lean.DeclarationRange)) := do
@@ -558,31 +422,37 @@ private def validatedCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (searchCandidates : Array System.FilePath) (pkgRoot? : Option System.FilePath)
     (moduleName : Lean.Name) (canonical : Lean.Name)
     (selectionRange? : Option Lean.DeclarationRange) :
-    Lean.CoreM (Option (Option System.FilePath)) := do
-  let some cached ← RuntimeCache.lookupModuleSourcePath? workspaceRoot moduleName
+    Lean.CoreM (Option System.FilePath) := do
+  let some path ← RuntimeCache.lookupModuleSourcePath? workspaceRoot moduleName
     | return none
-  match cached with
-  | some cachedPath =>
-      -- Only fast-path when `cachedPath` is the sole candidate under the
-      -- current search inputs; any multi-candidate case falls through to full
-      -- cold ranking, anchor, and ambiguity rules.
-      if searchCandidates == #[cachedPath] then
-        match selectionRange? with
-        | some selRange =>
-            let score ← liftM <| readCandidateMatch cachedPath canonical selRange
-            if score.primary == .exactName then
-              return some (some cachedPath)
-            else
-              return none
-        | none =>
-            if pkgRoot?.all (isDirectPackageSource · cachedPath) then
-              return some (some cachedPath)
-            else
-              return none
-      else
-        return none
-  | none =>
-      return none
+  -- Always re-rank when more than one candidate is present.
+  unless searchCandidates == #[path] && pkgRoot?.all (SourcePath.isDirectDescendant · path) do
+    return none
+  if let some range := selectionRange? then
+    let score ← liftM <| readCandidateMatch path canonical range
+    unless score.primary == .exactName do return none
+  return some path
+
+private def resolveCachedModuleSourcePathWith? (workspaceRoot : System.FilePath)
+    (srcSearchPath : Lean.SearchPath) (oleanPath? : Option System.FilePath)
+    (moduleName canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
+    (extraEvidence : Lean.CoreM (Array (Lean.Name × Lean.DeclarationRange)))
+    (prior : Data.ExternalDeclProvenance := .unknown) :
+    Lean.CoreM (Option System.FilePath) := do
+  let external := prior matches .outWorkspace ..
+  let some ⟨pkgRoot?, candidates⟩ ← liftM <|
+      SourceResolution.search? workspaceRoot srcSearchPath oleanPath? moduleName
+        (prior.sourcePath?.getD "") (declaration := true) (external := external)
+    | return none
+  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot candidates pkgRoot?
+      moduleName canonical selectionRange? then
+    return cached
+  let (resolved, cacheable) ← liftM <|
+    resolveModuleSourcePathWithCandidates? candidates pkgRoot? (some canonical) selectionRange?
+      (← extraEvidence)
+  if cacheable then
+    if let some path := resolved then RuntimeCache.storeModuleSourcePath workspaceRoot moduleName path
+  return resolved
 
 /-- Resolve and cache a module source path using explicit search-path inputs.
 Cached paths are reused only when they remain the sole candidate under the
@@ -593,46 +463,27 @@ def resolveCachedModuleSourcePath? (workspaceRoot : System.FilePath)
     (selectionRange? : Option Lean.DeclarationRange)
     (extraEvidence : Array (Lean.Name × Lean.DeclarationRange) := #[]) :
     Lean.CoreM (Option System.FilePath) := do
-  let pkgRoot? ← liftM <| match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
-    | none => pure none
-  let searchCandidates ← liftM <|
-    searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  if let some cached ← validatedCachedModuleSourcePath? workspaceRoot searchCandidates pkgRoot?
-      moduleName canonical selectionRange? then
-    return cached
-  let (resolved, cacheable) ← liftM <|
-    resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-      (some canonical) selectionRange? extraEvidence
-  if cacheable then
-    RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
-  return resolved
+  resolveCachedModuleSourcePathWith? workspaceRoot srcSearchPath oleanPath? moduleName canonical
+    selectionRange? (pure extraEvidence)
 
 private def sourcePathForModule? (workspaceRoot : System.FilePath)
     (moduleName : Lean.Name) (moduleIdx? : Option Lean.ModuleIdx)
-    (canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange) :
+    (canonical : Lean.Name) (selectionRange? : Option Lean.DeclarationRange)
+    (prior : Data.ExternalDeclProvenance := .unknown) :
     Lean.CoreM (Option System.FilePath) := do
   let env ← getEnv
   if moduleIdx?.isNone && moduleName == env.mainModule then
     return ← currentSourcePath? workspaceRoot
   let srcSearchPath ← Lean.getSrcSearchPath
-  let oleanPath? ← liftM <| findOLeanOpt moduleName
-  let pkgRoot? ← liftM <| match oleanPath?.bind (packageRootFromOLean? · moduleName) with
-    | some root => normalizeSourcePath? workspaceRoot root
-    | none => pure none
-  let searchCandidates ← liftM <|
-    searchPathModuleCandidates workspaceRoot srcSearchPath pkgRoot? moduleName
-  if let some cached ←
-      validatedCachedModuleSourcePath? workspaceRoot searchCandidates pkgRoot?
-        moduleName canonical selectionRange? then
-    return cached
-  let extraEvidence ← moduleExtraEvidence env moduleIdx? canonical
-  let (resolved, cacheable) ← liftM <|
-    resolveModuleSourcePathWithCandidates? workspaceRoot searchCandidates pkgRoot? moduleName
-      (some canonical) selectionRange? extraEvidence
-  if cacheable then
-    RuntimeCache.storeModuleSourcePath workspaceRoot moduleName resolved
-  return resolved
+  let oleanPath? ← liftM <| SourceResolution.existingOLean? moduleName
+  -- Cache-in-place imports may have no materialized artifact or source-path entry.
+  -- Look for live imports in Lean's working directory, even when rendering for
+  -- another checkout. Resolve recorded dependencies in the receiving checkout.
+  let searchRoot ← match prior with
+    | .outWorkspace .. => pure workspaceRoot
+    | _ => IO.currentDir
+  resolveCachedModuleSourcePathWith? searchRoot srcSearchPath oleanPath? moduleName canonical
+    selectionRange? (moduleExtraEvidence env moduleIdx? canonical) prior
 
 /-- The package a declaration comes from: its `.lake/packages` directory, "Lean core" for the
 toolchain's own modules, and "source" for this project. -/
@@ -679,47 +530,65 @@ def externalDeclHeaderSourceOfRef? (ref : Data.ExternalRef) : Option ExternalDec
         href? := ref.sourceHref?
       }
 
-/-- Recompute `sourceHref?` for an existing `ExternalRef` using the given
-project-level options (`verso.blueprint.externalCode.sourceLinkTemplate`) and
-workspace root, preserving automatic GitHub links when the template is empty. -/
-def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : IO (Option String) := do
-  if !ref.present then
-    return none
-  match ref.provenance with
-  | .unknown => return none
-  | .inWorkspace moduleName sourcePath =>
-    sourceLinkHref? opts workspaceRoot (some moduleName) (some (System.FilePath.mk sourcePath)) ref.range?
-  | .outWorkspace moduleName sourcePath? =>
-    sourceLinkHref? opts workspaceRoot (some moduleName) (sourcePath?.map System.FilePath.mk) ref.range?
+private def mkProvenance (workspaceRoot : System.FilePath)
+    (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) :
+    IO Data.ExternalDeclProvenance := do
+  match moduleName? with
+  | none => return .unknown
+  | some moduleName =>
+    let some sourcePath := sourcePath? | return .outWorkspace moduleName none
+    let some relPath ← SourcePath.relativizeWorkspacePath? workspaceRoot sourcePath
+      | return .outWorkspace moduleName (← SourceResolution.toolchainSourcePath? moduleName sourcePath)
+    if !relPath.startsWith "../" && relPath != ".." && !relPath.startsWith ".lake/packages/" then
+      return .inWorkspace moduleName relPath
+    else
+      return .outWorkspace moduleName (some relPath)
 
-/-- Re-resolve `sourceHref?` on an `ExternalRef` using the project's options as
-the single authority for source links. -/
+/-- Recompute `sourceHref?` and consumer-relative `provenance` for an existing
+`ExternalRef` using the given project-level options (`verso.blueprint.externalCode.sourceLinkTemplate`)
+and workspace root, resolving the live source file from the owning module so imported
+references never bind to a same-named file in the consuming workspace. -/
+private def resolveExternalRefSource? (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : Lean.CoreM (Data.ExternalDeclProvenance × Option String) := do
+  if !ref.present then
+    return (ref.provenance, none)
+  let env ← getEnv
+  let moduleName? := ref.provenance.moduleName?
+  let liveSourcePath? ←
+    match moduleName? with
+    | some moduleName =>
+        sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? ref.canonical)
+          ref.canonical ref.selectionRange? ref.provenance
+    | none => pure none
+  let sourcePath? :=
+    liveSourcePath? <|>
+      (if moduleName?.isNone then ref.provenance.sourcePath?.map System.FilePath.mk else none)
+  let provenance ←
+    if moduleName?.isSome then
+      liftM <| mkProvenance workspaceRoot moduleName? liveSourcePath?
+    else
+      pure ref.provenance
+  let sourceHref? ← liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? ref.range?
+  return (provenance, sourceHref?)
+
+def resolveExternalRefSourceHref? (opts : Lean.Options) (workspaceRoot : System.FilePath)
+    (ref : Data.ExternalRef) : Lean.CoreM (Option String) := do
+  return (← resolveExternalRefSource? opts workspaceRoot ref).2
+
+/-- Re-resolve `sourceHref?` and `provenance` on an `ExternalRef` using the project's
+options and live module resolution as the single authority for source links. -/
 def refreshExternalRefSourceHref (opts : Lean.Options) (workspaceRoot : System.FilePath)
-    (ref : Data.ExternalRef) : IO Data.ExternalRef := do
+    (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   if !ref.present then
     return { ref with sourceHref? := none }
-  let sourceHref? ← resolveExternalRefSourceHref? opts workspaceRoot ref
-  return { ref with sourceHref? }
+  let (provenance, sourceHref?) ← resolveExternalRefSource? opts workspaceRoot ref
+  return { ref with provenance, sourceHref? }
 
-structure ExternalDeclHtmlEntry where
-  decl : Name
-  moduleName : Name
-  rendered : ExternalDeclRenderedHtml
-deriving Repr, Inhabited, DecidableEq
-
-structure ExternalDeclHtmlConflict where
+structure ExternalDeclSnippetConflict where
   decl : Name
   firstModule : Name
   secondModule : Name
 deriving Repr, Inhabited, DecidableEq
-
-structure ExternalDeclHtmlState where
-  /-- Distinct rendered payloads for each declaration paired with every
-  contributing module name, so conflict diagnostics are independent of import order
-  even with three or more contributors. -/
-  groups : NameMap (Array (ExternalDeclRenderedHtml × Array Name)) := {}
-deriving Inhabited
 
 private def insertCanonicalDeclBucket [BEq α]
     (groups : NameMap (Array (α × Array Name))) (decl moduleName : Name) (payload : α) :
@@ -734,8 +603,8 @@ private def insertCanonicalDeclBucket [BEq α]
   return groups.insert decl (buckets.push (payload, #[moduleName]))
 
 private def collectCanonicalDeclConflicts
-    (groups : NameMap (Array (α × Array Name))) : Array ExternalDeclHtmlConflict := Id.run do
-  let mut conflicts : Array ExternalDeclHtmlConflict := #[]
+    (groups : NameMap (Array (α × Array Name))) : Array ExternalDeclSnippetConflict := Id.run do
+  let mut conflicts : Array ExternalDeclSnippetConflict := #[]
   for (decl, buckets) in groups.toArray do
     if buckets.size > 1 then
       let reps := buckets.filterMap (fun (_, mods) =>
@@ -750,60 +619,6 @@ private def collectCanonicalDeclConflicts
     else if a.firstModule.toString != b.firstModule.toString then a.firstModule.toString < b.firstModule.toString
     else a.secondModule.toString < b.secondModule.toString
 
-def ExternalDeclHtmlState.insert (state : ExternalDeclHtmlState)
-    (entry : ExternalDeclHtmlEntry) : ExternalDeclHtmlState :=
-  { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.rendered }
-
-initialize externalDeclHtmlExt :
-    SimplePersistentEnvExtension ExternalDeclHtmlEntry ExternalDeclHtmlState ←
-  registerSimplePersistentEnvExtension {
-    name := `Informal.externalDeclHtmlExt
-    addEntryFn := ExternalDeclHtmlState.insert
-    addImportedFn := fun imported =>
-      imported.foldl (init := {}) fun acc modEntries =>
-        modEntries.foldl ExternalDeclHtmlState.insert acc
-  }
-
-def recordExternalDeclHtml (decl : Name) (rendered : ExternalDeclRenderedHtml) : CoreM Unit := do
-  let env ← getEnv
-  let entry : ExternalDeclHtmlEntry := {
-    decl := decl.eraseMacroScopes
-    moduleName := env.mainModule
-    rendered
-  }
-  modifyEnv fun env => externalDeclHtmlExt.addEntry env entry
-
-def externalDeclHtmlLookup? (env : Environment) (decl : Name) : Option ExternalDeclRenderedHtml :=
-  match (externalDeclHtmlExt.getState env).groups.get? decl.eraseMacroScopes with
-  | some buckets =>
-    if buckets.size == 1 then some buckets[0]!.1 else none
-  | none => none
-
-def externalDeclHtmlStore (env : Environment) : RenderExternalDeclHtml :=
-  let raw := (externalDeclHtmlExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
-    if buckets.size == 1 then some (decl, buckets[0]!.1) else none
-  RenderExternalDeclHtml.ofEntries raw
-
-def ExternalDeclHtmlState.conflicts (state : ExternalDeclHtmlState) :
-    Array ExternalDeclHtmlConflict :=
-  collectCanonicalDeclConflicts state.groups
-
-def externalDeclHtmlConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
-  (externalDeclHtmlExt.getState env).conflicts
-
-def reportExternalDeclHtmlConflicts : CoreM Unit := do
-  let conflicts := externalDeclHtmlConflicts (← getEnv)
-  unless conflicts.isEmpty do
-    let lines := conflicts.map fun conflict =>
-      s!"  - {conflict.decl}: differing rendered HTML between modules '{conflict.firstModule}' and '{conflict.secondModule}'"
-    throwError m!"Conflicting canonical external declaration HTML across imported modules:\n{String.intercalate "\n" lines.toList}"
-
-/-- Checked extraction of the canonical external-declaration HTML store shared by
-`RenderModel` and widget previews. Rejects any conflicting imported fragments. -/
-def checkedExternalDeclHtmlStore : CoreM RenderExternalDeclHtml := do
-  reportExternalDeclHtmlConflicts
-  return externalDeclHtmlStore (← getEnv)
-
 structure ExternalDeclSnippetEntry where
   decl : Name
   moduleName : Name
@@ -811,12 +626,19 @@ structure ExternalDeclSnippetEntry where
 deriving Inhabited
 
 structure ExternalDeclSnippetState where
+  /-- Distinct declaration snippet payloads for each declaration paired with every
+  contributing module name, so conflict diagnostics are independent of import order
+  even with three or more contributors. -/
   groups : NameMap (Array (VersoBlueprint.DeclSnippet.ManualDeclPayload × Array Name)) := {}
 deriving Inhabited
 
 def ExternalDeclSnippetState.insert (state : ExternalDeclSnippetState)
     (entry : ExternalDeclSnippetEntry) : ExternalDeclSnippetState :=
   { state with groups := insertCanonicalDeclBucket state.groups entry.decl entry.moduleName entry.payload }
+
+def ExternalDeclSnippetState.conflicts (state : ExternalDeclSnippetState) :
+    Array ExternalDeclSnippetConflict :=
+  collectCanonicalDeclConflicts state.groups
 
 initialize externalDeclSnippetExt :
     SimplePersistentEnvExtension ExternalDeclSnippetEntry ExternalDeclSnippetState ←
@@ -845,13 +667,17 @@ def externalDeclSnippetLookup? (env : Environment) (decl : Name) :
     if buckets.size == 1 then some buckets[0]!.1 else none
   | none => none
 
+def externalDeclSnippetPairLookup? (env : Environment) (decl : Name) :
+    Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet) :=
+  (externalDeclSnippetLookup? env decl).map fun p => (p.exports, p.snippet)
+
 def externalDeclSnippetPayloads (env : Environment) :
     Array (Name × VersoBlueprint.DeclSnippet.ManualDeclPayload) :=
   (externalDeclSnippetExt.getState env).groups.toArray.filterMap fun (decl, buckets) =>
     if buckets.size == 1 then some (decl, buckets[0]!.1) else none
 
-def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclHtmlConflict :=
-  collectCanonicalDeclConflicts (externalDeclSnippetExt.getState env).groups
+def externalDeclSnippetConflicts (env : Environment) : Array ExternalDeclSnippetConflict :=
+  (externalDeclSnippetExt.getState env).conflicts
 
 def reportExternalDeclSnippetConflicts : CoreM Unit := do
   let conflicts := externalDeclSnippetConflicts (← getEnv)
@@ -861,7 +687,7 @@ def reportExternalDeclSnippetConflicts : CoreM Unit := do
     throwError m!"Conflicting canonical external declaration snippet payloads across imported modules:\n{String.intercalate "\n" lines.toList}"
 
 /-- Checked extraction and deterministic packing of canonical external declaration
-snippet chunks for `RenderModel` and `PreviewManifest`. -/
+snippet chunks for `RenderModel`, static page rendering, widget previews, and `PreviewManifest`. -/
 def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalDeclSnippets := do
   reportExternalDeclSnippetConflicts
   let payloads := externalDeclSnippetPayloads (← getEnv)
@@ -869,23 +695,9 @@ def checkedExternalDeclSnippetStore : CoreM Informal.DeclSnippet.RenderExternalD
   | .ok store => return store
   | .error err => throwError m!"Failed to pack external declaration snippet chunks: {err}"
 
-private def mkProvenance (workspaceRoot : System.FilePath)
-    (moduleName? : Option Lean.Name) (sourcePath? : Option System.FilePath) : Data.ExternalDeclProvenance :=
-  match moduleName? with
-  | none => .unknown
-  | some moduleName =>
-    match sourcePath? with
-    | some sourcePath =>
-      if isPathInWorkspace workspaceRoot sourcePath then
-        .inWorkspace moduleName sourcePath.toString
-      else
-        .outWorkspace moduleName (some sourcePath.toString)
-    | none =>
-      .outWorkspace moduleName none
-
 /-- Register source and presentation information for a native attachment.
-Canonical rendered HTML is stored once per declaration in `externalDeclHtmlExt`;
-current proof inspection belongs to capture. -/
+Canonical structured declaration snippets are stored once per declaration in
+`externalDeclSnippetExt`; current proof inspection belongs to capture. -/
 def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
     (ref : Data.ExternalRef) : Lean.CoreM Data.ExternalRef := do
   let env ← getEnv
@@ -918,22 +730,11 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           sourcePathForModule? workspaceRoot moduleName (env.getModuleIdxFor? canonical)
             canonical selectionRange?
       | none => pure none
-    let provenance := mkProvenance workspaceRoot moduleName? sourcePath?
+    let provenance ← liftM <| mkProvenance workspaceRoot moduleName? sourcePath?
     let sourceHref? ←
       liftM <| sourceLinkHref? opts workspaceRoot moduleName? sourcePath? (ranges?.map (fun r => r.range))
     let renderError? ←
-      if (externalDeclHtmlLookup? env canonical).isSome then
-        pure none
-      else do
-        match ← (renderDeclHtmlDirectFromInfoE canonical cinfo
-            (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run' with
-        | .ok rendered =>
-          recordExternalDeclHtml canonical rendered
-          pure none
-        | .error err =>
-          pure (some err)
-    let snippetError? ←
-      if (externalDeclSnippetLookup? (← getEnv) canonical).isSome then
+      if (externalDeclSnippetLookup? env canonical).isSome then
         pure none
       else do
         match ← (Informal.DeclSnippet.captureDeclPayload canonical cinfo).run' with
@@ -942,7 +743,6 @@ def registerExternalRef (opts : Lean.Options) (workspaceRoot : System.FilePath)
           pure none
         | .error err =>
           pure (some err)
-    let renderError? := renderError? <|> snippetError?
     pure {
       ref with
       provenance

@@ -1,0 +1,361 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+module
+
+public import VersoBlueprintRuntime.DeclSnippet
+import VersoBlueprint.Lib.HtmlId
+public import VersoBlueprintVir.Manual
+
+/-!
+Browser-side React renderer for Blueprint external declaration snippets over
+`VersoCast.Manual` and `VersoCast.Highlighting.Highlighter`.
+
+Consumes revisioned `ManualDeclChunk` payloads decoded via VIR `json-safe-v1`
+and renders them directly into React nodes using Blueprint's existing CSS
+classes, VersoCast's zero-specificity `:where()` stylesheet, VersoCast token
+hovers (`Highlighter.codeExport`), and the site's project-scoped KaTeX leaf.
+-/
+
+public section
+namespace VersoBlueprint.Vir.DeclSnippet
+
+open Lean.Vir Lean.Vir.React SubVerso.Highlighting
+open VersoBlueprint.DeclSnippet
+open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
+
+/-- Concrete dense `SubVerso.Highlighting.Export` table matching the generator. -/
+abbrev DenseSubVersoExport :=
+  DenseExport Token Export.MessageContents Export.Goal Export.Highlighted
+
+/-- Concrete Blueprint declaration snippet types over `Verso.Doc.Block Verso.Genre.Manual`. -/
+abbrev ManualDeclMember := DeclMember (Verso.Doc.Block Verso.Genre.Manual)
+abbrev ManualDeclSection := DeclSection (Verso.Doc.Block Verso.Genre.Manual)
+abbrev ManualDeclSnippet := DeclSnippet (Verso.Doc.Block Verso.Genre.Manual)
+abbrev ManualDeclChunk := DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
+
+/-- Cached page-level `VersoCast` rendering context so `Styles`, `Highlighter`,
+and `Manual` renderers keep one stable React component identity across popup updates. -/
+structure CastRenderState where
+  styles : VersoCast.Renderer.Styles
+  highlighter : VersoCast.Highlighting.Highlighter
+  renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual
+  mathFn : Js.Any
+
+private def renderCastStylesheet (styles : VersoCast.Renderer.Styles) : ReactM Node := do
+  let props ← Js.Object.empty
+  Js.Object.set props styles.strings.keys.href styles.sheetId
+  Js.Object.set props styles.strings.keys.precedence styles.sheetId
+  Node.createElement (← ElementType.tag styles.strings.values.styleTag) props
+    (← Js.Array.ofArray #[← Node.text styles.sheet])
+
+private def getOrCreateCastState
+    (stateRef : RuntimeRef (Option CastRenderState))
+    (mathFn : @& Js.Any) : ReactM CastRenderState := do
+  if let some existing ← stateRef.get then
+    if ← Js.strictEqual existing.mathFn mathFn then
+      return existing
+  let styles ← VersoCast.Renderer.Styles.create
+  let highlighter ← VersoCast.Highlighting.Highlighter.create {}
+  let mathComponent? ← Manual.optionalMathComponent mathFn
+  let renderers ← Manual.createBlueprintManualRenderers styles highlighter mathComponent?
+  let state : CastRenderState := { styles, highlighter, renderers, mathFn }
+  stateRef.set (some state)
+  return state
+
+private def renderSignaturePre
+    (highlighter : VersoCast.Highlighting.Highlighter)
+    (exports : DenseSubVersoExport)
+    (keywordText : String)
+    (codeRoot : Nat)
+    (key : String) : ReactM Node := do
+  let highlighted ← match ← highlighter.codeExport exports.tokens exports.code codeRoot (some s!"{key}:hl") with
+    | some node => pure node
+    | none => jsx%{<code key={← JsValue.ofString s!"{key}:hl"} className="hl lean"></code>}
+  jsx%{
+    <pre key={← JsValue.ofString key} className="bp_external_decl_signature signature hl lean block">
+      <span key="kw" className="keyword token">{ProofWidgets.Html.text keywordText}</span>
+      {ProofWidgets.Html.text " "}
+      {pure highlighted}
+    </pre>
+  }
+
+private def renderSignatureWrap
+    (highlighter : VersoCast.Highlighting.Highlighter)
+    (exports : DenseSubVersoExport)
+    (keywordText : String)
+    (snippet : ManualDeclSnippet) : ReactM Node := do
+  let wide ← renderSignaturePre highlighter exports keywordText snippet.signatureWide "sig-wide"
+  match snippet.signatureNarrow? with
+  | none =>
+    jsx%{
+      <div key="sig" className="bp_external_decl_signature_wrap">
+        {pure wide}
+      </div>
+    }
+  | some narrowId =>
+    let narrow ← renderSignaturePre highlighter exports keywordText narrowId "sig-narrow"
+    jsx%{
+      <div key="sig" className="bp_external_decl_signature_wrap">
+        <div key="wide" className="wide-only">{pure wide}</div>
+        <div key="narrow" className="narrow-only">{pure narrow}</div>
+      </div>
+    }
+
+private def renderBadge? (badge? : Option DeclHeaderBadge) : ReactM (Option Node) := do
+  let some badge := badge? | return none
+  let cls := s!"bp_external_status_badge bp_external_decl_header_status {badge.className} bp_code_link_status_{badge.markSuffix}"
+  return some (← jsx%{
+    <span key="badge" className={← JsValue.ofString cls} title={← JsValue.ofString badge.title}>
+      <span className="bp_code_status_symbol">{ProofWidgets.Html.text badge.symbol}</span>
+    </span>
+  })
+
+private def renderOrigin? (origin? : Option DeclHeaderOrigin) : ReactM (Option Node) := do
+  let some origin := origin? | return none
+  match origin.href? with
+  | some href =>
+    return some (← jsx%{
+      <a key="origin" className="bp_code_origin"
+        href={← JsValue.ofString href}
+        title={← JsValue.ofString origin.text}>
+        {ProofWidgets.Html.text origin.origin}
+      </a>
+    })
+  | none =>
+    return some (← jsx%{
+      <span key="origin" className="bp_code_origin" title={← JsValue.ofString origin.text}>
+        {ProofWidgets.Html.text origin.origin}
+      </span>
+    })
+
+private def renderDocBlocks?
+    (styles : VersoCast.Renderer.Styles)
+    (renderers : VersoCast.Renderer.Renderers Verso.Genre.Manual)
+    (key : String)
+    (blocks? : Option (Array (Verso.Doc.Block Verso.Genre.Manual)))
+    (wrapDocs : Bool := false) :
+    ReactM (Option Node) := do
+  let some blocks := blocks? | return none
+  if blocks.isEmpty then return none
+  let body ← VersoCast.Renderer.renderBlocks styles blocks { chrome := .bare } renderers
+  if wrapDocs then
+    let inner ← jsx%{<div key={← JsValue.ofString s!"{key}:ds"} className="docstring">{pure body}</div>}
+    return some (← jsx%{<div key={← JsValue.ofString key} className="docs">{pure inner}</div>})
+  else
+    return some (← jsx%{<div key={← JsValue.ofString key} className="docstring">{pure body}</div>})
+
+private def renderMember
+    (cast : CastRenderState)
+    (exports : DenseSubVersoExport)
+    (sectionKind : DeclSectionKind)
+    (key : String)
+    (member : ManualDeclMember) : ReactM Node := do
+  let sigNode ← match ← cast.highlighter.codeExport exports.tokens exports.code member.signature (some s!"{key}:sig") with
+    | some node => pure node
+    | none => jsx%{<code key={← JsValue.ofString s!"{key}:sig"} className="hl lean">{ProofWidgets.Html.text member.name}</code>}
+  let docs? ← renderDocBlocks? cast.styles cast.renderers s!"{key}:docs" member.docstring? (wrapDocs := true)
+  match sectionKind with
+  | .constructors =>
+    let mut children : Array Node := #[
+      ← jsx%{<pre key="sig" className="name-and-type hl lean">{pure sigNode}</pre>}
+    ]
+    if let some docs := docs? then children := children.push docs
+    jsx%{<div key={← JsValue.ofString key} className="constructor">{Js.Array.ofArray children}</div>}
+  | _ =>
+    let visNodes : Array Node ← match member.visibility with
+      | .«private» => pure #[
+          ← jsx%{<span key="vis" className="keyword token">private</span>},
+          ← Node.text (← js#" ")
+        ]
+      | _ => pure #[]
+    let mut sigChildren := visNodes
+    sigChildren := sigChildren.push sigNode
+    let mut children : Array Node := #[
+      ← jsx%{<pre key="sig" className="name-and-type hl lean">{Js.Array.ofArray sigChildren}</pre>}
+    ]
+    if !member.inheritedFrom.isEmpty then
+      let parentItems ← member.inheritedFrom.mapIdxM fun idx parent => do
+        jsx%{<li key={← JsValue.ofString s!"p:{idx}"}><code>{ProofWidgets.Html.text parent}</code></li>}
+      children := children.push (← jsx%{
+        <div key="inh" className="inheritance docs">
+          {ProofWidgets.Html.text "Inherited from "}
+          <ol>{Js.Array.ofArray parentItems}</ol>
+        </div>
+      })
+    if let some docs := docs? then children := children.push docs
+    jsx%{<section key={← JsValue.ofString key} className="subdocs">{Js.Array.ofArray children}</section>}
+
+private def renderSection
+    (cast : CastRenderState)
+    (exports : DenseSubVersoExport)
+    (panelKey decl : String)
+    (rowIdx idx : Nat)
+    (sec : ManualDeclSection) : ReactM (Option Node) := do
+  let key := s!"sec:{idx}"
+  let labelId := Informal.HtmlId.prefixed "bp-popup-decl-section" s!"{panelKey}:{decl}:{sec.label}:{rowIdx}:{idx}"
+  let mut rows : Array Node := #[]
+  if !sec.parents.isEmpty then
+    let mut parentItems : Array Node := #[]
+    for pIdx in [:sec.parents.size] do
+      let rootId := sec.parents[pIdx]!
+      let parentNode ← match ← cast.highlighter.codeExport exports.tokens exports.code rootId (some s!"{key}:parent:{pIdx}") with
+        | some node => pure node
+        | none => jsx%{<code key={← JsValue.ofString s!"{key}:parent:{pIdx}"} className="hl lean inline"></code>}
+      parentItems := parentItems.push (← jsx%{
+        <li key={← JsValue.ofString s!"parent:{pIdx}"}>
+          {pure parentNode}
+        </li>
+      })
+    rows := rows.push (← jsx%{<ul key="extends" className="extends">{Js.Array.ofArray parentItems}</ul>})
+  for mIdx in [:sec.members.size] do
+    let m := sec.members[mIdx]!
+    rows := rows.push (← renderMember cast exports sec.kind s!"{key}:m:{mIdx}" m)
+  if rows.isEmpty then return none
+  let groupProps ← js%{
+    "key" := (← JsValue.ofString key),
+    "className" := (← js#"bp_external_decl_section"),
+    "role" := (← js#"group"),
+    "aria-labelledby" := (← JsValue.ofString labelId)
+  }
+  return some (← jsx%{
+    <div @props={groupProps}>
+      <p key="label" className="bp_external_decl_section_label" id={← JsValue.ofString labelId}>{ProofWidgets.Html.text sec.label}</p>
+      {Js.Array.ofArray rows}
+    </div>
+  })
+
+/-- Render one `ManualDeclSnippet` as a host-neutral React node using Blueprint's
+CSS classes and `VersoCast` (`Highlighter.codeExport` + `Manual` + `:where()` sheet). -/
+def renderDeclSnippet
+    (cast : CastRenderState)
+    (exports : DenseSubVersoExport)
+    (snippet : ManualDeclSnippet)
+    (panelKey : String := "main")
+    (rowIdx : Nat := 0)
+    (badge? : Option DeclHeaderBadge := none)
+    (origin? : Option DeclHeaderOrigin := none)
+    (includeStylesheet : Bool := true) : ReactM Node := do
+  let pres := snippet.presentation
+  let sigWrap ← renderSignatureWrap cast.highlighter exports pres.keywordText snippet
+  let mut endChildren : Array Node := #[]
+  if let some badgeNode ← renderBadge? badge? then
+    endChildren := endChildren.push badgeNode
+  if let some originNode ← renderOrigin? origin? then
+    endChildren := endChildren.push originNode
+  let mut bodyChildren : Array Node := #[]
+  if let some docNode ← renderDocBlocks? cast.styles cast.renderers "doc" snippet.docstring? (wrapDocs := false) then
+    bodyChildren := bodyChildren.push docNode
+  for idx in [:snippet.sections.size] do
+    if let some secNode ← renderSection cast exports panelKey snippet.decl rowIdx idx snippet.sections[idx]! then
+      bodyChildren := bodyChildren.push secNode
+  let rootProps ← js%{
+    "className" := (← JsValue.ofString s!"declaration decl {pres.kindClass}"),
+    "data-decl" := (← JsValue.ofString snippet.decl),
+    "data-kind" := (← JsValue.ofString pres.kindMarker)
+  }
+  let lineNode ← jsx%{
+    <div key="line" className="bp_external_decl_line">
+      {pure sigWrap}
+      <span key="end" className="bp_external_decl_end">{Js.Array.ofArray endChildren}</span>
+    </div>
+  }
+  let bodyNode ← jsx%{
+    <div key="body" className="bp_external_decl_body">{Js.Array.ofArray bodyChildren}</div>
+  }
+  let mut rootChildren : Array Node := #[]
+  if includeStylesheet then
+    rootChildren := rootChildren.push (← renderCastStylesheet cast.styles)
+  rootChildren := rootChildren.push lineNode
+  rootChildren := rootChildren.push bodyNode
+  jsx%{<div @props={rootProps}>{Js.Array.ofArray rootChildren}</div>}
+
+/-- A complete row ready for Cast. All chunk and record lookups have succeeded. -/
+abbrev LoadedDeclRow := DeclRow (DenseSubVersoExport × ManualDeclSnippet)
+
+/-- Look up a declaration record inside a `ManualDeclChunk` by canonical `recordKey`. -/
+def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDeclSnippet :=
+  (chunk.records.find? (·.1 == recordKey)).map (·.2)
+
+/-- Wrap a decoded `ManualDeclChunk` in a self-owning `JSL` handle so JS can
+cache it in a bounded LRU map without globals or re-decoding. -/
+def toChunkHandle (chunk : ManualDeclChunk) : RuntimeM Js.Any :=
+  Js.erase <$> LeanRef.toJSL chunk
+
+/-- Unwrap a cached `JSL ManualDeclChunk` handle in O(1). -/
+def fromChunkHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
+  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
+
+/-- Render one or more declaration rows (from `.leanDecl` or `codeOnlyPreview` statement popups)
+into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
+VersoCast stylesheet and zero HTML string splicing. -/
+def renderDeclList
+    (castStateRef : RuntimeRef (Option CastRenderState))
+    (rows : Array LoadedDeclRow)
+    (mathFn : @& Js.Any)
+    (panelKey : String := "main") : ReactM Node := do
+  let cast ← getOrCreateCastState castStateRef mathFn
+  let mut items : Array Node := #[]
+  for h : idx in [:rows.size] do
+    let key := s!"row:{idx}"
+    match rows[idx] with
+    | .snippet (exports, snippet) badge? origin? =>
+      let declNode ← renderDeclSnippet cast exports snippet panelKey idx badge? origin?
+        (includeStylesheet := false)
+      items := items.push (← jsx%{
+        <li key={← JsValue.ofString key} className="bp_external_decl_item bp_external_decl_item_rendered">
+          <div className="bp_external_decl_rendered">{pure declNode}</div>
+        </li>
+      })
+    | .missing written =>
+      items := items.push (← jsx%{
+        <li key={← JsValue.ofString key} className="bp_external_decl_item">
+          <div className="bp_external_decl_head">
+            <code>{ProofWidgets.Html.text written}</code>
+            <span className="bp_external_decl_missing">not found</span>
+          </div>
+          <pre className="bp_external_decl_stmt bp_code_hover_none">
+            {ProofWidgets.Html.text "declaration not found (not present in Lean environment at registration)"}
+          </pre>
+        </li>
+      })
+    | .renderError written message sourceHref? =>
+      let mut metaChildren : Array Node := #[
+        ← jsx%{
+          <span key="status" className="bp_external_status_badge bp_external_decl_footer_status bp_external_decl_error">
+            render failed
+          </span>
+        }
+      ]
+      if let some href := sourceHref? then
+        if !href.isEmpty then
+          metaChildren := metaChildren.push (← jsx%{
+            <span key="src" className="bp_external_decl_rendered_source">
+              <a className="bp_code_link" href={← JsValue.ofString href}>open source</a>
+            </span>
+          })
+      items := items.push (← jsx%{
+        <li key={← JsValue.ofString key} className="bp_external_decl_item">
+          <div className="bp_external_decl_head">
+            <code>{ProofWidgets.Html.text written}</code>
+            <span className="bp_external_decl_error">render failed</span>
+          </div>
+          <pre className="bp_external_decl_stmt bp_external_decl_render_error">
+            {ProofWidgets.Html.text s!"Render failed: {message}"}
+          </pre>
+          <div className="bp_external_decl_meta bp_external_decl_rendered_meta">
+            {Js.Array.ofArray metaChildren}
+          </div>
+        </li>
+      })
+  let sheet ← renderCastStylesheet cast.styles
+  jsx%{
+    <ul className="bp_code_hover_list bp_external_decl_list">
+      {pure sheet}
+      {Js.Array.ofArray items}
+    </ul>
+  }
+
+end VersoBlueprint.Vir.DeclSnippet

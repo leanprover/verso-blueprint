@@ -912,13 +912,20 @@ Visited names prevent cycles and repeated helper expansion within each walk.
 There is no fixed hop limit; Lean's normal heartbeat/cancellation checks still
 apply. This is expression inspection, not reduction or execution of helper code.
 
-Inference runs when the attribute is applied or the corresponding document
-block is elaborated, using the associations available at that point. Register
-the dependencies' Lean-to-Blueprint associations first. The resulting edges
-persist through imports; enabling `autoDeps` in a consuming chapter, placing an
-imported node with `{blueprint_node}`, or including its module with
-`{includeBlueprintModule}` does not rerun inference for that attribute node.
-Adding an association later does not retroactively fill earlier inferred edges.
+Each attribute, document block or inline Lean fence records its own `autoDeps`
+setting, helper expansion policy and exclusions. Capture resolves these inputs
+after all imports, using the complete set of associations. Moving a provider
+later in a file or into another imported module preserves the final dependencies.
+Individual inventory reads use the associations available at the time of the
+read. A conflict involving an inferred edge is reported when resolving the
+inventory or capturing the project.
+
+Enabling inference in an importing chapter, placing an imported node with
+`{blueprint_node}`, or including its module with `{includeBlueprintModule}`
+leaves an existing site's `autoDeps := false` setting intact. A declaration
+exclusion such as `-helper` has no effect if that declaration never receives
+a Blueprint association. Positive declaration references still require an
+association when authored.
 
 Lean associations are many-to-many. One Blueprint label may be associated with
 several Lean code items, and one Lean declaration may be associated with several
@@ -949,10 +956,11 @@ including across imported modules, when helper expansion is enabled. An
 unassociated type alias in the root's type likewise exposes its associated
 dependencies on the statement axis.
 
-If `helper` is itself associated with a Blueprint label before inference runs,
-the dependency is on that helper's label instead. The walk does not continue to
-`prop95` through that boundary. An attribute exclusion removes the resulting
-edge; it does not reopen the excluded declaration and walk through it.
+If `helper` is itself associated with a Blueprint label (whether before or
+after `prop9.6.helper` is authored), the dependency is on that helper's label
+instead. The walk does not continue to `prop95` through that boundary. An
+attribute exclusion removes the resulting edge; it does not reopen the excluded
+declaration and walk through it.
 
 You can still explicitly curate the same edge:
 
@@ -973,11 +981,9 @@ Blueprint nodes merely to expose their dependencies. Review inferred edges
 against the mathematical argument: elaborated terms can expose implicit
 dependencies and still omit mathematical motivation absent from the Lean terms.
 
-This traversal boundary follows LeanArchitect's helper expansion. Unlike
-LeanArchitect's output-time inference, Blueprint records edges during authoring
-elaboration and keeps status checking separate. An association added later does
-not retroactively change persisted edges. Definitions retain body dependencies
-on the proof axis even when they have no informal proof body.
+This traversal follows LeanArchitect's helper expansion. Status checking
+remains separate. Definitions retain body dependencies on the proof axis even
+when they have no informal proof body.
 
 Migration from direct-only inference: existing `autoDeps := true` sites may gain
 helper-mediated edges. Review those edges and use attribute exclusions to curate
@@ -1536,12 +1542,17 @@ Browser clients can call `resolveSourceMetadata` from `api/data.mjs` or
 render result. The API returns structured source-document metadata, source
 identities, and text/PDF spans.
 Manifest entries also include `sourceLocation`, a lookup result for the authored
-Blueprint label/facet location or Lean declaration source. Browser clients that
-start from semantic names can call `resolveLabel`, or `resolveDeclaration` for
-declaration-keyed previews, from `api/data.mjs` or `api/preview.mjs` to get the
-generated link and source location together. Inline code previews are keyed by
-the source code-block identity and should be loaded through the explicit key in
-`leanCodePreviewKeys`.
+Blueprint label/facet location or Lean declaration source. A module name and
+declaration range alone do not identify a source file. If an imported package's
+source is missing, a same-named local declaration cannot supply its location.
+In that case `sourceLocation.ok` is false and the declaration has no source
+link. Verified Lean toolchain files use module-relative paths.
+
+Browser clients that start from semantic names can call `resolveLabel`, or
+`resolveDeclaration` for declaration-keyed previews, from `api/data.mjs` or
+`api/preview.mjs` to get the generated link and source location together.
+Inline code previews are keyed by the source code-block identity and should be
+loaded through the explicit key in `leanCodePreviewKeys`.
 For a `codeOnlyPreview` entry, the preview API composes those Lean fragments
 into the hover body. Its own block-body cache fragment is inert so full-node
 renderers can render associated code panels separately without duplicating them.
@@ -2381,24 +2392,44 @@ prefixes with document-order block counts.
 
 Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
 panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
-block or a declaration marked with `@[blueprint]` focuses, highlights, and
-centers the corresponding node. Nodes with live or generated source locations
-are clickable and reveal their source in the editor, the graph adapts to the
-active VS Code theme, and the panel can be maximized to the full viewport. Set
-`set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to
-disable the panel without running capture.
+block or a declaration marked with `@[blueprint]` highlights the corresponding
+node. Small graphs fit the whole neighborhood in the panel. Larger graphs
+center on the focused node. Click a node with a live or generated source
+location to reveal its source in the editor. You can maximize the panel or
+collapse it to release the graph display. While collapsed, the panel defers
+graph requests and hides the node count. Reopening it shows the current view.
 
-By default the panel renders the directed 2-hop neighborhood around the focused
-node (or the current file's nodes before a focus is selected), combining
-upstream prerequisites and downstream dependents without expanding across
-unrelated hub siblings. Use the toolbar pills (`1`, `2`, `3`, `All`) to adjust
-the hop radius or inspect the full graph, use `Both` / `Deps` / `Used` to scope
-to prerequisites or dependents only, and use `↻` to reload generated site
-data after running `lake exe vbp build`. Cursor movement queries only a
-lightweight cursor-local lookup RPC (`BlueprintGraph.cursorInfo`); the
-document-level graph RPC (`BlueprintGraph.graphView`) caches the merged
-`GraphModel` and re-runs only when the document version, hop or direction scope,
-focused neighborhood, or manifest changes.
+The graph follows the VS Code color theme, including both high-contrast
+themes. Switching themes recolors the current view without requesting a new
+graph or resetting the zoom. The Infoview colors nodes by their Blueprint
+status even when the generated site uses custom node colors. Expand **Legend**
+below the graph to read the shapes, statement borders, proof fills and dependency arrows. Dotted arrows
+indicate proof-only dependencies. Dashed arrows indicate a statement dependency
+from a definition, and heavier lines indicate both statement and proof uses.
+
+The Lean/VIR panel ships with the package. The Infoview loads it on demand
+from the Lean server, without a separate frontend build. Set
+`set_option verso.blueprint.widget false` (or configure it in `leanOptions`) to
+disable the panel and skip graph capture and widget resource loading.
+
+By default the panel shows the directed 2-hop neighborhood of the focused node.
+Moving into whitespace keeps the last focus. If that node disappears, the panel
+falls back to the current file's nodes, just as it does before the first focus.
+Choose a radius (`1`, `2`, or `3`) and a direction (`Both`, `Uses ↑` for
+prerequisites, or `Used by ↓` for dependents). Following a prerequisite does
+not bring in its unrelated dependents. Choose `All` to see the entire graph,
+including disconnected components.
+
+Moving the cursor calls a lightweight local lookup (`BlueprintGraph.cursorInfo`).
+The panel reuses a completed or pending graph request while the document version,
+neighborhood and controls stay the same. During verification the previous graph
+can remain visible, with source navigation paused. After a fatal Lean error,
+fix the file or choose `Retry` to check the cursor again.
+
+The document-level request (`BlueprintGraph.graphView`) checks the generated
+manifest and caches the merged graph model. After running `lake exe vbp build`,
+choose `↻` to check for new site data immediately. Reload is also available
+when the panel shows a warning without a graph.
 
 The panel uses live elaboration capture for the current module and its imports,
 preferring live source locations for navigation, then supplements the graph
@@ -2407,10 +2438,10 @@ with generated data from `_out/site/html-multi/-verso-data/blueprint-manifest.js
 import closure. Run `lake exe vbp build` to refresh the generated site data
 after changing the Blueprint. When the generated site contains zero or multiple
 `blueprint_graph` blocks, the panel reconstructs the project-wide graph directly
-from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If generated
-data is missing or unreadable, the panel retains the live graph and displays a
-warning. Files with no Blueprint nodes, no generated data, and no warnings hide
-the panel completely without running capture.
+from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If the
+manifest is missing, a note explains how to supplement the live nodes.
+Unreadable data produces a warning and leaves the live graph available.
+The panel stays hidden when there are no nodes, notes, or warnings.
 
 ## Current Limits
 

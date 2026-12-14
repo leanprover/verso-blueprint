@@ -270,7 +270,7 @@ class PreviewRuntimeApiDocsTests(unittest.TestCase):
             "Manifest/cache status, loading, and diagnostics.",
             "Preview resolution joins semantic manifest entries with opaque body fragments.",
             "Canonical generated-node rendering.",
-            "Thin Option A lazy bootstrap for the Lean VIR Page UI engine",
+            "Lazy bootstrap for the Lean VIR Page UI engine",
             "API assembly and readiness synchronization.",
         ):
             self.assertIn(marker, runtime)

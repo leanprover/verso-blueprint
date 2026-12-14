@@ -147,7 +147,7 @@ private def renderHeaderExtras
 
 private def renderCodePanel
     (cfg : RenderConfig)
-    (title : EntryHeading)
+    (heading : BlockHeading)
     (entry : Entry)
     (content : RenderedContent) :
     Html :=
@@ -162,7 +162,7 @@ private def renderCodePanel
     let body := Lean.Html.element "div" (Informal.htmlClassAttrs cfg.codeBodyClass) codeHtml
     let ownerLabel? := some s!"{entry.label}"
     let header := if entry.facet == .proof then Informal.proofReferencesPanelHeader ownerLabel? else
-      { owner? := some s!"{title.caption} {title.label}", ownerLabel? }
+      { owner? := some heading.title, ownerLabel? }
     Informal.mkCodePanel
       header
       panelSummary.summaryTitle
@@ -199,19 +199,17 @@ def renderWithRenderedContent
     (statusOf : Informal.RelatedPanel.StatusLookup := fun _ => none) :
     Html :=
     let blockData := entry.blockData content.assessment content.realizations
-    let title := entry.heading opts.displayLabelOverride?
+    let heading := entry.heading opts.displayLabelOverride?
     let codePanel :=
       if opts.compact || (entry.facet == .proof &&
           !entry.codeData.any (! ·.externalDecls.isEmpty)) then
         .empty
       else
-        renderCodePanel cfg title entry content
+        renderCodePanel cfg heading entry content
     Informal.renderInformalBlockModel {
       data := blockData
-      context := Informal.InformalBlockRenderContext.forBlock blockData
-        title.label
-        (statementCaption? := some title.caption)
-        (proofOf? := some s!"{title.caption} {title.label}")
+      context := Informal.InformalBlockRenderContext.forBlock blockData heading
+        (proofOf? := some heading.title)
         (titleRowAttrs? := cfg.titleRowAttrs? entry)
         (headerExtras := renderHeaderExtras cfg.relationPanels entry blockData group? statusOf)
         (sourceRefs := entry.sources)

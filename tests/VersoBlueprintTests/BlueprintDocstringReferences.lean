@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprint.DeclSnippet
 import VersoBlueprint.Lib.PreviewSource
 import VersoBlueprintTests.BlueprintAttribute.DocstringProvider
 import VersoBlueprintTests.Blueprint.Support
@@ -34,6 +35,27 @@ private def manualImpls : ExtensionImpls := extension_impls%
     (late.proseView `blueprintFixtures `verso `statement).isNone &&
     (late.usesOn `statement).map (·.label) == #[Name.mkSimple "attr.doc.target"] &&
     (state.nodeRegistrations.getD (Name.mkSimple "attr.doc.source") {}).localRegistrations.isEmpty && state.activeDirective.isNone
+
+-- Ambiguous prose must suppress even a resolvable own docstring. Keep the
+-- conflicting editions local to this query so the imported fixture stays valid.
+#eval show CoreM Unit from do
+  let label := Name.mkSimple "attr.doc.source"
+  let env ← getEnv
+  let some node := (Informal.Environment.informalExt.getState env).inventory.get? label
+    | throwError "Missing the attributed declaration"
+  let some own := node.ownDocstringStatement? | throwError "Missing direct docstring"
+  let select := fun env => PreviewSource.environmentSelection? env label (some .statement)
+  unless (select env).any (·.unverifiedDocstring) do
+    throwError "Expected the original direct docstring"
+  let edition (origin : Name) : SourceData.SourceSelection := {
+    own with
+    destination := ⟨⟨label, origin, `verso⟩, some `statement⟩
+    payload := .prose { blocks := #[.para #[.text "An authored edition"]] } }
+  let ambiguous := { node with sources := node.sources ++ #[edition `first, edition `second] }
+  let env := Informal.Environment.informalExt.modifyState env fun state =>
+    { state with inventory := state.inventory.insert label ambiguous }
+  unless (select env).isNone do
+    throwError "Ambiguous prose unexpectedly fell back to the declaration docstring"
 
 #docs (Genre.Manual) includedDoc "Docstring references" :=
 :::::::
@@ -86,7 +108,8 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let decl := ``BlueprintAttribute.DocstringProvider.source
   let some (.inr doc) ← findInternalDocString? (← getEnv) decl | return false
   let some markdown ← findSimpleDocString? (← getEnv) decl | return false
-  let html := Informal.Docstring.versoDocstringToHtml doc |>.render
+  let html := Informal.DeclSnippet.renderDocstringBlocksHtml
+    (some (Informal.Docstring.manualBlocks (.inr doc))) |>.render
   pure <| hasSubstr markdown "attr.doc.target" && hasSubstr markdown "the comparison" &&
     hasSubstr html "<code>attr.doc.target</code>" &&
     hasSubstr html "<strong>the comparison</strong>" && hasSubstr html "bp_math inline"
@@ -129,7 +152,8 @@ attribute [blueprint "attr.doc.invalid.recovered"] invalidDocstringIntent
     | return false
   pure <| dependencies.isEmpty &&
     (node.usesOn `statement).isEmpty &&
-    hasSubstr (Informal.Docstring.versoDocstringToHtml doc).render "bad"
+    hasSubstr (Informal.DeclSnippet.renderDocstringBlocksHtml
+      (some (Informal.Docstring.manualBlocks (.inr doc)))).render "bad"
 
 /-- error: Unexpected named argument `intent` -/
 #guard_msgs in

@@ -142,9 +142,6 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
           match out.splitOn "<div class=\"bp_external_decl_body\">" with
           | _ :: rest :: _ => rest
           | _ => ""
-        let preludeMath :=
-          (Informal.Docstring.rewriteMathHtml "\\newcommand{\\R}{\\mathbb{R}}" <|
-            Verso.Output.Html.Markdown.toHtml "$\\R$" (math := true) (topLevel := 7)).render
         bodyOut.contains "<div class=\"docstring\">" &&
           bodyOut.contains "<p><strong>Counterexample Notes</strong></p>" &&
           !bodyOut.contains "<h1" &&
@@ -153,8 +150,6 @@ theorem sameModuleRenderPackageExists (x y : Nat) (hxy : x <= y) :
           bodyOut.contains "<code class=\"bp_math display\" data-bp-tex-prelude-id=\"default\">x + y = y + x</code>" &&
           !bodyOut.contains "class=\"math inline\"" &&
           !bodyOut.contains "class=\"math display\"" &&
-          preludeMath.contains "class=\"bp_math inline\" data-bp-tex-prelude-id=\"default\"" &&
-          preludeMath.contains "data-bp-tex-prelude=\"\\newcommand{\\R}{\\mathbb{R}}\"" &&
           bodyOut.contains "produce a package." &&
           !out.contains "bp_external_decl_header_meta"
       | none => false
@@ -196,36 +191,26 @@ private def htmlTestContext :
     let env ← getEnv
     let some cinfo := env.find? `Nat.add
       | return false
-    match ← (Informal.renderDeclHtmlDirectFromInfoE `Nat.add cinfo).run' with
-    | .ok rendered =>
+    match ← (Informal.DeclSnippet.captureDeclPayload `Nat.add cinfo).run' with
+    | .ok payload =>
+      let (withHovers, hoverState) :=
+        (Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers
+          (m := StateM (Verso.Code.Hover.State Verso.Output.Html))
+          payload.exports payload.snippet).run {}
+      let pageHtml := withHovers.render
+      let selfContained :=
+        (Informal.DeclSnippet.renderDeclSnippetSelfContained payload.exports payload.snippet).render
       pure <|
-        rendered.hoverPayloads.size > 0 &&
-        rendered.hoverPayloads.any (fun payload => payload.html.contains "class=\"docstring\"") &&
-        rendered.html.contains "data-bp-external-hover-local=\"" &&
-        rendered.html.contains "data-bp-external-hover-inline-local=\"" &&
-        !rendered.html.contains "class=\"hover-info\"" &&
-        rendered.selfContained.contains "class=\"hover-info\"" &&
-        !rendered.selfContained.contains "data-bp-external-hover-local=" &&
-        !rendered.selfContained.contains "data-bp-external-hover-inline-local="
+        hoverState.dedup.contentId.size > 0 &&
+        pageHtml.contains "data-verso-hover=\"" &&
+        !pageHtml.contains "data-bp-external-hover-local=" &&
+        !pageHtml.contains "data-bp-external-hover-inline-local=" &&
+        !pageHtml.contains "class=\"hover-info\"" &&
+        selfContained.contains "class=\"hover-info\"" &&
+        !selfContained.contains "data-verso-hover=" &&
+        !selfContained.contains "data-bp-external-hover-local=" &&
+        !selfContained.contains "data-bp-external-hover-inline-local="
     | .error _ => pure false
-
-/-- info: true -/
-#guard_msgs in
-#eval
-  let rendered : Informal.ExternalDeclRenderedHtml := {
-    html :=
-      "before data-bp-external-hover-local=\"1\" " ++
-      "literal data-bp-external-hover-not-a-marker " ++
-      "<span data-bp-external-hover-inline-local=\"2\"></span> after"
-    hoverPayloads := #[]
-  }
-  let rewrites : Array Informal.ExternalDeclHoverRewrite := #[
-    { localId := 1, attrReplacement := "data-verso-hover=\"11\"", inlineReplacement := "" },
-    { localId := 2, attrReplacement := "data-verso-hover=\"12\"", inlineReplacement := "INLINE" }
-  ]
-  rendered.rewriteHovers rewrites ==
-    "before data-verso-hover=\"11\" " ++
-    "literal data-bp-external-hover-not-a-marker INLINE after"
 
 -- A row whose docstring the block adopted as its statement carries a note in its
 -- place; other rows, and blocks that adopted nothing, keep their docstrings.
@@ -236,10 +221,10 @@ private def htmlTestContext :
     let opts ← Lean.getOptions
     let add ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
     let mul ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.mul)
-    let lookupHtml := Informal.externalDeclHtmlLookup? (← Lean.getEnv)
-    let adopted := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupHtml
+    let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← Lean.getEnv)
+    let adopted := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupSnippet
       (adoptedDocstring? := some `Nat.add) |>.render
-    let plain := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupHtml |>.render
+    let plain := Informal.ExternalCode.renderPreviewHtml #[add, mul] lookupSnippet |>.render
     let rows (html : String) := (html.splitOn "<li ").drop 1
     let adoptedRows := rows adopted
     pure <|
@@ -256,19 +241,17 @@ private def htmlTestContext :
   show Lean.CoreM Bool from do
     let opts ← Lean.getOptions
     let ref ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Nat.add)
-    let lookupHtml := Informal.externalDeclHtmlLookup? (← Lean.getEnv)
-    let some payloadCount :=
-      (match ref.renderError?, lookupHtml ref.canonical with
-      | none, some rendered =>
-        if rendered.hoverPayloads.any (fun payload => payload.html.contains "class=\"docstring\"") then
-          some rendered.hoverPayloads.size
-        else
-          none
-      | _, _ => none)
+    let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← Lean.getEnv)
+    let some (exports, snippet) := lookupSnippet ref.canonical
       | return false
-    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupHtml |>.render
+    let (_, singleHoverState) :=
+      (Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers
+        (m := StateM (Verso.Code.Hover.State Verso.Output.Html))
+        exports snippet).run {}
+    let payloadCount := singleHoverState.dedup.contentId.size
+    let previewHtml := Informal.ExternalCode.renderPreviewHtml #[ref, ref] lookupSnippet |>.render
     let (cacheHtml, cacheHoverState) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {} lookupHtml
+      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[ref, ref] {} lookupSnippet
     let cacheHtml := cacheHtml.render
     let renderPage (decls : Array Informal.Data.ExternalRef) :
         Verso.Doc.Html.HtmlT Verso.Genre.Manual Id Verso.Output.Html :=
@@ -277,7 +260,7 @@ private def htmlTestContext :
         "Lean declarations"
         .empty
         decls
-        lookupHtml
+        lookupSnippet
         (fun _ => none)
     let result :
         Verso.Output.Html × Verso.Code.Hover.State Verso.Output.Html :=
@@ -295,9 +278,9 @@ private def htmlTestContext :
     let expectedError :=
       "Render failed: Ext.external.strategy_render_fail: synthetic render failure"
     let previewErrorHtml :=
-      Informal.ExternalCode.renderPreviewHtml #[failedRef] lookupHtml |>.render
+      Informal.ExternalCode.renderPreviewHtml #[failedRef] lookupSnippet |>.render
     let (cacheErrorHtml, _) :=
-      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {} lookupHtml
+      Informal.ExternalCode.renderPreviewHtmlWithCacheHovers #[failedRef] {} lookupSnippet
     let cacheErrorHtml := cacheErrorHtml.render
     let (pageErrorHtml, _) :=
       Id.run <| (renderPage #[failedRef] htmlTestContext).run {}
@@ -344,7 +327,7 @@ private def htmlTestContext :
       (Informal.Data.ExternalRef.ofName `No.Such.Declaration)
     let envAfter ← Lean.getEnv
     let hasStored (ref : Informal.Data.ExternalRef) : Bool :=
-      ref.renderError?.isNone && (Informal.externalDeclHtmlLookup? envAfter ref.canonical).isSome
+      ref.renderError?.isNone && (Informal.externalDeclSnippetLookup? envAfter ref.canonical).isSome
     pure <|
       sameDef.present &&
       hasStored sameDef &&
@@ -368,14 +351,13 @@ private def htmlTestContext :
 private def importedSourceLinkControl : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let relative := "tests/VersoBlueprintTests/SorryImport/Provider.lean"
-  let source ← IO.FS.realPath (workspace / relative)
   let reference := Informal.Data.ExternalRef.ofName `sorryImportCompleteDef
   let template := "https://source.example.invalid/{repoRelpath}#L{line}"
   let options := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate template
   let custom ← Informal.registerExternalRef options workspace reference
   let some range := custom.range? | return false
   let expected := s!"https://source.example.invalid/{relative}#L{range.pos.line}"
-  return custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider source.toString &&
+  return custom.provenance == .inWorkspace `VersoBlueprintTests.SorryImport.Provider relative &&
     custom.selectionRange?.isSome && custom.sourceHref? == some expected
 
 /-- info: true -/
@@ -389,7 +371,7 @@ omitted owning `srcDir`, cache-in-place `selectionRange` disambiguation (with
 Unicode prefix), stale `.olean` rescue, root-vs-`.lake/packages` exclusion, and
 refusal to fabricate a path on true ambiguity. -/
 private def shadowedMainSourceResolutionTest : CoreM Bool := do
-  -- Pure `packageRootFromOLean?` checks
+  -- Exercise the same owner lookup used for declaration and widget sources.
   let lakeOlean : System.FilePath :=
     "/tmp/ws/riemann-hypothesis/.lake/build/lib/lean/Main.olean"
   let hyphenOlean : System.FilePath :=
@@ -398,10 +380,11 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     "/tmp/toolchain/lib/lean/Init/Prelude.olean"
   let cacheOlean : System.FilePath :=
     "/tmp/ws/.worktrees/_lake-artifact-cache/v4.37.0-rc1/deadbeef.olean"
-  unless Informal.packageRootFromOLean? lakeOlean `Main == some "/tmp/ws/riemann-hypothesis" &&
-      Informal.packageRootFromOLean? hyphenOlean (Lean.Name.mkSimple "foo-bar") == some "/tmp/pkg" &&
-      Informal.packageRootFromOLean? stdOlean `Init.Prelude == some "/tmp/toolchain" &&
-      (Informal.packageRootFromOLean? cacheOlean `Main).isNone do
+  let owner := VersoBlueprint.LakeWorkspace.resolveOwnerFromOLean? []
+  unless (← owner lakeOlean `Main) == some (some (System.FilePath.mk "/tmp/ws/riemann-hypothesis")) &&
+      (← owner hyphenOlean (Lean.Name.mkSimple "foo-bar")) == some (some (System.FilePath.mk "/tmp/pkg")) &&
+      (← owner stdOlean `Init.Prelude) == some (some (System.FilePath.mk "/tmp/toolchain")) &&
+      (← owner cacheOlean `Main).isNone do
     return false
   let pid ← IO.Process.getPID
   let root : System.FilePath := s!"/tmp/vbp-shadow-main-test-{pid}"
@@ -613,7 +596,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `onlyInNew (some onlyNewSel)
     -- Also verify explicit stale-cache invalidation when `oldWtMain` was cached.
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldWtMain
     let res15c ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `onlyInNew (some onlyNewSel)
@@ -623,7 +606,7 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
     let (res16a, cache16a) ←
       Informal.resolveModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         (some `sharedDecl) (some sharedSel) #[(`onlyInNew, onlyNewSel)]
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldWtMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldWtMain
     let res16b ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldSrcDir, newSrcDir] (some oldWtOlean) `Main
         `sharedDecl (some sharedSel) #[(`onlyInNew, onlyNewSel)]
@@ -702,11 +685,11 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
       endPos := { line := 2, column := 11 }
       endCharUtf16 := 11
     }
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldTieMain
     let res18TieAnchored ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] (some newTieOlean) `Main
         `shared (some shared18Sel) #[(`witness, witnessSel)]
-    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main (some realOldTieMain)
+    Informal.RuntimeCache.storeModuleSourcePath realRoot `Main realOldTieMain
     let res18TieUnanchored ←
       Informal.resolveCachedModuleSourcePath? realRoot [oldTieDir, newTieDir] none `Main
         `shared (some shared18Sel) #[(`witness, witnessSel)]
@@ -801,6 +784,68 @@ private def shadowedMainSourceResolutionTest : CoreM Bool := do
 #guard_msgs in
 #eval shadowedMainSourceResolutionTest
 
+-- The compiled owner is known but its source is missing. A consumer's
+-- declaration at the same position must not win, even with a warm cache.
+#eval show CoreM Unit from do
+  let root : System.FilePath := "/tmp" / s!"vbp-missing-owner-{← IO.monoNanosNow}"
+  let owner := root / ".lake" / "packages" / "Dep"
+  let lib := owner / ".lake" / "build" / "lib" / "lean"
+  let olean := lib / "Claims.olean"
+  let shadow := root / "Claims.lean"
+  let sel : Lean.DeclarationRange := {
+    pos := { line := 1, column := 8 }, charUtf16 := 8
+    endPos := { line := 1, column := 13 }, endCharUtf16 := 13 }
+  try
+    IO.FS.createDirAll lib
+    IO.FS.writeFile olean ""
+    IO.FS.writeFile shadow "theorem first : 0 = 0 := rfl\n"
+    let ws ← IO.FS.realPath root
+    let paths : Lean.SearchPath := [ws, owner]
+    let cached := Informal.resolveCachedModuleSourcePath? ws paths (some olean)
+      `Claims `first (some sel)
+    -- Without an artifact, strict consumers can still verify the recorded package.
+    let recordedPath := ".lake/packages/Dep/Claims.lean"
+    let strict := Informal.SourceResolution.reconcileModuleRelativePath? ws `Claims recordedPath
+    unless (← strict).isNone do
+      throwError "Recorded dependency resolved to the consumer's declaration"
+    let (cold, cacheable) ← Informal.resolveModuleSourcePath? ws paths (some olean)
+      `Claims (some `first) (some sel)
+    unless cold.isNone && !cacheable do
+      throwError "Missing owner accepted a same-named local declaration"
+    Informal.RuntimeCache.storeModuleSourcePath ws `Claims (← IO.FS.realPath shadow)
+    unless (← cached).isNone do
+      throwError "Warm cache bypassed the missing owner"
+    let (fallback, _) ← Informal.resolveModuleSourcePath? ws [] (some olean)
+      `Claims (some `first) (some sel)
+    unless fallback.isNone do
+      throwError "Workspace scan bypassed the missing owner"
+    -- Cache-in-place imports may have no Claims.olean on LEAN_PATH.
+    -- Only the chapter's portable package name survives in that case.
+    let opts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+      "https://source.example.invalid/{module}#L{line}"
+    let recorded := Informal.Data.ExternalDeclProvenance.outWorkspace `Claims
+      (some ".lake/packages/Dep/Claims.lean")
+    let ref : Informal.Data.ExternalRef := {
+      written := `first, canonical := `first, present := true, provenance := recorded
+      range? := some sel, selectionRange? := some sel }
+    let refresh := Informal.refreshExternalRefSourceHref opts ws
+    let missing ← refresh ref
+    unless missing.provenance == .outWorkspace `Claims none && missing.sourceHref?.isNone &&
+        (← refresh missing).provenance == missing.provenance do
+      throwError "Cache-only refresh reattached a missing dependency or invented a link"
+    let source := owner / "Claims.lean"
+    IO.FS.writeFile source "theorem first : True := True.intro\n"
+    unless (← strict) == some recordedPath do
+      throwError "Strict lookup did not recover the restored package"
+    let restored ← refresh ref
+    unless restored.provenance == recorded && restored.sourceHref?.isSome do
+      throwError "Cache-only refresh did not resolve the restored package"
+    unless (← cached) == some (← IO.FS.realPath source) do
+      throwError "Restored owner source did not supersede the shadow"
+  finally
+    Informal.RuntimeCache.clear
+    try IO.FS.removeDirAll root catch _ => pure ()
+
 /-- Cold lookups of `Nat.recOn` (owner-name range `Nat`), `instInhabitedNat`
 (syntax range `instance`), `cond_true` (`_root_.cond_true`), and `String.toName`
 (`_root_.String.toName`) must produce the exact same source links regardless of
@@ -823,97 +868,116 @@ private def registrationOrderIndependenceTest : CoreM Bool := do
   let instWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `instInhabitedNat)
   let _ ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `Bool.cond_true)
   let condWarm ← Informal.registerExternalRefAtCurrentDir opts (Informal.Data.ExternalRef.ofName `cond_true)
-  return recColdPath.isSome &&
+  return recColdPath == some "Init/Prelude.lean" &&
     recColdPath == recWarm.provenance.sourcePath? &&
     recColdHref.isSome &&
     recColdHref == recWarm.sourceHref? &&
-    instColdPath.isSome &&
+    instColdPath == some "Init/Prelude.lean" &&
     instColdPath == instWarm.provenance.sourcePath? &&
     instColdHref.isSome &&
     instColdHref == instWarm.sourceHref? &&
-    condColdPath.isSome &&
+    condColdPath == some "Init/Data/Bool.lean" &&
     condColdPath == condWarm.provenance.sourcePath? &&
     condColdHref.isSome &&
     condColdHref == condWarm.sourceHref? &&
-    toNameColdPath.isSome &&
+    toNameColdPath == some "Init/Meta/Defs.lean" &&
     toNameColdHref.isSome
 
 /-- info: true -/
 #guard_msgs in
 #eval registrationOrderIndependenceTest
 
-/-- Canonical external declaration rendering must be invariant to chapter-local
+/-- Canonical external declaration capture must be invariant to chapter-local
 `pp.*` options (such as `pp.universes`), open declarations, and current namespace,
-must emit `externalDeclHeaderOriginSlot` instead of baking `sourceLinkTemplate`,
-and must never bake chapter-local `data-bp-tex-prelude`. -/
+and rendered static HTML must never bake chapter-local `data-bp-tex-prelude`. -/
 private def canonicalOptionAndScopeInvarianceTest : CoreM Bool := do
   let env ← getEnv
   let some cinfo := env.find? `List.map | return false
-  let renderUnder (opts : Options) (ns : Name) (opens : List OpenDecl) :
-      CoreM (Option Informal.ExternalDeclRenderedHtml) := do
+  let captureUnder (opts : Options) (ns : Name) (opens : List OpenDecl) :
+      CoreM (Option VersoBlueprint.DeclSnippet.ManualDeclPayload) := do
     let res ← withOptions (fun _ => opts) <|
       withTheReader Core.Context (fun ctx => { ctx with currNamespace := ns, openDecls := opens }) <|
-        (Informal.renderDeclHtmlDirectFromInfoE `List.map cinfo
-          (hasHeaderBadge := true) (hasHeaderOriginSlot := true)).run'
+        (Informal.DeclSnippet.captureDeclPayload `List.map cinfo).run'
     return res.toOption
   let optsDefault := ({} : Options).setBool `pp.universes false
   let optsUniverses := ({} : Options).setBool `pp.universes true |>.setBool `pp.explicit true
-  let some a ← renderUnder optsDefault .anonymous [] | return false
-  let some b ← renderUnder optsUniverses `CustomNs [.simple `List []] | return false
+  let some a ← captureUnder optsDefault .anonymous [] | return false
+  let some b ← captureUnder optsUniverses `CustomNs [.simple `List []] | return false
+  let html := (Informal.DeclSnippet.renderDeclSnippetSelfContained a.exports a.snippet).render
   return a == b &&
-    a.html.contains Informal.externalDeclHeaderOriginSlot &&
-    !a.html.contains "data-bp-tex-prelude="
+    !html.contains "data-bp-tex-prelude="
 
 /-- info: true -/
 #guard_msgs in
 #eval canonicalOptionAndScopeInvarianceTest
 
-/- Merging canonical `ExternalDeclHtml` entries across modules deduplicates equal
+/- Merging canonical `ExternalDeclSnippet` entries across modules deduplicates equal
 payloads and reports unequal payloads with order-independent conflict diagnostics,
 including with three contributors (`A` and `C` identical, `B` differing). -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>A</div>", hoverPayloads := #[] }
-  let htmlB : Informal.ExternalDeclRenderedHtml := { html := "<div>B</div>", hoverPayloads := #[] }
-  let entryA : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModA, rendered := htmlA }
-  let entryB1 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlA }
-  let entryB2 : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModB, rendered := htmlB }
-  let entryC : Informal.ExternalDeclHtmlEntry := { decl := `List.map, moduleName := `ModC, rendered := htmlA }
-  let insertAll (entries : List Informal.ExternalDeclHtmlEntry) : Informal.ExternalDeclHtmlState :=
-    entries.foldl Informal.ExternalDeclHtmlState.insert {}
+  let payloadA : VersoBlueprint.DeclSnippet.ManualDeclPayload := {
+    exports := { tokens := #[], messageContents := #[], goals := #[], code := #[] }
+    snippet := {
+      decl := "List.map"
+      declKind := .«def»
+      signatureWide := 0
+    }
+  }
+  let payloadB : VersoBlueprint.DeclSnippet.ManualDeclPayload := {
+    exports := { tokens := #[], messageContents := #[], goals := #[], code := #[] }
+    snippet := {
+      decl := "List.map"
+      declKind := .«theorem»
+      signatureWide := 0
+    }
+  }
+  let entryA : Informal.ExternalDeclSnippetEntry := { decl := `List.map, moduleName := `ModA, payload := payloadA }
+  let entryB1 : Informal.ExternalDeclSnippetEntry := { decl := `List.map, moduleName := `ModB, payload := payloadA }
+  let entryB2 : Informal.ExternalDeclSnippetEntry := { decl := `List.map, moduleName := `ModB, payload := payloadB }
+  let entryC : Informal.ExternalDeclSnippetEntry := { decl := `List.map, moduleName := `ModC, payload := payloadA }
+  let insertAll (entries : List Informal.ExternalDeclSnippetEntry) : Informal.ExternalDeclSnippetState :=
+    entries.foldl Informal.ExternalDeclSnippetState.insert {}
   let dedupAB := insertAll [entryA, entryB1]
   let dedupBA := insertAll [entryB1, entryA]
   let conflictABC := insertAll [entryA, entryB2, entryC]
   let conflictBCA := insertAll [entryB2, entryC, entryA]
   let conflictCBA := insertAll [entryC, entryB2, entryA]
-  let expectedConflict : Informal.ExternalDeclHtmlConflict := {
+  let expectedConflict : Informal.ExternalDeclSnippetConflict := {
     decl := `List.map, firstModule := `ModA, secondModule := `ModB
   }
   dedupAB.conflicts.isEmpty &&
     dedupBA.conflicts.isEmpty &&
-    (dedupAB.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == htmlA) &&
-    (dedupBA.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == htmlA) &&
+    (dedupAB.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == payloadA) &&
+    (dedupBA.groups.get? `List.map).any (fun bs => bs.size == 1 && bs[0]!.1 == payloadA) &&
     conflictABC.conflicts == #[expectedConflict] &&
     conflictBCA.conflicts == #[expectedConflict] &&
     conflictCBA.conflicts == #[expectedConflict]
 
-/- `ExternalDeclHtml.install` replaces its traversal domain cleanly, including
+/- `ExternalDeclSnippets.install` replaces its traversal domain cleanly, including
 when installing an empty model after a populated one. -/
 /-- info: true -/
 #guard_msgs in
 #eval
-  let htmlA : Informal.ExternalDeclRenderedHtml := { html := "<div>Nat.add</div>", hoverPayloads := #[] }
-  let storeA := Informal.RenderExternalDeclHtml.ofEntries #[(`Nat.add, htmlA)]
-  let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
-  let withA := Informal.TraversalIndex.ExternalDeclHtml.install initial storeA
-  let withEmpty := Informal.TraversalIndex.ExternalDeclHtml.install withA {}
-  Informal.TraversalIndex.ExternalDeclHtml.lookup? withA `Nat.add == some htmlA &&
-    (Informal.TraversalIndex.ExternalDeclHtml.lookup? withEmpty `Nat.add).isNone
+  show CoreM Bool from do
+    let env ← getEnv
+    let some cinfo := env.find? `Nat.add | return false
+    let .ok payload ← (Informal.DeclSnippet.captureDeclPayload `Nat.add cinfo).run'
+      | return false
+    let .ok storeA := Informal.DeclSnippet.RenderExternalDeclSnippets.ofPayloads #[(`Nat.add, payload)]
+      | return false
+    let initial : Verso.Genre.Manual.TraverseState := Verso.Genre.Manual.TraverseState.initialize {}
+    let withA := Informal.TraversalIndex.ExternalDeclSnippets.install initial storeA
+    let withEmpty := Informal.TraversalIndex.ExternalDeclSnippets.install withA {}
+    return Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet withA `Nat.add &&
+      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? withA `Nat.add).isSome &&
+      !Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet withEmpty `Nat.add &&
+      (Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? withEmpty `Nat.add).isNone
 
 /-- Project-owned `refreshExternalRefSourceHref` + `externalDeclHeaderSourceOfRef?`
-splices the resolved origin link into the header slot, while `present = false` and
-explicit `renderError?` always take precedence over stored canonical HTML. -/
+passes the resolved origin link directly when rendering, while `present = false` and
+explicit `renderError?` always take precedence over stored canonical snippets. -/
 private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
   let workspace ← Informal.workspaceRoot
   let optsChapter := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
@@ -922,19 +986,18 @@ private def projectSourceLinkAndOccurrencePrecedenceTest : CoreM Bool := do
     "https://project.example.invalid/{module}#L{line}"
   let ref ← Informal.registerExternalRef optsChapter workspace
     (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
-  let refreshed ← liftM <| Informal.refreshExternalRefSourceHref optsProject workspace ref
-  let lookupHtml := Informal.externalDeclHtmlLookup? (← getEnv)
-  let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupHtml).render
+  let refreshed ← Informal.refreshExternalRefSourceHref optsProject workspace ref
+  let lookupSnippet := Informal.externalDeclSnippetPairLookup? (← getEnv)
+  let rendered := (Informal.ExternalCode.renderPreviewHtml #[refreshed] lookupSnippet).render
   let missingOccurrence := { refreshed with present := false }
-  let missingHtml := (Informal.ExternalCode.renderPreviewHtml #[missingOccurrence] lookupHtml).render
+  let missingHtml := (Informal.ExternalCode.renderPreviewHtml #[missingOccurrence] lookupSnippet).render
   let erroredOccurrence := { refreshed with
     renderError? := some (.exception refreshed.canonical "occurrence error") }
-  let erroredHtml := (Informal.ExternalCode.renderPreviewHtml #[erroredOccurrence] lookupHtml).render
+  let erroredHtml := (Informal.ExternalCode.renderPreviewHtml #[erroredOccurrence] lookupSnippet).render
   return (ref.sourceHref?.any (·.contains "chapter.example.invalid")) &&
     (refreshed.sourceHref?.any (·.contains "project.example.invalid")) &&
     rendered.contains "https://project.example.invalid/" &&
     !rendered.contains "https://chapter.example.invalid/" &&
-    !rendered.contains Informal.externalDeclHeaderOriginSlot &&
     missingHtml.contains "declaration not found" &&
     erroredHtml.contains "occurrence error"
 
@@ -956,33 +1019,36 @@ inductive SampleStage where
 
 end CanonicalDeclNsFixture
 
-/-- Rendering a namespaced declaration pins `currNamespace` to its defining namespace:
+/-- Capturing and rendering a namespaced declaration pins `currNamespace` to its defining namespace:
 top-level signatures still preserve the muted full namespace (`bp_decl_namespace`),
 inductive constructors keep concise single-line return types (`initial : SampleStage`),
-and output is byte-identical regardless of chapter-local `open` or `pp.*` options. -/
+and payloads are identical regardless of chapter-local `open` or `pp.*` options. -/
 private def canonicalDefiningNamespaceTest : MetaM Unit := do
   let env ← getEnv
   let some defInfo := env.find? ``CanonicalDeclNsFixture.sampleDef
     | throwError "missing sampleDef"
   let some indInfo := env.find? ``CanonicalDeclNsFixture.SampleStage
     | throwError "missing SampleStage"
-  let .ok defHtml ← Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.sampleDef defInfo
-    | throwError "render sampleDef failed"
-  let .ok indOutside ← Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.SampleStage indInfo
-    | throwError "render SampleStage failed"
+  let .ok defPayload ← Informal.DeclSnippet.captureDeclPayload ``CanonicalDeclNsFixture.sampleDef defInfo
+    | throwError "capture sampleDef failed"
+  let .ok indOutside ← Informal.DeclSnippet.captureDeclPayload ``CanonicalDeclNsFixture.SampleStage indInfo
+    | throwError "capture SampleStage failed"
   let .ok indOpened ←
     withTheReader Core.Context
       (fun ctx => { ctx with openDecls := [.simple `Verso.VersoBlueprintTests.ExternalDeclRender.CanonicalDeclNsFixture []] }) <|
     withOptions (fun opts => opts.setBool `pp.universes true) <|
-      Informal.renderDeclHtmlDirectFromInfoE ``CanonicalDeclNsFixture.SampleStage indInfo
-    | throwError "render SampleStage opened failed"
-  let indBody := indOutside.html
+      Informal.DeclSnippet.captureDeclPayload ``CanonicalDeclNsFixture.SampleStage indInfo
+    | throwError "capture SampleStage opened failed"
+  let defHtml :=
+    (Informal.DeclSnippet.renderDeclSnippetSelfContained defPayload.exports defPayload.snippet).render
+  let indBody :=
+    (Informal.DeclSnippet.renderDeclSnippetSelfContained indOutside.exports indOutside.snippet).render
   let ctorSection :=
     match indBody.splitOn "<div class=\"constructor\">" with
     | _ :: rest :: _ => rest
     | _ => ""
-  unless defHtml.html.contains "bp_decl_namespace" && defHtml.html.contains "CanonicalDeclNsFixture." do
-    throwError "defHtml lost bp_decl_namespace: {defHtml.html}"
+  unless defHtml.contains "bp_decl_namespace" && defHtml.contains "CanonicalDeclNsFixture." do
+    throwError "defHtml lost bp_decl_namespace: {defHtml}"
   unless indOutside == indOpened do
     throwError "indOutside != indOpened"
   unless ctorSection.contains ">initial<span" &&
@@ -992,5 +1058,195 @@ private def canonicalDefiningNamespaceTest : MetaM Unit := do
     throwError "ctorSection mismatch: {ctorSection}"
 
 #eval canonicalDefiningNamespaceTest
+
+/-- Capture-time path relativization keeps workspace files, shared-Git-repo sibling
+packages (`../...`), and `.lake/packages/...` portable while dropping host-only paths
+outside the repo (such as toolchains or `/tmp/...`). -/
+private def capturePathRelativizationTest : IO Bool := do
+  let tmpRoot : System.FilePath := "/tmp" / s!"vbp-relpath-test-{← IO.monoNanosNow}"
+  let repoRoot := tmpRoot / "repo"
+  let wsDir := repoRoot / "blueprint"
+  let wsFile := wsDir / "Chapters" / "Ch1.lean"
+  let siblingFile := repoRoot / "Lib" / "Core.lean"
+  let lakePkgFile := wsDir / ".lake" / "packages" / "mathlib" / "Mathlib" / "Basic.lean"
+  let sharedDepDir := tmpRoot / "shared" / "Dep"
+  let sharedDepMain := sharedDepDir / "Main.lean"
+  let symlinkedLakeDep := wsDir / ".lake" / "packages" / "Dep"
+  let symlinkedLakeDepMain := symlinkedLakeDep / "Main.lean"
+  let unrelatedLakePkgFile := tmpRoot / "other-checkout" / ".lake" / "packages" / "Dep" / "Main.lean"
+  let outsideFile := tmpRoot / "outside" / "Init" / "Prelude.lean"
+  let producerRoot := tmpRoot / "producer"
+  let producerSub := producerRoot / "sub"
+  let producerNote := producerRoot / "Note.lean"
+  let consumerNote := wsDir / "Note.lean"
+  let symlinkAlias := wsDir / "alias"
+  try
+    IO.FS.createDirAll (wsDir / "Chapters")
+    IO.FS.createDirAll (repoRoot / "Lib")
+    IO.FS.createDirAll (wsDir / ".lake" / "packages" / "mathlib" / "Mathlib")
+    IO.FS.createDirAll sharedDepDir
+    IO.FS.createDirAll (tmpRoot / "other-checkout" / ".lake" / "packages" / "Dep")
+    IO.FS.createDirAll (tmpRoot / "outside" / "Init")
+    IO.FS.createDirAll producerSub
+    IO.FS.writeFile wsFile ""
+    IO.FS.writeFile siblingFile ""
+    IO.FS.writeFile lakePkgFile ""
+    IO.FS.writeFile sharedDepMain ""
+    IO.FS.writeFile unrelatedLakePkgFile ""
+    IO.FS.writeFile outsideFile ""
+    IO.FS.writeFile producerNote ""
+    IO.FS.writeFile consumerNote ""
+    let lnOut ← IO.Process.output { cmd := "ln", args := #["-s", producerSub.toString, symlinkAlias.toString] }
+    let lnDepOut ← IO.Process.output { cmd := "ln", args := #["-s", sharedDepDir.toString, symlinkedLakeDep.toString] }
+    let gitInit ← IO.Process.output { cmd := "git", args := #["-C", repoRoot.toString, "init", "-q"] }
+    if gitInit.exitCode != 0 || lnOut.exitCode != 0 || lnDepOut.exitCode != 0 then
+      return false
+    let inWs ← Informal.SourcePath.relativizeWorkspacePath? wsDir wsFile
+    let sibling ← Informal.SourcePath.relativizeWorkspacePath? wsDir siblingFile
+    let lakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir lakePkgFile
+    let symlinkedLakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir symlinkedLakeDepMain
+    let symlinkedLakePkgCanon ← Informal.SourcePath.relativizeWorkspacePath? wsDir sharedDepMain
+    let escapedFile := symlinkedLakeDep / "Outside.lean"
+    let link ← IO.Process.output { cmd := "ln", args := #["-s", outsideFile.toString, escapedFile.toString] }
+    unless link.exitCode == 0 do return false
+    unless (← Informal.SourcePath.relativizeWorkspacePath? wsDir escapedFile).isNone do
+      throw <| IO.userError "A file symlink escaping a Lake package was reported as package source"
+    let unrelatedLakePkg ← Informal.SourcePath.relativizeWorkspacePath? wsDir unrelatedLakePkgFile
+    let outside ← Informal.SourcePath.relativizeWorkspacePath? wsDir outsideFile
+    let fileUri ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk s!"file://{wsFile}")
+    let relInput ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "./Chapters/Ch1.lean")
+    let relSibling ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "../Lib/Core.lean")
+    let relEscape ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "../../outside/Init/Prelude.lean")
+    let symlinkEscape ← Informal.SourcePath.relativizeWorkspacePath? wsDir (System.FilePath.mk "alias/../Note.lean")
+    let textRangeErrs :=
+      (({ path := "file:///home/alice/paper.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let winRangeErrs :=
+      (({ path := "C:\\work\\paper.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let interiorBackslashErrs :=
+      (({ path := "pages\\section.tex", startLine := 1, endLine := 1 } : Informal.Source.TextRange).validationErrors)
+    let absPdfErrs :=
+      (({ path := "/home/example/private/page.pdf" } : Informal.Source.PdfSpan).validationErrors)
+    let modRel := Informal.SourcePath.moduleRelativeLeanPath? `Init.Prelude
+    let modRelAnon := Informal.SourcePath.moduleRelativeLeanPath? Name.anonymous
+    let modSrcMatch := Informal.SourcePath.moduleRelativeSourcePath?
+      `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Pkg/Sub/Mod.lean")
+    let modSrcMismatch := Informal.SourcePath.moduleRelativeSourcePath?
+      `Pkg.Sub.Mod (System.FilePath.mk "/tmp/vbp-outside/Other.lean")
+    let httpsPdfErrs :=
+      (({ path := "https://cdn.example.org/paper.pdf" } : Informal.Source.PdfSpan).validationErrors)
+    return inWs == some "Chapters/Ch1.lean" &&
+      sibling == some "../Lib/Core.lean" &&
+      lakePkg == some ".lake/packages/mathlib/Mathlib/Basic.lean" &&
+      symlinkedLakePkg == some ".lake/packages/Dep/Main.lean" &&
+      symlinkedLakePkgCanon == some ".lake/packages/Dep/Main.lean" &&
+      unrelatedLakePkg == none &&
+      outside == none &&
+      fileUri == none &&
+      relInput == some "Chapters/Ch1.lean" &&
+      relSibling == some "../Lib/Core.lean" &&
+      relEscape == none &&
+      symlinkEscape == none &&
+      modRel == some "Init/Prelude.lean" &&
+      modRelAnon == none &&
+      modSrcMatch == some "Pkg/Sub/Mod.lean" &&
+      modSrcMismatch == none &&
+      !textRangeErrs.isEmpty &&
+      !winRangeErrs.isEmpty &&
+      !interiorBackslashErrs.isEmpty &&
+      !absPdfErrs.isEmpty &&
+      httpsPdfErrs.isEmpty
+  finally
+    try IO.FS.removeDirAll tmpRoot catch _ => pure ()
+
+/-- info: true -/
+#guard_msgs in
+#eval capturePathRelativizationTest
+
+/-- Templates must never leak host worktree paths (`{path}`/`{relpath}`), and
+`refreshExternalRefSourceHref` must resolve the live owning module so both `{repoRelpath}`
+and clearing a chapter override to an empty project template work identically for
+out-of-workspace declarations like `Nat.recOn`. -/
+private def templatePortabilityAndRefreshParityTest : CoreM Bool := do
+  let workspace ← Informal.workspaceRoot
+  let pathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://chapter.example.invalid/{path}#L{line}"
+  let wsRef ← Informal.registerExternalRef pathOpts workspace
+    (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+  let wsRefreshed ← Informal.refreshExternalRefSourceHref pathOpts workspace wsRef
+  let wsUrlOk :=
+    wsRef.sourceHref?.any (fun u =>
+      u.startsWith "https://chapter.example.invalid/tests/VersoBlueprintTests/SorryImport/Provider.lean#L" &&
+      !u.contains workspace.toString) &&
+    wsRefreshed.sourceHref? == wsRef.sourceHref?
+  -- Out-of-workspace `Nat.recOn`: `{path}`/`{relpath}` cannot leak host paths (returns `none`),
+  -- `{module}` works on both capture and refresh, and refreshing with empty options clears
+  -- a chapter-specific template override instead of preserving it.
+  let recPathRef ← Informal.registerExternalRef pathOpts workspace
+    (Informal.Data.ExternalRef.ofName `Nat.recOn)
+  let modOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+    "https://chapter.example.invalid/{module}#L{line}"
+  let recModRef ← Informal.registerExternalRef modOpts workspace
+    (Informal.Data.ExternalRef.ofName `Nat.recOn)
+  let recModRefreshed ← Informal.refreshExternalRefSourceHref modOpts workspace recModRef
+  let recCleared ← Informal.refreshExternalRefSourceHref ({} : Options) workspace recModRef
+  -- Two-repo same-filename control: refreshing `sorryImportCompleteDef` against a different
+  -- workspace that has its own file at the same relative path must still resolve via the
+  -- owning module's `.olean`/source search path rather than binding to the consumer's file.
+  let tmpConsumer : System.FilePath := "/tmp" / s!"vbp-consumer-repo-{← IO.monoNanosNow}"
+  try
+    let fakeSameRel := tmpConsumer / "tests" / "VersoBlueprintTests" / "SorryImport" / "Provider.lean"
+    IO.FS.createDirAll (fakeSameRel.parent.getD tmpConsumer)
+    IO.FS.writeFile fakeSameRel "def fakeConsumerShadow := 0\n"
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "init", "-q"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.email", "test@example.invalid"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "config", "user.name", "Test"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "remote", "add", "origin", "https://github.com/consumer-org/consumer-repo.git"] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "add", "."] }
+    let _ ← IO.Process.output { cmd := "git", args := #["-C", tmpConsumer.toString, "commit", "--no-gpg-sign", "-qm", "init"] }
+    let autoRef ← Informal.registerExternalRef ({} : Options) workspace
+      (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+    let autoRefreshedInConsumer ← Informal.refreshExternalRefSourceHref ({} : Options) tmpConsumer autoRef
+    let producerNotHijacked :=
+      !(autoRefreshedInConsumer.sourceHref?.any (·.contains "consumer-org/consumer-repo")) &&
+      autoRefreshedInConsumer.sourceHref? == autoRef.sourceHref? &&
+      autoRefreshedInConsumer.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider none
+    -- Symlinked `.lake/packages/Dep` dependency: `registerExternalRef` and
+    -- `refreshExternalRefSourceHref` must preserve `.lake/packages/Dep/...` provenance
+    -- and `{relpath}` URLs even after module-source discovery canonicalizes the path.
+    let tmpDepWs := tmpConsumer / "symlink-dep-ws"
+    let tmpDepLink := tmpDepWs / ".lake" / "packages" / "Dep"
+    IO.FS.createDirAll (tmpDepWs / ".lake" / "packages")
+    let lnDep ← IO.Process.output { cmd := "ln", args := #["-s", workspace.toString, tmpDepLink.toString] }
+    let relPathOpts := ({} : Options).set `verso.blueprint.externalCode.sourceLinkTemplate
+      "https://dep.example.invalid/{relpath}#L{line}"
+    let symlinkReg ← Informal.registerExternalRef relPathOpts tmpDepWs
+      (Informal.Data.ExternalRef.ofName `sorryImportCompleteDef)
+    let symlinkRefreshed ← Informal.refreshExternalRefSourceHref relPathOpts tmpDepWs symlinkReg
+    let expectedDepRel := ".lake/packages/Dep/tests/VersoBlueprintTests/SorryImport/Provider.lean"
+    let symlinkDepOk :=
+      lnDep.exitCode == 0 &&
+      symlinkReg.provenance == .outWorkspace `VersoBlueprintTests.SorryImport.Provider (some expectedDepRel) &&
+      symlinkReg.sourceHref?.any (·.startsWith s!"https://dep.example.invalid/{expectedDepRel}#L") &&
+      symlinkRefreshed.provenance == symlinkReg.provenance &&
+      symlinkRefreshed.sourceHref? == symlinkReg.sourceHref?
+    -- Unknown provenance with `{module}` template must return `none` rather than a trailing slash URL.
+    let unknownRef : Informal.Data.ExternalRef := {
+      written := `unknownDecl, canonical := `unknownDecl, present := true, provenance := .unknown
+    }
+    let unknownHref ← Informal.resolveExternalRefSourceHref? modOpts workspace unknownRef
+    return wsUrlOk &&
+      recPathRef.sourceHref?.isNone &&
+      recModRef.sourceHref?.isSome &&
+      recModRefreshed.sourceHref? == recModRef.sourceHref? &&
+      !(recCleared.sourceHref?.any (·.contains "chapter.example.invalid")) &&
+      producerNotHijacked &&
+      symlinkDepOk &&
+      unknownHref.isNone
+  finally
+    try IO.FS.removeDirAll tmpConsumer catch _ => pure ()
+
+/-- info: true -/
+#guard_msgs in
+#eval templatePortabilityAndRefreshParityTest
 
 end Verso.VersoBlueprintTests.ExternalDeclRender

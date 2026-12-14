@@ -88,9 +88,10 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
           | some (selectedMarkup, _) => Informal.ExternalMarkupRender.sourceBackedAttrs selectedMarkup
           | none => #[]
         let attrs := s.htmlId id ++ sourceBackedAttrs
-        let lookupHtml := Informal.TraversalIndex.ExternalDeclHtml.lookup? s
+        let hasSnippet := Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet s
+        let lookupSnippet := Informal.TraversalIndex.ExternalDeclSnippets.lookupSnippet? s
         let codeHint? := data.codeData.map fun code =>
-          { code with externalDecls := code.externalDecls.map (ExternalCode.withResolvedRenderError lookupHtml) }
+          { code with externalDecls := code.externalDecls.map (ExternalCode.withResolvedRenderError hasSnippet) }
         let externalDecls := codeHint?.map (·.displayExternalDecls) |>.getD #[]
         let getDeclHref (decl : Name) : Option String :=
           Resolve.resolveInformalDeclHref? s data.label decl
@@ -104,6 +105,7 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               inlineBlocks := Informal.TraversalIndex.InlineCode.blocks s data.label
             } getDeclHref
           | true => none
+        let display := data.display s
         let externalPanel : Output.Html ← do
           if externalDecls.isEmpty then
             pure .empty
@@ -113,13 +115,13 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
             }
             let externalSummary := CodeSummary.renderPanelIndicator data.label externalCdata getDeclHref
             let panelHeader := if data.isProof then proofReferencesPanelHeader (some s!"{data.label}")
-              else codePanelHeader (data.display s)
+              else codePanelHeader display
             ExternalCode.renderPanelWithPageHovers
               panelHeader
               externalSummary.summaryTitle
               externalSummary.indicator
               externalDecls
-              lookupHtml
+              lookupSnippet
               getDeclHref
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
@@ -139,8 +141,8 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
         return renderInformalBlockModel {
           data
           context := InformalBlockRenderContext.forBlock data
-            ((data.display s).number?.getD data.label.toString)
-            (proofOf? := some (data.display s).title)
+            (display.numberedHeading?.getD { caption := toString data.kind, displayLabel := data.label.toString })
+            (proofOf? := some display.title)
             (attrs := attrs)
             (headerExtras := headerExtras)
             (sourceDocuments :=
@@ -294,11 +296,14 @@ private def expanderImpl (kind : Data.NodeKind) (isProof : Bool := false) : Dire
       if isProof then .proof
       else if !hasAuthoredBody && cfg.leanDocstring.isSome then .adoptedStatement
       else .authoredStatement
+    let mainMod ← getMainModule
+    let sourceModule? := if mainMod.isAnonymous then none else some mainMod
     let data : BlockOccurrence := {
       role
       sourceRef
       label
       sourceLocation
+      sourceModule?
       foldProofBlock := verso.blueprint.foldProofBlocks.get opts
       foldCodeBlock := verso.blueprint.foldCodeBlocks.get opts
       relationPanelsOpenOnHover := verso.blueprint.relationPanels.openOnHover.get opts
