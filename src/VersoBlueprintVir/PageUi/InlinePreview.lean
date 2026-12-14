@@ -366,6 +366,11 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
+  -- Hiding a panel under a stationary pointer can fire mouseover on the
+  -- trigger underneath it. A real re-entry comes from a visible element.
+  if let some previous ← eventRelatedTarget? ev then
+    if (← MouseEvent.fromEvent ev).isSome &&
+        (← closestEl previous ".bp_inline_preview_panel[hidden]").isSome then return ()
   if ← ctx.triggerInsidePanels trigger then
     ctx.cancelChildHide
     ctx.showChildFromTrigger trigger
@@ -475,24 +480,17 @@ def mountInlinePreview
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
   scope.on doc "keydown" fun ev => do
-    if ← jsBoolField (toAny ev) "defaultPrevented" then return ()
     if let some kb ← KeyboardEvent.fromEvent ev then
       let key ← JsValue.toString (← kb.getKey)
-      if key == "Escape" then
-        -- Layered Escape: let an open VersoCast token hover popover dismiss first,
-        -- then close the child preview panel before dismissing the main panel.
-        let hasChildTokenPopover ← match ← ctx.childSurfaceRef.get with
-          | some cs => pure (← querySel cs.panel "[data-verso-hover-popover=\"true\"]").isSome
-          | none => pure false
-        let hasMainTokenPopover ← match ← ctx.mainSurfaceRef.get with
-          | some ms => pure (← querySel ms.panel "[data-verso-hover-popover=\"true\"]").isSome
-          | none => pure false
-        if hasChildTokenPopover || hasMainTokenPopover then return ()
-        if let some cs ← ctx.childSurfaceRef.get then
-          if ← cs.isOpen then
-            ctx.hideChild
-            return ()
-        ctx.hideMain
+      if key != "Escape" then return ()
+      let event := toAny ev
+      if (← jsBoolField event "defaultPrevented") || (← jsBoolField event "isComposing") ||
+          (← jsBoolField event "repeat") then return ()
+      -- Cast's document listener runs after ours. Leave it the first Escape
+      -- while either inline panel owns a tooltip, including pointer hovers.
+      for surface in [childSurface, mainSurface] do
+        if (← querySel surface.panel "[data-verso-hover-popover]").isSome then return ()
+      if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain
 
   scope.on mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
   scope.on mainSurface.panel "focusin" fun _ => ctx.cancelMainHide

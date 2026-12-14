@@ -11,12 +11,29 @@ let prewarmCancel = null;
 const beforeDisposeHooks = new Set();
 
 /** @type {Record<string, unknown>} */
-const dynamicHostBindings = {};
+const dynamicHostBindings = {
+  "js.promise.thenVoidWithRejection": thenWhileLive,
+};
 /** @type {Promise<{ createMathComponent: unknown }> | undefined} */
 let reactHostPromise;
 /** @type {{ hostBindings: Record<string, unknown>, dispose: () => void } | null} */
 let mountedReactHost = null;
 let mountedCreateMathComponent = null;
+
+// Pending manifest and chunk promises can settle after pagehide. A disposed
+// VIR callback throws before Lean can check whether its request is current.
+// Guard both branches at invocation time, preserving live callback failures.
+/**
+ * @param {Promise<unknown>} promise
+ * @param {(value: unknown) => void} fulfilled
+ * @param {(reason: unknown) => void} rejected
+ */
+function thenWhileLive(promise, fulfilled, rejected) {
+  return promise.then(
+    value => { if (!disposed) fulfilled(value); },
+    reason => { if (!disposed) rejected(reason); },
+  );
+}
 
 /** @param {() => void} fn */
 export function registerBeforeProgramDispose(fn) {
