@@ -9,6 +9,10 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
+// A server has no layout phase. Select once so hook order stays fixed.
+const useBrowserLayoutEffect =
+  typeof document === "undefined" ? React.useEffect : React.useLayoutEffect;
+
 /**
  * Create VIR `react.*` host bindings backed by official React 19 + ReactDOM
  * with deterministic LIFO root teardown.
@@ -18,7 +22,6 @@ import { createRoot } from "react-dom/client";
 export function createReactHostBindings() {
   /** @type {Map<unknown, () => void>} */
   const disposables = new Map();
-  let nextRootId = 0;
 
   function releaseRoot(root) {
     if (!disposables.has(root)) return;
@@ -26,18 +29,20 @@ export function createReactHostBindings() {
     root.unmount();
   }
 
+  function registerRoot(root) {
+    disposables.set(root, () => root.unmount());
+    return root;
+  }
+
   const hostBindings = {
-    "react.root.create": (container) => {
-      // Unique identifierPrefix keeps React `useId()` values isolated across
-      // multiple mounted roots (such as main and child inline preview panels).
-      const root = createRoot(container, { identifierPrefix: `vbp-r${++nextRootId}-` });
-      disposables.set(root, () => root.unmount());
-      return root;
-    },
+    "react.root.create": (container) => registerRoot(createRoot(container)),
+    "react.root.createWithPrefix": (container, identifierPrefix) =>
+      registerRoot(createRoot(container, { identifierPrefix })),
     "react.root.renderNode": (root, node) => root.render(node),
     "react.root.unmount": (root) => releaseRoot(root),
     "react.node.createElement": (elementType, props, children) =>
       React.createElement(elementType, props, ...children),
+    "react.portal.create": (children, container) => createPortal(children, container),
     "infoview.hover.portal": (node) => createPortal(node, document.body),
     "react.props.withData.make": (data) => ({ data }),
     "react.props.withData.get": (props) => props.data,
@@ -59,6 +64,7 @@ export function createReactHostBindings() {
     "react.useMemo": (calculate, deps) => React.useMemo(calculate, deps),
     "react.useCallback": (callback, deps) => React.useCallback(callback, deps),
     "react.useContext": (context) => React.useContext(context),
+    "react.useBrowserLayoutEffect": (setup, deps) => useBrowserLayoutEffect(setup, deps),
     "react.useEffect": (setup, deps) => React.useEffect(setup, deps),
     "react.ref.get": (ref) => ref.current,
     "react.ref.set": (ref, value) => {

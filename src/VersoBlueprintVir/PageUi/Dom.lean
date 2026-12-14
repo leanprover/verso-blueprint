@@ -186,19 +186,6 @@ def jsSetOpt {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) 
   | some v => jsSet obj name v
   | none => Js.Object.set obj (← jsStr name) (toAny (← Js.Nullable.null (α := Js.Any)))
 
-def jsArrayItems (raw : Js.Any) : DomM (Array Js.Any) := do
-  if !(← jsIsPresent raw) then return #[]
-  let lenVal ← Js.Object.get raw (← jsStr "length")
-  let some lenJs ← Js.cast? (target := Js Float) lenVal | return #[]
-  let lenF ← JsValue.toFloat lenJs
-  if !lenF.isFinite || lenF <= 0 then return #[]
-  let len := lenF.toUInt32.toNat
-  let mut out : Array Js.Any := Array.mkEmpty len
-  for i in [:len] do
-    let item ← Js.Object.get raw (← jsStr (toString i))
-    out := out.push item
-  return out
-
 def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
     let raw ← Js.Object.get obj (← jsStr name)

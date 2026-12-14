@@ -475,9 +475,24 @@ def mountInlinePreview
   scope.on doc "mouseout" ctx.handleTriggerLeave
   scope.on doc "focusout" ctx.handleTriggerLeave
   scope.on doc "keydown" fun ev => do
+    if ← jsBoolField (toAny ev) "defaultPrevented" then return ()
     if let some kb ← KeyboardEvent.fromEvent ev then
       let key ← JsValue.toString (← kb.getKey)
-      if key == "Escape" then ctx.hideMain
+      if key == "Escape" then
+        -- Layered Escape: let an open VersoCast token hover popover dismiss first,
+        -- then close the child preview panel before dismissing the main panel.
+        let hasChildTokenPopover ← match ← ctx.childSurfaceRef.get with
+          | some cs => pure (← querySel cs.panel "[data-verso-hover-popover=\"true\"]").isSome
+          | none => pure false
+        let hasMainTokenPopover ← match ← ctx.mainSurfaceRef.get with
+          | some ms => pure (← querySel ms.panel "[data-verso-hover-popover=\"true\"]").isSome
+          | none => pure false
+        if hasChildTokenPopover || hasMainTokenPopover then return ()
+        if let some cs ← ctx.childSurfaceRef.get then
+          if ← cs.isOpen then
+            ctx.hideChild
+            return ()
+        ctx.hideMain
 
   scope.on mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
   scope.on mainSurface.panel "focusin" fun _ => ctx.cancelMainHide

@@ -255,6 +255,7 @@ structure PreviewSurface where
   placementOpts : PlacementOptions
   behaviorRef : RuntimeRef PanelBehavior
   reactRootRef : RuntimeRef (Option Lean.Vir.React.Root)
+  reactRootPrefix : String
   onClose : DomM Unit
 
 def PreviewSurface.isOpen (s : PreviewSurface) : DomM Bool :=
@@ -345,7 +346,7 @@ def PreviewSurface.showReactNode (s : PreviewSurface)
     | some existing => pure existing
     | none =>
       clearChildren s.body
-      let created ← Lean.Vir.React.Root.create s.body
+      let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
       s.reactRootRef.set (some created)
       pure created
   Lean.Vir.React.Root.render root node
@@ -365,7 +366,7 @@ def PreviewSurface.replaceBodyReact (s : PreviewSurface)
     | some existing => pure existing
     | none =>
       clearChildren s.body
-      let created ← Lean.Vir.React.Root.create s.body
+      let created ← Lean.Vir.React.Root.createWithPrefix s.body (← jsStr s.reactRootPrefix)
       s.reactRootRef.set (some created)
       pure created
   Lean.Vir.React.Root.render root node
@@ -411,6 +412,8 @@ def createPreviewSurface
   let initialBehavior := PanelBehavior.make rawMode rawPlacement defaultBehavior.mode defaultBehavior.placement
   let behaviorRef ← RuntimeRef.new initialBehavior
   let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
+  let panelId ← getAttrTrimmed panel "id"
+  let reactRootPrefix := if panelId.isEmpty then "vbp-panel-" else s!"vbp-{panelId}-"
   let surfaceRef ← RuntimeRef.new (none : Option PreviewSurface)
   let dismissAction : DomM Unit := do
     match onClose? with
@@ -420,7 +423,7 @@ def createPreviewSurface
         surf.hideContent
   let surf : PreviewSurface := {
     bridge, tracker, panel, eyebrow?, status?, title, headerLabel?, body, closeButton?
-    defaultEyebrow, defaultBehavior, placementOpts, behaviorRef, reactRootRef
+    defaultEyebrow, defaultBehavior, placementOpts, behaviorRef, reactRootRef, reactRootPrefix
     onClose := dismissAction
   }
   surfaceRef.set (some surf)

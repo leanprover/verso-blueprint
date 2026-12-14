@@ -741,12 +741,12 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
     # Format v13 interning/varints + single-file .virres delivery covering
-    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer.
+    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer + keyboard/dismissal hooks.
     assert info["memberCount"] <= 85, info
     assert info["totalIrBytes"] <= 1_450_000, info
-    assert info["totalGzipBytes"] <= 510_000, info
+    assert info["totalGzipBytes"] <= 555_000, info
     assert info["packBytes"] <= 1_500_000, info
-    assert info["packGzipBytes"] <= 480_000, info
+    assert info["packGzipBytes"] <= 525_000, info
 
 
 def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page, external_markup_manifest):
@@ -804,7 +804,14 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         token_popover = decl_root.locator('[data-verso-hover-popover="true"]').first
         expect(token_popover).to_be_visible(timeout=5000)
         assert (token_popover.text_content() or "").strip() != ""
-        # Moving out of the code element closes the VersoCast token hover cleanly.
+        # Layered Escape: 1st Escape dismisses the VersoCast token hover while keeping the Blueprint popup open.
+        page.keyboard.press("Escape")
+        expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
+        expect(panel).to_be_visible()
+        # Re-open hover and confirm moving out of the code element also closes the VersoCast token hover cleanly.
+        panel.locator(".bp_preview_panel_title").hover()
+        hoverable_tok.hover()
+        expect(token_popover).to_be_visible(timeout=5000)
         panel.locator(".bp_preview_panel_title").hover()
         expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
 
