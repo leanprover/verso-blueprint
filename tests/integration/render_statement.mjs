@@ -20,13 +20,21 @@ const client = await build({
     import { previewElements } from "./tests/integration/statement_ssr.mjs";
     window.hydrate = async input => {
       const consumer = new AbortController();
-      const element = await previewElements(input, consumer.signal, event => {
-        window.revealed = event.currentTarget.value;
-      });
-      const root = hydrateRoot(document.querySelector("main"), element, {
-        onRecoverableError(error) { window.recovery = error.message; },
-      });
-      window.release = () => { root.unmount(); consumer.abort(); };
+      try {
+        const element = await previewElements(input, consumer.signal, event => {
+          window.revealed = event.currentTarget.value;
+        });
+        const root = hydrateRoot(document.querySelector("main"), element, {
+          onRecoverableError(error) { window.recovery = error.message; },
+        });
+        window.release = () => {
+          try { root.unmount(); }
+          finally { consumer.abort(); }
+        };
+      } catch (error) {
+        consumer.abort();
+        throw error;
+      }
     };
   ` },
   bundle: true, write: false,

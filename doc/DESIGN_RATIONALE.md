@@ -717,7 +717,8 @@ with React. Each environment shares one VIR program across the three panels.
 The theorem has math and a declaration badge. The proof keeps its reference
 to a definition. None of these panels reads a cached HTML fragment.
 
-The test checks that the reference survives hydration. Following internal
+The test checks the theorem, math and proof with JavaScript disabled and
+verifies that the original reference survives hydration. Following internal
 links, opening nested previews and preserving code token hovers and source
 references still need site-level coverage. Check accessibility with JavaScript
 disabled before using this renderer for complete pages.

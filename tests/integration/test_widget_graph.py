@@ -248,7 +248,7 @@ def test_widget_graph(page):
     expect(panel).to_have_count(0)
 
 
-def test_statement_ssr_and_hydration(page):
+def test_statement_ssr_and_hydration(page, browser):
     """The typed statement produces usable HTML before the browser opens VIR."""
     fixture = json.loads(subprocess.check_output(
         ["node", "tests/integration/render_statement.mjs"], cwd=ROOT, text=True,
@@ -256,22 +256,27 @@ def test_statement_ssr_and_hydration(page):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    html = f'<!doctype html><meta charset="utf-8"><main>{fixture["html"]}</main>'
+    # The server output must stand on its own if the runtime never loads.
+    with browser.new_context(java_script_enabled=False) as context:
+        static = context.new_page()
+        static.set_content(html)
+        theorem = static.get_by_role("region", name="Theorem 2 zero_add", exact=True)
+        proof = static.get_by_role("region", name="Proof of Theorem 2 zero_add", exact=True)
+        expect(theorem).to_contain_text("For every natural number")
+        expect(theorem.locator("math")).to_have_count(2)
+        expect(proof).to_contain_text("Induct on the argument")
+
     # Localhost gives the VIR loader a secure context for resource checks.
-    page.route("http://localhost/", lambda route: route.fulfill(
-        body=f'<!doctype html><meta charset="utf-8"><main>{fixture["html"]}</main>',
-        content_type="text/html",
-    ))
+    page.route("http://localhost/", lambda route: route.fulfill(body=html, content_type="text/html"))
     page.goto("http://localhost/")
     # The first panel comes from the editor fixture. The remaining pair comes
     # directly from Manual traversal with the same label and different facets.
     statement = page.get_by_role("region", name="Lemma sum_even", exact=True)
     theorem = page.get_by_role("region", name="Theorem 2 zero_add", exact=True)
     proof = page.get_by_role("region", name="Proof of Theorem 2 zero_add", exact=True)
-    expect(theorem).to_contain_text("For every natural number")
-    expect(theorem.locator("math")).to_have_count(2)
     expect(theorem.locator(".decl")).to_have_text("✓ Nat.zero_add")
     expect(theorem.get_by_role("button")).to_have_count(0)
-    expect(proof).to_contain_text("Induct on the argument")
     expect(proof.locator(".decl")).to_have_count(0)
     reference = proof.locator('[data-bp-preview-label="neutral_element"]')
     expect(reference).to_have_text("neutral element")
