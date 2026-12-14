@@ -8,7 +8,7 @@ Measures the VIR-2a browser surface against a generated Blueprint site (defaulti
   - Cold `ensurePageUiMounted()` breakdown + `/vir/` resource waterfall (localhost and optional CDP `--rtt-ms`)
   - Warm interactive p50/p95 latencies (first build+open, reopen, close, row hover)
   - Repeated open/close soak check (DOM node count delta + `disposePageUi()` teardown)
-  - Optional `--decl-snippet` mode: cold/warm inline decl-snippet hover latency (DOM settled + paint) and 100-hover soak
+  - Optional `--decl-snippet` mode: manifest-filtered cold/warm Cast decl-snippet hover latency (DOM settled + animation frame) and hover soak
 
 Run via the browser test virtualenv:
   uv run --project tests/browser --frozen --extra test python scripts/bench_vir_page_ui.py --site-dir <html-multi> --decl-snippet
@@ -17,6 +17,8 @@ Run via the browser test virtualenv:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
+from dataclasses import dataclass
 import gzip
 import json
 import re
@@ -32,8 +34,6 @@ if str(PACKAGE_ROOT) not in sys.path:
 if str(BROWSER_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(BROWSER_TESTS_DIR))
 
-from conftest import serve_site  # noqa: E402
-from playwright.sync_api import sync_playwright  # noqa: E402
 from scripts.blueprint_harness_paths import canonical_test_blueprint_output_dir  # noqa: E402
 
 
@@ -245,34 +245,463 @@ DEFAULT_HOVER_SELECTORS = [
     '.bp_inline_preview_ref[data-bp-preview-id]',
 ]
 
+# Matches `declSnippetCache` bounded LRU (`maxEntries: 8`) so warm cycles stay cached.
+MAX_WARM_SNIPPET_POOL = 8
 
-def _resolve_hover_selector(page: Any, explicit_selector: str | None) -> tuple[str, int]:
-    candidates = [explicit_selector] if explicit_selector else DEFAULT_HOVER_SELECTORS
-    for sel in candidates:
-        count = page.locator(sel).count()
-        if count > 0:
-            return sel, count
-    raise RuntimeError(f"No inline/decl-snippet hover triggers matched any of: {candidates}")
+SNIPPET_CHUNK_URL_RE = re.compile(r"/snippets/([^/?#]+\.json)(?:[?#]|$)")
+
+
+@dataclass(frozen=True)
+class DeclSnippetTarget:
+    preview_key: str
+    target_kind: str
+    expected_decls: tuple[str, ...]
+    expected_chunks: tuple[str, ...]
+    dom_index: int = 0
+
+
+@dataclass(frozen=True)
+class DeclSnippetSelectionPlan:
+    selector: str
+    total_matches: int
+    eligible_match_count: int
+    targets: tuple[DeclSnippetTarget, ...]
+    skipped_counts: dict[str, int]
+
+
+def extract_snippet_chunk_name(url: str) -> str | None:
+    match = SNIPPET_CHUNK_URL_RE.search(url)
+    return match.group(1) if match else None
+
+
+def is_snippet_chunk_url(url: str) -> bool:
+    return extract_snippet_chunk_name(url) is not None
+
+
+def is_manifest_url(url: str) -> bool:
+    return "blueprint-manifest.json" in url
+
+
+def is_html_cache_url(url: str) -> bool:
+    return "blueprint-html-cache.json" in url
+
+
+def is_react_host_url(url: str) -> bool:
+    return "blueprint-react-host.mjs" in url
+
+
+def is_vir_url(url: str) -> bool:
+    return "/vir/" in url
+
+
+def load_manifest_previews(site_dir: Path) -> dict[str, dict[str, Any]]:
+    manifest_path = site_dir / "-verso-data" / "blueprint-manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError(f"Blueprint manifest not found: {manifest_path}")
+    try:
+        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Invalid JSON in {manifest_path}: {exc}") from exc
+    previews = payload.get("previews") if isinstance(payload, dict) else None
+    if not isinstance(previews, list):
+        raise RuntimeError(f"Manifest {manifest_path} is missing a 'previews' list")
+    indexed: dict[str, dict[str, Any]] = {}
+    for entry in previews:
+        if isinstance(entry, dict):
+            key = entry.get("key")
+            if isinstance(key, str) and key:
+                indexed[key] = entry
+    return indexed
+
+
+def classify_manifest_snippet_entry(
+    preview_key: str, previews: dict[str, dict[str, Any]], dom_index: int = 0
+) -> tuple[DeclSnippetTarget | None, str | None]:
+    if not preview_key:
+        return None, "missing-preview-key"
+    entry = previews.get(preview_key)
+    if entry is None:
+        return None, "missing-manifest-entry"
+    target_kind = str(entry.get("targetKind") or "unknown")
+    items = entry.get("declPopupItems")
+    if not isinstance(items, list) or len(items) == 0:
+        return None, f"{target_kind}/no-decl-popup-items"
+
+    expected_decls: list[str] = []
+    expected_chunks: list[str] = []
+    non_snippet_kinds: list[str] = []
+    for row in items:
+        if not isinstance(row, dict):
+            return None, f"{target_kind}/malformed-popup-row"
+        kind = row.get("kind")
+        if kind != "snippet":
+            non_snippet_kinds.append(str(kind))
+            continue
+        fields = row.get("fields")
+        locator = fields.get("locator") if isinstance(fields, dict) else None
+        chunk_name = locator.get("chunkName") if isinstance(locator, dict) else None
+        record_key = locator.get("recordKey") if isinstance(locator, dict) else None
+        if not (isinstance(chunk_name, str) and chunk_name and isinstance(record_key, str) and record_key):
+            return None, f"{target_kind}/invalid-snippet-locator"
+        expected_decls.append(record_key)
+        if chunk_name not in expected_chunks:
+            expected_chunks.append(chunk_name)
+
+    if non_snippet_kinds:
+        kinds_label = ",".join(sorted(set(non_snippet_kinds)))
+        return None, f"{target_kind}/non-snippet-rows({kinds_label})"
+
+    return (
+        DeclSnippetTarget(
+            preview_key=preview_key,
+            target_kind=target_kind,
+            expected_decls=tuple(expected_decls),
+            expected_chunks=tuple(expected_chunks),
+            dom_index=dom_index,
+        ),
+        None,
+    )
+
+
+def select_decl_snippet_targets(
+    selector: str,
+    dom_matches: list[dict[str, Any]],
+    previews: dict[str, dict[str, Any]],
+    *,
+    explicit: bool,
+) -> DeclSnippetSelectionPlan:
+    if explicit and not dom_matches:
+        raise RuntimeError(f"Explicit --hover-selector matched 0 elements: {selector!r}")
+
+    skipped_counts: Counter[str] = Counter()
+    rejected_samples: list[tuple[str, str]] = []
+    eligible_match_count = 0
+    # Preserve document order while preferring a visible DOM element per distinct key.
+    chosen_by_key: dict[str, tuple[DeclSnippetTarget, bool]] = {}
+
+    for fallback_idx, match in enumerate(dom_matches):
+        dom_idx = int(match.get("domIndex", fallback_idx))
+        preview_key = str(match.get("previewKey") or "").strip()
+        visible = bool(match.get("visible", True))
+        if match.get("isInlineTrigger", True):
+            target, reason = classify_manifest_snippet_entry(preview_key, previews, dom_index=dom_idx)
+        else:
+            target, reason = None, "not-inline-preview-trigger"
+        if target is None:
+            reason_label = reason or "ineligible"
+            skipped_counts[reason_label] += 1
+            if len(rejected_samples) < 5:
+                rejected_samples.append((preview_key or "<empty>", reason_label))
+            continue
+        eligible_match_count += 1
+        existing = chosen_by_key.get(preview_key)
+        if existing is None or (not existing[1] and visible):
+            chosen_by_key[preview_key] = (target, visible)
+
+    if explicit and skipped_counts:
+        sample_text = ", ".join(f"{k} ({r})" for k, r in rejected_samples)
+        raise RuntimeError(
+            f"Explicit --hover-selector {selector!r} matched non-snippet or diagnostic target(s): "
+            f"{sample_text} (skipped={dict(skipped_counts)}). "
+            "--decl-snippet requires targets whose manifest declPopupItems contain only 'snippet' rows."
+        )
+
+    visible_targets = [target for target, vis in chosen_by_key.values() if vis]
+    hidden_targets = [target for target, vis in chosen_by_key.values() if not vis]
+    targets = tuple(visible_targets + hidden_targets)
+    return DeclSnippetSelectionPlan(
+        selector=selector,
+        total_matches=len(dom_matches),
+        eligible_match_count=eligible_match_count,
+        targets=targets,
+        skipped_counts=dict(skipped_counts),
+    )
+
+
+def discover_decl_snippet_plan(
+    browser: Any,
+    page_url: str,
+    previews: dict[str, dict[str, Any]],
+    explicit_selector: str | None,
+) -> DeclSnippetSelectionPlan:
+    """Resolve eligible decl-snippet hover targets in an isolated discovery context
+    so discovery cannot load resources in the measured browser contexts."""
+    context = browser.new_context()
+    page = context.new_page()
+    try:
+        page.goto(page_url)
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+
+        candidates = [explicit_selector] if explicit_selector else DEFAULT_HOVER_SELECTORS
+        diagnostics: list[str] = []
+        for sel in candidates:
+            dom_matches = page.evaluate(
+                """(selector) => Array.from(document.querySelectorAll(selector)).map((el, idx) => {
+                    const rect = el.getBoundingClientRect();
+                    return {
+                        domIndex: idx,
+                        previewKey: (el.getAttribute('data-bp-preview-key') || '').trim(),
+                        visible: rect.width > 0 && rect.height > 0,
+                        isInlineTrigger: Boolean(el.closest('.bp_inline_preview_ref[data-bp-preview-id]')),
+                    };
+                })""",
+                sel,
+            )
+            plan = select_decl_snippet_targets(
+                sel, dom_matches, previews, explicit=explicit_selector is not None
+            )
+            if plan.targets:
+                return plan
+            diagnostics.append(
+                f"{sel!r} (matches={plan.total_matches}, skipped={plan.skipped_counts})"
+            )
+
+        raise RuntimeError(
+            "No eligible Cast decl-snippet hover triggers found on "
+            f"{page_url}; checked: {'; '.join(diagnostics)}"
+        )
+    finally:
+        context.close()
+
+
+def _url_basename(url: str) -> str:
+    return url.split("?", 1)[0].split("#", 1)[0].rsplit("/", 1)[-1]
+
+
+def summarize_cold_hover_resources(
+    resource_entries: list[dict[str, Any]],
+    t0: float,
+    hover_requests: list[str],
+    pre_hover_requests: list[str],
+) -> dict[str, Any]:
+    def span(entries: list[dict[str, Any]]) -> float:
+        if not entries:
+            return 0.0
+        return round(max(e["responseEnd"] for e in entries) - min(e["startTime"] for e in entries), 1)
+
+    # Count actual requests independently of the browser's resource timing buffer.
+    after = [e for e in resource_entries if e["startTime"] >= t0]
+    vir = [e for e in after if is_vir_url(e["name"])]
+    snippets = [e for e in after if is_snippet_chunk_url(e["name"])]
+    data = snippets + [e for e in after if is_manifest_url(e["name"]) or is_html_cache_url(e["name"])]
+    html = [_url_basename(u) for u in pre_hover_requests + hover_requests if is_html_cache_url(u)]
+    return {
+        "virResourceCount": len(vir),
+        "virFetchWallMs": span(vir),
+        "dataResourceCount": len(data),
+        "dataFetchWallMs": span(data),
+        "snippetResourceCount": len(snippets),
+        "snippetFetchWallMs": span(snippets),
+        "snippetRequests": [_url_basename(u) for u in hover_requests if is_snippet_chunk_url(u)],
+        "snippetResources": [
+            {
+                "name": _url_basename(e["name"]),
+                "startMs": round(e["startTime"] - t0, 1),
+                "endMs": round(e["responseEnd"] - t0, 1),
+                "durationMs": round(e["duration"], 1),
+                "decodedBodySize": e["decodedBodySize"],
+            }
+            for e in snippets
+        ],
+        "reactHostResourceCount": sum(is_react_host_url(e["name"]) for e in after),
+        "reactHostRequests": [_url_basename(u) for u in hover_requests if is_react_host_url(u)],
+        "htmlCacheRequestCount": len(html),
+        "htmlCacheRequests": html,
+        "staticVirRequests": sum(map(is_vir_url, pre_hover_requests)),
+        "staticSnippetRequests": sum(map(is_snippet_chunk_url, pre_hover_requests)),
+        "staticReactHostRequests": sum(map(is_react_host_url, pre_hover_requests)),
+    }
+
+
+def validate_rendered_decl_snippet_sample(
+    target: DeclSnippetTarget,
+    observation: dict[str, Any],
+    *,
+    phase: str,
+    html_cache_requests: list[str] | None = None,
+    page_errors: list[str] | None = None,
+) -> None:
+    if page_errors:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: page error(s) during decl-snippet hover: {page_errors}"
+        )
+    if html_cache_requests:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: unexpected HTML-cache fallback request(s): {html_cache_requests}"
+        )
+    if not observation.get("panelOpen") or observation.get("loading"):
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: preview panel did not settle open ({observation})"
+        )
+    diagnostics = list(observation.get("diagnosticClasses") or [])
+    if diagnostics:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: diagnostic/error markup rendered instead of snippet: {diagnostics}"
+        )
+    rendered_decls = list(observation.get("renderedDecls") or [])
+    expected_decls = list(target.expected_decls)
+    if rendered_decls != expected_decls:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: rendered declarations {rendered_decls!r} "
+            f"did not match expected {expected_decls!r}"
+        )
+    cast_tokens = int(observation.get("castTokenCount") or 0)
+    per_decl_tokens = [int(n) for n in (observation.get("tokenCountsByDecl") or [])]
+    if cast_tokens <= 0 or len(per_decl_tokens) != len(expected_decls) or any(n <= 0 for n in per_decl_tokens):
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: expected VersoCast highlighted tokens in every rendered "
+            f"declaration (total={cast_tokens}, perDecl={per_decl_tokens}); "
+            "likely static HTML fallback instead of VersoCast React render"
+        )
+
+
+def validate_cold_hover_resources(
+    target: DeclSnippetTarget,
+    resource_summary: dict[str, Any],
+    *,
+    phase: str,
+) -> None:
+    if resource_summary["staticVirRequests"] != 0:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: static page load fired "
+            f"{resource_summary['staticVirRequests']} /vir/ request(s) before hover"
+        )
+    if resource_summary["staticSnippetRequests"] != 0:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: static page load fired "
+            f"{resource_summary['staticSnippetRequests']} /snippets/ request(s) before hover"
+        )
+    if resource_summary["staticReactHostRequests"] != 0:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: static page load fired "
+            f"{resource_summary['staticReactHostRequests']} React host request(s) before hover"
+        )
+    if resource_summary["htmlCacheRequestCount"] != 0:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: cold decl-snippet hover fell back to HTML cache "
+            f"({resource_summary['htmlCacheRequests']})"
+        )
+    seen_chunks = set(resource_summary["snippetRequests"])
+    missing_chunks = [c for c in target.expected_chunks if c not in seen_chunks]
+    if missing_chunks or resource_summary["snippetResourceCount"] < len(target.expected_chunks):
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: expected /snippets/*.json resource(s) "
+            f"{list(target.expected_chunks)!r}, observed timing count="
+            f"{resource_summary['snippetResourceCount']}, requests={resource_summary['snippetRequests']!r}"
+        )
+    if resource_summary["reactHostResourceCount"] < 1:
+        raise RuntimeError(
+            f"[{phase}] {target.preview_key}: cold decl-snippet hover did not load blueprint-react-host.mjs"
+        )
+
+
+def select_warm_snippet_pool(
+    targets: list[DeclSnippetTarget] | tuple[DeclSnippetTarget, ...],
+    *,
+    max_targets: int = MAX_WARM_SNIPPET_POOL,
+    max_chunks: int = MAX_WARM_SNIPPET_POOL,
+) -> list[DeclSnippetTarget]:
+    """Select a bounded warm/soak pool whose distinct snippet chunks fit within
+    the runtime LRU cache (`maxEntries: 8`) so warm cycles do not trigger cold evictions."""
+    pool: list[DeclSnippetTarget] = []
+    seen_chunks: set[str] = set()
+    for target in targets:
+        if len(pool) >= max_targets:
+            break
+        merged = seen_chunks | set(target.expected_chunks)
+        if len(merged) > max_chunks:
+            if not pool:
+                raise RuntimeError(
+                    f"Target {target.preview_key!r} requires {len(target.expected_chunks)} distinct "
+                    f"snippet chunks, exceeding warm LRU budget of {max_chunks} chunks."
+                )
+            continue
+        pool.append(target)
+        seen_chunks = merged
+    return pool
+
+
+def find_cold_requests_in_warm_loop(urls: list[str]) -> list[str]:
+    return [
+        u
+        for u in urls
+        if is_vir_url(u)
+        or is_react_host_url(u)
+        or is_manifest_url(u)
+        or is_html_cache_url(u)
+        or is_snippet_chunk_url(u)
+    ]
+
+
+def validate_warm_loop_no_cold_requests(urls: list[str], *, phase: str = "warm") -> None:
+    leaked = find_cold_requests_in_warm_loop(urls)
+    if leaked:
+        raise RuntimeError(
+            f"[{phase}] Hover loop triggered cold network request(s) (cold cycle mixed into {phase} metrics): "
+            f"{[_url_basename(u) for u in leaked]}"
+        )
+
+
+_INSPECT_PANEL_JS = """() => {
+    const body = document.querySelector('#bp-inline-preview-panel:not([hidden]) .bp_preview_panel_body');
+    if (!body) return { panelOpen: false };
+    const loading = Boolean(body.querySelector('[data-bp-preview-message="loading"]'));
+    const declEls = Array.from(body.querySelectorAll('.declaration.decl[data-decl]'));
+    const renderedDecls = declEls.map(el => el.getAttribute('data-decl') || '');
+    const tokenCountsByDecl = declEls.map(el => el.querySelectorAll('[data-verso-token="true"]').length);
+    const castTokenCount = tokenCountsByDecl.reduce((total, count) => total + count, 0);
+    const diagnosticSelectors = [
+        '.bp_external_decl_missing',
+        '.bp_external_decl_error',
+        '.bp_external_decl_render_error',
+        '.bp_preview_message[data-bp-preview-message="error"]',
+        '.bp_html_cache_preview_notice',
+    ];
+    const diagnosticClasses = diagnosticSelectors.filter(sel => Boolean(body.querySelector(sel)));
+    return {
+        panelOpen: true,
+        loading,
+        renderedDecls,
+        tokenCountsByDecl,
+        castTokenCount,
+        diagnosticClasses,
+    };
+}"""
 
 
 def measure_decl_snippet_cold_hover(
-    browser: Any, page_url: str, explicit_selector: str | None, rtt_ms: int
+    browser: Any, page_url: str, plan: DeclSnippetSelectionPlan, rtt_ms: int
 ) -> dict[str, Any]:
+    cold_target = plan.targets[0]
     context = browser.new_context()
     page = context.new_page()
     errors: list[str] = []
+    pre_hover_requests: list[str] = []
+    hover_requests: list[str] = []
+    hover_started = False
+
+    def on_request(req: Any) -> None:
+        if hover_started:
+            hover_requests.append(req.url)
+        else:
+            pre_hover_requests.append(req.url)
+
     page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("request", on_request)
     try:
-        vir_reqs: list[str] = []
-        page.on("request", lambda req: vir_reqs.append(req.url) if "/vir/" in req.url else None)
         page.goto(page_url)
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
         page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
         page.wait_for_timeout(150)
-        static_vir_reqs = len(vir_reqs)
-        selector, trigger_count = _resolve_hover_selector(page, explicit_selector)
 
-        trigger = page.locator(selector).first
+        trigger = page.locator(plan.selector).nth(cold_target.dom_index)
+        actual_key = (trigger.get_attribute("data-bp-preview-key") or "").strip()
+        if actual_key != cold_target.preview_key:
+            raise RuntimeError(
+                f"Resolved cold trigger at index {cold_target.dom_index} had key {actual_key!r}, "
+                f"expected {cold_target.preview_key!r}"
+            )
         trigger.scroll_into_view_if_needed()
 
         if rtt_ms > 0:
@@ -289,6 +718,7 @@ def measure_decl_snippet_cold_hover(
             )
 
         t0 = page.evaluate("() => performance.now()")
+        hover_started = True
         trigger.hover()
         page.wait_for_function(
             """() => {
@@ -300,166 +730,167 @@ def measure_decl_snippet_cold_hover(
                 return (body.textContent || '').trim().length > 0 && (body.innerHTML || '').trim().length > 0;
             }"""
         )
-        metrics = page.evaluate(
-            """(t0) => {
+        raw = page.evaluate(
+            f"""() => {{
                 const t1 = performance.now();
-                const all = performance.getEntriesByType('resource');
-                const vir = all.filter(e => e.name.includes('/vir/'));
-                const virFetchWallMs = vir.length
-                    ? Math.max(...vir.map(e => e.responseEnd)) - Math.min(...vir.map(e => e.startTime))
-                    : 0;
-                const data = all.filter(
-                    e => e.startTime >= t0 && (
-                        e.name.includes('decl-snippet') ||
-                        e.name.includes('html-cache') ||
-                        e.name.includes('blueprint-manifest')
-                    )
-                );
-                const dataFetchWallMs = data.length
-                    ? Math.max(...data.map(e => e.responseEnd)) - Math.min(...data.map(e => e.startTime))
-                    : 0;
-                return {
-                    coldHoverTotalMs: +(t1 - t0).toFixed(1),
-                    virResourceCount: vir.length,
-                    virFetchWallMs: +virFetchWallMs.toFixed(1),
-                    dataResourceCount: data.length,
-                    dataFetchWallMs: +dataFetchWallMs.toFixed(1),
-                };
-            }""",
-            t0,
+                const inspect = {_INSPECT_PANEL_JS};
+                const resources = performance.getEntriesByType('resource').map(e => ({{
+                    name: e.name,
+                    startTime: e.startTime,
+                    responseEnd: e.responseEnd,
+                    duration: e.duration,
+                    decodedBodySize: e.decodedBodySize,
+                }}));
+                return {{ t1, observation: inspect(), resources }};
+            }}"""
         )
-        metrics["staticVirRequests"] = static_vir_reqs
-        metrics["rttMs"] = rtt_ms
-        metrics["selector"] = selector
-        metrics["triggerCount"] = trigger_count
-        metrics["pageErrors"] = len(errors)
+        phase = f"cold-hover(rtt={rtt_ms}ms)"
+        resource_summary = summarize_cold_hover_resources(
+            raw["resources"], float(t0), hover_requests, pre_hover_requests
+        )
+        validate_rendered_decl_snippet_sample(
+            cold_target,
+            raw["observation"],
+            phase=phase,
+            html_cache_requests=resource_summary["htmlCacheRequests"],
+            page_errors=errors,
+        )
+        validate_cold_hover_resources(cold_target, resource_summary, phase=phase)
+
+        metrics: dict[str, Any] = {
+            "coldHoverTotalMs": round(float(raw["t1"]) - float(t0), 1),
+            **resource_summary,
+            "rttMs": rtt_ms,
+            "selector": plan.selector,
+            "triggerCount": plan.total_matches,
+            "eligibleTriggerCount": plan.eligible_match_count,
+            "distinctEligibleKeys": len(plan.targets),
+            "targetKey": cold_target.preview_key,
+            "targetKind": cold_target.target_kind,
+            "expectedDecls": list(cold_target.expected_decls),
+            "renderedDecls": raw["observation"]["renderedDecls"],
+            "expectedChunks": list(cold_target.expected_chunks),
+            "castTokenCount": raw["observation"]["castTokenCount"],
+            "pageErrors": len(errors),
+        }
         return metrics
     finally:
         context.close()
 
 
 def measure_decl_snippet_warm_and_soak(
-    browser: Any, page_url: str, explicit_selector: str | None, iterations: int, soak_cycles: int
+    browser: Any,
+    page_url: str,
+    plan: DeclSnippetSelectionPlan,
+    iterations: int,
+    soak_cycles: int,
 ) -> dict[str, Any]:
+    pool_targets = select_warm_snippet_pool(plan.targets)
     context = browser.new_context()
     page = context.new_page()
     errors: list[str] = []
+    requests: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("request", lambda req: requests.append(req.url))
     try:
         page.goto(page_url)
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
         page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
-        selector, trigger_count = _resolve_hover_selector(page, explicit_selector)
-
-        raw = page.evaluate(
-            """async ({ selector, iterations, soakCycles }) => {
+        # Keep the loop in the browser so Playwright latency stays outside the measurements.
+        run = page.evaluate_handle(
+            """async ({selector, pool}) => {
                 const mod = await import('/-verso-data/Commands/page-ui-vir.mjs');
                 await mod.ensurePageUiMounted();
-                const allTriggers = Array.from(document.querySelectorAll(selector));
-                if (allTriggers.length === 0) throw new Error('No triggers found for: ' + selector);
-
-                // Deduplicate by preview key so cycles exercise distinct snippets when available.
-                const byKey = new Map();
-                for (const el of allTriggers) {
-                    const key = el.getAttribute('data-bp-preview-key') || el.getAttribute('data-bp-preview-id') || '';
-                    if (key && !byKey.has(key)) byKey.set(key, el);
-                }
-                const triggers = (byKey.size > 0 ? Array.from(byKey.values()) : allTriggers).slice(0, 8);
-
-                const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
-                const waitForSettledDom = async () => {
+                const matches = document.querySelectorAll(selector);
+                const triggers = pool.map(([index, key]) => {
+                    const el = matches[index];
+                    if (el?.dataset.bpPreviewKey !== key) throw new Error('Expected trigger ' + key);
+                    return el;
+                });
+                const inspect = """ + _INSPECT_PANEL_JS + """;
+                const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+                const waitForBody = async () => {
                     const deadline = performance.now() + 10000;
                     while (performance.now() < deadline) {
-                        const panel = document.querySelector('#bp-inline-preview-panel');
-                        if (panel && !panel.hidden) {
-                            const body = panel.querySelector('.bp_preview_panel_body');
-                            const loading = body && body.querySelector('.bp_preview_message[data-bp-preview-message="loading"]');
-                            if (body && !loading && (body.textContent || '').trim().length > 0) {
-                                return;
-                            }
+                        const body = document.querySelector('#bp-inline-preview-panel:not([hidden]) .bp_preview_panel_body');
+                        if (body?.textContent.trim() && !body.querySelector('[data-bp-preview-message="loading"]')) return;
+                        await new Promise(resolve => setTimeout(resolve, 1));
+                    }
+                    throw new Error('Timed out waiting for declaration preview');
+                };
+                return async ({count, soak}) => {
+                    await frame();
+                    const before = document.querySelectorAll('*').length;
+                    const observations = [], hoverDom = [], hovers = [], hides = [];
+                    for (let i = 0; i < count; ++i) {
+                        const trigger = triggers[i % triggers.length];
+                        const start = performance.now();
+                        trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+                        await waitForBody();
+                        hoverDom.push(performance.now() - start);
+                        if (!soak) await frame();
+                        hovers.push(performance.now() - start);
+                        observations.push(inspect());
+                        const hideStart = performance.now();
+                        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                        if (document.querySelector('#bp-inline-preview-panel:not([hidden])')) {
+                            throw new Error('Escape failed to dismiss the declaration popup');
                         }
-                        await new Promise(r => setTimeout(r, 1));
+                        hides.push(performance.now() - hideStart);
                     }
-                    throw new Error('Timed out waiting for #bp-inline-preview-panel to render');
-                };
-                const waitForSettledPanel = async () => {
-                    await waitForSettledDom();
-                    await nextFrame();
-                };
-                const dismissPanel = async () => {
-                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-                    const panel = document.querySelector('#bp-inline-preview-panel');
-                    if (panel && !panel.hidden) {
-                        mod.hidePreviewSurfacesViaVir(document);
-                    }
-                };
-
-                // Prime every trigger in the pool once so warm measurements reflect steady-state rendering.
-                for (const trig of triggers) {
-                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-                    await waitForSettledPanel();
-                    await dismissPanel();
-                }
-
-                const hoverDom = [];
-                const hovers = [];
-                const hides = [];
-                for (let i = 0; i < iterations; i++) {
-                    const trig = triggers[i % triggers.length];
-                    const t0 = performance.now();
-                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-                    await waitForSettledDom();
-                    const tDom = performance.now();
-                    await nextFrame();
-                    const t1 = performance.now();
-                    await dismissPanel();
-                    const t2 = performance.now();
-                    hoverDom.push(tDom - t0);
-                    hovers.push(t1 - t0);
-                    hides.push(t2 - t1);
-                }
-
-                await dismissPanel();
-                await nextFrame();
-                const domBefore = document.querySelectorAll('*').length;
-                for (let i = 0; i < soakCycles; i++) {
-                    const trig = triggers[i % triggers.length];
-                    trig.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-                    await waitForSettledDom();
-                    await dismissPanel();
-                }
-                await nextFrame();
-                const domAfter = document.querySelectorAll('*').length;
-                const panel = document.querySelector('#bp-inline-preview-panel');
-                const panelHiddenAfterSoak = !panel || panel.hidden;
-                mod.disposePageUi();
-
-                return {
-                    distinctTriggers: triggers.length,
-                    hoverDom,
-                    hovers,
-                    hides,
-                    soakCycles,
-                    domNodeDelta: domAfter - domBefore,
-                    panelHiddenAfterSoak,
+                    await frame();
+                    const domNodeDelta = document.querySelectorAll('*').length - before;
+                    const panelHiddenAfterSoak = !document.querySelector('#bp-inline-preview-panel:not([hidden])');
+                    if (soak) mod.disposePageUi();
+                    return { observations, hoverDom, hovers, hides, domNodeDelta, panelHiddenAfterSoak };
                 };
             }""",
-            {"selector": selector, "iterations": iterations, "soakCycles": soak_cycles},
+            {"selector": plan.selector, "pool": [(t.dom_index, t.preview_key) for t in pool_targets]},
         )
+
+        def run_phase(phase: str, count: int) -> dict[str, Any]:
+            raw = run.evaluate("(run, args) => run(args)", {"count": count, "soak": phase == "soak"})
+            if phase != "prime":
+                validate_warm_loop_no_cold_requests(requests, phase=phase)
+            fallback = [u for u in requests if is_html_cache_url(u)]
+            for index, obs in enumerate(raw["observations"]):
+                validate_rendered_decl_snippet_sample(
+                    pool_targets[index % len(pool_targets)], obs, phase=phase,
+                    html_cache_requests=fallback, page_errors=errors,
+                )
+            return raw
+
+        # Mount React and load every chunk in the bounded pool before starting the timer.
+        run_phase("prime", len(pool_targets))
+        prime_snippet_requests = [_url_basename(u) for u in requests if is_snippet_chunk_url(u)]
+        requests.clear()
+        warm_raw = run_phase("warm", iterations)
+        warm_network_count = len(find_cold_requests_in_warm_loop(requests))
+        requests.clear()
+        soak_raw = run_phase("soak", soak_cycles)
+        if not soak_raw["panelHiddenAfterSoak"]:
+            raise RuntimeError("[soak] declaration preview remained visible after dismissal")
+
         return {
-            "selector": selector,
-            "triggerCount": trigger_count,
-            "distinctTriggers": raw["distinctTriggers"],
-            "warmHoverDomP50Ms": percentile(raw["hoverDom"], 0.50),
-            "warmHoverDomP95Ms": percentile(raw["hoverDom"], 0.95),
-            "warmHoverP50Ms": percentile(raw["hovers"], 0.50),
-            "warmHoverP95Ms": percentile(raw["hovers"], 0.95),
-            "warmHideP50Ms": percentile(raw["hides"], 0.50),
-            "warmHideP95Ms": percentile(raw["hides"], 0.95),
+            "selector": plan.selector,
+            "triggerCount": plan.total_matches,
+            "eligibleTriggerCount": plan.eligible_match_count,
+            "distinctTriggers": len(pool_targets),
+            "targetKeys": [t.preview_key for t in pool_targets],
+            "primeSnippetRequests": prime_snippet_requests,
+            "warmNetworkRequests": warm_network_count,
+            "warmHoverDomP50Ms": percentile(warm_raw["hoverDom"], 0.50),
+            "warmHoverDomP95Ms": percentile(warm_raw["hoverDom"], 0.95),
+            "warmHoverP50Ms": percentile(warm_raw["hovers"], 0.50),
+            "warmHoverP95Ms": percentile(warm_raw["hovers"], 0.95),
+            "warmHideP50Ms": percentile(warm_raw["hides"], 0.50),
+            "warmHideP95Ms": percentile(warm_raw["hides"], 0.95),
             "soak": {
-                "cycles": raw["soakCycles"],
-                "domNodeDelta": raw["domNodeDelta"],
-                "panelHiddenAfterSoak": raw["panelHiddenAfterSoak"],
+                "cycles": soak_cycles,
+                "domNodeDelta": soak_raw["domNodeDelta"],
+                "panelHiddenAfterSoak": soak_raw["panelHiddenAfterSoak"],
+                "soakNetworkRequests": len(find_cold_requests_in_warm_loop(requests)),
+                "htmlCacheRequests": sum(map(is_html_cache_url, requests)),
                 "pageErrors": len(errors),
             },
         }
@@ -522,13 +953,17 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
         bds = baseline.get("declSnippet") if baseline else None
         dsc0 = ds["coldLocalhost"]
         bdsc0 = bds.get("coldLocalhost") if bds else None
-        print("=== VIR DeclSnippet / Inline Hover Benchmark ===")
+        print("=== VIR DeclSnippet Hover Benchmark ===")
         print(
-            f"Cold hover (localhost, {dsc0['triggerCount']} triggers): {dsc0['coldHoverTotalMs']} ms"
+            f"Cold hover (localhost, target={dsc0['targetKey']}, "
+            f"decls={len(dsc0['renderedDecls'])}, castTokens={dsc0['castTokenCount']}, "
+            f"eligible={dsc0['eligibleTriggerCount']}/{dsc0['triggerCount']}): "
+            f"{dsc0['coldHoverTotalMs']} ms"
             + (format_delta(dsc0["coldHoverTotalMs"], bdsc0["coldHoverTotalMs"], "ms") if bdsc0 else "")
             + f" (virFetch={dsc0['virFetchWallMs']} ms, dataFetch={dsc0['dataFetchWallMs']} ms, "
-            + f"static /vir/={dsc0['staticVirRequests']}, mount /vir/={dsc0['virResourceCount']}, "
-            + f"errors={dsc0['pageErrors']})"
+            + f"snippets={dsc0['snippetResourceCount']} {dsc0['snippetRequests']}, "
+            + f"reactHost={dsc0['reactHostResourceCount']}, htmlCache={dsc0['htmlCacheRequestCount']}, "
+            + f"static /vir/={dsc0['staticVirRequests']}, errors={dsc0['pageErrors']})"
         )
         if "coldThrottled" in ds:
             dsct = ds["coldThrottled"]
@@ -536,15 +971,17 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
             print(
                 f"Cold hover ({dsct['rttMs']}ms RTT): {dsct['coldHoverTotalMs']} ms"
                 + (format_delta(dsct["coldHoverTotalMs"], bdsct["coldHoverTotalMs"], "ms") if bdsct else "")
-                + f" (virFetch={dsct['virFetchWallMs']} ms, dataFetch={dsct['dataFetchWallMs']} ms)"
+                + f" (virFetch={dsct['virFetchWallMs']} ms, dataFetch={dsct['dataFetchWallMs']} ms, "
+                + f"snippets={dsct['snippetResourceCount']})"
             )
         dsw = ds["warm"]
         bdsw = bds.get("warm") if bds else None
         print(
-            f"Warm hover ({dsw['distinctTriggers']} distinct triggers): "
-            f"dom p50={dsw['warmHoverDomP50Ms']} ms (p95={dsw['warmHoverDomP95Ms']} ms), "
-            f"paint p50={dsw['warmHoverP50Ms']} ms (p95={dsw['warmHoverP95Ms']} ms)"
+            f"Warm hover ({dsw['distinctTriggers']} distinct snippet targets, "
+            f"warmNetReqs={dsw['warmNetworkRequests']}): "
+            f"dom p50={dsw['warmHoverDomP50Ms']} ms (p95={dsw['warmHoverDomP95Ms']} ms)"
             + (format_delta(dsw["warmHoverDomP50Ms"], bdsw["warmHoverDomP50Ms"], "ms") if bdsw and "warmHoverDomP50Ms" in bdsw else "")
+            + f", frame p50={dsw['warmHoverP50Ms']} ms (p95={dsw['warmHoverP95Ms']} ms)"
             + f", hide p50={dsw['warmHideP50Ms']} ms"
         )
         dssoak = dsw["soak"]
@@ -552,6 +989,7 @@ def print_report(result: dict[str, Any], baseline: dict[str, Any] | None) -> Non
             f"Hover soak ({dssoak['cycles']} cycles): "
             f"domNodeDelta={dssoak['domNodeDelta']}, "
             f"hiddenAfterSoak={dssoak['panelHiddenAfterSoak']}, "
+            f"htmlCache={dssoak['htmlCacheRequests']}, "
             f"errors={dssoak['pageErrors']}"
         )
 
@@ -614,8 +1052,12 @@ def main() -> int:
     parser.add_argument("--compare", type=Path, default=None, help="Compare against baseline JSON.")
     args = parser.parse_args()
 
+    from conftest import serve_site
+    from playwright.sync_api import sync_playwright
+
     site_dir = args.site_dir.resolve()
     bundle = inspect_bundle(site_dir)
+    manifest_previews = load_manifest_previews(site_dir) if args.decl_snippet else None
     with serve_site(site_dir) as base_url:
         page_url = f"{base_url}/{args.page_path.lstrip('/')}"
         with sync_playwright() as p:
@@ -634,19 +1076,30 @@ def main() -> int:
                     browser, page_url, args.chip_selector, args.iterations, args.soak
                 )
                 if args.decl_snippet:
+                    assert manifest_previews is not None
                     hover_url = f"{base_url}/{args.hover_page_path.lstrip('/')}"
+                    plan = discover_decl_snippet_plan(
+                        browser, hover_url, manifest_previews, args.hover_selector
+                    )
                     ds_result: dict[str, Any] = {
                         "pagePath": args.hover_page_path,
+                        "selection": {
+                            "selector": plan.selector,
+                            "totalMatches": plan.total_matches,
+                            "eligibleMatchCount": plan.eligible_match_count,
+                            "distinctEligibleKeys": len(plan.targets),
+                            "skippedCounts": plan.skipped_counts,
+                        },
                         "coldLocalhost": measure_decl_snippet_cold_hover(
-                            browser, hover_url, args.hover_selector, rtt_ms=0
+                            browser, hover_url, plan, rtt_ms=0
                         ),
                     }
                     if args.rtt_ms > 0:
                         ds_result["coldThrottled"] = measure_decl_snippet_cold_hover(
-                            browser, hover_url, args.hover_selector, rtt_ms=args.rtt_ms
+                            browser, hover_url, plan, rtt_ms=args.rtt_ms
                         )
                     ds_result["warm"] = measure_decl_snippet_warm_and_soak(
-                        browser, hover_url, args.hover_selector, args.hover_iterations, args.hover_soak
+                        browser, hover_url, plan, args.hover_iterations, args.hover_soak
                     )
                     result["declSnippet"] = ds_result
             finally:
