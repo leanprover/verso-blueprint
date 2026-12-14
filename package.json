@@ -25,6 +25,8 @@
     }
   },
   "scripts": {
+    "build:widget-host": "node scripts/build-widget-host.mjs",
+    "check:widget-host": "node scripts/build-widget-host.mjs --check",
     "typecheck": "tsc -p tsconfig.json",
     "build:types": "tsc -p tsconfig.types.json",
     "build:react-host": "node scripts/build-react-host.mjs",

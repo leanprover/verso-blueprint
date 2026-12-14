@@ -81,6 +81,18 @@ lean_lib VersoBlueprintVirResources where
   roots := #[`VersoBlueprintVir.Resources]
   needs := #[`+VersoBlueprintVir.Program:virResourcePack]
 
+lean_lib VersoBlueprintVirWidgetProgram where
+  srcDir := "src"
+  roots := #[
+    `VersoBlueprintVir.Widget.GraphPanel,
+    `VersoBlueprintVir.Widget.Program
+  ]
+
+lean_lib VersoBlueprintVirWidgetResources where
+  srcDir := "src"
+  roots := #[`VersoBlueprintVir.Widget.Resources]
+  needs := #[`+VersoBlueprintVir.Widget.Program:virResourcePack]
+
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"
   roots := #[
@@ -123,6 +135,7 @@ lean_lib VersoBlueprintRuntime where
     `VersoBlueprintRuntime.ManifestResolver,
     `VersoBlueprintRuntime.PopupPlacement,
     `VersoBlueprintRuntime.PopupState,
+    `VersoBlueprintRuntime.Widget,
     `VersoBlueprint.Lib.BrowserString
   ]
 

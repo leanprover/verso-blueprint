@@ -33,11 +33,6 @@ const DEFAULT_INFORMAL_MARKER = ':::theorem "widget.test.informal"';
 const DEFAULT_FORMAL_MARKER = '@[blueprint "widget.test.formal"]';
 const PANEL_NODE_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.node";
 const PANEL_GRAPH_SELECTOR = ".vbp-live-graph-panel .vbp-live-graph svg g.graph";
-const MANIFEST_REL_PATHS = [
-  join("_out", "site", "html-multi", "-verso-data", "blueprint-manifest.json"),
-  join("_out", "site", "html-single", "-verso-data", "blueprint-manifest.json"),
-];
-
 export const USAGE = `Usage:
   ./scripts/check-widget-vscode.sh [OPTIONS]
 
@@ -56,8 +51,7 @@ Options:
   --expect-jump-line N|MIN-MAX   Assert clicking --click-node moves the editor cursor to line N or [MIN, MAX]
   --expect-jump-tab FILENAME     Assert clicking --click-node opens/switches to editor tab FILENAME
   --no-check-hops                Skip clicking the k-hop neighborhood toolbar pills (1 / 2 / 3 / All)
-  --no-warnings                  Fail if any p.warning banner is rendered (even when no manifest exists on disk)
-  --allow-warnings               Do not fail on p.warning banners rendered in the Infoview
+  --allow-warnings               Allow Infoview warning banners (fail by default)
   --screenshot PATH              Save a PNG screenshot of the VS Code workbench (also attempted on failure)
   --timeout SEC                  Wall-clock seconds to wait for BlueprintGraph SVG nodes to render (default: 180)
   --extensions-dir DIR           Directory containing leanprover.lean4-* (or exact extension directory)
@@ -149,7 +143,6 @@ export function parseArgs(argv) {
     expectJumpTab: null,
     checkHops: true,
     noCheckHopsExplicit: false,
-    noWarnings: false,
     allowWarnings: false,
     screenshot: null,
     timeoutSec: 180,
@@ -205,9 +198,6 @@ export function parseArgs(argv) {
         opts.checkHops = false;
         opts.noCheckHopsExplicit = true;
         break;
-      case "--no-warnings":
-        opts.noWarnings = true;
-        break;
       case "--allow-warnings":
         opts.allowWarnings = true;
         break;
@@ -240,10 +230,6 @@ export function parseArgs(argv) {
 
   if (opts.help) return opts;
 
-  if (opts.noWarnings && opts.allowWarnings) {
-    throw new UsageError("--no-warnings and --allow-warnings cannot be combined");
-  }
-
   if (opts.interactive) {
     const forbidden = [];
     if (opts.expectNodes.length > 0) forbidden.push("--expect-node");
@@ -251,7 +237,6 @@ export function parseArgs(argv) {
     if (opts.expectJumpLine !== null) forbidden.push("--expect-jump-line");
     if (opts.expectJumpTab !== null) forbidden.push("--expect-jump-tab");
     if (opts.noCheckHopsExplicit) forbidden.push("--no-check-hops");
-    if (opts.noWarnings) forbidden.push("--no-warnings");
     if (opts.allowWarnings) forbidden.push("--allow-warnings");
     if (opts.screenshot !== null) forbidden.push("--screenshot");
     if (opts.timeoutExplicit) forbidden.push("--timeout");
@@ -1093,6 +1078,7 @@ export async function main(argv = process.argv.slice(2)) {
       infoview.eval(
         `(() => {
           const panel = document.querySelector('.vbp-live-graph-panel');
+          const busy = panel?.getAttribute('aria-busy') !== 'false';
           const nodes = [...document.querySelectorAll(${JSON.stringify(PANEL_NODE_SELECTOR)})].map(g => {
             const a = g.querySelector('a');
             const href = a ? (a.getAttribute('href') ?? a.getAttributeNS('http://www.w3.org/1999/xlink', 'href')) : null;
@@ -1105,7 +1091,7 @@ export async function main(argv = process.argv.slice(2)) {
           });
           const warnings = [...document.querySelectorAll('.vbp-live-graph-panel p.warning')].map(p => p.textContent);
           const errorTexts = [...document.querySelectorAll('.vbp-live-graph-panel p')]
-            .filter(p => !p.classList.contains('warning'))
+            .filter(p => !p.matches('.warning, .vbp-live-graph-note'))
             .map(p => p.textContent?.trim() ?? '')
             .filter(Boolean);
           const hopButtons = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].map(b => ({
@@ -1114,7 +1100,7 @@ export async function main(argv = process.argv.slice(2)) {
           }));
           const summary = panel?.querySelector('.vbp-live-graph-summary')?.textContent?.trim() ?? '';
           const gTransform = document.querySelector(${JSON.stringify(PANEL_GRAPH_SELECTOR)})?.getAttribute('transform') ?? '';
-          return { nodes, warnings, errorTexts, hopButtons, summary, gTransform };
+          return { busy, nodes, warnings, errorTexts, hopButtons, summary, gTransform };
         })()`,
         context
       );
@@ -1137,19 +1123,7 @@ export async function main(argv = process.argv.slice(2)) {
     );
 
     if (!opts.allowWarnings) {
-      const hasDiskManifest = MANIFEST_REL_PATHS.some((rel) => existsSync(join(opts.workspace, rel)));
-      if (opts.noWarnings || hasDiskManifest) {
-        assert.deepEqual(initial.warnings, [], "expected zero Infoview p.warning banners");
-      } else {
-        const unexpectedWarnings = initial.warnings.filter(
-          (w) => !w.includes("Could not load generated Blueprint data")
-        );
-        assert.deepEqual(
-          unexpectedWarnings,
-          [],
-          `expected only the missing-manifest notice when no disk manifest exists, got: ${JSON.stringify(initial.warnings)}`
-        );
-      }
+      assert.deepEqual(initial.warnings, [], "expected zero Infoview p.warning banners");
     }
 
     for (const expected of opts.expectNodes) {
@@ -1161,6 +1135,20 @@ export async function main(argv = process.argv.slice(2)) {
     }
 
     if (opts.checkHops) {
+      // A closed panel must release the Graphviz component and restore it on reopen.
+      for (const open of [false, true]) {
+        await infoview.eval("document.querySelector('.vbp-live-graph-summary').click()", context);
+        const deadline = performance.now() + 10000;
+        const expected = open ? initial.nodes.length : 0;
+        let state;
+        do {
+          await sleep(250);
+          state = await readGraphState();
+        } while ((state.busy || state.nodes.length !== expected) && performance.now() < deadline);
+        assert.equal(state.busy, false);
+        assert.equal(state.nodes.length, expected, "graph follows panel visibility");
+      }
+
       const labels = initial.hopButtons.map((b) => b.label);
       for (const pill of ["1", "2", "3", "All"]) {
         assert.ok(labels.includes(pill), `expected k-hop button '${pill}', found: ${JSON.stringify(labels)}`);
@@ -1171,8 +1159,8 @@ export async function main(argv = process.argv.slice(2)) {
       const hasExpectedNodes = (s) =>
         opts.expectNodes.every((expected) => s.nodes.some((n) => n.title.includes(expected)));
 
-      const clickHopAndWait = async (targetPill, predicate, description) => {
-        assertLauncherRunning(launcher.state, `hop '${targetPill}'`);
+      const clickControlAndWait = async (targetPill, predicate, description) => {
+        assertLauncherRunning(launcher.state, `control '${targetPill}'`);
         const clickedPill = await infoview.eval(
           `(() => {
             const btn = [...document.querySelectorAll('.vbp-live-graph-panel .vbp-live-graph-btn')].find(
@@ -1184,19 +1172,19 @@ export async function main(argv = process.argv.slice(2)) {
           })()`,
           context
         );
-        assert.ok(clickedPill, `clicked k-hop button '${targetPill}'`);
+        assert.ok(clickedPill, `clicked graph button '${targetPill}'`);
 
         let state = null;
         const pollDeadline = performance.now() + 10000;
         while (performance.now() < pollDeadline) {
-          assertLauncherRunning(launcher.state, `hop '${targetPill}' poll`);
+          assertLauncherRunning(launcher.state, `control '${targetPill}' poll`);
           await sleep(250);
           state = await readGraphState();
           const active = state.hopButtons
             .filter((b) => b.pressed === "true")
             .map((b) => b.label);
-          if (active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
-            log(`After clicking hop '${targetPill}':`, JSON.stringify({
+          if (!state.busy && active.includes(targetPill) && state.errorTexts.length === 0 && predicate(state)) {
+            log(`After clicking control '${targetPill}':`, JSON.stringify({
               nodes: state.nodes.length,
               summary: state.summary,
               active,
@@ -1205,7 +1193,7 @@ export async function main(argv = process.argv.slice(2)) {
           }
         }
         assert.fail(
-          `Hop '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
+          `Control '${targetPill}' did not satisfy '${description}' within 10s; last state: ${JSON.stringify({
             nodes: state?.nodes.length,
             titles: state?.nodes.map((n) => n.title),
             summary: state?.summary,
@@ -1215,7 +1203,16 @@ export async function main(argv = process.argv.slice(2)) {
         );
       };
 
-      await clickHopAndWait(
+      if (opts.usingDefaultFixture) {
+        // The informal theorem uses the formal one and has no dependents.
+        await clickControlAndWait("Used by ↓",
+          s => s.nodes.length === 1 && s.nodes[0].title.includes("widget.test.informal"),
+          "only the focused theorem remains");
+        await clickControlAndWait("Uses ↑", hasExpectedNodes, "prerequisite is visible");
+        await clickControlAndWait("Both", hasExpectedNodes, "both directions are visible");
+      }
+
+      await clickControlAndWait(
         "1",
         (s) =>
           opts.usingDefaultFixture
@@ -1225,7 +1222,7 @@ export async function main(argv = process.argv.slice(2)) {
           ? `rendered ${initial.nodes.length} expected fixture nodes`
           : "rendered >= 1 node"
       );
-      await clickHopAndWait(
+      await clickControlAndWait(
         "3",
         (s) =>
           opts.usingDefaultFixture
@@ -1235,7 +1232,7 @@ export async function main(argv = process.argv.slice(2)) {
           ? `rendered ${initial.nodes.length} expected fixture nodes`
           : "rendered >= 1 node"
       );
-      await clickHopAndWait(
+      await clickControlAndWait(
         "All",
         (s) =>
           (totalNodesFromSummary !== null
@@ -1245,7 +1242,7 @@ export async function main(argv = process.argv.slice(2)) {
           ? `rendered all ${totalNodesFromSummary} nodes including expected fixture nodes`
           : `rendered >= ${initial.nodes.length} nodes including expected nodes`
       );
-      await clickHopAndWait(
+      await clickControlAndWait(
         "2",
         (s) =>
           (opts.usingDefaultFixture || totalNodesFromSummary !== null

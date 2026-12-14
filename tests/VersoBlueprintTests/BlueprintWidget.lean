@@ -120,6 +120,15 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   unless Widget.findCursorLabel env nestedTree synthMap outerPos == some (Name.mkSimple "widget.outer") do
     throwError "Expected outer NodeInfo to win outside inner syntax range"
 
+  -- Verify cursor snapshot predicate: strict at interior command boundaries, inclusive at EOF
+  -- (so files without a trailing newline still resolve their final substantive snapshot).
+  unless !Widget.snapshotMatchesCursor ⟨100⟩ ⟨40⟩ ⟨40⟩ false &&
+      Widget.snapshotMatchesCursor ⟨100⟩ ⟨40⟩ ⟨80⟩ false do
+    throwError "Expected interior command boundary to skip previous snapshot and match current snapshot"
+  unless Widget.snapshotMatchesCursor ⟨100⟩ ⟨100⟩ ⟨100⟩ false &&
+      Widget.snapshotMatchesCursor ⟨100⟩ ⟨100⟩ ⟨100⟩ true do
+    throwError "Expected exact EOF without trailing newline to match the final substantive snapshot"
+
   -- Verify real `@[blueprint]` attribute elaboration emits a `Data.NodeInfo` leaf with `decl?`.
   let (_, attrTrees) ← withCapturedInfoTrees do
     let cmd ← match Parser.runParserCategory (← getEnv) `command
@@ -157,6 +166,12 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 -- Verify live source locations exist in Environment.State for both `@[blueprint]` and informal directives.
 #eval show TermElabM Unit from do
   let state := Environment.informalExt.getState (← getEnv)
+  let live ← Widget.computeGraphModel state {} (some (← Realizations.Capture.capture)) none
+    (.error (.noFileOrDirectory "blueprint-manifest.json" 2 "no such file"))
+  let view := Widget.projectGraphView live { pos := { line := 0, character := 0 } }
+  unless view.panel.shownNodes > 0 && view.panel.warnings.isEmpty &&
+      view.panel.notes.any (fun n => hasSubstr n.message "Showing live nodes only") do
+    throwError "Expected the live graph with a note when no manifest has been built"
   let formalLabel := Name.mkSimple "widget.test.formal"
   let informalLabel := Name.mkSimple "widget.test.informal"
   unless (Widget.liveSourceLocation? state formalLabel).isSome do
@@ -208,20 +223,33 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure ((merged.groupMetadata.find? (·.label == groupLabel)).map (·.title) == some "Live Group Title")
     "Live group metadata must take precedence over disk group metadata"
 
-  -- Empty live + missing manifest: quiet empty state (no warnings, no graph).
+  -- Empty live + missing manifest: quiet empty state (no warnings, no notes, no graph).
   let emptyModel ← Widget.computeGraphModel {} importedMods none none
-    (.error (IO.userError "no such file"))
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
   let emptyPayload := Widget.projectGraphView emptyModel { pos := { line := 0, character := 0 } }
-  ensure (!emptyPayload.hasNodes && emptyPayload.warnings.isEmpty && emptyPayload.dot.isEmpty)
-    s!"Empty non-Blueprint file with missing manifest must be quiet; got warnings={emptyPayload.warnings}"
+  ensure (emptyPayload.panel.shownNodes == 0 && emptyPayload.panel.warnings.isEmpty && emptyPayload.panel.notes.isEmpty && emptyPayload.dot.isEmpty)
+    s!"Empty non-Blueprint file with missing manifest must be quiet; got warnings={emptyPayload.panel.warnings}"
+
+  let disabled := ({ docVersion := 17 } : Widget.GraphView).toRpcJson
+  ensure ((disabled.getObjValAs? Nat "docVersion").toOption == some 17 &&
+      (disabled.getObjVal? "panel").toOption == some .null)
+    "An empty graph response must retain the document version and avoid loading the panel"
+
+  -- The manifest disappeared between stat and read.
+  let dummyStamp : Widget.ManifestStamp := { modified := { sec := 1, nsec := 0 }, byteSize := 42 }
+  let missingManifestModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
+    (.error (.noFileOrDirectory "_out/site/html-multi/-verso-data/blueprint-manifest.json" 2 "no such file"))
+  let missingManifestPayload := Widget.projectGraphView missingManifestModel { pos := { line := 0, character := 0 } }
+  ensure (missingManifestPayload.panel.warnings.isEmpty && missingManifestPayload.panel.notes.size == 1 &&
+      missingManifestPayload.panel.notes.any (fun n => hasSubstr n.message "Showing live nodes only"))
+    s!"Missing manifest must emit a muted note rather than a warning; got warnings={missingManifestPayload.panel.warnings}, notes={missingManifestPayload.panel.notes.size}"
 
   -- Empty live + existing unreadable manifest: must surface the error warning.
-  let dummyStamp : Widget.ManifestStamp := { modified := { sec := 1, nsec := 0 }, byteSize := 42 }
   let corruptModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.error (IO.userError "invalid JSON"))
   let corruptPayload := Widget.projectGraphView corruptModel { pos := { line := 0, character := 0 } }
-  ensure (!corruptPayload.hasNodes && corruptPayload.warnings.size == 1 &&
-      hasSubstr corruptPayload.warnings[0]! "invalid JSON")
+  ensure (corruptPayload.panel.shownNodes == 0 && corruptPayload.panel.warnings.size == 1 &&
+      hasSubstr corruptPayload.panel.warnings[0]! "invalid JSON")
     "Corrupt manifest on disk must surface an explicit warning"
 
   -- Failed live capture + valid single-graph disk manifest: degrades cleanly to disk graph + warning,
@@ -232,9 +260,9 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     (some (.error #[{ code := "capture-failed", subject := "widget.test", message := "broken source" }]))
     (some dummyStamp) (.ok (Widget.DiskGraphSnapshot.ofFile manifestFile))
   let degradedPayload := Widget.projectGraphView degradedModel { pos := { line := 0, character := 0 } }
-  ensure (degradedPayload.hasNodes && !degradedPayload.dot.isEmpty &&
+  ensure (degradedPayload.panel.shownNodes > 0 && !degradedPayload.dot.isEmpty &&
       !hasSubstr degradedPayload.dot "URL=" &&
-      degradedPayload.warnings.any (hasSubstr · "capture-failed"))
+      degradedPayload.panel.warnings.any (hasSubstr · "capture-failed"))
     "Failed live capture must degrade to disk graph (without web URL= links) with capture diagnostic warning"
 
   -- Verify `GraphModel.toDotWith` keeps links by default and omits them when `includeLinks := false`.
@@ -321,8 +349,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let zeroGraphModel ← Widget.computeGraphModel {} importedMods none (some dummyStamp)
     (.ok (Widget.DiskGraphSnapshot.ofFile zeroGraphManifest))
   let zeroGraphPayload := Widget.projectGraphView zeroGraphModel { pos := { line := 0, character := 0 } }
-  ensure (zeroGraphPayload.hasNodes && zeroGraphPayload.totalNodes == 3 && zeroGraphPayload.warnings.isEmpty)
-    s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.totalNodes}, warnings={zeroGraphPayload.warnings}"
+  ensure (zeroGraphPayload.panel.shownNodes > 0 && zeroGraphPayload.panel.totalNodes == 3 && zeroGraphPayload.panel.warnings.isEmpty)
+    s!"0-graph manifest must render derived project graph without warnings; got total={zeroGraphPayload.panel.totalNodes}, warnings={zeroGraphPayload.panel.warnings}"
 
   -- Multi-graph manifests derive the authoritative project graph from `File.toGraphModel`.
   let multiGraphWithNodes : PreviewManifest.File := {
@@ -1004,44 +1032,57 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     let v1 := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some nFocus, upstreamHops := some 1, downstreamHops := some 1
     }
-    ensure (v1.hasNodes && v1.totalNodes == 7 && v1.shownNodes == 3 && v1.locs.size == 3 && v1.focusInGraph)
-      s!"Expected 1-hop view to slice locs & nodes to 3/7; got shown={v1.shownNodes}, total={v1.totalNodes}, locs={v1.locs.size}"
+    ensure (v1.panel.totalNodes == 7 && v1.panel.shownNodes == 3 && v1.locs.size == 3 && v1.panel.focus == some "khop.focus")
+      s!"Expected 1-hop view to slice locs & nodes to 3/7; got shown={v1.panel.shownNodes}, total={v1.panel.totalNodes}, locs={v1.locs.size}"
     ensure (!hasSubstr v1.dot "khop.sibling" && !hasSubstr v1.dot "khop.isolated")
       "Expected 1-hop DOT to exclude nodes outside the neighborhood"
 
     let vUp := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some nFocus, upstreamHops := some 2, downstreamHops := some 0
     }
-    ensure (vUp.shownNodes == 3 && vUp.locs.size == 3 &&
+    ensure (vUp.panel.shownNodes == 3 && vUp.locs.size == 3 &&
         hasSubstr vUp.dot "khop.root" && !hasSubstr vUp.dot "khop.child")
-      s!"Expected upstream-only 2-hop view to contain root/hub/focus only; got shown={vUp.shownNodes}"
+      s!"Expected upstream-only 2-hop view to contain root/hub/focus only; got shown={vUp.panel.shownNodes}"
 
     let vDown := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some nFocus, upstreamHops := some 0, downstreamHops := some 1
     }
-    ensure (vDown.shownNodes == 2 && vDown.locs.size == 2 &&
+    ensure (vDown.panel.shownNodes == 2 && vDown.locs.size == 2 &&
         hasSubstr vDown.dot "khop.child" && !hasSubstr vDown.dot "khop.hub")
-      s!"Expected downstream-only 1-hop view to contain focus/child only; got shown={vDown.shownNodes}"
+      s!"Expected downstream-only 1-hop view to contain focus/child only; got shown={vDown.panel.shownNodes}"
 
     let vUnboundedReach := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some nFocus, fullGraph := false, upstreamHops := none, downstreamHops := none
     }
-    ensure (vUnboundedReach.totalNodes == 7 && vUnboundedReach.shownNodes == 5 &&
+    ensure (vUnboundedReach.panel.totalNodes == 7 && vUnboundedReach.panel.shownNodes == 5 &&
         !hasSubstr vUnboundedReach.dot "khop.isolated" && !hasSubstr vUnboundedReach.dot "khop.sibling")
-      s!"Expected unbounded directed reachability (fullGraph=false) to exclude disconnected and sibling nodes (5/7); got shown={vUnboundedReach.shownNodes}"
+      s!"Expected unbounded directed reachability (fullGraph=false) to exclude disconnected and sibling nodes (5/7); got shown={vUnboundedReach.panel.shownNodes}"
 
     let vFileFallback := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := none, upstreamHops := some 1, downstreamHops := some 1
     }
-    ensure (vFileFallback.shownNodes == 3 && !vFileFallback.focusInGraph)
-      s!"Expected focus=none with fileNodes=[focus] to seed 1-hop neighborhood (3 nodes); got {vFileFallback.shownNodes}"
+    ensure (vFileFallback.panel.shownNodes == 3 && vFileFallback.panel.focus.isNone)
+      s!"Expected focus=none with fileNodes=[focus] to seed 1-hop neighborhood (3 nodes); got {vFileFallback.panel.shownNodes}"
 
+    let quoted := `«sec:1».«thm:2»
+    let quotedView := Widget.projectGraphView {
+      model := { nodes := #[mkNode quoted "Quoted"] }
+      nodeSet := ({} : NameSet).insert quoted
+    } { pos := zeroPos, focus := some quoted }
+    ensure (quotedView.panel.focus == some "«sec:1».«thm:2»")
+      "The focus must use public label formatting without stripping part of a qualified name"
+
+    let removed := Widget.projectGraphView cachedKhop {
+      pos := zeroPos, focus := some `removed, upstreamHops := some 1, downstreamHops := some 1
+    }
+    ensure (removed.panel.focus.isNone && removed.dot == vFileFallback.dot)
+      "A removed label must fall back to file seeds without advertising the old focus"
     let vAll := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some nFocus, fullGraph := true, upstreamHops := none, downstreamHops := none
     }
-    ensure (vAll.totalNodes == 7 && vAll.shownNodes == 7 && vAll.locs.size == 7 &&
+    ensure (vAll.panel.focus.isNone && vAll.panel.totalNodes == 7 && vAll.panel.shownNodes == 7 && vAll.locs.size == 7 &&
         hasSubstr vAll.dot "khop.isolated")
-      s!"Expected fullGraph=true view to include all 7 nodes (including disconnected component); got shown={vAll.shownNodes}, locs={vAll.locs.size}"
+      s!"Expected fullGraph=true view to include all 7 nodes (including disconnected component); got shown={vAll.panel.shownNodes}, locs={vAll.locs.size}"
 
     -- Verify `GraphNode.displayLabel` uses readable `Label.publicString` on fallback (`none`)
     -- while preserving explicit authored display labels verbatim.
@@ -1195,5 +1236,24 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
       IO.Process.setCurrentDir origCwd
       Lean.searchPathRef.set savedSearchPath
   pure ()
+
+-- Check that the manifest and the program served by the editor describe the same resources.
+#eval show IO Unit from do
+  let manifest ← match Widget.embeddedVirWidgetManifest () with
+    | .ok m => pure m
+    | .error err => throw (IO.userError s!"embeddedVirWidgetManifest failed: {err}")
+  ensure (manifest.runtimeContentId.length == 64 && manifest.programContentId.length == 64)
+    s!"Expected 64-char SHA-256 contentIds, got runtime={manifest.runtimeContentId} program={manifest.programContentId}"
+
+  let bundle ← match Widget.buildEmbeddedVirWidgetBundle () with
+    | .ok b => pure b
+    | .error err => throw (IO.userError s!"buildEmbeddedVirWidgetBundle failed: {err}")
+  ensure (bundle.runtimeContentId == manifest.runtimeContentId &&
+      bundle.programContentId == manifest.programContentId)
+    "Expected VirWidgetBundle contentIds to match VirWidgetManifest"
+  ensure (!bundle.wasmBase64.isEmpty && !bundle.irPackagesBase64.isEmpty)
+    "Expected non-empty embedded WASM and IR package payloads"
+  ensure (bundle.runtimeDescriptor.getObj?.isOk)
+    "Expected a structured runtime descriptor"
 
 end Verso.VersoBlueprintTests.BlueprintWidget
