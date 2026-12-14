@@ -22,13 +22,16 @@ def manifest_entries(server):
 def assert_rendered_previews(page, keys, expected_text):
     rendered = page.evaluate(
         """async (keys) => {
-          const { createPreview } = await import("/-verso-data/api/preview.mjs");
-          const api = createPreview();
+          const { blueprintPageRuntime } = await import("/-verso-data/blueprint-page-runtime.mjs");
+          const { resolveBlueprintPreview, renderHtmlInto } = await import(
+            "/-verso-data/Commands/preview-runtime-render.mjs"
+          );
           const results = [];
           for (const key of keys) {
             const host = document.createElement("div");
             document.body.appendChild(host);
-            const result = await api.renderPreviewInto(host, key);
+            const result = await resolveBlueprintPreview(key, blueprintPageRuntime);
+            renderHtmlInto(host, result.html, blueprintPageRuntime);
             results.push({ ok: result.ok, text: host.textContent });
           }
           return results;

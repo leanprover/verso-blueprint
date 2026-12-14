@@ -1,5 +1,4 @@
-import { createPreview } from "verso-blueprint";
-import type { BlueprintSourceSpan } from "verso-blueprint/types";
+import type { BlueprintSourceSpan } from "../../src/VersoBlueprint/blueprint-api-types.mjs";
 
 // Source-native identity does not require a page, text file, or PDF.
 const pageLessSpan: BlueprintSourceSpan = {
@@ -10,8 +9,7 @@ const pageLessSpan: BlueprintSourceSpan = {
   pdf: null,
 };
 
-const preview = createPreview();
-const entry = await preview.loadManifestEntry("sourced--statement", undefined);
+declare const entry: import("../../src/VersoBlueprint/blueprint-api-types.mjs").BlueprintManifestEntry | null;
 for (const source of entry?.sources ?? []) {
   for (const span of source.spans) {
     const identity: (string | null)[] = [span.page, span.anchor, span.citation];

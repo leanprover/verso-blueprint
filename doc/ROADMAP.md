@@ -74,13 +74,13 @@ Work:
    callers, traversal preview enumeration, and finished manifest entry queries
    go through shared helpers; `PreviewSource` owns statement/proof selection,
    traversal store helpers own whole-domain decoding, and
-   `PreviewManifest.File` owns client-facing manifest filters and label lookup
-2. keep persisted and traversal preview bodies in the same typed Manual block
+   `PreviewManifest.File` owns the internal manifest filters and label lookup
+2. move persisted and traversal preview bodies to the same typed Manual block
    representation, with each phase deciding which body it can display
 3. keep preview labels and titles on the canonical manifest-backed path; new
    renderers should consume resolved manifest titles instead of mixing raw
    labels, source labels, and local fallbacks
-4. keep graph, summary, relation-panel, Slides, custom-client, and
+4. keep graph, summary, relation-panel, Slides, and
    inline-reference behavior on shared browser helpers where the interaction
    model is genuinely shared; the current surfaces, descriptors, trigger
    binding, dismissal, popover, slide cleanup, and resize/scroll lifecycles
@@ -92,63 +92,23 @@ Work:
 6. remove remaining browser timing workarounds only after targeted browser tests
    prove the replacement path; panel lifecycle workarounds should stay behind
    runtime helpers rather than feature-local listeners
-7. continue splitting the large preview runtime only along the component-like boundaries now
-   encoded in its API tiers: data/cache lookup, fragment rendering and
-   hydration, template descriptors, preview surface state, lifecycle binding,
-   and readiness/debug hooks. Each split should keep the generated ESM
-   `createPreview()` API, generated page runtime, and slide runtime working, then
-   move private helpers in this order:
-   - readiness/bootstrap and render API installation
-     (landed as the current `Commands/preview-runtime-api.mjs` API chunk)
-   - manifest/cache loading, status, and entry lookup
-     (landed as `Commands/preview-runtime-data.mjs`, emitted as ESM for Manual
-     pages and slide decks)
-   - generated-data URL and preview-key primitives shared by generated page
-     runtime and ESM clients
-     (landed as `blueprint-preview-core.mjs`, shared by the generated page
-     runtime and public ESM APIs; runtime stores
-     still live in `Commands/preview-runtime-data.mjs`)
-   - fragment and canonical-node resolution plus diagnostic rendering
-     (landed as `Commands/preview-runtime-render.mjs`, emitted as ESM for
-     Manual pages and slide decks)
-   - hydration registry and math/feature hydrator dispatch
-     (landed as `Commands/preview-runtime-hydration.mjs`, emitted as ESM for
-     Manual pages and slide decks)
-   - template descriptor binding for Lean-emitted preview triggers
-     (landed as `Commands/preview-runtime-template.mjs`)
-   - preview surface state, slots, and content updates
-     (landed as `Commands/preview-runtime-surface.mjs`)
-   - lifecycle binding for trigger events, dismissal, pointer checks,
-     repositioning, and keep-open checks
-     (landed as `Commands/preview-runtime-lifecycle.mjs`)
-   - debug hooks used by tests and local inspection
-     (landed as `Commands/preview-runtime-base.mjs`)
-   - graph runtime utilities such as option normalization, canvas sizing,
-     graph block state, script loading, and graph-specific panel positioning
-     (landed as `Commands/graph-runtime-core.mjs`, imported by the Manual page
-     runtime, emitted for `api/graph.mjs`, and retained by the classic slide
-     adapter where needed)
-   - graph rendering orchestration, variant selection, and graph UI event
-     binding
-     (landed as `Commands/graph.mjs`, imported by the Manual page runtime,
-     emitted for `api/graph.mjs`, and retained by the classic slide adapter)
-8. deduplicate the public JSDoc API object typedefs once the documentation and
-   declaration toolchain can express typedef composition cleanly. Today
-   `BlueprintPreviewApi` repeats the data API methods from `BlueprintDataApi`:
-   TypeScript accepts intersection typedefs, but JSDoc/Docdash rejects `&`,
-   while JSDoc-native `@augments` on a typedef is rejected by TypeScript. Keep
-   the public type list contract-backed, generate the JSDoc linker data from
-   it, and keep generated declaration/docs checks in CI so this explicit
-   duplication does not silently drift or collapse to broad types.
+7. replace the rendered-fragment file with typed Lean content. Preserve
+   bodyless entries, ordered code panels, occurrence-specific presentation,
+   source metadata and hover data. Consume the same content in VIR and
+   native grafts. Retire the HTML file and its readers, writers and checks
+   together once all consumers have moved.
+8. extend the working widget SSR and hydration test to one complete Blueprint
+   block, using the same Cast component on the server and in the browser. Check readable HTML without
+   JavaScript, stable links and identifiers, math, declaration hovers and
+   hydration. Compare build time, bytes and first interaction with today's
+   output before extending this to pages and slides. See the
+   [rendering plan](./DESIGN_RATIONALE.md#shared-rendering-plan).
 9. after the source metadata API stabilizes, expand the compact generated
    source previews into fuller VBP-rendered review interfaces that consume
    manifest `sourceDocuments` and `entry.sources`; keep PDF viewers, text
-   excerpts, and crop overlays out of the browser API contract
-10. keep the landed source metadata resolver on the data-layer path:
-   `api/preview.mjs` delegates source-provenance lookup through the same data API
-   primitive as `api/data.mjs`, so preview-key/manifest-entry input
-   normalization, missing-entry reasons, source-document joins, and source-ref
-   normalization semantics have one runtime owner.
+   excerpts, and crop overlays separate from source selection
+10. keep source metadata selection in Lean and retain a single browser path
+    for joining source references with documents in the preview client.
 11. keep the landed runtime-side semantic-only preview handling aligned with
    generated-data finalization. Generated JSON clears traversal preview
    candidates that lack cache bodies. Preview-enabled HTML generation now

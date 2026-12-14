@@ -3,42 +3,15 @@
   "version": "0.0.0-private",
   "private": true,
   "type": "module",
-  "main": "./src/VersoBlueprint/blueprint-preview-api.mjs",
-  "module": "./src/VersoBlueprint/blueprint-preview-api.mjs",
-  "types": "./dist/types/src/VersoBlueprint/blueprint-preview-api.d.mts",
-  "exports": {
-    ".": {
-      "types": "./dist/types/src/VersoBlueprint/blueprint-preview-api.d.mts",
-      "import": "./src/VersoBlueprint/blueprint-preview-api.mjs"
-    },
-    "./data": {
-      "types": "./dist/types/src/VersoBlueprint/blueprint-data-api.d.mts",
-      "import": "./src/VersoBlueprint/blueprint-data-api.mjs"
-    },
-    "./graph": {
-      "types": "./dist/types/src/VersoBlueprint/blueprint-graph-api.d.mts",
-      "import": "./src/VersoBlueprint/blueprint-graph-api.mjs"
-    },
-    "./types": {
-      "types": "./dist/types/src/VersoBlueprint/blueprint-api-types.d.mts",
-      "import": "./src/VersoBlueprint/blueprint-api-types.mjs"
-    }
-  },
   "scripts": {
     "build:widget-host": "node scripts/build-widget-host.mjs",
     "check:widget-host": "node scripts/build-widget-host.mjs --check",
     "typecheck": "tsc -p tsconfig.json",
-    "build:types": "tsc -p tsconfig.types.json",
     "build:react-host": "node scripts/build-react-host.mjs",
-    "check:react-host": "node scripts/build-react-host.mjs --check",
-    "docs": "node scripts/generate-jsdoc-type-names.mjs && rm -rf _out/jsdoc-api && jsdoc -c jsdoc.json",
-    "check:docs": "node scripts/generate-jsdoc-type-names.mjs --check && node scripts/check-js-api-docs.mjs",
-    "check:types": "node scripts/check-js-api-types.mjs && tsc -p tests/types/tsconfig.json"
+    "check:react-host": "node scripts/build-react-host.mjs --check"
   },
   "devDependencies": {
-    "docdash": "^2.0.2",
     "esbuild": "^0.28.2",
-    "jsdoc": "^4.0.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^6.0.3"

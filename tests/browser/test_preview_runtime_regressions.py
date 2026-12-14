@@ -12,7 +12,17 @@ from support import (
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
-from tests.preview_runtime_api import runtime_api_methods
+
+
+def preview_store_script(body: str) -> str:
+    return blueprint_render_api_script("""
+        const { createBlueprintDataApi } = await import(
+            new URL("-verso-data/Commands/preview-runtime-data.mjs", document.baseURI).href
+        );
+        const { resolveBlueprintPreview } = await import(
+            new URL("-verso-data/Commands/preview-runtime-render.mjs", document.baseURI).href
+        );
+    """ + body)
 
 
 def require_box(locator: Locator):
@@ -415,7 +425,7 @@ class TestPreviewRuntimeRegressions:
         # This intentionally uses the low-level status API: the regression is
         # about lazy cache fetch timing, not custom rendering.
         status = page.evaluate(
-            blueprint_render_api_script("return api.readHtmlCacheStatus();")
+            blueprint_render_api_script("return api.dataApi.readHtmlCacheStatus();")
         )
         assert attempts["count"] == 0
         assert status["state"] == "idle"
@@ -426,11 +436,11 @@ class TestPreviewRuntimeRegressions:
             blueprint_render_api_script(
                 """
                 const deadline = Date.now() + 10000;
-                while (api.readHtmlCacheStatus().state !== "ready") {
+                while (api.dataApi.readHtmlCacheStatus().state !== "ready") {
                     if (Date.now() > deadline) {
                         throw new Error(
                             "Timed out waiting for HTML cache ready: " +
-                            JSON.stringify(api.readHtmlCacheStatus())
+                            JSON.stringify(api.dataApi.readHtmlCacheStatus())
                         );
                     }
                     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -456,8 +466,8 @@ class TestPreviewRuntimeRegressions:
         status = page.evaluate(
             blueprint_render_api_script(
                 """
-                await api.loadHtmlCacheEntry("used_source--statement");
-                return api.readHtmlCacheStatus();
+                await api.dataApi.loadHtmlCacheEntry("used_source--statement");
+                return api.dataApi.readHtmlCacheStatus();
                 """
             )
         )
@@ -752,10 +762,10 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Preview-Relationships/")
 
         previews = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const statement = await api.resolvePreview("preview_facets--statement");
-                const proof = await api.resolvePreview("preview_facets--proof");
+                const statement = await resolveBlueprintPreview("preview_facets--statement", api);
+                const proof = await resolveBlueprintPreview("preview_facets--proof", api);
                 return {
                     statement: {
                         ok: statement.ok,
@@ -804,10 +814,8 @@ class TestPreviewRuntimeRegressions:
         page.goto(f"{server}/Preview-Relationships/")
 
         previews = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
-                const data = createPreviewData();
                 function resolutionSnapshot(result) {
                     const snapshot = {
                         ok: result.ok,
@@ -823,15 +831,13 @@ class TestPreviewRuntimeRegressions:
                     return snapshot;
                 }
                 return {
-                    labelStatement: resolutionSnapshot(await api.resolveLabel("preview_facets")),
-                    labelProof: resolutionSnapshot(await api.resolveLabel("preview_facets", { facet: "proof" })),
-                    missingLabel: resolutionSnapshot(await api.resolveLabel("missing_preview_runtime_label")),
-                    declaration: resolutionSnapshot(await api.resolveDeclaration("Nat.add")),
+                    labelStatement: resolutionSnapshot(await api.dataApi.resolveLabel("preview_facets")),
+                    labelProof: resolutionSnapshot(await api.dataApi.resolveLabel("preview_facets", { facet: "proof" })),
+                    missingLabel: resolutionSnapshot(await api.dataApi.resolveLabel("missing_preview_runtime_label")),
+                    declaration: resolutionSnapshot(await api.dataApi.resolveDeclaration("Nat.add")),
                     missingDeclaration: resolutionSnapshot(
-                        await api.resolveDeclaration("Missing.Declaration.For.Runtime")
+                        await api.dataApi.resolveDeclaration("Missing.Declaration.For.Runtime")
                     ),
-                    dataLabelStatement: resolutionSnapshot(await data.resolveLabel("preview_facets")),
-                    dataDeclaration: resolutionSnapshot(await data.resolveDeclaration("Nat.add"))
                 };
                 """
             )
@@ -870,551 +876,18 @@ class TestPreviewRuntimeRegressions:
             "Informal.LeanCodePreview.Missing.Declaration.For.Runtime"
         )
         assert_source_location_error(previews["missingDeclaration"], "declaration entry missing")
-        assert previews["dataLabelStatement"]["ok"]
-        assert previews["dataLabelStatement"]["key"] == "preview_facets--statement"
-        assert_source_location_path(previews["dataLabelStatement"], "PreviewRelationships.lean")
-        assert previews["dataDeclaration"]["ok"]
-        assert previews["dataDeclaration"]["key"] == "Informal.LeanCodePreview.Nat.add"
-        assert_source_location_path(previews["dataDeclaration"], "Init/Prelude.lean")
 
         assert_no_runtime_errors(errors)
 
-    def test_standalone_render_client_uses_public_render_api(
+    def test_preview_store_requires_manifest_source_location(
         self, server: str, page: Page
     ):
-        errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
-
-        client = page.locator("#custom-render-client-example").first
-        expect(client).to_have_attribute("data-bp-custom-client-status", "ready")
-        expect(client.locator("[data-bp-custom-client-example]")).to_have_count(10)
-        preview_module_card = client.locator("[data-bp-preview-module-example]").first
-        expect(preview_module_card).to_have_attribute("data-bp-preview-module-ok", "true")
-        expect(preview_module_card).to_have_attribute(
-            "data-bp-preview-module-render-api", "true"
-        )
-        expect(preview_module_card).to_have_attribute(
-            "data-bp-preview-module-key", "preview_facets--statement"
-        )
-        expect(preview_module_card).to_have_attribute(
-            "data-bp-preview-module-entry-count", re.compile(r"^[1-9][0-9]*$")
-        )
-        expect(
-            preview_module_card.locator("[data-bp-preview-module-body]").first
-        ).to_contain_text("Statement facet marker")
-        standalone_module = page.evaluate(
-            """
-            async () => {
-                const hadOwnNamespace = Object.prototype.hasOwnProperty.call(
-                    window,
-                    "VersoBlueprint"
-                );
-                const previousNamespace = window.VersoBlueprint;
-                try {
-                    delete window.VersoBlueprint;
-                    const preview = await import(
-                        "../-verso-data/blueprint-preview-api.mjs?standalone-no-window=" +
-                          Date.now()
-                    );
-                    const api = preview.createPreview({
-                        bindTemplatePreviews: false,
-                        inheritPageHydrators: false,
-                        hydrators: {
-                            constructorOption(root, context) {
-                                root.dataset.bpConstructorHydrator =
-                                  context && context.name ? context.name : "missing";
-                            }
-                        }
-                    });
-                    const host = document.createElement("section");
-                    document.body.appendChild(host);
-                    const key = api.previewKey("preview_facets", "statement");
-                    const result = await api.renderPreviewInto(
-                        host,
-                        key,
-                        { renderMath: false }
-                    );
-                    const callHost = document.createElement("section");
-                    document.body.appendChild(callHost);
-                    const callResult = await api.renderPreviewInto(
-                        callHost,
-                        key,
-                        {
-                            renderMath: false,
-                            hydrators: [
-                                function (root, context) {
-                                    root.dataset.bpCallHydrator =
-                                      context && context.source ? context.source : "missing";
-                                }
-                            ]
-                        }
-                    );
-                    const customCalls = [];
-                    const unavailableSourceLocation = {
-                        ok: false,
-                        location: null,
-                        error: "source location unavailable"
-                    };
-                    const customFetchJson = function (url) {
-                        customCalls.push(url);
-                        if (url.endsWith("blueprint-manifest.json")) {
-                            return Promise.resolve({
-                                previews: [
-                                    {
-                                        key: "custom_loader--statement",
-                                        label: "custom_loader",
-                                        facet: "statement",
-                                        title: "Custom loader",
-                                        sourceLocation: unavailableSourceLocation
-                                    }
-                                ],
-                                nodes: [],
-                                groups: []
-                            });
-                        }
-                        if (url.endsWith("blueprint-html-cache.json")) {
-                            return Promise.resolve({
-                                entries: [
-                                    {
-                                        key: "custom_loader--statement",
-                                        html: "<p>Custom loader body</p>"
-                                    }
-                                ]
-                            });
-                        }
-                        throw new Error("Unexpected custom loader URL: " + url);
-                    };
-                    const customApi = preview.createPreview({
-                        bindTemplatePreviews: false,
-                        dataBaseUrl:
-                          "https://example.invalid/html-multi/-verso-data/api/preview.mjs",
-                        fetchJson: customFetchJson
-                    });
-                    const customHost = document.createElement("section");
-                    document.body.appendChild(customHost);
-                    const customResult = await customApi.renderPreviewInto(
-                        customHost,
-                        "custom_loader--statement",
-                        { hydrate: false, renderMath: false }
-                    );
-                    const afterCustomHost = document.createElement("section");
-                    document.body.appendChild(afterCustomHost);
-                    const afterCustomResult = await api.renderPreviewInto(
-                        afterCustomHost,
-                        key,
-                        { renderMath: false }
-                    );
-                    const hasWindowNamespace = Object.prototype.hasOwnProperty.call(
-                        window,
-                        "VersoBlueprint"
-                    );
-                    const text = host.textContent || "";
-                    const callText = callHost.textContent || "";
-                    const customText = customHost.textContent || "";
-                    const afterCustomText = afterCustomHost.textContent || "";
-                    const constructorHydrator = host.dataset.bpConstructorHydrator || "";
-                    const callConstructorHydrator =
-                      callHost.dataset.bpConstructorHydrator || "";
-                    const callHydrator = callHost.dataset.bpCallHydrator || "";
-                    host.remove();
-                    callHost.remove();
-                    customHost.remove();
-                    afterCustomHost.remove();
-                    return {
-                        ok: result.ok,
-                        key: result.key,
-                        text: text,
-                        callOk: callResult.ok,
-                        callText: callText,
-                        customOk: customResult.ok,
-                        customText: customText,
-                        customCalls: customCalls,
-                        afterCustomOk: afterCustomResult.ok,
-                        afterCustomText: afterCustomText,
-                        constructorHydrator: constructorHydrator,
-                        callConstructorHydrator: callConstructorHydrator,
-                        callHydrator: callHydrator,
-                        hasWindowNamespace: hasWindowNamespace
-                    };
-                } finally {
-                    if (hadOwnNamespace) {
-                        window.VersoBlueprint = previousNamespace;
-                    } else {
-                        delete window.VersoBlueprint;
-                    }
-                }
-            }
-            """
-        )
-        assert standalone_module["ok"]
-        assert standalone_module["key"] == "preview_facets--statement"
-        assert "Statement facet marker" in standalone_module["text"]
-        assert standalone_module["callOk"]
-        assert "Statement facet marker" in standalone_module["callText"]
-        assert standalone_module["customOk"]
-        assert "Custom loader body" in standalone_module["customText"]
-        assert standalone_module["afterCustomOk"]
-        assert "Statement facet marker" in standalone_module["afterCustomText"]
-        assert any(
-            call.endswith("blueprint-manifest.json")
-            for call in standalone_module["customCalls"]
-        )
-        assert any(
-            call.endswith("blueprint-html-cache.json")
-            for call in standalone_module["customCalls"]
-        )
-        assert standalone_module["constructorHydrator"] == "constructorOption"
-        assert standalone_module["callConstructorHydrator"] == ""
-        assert standalone_module["callHydrator"] == "options"
-        assert not standalone_module["hasWindowNamespace"]
-        graph_card = client.locator("[data-bp-custom-client-graph]").first
-        expect(graph_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Graph manifest data"
-        )
-        expect(graph_card).to_have_attribute("data-bp-graph-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-key", re.compile(r"^graph:#<"))
-        expect(graph_card).to_have_attribute("data-bp-graph-module-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-key", re.compile(r"^graph:#<"))
-        with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
-            graphs = json.load(response)["graphs"]
-        assert len(graphs) == 1
-        graph = graphs[0]
-        assert graph["nodes"] and graph["edges"] and graph["groups"]
-        # The generator captures all project imports, including chapters after
-        # this client was compiled. Match that model, not a chapter-local count.
-        for field in ("node", "edge", "group"):
-            expect(graph_card).to_have_attribute(
-                f"data-bp-graph-{field}-count", str(len(graph[f"{field}s"]))
-            )
-        expect(graph_card.locator("[data-bp-custom-client-graph-summary]").first).to_contain_text(
-            f"Nodes {len(graph['nodes'])}"
-        )
-        used_target_link = graph_card.locator('[data-bp-graph-node-label="used_target"]').first
-        expect(used_target_link).to_have_text(re.compile(r"Definition"))
-        expect(used_target_link).to_have_attribute(
-            "href", re.compile(r"Preview-Relationships/#--informal-preview-used_target--statement")
-        )
-        expect(page.locator("body")).not_to_contain_text(
-            "end PreviewRuntimeShowcase.Chapters.CustomRenderClient"
-        )
-
-        fragment_card = client.locator('[data-bp-custom-client-body="statement"]').locator(
-            "xpath=ancestor::article[1]"
-        ).first
-        expect(fragment_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Body fragment"
-        )
-        expect(fragment_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(fragment_card).to_have_attribute("data-bp-canonical-preview", "false")
-        expect(fragment_card).to_have_attribute(
-            "data-bp-preview-key", "preview_facets--statement"
-        )
-        expect(fragment_card).to_have_attribute("data-bp-manifest-label", "preview_facets")
-        expect(fragment_card).to_have_attribute("data-bp-manifest-facet", "statement")
-        statement_header = fragment_card.locator(
-            "[data-bp-custom-client-preview-header]"
-        ).first
-        expect(statement_header).to_contain_text("Theorem")
-        expect(statement_header).to_contain_text("facet statement")
-        expect(statement_header).to_contain_text("preview_facets--statement")
-        expect(statement_header.locator(".bp_custom_render_client_preview_title").first).to_have_attribute(
-            "href", re.compile(r"Preview-Relationships/#--informal-preview-preview_facets--statement")
-        )
-        fragment_body = fragment_card.locator('[data-bp-custom-client-body="statement"]').first
-        expect(fragment_body).to_contain_text("Statement facet marker")
-        expect(fragment_body).not_to_contain_text("Proof facet marker")
-        expect(fragment_body.locator(".bp_wrapper")).to_have_count(0)
-
-        native_node_card = client.locator(
-            '[data-bp-custom-client-body="label-native"]'
-        ).locator("xpath=ancestor::article[1]").first
-        expect(
-            native_node_card.locator("[data-bp-custom-client-title]").first
-        ).to_have_text("Label native preview")
-        expect(native_node_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(native_node_card).to_have_attribute("data-bp-render-mode", "native")
-        expect(native_node_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(native_node_card).to_have_attribute(
-            "data-bp-preview-key", "preview_facets--statement"
-        )
-        native_node_body = native_node_card.locator(
-            '[data-bp-custom-client-body="label-native"]'
-        ).first
-        expect(native_node_body.locator(".bp_wrapper").first).to_have_attribute(
-            "title", "preview_facets"
-        )
-        expect(native_node_body.locator(".bp_heading").first).to_contain_text("Theorem")
-        expect(native_node_body).to_contain_text("Statement facet marker")
-        expect(native_node_body).not_to_contain_text("Proof facet marker")
-
-        canonical_statement_card = client.locator(
-            '[data-bp-custom-client-body="canonical-statement"]'
-        ).locator("xpath=ancestor::article[1]").first
-        expect(
-            canonical_statement_card.locator("[data-bp-custom-client-title]").first
-        ).to_have_text("Canonical statement")
-        expect(canonical_statement_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(canonical_statement_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(
-            canonical_statement_card.locator("[data-bp-custom-client-summary]").first
-        ).to_be_hidden()
-        canonical_statement_body = canonical_statement_card.locator(
-            '[data-bp-custom-client-body="canonical-statement"]'
-        ).first
-        expect(canonical_statement_body.locator(".bp_wrapper").first).to_have_attribute(
-            "title", "preview_facets"
-        )
-        expect(canonical_statement_body.locator(".bp_heading").first).to_contain_text("Theorem")
-        expect(canonical_statement_body).to_contain_text("Statement facet marker")
-        expect(canonical_statement_body).not_to_contain_text("Proof facet marker")
-
-        proof_card = client.locator('[data-bp-preview-label="preview_facets"][data-bp-preview-facet="proof"]').first
-        expect(proof_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Canonical proof"
-        )
-        expect(proof_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(proof_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(proof_card.locator("[data-bp-custom-client-summary]").first).to_be_hidden()
-        expect(proof_card).to_have_attribute("data-bp-preview-key", "preview_facets--proof")
-        expect(proof_card).to_have_attribute("data-bp-manifest-label", "preview_facets")
-        expect(proof_card).to_have_attribute("data-bp-manifest-facet", "proof")
-        proof_body = proof_card.locator('[data-bp-custom-client-body="proof"]').first
-        expect(proof_body.locator(".bp_wrapper").first).to_have_attribute(
-            "title", "preview_facets"
-        )
-        expect(proof_body.locator(".bp_heading").first).to_contain_text("Proof of Theorem")
-        expect(proof_body).to_contain_text("Proof facet marker")
-        expect(proof_body).not_to_contain_text("Statement facet marker")
-
-        used_by_card = client.locator('[data-bp-preview-label="used_target"]').first
-        expect(used_by_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Used-by and code"
-        )
-        expect(used_by_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(used_by_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(used_by_card).to_have_attribute("data-bp-manifest-title", re.compile(r"Definition"))
-        expect(used_by_card.locator("[data-bp-custom-client-preview-header]")).to_be_hidden()
-        expect(used_by_card.locator("[data-bp-custom-client-summary]").first).to_be_hidden()
-        used_by_body = used_by_card.locator('[data-bp-custom-client-body="used-target"]').first
-        expect(used_by_body.locator(".bp_wrapper").first).to_have_attribute("title", "used_target")
-        expect(used_by_body.locator(".bp_extra_slot_used_by")).to_have_count(1)
-        expect(used_by_body.locator(".bp_extra_slot_code")).to_have_count(1)
-        expect(used_by_body).to_contain_text(
-            "Target statement with associated Lean code"
-        )
-
-        group_card = client.locator('[data-bp-preview-label="group_target"]').first
-        expect(group_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Group header data"
-        )
-        expect(group_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(group_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(group_card.locator("[data-bp-custom-client-summary]").first).to_be_hidden()
-        group_body = group_card.locator('[data-bp-custom-client-body="group-target"]').first
-        expect(group_body.locator(".bp_extra_slot_group")).to_have_count(1)
-        expect(group_body.locator(".bp_extra_slot_used_by")).to_have_count(1)
-
-        grouped_statement_card = client.locator(
-            '[data-bp-preview-label="used_grouped_proof_panel"][data-bp-preview-facet="statement"]'
-        ).first
-        expect(
-            grouped_statement_card.locator("[data-bp-custom-client-title]").first
-        ).to_have_text("Grouped theorem")
-        expect(grouped_statement_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(grouped_statement_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(
-            grouped_statement_card.locator("[data-bp-custom-client-summary]").first
-        ).to_be_hidden()
-        grouped_statement_body = grouped_statement_card.locator(
-            '[data-bp-custom-client-body="grouped-statement"]'
-        ).first
-        expect(grouped_statement_body.locator(".bp_extra_slot_group")).to_have_count(1)
-        expect(grouped_statement_body.locator(".bp_extra_slot_uses")).to_have_count(1)
-        expect(grouped_statement_body.locator(".bp_extra_slot_used_by")).to_have_count(1)
-        expect(grouped_statement_body.locator(".bp_extra_slot_code")).to_have_count(1)
-
-        external_markdown_card = client.locator(
-            '[data-bp-custom-client-body="external-markdown"]'
-        ).locator("xpath=ancestor::article[1]").first
-        expect(
-            external_markdown_card.locator("[data-bp-custom-client-title]").first
-        ).to_have_text("External Markdown fallback")
-        expect(external_markdown_card).to_have_attribute("data-bp-render-ok", "true")
-        expect(external_markdown_card).to_have_attribute("data-bp-render-mode", "external-markup")
-        expect(external_markdown_card).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(external_markdown_card).to_have_attribute(
-            "data-bp-preview-key", "custom_client_external_markdown_metadata--statement"
-        )
-        expect(external_markdown_card).to_have_attribute(
-            "data-bp-manifest-label", "custom_client_external_markdown_metadata"
-        )
-        expect(external_markdown_card).to_have_attribute("data-bp-manifest-facet", "statement")
-        expect(external_markdown_card).to_have_attribute(
-            "data-bp-external-markup-language", "markdown"
-        )
-        expect(external_markdown_card).to_have_attribute(
-            "data-bp-external-markup-slot", "original"
-        )
-        expect(
-            external_markdown_card.locator("[data-bp-custom-client-summary]").first
-        ).to_contain_text("Source refs 1")
-        external_markdown_body = external_markdown_card.locator(
-            '[data-bp-custom-client-body="external-markdown"]'
-        ).first
-        external_wrapper = external_markdown_body.locator(".bp_wrapper").first
-        expect(external_wrapper).to_have_attribute("title", "custom_client_external_markdown_metadata")
-        expect(external_wrapper.locator(".bp_heading").first).to_contain_text("Theorem")
-        expect(external_wrapper.locator(".bp_heading").first).to_contain_text("3.1")
-        expect(external_wrapper.locator(".bp_extra_slot_uses .bp_relation_chip").first).to_have_text(
-            "uses 1"
-        )
-        expect(
-            external_wrapper.locator(".bp_extra_slot_used_by .bp_relation_chip").first
-        ).to_have_text("used by 1")
-        # The rendered block's relation chips open the shared relation popup,
-        # whose single row previews the related block.
-        uses_panel = open_relation_popup(
-            page, external_wrapper.locator(".bp_extra_slot_uses .bp_relation_chip").first
-        )
-        expect(uses_panel.locator(".bp_relation_preview_label")).to_contain_text("used_target")
-        expect(uses_panel.locator(".bp_relation_preview_body")).to_contain_text(
-            "Target statement with associated Lean code."
-        )
-        page.keyboard.press("Escape")
-        expect(uses_panel).to_have_count(0)
-
-        used_by_panel = open_relation_popup(
-            page, external_wrapper.locator(".bp_extra_slot_used_by .bp_relation_chip").first
-        )
-        expect(used_by_panel.locator(".bp_relation_preview_label")).to_contain_text(
-            "custom_client_external_metadata_consumer"
-        )
-        expect(used_by_panel.locator(".bp_relation_preview_body")).to_contain_text(
-            "Consumer node that gives the Markdown fallback target a used-by relation."
-        )
-        page.keyboard.press("Escape")
-        expect(used_by_panel).to_have_count(0)
-
-        external_code_trigger = external_wrapper.locator(
-            ".bp_extra_slot_code .bp_code_summary_preview_wrap_active"
-        ).first
-        external_code_trigger.hover()
-        code_panel = page.locator(".bp_code_summary_preview_panel:not([hidden])").first
-        expect(code_panel).to_be_visible()
-        expect(code_panel.locator(".bp_preview_panel_eyebrow")).to_have_text("Lean code")
-        expect(code_panel.locator(".bp_preview_panel_title")).to_have_text("")
-        expect(code_panel.locator(".bp_preview_panel_body")).to_contain_text(
-            "No Lean declarations are associated with this block yet."
-        )
-
-        page.mouse.move(0, 0)
-        expect(code_panel).to_be_hidden(timeout=1000)
-
-        expect(external_wrapper.locator(".bp_extra_slot_code")).to_have_count(1)
-        metadata_panel = external_wrapper.locator(".bp_metadata_panel").first
-        expect(metadata_panel).to_contain_text("Effort")
-        expect(metadata_panel).to_contain_text("small")
-        expect(metadata_panel).to_contain_text("Priority")
-        expect(metadata_panel).to_contain_text("medium")
-        expect(metadata_panel).to_contain_text("Tags")
-        expect(metadata_panel).to_contain_text("external")
-        expect(metadata_panel).to_contain_text("markdown")
-        external_content = external_wrapper.locator(".bp_content").first
-        expect(external_content).to_contain_text("Markdown fallback")
-        expect(external_content.locator("h4").first).to_have_text(
-            "External Markdown with metadata"
-        )
-        expect(external_content).to_contain_text("manifest metadata")
-        expect(external_content).to_contain_text("Source markdown/original")
-
-        standalone = page.locator("#standalone-render-node-markdown-example").first
-        expect(standalone).to_have_attribute("data-bp-render-ok", "true")
-        expect(standalone).to_have_attribute("data-bp-render-mode", "external-markup")
-        expect(standalone).to_have_attribute("data-bp-canonical-preview", "true")
-        expect(standalone).to_have_attribute(
-            "data-bp-preview-key", "custom_client_external_markdown_metadata--statement"
-        )
-        expect(standalone).to_have_attribute(
-            "data-bp-manifest-label", "custom_client_external_markdown_metadata"
-        )
-        expect(standalone).to_have_attribute("data-bp-external-markup-language", "markdown")
-        standalone_target = standalone.locator("[data-bp-standalone-render-node-target]").first
-        standalone_wrapper = standalone_target.locator(".bp_wrapper").first
-        expect(standalone_wrapper).to_have_attribute(
-            "title", "custom_client_external_markdown_metadata"
-        )
-        expect(standalone_wrapper.locator(".bp_heading").first).to_contain_text("Theorem")
-        expect(standalone_wrapper.locator(".bp_extra_slot_uses .bp_relation_chip").first).to_have_text(
-            "uses 1"
-        )
-        expect(standalone_wrapper.locator(".bp_content h4").first).to_have_text(
-            "External Markdown with metadata"
-        )
-        expect(standalone_wrapper.locator(".bp_content")).to_contain_text("manifest metadata")
-
-        broken_custom_links = page.evaluate(
-            """
-            async () => {
-                const links = Array.from(
-                    document.querySelectorAll("#custom-render-client-example a[href]")
-                );
-                const broken = [];
-                for (const link of links) {
-                    const href = link.href;
-                    const url = new URL(href);
-                    if (url.origin !== location.origin) continue;
-                    const response = await fetch(url.pathname + url.search);
-                    if (!response.ok) {
-                        broken.push({ href, reason: `HTTP ${response.status}` });
-                        continue;
-                    }
-                    if (url.hash) {
-                        let doc = document;
-                        if (url.pathname !== location.pathname) {
-                            const html = await response.text();
-                            doc = new DOMParser().parseFromString(html, "text/html");
-                        }
-                        const id = decodeURIComponent(url.hash.slice(1));
-                        if (!doc.getElementById(id)) {
-                            broken.push({ href, reason: "missing anchor" });
-                        }
-                    }
-                }
-                return broken;
-            }
-            """
-        )
-        assert broken_custom_links == []
-
-        missing_card = client.locator('[data-bp-preview-label="missing_custom_client_target"]').first
-        expect(missing_card.locator("[data-bp-custom-client-title]").first).to_have_text(
-            "Missing preview diagnostic"
-        )
-        expect(missing_card).to_have_attribute("data-bp-render-ok", "false")
-        expect(missing_card).to_have_attribute("data-bp-expected-ok", "false")
-        expect(missing_card).to_have_attribute("data-bp-canonical-preview", "false")
-        expect(missing_card).to_have_attribute("data-bp-render-reason", "manifest-entry-missing")
-        expect(missing_card.locator("[data-bp-custom-client-summary]").first).to_contain_text(
-            "manifest-entry-missing"
-        )
-        missing_body = missing_card.locator('[data-bp-custom-client-body="missing"]').first
-        expect(missing_body).to_contain_text("Preview entry missing from manifest")
-        expect(missing_body).to_contain_text("missing_custom_client_target--statement")
-
-        assert_no_runtime_errors(errors)
-
-    def test_public_data_api_requires_manifest_source_location(
-        self, server: str, page: Page
-    ):
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
-                const data = createPreviewData({
+                const data = createBlueprintDataApi({
                     fetchJson(url) {
                         if (url.endsWith("blueprint-manifest.json")) {
                             return Promise.resolve({
@@ -1449,17 +922,16 @@ class TestPreviewRuntimeRegressions:
         assert result["manifestSize"] == 0
         assert "missing sourceLocation" in result["message"]
 
-    def test_public_data_api_rejects_invalid_group_catalogs(
+    def test_preview_store_rejects_invalid_group_catalogs(
         self, server: str, page: Page
     ):
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const { createPreviewData } = await import(api.dataApiModuleUrl());
                 async function loadStatus(payload) {
-                    const data = createPreviewData({
+                    const data = createBlueprintDataApi({
                         fetchJson(url) {
                             if (url.endsWith("blueprint-manifest.json")) {
                                 return Promise.resolve(payload);
@@ -1670,271 +1142,6 @@ class TestPreviewRuntimeRegressions:
             in result["invalidParent"]["message"]
         )
 
-    def test_render_node_external_markup_diagnostics(self, server: str, page: Page):
-        errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
-
-        diagnostics = page.evaluate(
-            blueprint_render_api_script(
-                """
-                const host = document.createElement("section");
-                document.body.appendChild(host);
-
-                async function run(request) {
-                    host.replaceChildren();
-                    const result = await api.renderNode(host, request);
-                    return {
-                        ok: result.ok,
-                        key: result.key || "",
-                        reason: result.reason || "",
-                        renderMode: result.renderMode || "",
-                        label: result.label || "",
-                        facet: result.facet || "",
-                        manifestLabel:
-                            result.manifestEntry && result.manifestEntry.label
-                                ? result.manifestEntry.label
-                                : "",
-                        externalMarkupLanguage:
-                            result.externalMarkup && result.externalMarkup.language
-                                ? result.externalMarkup.language
-                                : "",
-                        externalMarkupSlot:
-                            result.externalMarkup && result.externalMarkup.slot
-                                ? result.externalMarkup.slot
-                                : "",
-                        text: host.textContent || "",
-                        html: host.innerHTML || ""
-                    };
-                }
-
-                const missingEntry = await run({
-                    label: "missing_custom_client_target",
-                    externalMarkup: {
-                        prefer: [{ display: "source" }]
-                    }
-                });
-
-                const missingMarkup = await run({
-                    label: "custom_client_external_markdown",
-                    externalMarkup: {
-                        prefer: [
-                            {
-                                language: "tex",
-                                slot: "original",
-                                render: function (_payload, target) {
-                                    target.textContent = "unexpected TeX render";
-                                }
-                            }
-                        ]
-                    }
-                });
-
-                const missingRenderer = await run({
-                    label: "custom_client_external_markdown",
-                    externalMarkup: {
-                        prefer: [
-                            {
-                                language: "markdown",
-                                slot: "original"
-                            }
-                        ]
-                    }
-                });
-
-                const rendererFailed = await run({
-                    label: "custom_client_external_markdown_metadata",
-                    externalMarkup: {
-                        prefer: [
-                            {
-                                language: "markdown",
-                                slot: "original",
-                                render: function () {
-                                    throw new Error("markdown renderer exploded");
-                                }
-                            }
-                        ]
-                    }
-                });
-
-                const sourceFallback = await run({
-                    label: "custom_client_external_markdown_metadata",
-                    externalMarkup: {
-                        prefer: [
-                            {
-                                language: "tex",
-                                slot: "original",
-                                render: function (_payload, target) {
-                                    target.textContent = "unexpected TeX render";
-                                }
-                            },
-                            { display: "source" }
-                        ]
-                    }
-                });
-
-                const missingShell = await run({
-                    label: "custom_client_external_markdown",
-                    externalMarkup: {
-                        prefer: [{ display: "source" }]
-                    }
-                });
-
-                return {
-                    missingEntry,
-                    missingMarkup,
-                    missingRenderer,
-                    rendererFailed,
-                    sourceFallback,
-                    missingShell
-                };
-                """
-            )
-        )
-
-        assert diagnostics["missingEntry"]["ok"] is False
-        assert diagnostics["missingEntry"]["reason"] == "external-markup-entry-missing"
-        assert diagnostics["missingEntry"]["renderMode"] == "diagnostic"
-        assert diagnostics["missingEntry"]["label"] == "missing_custom_client_target"
-        assert "External markup entry missing" in diagnostics["missingEntry"]["text"]
-        assert "missing_custom_client_target--statement" in diagnostics["missingEntry"]["text"]
-
-        assert diagnostics["missingMarkup"]["ok"] is False
-        assert diagnostics["missingMarkup"]["reason"] == "external-markup-missing"
-        assert diagnostics["missingMarkup"]["key"] == "externalMarkup:custom_client_external_markdown"
-        assert diagnostics["missingMarkup"]["manifestLabel"] == "custom_client_external_markdown"
-        assert diagnostics["missingMarkup"]["externalMarkupLanguage"] == ""
-        assert "External markup missing" in diagnostics["missingMarkup"]["text"]
-        assert "tex / original" in diagnostics["missingMarkup"]["text"]
-
-        assert diagnostics["missingRenderer"]["ok"] is False
-        assert diagnostics["missingRenderer"]["reason"] == "external-markup-renderer-missing"
-        assert diagnostics["missingRenderer"]["externalMarkupLanguage"] == "markdown"
-        assert diagnostics["missingRenderer"]["externalMarkupSlot"] == "original"
-        assert "External markup renderer missing" in diagnostics["missingRenderer"]["text"]
-
-        assert diagnostics["rendererFailed"]["ok"] is False
-        assert diagnostics["rendererFailed"]["reason"] == "external-markup-render-failed"
-        assert diagnostics["rendererFailed"]["externalMarkupLanguage"] == "markdown"
-        assert diagnostics["rendererFailed"]["externalMarkupSlot"] == "original"
-        assert "External markup renderer failed" in diagnostics["rendererFailed"]["text"]
-        assert "markdown renderer exploded" in diagnostics["rendererFailed"]["text"]
-
-        assert diagnostics["sourceFallback"]["ok"] is True
-        assert diagnostics["sourceFallback"]["reason"] == ""
-        assert diagnostics["sourceFallback"]["renderMode"] == "external-markup"
-        assert diagnostics["sourceFallback"]["externalMarkupLanguage"] == "markdown"
-        assert diagnostics["sourceFallback"]["externalMarkupSlot"] == "original"
-        assert "Theorem" in diagnostics["sourceFallback"]["text"]
-        assert "uses 1" in diagnostics["sourceFallback"]["text"]
-        assert "# External Markdown with metadata" in diagnostics["sourceFallback"]["text"]
-        assert "unexpected TeX render" not in diagnostics["sourceFallback"]["text"]
-
-        assert diagnostics["missingShell"]["ok"] is False
-        assert diagnostics["missingShell"]["reason"] == "external-markup-node-shell-missing"
-        assert diagnostics["missingShell"]["renderMode"] == "external-markup"
-        assert diagnostics["missingShell"]["externalMarkupLanguage"] == "markdown"
-        assert "External markup node shell missing" in diagnostics["missingShell"]["text"]
-        assert "generated-page link" in diagnostics["missingShell"]["text"]
-
-        assert_no_runtime_errors(errors)
-
-    def test_public_render_api_surface_keeps_state_private(self, server: str, page: Page):
-        errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
-
-        public_client_methods = runtime_api_methods("publicCustomClientApi")
-        bundled_helper_methods = runtime_api_methods("bundledFeatureRenderHelpers")
-        rendered = page.evaluate(
-            blueprint_render_api_script(
-                """
-                await Promise.all([api.loadManifest(), api.loadHtmlCache()]);
-                const manifestStatus = api.readManifestStatus();
-                const htmlCacheStatus = api.readHtmlCacheStatus();
-                const mutatedManifestStatus = api.readManifestStatus();
-                const mutatedHtmlCacheStatus = api.readHtmlCacheStatus();
-                mutatedManifestStatus.state = "mutated";
-                mutatedHtmlCacheStatus.state = "mutated";
-                const publicClientMethods = __PUBLIC_CLIENT_METHODS__;
-                const bundledHelperMethods = __BUNDLED_HELPER_METHODS__;
-                return {
-                    hasApi: true,
-                    publicClientApiTypes: Object.fromEntries(
-                        publicClientMethods.map((name) => [name, typeof api[name]])
-                    ),
-                    bundledHelperApiTypes: Object.fromEntries(
-                        bundledHelperMethods.map((name) => [name, typeof api[name]])
-                    ),
-                    publicSurface: {
-                        hasReadPreviewTemplate: typeof api.readPreviewTemplate === "function",
-                        hasHydratePreviewSubtree: typeof api.hydratePreviewSubtree === "function",
-                        hasRenderMath: typeof api.renderMath === "function",
-                        hasReadManifestEntry: typeof api.readManifestEntry === "function",
-                        hasReadHtmlCacheEntry: typeof api.readHtmlCacheEntry === "function",
-                        hasBindCloseOnce: typeof api.bindCloseOnce === "function",
-                        hasBindHoverablePanelLifetime: typeof api.bindHoverablePanelLifetime === "function",
-                        hasBindTemplatePreview: typeof api.bindTemplatePreview === "function",
-                        hasReadPanelBehavior: typeof api.readPanelBehavior === "function",
-                        hasDiagnostics: typeof api.diagnostics !== "undefined",
-                        hasReadHtml: typeof api.readHtml === "function"
-                    },
-                    removedGlobals: {
-                        hasPreviewUtils: "bpPreviewUtils" in window,
-                        hasPreviewHydrators: "bpPreviewHydrators" in window,
-                        hasPreviewTrace: "bpPreviewTrace" in window,
-                        hasManifestStatus: "bpBlueprintManifestStatus" in window,
-                        hasManifestMap: "bpBlueprintManifest" in window,
-                        hasManifestPromise: "bpBlueprintManifestPromise" in window,
-                        hasManifestFile: "bpBlueprintManifestFile" in window,
-                        hasHtmlCacheStatus: "bpBlueprintHtmlCacheStatus" in window,
-                        hasHtmlCacheMap: "bpBlueprintHtmlCache" in window,
-                        hasHtmlCachePromise: "bpBlueprintHtmlCachePromise" in window
-                    },
-                    manifestStatus: manifestStatus,
-                    htmlCacheStatus: htmlCacheStatus,
-                    manifestStatusAfterMutation: api.readManifestStatus(),
-                    htmlCacheStatusAfterMutation: api.readHtmlCacheStatus()
-                };
-                """
-                .replace("__PUBLIC_CLIENT_METHODS__", json.dumps(public_client_methods))
-                .replace("__BUNDLED_HELPER_METHODS__", json.dumps(bundled_helper_methods))
-            )
-        )
-
-        assert rendered["hasApi"]
-        assert set(rendered["publicClientApiTypes"].values()) == {"function"}
-        assert set(rendered["bundledHelperApiTypes"].values()) == {"function"}
-        assert rendered["publicSurface"] == {
-            "hasReadPreviewTemplate": False,
-            "hasHydratePreviewSubtree": False,
-            "hasRenderMath": False,
-            "hasReadManifestEntry": False,
-            "hasReadHtmlCacheEntry": False,
-            "hasBindCloseOnce": False,
-            "hasBindHoverablePanelLifetime": False,
-            "hasBindTemplatePreview": False,
-            "hasReadPanelBehavior": False,
-            "hasDiagnostics": False,
-            "hasReadHtml": False,
-        }
-        assert rendered["removedGlobals"] == {
-            "hasPreviewUtils": False,
-            "hasPreviewHydrators": False,
-            "hasPreviewTrace": False,
-            "hasManifestStatus": False,
-            "hasManifestMap": False,
-            "hasManifestPromise": False,
-            "hasManifestFile": False,
-            "hasHtmlCacheStatus": False,
-            "hasHtmlCacheMap": False,
-            "hasHtmlCachePromise": False,
-        }
-        assert rendered["manifestStatus"]["state"] == "ready"
-        assert rendered["htmlCacheStatus"]["state"] == "ready"
-        assert rendered["manifestStatusAfterMutation"]["state"] == "ready"
-        assert rendered["htmlCacheStatusAfterMutation"]["state"] == "ready"
-
-        assert_no_runtime_errors(errors)
-
     def test_generated_manifest_carries_source_metadata_for_external_markup(self, server: str):
         with urllib.request.urlopen(f"{server}/-verso-data/blueprint-manifest.json") as response:
             manifest = json.load(response)
@@ -2004,21 +1211,14 @@ class TestPreviewRuntimeRegressions:
             },
         }
 
-    def test_public_apis_resolve_source_documents_from_manifest(self, server: str, page: Page):
+    def test_preview_stores_resolve_source_documents_from_manifest(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const {
-                    createPreviewData,
-                    resolveSourceMetadata: resolveSourceMetadataFromDataModule,
-                    statementPreviewKey: moduleStatementPreviewKey
-                } = await import(api.dataApiModuleUrl());
-                const { createPreview } = await import(api.previewApiModuleUrl());
                 const dataCalls = [];
-                const moduleCalls = [];
                 const previewCalls = [];
                 const unavailableSourceLocation = {
                     ok: false,
@@ -2074,13 +1274,13 @@ class TestPreviewRuntimeRegressions:
                     groups: [],
                     graphs: []
                 };
-                const data = createPreviewData({
+                const data = createBlueprintDataApi({
                     fetchJson(url) {
                         dataCalls.push(url);
                         return manifestPayload;
                     }
                 });
-                const preview = createPreview({
+                const preview = createBlueprintDataApi({
                     fetchJson(url) {
                         previewCalls.push(url);
                         return manifestPayload;
@@ -2095,15 +1295,6 @@ class TestPreviewRuntimeRegressions:
                 const sourceMetadata = await data.resolveSourceMetadata(
                     data.statementPreviewKey("sample_node")
                 );
-                const moduleSourceMetadata = await resolveSourceMetadataFromDataModule(
-                    moduleStatementPreviewKey("sample_node"),
-                    {
-                        fetchJson(url) {
-                            moduleCalls.push(url);
-                            return manifestPayload;
-                        }
-                    }
-                );
                 const manifest = await data.loadManifest();
                 const previewSourceDocument = await preview.loadSourceDocument("paper");
                 const previewSourceDocuments = await preview.loadSourceDocuments();
@@ -2114,7 +1305,6 @@ class TestPreviewRuntimeRegressions:
 
                 return {
                     dataCalls: dataCalls.length,
-                    moduleCalls: moduleCalls.length,
                     previewCalls: previewCalls.length,
                     manifestSize: manifest.size,
                     sourceDocumentCount: sourceDocuments.length,
@@ -2127,15 +1317,9 @@ class TestPreviewRuntimeRegressions:
                     emptyDocument,
                     dataHasSourceMetadataResolver:
                         typeof data.resolveSourceMetadata === "function",
-                    moduleHasSourceMetadataResolver:
-                        typeof resolveSourceMetadataFromDataModule === "function",
                     dataSourceMetadataOk: sourceMetadata.ok,
                     dataSourceMetadataDocumentTitle: sourceMetadata.sources[0].document.title,
                     dataSourceMetadataSpans: sourceMetadata.sources[0].spans,
-                    moduleSourceMetadataOk: moduleSourceMetadata.ok,
-                    moduleSourceMetadataDocumentTitle:
-                        moduleSourceMetadata.sources[0].document.title,
-                    moduleSourceMetadataSpans: moduleSourceMetadata.sources[0].spans,
                     previewSourceMetadataOk: previewSourceMetadata.ok,
                     previewSourceMetadataSpans: previewSourceMetadata.sources[0].spans,
                     previewSourceDocumentId: previewSourceDocument && previewSourceDocument.id,
@@ -2147,7 +1331,6 @@ class TestPreviewRuntimeRegressions:
         )
 
         assert result["dataCalls"] == 1
-        assert result["moduleCalls"] == 1
         assert result["previewCalls"] == 1
         assert result["manifestSize"] == 1
         assert result["sourceDocumentCount"] == 1
@@ -2159,11 +1342,8 @@ class TestPreviewRuntimeRegressions:
         assert result["missingDocument"] is None
         assert result["emptyDocument"] is None
         assert result["dataHasSourceMetadataResolver"] is True
-        assert result["moduleHasSourceMetadataResolver"] is True
         assert result["dataSourceMetadataOk"] is True
         assert result["dataSourceMetadataDocumentTitle"] == "Representation Theory"
-        assert result["moduleSourceMetadataOk"] is True
-        assert result["moduleSourceMetadataDocumentTitle"] == "Representation Theory"
         assert result["previewSourceMetadataOk"] is True
         expected_spans = [
             {
@@ -2187,7 +1367,6 @@ class TestPreviewRuntimeRegressions:
         ]
         for key in (
             "dataSourceMetadataSpans",
-            "moduleSourceMetadataSpans",
             "previewSourceMetadataSpans",
         ):
             assert result[key] == expected_spans, key
@@ -2196,14 +1375,13 @@ class TestPreviewRuntimeRegressions:
         assert result["previewEntrySourceDocument"] == "paper"
         assert_no_runtime_errors(errors)
 
-    def test_public_preview_api_resolves_source_metadata(self, server: str, page: Page):
+    def test_preview_store_resolves_source_metadata(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const { createPreview } = await import(api.previewApiModuleUrl());
                 const calls = [];
                 const unavailableSourceLocation = {
                     ok: false,
@@ -2326,7 +1504,7 @@ class TestPreviewRuntimeRegressions:
                     groups: [],
                     graphs: []
                 };
-                const preview = createPreview({
+                const preview = createBlueprintDataApi({
                     fetchJson(url) {
                         calls.push(url);
                         return manifestPayload;
@@ -2517,10 +1695,8 @@ class TestPreviewRuntimeRegressions:
         wait_for_blueprint_render_api(page)
 
         cache = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const host = document.createElement("div");
-                document.body.appendChild(host);
                 const trigger = document.querySelector(
                     ".bp_summary_preview_wrap_active[data-bp-preview-key]"
                 );
@@ -2528,11 +1704,11 @@ class TestPreviewRuntimeRegressions:
                     trigger instanceof Element
                         ? (trigger.getAttribute("data-bp-preview-key") || "").trim()
                         : "";
-                const first = await api.renderPreviewInto(host, previewKey);
-                const statusAfterFirst = api.readHtmlCacheStatus();
-                const firstHtml = host.innerHTML;
-                const second = await api.renderPreviewInto(host, previewKey);
-                const statusAfterSecond = api.readHtmlCacheStatus();
+                const first = await resolveBlueprintPreview(previewKey, api);
+                const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
+                const firstHtml = first.diagnosticHtml;
+                const second = await resolveBlueprintPreview(previewKey, api);
+                const statusAfterSecond = api.dataApi.readHtmlCacheStatus();
                 return {
                     previewKey: previewKey,
                     firstOk: first.ok,
@@ -2540,7 +1716,7 @@ class TestPreviewRuntimeRegressions:
                     firstHtml: firstHtml,
                     secondOk: second.ok,
                     secondReason: second.reason,
-                    secondHtml: host.innerHTML,
+                    secondHtml: second.html,
                     statusAfterFirst: statusAfterFirst,
                     statusAfterSecond: statusAfterSecond
                 };
@@ -2566,12 +1742,11 @@ class TestPreviewRuntimeRegressions:
         self, server: str, page: Page
     ):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
 
         result = page.evaluate(
-            blueprint_render_api_script(
+            preview_store_script(
                 """
-                const { createPreview } = await import(api.previewApiModuleUrl());
                 const unavailableSourceLocation = {
                     ok: false,
                     location: null,
@@ -2628,55 +1803,32 @@ class TestPreviewRuntimeRegressions:
                         { key: "«E8-Lattice»--statement", html: '<span class="bp_code_only_preview"></span>' }
                     ]
                 };
-                const preview = createPreview({
+                const preview = createBlueprintDataApi({
                     fetchJson(url) {
                         return String(url).includes("blueprint-html-cache.json")
                             ? htmlCachePayload
                             : manifestPayload;
                     }
                 });
-                const host = document.createElement("div");
-                document.body.appendChild(host);
                 const key = "externalMarkup:semantic_only_external";
-                const resolved = await preview.resolvePreview(key);
-                const rendered = await preview.renderPreviewInto(host, key);
-                const inertCodeOnly = await preview.resolvePreview("«E8-Lattice»--statement");
+                const resolved = await resolveBlueprintPreview(key, {dataApi: preview});
+                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", {dataApi: preview});
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
                 const externalProof = await preview.resolveLabel("semantic_only_external", { facet: "proof" });
-                const proofRenderHost = document.createElement("div");
-                document.body.appendChild(proofRenderHost);
-                const proofExternalFallback = await preview.renderNode(proofRenderHost, {
-                    label: "semantic_only_external",
-                    facet: "proof",
-                    externalMarkup: { prefer: [{ display: "source" }] }
-                });
-                const proofStatementSlotLeak = await preview.renderNode(proofRenderHost, {
-                    label: "proof_missing_cache",
-                    facet: "proof",
-                    externalMarkup: {
-                        prefer: [{ language: "markdown", display: "source" }]
-                    }
-                });
                 return {
                     resolvedOk: resolved.ok,
                     resolvedReason: resolved.reason,
-                    renderedOk: rendered.ok,
-                    renderedReason: rendered.reason,
                     inertCodeOnlyOk: inertCodeOnly.ok,
                     inertCodeOnlyReason: inertCodeOnly.reason,
                     byAuthoredDefaultKey: byAuthoredDefault.ok ? byAuthoredDefault.key : null,
                     byAuthoredStatementKey: byAuthoredStatement.ok ? byAuthoredStatement.key : null,
                     externalStatementKey: externalStatement.ok ? externalStatement.key : null,
                     externalProofOk: externalProof.ok,
-                    proofExternalFallbackOk: proofExternalFallback.ok,
-                    proofExternalFallbackReason: proofExternalFallback.reason,
-                    proofStatementSlotLeakOk: proofStatementSlotLeak.ok,
-                    proofStatementSlotLeakReason: proofStatementSlotLeak.reason,
                     manifestStatus: preview.readManifestStatus(),
                     htmlCacheStatus: preview.readHtmlCacheStatus(),
-                    html: host.innerHTML
+                    html: resolved.diagnosticHtml
                 };
                 """
             )
@@ -2684,18 +1836,12 @@ class TestPreviewRuntimeRegressions:
 
         assert result["resolvedOk"] is False
         assert result["resolvedReason"] == "semantic-preview-body-missing"
-        assert result["renderedOk"] is False
-        assert result["renderedReason"] == "semantic-preview-body-missing"
         assert result["inertCodeOnlyOk"] is False
         assert result["inertCodeOnlyReason"] == "semantic-preview-body-missing"
         assert result["byAuthoredDefaultKey"] == "«E8-Lattice»--statement"
         assert result["byAuthoredStatementKey"] == "«E8-Lattice»--statement"
         assert result["externalStatementKey"] == "externalMarkup:semantic_only_external"
         assert result["externalProofOk"] is False
-        assert result["proofExternalFallbackOk"] is False
-        assert result["proofExternalFallbackReason"] == "external-markup-entry-missing"
-        assert result["proofStatementSlotLeakOk"] is False
-        assert result["proofStatementSlotLeakReason"] == "external-markup-missing"
         assert result["manifestStatus"]["state"] == "ready"
         assert result["htmlCacheStatus"]["state"] == "ready"
         assert "Preview body unavailable" in result["html"]
@@ -2816,9 +1962,7 @@ class TestPreviewRuntimeRegressions:
 
     def test_source_header_chip_opens_source_preview(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
-        client = page.locator("#custom-render-client-example").first
-        expect(client).to_have_attribute("data-bp-custom-client-status", "ready")
+        page.goto(f"{server}/Source-Metadata/")
 
         statement = page.locator(
             '.bp_wrapper[title="custom_client_external_markdown_metadata"]'
@@ -2870,7 +2014,7 @@ class TestPreviewRuntimeRegressions:
 
     def test_partially_cited_source_chip_keeps_all_regions(self, server: str, page: Page):
         errors = record_runtime_errors(page)
-        page.goto(f"{server}/Custom-Render-Client/")
+        page.goto(f"{server}/Source-Metadata/")
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
 
         statement = page.locator(

@@ -12,13 +12,11 @@
     "skipLibCheck": true
   },
   "include": [
+    "tests/types/*.mts",
     "src/VersoBlueprint/blueprint-js-globals.d.ts",
     "src/VersoBlueprint/blueprint-api-types.mjs",
-    "src/VersoBlueprint/blueprint-api-common.mjs",
-    "src/VersoBlueprint/blueprint-data-api.mjs",
     "src/VersoBlueprint/blueprint-graph-api.mjs",
     "src/VersoBlueprint/blueprint-graph-core.mjs",
-    "src/VersoBlueprint/blueprint-preview-api.mjs",
     "src/VersoBlueprint/blueprint-preview-core.mjs",
     "src/VersoBlueprint/Commands/preview-runtime-api.mjs",
     "src/VersoBlueprint/Commands/preview-runtime-base.mjs",

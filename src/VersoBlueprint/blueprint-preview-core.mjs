@@ -1,10 +1,5 @@
-import { dataUrl as graphDataUrl } from "./blueprint-graph-core.mjs";
-
-const version = 1;
-
-export function dataUrl(filename, baseUrl) {
-  return graphDataUrl(filename, baseUrl);
-}
+export { dataUrl, graphApiModuleUrl } from "./blueprint-graph-core.mjs";
+import { dataUrl } from "./blueprint-graph-core.mjs";
 
 export function manifestUrl(baseUrl) {
   return dataUrl("blueprint-manifest.json", baseUrl);
@@ -12,18 +7,6 @@ export function manifestUrl(baseUrl) {
 
 export function htmlCacheUrl(baseUrl) {
   return dataUrl("blueprint-html-cache.json", baseUrl);
-}
-
-export function graphApiModuleUrl(baseUrl) {
-  return dataUrl("api/graph.mjs", baseUrl);
-}
-
-export function dataApiModuleUrl(baseUrl) {
-  return dataUrl("api/data.mjs", baseUrl);
-}
-
-export function previewApiModuleUrl(baseUrl) {
-  return dataUrl("api/preview.mjs", baseUrl);
 }
 
 export function previewKey(label, facet) {
@@ -37,19 +20,3 @@ export function previewKey(label, facet) {
 export function statementPreviewKey(label) {
   return previewKey(label, "statement");
 }
-
-export const previewCore = {
-  version,
-  dataUrl,
-  manifestUrl,
-  htmlCacheUrl,
-  graphApiModuleUrl,
-  dataApiModuleUrl,
-  previewApiModuleUrl,
-  previewKey,
-  statementPreviewKey
-};
-
-export { version };
-
-export default previewCore;

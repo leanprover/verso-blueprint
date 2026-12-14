@@ -1,8 +1,4 @@
-import { selectExternalMarkup } from "./-verso-data/Commands/preview-runtime-external-markup.mjs";
-import {
-  externalMarkupRendererPayload,
-  renderExternalMarkupSelectionInto,
-} from "./-verso-data/Commands/preview-runtime-render.mjs";
+import { selectExternalMarkup } from "./selector.mjs";
 
 const status = document.querySelector("#status");
 const preview = document.querySelector("#preview");
@@ -82,21 +78,26 @@ try {
         language: document.querySelector("#language").value,
         slot: document.querySelector("#slot").value,
         ...(display === "source" ? { display: "source" } : {}),
-        ...(display === "callback" ? { render(payload, target) {
+        ...(display === "callback" ? { render(markup, target) {
           const title = document.createElement("h2");
-          title.textContent = `${payload.language} · ${payload.slot}`;
+          title.textContent = `${markup.language} · ${markup.slot}`;
           const body = document.createElement("p");
-          body.textContent = payload.raw;
+          body.textContent = markup.raw;
           target.replaceChildren(title, body);
         } } : {}),
       };
       const selection = await selectExternalMarkup(entry, [preference], entry.facet || "");
       if (revision !== previewRevision) return;
       if (!selection.ok) { status.textContent = selection.reason; return; }
-      const request = { label: entry.authoredLabel || entry.label, facet: entry.facet };
-      await renderExternalMarkupSelectionInto(preview, selection,
-        externalMarkupRendererPayload(request, entry, selection, null));
-      if (revision !== previewRevision) return;
+      if (selection.preference.render) {
+        selection.preference.render(selection.markup, preview);
+      } else {
+        const pre = document.createElement("pre");
+        const code = document.createElement("code");
+        code.textContent = selection.markup.raw;
+        pre.appendChild(code);
+        preview.replaceChildren(pre);
+      }
       status.textContent = `VIR selected ${selection.markup.language} · ${selection.markup.slot}`;
     } catch (error) {
       if (revision !== previewRevision) return;

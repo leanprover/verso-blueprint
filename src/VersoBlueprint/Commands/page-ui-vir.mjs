@@ -1,5 +1,5 @@
 import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDispose } from "./blueprint-vir-client.mjs";
-import { escapeHtml, getRegisteredPreviewDataApi, loadManifestEntry, previewDebug } from "./preview-runtime-base.mjs";
+import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
 import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
@@ -54,15 +54,9 @@ function bindPageLifecycle() {
 }
 
 function resolveProjectTexPrelude(preview) {
-  const dataApi = getRegisteredPreviewDataApi(preview);
-  if (dataApi && typeof dataApi.readManifestTexPrelude === "function") {
-    const prelude = dataApi.readManifestTexPrelude();
-    if (typeof prelude === "string" && prelude.length > 0) return prelude;
-  }
-  if (dataApi && typeof dataApi.readHtmlCacheTexPrelude === "function") {
-    const prelude = dataApi.readHtmlCacheTexPrelude();
-    if (typeof prelude === "string" && prelude.length > 0) return prelude;
-  }
+  const { dataApi } = preview;
+  const prelude = dataApi.readManifestTexPrelude() || dataApi.readHtmlCacheTexPrelude();
+  if (prelude) return prelude;
   if (typeof window !== "undefined" && window.bpTexPreludeTable && typeof window.bpTexPreludeTable.default === "string") {
     return window.bpTexPreludeTable.default;
   }
@@ -84,8 +78,7 @@ function resolveMathComponentForPrelude(preview, explicitPrelude) {
 }
 
 function buildHostBridge(preview, expectedGen) {
-  const dataApi = getRegisteredPreviewDataApi(preview);
-  const resolveOpts = dataApi ? { dataApi } : {};
+  const { dataApi } = preview;
 
   async function ensureReactHostReady() {
     if (expectedGen !== mountGeneration) {
@@ -100,14 +93,7 @@ function buildHostBridge(preview, expectedGen) {
 
   return {
     async loadManifestEntry(key, opts) {
-      let entry;
-      if (preview && typeof preview.loadManifestEntry === "function") {
-        entry = await preview.loadManifestEntry(key, opts);
-      } else if (dataApi && typeof dataApi.loadManifestEntry === "function") {
-        entry = await dataApi.loadManifestEntry(key, opts);
-      } else {
-        entry = await loadManifestEntry(key, Object.assign({}, resolveOpts, opts || {}));
-      }
+      const entry = await dataApi.loadManifestEntry(key, opts);
       if (
         entry &&
         typeof entry === "object" &&
@@ -118,34 +104,15 @@ function buildHostBridge(preview, expectedGen) {
       }
       return entry;
     },
-    resolveLabel(label, opts) {
-      if (preview && typeof preview.resolveLabel === "function") {
-        return preview.resolveLabel(label, opts);
-      }
-      if (dataApi && typeof dataApi.resolveLabel === "function") {
-        return dataApi.resolveLabel(label, opts);
-      }
-      return Promise.resolve(null);
-    },
+    resolveLabel: dataApi.resolveLabel,
     resolvePreview(key, opts) {
-      if (preview && typeof preview.resolvePreview === "function") {
-        return preview.resolvePreview(key, opts);
-      }
-      return resolveBlueprintPreview(key, Object.assign({}, resolveOpts, opts || {}));
+      return resolveBlueprintPreview(key, { ...preview, ...opts });
     },
     async loadDeclSnippetChunk(locator, opts) {
-      const urlResolver =
-        opts && opts.baseUrl !== undefined
-          ? undefined
-          : (dataApi && typeof dataApi.dataUrl === "function"
-              ? (chunkName) => dataApi.dataUrl("snippets/" + chunkName)
-              : undefined);
-      const fetchJson =
-        opts && typeof opts.fetchJson === "function"
-          ? opts.fetchJson
-          : (dataApi && typeof dataApi.fetchJson === "function"
-              ? (url) => dataApi.fetchJson(url)
-              : undefined);
+      const urlResolver = opts?.baseUrl === undefined
+        ? (chunkName) => dataApi.dataUrl("snippets/" + chunkName)
+        : undefined;
+      const fetchJson = opts?.fetchJson ?? dataApi.fetchJson;
       const decode =
         opts && typeof opts.decode === "function"
           ? opts.decode
@@ -180,11 +147,7 @@ function buildHostBridge(preview, expectedGen) {
       renderHtmlInto(target, html, opts);
     },
     hydrate(root, opts) {
-      if (preview && typeof preview.hydrate === "function") {
-        preview.hydrate(root, opts);
-      } else {
-        hydrateRenderedPreview(root, opts);
-      }
+      hydrateRenderedPreview(root, { ...preview, ...opts });
     }
   };
 }
@@ -196,9 +159,10 @@ export function currentPageUi() {
 }
 
 export async function ensurePageUiMounted(preview) {
-  if (preview) activePreview = preview;
   if (mountedController) return mountedController;
   if (!mountPromise) {
+    const context = activePreview ?? preview;
+    if (!context) throw new Error("Missing Blueprint page context");
     const gen = mountGeneration;
     bindPageLifecycle();
     mountPromise = (async () => {
@@ -211,7 +175,7 @@ export async function ensurePageUiMounted(preview) {
       mountedProgram = ready.program;
       mountedController = ready.program.call(
         "VersoBlueprint.PageUi.mountPage",
-        buildHostBridge(activePreview, gen)
+        buildHostBridge(context, gen)
       );
       return mountedController;
     })().catch(error => {
@@ -285,9 +249,7 @@ function installLazyBootstrap(preview) {
     const inlineTrigger = target.closest(".bp_inline_preview_ref[data-bp-preview-id]");
     if (inlineTrigger) {
       // Overlap manifest download with lazy VIR program boot on cold hover.
-      if (preview && typeof preview.loadManifest === "function") {
-        preview.loadManifest().catch(() => {});
-      }
+      preview.dataApi.loadManifest().catch(() => {});
       wakeAnd(() => {
         if (inlineTrigger.isConnected && (inlineTrigger.matches(":hover") || inlineTrigger.matches(":focus"))) {
           inlineTrigger.dispatchEvent(

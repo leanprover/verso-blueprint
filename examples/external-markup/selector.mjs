@@ -1,25 +1,18 @@
 // Browser-owned normalization, callback availability and object identities.
 // Matching and failure precedence are implemented only by the Lean program.
-import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
+import { getBlueprintProgram } from "./-verso-data/Commands/blueprint-vir-client.mjs";
 
 const isObject = value => value !== null && typeof value === "object";
 
-export function normalizeExternalMarkupPreferences(value) {
-  if (!isObject(value)) return [];
-  if (Array.isArray(value)) return value;
-  if (Array.isArray(value.prefer)) return value.prefer;
-  return [value];
-}
-
-export function normalizeExternalMarkupToken(value) {
+function normalizeExternalMarkupToken(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
-export function externalMarkupPreferenceDisplay(preference) {
+function externalMarkupPreferenceDisplay(preference) {
   return normalizeExternalMarkupToken(preference && preference.display);
 }
 
-export function externalMarkupPreferenceCanRender(preference) {
+function externalMarkupPreferenceCanRender(preference) {
   return isObject(preference) && (typeof preference.render === "function" ||
     externalMarkupPreferenceDisplay(preference) === "source");
 }

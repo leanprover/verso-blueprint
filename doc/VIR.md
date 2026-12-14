@@ -3,10 +3,12 @@
 `import VersoBlueprintVir` exposes VIR's resource values and export markers.
 It does not acquire or initialize a browser runtime. Generated Blueprint sites
 also publish a Lake-prepared Blueprint client program and its
-matching runtime. Browser loading remains lazy: native previews do not start VIR.
+matching runtime. Reading a static page does not require VIR. Interactive
+features such as graph controls and popups start the program on demand.
+Lean manages the page UI through `DomM`. Declaration previews load the React
+host lazily and use verso-cast to render Lean content.
 
-The Lean integration consists of pure functions called from JavaScript.
-It does not use VIR's experimental DOM, React or infoview APIs.
+The small example below calls a pure Lean function from JavaScript.
 Use the package's pinned Lean toolchain; VIR source and runtime compatibility
 must match. Lake acquires the exact precompiled runtime over HTTPS, requiring
 `curl`. There is no local Wasm build or fallback runtime.
@@ -66,23 +68,27 @@ Keeping `Lean.Json` and `Std.HashMap` out of `VersoBlueprintVir.Program` reduces
 the published `.irpkg` package set substantially and avoids JSON parsing inside
 the Wasm interpreter.
 
-`createPreviewData().resolveLabel` and `.resolveDeclaration` invoke this policy
-through the site's shared VIR program using zero-copy `Js.Object` index handles
-built once during host manifest decoding (`decodeBlueprintManifestFile`). No
+The private preview store invokes this policy for label and declaration lookups
+through the shared VIR program. Lean queries the host Map directly by key
+and reads label buckets from `Js.Object` handles. No
 manifest JSON is serialized or copied into Wasm linear memory up front; Lean reads
 only the candidate entries for the requested label or declaration and returns a
 typed lookup result whose `key` reattaches the original host entry and
 source-location objects without cloning. Treat loaded manifests as immutable; use
-the existing reset/setter methods to replace them.
+a fresh client to switch sites.
 Pending fetches and runtime startup follow the current cache revision after a
 reset, including warm-cache resets; revision validation and the synchronous VIR
 lookup execute in the same continuation so obsolete completions cannot return a
 previous manifest's entries or a spurious missing-label result.
 
-Fetching, manifest and group decoding, and status/retry behavior remain
-JavaScript for this slice. Raw manifest/cache loading and direct native
-rendering (by preview key, explicit native block facet, or a node's published
-default preview) do not start VIR. Non-direct label resolution, declaration
+JavaScript owns fetching, structural indexes and retries. The host validates
+node display metadata on explicit node lookup. A malformed assessment on an
+unrelated node leaves the preview usable. For a code-only body,
+`VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
+a canonical code entry and body before accepting an override. The result
+contains references to the original HTML strings. The group fails as a unit
+on the first invalid member. Direct single-fragment reads and rendering can
+still skip VIR. Code-only composition, non-direct label resolution, declaration
 lookups, and source-metadata resolution require the matching generated-site
 runtime served over HTTP. Direct Node file loading does not provide that browser
 resource environment. The JSON campaign covers generated-data values, not
@@ -107,42 +113,33 @@ uv run --project tests/browser --extra test python -m pytest tests/browser/test_
 ```
 
 The browser gate replays the full 75-case native oracle campaign through the
-production `createPreviewData()` API and the site's published VIR resources;
-it checks native/browser parity, original host object identity, source
+private preview stores used by generated pages and the published VIR resources.
+It checks native/browser parity, original host object identity, source
 provenance and deferred-fetch / mutation snapshotting, document fetch retries,
 warm-cache and cold-start reset ordering, idle prewarm failure recovery,
 disposal, and large-manifest responsiveness. There is no JavaScript selection
 fallback, private codec, alternate loader or renderer.
 
-## Generated-site external-markup selection
+## Program lifetime and external-markup selection
 
-`createPreview().renderNode` uses the Lean selector when a native preview is
-unavailable and the request supplies external-markup preferences. The generator
-publishes the matching resources through `ResourceSet.forSite`; no test module
+The external-markup example exercises the Lean selector through VIR. Generated
+sites publish matching resources through `ResourceSet.forSite`. No test module
 or example asset is needed by a production site. Builds prepare the program
 through the resource library's `needs` declaration for
 `+VersoBlueprintVir.Program:virResourcePack`.
 
 `Commands/blueprint-vir-client.mjs` owns the single lazy program, opt-in idle
-pre-warming (`prewarmBlueprintProgram`), and disposal. It is the sole
-`pagehide` owner: UI layers (such as `Commands/page-ui-vir.mjs` and future
-React portals) register cleanup callbacks via `registerBeforeProgramDispose`,
-which drain in strict LIFO order while the VIR program is still open before
-`program.dispose()` runs.
+pre-warming (`prewarmBlueprintProgram`), and disposal. It handles `pagehide`
+and runs callbacks registered via `registerBeforeProgramDispose` in reverse
+order. This lets the page UI unmount React roots and Cast portals while the
+program is live. The client then disposes the React host and the VIR program.
 Application bridges own argument encoding, result checks and JS object identity;
 they use VIR's existing `program.call`, not a separate invocation framework.
-The program is shared by concurrent calls and separate preview API instances on
-the same site. It retains the program across bfcache
-navigation and disposes it on non-retained `pagehide`, including when opening
-is still pending. Asset-loading or execution failures return structured `label-resolution-failed`
-or `external-markup-selection-failed` diagnostics from `renderNode`; there is
-no JS policy fallback. Transient startup failures clear the pending startup
-promise so a later lookup or render can retry once assets are reachable, while
-explicit disposal remains terminal.
+The page shares the program across concurrent requests. It retains it across
+back/forward cache navigation and disposes it on non-retained `pagehide`,
+including while opening. A failed startup can be retried. Explicit disposal
+remains terminal. Serve the complete generated output over HTTP.
 
-This changes resource publication and the external-fallback execution path,
-not the native-preview path. Serve the complete generated output over HTTP.
-It is an integration and deduplication change, not a performance claim.
 
 ## Runtime graph IDs
 
@@ -153,7 +150,7 @@ its seven control IDs with browser-owned monotonic counters. No JSON encoding or
 per-character/per-control VIR calls are needed for this export. Graphviz, DOT
 options, DOM construction and layout remain in JavaScript.
 
-The public graph APIs remain asynchronous. Pre-generated page graphs already
+The private graph adapter remains asynchronous. Pre-generated page graphs already
 carry their native IDs and do not initialize VIR just to bind their controls.
 Runtime graph keys must contain valid Unicode scalar values: a JS string with a
 lone UTF-16 surrogate is rejected before the call rather than silently replaced
@@ -177,19 +174,14 @@ attachment in preference order, skips native preferences, and preserves the
 existing missing-markup/missing-renderer failure precedence. The caller handles
 the native-preview path before requesting external-markup fallback.
 
-Production and the example invoke `VersoBlueprint.ExternalMarkup.selectMarkup`
+The example invokes `VersoBlueprint.ExternalMarkup.selectMarkup`
 directly through VIR's typed `program.call` boundary (no JSON serialization).
 Requests contain only normalized language/slot descriptors, content-presence flags
 and renderer-availability flags. Results identify the original attachment and
 preference by index. Raw source, provenance and renderer functions never
-round-trip through Lean; JavaScript retains their identity and uses VBP's existing
-host rendering helper.
-
-String normalization remains in the JS adapter, using the existing browser
-normalizers: ECMAScript trimming and Unicode lowercasing are not silently
-replaced with Lean's string operations. There is no private object codec or
-VBP-owned DOM binding. The source display is literal text, and the simple
-callback is a callback example, not a Markdown/TeX renderer.
+cross the VIR boundary. The example's `selector.mjs` handles string
+normalization and preserves the selected objects. The example displays
+the selected source as literal text or invokes its own callback.
 
 The publisher uses `writeBlueprintRuntimeModules` for the existing VBP host
 modules and upstream `ResourceSet.forSite` for the matching VIR assets. Lake
@@ -197,6 +189,4 @@ declares the HTML/MJS example files and shared JSON cases as executable inputs.
 The native publisher checks the expected selections; Chromium compares those
 results with VIR execution and explicit expected fixtures, tests normalization,
 callback identity/error recovery and disposal, and exercises the live controls
-and manifest upload. Production render-node regressions cover the generated
-shell, fallback precedence and diagnostics. The example uses the same adapter
-and lazy program as generated pages; there is no duplicate JS selector.
+and manifest upload. Only the example ships this adapter.

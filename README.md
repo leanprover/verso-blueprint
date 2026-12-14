@@ -26,9 +26,7 @@ If you want to start a Blueprint project today, start here:
 3. [doc/MANUAL.md](./doc/MANUAL.md)
 4. [doc/MIGRATION_v437.md](./doc/MIGRATION_v437.md) if you are upgrading an
    existing Blueprint project from `v4.36` to `v4.37`
-5. [doc/API.md](./doc/API.md) when you need documented Lean, generated-data, or
-   browser integration APIs; start with
-   [Choosing an API](./doc/API.md#choosing-an-api)
+5. [doc/API.md](./doc/API.md) for Lean integration and the private site format
 
 To copy the starter and build its rendered output before renaming the package
 and modules:
@@ -326,14 +324,8 @@ the chip says, for example, `source: Lemma 2.1(1)` rather than presenting the
 citation as Blueprint's own generated number. Entries with multiple source refs
 retain the `sources N` summary so that the chip does not hide aggregated
 provenance.
-Browser clients can resolve source-document ids with `loadSourceDocument`, load
-the complete catalog with `loadSourceDocuments`, or join entry source refs with
-declared documents using `resolveSourceMetadata` from `api/data.mjs` or
-`api/preview.mjs`.
-Manifest entries also carry source-location lookup results. Custom browser
-clients can call `resolveLabel` for Blueprint labels or `resolveDeclaration`
-for Lean declarations when they need jump-to-source targets.
-Rich audit-interface rendering is planned separately.
+Generated pages join source references with the declared documents. Use
+`lake exe vbp query node <label>` to inspect the recorded evidence.
 
 ### Rendering to HTML
 
@@ -371,60 +363,16 @@ passed to the generator entry point, such as
 `--dump-manifest`, `--dump-html-cache`, and `--dump-schema`. See
 [doc/API.md](./doc/API.md) for the current generated-data contract.
 
-### JavaScript API tooling
+### Browser runtime
 
-The browser APIs emitted under `-verso-data/api/` remain plain JavaScript ESM.
-API documentation is written in JSDoc, rendered with Docdash, and TypeScript
-checks the public API entrypoints plus their direct support modules with
-`allowJs` and `checkJs`.
-The generated-site public browser entrypoints are `api/preview.mjs`,
-`api/data.mjs`, and `api/graph.mjs`; the other emitted JavaScript modules are
-private runtime support chunks for those entrypoints and generated pages.
-This first pass intentionally focuses on the custom-client API surface; broader
-private runtime coverage and `noImplicitAny` tightening are follow-up cleanup
-items. TypeScript users consume generated declaration files from `dist/types`;
-those files are build artifacts and are not tracked in source.
+Pages and slides ship with a private runtime. Lean code running through VIR
+handles preview selection and interactions. The files under `-verso-data/`
+belong to the generator and its matching runtime. Rebuild them together with
+`lake exe vbp build`. Use `lake exe vbp query` to inspect a site and
+`lake exe vbp check` to validate it.
 
-Useful maintainer commands:
-
-- `npm run typecheck`
-- `npm run build:types`
-- `npm run check:types`
-- `npm run docs`
-- `npm run check:docs`
-
-The rendered API reference is deployed on GitHub Pages at
-[leanprover.github.io/verso-blueprint/js-api/](https://leanprover.github.io/verso-blueprint/js-api/).
-CI also uploads the same generated HTML as the `js-api-docs` artifact on each
-`ci.yml` run for PR-local inspection.
-
-Custom clients can import the generated preview module directly from a rendered
-site:
-
-```js
-import { createPreview } from "./-verso-data/api/preview.mjs";
-
-const preview = createPreview();
-const container = document.querySelector("#target");
-if (!container) throw new Error("Missing preview target");
-
-await preview.renderNode(container, {
-  label: "Chapter2:Problem2.11.6",
-  externalMarkup: {
-    prefer: [
-      { language: "verso", slot: "statement" },
-      {
-        language: "markdown",
-        slot: "original",
-        render: async ({ raw }, target) => {
-          target.replaceChildren(renderMarkdown(raw));
-        }
-      },
-      { display: "source" }
-    ]
-  }
-});
-```
+For development, run `npm ci`, `npm run typecheck`, `npm run check:react-host`
+and `npm run check:widget-host` to check the browser modules and host bundles.
 
 ### Editor Infoview Graph Widget
 
@@ -491,13 +439,7 @@ Read these in order:
    project and file layout
 2. [doc/GETTING_STARTED.md](./doc/GETTING_STARTED.md): first Blueprint walkthrough
 3. [doc/MANUAL.md](./doc/MANUAL.md): authoring and rendering reference
-4. [JavaScript API reference](https://leanprover.github.io/verso-blueprint/js-api/):
-   browser-facing data, preview, graph, and shared type APIs
-5. [doc/API.md](./doc/API.md): documented Lean, generated-data, and browser APIs.
-   Start with [Choosing an API](./doc/API.md#choosing-an-api), then jump to
-   [Browser ESM APIs](./doc/API.md#browser-esm-apis),
-   [Graph Data APIs](./doc/API.md#graph-data-apis), or
-   [Lean Graft and Render APIs](./doc/API.md#lean-graft-and-render-apis).
+4. [doc/API.md](./doc/API.md) for [Lean integration](./doc/API.md#choosing-an-api)
 
 ### Developer Documentation
 
