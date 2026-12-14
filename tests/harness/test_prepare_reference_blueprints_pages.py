@@ -34,8 +34,6 @@ class PrepareReferenceBlueprintPagesTests(unittest.TestCase):
         reference_root: Path,
         test_root: Path,
         output_root: Path,
-        *,
-        js_api_docs_root: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         command = [
             sys.executable,
@@ -47,8 +45,6 @@ class PrepareReferenceBlueprintPagesTests(unittest.TestCase):
             "--output-root",
             str(output_root),
         ]
-        if js_api_docs_root is not None:
-            command.extend(["--js-api-docs-root", str(js_api_docs_root)])
         return subprocess.run(
             command,
             cwd=PACKAGE_ROOT,
@@ -186,73 +182,6 @@ class PrepareReferenceBlueprintPagesTests(unittest.TestCase):
             self.assertIn('href="project-template/pdf/main.pdf"', reference_index)
             self.assertIn('href="noperthedron/"', reference_index)
             self.assertNotIn("reference-blueprints-project-template", reference_index)
-
-    def test_prepare_pages_stages_javascript_api_docs_when_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            js_api_docs_root = tmp_path / "jsdoc-api"
-            output_root = tmp_path / "_site"
-
-            reference_root, test_root = self.write_minimal_inputs(tmp_path)
-            js_api_docs_root.mkdir()
-            (js_api_docs_root / "index.html").write_text("js api docs", encoding="utf-8")
-            (js_api_docs_root / "module-blueprint-preview-api.html").write_text(
-                "preview api",
-                encoding="utf-8",
-            )
-
-            result = self.run_helper(
-                reference_root,
-                test_root,
-                output_root,
-                js_api_docs_root=js_api_docs_root,
-            )
-            self.assertEqual(result.returncode, 0, msg=result.stderr)
-
-            self.assertEqual(
-                (output_root / "js-api" / "index.html").read_text(encoding="utf-8"),
-                "js api docs",
-            )
-            self.assertEqual(
-                (output_root / "js-api" / "module-blueprint-preview-api.html").read_text(encoding="utf-8"),
-                "preview api",
-            )
-            landing_index = (output_root / "index.html").read_text(encoding="utf-8")
-            self.assertIn("JavaScript API", landing_index)
-            self.assertIn('href="js-api/"', landing_index)
-            self.assertIn("JavaScript API docs assembled", landing_index)
-
-    def test_prepare_pages_rejects_missing_javascript_api_docs_root(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            reference_root, test_root = self.write_minimal_inputs(tmp_path)
-            output_root = tmp_path / "_site"
-
-            result = self.run_helper(
-                reference_root,
-                test_root,
-                output_root,
-                js_api_docs_root=tmp_path / "missing-jsdoc-api",
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("missing JavaScript API docs root", result.stderr)
-
-    def test_prepare_pages_rejects_javascript_api_docs_without_index(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            reference_root, test_root = self.write_minimal_inputs(tmp_path)
-            js_api_docs_root = tmp_path / "jsdoc-api"
-            output_root = tmp_path / "_site"
-            js_api_docs_root.mkdir()
-
-            result = self.run_helper(
-                reference_root,
-                test_root,
-                output_root,
-                js_api_docs_root=js_api_docs_root,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("JavaScript API docs root is missing index.html", result.stderr)
 
     def test_prepare_pages_stages_release_namespaced_reference_blueprints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

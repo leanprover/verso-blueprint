@@ -1,16 +1,13 @@
-import { createPreview } from "verso-blueprint";
-import { loadGraphs } from "verso-blueprint/graph";
+import { loadGraphs } from "../../src/VersoBlueprint/blueprint-graph-api.mjs";
 import type {
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,
   BlueprintManifestNode,
   BlueprintNodeAssessment,
   BlueprintValidationStanding,
-} from "verso-blueprint/types";
+} from "../../src/VersoBlueprint/blueprint-api-types.mjs";
 
-// Consume the generated public declarations through the package export.
-const preview = createPreview();
-const entry = await preview.loadManifestEntry("code-only--statement", undefined);
+declare const entry: import("../../src/VersoBlueprint/blueprint-api-types.mjs").BlueprintManifestEntry | null;
 if (entry) {
   // @ts-expect-error The semantic assessment belongs to the manifest node row.
   void entry.assessment;
@@ -18,7 +15,6 @@ if (entry) {
 if (entry?.codeOnlyPreview) {
   const composed: boolean = entry.codeOnlyPreview;
   const keys: string[] = entry.leanCodePreviewKeys;
-  keys.map((key: string) => preview.loadHtmlCacheEntry(key, undefined));
 
   // @ts-expect-error The composition flag is not a string or an untyped value.
   const invalidFlag: string = entry.codeOnlyPreview;

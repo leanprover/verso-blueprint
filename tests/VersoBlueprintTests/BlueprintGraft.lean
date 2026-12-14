@@ -818,129 +818,24 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   let emptyHtmlManualStr := emptyHtmlManual.render
   unless countSubstr emptyHtmlManualStr "render failed for 1 declaration" >= 2 do
     throw <| IO.userError "Same-document graft lost missing-fragment warning in folded panel title"
-  -- Feed actual serialized cache entries to the browser resolver. No
-  -- declaration facts or snippet loader are available to reconstruct a row.
+  -- Check emitted occurrence overrides against native cache lookup. The live
+  -- VIR client exercises composition and failure cases in test_vir_client.py.
   let missing ← exportFacet { shortDecl with present := false } false
   let unavailable ← exportFacet { shortDecl with renderError? := some (.moduleUnavailable `List.map) } false
-  let cases ← #[unchecked, missing, unavailable, failed].mapM fun output => do
-    let some entry := output.htmlCache.index.findEntry? shortKey
-      | throw <| IO.userError "Missing facet cache entry"
+  for (output, expected) in #[
+      (unchecked, "bp_code_link_status_awaiting"), (missing, "declaration not found"),
+      (unavailable, "module unavailable for List.map"), (failed, "facet-only render error")] do
     let some preview := output.manifest.findEntry? shortKey
       | throw <| IO.userError "Missing code-only preview"
     unless preview.codeOnlyPreview && preview.declPopupItems.size == 1 do
       throw <| IO.userError "Expected one code-only popup row"
-    pure entry
-  let truncatedMissingCache : PreviewManifest.HtmlCache.File := {
-    missing.htmlCache with
-    entries := missing.htmlCache.entries.filter (·.key != codeKey)
-  }
-  let jsCheck := s!"
-import assert from 'node:assert/strict';
-import \{ resolveBlueprintPreview } from './src/VersoBlueprint/Commands/preview-runtime-render.mjs';
-import \{ createBlueprintDataApi, decodeBlueprintHtmlCache } from './src/VersoBlueprint/Commands/preview-runtime-data.mjs';
-const canonicalKey = {(Lean.toJson codeKey).compress};
-const cases = {(Lean.toJson cases).compress};
-const realManifest = {(Lean.toJson missing.manifest).compress};
-const realTruncatedCache = {(Lean.toJson truncatedMissingCache).compress};
-const runCase = async (facet, opts = \{}) => \{
-  const \{
-    includeCodeCache = true,
-    codeCacheEntry = undefined,
-    includeParentCache = true,
-    includeCodeManifest = true,
-    codeKeys = ['inline', canonicalKey],
-    htmlCacheState = 'ready',
-    validateDecode = true
-  } = opts;
-  if (validateDecode) \{
-    decodeBlueprintHtmlCache(\{entries: [facet]});
-  }
-  const group = \{ key: facet.key, codeOnlyPreview: true, leanCodePreviewKeys: codeKeys };
-  const dataApi = \{
-    loadManifestEntry: async k => k === facet.key ? group :
-      k === canonicalKey && !includeCodeManifest ? null :
-      \{ key: k, targetKind: k === 'inline' ? 'inlineLeanCode' : 'leanDecl' },
-    loadHtmlCacheEntry: async k => \{
-      if (k === facet.key) return includeParentCache ? facet : null;
-      if (k === 'inline') return \{ html: '<pre>inline</pre>' };
-      if (!includeCodeCache) return null;
-      return codeCacheEntry !== undefined ? codeCacheEntry : \{ html: 'canonical' };
-    },
-    readHtmlCacheStatus: () => (\{ state: htmlCacheState }),
-    htmlCacheDiagnosticHtml: () => '<p>missing-cache</p>'
-  };
-  return resolveBlueprintPreview(facet.key, \{ dataApi });
-};
-for (const [i, expected] of ['bp_code_link_status_awaiting', 'declaration not found',
-    'module unavailable for List.map', 'facet-only render error'].entries()) \{
-  const facet = cases[i];
-  const result = await runCase(facet);
-  assert.equal(result.ok, true);
-  assert.equal(result.html, '<pre>inline</pre>\\n' + facet.codeOverrides[0][1]);
-  assert.ok(result.html.includes(expected), expected);
-}
-assert.ok((await runCase(cases[1])).html.includes('<code>map</code>'));
-const missingMember = await runCase(cases[1], \{ includeCodeCache: false });
-assert.equal(missingMember.ok, false);
-assert.equal(missingMember.html, '');
-assert.equal(missingMember.reason, 'html-cache-entry-missing');
-assert.ok(missingMember.diagnosticHtml.includes('Code-only preview group incomplete'));
-assert.ok(missingMember.diagnosticHtml.includes(cases[1].key));
-assert.ok(missingMember.diagnosticHtml.includes(canonicalKey));
-assert.ok(missingMember.diagnosticHtml.includes('missing from HTML cache'));
-assert.ok(!missingMember.diagnosticHtml.includes('missing-cache'));
-const blankMember = await runCase(cases[1], \{ codeCacheEntry: \{ html: ' \\t\\u00a0\\ufeff ' } });
-assert.equal(blankMember.ok, false);
-assert.equal(blankMember.html, '');
-assert.equal(blankMember.reason, 'html-cache-entry-missing');
-assert.ok(blankMember.diagnosticHtml.includes(cases[1].key));
-assert.ok(blankMember.diagnosticHtml.includes(canonicalKey));
-assert.ok(blankMember.diagnosticHtml.includes('blank in HTML cache'));
-const blankOverride = await runCase(
-  \{ ...cases[1], codeOverrides: [[canonicalKey, '   ']] },
-  \{ validateDecode: false }
-);
-assert.equal(blankOverride.ok, false);
-assert.equal(blankOverride.html, '');
-assert.equal(blankOverride.reason, 'html-cache-entry-missing');
-assert.ok(blankOverride.diagnosticHtml.includes(cases[1].key));
-assert.ok(blankOverride.diagnosticHtml.includes(canonicalKey));
-assert.ok(blankOverride.diagnosticHtml.includes('blank code override'));
-const missingManifest = await runCase(cases[1], \{ includeCodeManifest: false });
-assert.equal(missingManifest.ok, false);
-assert.equal(missingManifest.html, '');
-assert.equal(missingManifest.reason, 'manifest-entry-missing');
-assert.ok(missingManifest.diagnosticHtml.includes(cases[1].key));
-assert.ok(missingManifest.diagnosticHtml.includes(canonicalKey));
-assert.ok(missingManifest.diagnosticHtml.includes('missing from manifest'));
-const missingParent = await runCase(cases[1], \{ includeParentCache: false });
-assert.equal(missingParent.ok, false);
-assert.equal(missingParent.reason, 'html-cache-entry-missing');
-assert.ok(missingParent.diagnosticHtml.includes('missing-cache'));
-const cacheError = await runCase(cases[1], \{ includeCodeCache: false, htmlCacheState: 'error' });
-assert.equal(cacheError.ok, false);
-assert.equal(cacheError.reason, 'html-cache-entry-missing');
-assert.ok(cacheError.diagnosticHtml.includes('missing-cache'));
-const emptyKeys = await runCase(cases[1], \{ codeKeys: [] });
-assert.equal(emptyKeys.ok, false);
-assert.equal(emptyKeys.reason, 'semantic-preview-body-missing');
-assert.ok(emptyKeys.diagnosticHtml.includes(cases[1].key));
-const realApi = createBlueprintDataApi(\{
-  dataBaseUrl: 'https://example.invalid/-verso-data/',
-  fetchJson: async url => url.endsWith('blueprint-manifest.json') ? realManifest : realTruncatedCache
-});
-const realMissing = await resolveBlueprintPreview(cases[1].key, \{ dataApi: realApi });
-assert.equal(realMissing.ok, false);
-assert.equal(realMissing.html, '');
-assert.equal(realMissing.reason, 'html-cache-entry-missing');
-assert.ok(realMissing.diagnosticHtml.includes('Code-only preview group incomplete'));
-assert.ok(realMissing.diagnosticHtml.includes(cases[1].key));
-assert.ok(realMissing.diagnosticHtml.includes(canonicalKey));
-assert.ok(!realMissing.diagnosticHtml.includes('Preview entry missing from HTML cache'));
-"
-  let jsOut ← IO.Process.output { cmd := "node", args := #["--input-type=module", "--eval", jsCheck] }
-  unless jsOut.exitCode == 0 do
-    throw <| IO.userError s!"Browser code-only preview occurrence override check failed: {jsOut.stderr}"
+    let cache ← IO.ofExcept <| Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson output.htmlCache)
+    let bodies := cache.codeHtmlBodies preview
+    unless bodies.size == 1 && hasSubstr bodies[0]! expected do
+      throw <| IO.userError s!"Occurrence override missing '{expected}'"
+    let truncated := { cache with entries := cache.entries.filter (·.key != codeKey) }
+    unless (truncated.codeHtmlBodies preview).isEmpty do
+      throw <| IO.userError "Override supplied a missing canonical code panel"
 
 end CanonicalSpellingFixture
 

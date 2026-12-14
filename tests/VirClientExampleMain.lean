@@ -69,3 +69,4 @@ def main (args : List String) : IO Unit := do
     ("previews", Lean.toJson sampleEntries)]).compress
   IO.FS.writeFile (directory / "index.html") (include_str "../examples/external-markup/index.html")
   IO.FS.writeFile (directory / "client.mjs") (include_str "../examples/external-markup/client.mjs")
+  IO.FS.writeFile (directory / "selector.mjs") (include_str "../examples/external-markup/selector.mjs")

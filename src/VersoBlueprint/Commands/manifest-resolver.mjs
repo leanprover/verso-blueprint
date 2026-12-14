@@ -39,7 +39,7 @@ export function resolveLabelWithVir(ready, file, rawLabel, rawFacet, explicitFac
   const result = ready.program.call(
     ready.entries.manifestResolveLabel,
     index.defaultByLabel,
-    index.entriesByKey,
+    file.previews.get.bind(file.previews),
     index.entriesByLabel,
     typeof rawLabel === "string" ? rawLabel : "",
     typeof rawFacet === "string" ? rawFacet : "",
@@ -52,7 +52,7 @@ export function resolveDeclarationWithVir(ready, file, rawDeclaration) {
   const index = file.virIndex;
   const result = ready.program.call(
     ready.entries.manifestResolveDeclaration,
-    index.entriesByKey,
+    file.previews.get.bind(file.previews),
     index.declsByLabel,
     typeof rawDeclaration === "string" ? rawDeclaration : ""
   );

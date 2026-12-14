@@ -188,9 +188,9 @@ const manifestWithNodeAssessment = (assessment) => ({
   }],
 });
 const decodedValidAssessment = decodeBlueprintManifestFile(manifestWithNodeAssessment(validCatalogAssessment));
-assert.equal(decodedValidAssessment.nodesByLabel.get("assessed_row")?.assessment?.proof, "complete");
+assert.equal(decodedValidAssessment.node("assessed_row")?.assessment?.proof, "complete");
 assert.equal(
-  decodeBlueprintManifestFile(manifestWithNodeAssessment(null)).nodesByLabel.get("assessed_row")?.assessment,
+  decodeBlueprintManifestFile(manifestWithNodeAssessment(null)).node("assessed_row")?.assessment,
   null,
 );
 const omittedRowWithProto = JSON.parse(
@@ -200,7 +200,7 @@ const manifestWithOmittedAssessment = {
   ...fixture.manifest,
   nodes: [...fixture.manifest.nodes, omittedRowWithProto],
 };
-const decodedOmitted = decodeBlueprintManifestFile(manifestWithOmittedAssessment).nodesByLabel.get("omitted_assessment_row");
+const decodedOmitted = decodeBlueprintManifestFile(manifestWithOmittedAssessment).node("omitted_assessment_row");
 assert.strictEqual(
   decodedOmitted?.assessment,
   null,
@@ -214,7 +214,7 @@ assert.strictEqual(
 assert.strictEqual(decodedOmitted?.polluted, undefined);
 for (const retiredDetails of [null, { uses: [] }]) {
   assert.throws(
-    () => decodeBlueprintManifestFile(manifestWithNodeAssessment({ ...validCatalogAssessment, details: retiredDetails })),
+    () => decodeBlueprintManifestFile(manifestWithNodeAssessment({ ...validCatalogAssessment, details: retiredDetails })).node("assessed_row"),
     error => error.message.includes("invalid assessment"),
     `decodeBlueprintManifestFile must reject retired assessment.details (${JSON.stringify(retiredDetails)})`,
   );

@@ -237,17 +237,6 @@ jobs:
         with:
           ref: ${{ inputs.controller_revision }}
           fetch-depth: 0
-      # The deploy workflow runs on an isolated runner and assembles the public
-      # Pages artifact, so it rebuilds the published /js-api/ docs itself.
-      - name: Set up Node
-        uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-          cache: npm
-      - name: Install JavaScript dependencies
-        run: npm ci
-      - name: Generate and check JavaScript API docs
-        run: ./scripts/generate-js-api-docs.sh
       - name: Download release reference artifacts
         uses: actions/download-artifact@v7
         with:
@@ -271,7 +260,7 @@ jobs:
           name: test-blueprints
           path: _out/test-blueprints
       - name: Prepare combined Pages artifact
-        run: python3 ./scripts/prepare_reference_blueprints_pages.py --js-api-docs-root _out/jsdoc-api
+        run: python3 ./scripts/prepare_reference_blueprints_pages.py
       - name: Report reference build metrics
         run: |
           python3 ./scripts/reference_build_metrics.py report \

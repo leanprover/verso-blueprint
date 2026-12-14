@@ -245,11 +245,7 @@ After copying the template:
 After the first site renders:
 
 1. read [doc/MANUAL.md](./MANUAL.md) for the full authoring surface
-2. read [doc/API.md](./API.md) when you need documented Lean, generated-data, or
-   browser integration APIs; start with
-   [Choosing an API](./API.md#choosing-an-api)
-3. jump directly to [Browser ESM APIs](./API.md#browser-esm-apis) for regular
-   `import { ... } from ...` JavaScript modules, or to
-   [Graph Data APIs](./API.md#graph-data-apis) when you need graph records
+2. read [Choosing an API](./API.md#choosing-an-api) for Lean integration
+3. see [Graph Data APIs](./API.md#graph-data-apis) for graph records
 4. return to [project_template/README.md](../project_template/README.md) when
    you want to compare your project against the starter layout

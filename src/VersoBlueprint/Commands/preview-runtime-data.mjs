@@ -1,4 +1,4 @@
-import { dataApiModuleUrl as coreDataApiModuleUrl, dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewApiModuleUrl as corePreviewApiModuleUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
+import { dataUrl as coreDataUrl, graphApiModuleUrl as coreGraphApiModuleUrl, htmlCacheUrl as coreHtmlCacheUrl, manifestUrl as coreManifestUrl, previewKey as corePreviewKey, statementPreviewKey as coreStatementPreviewKey } from "../blueprint-preview-core.mjs";
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { resolveSourceMetadata } from "./preview-runtime-source-metadata.mjs";
 import { getBlueprintProgram } from "./blueprint-vir-client.mjs";
@@ -95,23 +95,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
 
   export function createBlueprintDataApi(options) {
     const initialOptions = normalizeBlueprintDataOptions(options);
-    let blueprintDataBaseUrl = readOptionString(initialOptions, "dataBaseUrl");
+    const dataBaseUrl = readOptionString(initialOptions, "dataBaseUrl") || undefined;
     let blueprintFetchJson = readOptionFunction(initialOptions, "fetchJson");
-
-    function readBlueprintDataBaseUrl() {
-      return blueprintDataBaseUrl || undefined;
-    }
-
-    function readBlueprintFetchJson() {
-      return blueprintFetchJson;
-    }
-
-    function setBlueprintDataBaseUrlForApi(baseUrl) {
-      const nextBaseUrl = typeof baseUrl === "string" ? baseUrl : "";
-      if (blueprintDataBaseUrl === nextBaseUrl) return;
-      blueprintDataBaseUrl = nextBaseUrl;
-      resetBlueprintDataStoresForApi();
-    }
 
     function setBlueprintFetchJsonForApi(fetchJson) {
       const nextFetchJson = typeof fetchJson === "function" ? fetchJson : null;
@@ -121,15 +106,14 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     function blueprintDataUrlForApi(filename) {
-      return coreDataUrl(filename, readBlueprintDataBaseUrl());
+      return coreDataUrl(filename, dataBaseUrl);
     }
 
     function blueprintDataLoadOptions(options) {
       const opts = normalizeBlueprintDataOptions(options);
       const loadOptions = Object.assign({}, opts);
       if (typeof loadOptions.fetchJson !== "function") {
-        const fetchJson = readBlueprintFetchJson();
-        if (fetchJson) loadOptions.fetchJson = fetchJson;
+        if (blueprintFetchJson) loadOptions.fetchJson = blueprintFetchJson;
       }
       return loadOptions;
     }
@@ -143,7 +127,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const fetchFn = globalScope && globalScope.fetch;
       if (typeof fetchFn !== "function") {
         return Promise.reject(
-          new Error("Blueprint preview API requires fetch or createPreview({ fetchJson })")
+          new Error("Blueprint preview loading requires fetch or fetchJson")
         );
       }
       const fetchOptions =
@@ -159,23 +143,15 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     }
 
     function blueprintManifestUrlForApi() {
-      return coreManifestUrl(readBlueprintDataBaseUrl());
-    }
-
-    function dataApiModuleUrlForApi() {
-      return coreDataApiModuleUrl(readBlueprintDataBaseUrl());
-    }
-
-    function previewApiModuleUrlForApi() {
-      return corePreviewApiModuleUrl(readBlueprintDataBaseUrl());
+      return coreManifestUrl(dataBaseUrl);
     }
 
     function graphApiModuleUrlForApi() {
-      return coreGraphApiModuleUrl(readBlueprintDataBaseUrl());
+      return coreGraphApiModuleUrl(dataBaseUrl);
     }
 
     function blueprintHtmlCacheUrlForApi() {
-      return coreHtmlCacheUrl(readBlueprintDataBaseUrl());
+      return coreHtmlCacheUrl(dataBaseUrl);
     }
 
     // Manifest/cache status, loading, and diagnostics.
@@ -428,50 +404,36 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const normalizedLabel = typeof label === "string" ? label.trim() : "";
       if (!normalizedLabel) return null;
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.defaultPreviewsByLabel.get(normalizedLabel) || null;
+      return file?.virIndex.defaultByLabel[normalizedLabel] ?? null;
     }
 
     async function loadBlueprintManifestFileForApi(options) {
       await loadBlueprintManifestForApi(options);
-      return blueprintManifestStoreForApi.decodedFile || {
-        previews: new Map(),
-        nodesByLabel: new Map(),
-        defaultPreviewsByLabel: new Map(),
-        virIndex: {
-          defaultByLabel: Object.create(null),
-          entriesByKey: Object.create(null),
-          entriesByLabel: Object.create(null),
-          declsByLabel: Object.create(null)
-        },
-        groups: [],
-        groupsByLabel: new Map(),
-        sourceDocuments: [],
-        sourceDocumentsById: new Map()
-      };
+      return blueprintManifestStoreForApi.decodedFile;
     }
 
     async function loadBlueprintGroupsForApi(options) {
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.groups;
+      return file?.groups ?? [];
     }
 
     async function loadBlueprintGroupForApi(label, options) {
       const groupLabel = typeof label === "string" ? label.trim() : "";
       if (!groupLabel) return null;
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.groupsByLabel.get(groupLabel) || null;
+      return file?.groupsByLabel.get(groupLabel) || null;
     }
 
     async function loadBlueprintSourceDocumentsForApi(options) {
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.sourceDocuments;
+      return file?.sourceDocuments ?? [];
     }
 
     async function loadBlueprintSourceDocumentForApi(id, options) {
       const trimmedId = typeof id === "string" ? id.trim() : "";
       if (!trimmedId) return null;
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.sourceDocumentsById.get(trimmedId) || null;
+      return file?.sourceDocumentsById.get(trimmedId) || null;
     }
 
     function loadBlueprintHtmlCacheForApi(options) {
@@ -500,7 +462,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const key = typeof label === "string" ? label.trim() : "";
       if (!key) return null;
       const file = await loadBlueprintManifestFileForApi(options);
-      return file.nodesByLabel.get(key) || null;
+      return file?.node(key) ?? null;
     }
 
     async function loadBlueprintManifestEntryForApi(previewKey, options) {
@@ -573,53 +535,49 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       return resolveSourceMetadata(source, opts);
     }
 
+    // Resolve against one immutable pair of stores. A reset during VIR startup
+    // invalidates both snapshots and the caller retries the parent lookup.
+    async function resolveCodeGroup(key, entry, cached) {
+      const ready = await getBlueprintProgram();
+      const entries = blueprintManifestStoreForApi.map;
+      const bodies = blueprintHtmlCacheStoreForApi.map;
+      if (entries?.get(key) !== entry || bodies?.get(key) !== cached) return null;
+      const overrides = new Map(cached.codeOverrides);
+      return ready.program.call(
+        ready.entries.manifestCodeGroup, key, entry.leanCodePreviewKeys,
+        entries.get.bind(entries), member => bodies.get(member)?.html, overrides.get.bind(overrides)
+      );
+    }
+
     const dataApi = {
+      resolveCodeGroup,
       dataUrl: blueprintDataUrlForApi,
       fetchJson: fetchBlueprintJsonForApi,
-      decodeKeyedEntries: decodeBlueprintKeyedEntries,
-      decodeManifest: decodeBlueprintManifest,
-      decodeHtmlCache: decodeBlueprintHtmlCache,
       manifestUrl: blueprintManifestUrlForApi,
-      dataApiModuleUrl: dataApiModuleUrlForApi,
-      previewApiModuleUrl: previewApiModuleUrlForApi,
       graphApiModuleUrl: graphApiModuleUrlForApi,
-      missingPreviewKeyDiagnosticHtml: missingPreviewKeyDiagnosticHtml,
       htmlCacheUrl: blueprintHtmlCacheUrlForApi,
-      manifestStore: blueprintManifestStoreForApi,
-      htmlCacheStore: blueprintHtmlCacheStoreForApi,
-      defaultStoreStatus: defaultBlueprintStoreStatusForApi,
-      cloneStoreStatus: cloneBlueprintStoreStatusForApi,
-      readStoreStatus: readBlueprintStoreStatusForApi,
-      setStoreStatus: setBlueprintStoreStatusForApi,
       readManifestStatus: readBlueprintManifestStatusForApi,
       readHtmlCacheStatus: readBlueprintHtmlCacheStatusForApi,
       readHtmlCacheTexPrelude: readBlueprintHtmlCacheTexPreludeForApi,
       readManifestTexPrelude: readBlueprintManifestTexPreludeForApi,
-      storeDiagnosticHtml: blueprintStoreDiagnosticHtmlForApi,
       manifestDiagnosticHtml: blueprintManifestDiagnosticHtmlForApi,
       htmlCacheDiagnosticHtml: blueprintHtmlCacheDiagnosticHtmlForApi,
-      fetchStoreData: fetchBlueprintStoreDataForApi,
-      loadStore: loadBlueprintStoreForApi,
       loadManifest: loadBlueprintManifestForApi,
       loadGroups: loadBlueprintGroupsForApi,
       loadGroup: loadBlueprintGroupForApi,
       loadSourceDocuments: loadBlueprintSourceDocumentsForApi,
       loadSourceDocument: loadBlueprintSourceDocumentForApi,
       loadHtmlCache: loadBlueprintHtmlCacheForApi,
-      readStoreEntry: readBlueprintStoreEntryForApi,
       previewKey: previewKey,
       statementPreviewKey: statementPreviewKey,
       resolveLabel: resolveBlueprintLabelForApi,
       resolveDeclaration: resolveBlueprintDeclarationForApi,
-      loadStoreEntry: loadBlueprintStoreEntryForApi,
       loadManifestEntry: loadBlueprintManifestEntryForApi,
       loadDefaultPreviewEntry: loadBlueprintDefaultPreviewEntryForApi,
       loadManifestNode: loadBlueprintManifestNodeForApi,
       loadHtmlCacheEntry: loadBlueprintHtmlCacheEntryForApi,
       resolveSourceMetadata: resolveBlueprintSourceMetadataForApi,
-      setDataBaseUrl: setBlueprintDataBaseUrlForApi,
       setFetchJson: setBlueprintFetchJsonForApi,
-      resetStore: resetBlueprintStoreForApi,
       resetStores: resetBlueprintDataStoresForApi
     };
     return dataApi;
@@ -989,10 +947,8 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
     const groupData = decodeBlueprintGroups(data);
     validateBlueprintGroupJoins(previewMap, groupData, data.nodes);
     const sourceData = decodeBlueprintSourceDocuments(data);
-    const defaultPreviewsByLabel = new Map();
     const canonicalDefaults = new Set();
     const defaultByLabel = Object.create(null);
-    const entriesByKey = Object.create(null);
     const entriesByLabel = Object.create(null);
     const declsByLabel = Object.create(null);
     function pushBucket(table, key, value) {
@@ -1000,8 +956,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       if (list) list.push(value);
       else table[key] = [value];
     }
-    for (const [trimmedKey, entry] of previewMap.entries()) {
-      entriesByKey[trimmedKey] = entry;
+    for (const entry of previewMap.values()) {
       if (entry.targetKind === "block" || entry.targetKind === "externalMarkup") {
         if (typeof entry.label === "string" && entry.label) {
           pushBucket(entriesByLabel, entry.label, entry);
@@ -1024,36 +979,38 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
         throw new Error("Blueprint manifest contains duplicate default preview for " + entry.label);
       }
       canonicalDefaults.add(entry.label);
-      defaultPreviewsByLabel.set(entry.label, entry);
       defaultByLabel[entry.label] = entry;
       if (typeof entry.authoredLabel === "string" && entry.authoredLabel &&
-          entry.authoredLabel !== entry.label && !defaultPreviewsByLabel.has(entry.authoredLabel)) {
-        defaultPreviewsByLabel.set(entry.authoredLabel, entry);
+          entry.authoredLabel !== entry.label && !Object.hasOwn(defaultByLabel, entry.authoredLabel)) {
         defaultByLabel[entry.authoredLabel] = entry;
       }
     }
-    const nodesByLabel = new Map();
-    for (const row of data.nodes) {
-      if (!row || typeof row !== "object") continue;
-      const label = typeof row.label === "string" ? row.label.trim() : "";
-      if (!label) continue;
+    // Node displays are independent of preview bodies. Validate a display only
+    // when an embedding client requests it. Whole-site validation belongs to vbp.
+    const nodes = data.nodes;
+    let nodesByLabel;
+    function node(label) {
+      if (!nodesByLabel) {
+        nodesByLabel = new Map();
+        for (const row of nodes) {
+          if (typeof row?.label === "string") nodesByLabel.set(row.label.trim(), row);
+        }
+      }
+      const row = nodesByLabel.get(label);
+      if (!row) return null;
       if (!Object.hasOwn(row, "realizations") || !isRealizationDisplay(row.realizations)) {
         throw new Error("Blueprint manifest node " + label + " has invalid realizations display");
       }
-      if (row.assessment === undefined) {
-        nodesByLabel.set(label, { ...row, assessment: null });
-        continue;
-      }
+      if (row.assessment === undefined) return { ...row, assessment: null };
       if (row.assessment !== null && !isNodeAssessment(row.assessment)) {
         throw new Error("Blueprint manifest node " + label + " has invalid assessment");
       }
-      nodesByLabel.set(label, row);
+      return row;
     }
     return {
       previews: previewMap,
-      nodesByLabel,
-      defaultPreviewsByLabel,
-      virIndex: { defaultByLabel, entriesByKey, entriesByLabel, declsByLabel },
+      node,
+      virIndex: { defaultByLabel, entriesByLabel, declsByLabel },
       groups: groupData.groups,
       groupsByLabel: groupData.groupsByLabel,
       sourceDocuments: sourceData.sourceDocuments,
@@ -1108,18 +1065,3 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
   export function statementPreviewKey(label) {
     return coreStatementPreviewKey(label);
   }
-
-  export const previewRuntimeData = {
-    createBlueprintDataApi,
-    decodeBlueprintKeyedEntries,
-    decodeBlueprintManifest,
-    decodeBlueprintGroups,
-    decodeBlueprintSourceDocuments,
-    decodeBlueprintManifestFile,
-    decodeBlueprintHtmlCache,
-    missingPreviewKeyDiagnosticHtml,
-    previewKey,
-    statementPreviewKey
-  };
-
-export default previewRuntimeData;

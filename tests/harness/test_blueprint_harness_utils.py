@@ -78,30 +78,9 @@ class TestBlueprintHarnessUtils(unittest.TestCase):
             library,
         )
 
-    def test_preview_showcase_browser_include_strs_are_covered_by_lake_input(self) -> None:
-        package_root = Path(__file__).resolve().parents[2]
-        project_root = package_root / "tests" / "test_blueprints" / "preview_runtime_showcase"
-        asset_root = (project_root / "PreviewRuntimeShowcase" / "Chapters").resolve()
-        assets = _embedded_text_assets(asset_root)
-        missing = {asset for asset in assets if not asset.is_file()}
-        uncovered = {
-            asset
-            for asset in assets
-            if not (asset.is_relative_to(asset_root) and asset.suffix == ".js")
-        }
-
-        self.assertTrue(assets)
-        self.assertEqual(missing, set())
-        self.assertEqual(uncovered, set())
-
-        lakefile = (project_root / "lakefile.lean").read_text(encoding="utf-8")
-        normalized = _normalized_whitespace(lakefile)
-        self.assertIn(
-            'input_dir previewRuntimeShowcaseAssets where path := "PreviewRuntimeShowcase/Chapters" '
-            'text := true filter := .extension "js"',
-            normalized,
-        )
-        self.assertIn("needs := #[previewRuntimeShowcaseAssets]", normalized)
+    def test_preview_showcase_needs_no_fixture_browser_assets(self) -> None:
+        root = Path(__file__).resolve().parents[1] / "test_blueprints" / "preview_runtime_showcase"
+        self.assertEqual(_embedded_text_assets(root / "PreviewRuntimeShowcase"), set())
 
     def test_run_with_heartbeat_reports_long_running_command(self) -> None:
         class FakeProcess:

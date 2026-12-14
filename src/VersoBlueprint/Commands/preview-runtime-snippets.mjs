@@ -10,7 +10,7 @@ const DEFAULT_MAX_CHUNKS = 8;
  * @returns {string}
  */
 export function snippetChunkUrl(chunkName, baseUrl) {
-  return dataUrl("snippets/" + chunkName, baseUrl);
+  return dataUrl("snippets/" + chunkName, baseUrl?.toString());
 }
 
 /**

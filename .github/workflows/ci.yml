@@ -204,7 +204,7 @@ jobs:
         run: python3 -m compileall -q scripts
 
   js-api-tooling:
-    name: JavaScript API Tooling
+    name: Browser Runtime Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -215,25 +215,12 @@ jobs:
           cache: npm
       - name: Install JavaScript dependencies
         run: npm ci
-      - name: Typecheck JavaScript API
+      - name: Typecheck browser modules and fixtures
         run: npm run typecheck
-      - name: Build JavaScript API declarations
-        run: npm run build:types
-      - name: Check JavaScript API declarations
-        run: npm run check:types
       - name: Check browser React host bundle freshness
         run: npm run check:react-host
       - name: Run snippet chunk cache unit tests
         run: node --test tests/preview_runtime_snippets.test.mjs
-      # CI validates the generated API docs and uploads them as a review artifact.
-      # The Pages deployment workflow rebuilds its own published copy.
-      - name: Generate and check JavaScript API docs
-        run: ./scripts/generate-js-api-docs.sh
-      - name: Upload JavaScript API docs artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: js-api-docs
-          path: _out/jsdoc-api
 
   project-template-fresh-repo:
     name: Project Template Fresh Repo

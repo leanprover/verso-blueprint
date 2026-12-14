@@ -968,7 +968,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
                 [key, normalize(value[key])])) : value;
         const check = outputs => {
             if (JSON.stringify(normalize(outputs)) !== JSON.stringify(normalize(expected))) {
-                throw Error('Full native/public-API parity failed');
+                throw Error('Full native/browser resolver parity failed');
             }
             if (outputs[0].manifestEntry !== map.get(outputs[0].key.trim())) throw Error('Entry identity lost');
         };
@@ -1032,7 +1032,7 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
         "sources": {path: hashlib.sha256((PACKAGE_ROOT / path).read_bytes()).hexdigest() for path in relative_sources},
         "browser": browser.version, "toolchain": (PACKAGE_ROOT / "lean-toolchain").read_text().strip(),
         "setup": setup, "runs": runs, "medianWarmPairMs": median,
-        "boundary": "two public resolveLabel calls, retained manifest/runtime, original complete entry result",
+        "boundary": "two private store resolveLabel calls, retained manifest/runtime, original complete entry result",
         "exclusions": "input JSON parsing, asset/module import, RPC/LSP, build, DOM/paint; runtime open is separate",
         "repeats": "3 warmup pairs; 6 blocks of 10 pairs; no candidate speedup comparison",
         "profile": "separate Chromium main-thread capture at requested 1000 us interval; unresolved Wasm symbols",
@@ -1041,4 +1041,4 @@ def test_data_api_full_manifest_costs(page, browser, vir_client_site, vir_client
     metadata["programConfig"] = config.read_text()
     metadata["programConfigSha256"] = hashlib.sha256(config.read_bytes()).hexdigest()
     (bundle / "result.json").write_text(json.dumps(metadata, indent=2))
-    print(f"manifest public API: setup={setup}; warm pair median={median:.3f} ms; evidence={bundle}")
+    print(f"manifest resolver: setup={setup}, warm pair median={median:.3f} ms, evidence={bundle}")

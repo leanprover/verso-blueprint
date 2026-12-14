@@ -8,29 +8,7 @@ import {
 } from "./blueprint-graph-core.mjs";
 
 /**
- * Graph-only Blueprint browser API.
- *
- * This module is emitted as `-verso-data/api/graph.mjs` in generated sites. It
- * exposes URL helpers, graph data readers, and graph-block render helpers.
- * Data-only calls do not load the interactive graph renderer; render helpers
- * lazy-load it when called.
- *
- * Each graph node carries projected statement and proof statuses from the
- * admitted capture that produced its topology. Consumers should use
- * `node.actionableStage` for a producer-approved next step and inspect
- * `manifest.frontier` for full selected-prerequisite and source diagnostics
- * instead of reconstructing status policy.
- *
- * Use the data helpers when a dashboard needs topology-finalized graph records
- * from the manifest or graph JSON embedded beside a rendered graph block. Use
- * {@link renderGraphData} to create the standard graph UI from a finalized
- * manifest graph record, or {@link renderGraphs} / {@link renderGraphBlock}
- * when the page already contains generated graph-block markup. Rendering graph
- * blocks requires an explicit preview renderer from `api/preview.mjs` so graph
- * popovers and nested previews use the same manifest/cache loader and hydration
- * path as the rest of the page.
- *
- * @module blueprint-graph-api
+ * Private graph adapter shared by Blueprint pages and slides.
  */
 
 /** @import { BlueprintDataApiOptions, BlueprintGraphController, BlueprintGraphData, BlueprintGraphNode, BlueprintGraphRenderOptions, BlueprintGraphVariant } from "./blueprint-api-types.mjs" */
@@ -108,17 +86,6 @@ export const loadManifestGraphs = (url, options) => {
  *
  * @param {BlueprintDataApiOptions} [options] Optional per-call load overrides.
  * @returns {Promise<BlueprintGraphData[]>}
- *
- * @example
- * // Import graph data helpers when no graph rendering is needed.
- * import { loadGraphs } from "./-verso-data/api/graph.mjs";
- *
- * // Load finalized graph records from the generated manifest.
- * const graphs = await loadGraphs();
- * for (const graph of graphs) {
- *   const next = graph.nodes.filter((node) => node.actionableStage !== null);
- *   console.log(graph.key, graph.nodes.length, graph.edges.length, next);
- * }
  */
 export const loadGraphs = (options) =>
   coreLoadManifestGraphs(coreDataUrl("blueprint-manifest.json", moduleUrl), options);
@@ -156,7 +123,7 @@ function readGraphRenderOptions(root, options) {
 function requirePreviewUtils(options) {
   const opts = options && typeof options === "object" ? options : {};
   if (!opts.previewUtils || typeof opts.previewUtils !== "object") {
-    throw new Error("Blueprint graph rendering requires options.previewUtils from createPreview().");
+    throw new Error("Blueprint graph rendering requires the page preview context.");
   }
   return opts;
 }
@@ -164,27 +131,9 @@ function requirePreviewUtils(options) {
 /**
  * Render one standard `.bp_graph_fullwidth` graph block.
  *
- * The block must be generated Blueprint graph markup. Pass `previewUtils` from
- * `createPreview()` so node preview panels use the same renderer as the rest
- * of the client.
- *
  * @param {Element} graphBlock Standard graph block.
  * @param {BlueprintGraphRenderOptions} [options] Graph render options.
  * @returns {Promise<BlueprintGraphController | null>}
- *
- * @example
- * // Graph rendering needs a preview renderer for popovers and hydration.
- * import { createPreview } from "./-verso-data/api/preview.mjs";
- * import { renderGraphBlock } from "./-verso-data/api/graph.mjs";
- *
- * // Create one preview renderer for graph node previews.
- * const previewUtils = createPreview();
- *
- * // Initialize one generated graph block and force an immediate render.
- * await renderGraphBlock(document.querySelector(".bp_graph_fullwidth"), {
- *   previewUtils,
- *   refresh: true
- * });
  */
 export async function renderGraphBlock(graphBlock, options) {
   const runtime = await loadGraphRuntimeModule();
@@ -201,19 +150,6 @@ export async function renderGraphBlock(graphBlock, options) {
  * @param {ParentNode | Element | Document | DocumentFragment} [root] Search root.
  * @param {BlueprintGraphRenderOptions} [options] Graph render options.
  * @returns {Promise<BlueprintGraphController[]>}
- *
- * @example
- * // Graph rendering needs a preview renderer for popovers and hydration.
- * import { createPreview } from "./-verso-data/api/preview.mjs";
- * import { renderGraphs } from "./-verso-data/api/graph.mjs";
- *
- * // Create one preview renderer and initialize every graph under a custom root.
- * const previewUtils = createPreview();
- * await renderGraphs(document.querySelector("#slide"), {
- *   previewUtils,
- *   layout: "fill",
- *   refresh: true
- * });
  */
 export async function renderGraphs(root, options) {
   const runtime = await loadGraphRuntimeModule();
@@ -258,17 +194,6 @@ export async function createGraphBlock(graphData, options) {
  * @param {BlueprintGraphRenderOptions} [options] Graph render options.
  * @returns {Promise<BlueprintGraphController | null>} Graph controller, or
  * `null` when no graph block can be built.
- *
- * @example
- * import { createPreview } from "./-verso-data/api/preview.mjs";
- * import { loadGraphs, renderGraphData } from "./-verso-data/api/graph.mjs";
- *
- * const previewUtils = createPreview();
- * const [graph] = await loadGraphs();
- * await renderGraphData(document.querySelector("#graph-host"), graph, {
- *   previewUtils,
- *   layout: "fill"
- * });
  */
 export async function renderGraphData(host, graphData, options) {
   const runtime = await loadGraphRuntimeModule();

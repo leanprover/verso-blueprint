@@ -1,6 +1,5 @@
 import * as graphRuntimeCoreModule from "./graph-runtime-core.mjs";
 import { encodeGraphKey } from "./graph-runtime-id.mjs";
-import { ensurePageUiMounted } from "./page-ui-vir.mjs";
 import {
   getGraphData,
   decodeGraphData
@@ -1236,7 +1235,7 @@ export function getGraphRenderApi(options) {
     return Promise.resolve(opts.previewUtils);
   }
   return Promise.reject(
-    new Error("Blueprint graph rendering requires options.previewUtils from createPreview().")
+    new Error("Blueprint graph rendering requires the page preview context.")
   );
 }
 
@@ -1280,7 +1279,7 @@ function normalizeGraphRenderArgs(root, options) {
 export async function renderGraphBlock(graphBlock, options) {
   const opts = options && typeof options === "object" ? options : {};
   const previewUtils = await getGraphRenderApi(opts);
-  await Promise.all([ensureGraphRuntimeLibraries(opts), ensurePageUiMounted(previewUtils)]);
+  await Promise.all([ensureGraphRuntimeLibraries(opts), previewUtils.mountPageUi()]);
   const controller = initGraphBlock(previewUtils, graphBlock, opts);
   if (opts.refresh && controller && typeof controller.render === "function") {
     controller.render();
@@ -1293,7 +1292,7 @@ export async function renderGraphs(root, options) {
   const blocks = graphBlocksIn(args.root);
   if (blocks.length === 0) return [];
   const previewUtils = await getGraphRenderApi(args.options);
-  await Promise.all([ensureGraphRuntimeLibraries(args.options), ensurePageUiMounted(previewUtils)]);
+  await Promise.all([ensureGraphRuntimeLibraries(args.options), previewUtils.mountPageUi()]);
   return blocks
     .map(function (block) {
       const controller = initGraphBlock(previewUtils, block, args.options);
@@ -1369,7 +1368,7 @@ export function bindGraphs(previewUtils, options) {
     const root = isGraphSearchRoot(opts.root) ? opts.root : document;
     const graphBlocks = graphBlocksIn(root);
     if (graphBlocks.length === 0) return Promise.resolve([]);
-    return Promise.all([ensureGraphRuntimeLibraries(opts), ensurePageUiMounted(previewUtils)])
+    return Promise.all([ensureGraphRuntimeLibraries(opts), previewUtils.mountPageUi()])
       .then(function () {
         return graphBlocks
           .map(function (graphBlock) {

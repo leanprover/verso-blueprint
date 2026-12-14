@@ -278,7 +278,7 @@ def preview_node_by_label(page: Page, label: str):
 
 
 class TestGraphLayoutRuntime:
-    def test_public_graph_api_exposes_rendered_page_and_manifest_data(self, server: str, page: Page):
+    def test_graph_adapter_exposes_rendered_page_and_manifest_data(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
 
@@ -286,7 +286,7 @@ class TestGraphLayoutRuntime:
             blueprint_render_api_script(
                 """
                 const block = document.querySelector(".bp_graph_fullwidth");
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const pageGraph = graphModule.getGraphData(block);
                 const manifestGraphs = await graphModule.loadGraphs();
                 const manifestGraph = manifestGraphs.find((graph) => graph.key === pageGraph.key) || null;
@@ -295,7 +295,7 @@ class TestGraphLayoutRuntime:
                 const manifestSample = manifestGraph
                     ? manifestGraph.nodes.find((node) => node.label === "used_target") || null
                     : null;
-                const rawManifest = await (await fetch(api.manifestUrl())).json();
+                const rawManifest = await (await fetch(api.dataApi.manifestUrl())).json();
                 const manifestNodesByLabel = new Map(
                     (rawManifest.nodes || []).map((row) => [row.label, row])
                 );
@@ -344,7 +344,7 @@ class TestGraphLayoutRuntime:
                     hasLegacyGlobal: typeof window.bpGraphApi !== "undefined",
                     previewHasGraphData: typeof api.getGraphData === "function",
                     previewHasLoadGraphs: typeof api.loadGraphs === "function",
-                    previewHasGraphApiModuleUrl: typeof api.graphApiModuleUrl === "function",
+                    previewHasGraphApiModuleUrl: typeof api.dataApi.graphApiModuleUrl === "function",
                     pageKey: pageGraph.key,
                     manifestGraphs: manifestGraphs.length,
                     manifestKey: manifestGraph ? manifestGraph.key : "",
@@ -421,7 +421,7 @@ class TestGraphLayoutRuntime:
         assert admitted["actionableStage"] == "proof"
         assert admitted["sourceParseFailed"] is False
 
-    def test_public_graph_api_rejects_obsolete_or_malformed_records(
+    def test_graph_adapter_rejects_obsolete_or_malformed_records(
         self, server: str, page: Page
     ):
         goto_graph_page(page, f"{server}/Dependency-Graph/")
@@ -429,7 +429,7 @@ class TestGraphLayoutRuntime:
         keys = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const fullLegend = graphModule.getGraphData(document).legends[0];
                 const fullVariant = {
                     key: "full",
@@ -576,7 +576,7 @@ class TestGraphLayoutRuntime:
         ]
         assert keys["actionableStage"] == "proof"
 
-    def test_public_graph_api_can_render_copied_graph_block(self, server: str, page: Page):
+    def test_graph_adapter_can_render_copied_graph_block(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
         wait_for_graph(page)
@@ -595,7 +595,7 @@ class TestGraphLayoutRuntime:
                 host.appendChild(clone);
                 document.body.appendChild(host);
 
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const controller = await graphModule.renderGraphBlock(clone, {
                     previewUtils: api,
                     layout: "fill"
@@ -654,7 +654,7 @@ class TestGraphLayoutRuntime:
         assert result["hasSvg"]
         assert result["activeVariant"] == "full"
 
-    def test_public_graph_api_can_render_manifest_graph_data(self, server: str, page: Page):
+    def test_graph_adapter_can_render_manifest_graph_data(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{server}/Dependency-Graph/")
         wait_for_graph(page)
@@ -662,7 +662,7 @@ class TestGraphLayoutRuntime:
         result = page.evaluate(
             blueprint_render_api_script(
                 """
-                const graphModule = await import(api.graphApiModuleUrl());
+                const graphModule = await import(api.dataApi.graphApiModuleUrl());
                 const graphs = await graphModule.loadGraphs();
                 const graph = graphs[0] || null;
                 if (!graph) return { ok: false, reason: "missing manifest graph" };
@@ -819,7 +819,7 @@ class TestGraphLayoutRuntime:
         assert metrics["canvasHeight"] > 240
         assert metrics["svgHeight"] > 200
 
-    def test_single_page_custom_graph_clients_use_generated_api_urls(
+    def test_single_page_graph_matches_manifest(
         self,
         preview_runtime_showcase_root_server: str,
         page: Page,
@@ -827,25 +827,15 @@ class TestGraphLayoutRuntime:
         page.set_viewport_size({"width": 1400, "height": 900})
         goto_graph_page(page, f"{preview_runtime_showcase_root_server}/html-single/")
 
-        client = page.locator("#custom-render-client-example").first
-        expect(client).to_have_attribute("data-bp-custom-client-status", "ready", timeout=15000)
-
-        preview_module_card = page.locator("[data-bp-preview-module-example]").first
-        expect(preview_module_card).to_have_attribute("data-bp-preview-module-ok", "true")
-        expect(preview_module_card).to_have_attribute("data-bp-preview-module-render-api", "true")
-
-        graph_card = page.locator("[data-bp-custom-client-graph]").first
-        expect(graph_card).to_have_attribute("data-bp-graph-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-count", "1")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-ok", "true")
-        expect(graph_card).to_have_attribute("data-bp-graph-module-count", "1")
         graph_data = page.locator(".bp_graph_fullwidth script.bp-graph-data").first
         graph_nodes = json.loads(graph_data.text_content())["nodes"]
         assert any(node["label"] == "used_target" for node in graph_nodes)
-        expect(graph_card).to_have_attribute("data-bp-graph-node-count", str(len(graph_nodes)))
-        expect(graph_card.locator("[data-bp-custom-client-graph-summary]").first).to_contain_text(
-            f"Nodes {len(graph_nodes)}"
-        )
+        manifest_graphs = page.evaluate(blueprint_render_api_script("""
+            const graph = await import(api.dataApi.graphApiModuleUrl());
+            return graph.loadGraphs();
+        """))
+        assert len(manifest_graphs) == 1
+        assert manifest_graphs[0]["nodes"] == graph_nodes
 
     def test_graph_legend_is_collapsed_by_default_and_tracks_variant_switch(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})

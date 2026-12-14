@@ -5,8 +5,7 @@ import {
   normalizeDeclSnippetLocator,
   snippetChunkUrl,
 } from "../src/VersoBlueprint/Commands/preview-runtime-snippets.mjs";
-import { getRegisteredPreviewDataApi } from "../src/VersoBlueprint/Commands/preview-runtime-base.mjs";
-import { createPreviewRuntimeApi } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
+import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
 
 test("normalizeDeclSnippetLocator rejects invalid and path-traversal locators", () => {
   assert.equal(normalizeDeclSnippetLocator(null), null);
@@ -209,7 +208,7 @@ test("createDeclSnippetChunkCache bounds more than 8 distinct chunks and rejects
   assert.deepEqual(evicted, ["r0", "r1"]);
 });
 
-test("createPreviewRuntimeApi registers private dataApi for custom dataBaseUrl, fetchJson, and texPrelude", async () => {
+test("page preview shares one private data context for custom dataBaseUrl, fetchJson, and texPrelude", async () => {
   const seenUrls = [];
   const customFetchJson = async (url) => {
     seenUrls.push(String(url));
@@ -227,13 +226,11 @@ test("createPreviewRuntimeApi registers private dataApi for custom dataBaseUrl, 
     }
     return { records: {} };
   };
-  const preview = createPreviewRuntimeApi({
+  const { context: { dataApi } } = createPagePreview({
     dataBaseUrl: "https://cdn.example/site/-verso-data/",
     fetchJson: customFetchJson,
     bindTemplatePreviews: false,
   });
-  assert.equal("_dataApi" in preview, false);
-  const dataApi = getRegisteredPreviewDataApi(preview);
   assert.ok(dataApi && typeof dataApi.dataUrl === "function");
   assert.equal(typeof dataApi.fetchJson, "function");
   assert.equal(typeof dataApi.readManifestTexPrelude, "function");
@@ -241,7 +238,7 @@ test("createPreviewRuntimeApi registers private dataApi for custom dataBaseUrl, 
     dataApi.dataUrl("snippets/decls-0-r1.json"),
     "/site/-verso-data/snippets/decls-0-r1.json",
   );
-  await preview.loadManifest();
+  await dataApi.loadManifest();
   assert.equal(dataApi.readManifestTexPrelude(), "\\newcommand{\\R}{\\mathbb{R}}");
   assert.equal(seenUrls[0], "/site/-verso-data/blueprint-manifest.json");
   const fetchedSnippet = await dataApi.fetchJson(dataApi.dataUrl("snippets/decls-0-r1.json"));
