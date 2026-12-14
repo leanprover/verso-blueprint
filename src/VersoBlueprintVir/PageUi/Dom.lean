@@ -46,6 +46,9 @@ structure HostBridge where
   loadChunk? : Option (Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any)) := none
   /-- Optional `resolveMathComponent(explicitPrelude?)` -> React `MathFormula` component or `null` -/
   resolveMathComponent? : Option (Js.Function1 Js.Any Js.Any) := none
+  /-- `loadDocumentText(file)` -> `Promise<string | null>`: a captured document's text,
+  from its file under `-verso-data/documents/`. -/
+  loadDocumentText : Js.Function1 Js.String (Js.Promise Js.Any)
 
 def jsStr (s : String) : RuntimeM Js.String :=
   JsValue.ofString s
@@ -193,6 +196,7 @@ def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
     resolveLabel? := ← getFnOpt "resolveLabel"
     loadChunk? := ← getFnOpt "loadChunk"
     resolveMathComponent? := ← getFnOpt "resolveMathComponent"
+    loadDocumentText := ← getFn "loadDocumentText"
   }
 
 def HostBridge.resolvePreviewAsync (bridge : HostBridge) (lookupKey : String)

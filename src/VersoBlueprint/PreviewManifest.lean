@@ -3015,6 +3015,13 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
       IO.FS.createDirAll directory
       for (name, json) in chunks do
         IO.FS.writeFile (directory / name) json
+  let documentDir := dataDir / Informal.RealizationsSection.documentsSubdir
+  for node in files.manifest.nodes do
+    for realization in node.realizations.realizations do
+      for document in realization.documents do
+        unless document.text.isEmpty do
+          IO.FS.createDirAll documentDir
+          IO.FS.writeFile (documentDir / Informal.RealizationsSection.documentFile document) document.text
 
 
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do

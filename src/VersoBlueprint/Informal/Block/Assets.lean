@@ -311,8 +311,9 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   color: inherit;
 }
 
+/* The text shade: the accent shade is under 3:1 on white, too faint for a mark. */
 .bp_code_link_status_warning .bp_code_status_symbol {
-  color: var(--bp-color-accent-warning);
+  color: var(--bp-color-status-warning-text);
 }
 
 .bp_code_link_status_missing .bp_code_status_symbol,
@@ -375,7 +376,8 @@ def css : String := Informal.Stylesheet.mark Informal.Stylesheet.featureRank r##
   box-shadow: 0 0 0 0.16rem var(--bp-color-focus-ring);
 }
 
-.bp_preview_panel.bp_code_summary_preview_panel {
+.bp_preview_panel.bp_code_summary_preview_panel,
+.bp_preview_panel.bp_open_claims_panel {
   position: fixed;
   z-index: 36;
   width: max-content;
@@ -606,6 +608,582 @@ details.bp_code_panel[open] > summary .bp_code_panel_decls {
 
 details.bp_code_panel[open] > summary .bp_code_panel_count {
   display: inline;
+}
+
+/* Beside the heading's Lean mark: how many claims elsewhere are still open, such
+   as a pending review or an unfinished realization in another language. The mark
+   keeps meaning the Lean code's status; hovering the count lists the claims. */
+.bp_open_claims_chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  margin-left: 0.4rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--bp-color-status-warning-border-soft);
+  border-radius: 999px;
+  color: var(--bp-color-status-warning-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bp_open_claims_chip:hover,
+.bp_open_claims_chip:focus-visible {
+  border-color: var(--bp-color-status-warning-border);
+}
+
+.bp_open_claims {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+  list-style: none;
+}
+
+.bp_open_claim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
+.bp_open_claim_name {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_realization_status {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bp_realization_status_complete {
+  color: var(--bp-color-status-success-text);
+}
+
+/* Checked through a complete link, not by itself: same colour, lighter weight,
+   so a review never reads as a kernel check. */
+.bp_realization_status_linked {
+  color: var(--bp-color-status-success-text);
+  font-weight: 500;
+}
+
+.bp_realization_status_open,
+.bp_realization_status_unfinished,
+.bp_realization_status_stale {
+  color: var(--bp-color-status-warning-text);
+}
+
+.bp_realization_status_unassessed {
+  color: var(--bp-color-text-faint);
+  font-weight: 500;
+}
+
+.bp_realization_claim {
+  flex-basis: 100%;
+  color: var(--bp-color-text-muted);
+  font-style: italic;
+}
+
+/* "Why not complete?": the requirements still open, the one to act on first at
+   the top, each with its reasons in the registry's codes and what it waits on. */
+.bp_explain {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.bp_explain_lead,
+.bp_explain_note,
+.bp_explain_cycle {
+  margin: 0;
+  color: var(--bp-color-text-muted);
+}
+
+.bp_explain_steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_explain_step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: var(--bp-radius-sm);
+}
+
+.bp_explain_first {
+  border-color: var(--bp-color-status-warning-border);
+  background: var(--bp-color-status-warning-surface);
+}
+
+.bp_explain_first_label {
+  color: var(--bp-color-status-warning-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bp_explain_step_head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+.bp_explain_where {
+  color: var(--bp-color-text-faint);
+  font-size: 0.8125rem;
+}
+
+.bp_explain_reasons,
+.bp_explain_waits ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+}
+
+.bp_explain_reasons code,
+.bp_explain_note code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_explain_waits {
+  font-size: 0.85rem;
+}
+
+/* What was recorded for a requirement: reviews and the axioms a proof relies on. */
+.bp_evidence_list {
+  flex-basis: 100%;
+  margin: 0.15rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--bp-color-text-muted);
+  font-size: 0.85rem;
+  list-style: "– ";
+}
+
+.bp_evidence code {
+  color: var(--bp-color-text-strong);
+  font-size: 0.8rem;
+}
+
+.bp_evidence_selected {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_evidence_note {
+  display: block;
+  font-style: italic;
+}
+
+.bp_explain_waits > span {
+  color: var(--bp-color-text-muted);
+  font-weight: 600;
+}
+
+.bp_explain_group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bp_explain_group_label {
+  color: var(--bp-color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.bp_explain_of {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.bp_explain_of_name {
+  font-weight: 600;
+  color: var(--bp-color-text-strong);
+}
+
+/* A link's ends open its comparison. */
+.bp_realization_opener {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bp-color-link);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--bp-color-border-soft);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.bp_realization_opener:hover,
+.bp_realization_opener[aria-expanded="true"] {
+  text-decoration-color: currentColor;
+}
+
+/* Realization popups: a realization's content, requirements and links, or a
+   comparison: a link's claims and review state, then its realizations side by side.
+   Wider than a relation popup, since they hold code or prose. */
+.bp_preview_panel.bp_realization_popup_panel {
+  position: fixed;
+  z-index: 60;
+  width: min(64rem, calc(100vw - 1.5rem));
+  max-height: min(40rem, 85vh);
+}
+
+.bp_realization_popup_panel:not([data-bp-placed]) {
+  visibility: hidden;
+}
+
+.bp_realization_popup_panel .bp_preview_panel_body {
+  overflow: auto;
+}
+
+.bp_preview_panel.bp_realization_popup_realization {
+  width: min(44rem, calc(100vw - 1.5rem));
+}
+
+/* A status opens its realization. */
+/* A card's popups: buttons holding their addresses and templates. They take no
+   space, but keep a box so a link to a popup's address scrolls to the card. */
+.bp_realization_popups {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The Lean mark preview's inventory: one row per realization, with the links
+   merged onto the one they vouch for. */
+.bp_inventory {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+}
+
+.bp_inventory_rows,
+.bp_inventory_links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_inventory_rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.bp_inventory_row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
+.bp_inventory_name {
+  color: var(--bp-color-text-strong);
+}
+
+.bp_inventory_links {
+  display: flex;
+  flex-basis: 100%;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-left: 1rem;
+}
+
+.bp_inventory_links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
+.bp_realization_detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  font-size: 0.9rem;
+}
+
+.bp_realization_detail_part {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.bp_realization_requirements,
+.bp_realization_popup_links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bp_realization_requirement,
+.bp_realization_popup_links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.9rem;
+}
+
+/* Realization layers: the card's Lean code and its realizations in other languages,
+   one shown at a time. The n-th radio shows the n-th layer, so switching needs no
+   script and works before the page UI loads. */
+.bp_layer_bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  margin: 0.15rem 0 0.6rem;
+  border: 1px solid var(--bp-color-border);
+  border-radius: var(--bp-radius-md);
+  overflow: hidden;
+  font-size: 0.8rem;
+}
+
+.bp_layer_choice {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bp_layer_choice + .bp_layer_choice {
+  border-left: 1px solid var(--bp-color-border);
+}
+
+.bp_layer_choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bp_layer_choice:has(input:checked) {
+  background: var(--bp-color-focus-surface);
+  color: var(--bp-color-text-strong);
+  box-shadow: inset 0 -2px 0 var(--bp-color-focus-border);
+}
+
+.bp_layer_choice:has(input:focus-visible) {
+  outline: 2px solid var(--bp-color-focus-border);
+  outline-offset: -2px;
+}
+
+.bp_layers > .bp_layer {
+  display: none;
+}
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(1) > input:checked) > .bp_layer:nth-of-type(1),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(2) > input:checked) > .bp_layer:nth-of-type(2),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(3) > input:checked) > .bp_layer:nth-of-type(3),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(4) > input:checked) > .bp_layer:nth-of-type(4),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(5) > input:checked) > .bp_layer:nth-of-type(5),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(6) > input:checked) > .bp_layer:nth-of-type(6),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(7) > input:checked) > .bp_layer:nth-of-type(7),
+
+.bp_layers:has(> .bp_layer_bar > .bp_layer_choice:nth-child(8) > input:checked) > .bp_layer:nth-of-type(8) {
+  display: block;
+}
+
+.bp_layer_part + .bp_layer_part {
+  margin-top: 0.8rem;
+}
+
+.bp_layer_part_head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.bp_layer_part_name {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+/* A layer's file scrolls rather than push the rest of the page down. */
+.bp_layer .bp_comparison_document pre {
+  max-height: min(28rem, 70vh);
+  overflow: auto;
+}
+
+.bp_layer_links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0 0 0.7rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.bp_layer_links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.75rem;
+}
+
+.bp_contract {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+
+.bp_comparison {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  font-size: 0.9rem;
+}
+
+.bp_comparison_claims {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.bp_comparison_claim {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.bp_comparison_claim_text,
+.bp_comparison_review {
+  margin: 0;
+}
+
+.bp_comparison_claim_text {
+  color: var(--bp-color-text-strong);
+  font-style: italic;
+}
+
+.bp_comparison_review {
+  color: var(--bp-color-text-muted);
+}
+
+.bp_comparison_assumptions ul {
+  margin: 0.15rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.bp_comparison_sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.bp_comparison_side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--bp-color-border-soft);
+  border-radius: 6px;
+  background: var(--bp-color-surface);
+}
+
+.bp_comparison_side_header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--bp-color-border-soft);
+  background: var(--bp-color-surface-muted);
+  font-size: 0.85rem;
+}
+
+.bp_comparison_side_name {
+  color: var(--bp-color-text-strong);
+  font-weight: 600;
+}
+
+.bp_comparison_side_body {
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
+}
+
+.bp_comparison_side_body > :first-child {
+  margin-top: 0;
+}
+
+.bp_comparison_side_body > :last-child {
+  margin-bottom: 0;
+}
+
+.bp_comparison_note {
+  color: var(--bp-color-text-muted);
+}
+
+.bp_comparison_document {
+  margin: 0;
+}
+
+.bp_comparison_document figcaption {
+  margin-bottom: 0.3rem;
+  color: var(--bp-color-text-faint);
+  font-size: 0.75rem;
+}
+
+.bp_comparison_document pre {
+  margin: 0;
+  overflow-x: auto;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.bp_comparison_document_prose pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bp_comparison_document_prose pre,
+.bp_comparison_document_prose pre code {
+  font-family: var(--verso-text-font-family, inherit);
+  font-size: 0.9rem;
+}
+
+.bp_comparison_label {
+  color: var(--bp-color-text-faint);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .bp_code_panel_status {

@@ -1,0 +1,142 @@
+import Verso
+import VersoManual
+import VersoBlueprint
+import VersoBlueprint.Realizations.Authoring
+
+open Verso.Genre
+open Verso.Genre.Manual
+open Informal
+open Informal.Realizations Informal.Validation Informal.Translations
+
+namespace VisualInspection.Realizations
+
+private def project : Lean.Name := `VisualInspection
+private def node : Lean.Name := Lean.Name.mkSimple "realization_sort_perm"
+private def account (format role : Lean.Name) : RealizationKey := ⟨node, project, format, role⟩
+private def rocqDocument : DocumentKey := ⟨⟨some `rocq, project⟩, "Rocq/Insertion.v"⟩
+private def leanStatement := account `lean `statement
+private def proseStatement := account `verso `statement
+private def rocqStatement := account `rocq `statement
+private def rocqProof := account `rocq `proof
+private def proseClaim : ClaimKey := ⟨⟨project, `proseStatement⟩, `statement⟩
+private def rocqClaim : ClaimKey := ⟨⟨project, `rocqStatement⟩, `statement⟩
+private def proseReview : RequirementKey := ⟨.claim proseClaim, `aliceReview⟩
+private def rocqReview : RequirementKey := ⟨.claim rocqClaim, `bobReview⟩
+
+-- A node attaching an existing declaration, with a plain-text reader statement,
+-- shaped like a downstream project's reader pilot. The reader text is prose: no formal
+-- system, in its own `reader` format.
+private def externalNode : Lean.Name := Lean.Name.mkSimple "realization_external"
+private def readerDocument : DocumentKey := ⟨⟨none, project⟩, "Reader/realization_external.txt"⟩
+private def readerStatement : RealizationKey := ⟨externalNode, project, `reader, `statement⟩
+private def externalLean : RealizationKey := ⟨externalNode, project, `lean, `statement⟩
+private def readerClaim : ClaimKey := ⟨⟨project, `readerCorrespondence⟩, `statement⟩
+private def readerReview : RequirementKey := ⟨.claim readerClaim, `carolReview⟩
+
+run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
+
+-- MOCK links, claims and reviews: nobody reviewed anything here.
+run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizations {
+  sources := #[{ key := rocqDocument, format := `rocq }, { key := readerDocument, format := `reader }]
+  realizations := #[
+    { key := readerStatement, context := readerDocument.context,
+      body := .materialized #[] #[readerDocument] },
+    { key := rocqStatement, context := rocqDocument.context,
+      body := .materialized #[] #[rocqDocument] },
+    { key := rocqProof, context := rocqDocument.context,
+      body := .materialized #[] #[rocqDocument] }]
+  translations := #[
+    { key := ⟨project, `rocqProof⟩, kind := .proves,
+      source := #[{ realization := rocqProof }], target := #[{ realization := rocqStatement }] },
+    { key := proseClaim.translation, kind := .correspondence,
+      source := #[{ realization := proseStatement }], target := #[{ realization := leanStatement }] },
+    { key := rocqClaim.translation, kind := .correspondence,
+      source := #[{ realization := rocqStatement }], target := #[{ realization := leanStatement }] },
+    { key := readerClaim.translation, kind := .correspondence,
+      source := #[{ realization := readerStatement }], target := #[{ realization := externalLean }] }]
+  claims := #[
+    { key := proseClaim, required := #[proseReview]
+      interpretation := "The prose statement says what the Lean statement says." },
+    { key := rocqClaim, required := #[rocqReview]
+      interpretation := "The Rocq statement is the Lean statement for lists of positive numbers, read through Pos.to_nat."
+      assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] },
+    { key := readerClaim, required := #[readerReview]
+      interpretation := "The reader statement restates the attached Lean theorem." }]
+  requirements := #[
+    { key := proseReview, expected := .review `mathematicalCorrespondence `AliceMock },
+    { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock },
+    { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock }]
+  -- Recorded for other content, so it shows as out of date.
+  reviews := #[{
+    id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v6:0000"
+    observation := {
+      criterion := `mathematicalCorrespondence, reviewer := `AliceMock, outcome := .passed
+      explanation := "MOCK judgment; not a human review" } }]
+  reviewSelections := #[{ requirement := proseReview, judgment := some `aliceMockReview }] }
+
+/-- Appending two lists adds their lengths. -/
+theorem lengthAppendMock (l m : List Nat) : (l ++ m).length = l.length + m.length :=
+  List.length_append
+
+end VisualInspection.Realizations
+
+#doc (Manual) "Realizations" =>
+
+A node can have several realizations: its prose, Lean code, and code in other
+languages, linked by claims that one corresponds to another.
+
+The links, claims and reviews in this chapter are MOCK data staged through
+`Informal.Realizations.Authoring`, since Blueprint documents cannot write them
+yet. Nobody reviewed anything here. The Rocq code is shown, not checked.
+
+What to check:
+
+* The heading's Lean mark keeps meaning the Lean code's status; beside it, a
+  count says how many claims elsewhere are still open.
+* Hovering the count lists them: each link says what it relates and whether its
+  review is current.
+* A node with only Lean code looks the same as in the other chapters.
+* A node attaching an existing declaration compares its signature with a
+  plain-text reader statement, which wraps.
+
+:::definition "realization_insertion_sort"
+Insertion sort inserts each element of a list into the sorted rest.
+:::
+
+```lean "realization_insertion_sort"
+def orderedInsert (a : Nat) : List Nat → List Nat
+  | [] => [a]
+  | b :: l => if a ≤ b then a :: b :: l else b :: orderedInsert a l
+
+def insertionSort : List Nat → List Nat
+  | [] => []
+  | b :: l => orderedInsert b (insertionSort l)
+```
+
+:::theorem "realization_sort_perm" (uses := "realization_insertion_sort")
+For every list $`l`, insertion sort returns a permutation of $`l`.
+:::
+
+:::proof "realization_sort_perm"
+Induct on $`l`; inserting one element into a list permutes it.
+:::
+
+```lean "realization_sort_perm"
+theorem orderedInsert_perm (a : Nat) (l : List Nat) : (orderedInsert a l).Perm (a :: l) := by
+  induction l with
+  | nil => exact List.Perm.refl _
+  | cons b l ih =>
+    unfold orderedInsert
+    split
+    · exact List.Perm.refl _
+    · exact (ih.cons b).trans (List.Perm.swap a b l)
+
+theorem insertionSort_perm (l : List Nat) : (insertionSort l).Perm l := by
+  induction l with
+  | nil => exact List.Perm.refl _
+  | cons b l ih => exact (orderedInsert_perm b _).trans (ih.cons b)
+```
+
+:::theorem "realization_external" (lean := "VisualInspection.Realizations.lengthAppendMock")
+Appending two lists adds their lengths.
+:::

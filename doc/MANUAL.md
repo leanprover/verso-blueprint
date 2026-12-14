@@ -158,13 +158,75 @@ and declaration rows:
 | ◐ | the Lean code checks, but something it relies on is unfinished |
 | ⚠ | the Lean code is unfinished |
 | A | relies on an axiom-like declaration, so it is assumed rather than proved |
-| ! | a Lean declaration named here was not found |
+| ! | a declaration named here was not found |
 | ? | the Lean code has not been assessed |
-| … | the declaration awaits capture |
+| … | a declaration that awaits capture |
 | ○ | no Lean code yet |
+
+A node's mark, on its heading and wherever its relations show it, is one of ✓,
+◐, ⚠, A, ? and ○. `!` and `…` mark single declarations: on code panel rows, and
+on a collapsed panel's header, which counts them (`! 1 of 3 missing`). A node
+whose Lean code names a declaration that was not found shows ⚠, and its preview
+says so; the row naming it keeps `!`.
 
 Hovering any mark shows its meaning, and the summary page's overview lists them
 all. `Informal.statusKey` is the one source of this wording.
+
+The heading's mark keeps meaning the Lean code's status. A node can also make
+claims beyond its Lean code: a realization in another language, or a link
+between realizations such as a correspondence. When some of those are still
+open, a count sits beside the mark (`2 open`). Hovering or focusing it lists each
+one; clicking, tapping, Enter, or Space pins the list open until Escape or a press
+outside it. Each claim shows its status, as captured: `◐ waiting on prerequisites`, `⚠ unfinished`,
+`◐ awaiting review by …`, or a review made for content that has since changed
+(`↻ review out of date`). A node is complete when its mark is `✓` and no count
+shows.
+
+Only claims count. A realization that nothing checks and no link names, such as
+prose or code shown for reading, makes no claim and never adds to the count. A
+link whose every end is the node's own Lean code, such as its Lean proof proving
+its Lean statement, is already part of the mark. `RealizationDisplay.Node.openClaimCount`
+is the one definition of the count. Documents cannot write links yet; they come
+from `Informal.Realizations.Authoring`.
+
+The Lean mark's preview lists every realization, Lean first, each with its
+status and the links that vouch for it; prose that no link names is left out.
+Each realization, link, and open claim opens a popup beside itself. A
+realization's popup shows its content (rendered prose, the Lean code block
+defining its declarations, or the captured file of another language), its
+requirements, and the links touching it. A link's popup is a comparison: its
+claims, what they assume and their review state, why it is not complete, then the
+realizations it relates side by side. The page loads that content when a popup
+first opens: previews from the preview cache and other files from the node's
+manifest row. A link to `#bp-realization=<node>/<slug>` or
+`#bp-compare=<node>/<slug>` opens the popup it names beside its card and moves
+focus into it; going back closes it. A link's slug is its name with spaces and
+other punctuation made `-`, such as `formalization-statement` for a generated
+`formalization (statement)` link, numbered `-2`, `-3`… when two links share one.
+
+When a node has realizations in another formal language, its Lean code panel
+offers them as layers: buttons above the code (`Lean`, `Rocq`, …), Lean first and
+selected, show one language at a time in the panel. A layer lists the links
+touching its realizations, then each realization's content under its name and
+status; realizations sharing one file and one status, such as a Rocq statement and
+proof, share one heading. Names and links open their popups. Switching is plain
+CSS, so it works before the page script loads; a layer's files load the first time
+it shows, each from its own file under `-verso-data/documents/`. The address names the layer shown, as
+`#bp-view=<node>/<language>`, without adding history entries, and opening such an
+address shows that layer. Informal text is the card itself, so it is no layer. Today a non-Lean layer shows whole captured files: realizations outside Lean
+cannot yet select part of a document.
+
+A statement's Lean mark preview says why its Lean realizations are not complete
+("Why not complete?"). It lists the requirements still open, with the place to
+act first marked "Start here": an open requirement whose own evidence fails,
+else where the chain of what they wait on ends, possibly on another node, such
+as a dependency without Lean code. Each requirement gives its reasons in words,
+what was recorded for it, what it waits on, and whether it sits in a cycle of
+requirements that require one another. A reason's stable registry code
+(`check-not-passed`, `no-current-review`, `missing-native-contract`, …) is its
+tooltip and its `data-bp-reason-code` attribute. Agents read
+the same records with `lake exe vbp query why-not-complete <label>`; see
+[API](API.md#why-not-complete).
 
 A statement's Lean status and declaration tooltip cover both external associations
 and literate code. An incomplete external declaration therefore remains visible

@@ -9,7 +9,7 @@ const lean = { ...prose, format: "lean" };
 const translation = { project: "P", name: "alignment" };
 const refKey = { subject: { realization: { key: prose } }, name: "review" };
 const requirement = {
-  ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", claim: "", name: "review" },
+  ref: { key: refKey, node: label, kind: "realization", subject: "verso.statement", declaration: "", link: "", claim: "", name: "review" },
   name: "review", kind: "review", declaration: "", validator: "", criterion: "alignment", reviewer: "reviewer",
   witness: "", status: "pending", localStatus: "pending", reviewOutOfDate: false, reasons: [],
   waitsOn: [], inCycle: false, evidence: [],
@@ -22,7 +22,7 @@ const display = {
   }],
   links: [{
     key: translation, coverageResult: null, correspondenceResult: "pending",
-    name: "alignment", kind: "correspondence", standing: "awaiting-review", hasCorrespondenceContract: true,
+    name: "alignment", slug: "alignment", kind: "correspondence", standing: "awaiting-review", hasCorrespondenceContract: true,
     source: [{ key: prose, system: null, node: label, slug: "verso.statement", role: "target" }],
     target: [{ key: lean, system: "lean", node: label, slug: "lean.statement", role: "target" }],
     reviewers: [], requirements: [{
@@ -53,7 +53,7 @@ const display = {
 };
 const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 39,
+  vbpInternalSchemaVersion: 40,
   completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   groups: [], previews: [], sourceDocuments: [], texPrelude: "",
   frontier: {

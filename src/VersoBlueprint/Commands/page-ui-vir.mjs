@@ -13,6 +13,8 @@ import { createChunkCache } from "./preview-runtime-chunks.mjs";
 let pageOwner = null;
 let mountPromise = null;
 let mountGeneration = 0;
+// Captured document text, one content-addressed file each (`RealizationsSection.documentsSubdir`).
+const DOCUMENTS_DIR = "documents";
 let mountedController = null;
 let mountedProgram = null;
 let mountedCreateMathComponent = null;
@@ -48,6 +50,19 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
+  // A layer's address shows that layer; its text loads once the page UI mounts.
+  if (target.matches(".bp_layer_choice > input")) {
+    target.checked = true;
+    const fill = () => target.dispatchEvent(new Event("change", { bubbles: true }));
+    if (mountedController) fill();
+    else ensurePageUiMounted(activePreview).then(fill).catch(() => {});
+    return;
+  }
+  // A realization popup's address: the page UI opens it once mounted.
+  if (target.matches("button[data-bp-popup]")) {
+    if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
+    return;
+  }
   for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
     cur.open = true;
   }
@@ -144,6 +159,10 @@ function buildHostBridge(preview, expectedGen) {
     },
     hydrate(root, opts) {
       hydrateRenderedPreview(root, { ...opts, dataApi });
+    },
+    loadDocumentText(file) {
+      const url = new URL("../" + DOCUMENTS_DIR + "/" + encodeURIComponent(file), import.meta.url);
+      return fetch(url).then(response => (response.ok ? response.text() : null)).catch(() => null);
     }
   };
 }
@@ -234,6 +253,7 @@ function installLazyBootstrap(preview) {
     document.removeEventListener("mouseover", onPointerOrFocus);
     document.removeEventListener("focusin", onPointerOrFocus);
     document.removeEventListener("click", onClick);
+    document.removeEventListener("change", onChange);
   };
   cleanupBootstrap = cleanup;
 
@@ -296,7 +316,17 @@ function installLazyBootstrap(preview) {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element)) return;
-    const chip = target.closest(".bp_relation_wrap > button.bp_relation_chip");
+    // Relation chips and realization popup openers act once the page UI mounts;
+    // links to popups change the hash, which mounts it too.
+    let chip = target.closest(".bp_relation_wrap > button.bp_relation_chip, [data-bp-popup-opens]");
+    // A template preview trigger pins its panel on click; a trigger that is a link
+    // navigates instead.
+    if (!chip) {
+      const tplRoot = target.closest("[data-bp-template-preview-root]");
+      const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
+      const trigger = selector ? target.closest(selector) : null;
+      if (trigger && tplRoot.contains(trigger) && !trigger.closest("a[href]")) chip = trigger;
+    }
     if (!chip) return;
     ev.preventDefault();
     const detail = ev.detail;
@@ -307,7 +337,18 @@ function installLazyBootstrap(preview) {
     });
   };
 
+  // A layer switches by CSS at once; its text loads once the page UI mounts.
+  const onChange = (ev) => {
+    if (mountedController) return;
+    const target = ev.target;
+    if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
+    wakeAnd(() => {
+      if (target.isConnected) target.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+
   document.addEventListener("mouseover", onPointerOrFocus);
+  document.addEventListener("change", onChange);
   document.addEventListener("focusin", onPointerOrFocus);
   document.addEventListener("click", onClick);
 }
