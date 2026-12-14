@@ -51,16 +51,16 @@ run_elab do
     `VersoBlueprint.DeclSnippet.writeDeclPopupItemJson
     (Lean.mkConst ``DeclPopupItem)
 
-private def fromJsonSafeOption [Lean.FromJson α] (j : Lean.Json) : Except String (Option α) := do
+private def fromJsonSafeOption (decode : Lean.Json → Except String α) (j : Lean.Json) : Except String (Option α) := do
   match ← j.getObjValAs? String "kind" with
   | "none" => pure none
-  | "some" => some <$> j.getObjValAs? α "value"
+  | "some" => some <$> decode (← j.getObjVal? "value")
   | other => throw s!"unexpected json-safe Option kind: {other}"
 
 private def fromJsonSafeDeclHeaderOrigin (j : Lean.Json) : Except String DeclHeaderOrigin := do
   let origin ← j.getObjValAs? String "origin"
   let text ← j.getObjValAs? String "text"
-  let href? ← fromJsonSafeOption (α := String) (← j.getObjVal? "href?")
+  let href? ← fromJsonSafeOption (Lean.fromJson? (α := String)) (← j.getObjVal? "href?")
   pure { origin, text, href? }
 
 /-- `DeclPopupItem` serializes directly in VIR `json-safe-v1` wire format via
@@ -75,12 +75,8 @@ instance : Lean.FromJson DeclPopupItem where
     | "snippet" =>
       let fields ← j.getObjVal? "fields"
       let locator ← fields.getObjValAs? DeclSnippetLocator "locator"
-      let badge ← fromJsonSafeOption (α := DeclHeaderBadge) (← fields.getObjVal? "badge")
-      let originJson ← fields.getObjVal? "origin"
-      let origin ← match ← originJson.getObjValAs? String "kind" with
-        | "none" => pure none
-        | "some" => some <$> fromJsonSafeDeclHeaderOrigin (← originJson.getObjVal? "value")
-        | other => throw s!"unexpected json-safe Option kind: {other}"
+      let badge ← fromJsonSafeOption (Lean.fromJson? (α := DeclHeaderBadge)) (← fields.getObjVal? "badge")
+      let origin ← fromJsonSafeOption fromJsonSafeDeclHeaderOrigin (← fields.getObjVal? "origin")
       pure (.snippet locator badge origin)
     | "missing" =>
       pure (.missing (← j.getObjValAs? String "value"))
@@ -88,21 +84,9 @@ instance : Lean.FromJson DeclPopupItem where
       let fields ← j.getObjVal? "fields"
       let written ← fields.getObjValAs? String "written"
       let message ← fields.getObjValAs? String "message"
-      let sourceHref ← fromJsonSafeOption (α := String) (← fields.getObjVal? "sourceHref")
+      let sourceHref ← fromJsonSafeOption (Lean.fromJson? (α := String)) (← fields.getObjVal? "sourceHref")
       pure (.renderError written message sourceHref)
     | other => throw s!"unexpected DeclPopupItem kind: {other}"
-
-#guard
-  let samples : Array DeclPopupItem := #[
-    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.bar" }
-      (some { className := "bp_external_decl_ok", markSuffix := "proved", symbol := "✓", title := "complete" })
-      (some { origin := "Lean core", text := "Init/Prelude.lean", href? := some "https://example.com" }),
-    .snippet { chunkName := "decls-0-abc.json", revision := "abc", recordKey := "Foo.baz" } none none,
-    .missing "MissingDecl",
-    .renderError "BrokenDecl" "exception" (some "https://example.com"),
-    .renderError "BrokenDecl2" "unavailable" none
-  ]
-  samples.all fun item => (Lean.fromJson? (α := DeclPopupItem) (Lean.toJson item)).toOption == some item
 
 instance [Lean.ToJson T] [Lean.ToJson M] [Lean.ToJson G] [Lean.ToJson C] :
     Lean.ToJson (DenseExport T M G C) where

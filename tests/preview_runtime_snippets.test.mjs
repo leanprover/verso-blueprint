@@ -215,7 +215,7 @@ test("createPreviewRuntimeApi registers private dataApi for custom dataBaseUrl, 
     seenUrls.push(String(url));
     if (String(url).endsWith("blueprint-manifest.json")) {
       return {
-        vbpInternalSchemaVersion: 33,
+        vbpInternalSchemaVersion: 34,
         nodes: [],
         previews: [],
         groups: [],

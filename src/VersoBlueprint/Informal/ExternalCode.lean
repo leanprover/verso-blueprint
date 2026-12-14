@@ -152,11 +152,13 @@ private structure ExternalDeclStatusView where
   panelText : String
   headerText : String
 
-private def externalDeclStatusView (item : LinkedExternalDecl) : ExternalDeclStatusView :=
-  let statusView := declarationStatusPresentation item.decl.provedStatus item.decl.present
-  if (externalRenderFailure? item.decl).isSome then
-    { className := "bp_external_decl_error", panelText := "render failed", headerText := "render failed" }
+private def renderFailedStatus : ExternalDeclStatusView :=
+  { className := "bp_external_decl_error", panelText := "render failed", headerText := "render failed" }
+
+private def externalDeclStatusView (decl : Data.ExternalRef) : ExternalDeclStatusView :=
+  if (externalRenderFailure? decl).isSome then renderFailedStatus
   else
+    let statusView := declarationStatusPresentation decl.provedStatus decl.present
     { className := statusView.externalDeclClass, panelText := statusView.externalPanelText,
       headerText := statusView.externalHeaderText }
 
@@ -168,13 +170,6 @@ private def externalDeclNode (item : LinkedExternalDecl) : Output.Html :=
       (previewTitle := s!"{item.decl.canonical}")
   else
     declTxt
-
-private def externalDeclSourceRef? (item : LinkedExternalDecl) : Option Output.Html :=
-  if !item.decl.present then
-    none
-  else
-    item.decl.sourceHref?.map fun href =>
-      html%{<a class="bp_code_link" href={href}>open source</a>}
 
 private structure ExternalDeclRowData where
   liAttrs : Array (String × String) := #[]
@@ -190,20 +185,14 @@ private def externalDeclHead (item : LinkedExternalDecl) (status : ExternalDeclS
     </div>
   }
 
-private def externalDeclRenderedMeta
-    (item : LinkedExternalDecl) (status : ExternalDeclStatusView) : Output.Html :=
-  let metaText := status.panelText
-  let statusBadge : Output.Html :=
-    if !metaText.isEmpty then
-      html%{<span class={s!"bp_external_status_badge bp_external_decl_footer_status {status.className}"}>{Lean.Html.text metaText}</span>}
-    else
-      .empty
-  let sourceRef? := externalDeclSourceRef? item
+private def renderFailureFooter (href? : Option String) : Output.Html :=
   html%{
     <div class="bp_external_decl_meta bp_external_decl_rendered_meta">
-      {statusBadge}
-      {if let some sourceRef := sourceRef? then
-        html%{<span class="bp_external_decl_rendered_source">{sourceRef}</span>}
+      <span class={s!"bp_external_status_badge bp_external_decl_footer_status {renderFailedStatus.className}"}>
+        {Lean.Html.text renderFailedStatus.panelText}
+      </span>
+      {if let some href := href? then
+        html%{<span class="bp_external_decl_rendered_source"><a class="bp_code_link" href={href}>open source</a></span>}
        else .empty}
     </div>
   }
@@ -212,76 +201,48 @@ private def externalDeclRenderedMeta
 abbrev DeclSnippetLookup :=
   Name → Option (VersoBlueprint.DeclSnippet.DenseSubVersoExport × VersoBlueprint.DeclSnippet.ManualDeclSnippet)
 
-/-- Resolve whether a present external declaration has a stored canonical snippet
-payload. If missing and no explicit render error is already recorded, attach
-`moduleUnavailable` so headings, folded panels, and rows agree on the warning. -/
+/-- An explicit capture failure takes precedence over any available payload. -/
+private def resolvePresentSnippet (lookup : Name → Option α) (decl : Data.ExternalRef) :
+    Except ExternalDeclRenderError α := do
+  if let some err := decl.renderError? then throw err
+  let some snippet := lookup decl.canonical | throw (.moduleUnavailable decl.canonical)
+  return snippet
+
+/-- Headings and folded panels need the same failure decision as individual rows. -/
 def withResolvedRenderError (hasSnippet : Name → Bool)
     (decl : Data.ExternalRef) : Data.ExternalRef :=
-  if !decl.present || decl.renderError?.isSome then
-    decl
-  else if hasSnippet decl.canonical then
-    decl
-  else
-    { decl with renderError? := some (.moduleUnavailable decl.canonical) }
+  if !decl.present then decl else
+  match resolvePresentSnippet (fun name => guard (hasSnippet name)) decl with
+  | .ok _ => decl
+  | .error err => { decl with renderError? := some err }
 
 /-- Compute the declaration header status badge for one external reference
 occurrence (shared by live page/panel rendering and cache-backed grafts). -/
 def headerBadgeForDecl (decl : Data.ExternalRef) : ExternalDeclHeaderBadge :=
-  let status := externalDeclStatusView { decl }
+  let status := externalDeclStatusView decl
   let (markSuffix, symbol) := declarationStatusMark decl.provedStatus decl.present
   -- The mark's meaning, then the status detail when it adds something (where a `sorry` is).
   let meaning := statusMeaning symbol
   let title := if markSuffix == "warning" then s!"{meaning} ({status.headerText})" else meaning
   { className := status.className, markSuffix, symbol, title }
 
-/--
-All external declaration body strategies share the same success wrapper and
-render-failure presentation. They differ only in whether highlighted-code hovers
-register into a destination `Verso.Code.Hover.State` or inline self-contained tooltips.
--/
-private def externalDeclRenderedWith [Monad m]
-    (lookupSnippet : DeclSnippetLookup)
-    (renderSnippet : VersoBlueprint.DeclSnippet.DenseSubVersoExport →
-      VersoBlueprint.DeclSnippet.ManualDeclSnippet →
-      ExternalDeclHeaderBadge →
-      Option ExternalDeclHeaderSource → m Output.Html)
-    (_status : ExternalDeclStatusView)
-    (item : LinkedExternalDecl) : m Output.Html := do
-  match item.decl.renderError? with
-  | some err =>
-    pure <| .element "pre"
-      #[("class", "bp_external_decl_stmt bp_external_decl_render_error")]
-      (.text s!"Render failed: {err.message}")
-  | none =>
-    match lookupSnippet item.decl.canonical with
-    | none =>
-      let err := ExternalDeclRenderError.moduleUnavailable item.decl.canonical
-      pure <| .element "pre"
-        #[("class", "bp_external_decl_stmt bp_external_decl_render_error")]
-        (.text s!"Render failed: {err.message}")
-    | some (exports, snippet) =>
-      let renderedHtml ← renderSnippet exports snippet
-        (headerBadgeForDecl item.decl)
-        (externalDeclHeaderSourceOfRef? item.decl)
-      pure <| .element "div" #[("class", "bp_external_decl_rendered")] renderedHtml
+/-- Resolve an occurrence once, using a locator for the manifest or a decoded
+snippet for static output. Missing names and failures need no rendering resources. -/
+def resolveDeclRow (lookup : Name → Option α) (decl : Data.ExternalRef) :
+    VersoBlueprint.DeclSnippet.DeclRow α :=
+  if !decl.present then .missing decl.written.toString else
+  match resolvePresentSnippet lookup decl with
+  | .error err => .renderError decl.written.toString err.message decl.sourceHref?
+  | .ok snippet => .snippet snippet (some (headerBadgeForDecl decl)) (externalDeclHeaderSourceOfRef? decl)
 
-private def externalDeclRendered
-    (lookupSnippet : DeclSnippetLookup)
-    (status : ExternalDeclStatusView) (item : LinkedExternalDecl) : Output.Html :=
-  Id.run <| externalDeclRenderedWith lookupSnippet
-    (fun exports snippet badge origin? =>
-      pure <| Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet (some badge) origin?)
-    status item
+private abbrev RenderSnippet (m : Type → Type) :=
+  VersoBlueprint.DeclSnippet.DenseSubVersoExport → VersoBlueprint.DeclSnippet.ManualDeclSnippet →
+    Option ExternalDeclHeaderBadge → Option ExternalDeclHeaderSource → m Output.Html
 
-private def externalDeclRenderedWithHovers [Monad m]
-    [MonadStateOf (Verso.Code.Hover.State Output.Html) m]
-    (lookupSnippet : DeclSnippetLookup)
-    (status : ExternalDeclStatusView)
-    (item : LinkedExternalDecl) : m Output.Html :=
-  externalDeclRenderedWith lookupSnippet
-    (fun exports snippet badge origin? =>
-      Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers exports snippet (some badge) origin?)
-    status item
+private def renderWithHovers [Monad m] [MonadStateOf (Verso.Code.Hover.State Output.Html) m] :
+    RenderSnippet m :=
+  fun exports snippet badge origin =>
+    Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers exports snippet badge origin
 
 private def missingExternalDeclBody : Output.Html :=
   html%{
@@ -298,29 +259,28 @@ private def adoptedDocstringNote : Output.Html :=
 statement (`adoptedDocstring?`), in which case a note stands in for it. -/
 private def externalDeclRowDataWith [Monad m]
     (lookupSnippet : DeclSnippetLookup)
-    (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
+    (renderSnippet : RenderSnippet m)
     (adoptedDocstring? : Option Name)
     (item : LinkedExternalDecl) : m ExternalDeclRowData := do
-  let item := { item with decl := withResolvedRenderError (fun n => (lookupSnippet n).isSome) item.decl }
-  let status := externalDeclStatusView item
-  if !item.decl.present then
+  match resolveDeclRow lookupSnippet item.decl with
+  | .missing _ =>
     pure {
-      liAttrs := #[("class", "bp_external_decl_item")] ++
-        item.anchorAttrs
-      head := externalDeclHead item status
+      liAttrs := #[("class", "bp_external_decl_item")] ++ item.anchorAttrs
+      head := externalDeclHead item (externalDeclStatusView item.decl)
       body := missingExternalDeclBody
     }
-  else
-    let body ← renderBody status item
-    if (externalRenderFailure? item.decl).isSome then
-      pure {
-        liAttrs := #[("class", "bp_external_decl_item")] ++
-          item.anchorAttrs
-        head := externalDeclHead item status
-        body
-        footer := externalDeclRenderedMeta item status
-      }
-    else if adoptedDocstring? == some item.decl.canonical then
+  | .renderError _ message href? =>
+    pure {
+      liAttrs := #[("class", "bp_external_decl_item")] ++ item.anchorAttrs
+      head := externalDeclHead item renderFailedStatus
+      body := .element "pre" #[("class", "bp_external_decl_stmt bp_external_decl_render_error")]
+        (.text s!"Render failed: {message}")
+      footer := renderFailureFooter href?
+    }
+  | .snippet (exports, snippet) badge origin =>
+    let html ← renderSnippet exports snippet badge origin
+    let body : Output.Html := .element "div" #[("class", "bp_external_decl_rendered")] html
+    if adoptedDocstring? == some item.decl.canonical then
       pure {
         liAttrs := #[("class",
           "bp_external_decl_item bp_external_decl_item_rendered bp_external_decl_docstring_adopted")] ++
@@ -353,11 +313,11 @@ but all paths share the row status, anchors, and footer layout.
 -/
 private def renderExternalDeclRowsWith [Monad m]
     (lookupSnippet : DeclSnippetLookup)
-    (renderBody : ExternalDeclStatusView → LinkedExternalDecl → m Output.Html)
+    (renderSnippet : RenderSnippet m)
     (linkedDecls : Array LinkedExternalDecl)
     (adoptedDocstring? : Option Name := none) : m (Array Output.Html) :=
   linkedDecls.mapM fun item => do
-    let rowData ← externalDeclRowDataWith lookupSnippet renderBody adoptedDocstring? item
+    let rowData ← externalDeclRowDataWith lookupSnippet renderSnippet adoptedDocstring? item
     pure <| renderExternalDeclRow rowData
 
 private def renderExternalDeclRows
@@ -365,7 +325,8 @@ private def renderExternalDeclRows
     (linkedDecls : Array LinkedExternalDecl)
     (adoptedDocstring? : Option Name) : Array Output.Html :=
   Id.run <| renderExternalDeclRowsWith lookupSnippet
-    (fun status item => pure <| externalDeclRendered lookupSnippet status item)
+    (fun exports snippet badge origin =>
+      pure <| Informal.DeclSnippet.renderDeclSnippetSelfContained exports snippet badge origin)
     linkedDecls adoptedDocstring?
 
 private def renderExternalDeclList (rows : Array Output.Html) : Output.Html :=
@@ -416,7 +377,7 @@ def renderPreviewHtmlWithCacheHovers
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref (fun _ => #[]))
     let (rows, hoverState) :=
       (renderExternalDeclRowsWith (m := ExternalDeclCacheHoverRender) lookupSnippet
-        (externalDeclRenderedWithHovers lookupSnippet) linkedDecls).run hoverState
+        renderWithHovers linkedDecls).run hoverState
     (renderExternalDeclList rows, hoverState)
 
 /--
@@ -441,7 +402,7 @@ def renderPanelWithPageHovers [Monad m] (panelHeader : CodePanelHeader)
   else
     let linkedDecls := externalDecls.map (linkedExternalDecl getDeclHref getDeclAnchorAttrs)
     let rows ← renderExternalDeclRowsWith lookupSnippet
-      (externalDeclRenderedWithHovers lookupSnippet) linkedDecls adoptedDocstring?
+      renderWithHovers linkedDecls adoptedDocstring?
     pure <| mkCodePanel panelHeader summaryTitle indicator
       (renderExternalDeclList rows)
       (folded := folded)

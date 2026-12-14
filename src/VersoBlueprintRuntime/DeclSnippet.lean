@@ -192,15 +192,17 @@ structure DeclSnippetLocator where
   recordKey : String
 deriving Repr, DecidableEq, Inhabited, BEq
 
-/-- Pre-resolved declaration popup row emitted by `PreviewManifest` (server) and
-decoded via VIR `Js.FromJsonSafe` (browser), eliminating client-side recomputation
-of status badges, provenance origins, and render errors. -/
-inductive DeclPopupItem where
-  | snippet (locator : DeclSnippetLocator)
+/-- A declaration occurrence. Loading a snippet changes only how its record is
+located. Its badge, origin and the diagnostic rows are fixed by the producer. -/
+inductive DeclRow (Locator : Type) where
+  | snippet (locator : Locator)
       (badge : Option DeclHeaderBadge)
       (origin : Option DeclHeaderOrigin)
   | missing (written : String)
   | renderError (written : String) (message : String) (sourceHref : Option String)
 deriving Repr, DecidableEq, Inhabited, BEq
+
+/-- Manifest rows carry a revisioned chunk locator until the browser loads it. -/
+abbrev DeclPopupItem := DeclRow DeclSnippetLocator
 
 end VersoBlueprint.DeclSnippet

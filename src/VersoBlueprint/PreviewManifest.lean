@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import Vir.Compiler.Interface.Classify.Core
 import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprintVir.Resources
@@ -895,10 +896,9 @@ structure Entry extends Informal.BlockMetadata where
   defaultPreview : Bool := false
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
-  /-- Locator for this external Lean declaration's revisioned snippet chunk, if captured. -/
-  declSnippet : Option VersoBlueprint.DeclSnippet.DeclSnippetLocator := none
-  /-- Pre-resolved declaration popup rows for `.leanDecl` and external `codeOnlyPreview`
-  entries (serialized in VIR `json-safe-v1` shape via `Vir.ToJsonSafe`). -/
+  /-- Ordered declaration occurrences. External declaration entries have one row.
+  Code-only groups use these rows only when every member is external. An empty
+  array selects the normal HTML path for other previews, including mixed groups. -/
   declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
@@ -1200,7 +1200,7 @@ structure Files where private mk ::
   htmlCache : HtmlCache.File := {}
   /--
   Revisioned, VIR `json-safe-v1`-encoded declaration snippet chunks referenced
-  by `Entry.declSnippet` locators, written under `-verso-data/snippets/`.
+  by snippet rows in `Entry.declPopupItems`, written under `-verso-data/snippets/`.
   -/
   declSnippetChunks : Array Informal.DeclSnippet.EmittedDeclChunk := #[]
 deriving Repr
@@ -1986,6 +1986,41 @@ private def schemaWithDescription (schema : Json) (docs : String) : Json :=
       | .error _ => docs
     schema.setObjVal! "description" (Json.str combined)
 
+private def requiredObjectSchema (fields : Array (String × Json)) : Json :=
+  Json.mkObj [
+    ("type", Json.str "object"), ("properties", Json.mkObj fields.toList),
+    ("required", toJson (fields.map (·.1))), ("additionalProperties", Json.bool false)]
+
+/-- Use the writer's logical fields and constructor shapes. In particular, VIR
+encodes options as tagged objects and preserves the question mark in `href?`.
+Reject new unsupported fields during elaboration instead of weakening the schema. -/
+private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
+    StateT SchemaState MetaM Json := do
+  match model with
+  | .string => return Json.mkObj [("type", Json.str "string")]
+  | .structure name _ descriptor =>
+    let fields ← descriptor.fields.mapM fun field => do
+      return (field.name, ← popupWireSchema field.type)
+    let schema := requiredObjectSchema fields
+    if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
+      modify fun st => { st with defs := st.defs.push (name.toString, schema) }
+      return jsonSchemaRef name
+    return schema
+  | .customInductive name _ constructors =>
+    let variants ← constructors.mapM fun ctor => do
+      let tag := Vir.Interface.constructorLabel name ctor.constructorName
+      let kind := ("kind", Json.mkObj [("const", Json.str tag)])
+      match Vir.Interface.constructorPayload ctor.fields with
+      | .none => return requiredObjectSchema #[kind]
+      | .value field =>
+        return requiredObjectSchema #[kind, ("value", ← popupWireSchema field.type)]
+      | .fields fields =>
+        let props ← fields.mapM fun field => do
+          return (field.name, ← popupWireSchema field.type)
+        return requiredObjectSchema #[kind, ("fields", requiredObjectSchema props)]
+    return Json.mkObj [("oneOf", Json.arr variants)]
+  | _ => throwError "Unsupported declaration popup wire type: {model.label}"
+
 private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json := do
   let ty ← Meta.whnf ty
   let args := Expr.getAppArgs ty
@@ -2041,6 +2076,17 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
         ("enum", toJson (#[Translations.EndpointRole.semantic, .context]))]
   | .const ``Validation.Standing _ =>
       pure <| Json.mkObj [("type", Json.str "string"), ("enum", toJson Validation.Standing.all)]
+  | .const ``VersoBlueprint.DeclSnippet.DeclRow _ =>
+      let name := ``VersoBlueprint.DeclSnippet.DeclPopupItem
+      unless ← Meta.isDefEq ty (mkConst name) do
+        throwError "Only declaration rows with snippet locators can appear in the manifest"
+      unless (← get).seen.contains name do
+        let model ← match ← Vir.Interface.interfaceType ty with
+          | .ok model => pure model
+          | .error err => throwError err.toMessageData
+        let schema ← popupWireSchema model
+        modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
+      return jsonSchemaRef name
   | .const name _ =>
       let st ← get
       if st.seen.contains name then
@@ -2103,12 +2149,7 @@ private partial def schemaForType (ty : Expr) : StateT SchemaState MetaM Json :=
                     let decl ← binder.fvarId!.getDecl
                     pure (decl.userName.getString!, decl.type)
                 let properties ← fields.mapM fun (key, ty) => return (key, ← schemaForType ty)
-                let object := Json.mkObj [
-                  ("type", Json.str "object"), ("properties", Json.mkObj properties.toList),
-                  ("required", toJson (properties.map (·.1))), ("additionalProperties", Json.bool false)]
-                let tag := ctorName.getString!
-                return Json.mkObj [("type", Json.str "object"), ("properties", Json.mkObj [(tag, object)]),
-                  ("required", toJson #[tag]), ("additionalProperties", Json.bool false)]
+                return requiredObjectSchema #[(ctorName.getString!, requiredObjectSchema properties)]
               pure <| Json.mkObj [("oneOf", Json.arr variants)]
             else if name == ``Data.ProvedStatus then do
               -- Match the actual one-field constructor serializer and recursively
@@ -2536,18 +2577,9 @@ private def reconcileCodeDeclSourceLocations (workspaceRoot : System.FilePath)
   }
 
 private def declPopupItemOfRef (state : TraverseState) (decl : Informal.Data.ExternalRef) :
-    Option VersoBlueprint.DeclSnippet.DeclPopupItem :=
-  let decl := Informal.ExternalCode.withResolvedRenderError
-    (Informal.TraversalIndex.ExternalDeclSnippets.hasSnippet state) decl
-  if !decl.present then
-    some (.missing decl.written.toString)
-  else if let some err := decl.renderError? then
-    some (.renderError decl.written.toString err.message decl.sourceHref?)
-  else
-    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical).map fun locator =>
-      .snippet locator
-        (some (Informal.ExternalCode.headerBadgeForDecl decl))
-        (Informal.externalDeclHeaderSourceOfRef? decl)
+    VersoBlueprint.DeclSnippet.DeclPopupItem :=
+  Informal.ExternalCode.resolveDeclRow
+    (Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state) decl
 
 private def codeOnlyDeclPopupItems
     (state : TraverseState)
@@ -2563,8 +2595,7 @@ private def codeOnlyDeclPopupItems
     | some { source := .externalDecl codeDecl, .. } =>
       let effectiveDecl :=
         (displayDecls.find? (·.canonical == codeDecl.canonical)).getD codeDecl
-      let some item := declPopupItemOfRef state effectiveDecl | return #[]
-      items := items.push item
+      items := items.push (declPopupItemOfRef state effectiveDecl)
     | _ =>
       return #[]
   return items
@@ -2674,6 +2705,7 @@ private def leanCodePreviewManifestEntry
     (key : String)
     (panel : RenderingResolution.CodePanel) : Entry :=
   let entry := panel.preview
+  let resolvedFacts := resolveManifestCodeRenderErrors state panel.facts
   {
     key
     targetKind :=
@@ -2689,19 +2721,14 @@ private def leanCodePreviewManifestEntry
     sources := (sourceRefs.get? key).getD #[]
     href := Informal.TraversalIndex.LeanCodePreviews.href? state key
     sourceLocation := leanCodePreviewSourceLocation entry
-    codeData := (resolveManifestCodeRenderErrors state panel.facts).nonempty?
-    declSnippet :=
-      match entry.source with
-      | .inlineBlocks .. => none
-      | .externalDecl decl => Informal.TraversalIndex.ExternalDeclSnippets.lookupLocator? state decl.canonical
+    codeData := resolvedFacts.nonempty?
     declPopupItems :=
       match entry.source with
       | .inlineBlocks .. => #[]
       | .externalDecl decl =>
-        let resolvedFacts := resolveManifestCodeRenderErrors state panel.facts
         let effectiveDecl :=
           (resolvedFacts.displayExternalDecls.find? (·.canonical == decl.canonical)).getD decl
-        (declPopupItemOfRef state effectiveDecl).toArray
+        #[declPopupItemOfRef state effectiveDecl]
   }
 
 private def buildLeanCodeEntries
@@ -3087,9 +3114,6 @@ def buildPreviewDataFiles
     texPrelude
   }
   let referencedChunks := previews.foldl (init := ({} : Std.HashSet String)) fun acc entry =>
-    let acc := match entry.declSnippet with
-      | some loc => acc.insert loc.chunkName
-      | none => acc
     entry.declPopupItems.foldl (init := acc) fun acc item =>
       match item with
       | .snippet loc _ _ => acc.insert loc.chunkName
