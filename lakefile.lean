@@ -64,6 +64,7 @@ lean_lib VersoBlueprintVir where
 lean_lib VersoBlueprintVirProgram where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintVir.Manual,
     `VersoBlueprintVir.DeclSnippet,
     `VersoBlueprintVir.PageUi.Dom,
     `VersoBlueprintVir.PageUi.Placement,
