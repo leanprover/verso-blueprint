@@ -199,6 +199,9 @@ Work through these changes independently, starting with keyboard access.
   facet's matching external reference for status and source provenance.
   Pass that reference and lookup to the shared static row renderer. Keep
   cached HTML for prose and inline fragments, including in mixed groups.
+  Also retire `applyOccurrenceExternalDeclOverride` in the browser by
+  emitting occurrence-specific cached fragments where overrides are needed.
+  The fallback must work even when a chunk fails or React cannot load.
   Preserve diagnostics for missing resources and explicit capture errors.
   Test one declaration in two documents with different badges, source links
   and hover tables, including an unavailable chunk and an adopted docstring.

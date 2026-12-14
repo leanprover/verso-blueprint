@@ -847,12 +847,11 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         assert not page_errors, page_errors
 
 
-def test_code_only_preview_popup_renders_via_verso_cast_react_without_html_cache(
-    page, external_markup_manifest
+@pytest.mark.parametrize("missing_second_record", [False, True])
+def test_code_only_preview_popup_keeps_the_whole_group(
+    page, external_markup_manifest, missing_second_record
 ):
-    """Hovering a multi-declaration `codeOnlyPreview` statement link renders all
-    declarations via VersoCast React from `-verso-data/snippets/` with occurrence-specific
-    status badges and zero `blueprint-html-cache.json` fetches."""
+    """A missing record after a valid one must switch the entire group to cached HTML."""
     site_root = external_markup_manifest.parent.parent
     page_errors: list[str] = []
     requests: list[str] = []
@@ -866,6 +865,15 @@ def test_code_only_preview_popup_renders_via_verso_cast_react_without_html_cache
         # Static page read: 0 VIR, 0 snippet, 0 HTML-cache requests.
         assert not any("/vir/" in u or "/snippets/" in u or "blueprint-html-cache.json" in u for u in requests), requests
 
+        if missing_second_record:
+            def break_second_record(route):
+                manifest = route.fetch().json()
+                group = next(e for e in manifest["previews"] if e["key"] == "panel_docstring_target--statement")
+                group["declPopupItems"][1]["fields"]["locator"]["recordKey"] = "MissingRecord"
+                route.fulfill(json=manifest)
+
+            page.route("**/blueprint-manifest.json", break_second_record)
+
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]').first
         trigger.scroll_into_view_if_needed()
         trigger.hover()
@@ -873,17 +881,20 @@ def test_code_only_preview_popup_renders_via_verso_cast_react_without_html_cache
         panel = page.locator("#bp-inline-preview-panel")
         expect(panel).to_be_visible(timeout=15000)
         expect(panel.locator("ul.bp_external_decl_list > li.bp_external_decl_item")).to_have_count(2, timeout=15000)
-        expect(
-            panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.docstringReferenceTarget"]')
-        ).to_be_visible()
-        expect(
-            panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"]')
-        ).to_be_visible()
+        declarations = panel.locator("li.bp_external_decl_item [data-decl]")
+        for index, name in enumerate(["docstringReferenceTarget", "additionalCodeOnlyWitness"]):
+            expect(declarations.nth(index)).to_have_attribute(
+                "data-decl", f"PreviewRuntimeShowcase.CodePanelDecls.{name}"
+            )
+            expect(declarations.nth(index)).to_be_visible()
         expect(panel.locator(".bp_external_decl_header_status")).to_have_count(2)
-        expect(panel.locator('code.hl.lean .token[data-verso-token="true"]').first).to_be_visible()
-
+        tokens = panel.locator('code.hl.lean .token[data-verso-token="true"]')
+        if missing_second_record:
+            expect(tokens).to_have_count(0)
+        else:
+            expect(tokens.first).to_be_visible()
         assert any("/snippets/" in u for u in requests), requests
-        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert any("blueprint-html-cache.json" in u for u in requests) == missing_second_record, requests
         assert not page_errors, page_errors
 
 
