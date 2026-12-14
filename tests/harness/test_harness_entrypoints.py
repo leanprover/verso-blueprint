@@ -289,6 +289,8 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
             self.assertIn("--interactive", result.stdout)
             self.assertIn("--screenshot", result.stdout)
             self.assertIn("--expect-node", result.stdout)
+            self.assertIn("--theme", result.stdout)
+            self.assertIn("--infoview-width", result.stdout)
             self.assertFalse(cache_root.exists())
 
     def test_check_widget_vscode_rejects_invalid_arguments(self) -> None:
@@ -299,6 +301,10 @@ class HarnessEntrypointSmokeTests(unittest.TestCase):
             (["--expect-node", "--allow-warnings"], "Missing or invalid value"),
             (["--interactive", "--allow-warnings"], "Headless-only or invalid option"),
             (["--interactive", "--screenshot", "/tmp/x.png"], "Headless-only or invalid option"),
+            (["--interactive", "--infoview-width", "400"], "Headless-only or invalid option"),
+            (["--theme", "solarized"], "expects light, dark, hc or hc-light"),
+            (["--infoview-width", "100"], "between 200 and 1600"),
+            (["--infoview-width", "3000"], "between 200 and 1600"),
             (["--interactive", "--line", "5"], "--line (without --file)"),
             (["--interactive", "--workspace", str(PACKAGE_ROOT), "--line", "5"], "--line (without --file)"),
             (["--workspace", str(PACKAGE_ROOT)], "--file is required"),

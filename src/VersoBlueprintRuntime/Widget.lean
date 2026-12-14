@@ -23,4 +23,20 @@ structure GraphPanelData where
   warnings : Array String := #[]
   notes : Array GraphNote := #[]
 
+/-! Status classes used by both the widget DOT emitter and the legend.
+The standalone site keeps its own inline Graphviz colors. -/
+namespace GraphLegend
+
+def unassessed := ("vbp-unassessed", "Unassessed")
+def blocked := ("vbp-blocked", "Blocked")
+def ready := ("vbp-ready", "Ready to formalize")
+def checked := ("vbp-checked", "Formalized")
+def neutral := ("vbp-neutral", "Unassessed or no proof status")
+def incomplete := ("vbp-incomplete", "Incomplete")
+def complete := ("vbp-complete", "Locally formalized")
+def dependencies := ("vbp-dependencies", "Formalized with all dependencies")
+def unknown := ("vbp-unknown", "Unknown reference")
+
+end GraphLegend
+
 end Informal.Widget

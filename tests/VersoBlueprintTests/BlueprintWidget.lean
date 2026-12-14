@@ -272,6 +272,22 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   ensure (!hasSubstr (linkedModel.toDotWith { direction := .TB } (includeLinks := false)) "URL=")
     "Expected GraphModel.toDotWith (includeLinks := false) to omit URL= links"
 
+  -- These classes track the semantic status, independent of inline light colors.
+  let statuses : Array Graph.NodeData := #[
+    { mkNode `plain "Plain" with statementStatus := .unassessed },
+    { mkNode `blocked "Blocked" with statementStatus := .blocked, proofStatus := .none },
+    { mkNode `ready "Ready" with statementStatus := .ready, proofStatus := .incomplete },
+    { mkNode `checked "Checked" with statementStatus := .formalized, proofStatus := .formalized },
+    { mkNode `done "Done" with statementStatus := .formalized, proofStatus := .formalizedWithAncestors },
+    { mkNode `missing "Missing" with warnings := { unknownRef := true } }
+  ]
+  let model : Graph.GraphModel := { nodes := statuses }
+  let dot := (Widget.projectGraphView { model } { pos := { line := 0, character := 0 } }).dot
+  for cls in #["vbp-unassessed vbp-neutral", "vbp-blocked vbp-neutral", "vbp-ready vbp-incomplete",
+               "vbp-checked vbp-complete", "vbp-checked vbp-dependencies", "vbp-unknown"] do
+    ensure (hasSubstr dot s!"class=\"{cls}\"") s!"Missing widget graph class {cls}"
+  ensure (!hasSubstr (model.toDotWith {}) "class=") "Widget styles must stay out of standalone DOT"
+
   -- Manifest with 0 graphs derives the full project GraphModel from `nodes`, `groups`, and `frontier.uses`,
   -- including statement/proof edges, bodyless nodes, group metadata, and unknown-reference placeholders.
   let mfDef := Name.mkSimple "manifest.def"

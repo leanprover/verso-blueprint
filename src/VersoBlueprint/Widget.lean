@@ -492,6 +492,22 @@ def computeGraphModel
         | none => none
   return { model, nodeSet, locations, fileNodes, warnings, notes }
 
+/-- A theme change only restyles existing SVG. The DOT and graph cache are theme independent. -/
+private def graphNodeClasses (node : Graph.NodeData) : String :=
+  if node.warnings.unknownRef then GraphLegend.unknown.1
+  else
+    let border := match node.statementStatus with
+      | .unassessed => GraphLegend.unassessed
+      | .blocked => GraphLegend.blocked
+      | .ready => GraphLegend.ready
+      | .formalized => GraphLegend.checked
+    let fill := match node.proofStatus with
+      | .unassessed | .none => GraphLegend.neutral
+      | .incomplete => GraphLegend.incomplete
+      | .formalized => GraphLegend.complete
+      | .formalizedWithAncestors => GraphLegend.dependencies
+    border.1 ++ " " ++ fill.1
+
 /-- Project a cached full graph model into a k-hop neighborhood or full-graph view. -/
 def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : GraphView :=
   if cached.model.nodes.isEmpty then
@@ -515,7 +531,7 @@ def projectGraphView (cached : CachedGraphModel) (params : GraphViewParams) : Gr
     let locs := viewModel.nodes.filterMap fun node =>
       (cached.locations.get? node.label).map fun loc => (node.label, loc)
     let dot := viewModel.toDotWith { direction := .TB }
-      (style := { bgcolor := "transparent" }) (includeLinks := false)
+      (style := { bgcolor := "transparent" }) (includeLinks := false) (nodeClass? := some graphNodeClasses)
     {
       dot
       locs

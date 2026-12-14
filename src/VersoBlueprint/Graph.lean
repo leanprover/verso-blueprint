@@ -410,7 +410,7 @@ structure CachedGraphData where
   options : GraphOptions
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 
-private def NodeData.toGraphNode (node : NodeData) : GraphNode String :=
+private def NodeData.toGraphNode (node : NodeData) (ref? : Option Ref) : GraphNode Ref :=
   {
     label := node.label
     displayLabel? := some node.displayLabel
@@ -426,12 +426,12 @@ private def NodeData.toGraphNode (node : NodeData) : GraphNode String :=
     peripheries := node.visual.peripheries
     gradientangle? := node.visual.gradientangle?
     tooltip? := node.visual.tooltip?
-    ref? := node.href
+    ref?
   }
 
 /-- Build render topology exclusively from the authoritative node fields. -/
 private def GraphModel.toGraph (model : GraphModel) : Graph String :=
-  model.nodes.map NodeData.toGraphNode
+  model.nodes.map fun node => node.toGraphNode node.href
 
 /-- Recover a semantic model when finalized graph nodes must be selected or merged again. -/
 def GraphData.toModel (data : GraphData) : GraphModel := {
@@ -1257,14 +1257,19 @@ def graphToDot (g : Graph String) (options : GraphOptions := {})
 
 /-- Render a semantic graph model directly for standalone or editor DOT consumers. -/
 def GraphModel.toDotWith (model : GraphModel) (options : GraphOptions := {})
-    (style : GraphDotStyle := {}) (includeLinks : Bool := true) : String :=
+    (style : GraphDotStyle := {}) (includeLinks : Bool := true)
+    (nodeClass? : Option (NodeData → String) := none) : String :=
   let model := model.canonicalize
-  let refAttrs? :=
+  let attrs (node : NodeData) : Option String := Id.run do
+    let mut parts := #[]
     if includeLinks then
-      some fun href => some s!"URL=\"{href}\", target=\"_self\""
-    else
-      none
-  graphToDotWith model.toGraph options style (fun group => model.groupTitleMap.get? group) refAttrs?
+      if let some href := node.href then
+        parts := parts.push s!"URL=\"{href}\", target=\"_self\""
+    if let some classes := nodeClass? then
+      parts := parts.push s!"class=\"{escapeDotString (classes node)}\""
+    return if parts.isEmpty then none else some (String.intercalate ", " parts.toList)
+  let graph := model.nodes.map fun node => node.toGraphNode (some node)
+  graphToDotWith graph options style (fun group => model.groupTitleMap.get? group) (some attrs)
 
 /-- Stable key for the synthetic group overview variant. -/
 def groupVariantKey : String := "group"
