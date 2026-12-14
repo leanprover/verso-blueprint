@@ -1099,6 +1099,13 @@ explicitly requesting that facet.
 | Explicit statement facet identity | `PreviewCache.statementKey label` |
 | Explicit proof facet identity | `PreviewCache.proofKey label` |
 
+Both environment queries prefer the statement and can fall back to a proof.
+Pass `(facet? := some .statement)` to request only the statement, or
+`(facet? := some .proof)` for the proof. If competing editions leave the
+statement ambiguous, the statement query returns `none`. Use
+`capturedSelection?` for verified docstrings. After failed capture,
+`environmentSelection?` marks a direct docstring as `unverifiedDocstring`.
+
 The bundled graph renderer uses that finalized graph data as its block-level
 source of truth. `GraphApi.finishData` attaches DOT render variants at the one
 semantic-to-public topology boundary, so page rendering and custom clients

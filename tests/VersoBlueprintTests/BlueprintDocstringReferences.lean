@@ -36,6 +36,27 @@ private def manualImpls : ExtensionImpls := extension_impls%
     (late.usesOn `statement).map (·.label) == #[Name.mkSimple "attr.doc.target"] &&
     (state.nodeRegistrations.getD (Name.mkSimple "attr.doc.source") {}).localRegistrations.isEmpty && state.activeDirective.isNone
 
+-- Ambiguous prose must suppress even a resolvable own docstring. Keep the
+-- conflicting editions local to this query so the imported fixture stays valid.
+#eval show CoreM Unit from do
+  let label := Name.mkSimple "attr.doc.source"
+  let env ← getEnv
+  let some node := (Informal.Environment.informalExt.getState env).inventory.get? label
+    | throwError "Missing the attributed declaration"
+  let some own := node.ownDocstringStatement? | throwError "Missing direct docstring"
+  let select := fun env => PreviewSource.environmentSelection? env label (some .statement)
+  unless (select env).any (·.unverifiedDocstring) do
+    throwError "Expected the original direct docstring"
+  let edition (origin : Name) : SourceData.SourceSelection := {
+    own with
+    destination := ⟨⟨label, origin, `verso⟩, some `statement⟩
+    payload := .prose { blocks := #[.para #[.text "An authored edition"]] } }
+  let ambiguous := { node with sources := node.sources ++ #[edition `first, edition `second] }
+  let env := Informal.Environment.informalExt.modifyState env fun state =>
+    { state with inventory := state.inventory.insert label ambiguous }
+  unless (select env).isNone do
+    throwError "Ambiguous prose unexpectedly fell back to the declaration docstring"
+
 #docs (Genre.Manual) includedDoc "Docstring references" :=
 :::::::
 {includeBlueprintModule VersoBlueprintTests.BlueprintAttribute.DocstringProvider}
