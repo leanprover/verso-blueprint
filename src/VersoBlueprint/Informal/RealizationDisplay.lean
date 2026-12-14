@@ -226,10 +226,11 @@ structure Node where
   prerequisites : Array Requirement := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
-/-- Informal text: the block's prose, or TeX or Markdown it was imported from. The
-block already shows it, so it is a view only when a link touches it. -/
+/-- Informal text: the block's prose, TeX or Markdown it was imported from, or prose
+with no captured document, such as a stub proof (`prose`, `realizationLanguage`'s
+fallback). The block already shows it, so it is a view only when a link touches it. -/
 def informalLanguage (language : String) : Bool :=
-  language == "verso" || language == "tex" || language == "markdown"
+  language == "verso" || language == "tex" || language == "markdown" || language == "prose"
 
 /-- The views of a node with these realizations and links, Lean first, then in
 realization order. -/

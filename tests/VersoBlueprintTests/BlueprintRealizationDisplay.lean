@@ -97,6 +97,10 @@ run_cmd liftTermElabM do
   let prose := #[realization "verso.statement" "verso" "statement" .unassessed]
   ensure (RealizationDisplay.views (lean ++ prose) #[] "n").isEmpty
     "Lean code and unlinked prose offer no views"
+  -- Prose with no captured document, such as a stub proof, is prose too.
+  let stub := #[realization "prose.proof" "prose" "proof" .unfinished]
+  ensure (RealizationDisplay.views (lean ++ stub) #[] "n").isEmpty
+    "A document-less prose realization is no view"
   let rocq := #[realization "rocq.statement" "rocq" "statement" .complete,
     realization "rocq.proof" "rocq" "proof" .waiting]
   let views := RealizationDisplay.views (prose ++ rocq ++ lean) #[] "n"
