@@ -61,19 +61,25 @@ private def fillPreviewSlots (bridge : HostBridge) (root : @& Element) : DomM Un
 
 /-- Fill each document under `root` with its text, from its own file. -/
 private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit := do
-  for pre in ← querySelAllArray root "pre[data-bp-document-file]" do
+  -- `data-bp-document-state` is `loading` or `loaded`; a document that failed to load
+  -- has none, so showing it again retries.
+  for pre in ← querySelAllArray root "pre[data-bp-document-file]:not([data-bp-document-state])" do
     setText pre "Loading…"
-    let missing := "This document's text could not be loaded."
+    setAttr pre "data-bp-document-state" "loading"
+    let missing : DomM Unit := do
+      setText pre "This document's text could not be loaded."
+      removeAttr pre "data-bp-document-state"
     let onLoaded (text : Js.Any) : DomM Unit := do
       match ← jsAsString? text with
       | some text =>
         -- Code keeps the code font; prose documents restyle it (`bp_comparison_document_prose`).
         clearChildren pre
         let _ ← pre.appendChild (← createEl (← Document.current) "code" "" (some text))
-      | none => setText pre missing
+        setAttr pre "data-bp-document-state" "loaded"
+      | none => missing
     let file ← getAttr pre "data-bp-document-file"
     discard <| DomM.onSettled (← Js.Function.call bridge.loadDocumentText (← jsStr file)) onLoaded
-      fun _ => setText pre missing
+      fun _ => missing
 
 private structure PopupView where
   panel : Element
@@ -155,7 +161,6 @@ def mountRealizationPopups
     -- The popup's own button carries its eyebrow and title, whichever opener opened it.
     let _ ← surface.showContent title html (some anchor) (some ctx.button)
     fillPreviewSlots bridge surface.body
-    fillDocuments bridge surface.body
     let view := { panel, surface }
     ctx.viewRef.set (some view)
     return some view
@@ -168,6 +173,8 @@ def mountRealizationPopups
       | some v => pure (some v)
       | none => buildView ctx anchor
     let some v := v? | return ()
+    -- Each opening loads what has not loaded yet, so a failed document retries.
+    fillDocuments bridge v.surface.body
     currentRef.set (some { ctx, view := v, anchor, addressed })
     setHidden v.panel false
     v.surface.position (some anchor)
@@ -195,9 +202,9 @@ def mountRealizationPopups
 
   -- A layer's previews and documents load the first time it shows.
   let fillLayer (layer : Element) : DomM Unit := do
-    if (← getAttr layer "data-bp-filled") == "1" then return ()
-    setAttr layer "data-bp-filled" "1"
-    fillPreviewSlots bridge layer
+    if (← getAttr layer "data-bp-filled") != "1" then
+      setAttr layer "data-bp-filled" "1"
+      fillPreviewSlots bridge layer
     fillDocuments bridge layer
 
   -- The layer a layer radio shows. Layer names are language names, safe in a selector.
@@ -247,6 +254,11 @@ def mountRealizationPopups
     let page := (← JsValue.toString (← location.getPathname)) ++ (← JsValue.toString (← location.getSearch))
     let history ← window.getHistory
     history.replaceState (← history.getState) (← jsStr "") (← jsNullStr s!"{page}#{← getAttr target "id"}")
+
+  -- A layer checked before the program mounted, by its address or by the reader,
+  -- loads now; the URL already says what it should.
+  for choice in ← docQuerySelAllArray doc ".bp_layer_choice > input:checked" do
+    if let some layer ← layerOf? choice then fillLayer layer
 
   let dispose : DomM Unit := do
     try

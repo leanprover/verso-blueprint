@@ -144,6 +144,9 @@ structure Realization where
   realization of its node, such as a reviewed correspondence between a reader's
   statement and a checked Lean statement. Empty otherwise. -/
   checkedThrough : Array String := #[]
+  /-- Captured from the node's own Lean code, which the heading mark checks. An
+  authored Lean alternative is not. -/
+  ordinaryNative : Bool := false
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
@@ -297,18 +300,19 @@ target's, which the target's own mark or entry already says. -/
 def Link.generated (link : Link) : Bool :=
   isPolicyObligationKey link.key && link.claims.isEmpty && link.requirements.isEmpty
 
-/-- The node's realizations outside `required` that are open. The node's mark
-already covers the required language, so these are claims beside it. -/
-def Node.openRealizations (node : Node) (required : Name := `lean) : Array Realization :=
-  node.realizations.filter fun r => r.system != some required && isOpen r.standing r.requirements
+/-- The node's open realizations, except the ordinary native ones that the node's
+mark already covers. An authored Lean alternative is a claim beside the mark. -/
+def Node.openRealizations (node : Node) : Array Realization :=
+  node.realizations.filter fun r => !r.ordinaryNative && isOpen r.standing r.requirements
 
 /-- The links touching `owner`'s realizations that are open, except those the mark
 already covers: generated links, and links without reviews whose every semantic end
-is on `owner` in the `required` system, such as a Lean proof proving its Lean
-statement. A review is never covered: the mark checks code, not reviews. Context ends
-only feed a review, so they do not decide this. -/
-def Node.openLinks (node : Node) (owner : String) (required : Name := `lean) : Array Link :=
-  let coveredByMark (address : Address) := address.node == owner && address.system == some required
+is one of `owner`'s ordinary native realizations, such as its Lean proof proving its
+Lean statement. A review is never covered: the mark checks code, not reviews. Context
+ends only feed a review, so they do not decide this. -/
+def Node.openLinks (node : Node) (owner : String) : Array Link :=
+  let coveredByMark (address : Address) := address.node == owner &&
+    node.realizations.any fun r => r.slug == address.slug && r.ordinaryNative
   node.links.filter fun link =>
     let requirements := link.allRequirements
     isOpen link.standing requirements && !link.generated &&
@@ -316,8 +320,8 @@ def Node.openLinks (node : Node) (owner : String) (required : Name := `lean) : A
         !((link.source ++ link.target).filter (·.role == .semantic)).all coveredByMark)
 
 /-- How many claims are open beside the node's mark. -/
-def Node.openClaimCount (node : Node) (owner : String) (required : Name := `lean) : Nat :=
-  (node.openRealizations required).size + (node.openLinks owner required).size
+def Node.openClaimCount (node : Node) (owner : String) : Nat :=
+  node.openRealizations.size + (node.openLinks owner).size
 
 /-- ASCII letters, digits, `_` and `-`, lower-cased unless `keepCase`; every other
 run becomes one `-`. -/
@@ -605,6 +609,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     checkedThrough := if standing != .linked then #[] else
       (index.registry.linkedWitnessesFor value.key).filterMap fun key =>
         (index.registry.translation? key).map displayLinkName
+    ordinaryNative := index.registry.isOrdinaryNativeRealization value.key
   }
 
 private def Index.link (index : Index) (value : Translations.Translation) : Link :=

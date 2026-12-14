@@ -3016,12 +3016,16 @@ def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
       for (name, json) in chunks do
         IO.FS.writeFile (directory / name) json
   let documentDir := dataDir / Informal.RealizationsSection.documentsSubdir
+  -- A file is named by its text's hash, so realizations sharing a text share it.
+  let mut written : Std.HashSet String := {}
   for node in files.manifest.nodes do
     for realization in node.realizations.realizations do
       for document in realization.documents do
-        unless document.text.isEmpty do
+        let file := Informal.RealizationsSection.documentFile document
+        unless document.text.isEmpty || written.contains file do
           IO.FS.createDirAll documentDir
-          IO.FS.writeFile (documentDir / Informal.RealizationsSection.documentFile document) document.text
+          IO.FS.writeFile (documentDir / file) document.text
+          written := written.insert file
 
 
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do

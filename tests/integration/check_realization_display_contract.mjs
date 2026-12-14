@@ -18,7 +18,7 @@ const display = {
   realizations: [{
     key: prose, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P",
     role: "statement", declarations: [], documents: [], standing: "awaiting-review",
-    requirements: [{ ...requirement }], reasons: [], checkedThrough: [],
+    requirements: [{ ...requirement }], reasons: [], checkedThrough: [], ordinaryNative: false,
   }],
   links: [{
     key: translation, coverageResult: null, correspondenceResult: "pending",
@@ -291,6 +291,12 @@ try {
       ["missing source key", rows => { delete rows.links[0].source[0].key; }],
       ["missing target key", rows => { delete rows.links[0].target[0].key; }],
       ["invalid link standing", rows => { rows.links[0].standing = "pending"; }],
+      ["missing link slug", rows => { delete rows.links[0].slug; }],
+      ["non-string link slug", rows => { rows.links[0].slug = 1; }],
+      ["non-string requirement reference link", rows => { rows.links[0].requirements[0].ref.link = 1; }],
+      ["missing requirement reference link", rows => { delete rows.realizations[0].requirements[0].ref.link; }],
+      ["missing realization ordinaryNative", rows => { delete rows.realizations[0].ordinaryNative; }],
+      ["non-boolean realization ordinaryNative", rows => { rows.realizations[0].ordinaryNative = "yes"; }],
       ["invalid claim standing", rows => { rows.links[0].claims[0].standing = "pending"; }],
       ["invalid view standing", rows => { rows.views[0].standing = "pending"; }],
       ["invalid realization requirement status", rows => { rows.realizations[0].requirements[0].status = "waiting"; }],

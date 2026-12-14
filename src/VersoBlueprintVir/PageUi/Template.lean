@@ -187,19 +187,18 @@ def bindTemplatePreviewRoot
     let _ ← surface.setBehavior (PanelBehavior.make "pinned" ctx.defaultBehavior.placement)
     ctx.showTrigger trigger
     if let some close ← querySel panel ".bp_preview_panel_close" then focusElement close
-  scope.on root "click" fun ev => do
+  -- A link anywhere around what was pressed, inside the trigger or around it, navigates.
+  let press (ev : Event) : DomM Unit := do
     let some trigger ← ctx.resolveTrigger ev | return ()
-    if (← closestEl trigger "a[href]").isSome then return ()
+    let some target ← ev.targetOption | return ()
+    if (← closestEl target "a[href]").isSome then return ()
     ev.preventDefault
     pin trigger
+  scope.on root "click" press
   scope.on root "keydown" fun ev => do
     let some kb ← KeyboardEvent.fromEvent ev | return ()
     let key ← JsValue.toString (← kb.getKey)
-    if key != "Enter" && key != " " then return ()
-    let some trigger ← ctx.resolveTrigger ev | return ()
-    if (← closestEl trigger "a[href]").isSome then return ()
-    ev.preventDefault
-    pin trigger
+    if key == "Enter" || key == " " then press ev
   let doc ← Document.current
   scope.on doc "keydown" fun ev => do
     let some kb ← KeyboardEvent.fromEvent ev | return ()

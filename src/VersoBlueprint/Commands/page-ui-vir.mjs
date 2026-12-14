@@ -39,6 +39,8 @@ function chunkStore(directory, decoder) {
   return store.decoder === decoder ? store : null;
 }
 let cachedMathPrelude = null;
+/** @type {Map<string, Promise<string | null>>} */
+const documentTexts = new Map();
 let cachedMathComponent = null;
 
 function openHashDetails() {
@@ -50,13 +52,14 @@ function openHashDetails() {
   try { id = decodeURIComponent(stripped); } catch (_err) {}
   const target = document.getElementById(id);
   if (!(target instanceof Element)) return;
-  // A layer's address shows that layer; its text loads once the page UI mounts.
+  // A layer's address shows that layer. The page UI loads its text: when it mounts,
+  // or at once by the change event once it is mounted.
   if (target.matches(".bp_layer_choice > input")) {
-    target.checked = true;
-    const fill = () => target.dispatchEvent(new Event("change", { bubbles: true }));
-    if (mountedController) fill();
-    else ensurePageUiMounted(activePreview).then(fill).catch(() => {});
-    return;
+    if (!target.checked) {
+      target.checked = true;
+      if (mountedController) target.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
   }
   // A realization popup's address: the page UI opens it once mounted.
   if (target.matches("button[data-bp-popup]")) {
@@ -160,9 +163,19 @@ function buildHostBridge(preview, expectedGen) {
     hydrate(root, opts) {
       hydrateRenderedPreview(root, { ...opts, dataApi });
     },
+    // One request per file, shared by every layer and popup that shows it. A failed
+    // request is forgotten, so the next show tries again.
     loadDocumentText(file) {
+      const known = documentTexts.get(file);
+      if (known) return known;
       const url = new URL("../" + DOCUMENTS_DIR + "/" + encodeURIComponent(file), import.meta.url);
-      return fetch(url).then(response => (response.ok ? response.text() : null)).catch(() => null);
+      const text = fetch(url).then(response => (response.ok ? response.text() : null)).catch(() => null)
+        .then(found => {
+          if (found === null) documentTexts.delete(file);
+          return found;
+        });
+      documentTexts.set(file, text);
+      return text;
     }
   };
 }
@@ -325,7 +338,7 @@ function installLazyBootstrap(preview) {
       const tplRoot = target.closest("[data-bp-template-preview-root]");
       const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
       const trigger = selector ? target.closest(selector) : null;
-      if (trigger && tplRoot.contains(trigger) && !trigger.closest("a[href]")) chip = trigger;
+      if (trigger && tplRoot.contains(trigger) && !target.closest("a[href]")) chip = trigger;
     }
     if (!chip) return;
     ev.preventDefault();
@@ -337,13 +350,17 @@ function installLazyBootstrap(preview) {
     });
   };
 
-  // A layer switches by CSS at once; its text loads once the page UI mounts.
+  // A layer switches by CSS at once; its text loads once the page UI mounts. The
+  // switch then names the layer in the URL, unless the reader has since moved on.
   const onChange = (ev) => {
     if (mountedController) return;
     const target = ev.target;
     if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
+    const hash = window.location.hash;
     wakeAnd(() => {
-      if (target.isConnected) target.dispatchEvent(new Event("change", { bubbles: true }));
+      if (target.isConnected && target.checked && window.location.hash === hash) {
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+      }
     });
   };
 

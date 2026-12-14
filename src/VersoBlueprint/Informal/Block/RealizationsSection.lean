@@ -145,9 +145,14 @@ def Previews.ofState (state : Verso.Genre.Manual.TraverseState) (label : Data.La
     | none =>
       let key := Informal.TraversalIndex.LeanCodePreviews.lookupKey decl.toName
       (Informal.TraversalIndex.LeanCodePreviews.object? state key).map fun _ => key
-  prose node role := match role with
-    | "statement" => some (PreviewCache.statementKey node.toName)
-    | "proof" => some (PreviewCache.proofKey node.toName)
+  prose node role :=
+    -- `Data.Label.publicString` keeps a string label such as `"a.b"` whole; read it
+    -- back as that label when such a node exists, else as the dotted name.
+    let simple := Lean.Name.mkSimple node
+    let label := if (Informal.TraversalIndex.Nodes.node? state simple).isSome then simple else node.toName
+    match role with
+    | "statement" => some (PreviewCache.statementKey label)
+    | "proof" => some (PreviewCache.proofKey label)
     | _ => none
 
 /-- The address of `owner`'s popup for one of its realizations. -/
@@ -412,8 +417,13 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
       {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
   | some realization =>
     -- Informal text is what the block shows: its prose, or the Markdown or TeX it adopted.
+    -- The block shows one text per role, so when the node has several, each one with
+    -- captured documents shows those.
+    let informalTexts := node.realizations.filter fun r =>
+      informalLanguage r.language && r.role == realization.role
     if informalLanguage realization.language then
-      match previews.prose address.node realization.role with
+      let blockText := informalTexts.size == 1 || realization.documents.isEmpty
+      match if blockText then previews.prose address.node realization.role else none with
       | some key => (s!"previews:{[key]}", previewSlots [key])
       | none => documents realization
     else if realization.language == "lean" then

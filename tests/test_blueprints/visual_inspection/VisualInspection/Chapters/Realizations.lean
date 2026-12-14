@@ -33,6 +33,11 @@ private def externalLean : RealizationKey := ⟨externalNode, project, `lean, `s
 private def readerClaim : ClaimKey := ⟨⟨project, `readerCorrespondence⟩, `statement⟩
 private def readerReview : RequirementKey := ⟨.claim readerClaim, `carolReview⟩
 
+-- A string label with a dot, which is one name component, not a namespace.
+private def dottedNode : Lean.Name := Lean.Name.mkSimple "realization.dotted"
+private def dottedClaim : ClaimKey := ⟨⟨project, `dottedProse⟩, `statement⟩
+private def dottedReview : RequirementKey := ⟨.claim dottedClaim, `danReview⟩
+
 run_cmd Lean.Elab.Command.liftCoreM <| Authoring.configureProject project
 
 -- MOCK links, claims and reviews: nobody reviewed anything here.
@@ -53,7 +58,10 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
     { key := rocqClaim.translation, kind := .correspondence,
       source := #[{ realization := rocqStatement }], target := #[{ realization := leanStatement }] },
     { key := readerClaim.translation, kind := .correspondence,
-      source := #[{ realization := readerStatement }], target := #[{ realization := externalLean }] }]
+      source := #[{ realization := readerStatement }], target := #[{ realization := externalLean }] },
+    { key := dottedClaim.translation, kind := .correspondence,
+      source := #[{ realization := ⟨dottedNode, project, `verso, `statement⟩ }],
+      target := #[{ realization := ⟨dottedNode, project, `lean, `statement⟩ }] }]
   claims := #[
     { key := proseClaim, required := #[proseReview]
       interpretation := "The prose statement says what the Lean statement says." },
@@ -61,11 +69,14 @@ run_cmd Lean.Elab.Command.liftCoreM <| Authoring.stage `visualInspectionRealizat
       interpretation := "The Rocq statement is the Lean statement for lists of positive numbers, read through Pos.to_nat."
       assumptions := #["List elements are positive: Rocq uses positive, Lean uses Nat, which also contains 0."] },
     { key := readerClaim, required := #[readerReview]
-      interpretation := "The reader statement restates the attached Lean theorem." }]
+      interpretation := "The reader statement restates the attached Lean theorem." },
+    { key := dottedClaim, required := #[dottedReview]
+      interpretation := "The prose statement says what the Lean statement says." }]
   requirements := #[
     { key := proseReview, expected := .review `mathematicalCorrespondence `AliceMock },
     { key := rocqReview, expected := .review `mathematicalCorrespondence `BobMock },
-    { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock }]
+    { key := readerReview, expected := .review `mathematicalCorrespondence `CarolMock },
+    { key := dottedReview, expected := .review `mathematicalCorrespondence `DanMock }]
   -- Recorded for other content, so it shows as out of date.
   reviews := #[{
     id := `aliceMockReview, requirement := proseReview, binding := "vbp-binding-sha256-v6:0000"
@@ -98,6 +109,9 @@ What to check:
 * A node with only Lean code looks the same as in the other chapters.
 * A node attaching an existing declaration compares its signature with a
   plain-text reader statement, which wraps.
+* A node whose Lean code is split over two blocks shows its layers once, in the
+  first block.
+* A node whose label has a dot compares its prose statement with its Lean one.
 
 :::definition "realization_insertion_sort"
 Insertion sort inserts each element of a list into the sorted rest.
@@ -130,7 +144,9 @@ theorem orderedInsert_perm (a : Nat) (l : List Nat) : (orderedInsert a l).Perm (
     split
     · exact List.Perm.refl _
     · exact (ih.cons b).trans (List.Perm.swap a b l)
+```
 
+```lean "realization_sort_perm"
 theorem insertionSort_perm (l : List Nat) : (insertionSort l).Perm l := by
   induction l with
   | nil => exact List.Perm.refl _
@@ -140,3 +156,13 @@ theorem insertionSort_perm (l : List Nat) : (insertionSort l).Perm l := by
 :::theorem "realization_external" (lean := "VisualInspection.Realizations.lengthAppendMock")
 Appending two lists adds their lengths.
 :::
+
+:::lemma_ "realization.dotted"
+Reversing a list twice gives the list back.
+:::
+
+```lean "realization.dotted"
+theorem reverseReverseMock (l : List Nat) :
+    l.reverse.reverse = l :=
+  List.reverse_reverse l
+```

@@ -179,17 +179,19 @@ open, a count sits beside the mark (`2 open`). Hovering or focusing it lists eac
 one; clicking, tapping, Enter, or Space pins the list open until Escape or a press
 outside it. Each claim shows its status, as captured: `◐ waiting on prerequisites`, `⚠ unfinished`,
 `◐ awaiting review by …`, or a review made for content that has since changed
-(`↻ review out of date`). A node is complete when its mark is `✓` and no count
-shows.
+(`↻ review out of date`). The mark and the count say what each covers: the card
+does not define when a node as a whole is complete.
 
 Only claims count. A realization that nothing checks and no link names, such as
-prose or code shown for reading, makes no claim and never adds to the count. A
-link whose every end is the node's own Lean code, such as its Lean proof proving
-its Lean statement, is already part of the mark. `RealizationDisplay.Node.openClaimCount`
+prose or code shown for reading, makes no claim and never adds to the count. The
+mark checks the node's own Lean code, the declarations its blocks capture. A link
+whose every end is that code, such as its Lean proof proving its Lean statement,
+is part of the mark unless it requires a review. An authored Lean alternative is
+not the node's own code, so it and its links count when open. `RealizationDisplay.Node.openClaimCount`
 is the one definition of the count. Documents cannot write links yet; they come
 from `Informal.Realizations.Authoring`.
 
-The Lean mark's preview lists every realization, Lean first, each with its
+The Lean mark's preview lists the node's realizations, Lean first, each with its
 status and the links that vouch for it; prose that no link names is left out.
 Each realization, link, and open claim opens a popup beside itself. A
 realization's popup shows its content (rendered prose, the Lean code block
@@ -197,18 +199,21 @@ defining its declarations, or the captured file of another language), its
 requirements, and the links touching it. A link's popup is a comparison: its
 claims, what they assume and their review state, why it is not complete, then the
 realizations it relates side by side. The page loads that content when a popup
-first opens: previews from the preview cache and other files from the node's
-manifest row. A link to `#bp-realization=<node>/<slug>` or
+first opens: previews from the preview cache, and each other file from its own
+file under `-verso-data/documents/`, which a site must deploy with its pages. A link to `#bp-realization=<node>/<slug>` or
 `#bp-compare=<node>/<slug>` opens the popup it names beside its card and moves
-focus into it; going back closes it. A link's slug is its name with spaces and
-other punctuation made `-`, such as `formalization-statement` for a generated
-`formalization (statement)` link, numbered `-2`, `-3`… when two links share one.
+focus into it; going back closes it. A link's slug is its name with each run of
+characters other than ASCII letters, digits and `_` made one `-`, and no `-` at
+either end, such as `formalization-statement` for a generated `formalization
+(statement)` link. A name with none of those characters gets `link`, and slugs two
+links share are numbered `-2`, `-3`….
 
 When a node has realizations in another formal language, its Lean code panel
 offers them as layers: buttons above the code (`Lean`, `Rocq`, …), Lean first and
 selected, show one language at a time in the panel. A layer lists the links
 touching its realizations, then each realization's content under its name and
-status; realizations sharing one file and one status, such as a Rocq statement and
+status. A node with several Lean code panels shows its layers in the first one,
+where its Lean mark points. Realizations sharing one file and one status, such as a Rocq statement and
 proof, share one heading. Names and links open their popups. Switching is plain
 CSS, so it works before the page script loads; a layer's files load the first time
 it shows, each from its own file under `-verso-data/documents/`. The address names the layer shown, as

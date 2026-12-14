@@ -149,8 +149,12 @@ block_extension Block.informalCode (data : InlineCodeData) where
           <span class="bp_inline_code_end">{origin}</span>
         </div>
       }
+      -- One panel per node carries its layers, so `#bp-view` names one switcher: the
+      -- first inline block, where the heading's Lean mark points.
+      let carriesLayers := (Informal.TraversalIndex.InlineCode.blockIds s label)[0]? == some cdata.blockId
       let panelBody := match Informal.TraversalIndex.Nodes.node? s label with
         | some node =>
+          if !carriesLayers then panelBody else
           RealizationsSection.layers (Data.Label.publicString label) node.realizations
             (RealizationsSection.Previews.ofState s label) s!"bp-layers-{cdata.blockId}" panelBody
         | none => panelBody

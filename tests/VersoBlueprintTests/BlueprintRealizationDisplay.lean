@@ -410,9 +410,18 @@ run_cmd liftTermElabM do
       metDisplay.links[0]!.key == polKey &&
       metDisplay.links[0]!.name == "formalization (statement)")
     s!"Met generated policy obligation must emit a readable link preserving key: {repr metDisplay.links}"
+  ensure (metDisplay.realizations.all (!·.ordinaryNative))
+    "An authored Lean realization is not an ordinary native one"
+  let nativeInput : Translations.Input := { metInput with
+    realizations := metInput.realizations.modify 1 fun r => { r with provenance.generated := true } }
+  let .ok nativeReg := Translations.admit nativeInput | throwError "Native fixture rejected"
+  let nativeDisplay := (RealizationDisplay.Index.build nativeReg).node `pol_node
+  ensure ((nativeDisplay.realizations.filter (·.ordinaryNative)).map (·.slug) == #["lean.statement"])
+    s!"A generated Lean realization is the node's ordinary native one: {repr nativeDisplay.realizations}"
 
 /-- Open claims beside the mark: generated links never count; `unassessed` counts only
-when something is required; a review on a Lean-to-Lean link counts. -/
+when something is required; a review on a Lean-to-Lean link counts; an authored Lean
+alternative and its links count, since the mark only checks the node's own code. -/
 private def address (slug : String) (system : Name := `lean) : RealizationDisplay.Address :=
   { key := ⟨`n, `P, system, slug.toName⟩, system := some system, node := "n", slug }
 
@@ -430,7 +439,10 @@ run_cmd liftTermElabM do
   let generatedKey := Realizations.policyObligationNamespace ++ `formalization_n
   let node : RealizationDisplay.Node := {
     realizations := #[
-      { realization "lean.proof" "lean" "proof" .unfinished with system := some `lean },
+      { realization "lean.statement" "lean" "statement" .complete with
+          system := some `lean, ordinaryNative := true },
+      { realization "lean.proof" "lean" "proof" .unfinished with system := some `lean, ordinaryNative := true },
+      { realization "lean.proof-2" "lean" "proof" .unfinished with system := some `lean },
       { realization "rocq.statement" "rocq" "statement" .unassessed with system := some `rocq },
       { realization "rocq.proof" "rocq" "proof" .unassessed with
           system := some `rocq, requirements := #[check] }]
@@ -438,12 +450,13 @@ run_cmd liftTermElabM do
       link "formalization (proof)" .waiting #[address "verso.proof" `verso] #[address "lean.proof"]
         (key? := some generatedKey),
       link "proves" .waiting #[address "lean.proof"] #[address "lean.statement"],
-      link "leanReview" .awaitingReview #[address "lean.proof"] #[address "lean.statement"] #[review]] }
-  ensure ((node.openRealizations).map (·.slug) == #["rocq.proof"])
-    s!"Unassessed with requirements is open; with none it makes no claim: {repr node.openRealizations}"
-  ensure ((node.openLinks "n").map (·.name) == #["leanReview"])
-    s!"Generated and mark-covered links are not open, a review is: {repr (node.openLinks "n")}"
-  ensure (node.openClaimCount "n" == 2) "The count adds open realizations and links"
+      link "leanReview" .awaitingReview #[address "lean.proof"] #[address "lean.statement"] #[review],
+      link "provesToo" .waiting #[address "lean.proof-2"] #[address "lean.statement"]] }
+  ensure ((node.openRealizations).map (·.slug) == #["lean.proof-2", "rocq.proof"])
+    s!"An authored Lean alternative and unassessed with requirements are open; with none it makes no claim: {repr node.openRealizations}"
+  ensure ((node.openLinks "n").map (·.name) == #["leanReview", "provesToo"])
+    s!"Generated and mark-covered links are not open; a review and an authored alternative's are: {repr (node.openLinks "n")}"
+  ensure (node.openClaimCount "n" == 4) "The count adds open realizations and links"
   ensure (RealizationDisplay.pendingReviewers #[review, { review with reviewer := "Bob", status := .complete }]
       == ["Alice"])
     "Only reviewers whose review is not complete are awaited"

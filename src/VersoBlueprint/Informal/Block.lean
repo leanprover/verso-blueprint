@@ -127,8 +127,11 @@ private def informalBlockToHtml (renderPreview : PreviewResources.Render := Prev
               getDeclAnchorAttrs
               (folded := data.foldCodeBlock)
               (adoptedDocstring? := data.shownAdoptedDocstring?)
-              (wrapBody := RealizationsSection.layers (Data.Label.publicString data.label) data.realizations
-                (RealizationsSection.Previews.ofState s data.label) s!"bp-layers-{data.label}")
+              -- A node's first inline block carries its layers when it has one.
+              (wrapBody := if (Informal.TraversalIndex.InlineCode.blockIds s data.label).isEmpty then
+                  RealizationsSection.layers (Data.Label.publicString data.label) data.realizations
+                    (RealizationsSection.Previews.ofState s data.label) s!"bp-layers-{data.label}"
+                else fun body => body)
         let content ←
           match selectedMarkupAndContent? with
           | some (_, selectedContent) => pure selectedContent

@@ -279,6 +279,7 @@
  * @property {BlueprintRealizationRequirement[]} requirements What must hold for the realization to count.
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
  * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
+ * @property {boolean} ordinaryNative Whether it was captured from the node's own Lean code, which the heading mark checks; an authored Lean alternative is not.
  */
 
 /**
@@ -361,7 +362,7 @@
  * @property {BlueprintFrontierStatus | null} coverageResult Independent coverage status, when applicable.
  * @property {BlueprintFrontierStatus | null} correspondenceResult Independent correspondence status, when applicable.
  * @property {string} name Link name.
- * @property {string} slug Address on its nodes' pages: its name with every run of other characters than ASCII letters, digits, `_` and `-` made one `-`, then `-2`, `-3`… for repeats; unique among links.
+ * @property {string} slug Address on its nodes' pages: its name with each run of characters other than ASCII letters, digits and `_` made one `-`, with no `-` at either end, or `link` when nothing is left; then `-2`, `-3`… for repeats; unique among links.
  * @property {string} kind Link kind, such as `proves` or `correspondence`.
  * @property {BlueprintRealizationAddress[]} source Source realizations.
  * @property {BlueprintRealizationAddress[]} target Target realizations.

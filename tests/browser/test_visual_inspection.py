@@ -527,7 +527,9 @@ def test_lean_mark_lists_every_realization_with_its_links(named_site, page: Page
     expect(sides.locator(".bp_comparison_side_name")).to_have_text(["Rocq statement", "Lean statement"])
     # Rocq shows its captured file; Lean the rendered code block defining its declarations.
     expect(sides.nth(0).locator(".bp_comparison_document pre")).to_contain_text("Fixpoint insertion_sort")
-    expect(sides.nth(1).locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    # Its declarations sit in two blocks, so it shows both.
+    expect(sides.nth(1).locator(".bp_comparison_preview")).to_have_count(2)
+    expect(sides.nth(1).locator(".bp_comparison_preview").last).to_contain_text("theorem insertionSort_perm")
     page.keyboard.press("Escape")
     expect(popup).to_be_hidden()
     assert_no_runtime_errors(errors)
@@ -541,7 +543,9 @@ def test_lean_mark_opens_a_realization(named_site, page: Page):
     panel.locator("button.bp_inventory_name", has_text="Lean statement").click()
     popup = page.locator(".bp_realization_popup_realization").filter(visible=True)
     expect(popup.locator(".bp_preview_panel_title")).to_have_text("Lean statement")
-    expect(popup.locator(".bp_comparison_preview")).to_contain_text("theorem insertionSort_perm")
+    expect(popup.locator(".bp_comparison_preview")).to_have_count(2)
+    expect(popup.locator(".bp_comparison_preview").first).to_contain_text("theorem orderedInsert_perm")
+    expect(popup.locator(".bp_comparison_preview").last).to_contain_text("theorem insertionSort_perm")
     requirements = popup.locator(".bp_realization_requirement")
     expect(requirements.first).to_contain_text("Lean checks the statement of orderedInsert_perm")
     for index in range(requirements.count()):
@@ -754,6 +758,94 @@ def test_layer_address_opens_that_layer(named_site, page: Page):
     rocq = layers.locator('.bp_layer[data-bp-layer="rocq"]')
     expect(rocq).to_be_visible()
     expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+    assert_no_runtime_errors(errors)
+
+
+def test_layers_show_once_per_node(named_site, page: Page):
+    """A node whose Lean code spans two blocks shows its layers in the first, so each
+    `#bp-view` address names one switcher."""
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    expect(page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')).to_have_count(1)
+    expect(page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')).to_contain_text("orderedInsert_perm")
+    ids = page.evaluate("""() => [...document.querySelectorAll('[id^="bp-view="]')].map(e => e.id)""")
+    assert len(ids) == len(set(ids)), ids
+    # The second block is still a code panel of its own.
+    expect(page.locator(".bp_code_panel", has_text="insertionSort_perm")).to_have_count(1)
+
+
+def test_linked_lean_mark_follows_its_link(named_site, page: Page):
+    """A Lean mark that links to the card's own code follows the link when clicked, before
+    and after the page program mounts, instead of pinning its preview."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    mark = page.locator('.bp_wrapper[title="realization_sort_perm"] .bp_extra_slot_code a.bp_code_link')
+    href = mark.get_attribute("href")
+    assert href and "#" in href, href
+    fragment = href.split("#", 1)[1]
+    mark.click()
+    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
+    expect(page.locator('.bp_layer[data-bp-layer="rocq"] pre').first).to_contain_text("Fixpoint insert")
+    mark.click()
+    expect(page).to_have_url(re.compile("#" + re.escape(fragment) + "$"))
+    assert_no_runtime_errors(errors)
+
+
+def test_layer_address_does_not_overwrite_later_navigation(named_site, page: Page):
+    """A layer address fills its layer once the program mounts, without taking back the
+    URL from a link the reader followed meanwhile."""
+    errors = record_runtime_errors(page)
+    held = []
+    hold = {"on": True}
+    page.route("**/-verso-data/vir/**", lambda route: held.append(route) if hold["on"] else route.continue_())
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-view=realization_sort_perm/rocq")
+    rocq = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"] .bp_layer[data-bp-layer="rocq"]')
+    expect(page.locator('.bp_layers[data-bp-owner="realization_sort_perm"] input[value="rocq"]')).to_be_checked()
+    expect(rocq).to_be_visible()
+    page.evaluate("location.hash = 'later'")
+    page.wait_for_function("() => true")
+    assert held, "the page program was not requested before the reader moved on"
+    hold["on"] = False
+    for route in held:
+        route.continue_()
+    expect(rocq.locator("pre")).to_contain_text("Fixpoint insert")
+    page.wait_for_timeout(300)
+    expect(page).to_have_url(re.compile("#later$"))
+    assert_no_runtime_errors(errors)
+
+
+def test_document_retries_after_a_failed_load(named_site, page: Page):
+    """A document whose file failed to load loads when its layer shows again."""
+    errors = record_runtime_errors(page)
+    failures = {"left": 1}
+
+    def fail_once(route):
+        if failures["left"]:
+            failures["left"] -= 1
+            route.fulfill(status=503, body="")
+        else:
+            route.continue_()
+
+    page.route("**/-verso-data/documents/**", fail_once)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/")
+    layers = page.locator('.bp_layers[data-bp-owner="realization_sort_perm"]')
+    rocq = layers.locator('.bp_layer[data-bp-layer="rocq"] pre')
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    expect(rocq).to_contain_text("could not be loaded")
+    layers.locator(".bp_layer_choice", has_text="Lean").click()
+    layers.locator(".bp_layer_choice", has_text="Rocq").click()
+    expect(rocq).to_contain_text("Fixpoint insert")
+    assert_no_runtime_errors(errors)
+
+
+def test_dotted_label_compares_its_prose(named_site, page: Page):
+    """A string label with a dot finds its prose statement for a comparison."""
+    errors = record_runtime_errors(page)
+    page.goto(f"{named_site('visual_inspection')}/Realizations/#bp-compare=realization.dotted%2FdottedProse")
+    popup = page.locator(".bp_realization_popup_compare").filter(visible=True)
+    sides = popup.locator(".bp_comparison_side")
+    expect(sides.nth(0)).to_contain_text("Reversing a list twice gives the list back.")
+    expect(sides.nth(1)).to_contain_text("reverseReverseMock")
     assert_no_runtime_errors(errors)
 
 
