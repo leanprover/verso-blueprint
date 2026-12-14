@@ -2341,14 +2341,29 @@ prefixes with document-order block counts.
 
 ## Editor Infoview Graph
 
-Importing `VersoBlueprint` registers the collapsible `BlueprintGraph` Infoview
-panel (`VersoBlueprint.Widget`). Moving the cursor inside an informal Blueprint
+Importing `VersoBlueprint` registers a single collapsible Blueprint panel
+in the Lean Infoview. A `#doc (Manual)` chapter opens in **Preview**. When
+there are graph nodes, notes or warnings, you can also choose **Graph** to
+explore dependencies or **Split** to keep both views visible. Split puts the
+graph below the chapter in a narrow Infoview and beside it in a wide one.
+
+The Infoview remembers the selected view and whether you collapsed the panel
+across file switches. With the selector focused, use ← or → to change views,
+Home to select Preview, or End to select Graph. In ordinary Lean files a
+statement and its graph appear together.
+
+Moving the cursor inside an informal Blueprint
 block or a declaration marked with `@[blueprint]` highlights the corresponding
 node. Small graphs fit the whole neighborhood in the panel. Larger graphs
 center on the focused node. Click a node with a live or generated source
-location to reveal its source in the editor. You can maximize the panel or
-collapse it to release the graph display. While collapsed, the panel defers
-graph requests and hides the node count. Reopening it shows the current view.
+location to reveal its source in the editor. If the node belongs to this file
+and its block is in the current chapter, the panel also focuses the block.
+Graph switches to Preview for this jump. Split keeps both views visible.
+You can maximize the graph or collapse the panel to release the graph
+display. A collapsed panel hides the node
+count and skips graph rendering. In ordinary Lean files it checks for graph
+content after edits so the panel can appear or disappear without reopening
+the file. A chapter without graph content shows just the preview.
 
 The graph follows the VS Code color theme, including both high-contrast
 themes. Switching themes recolors the current view without requesting a new
@@ -2392,7 +2407,8 @@ after changing the Blueprint. When the generated site contains zero or multiple
 from the manifest's `nodes`, `groups`, and `frontier.uses` catalog. If the
 manifest is missing, a note explains how to supplement the live nodes.
 Unreadable data produces a warning and leaves the live graph available.
-The panel stays hidden when there are no nodes, notes, or warnings.
+In ordinary Lean files the panel stays hidden when there are no nodes,
+notes, warnings or statement to show.
 
 ## Statement Preview
 
@@ -2428,8 +2444,9 @@ the graph focused.
 
 ## Document Preview
 
-Move into a `#doc (Manual)` chapter to read the whole page above the graph in
-the Lean Infoview. The preview follows the cursor through headings and blocks.
+Move into a `#doc (Manual)` chapter to read the whole page in the Lean
+Infoview. The preview follows the cursor through headings and blocks.
+Switching between Preview, Split and Graph keeps expanded proofs open.
 Double-click a paragraph or heading to jump back to its source. With keyboard
 focus in the preview, use the up and down arrow keys to select a block and
 press Enter to jump. For nested content the jump selects the enclosing
@@ -2442,7 +2459,8 @@ It respects `verso.blueprint.foldProofBlocks`. An adjacent proof is headed
 **Proof**. A detached proof names its target. The site build supplies final
 numbering and expands build-time content such as summaries and bibliographies.
 
-The previous page stays visible while Lean checks edits. Source navigation
+The previous page stays in place while Lean checks edits. Longer checks show
+a status in the panel heading. Source navigation
 resumes once the page and cursor refer to the same version of the file.
 If Lean recovers a partial page,
 the Infoview warns that content may be incomplete. Moving back to a marked

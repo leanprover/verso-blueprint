@@ -35,6 +35,11 @@ private def checkDocument (uri : DocumentUri) (text : String) : IpcM Unit := do
   let cursor := `Informal.Widget.BlueprintGraph.cursorInfo
   let declPos ← atLine "theorem widgetZeroAdd"
   let decl ← call 4 cursor declPos
+  let availability ← call 11 `Informal.Widget.BlueprintGraph.availability declPos
+  unless (availability.getObjValAs? Bool "hasGraph").toOption == some true &&
+      (availability.getObjValAs? Nat "docVersion").toOption == some 1 &&
+      (availability.getObjVal? "dot").isOk == false do
+    throw <| IO.userError s!"Expected only graph availability at the declaration, got {availability}"
   unless (decl.getObjValAs? Bool "manual").toOption == some false &&
       (decl.getObjValAs? String "declaration").toOption == some "widgetZeroAdd" do
     throw <| IO.userError s!"Expected the local declaration before #doc, got {decl}"
@@ -46,6 +51,7 @@ private def checkDocument (uri : DocumentUri) (text : String) : IpcM Unit := do
   let view ← call 6 document pos
   let panel := (← IO.ofExcept (view.getObjVal? "panel")).compress
   unless (view.getObjValAs? Nat "docVersion").toOption == some 1 &&
+      (view.getObjValAs? Bool "hasGraph").toOption == some true &&
       (← IO.ofExcept (view.getObjVal? "warning")).isNull &&
       panel.contains "greatest common divisor" && panel.contains "A statement declared in this module." do
     throw <| IO.userError "Expected the checked docstring and included statement on version 1"

@@ -141,7 +141,6 @@ def decodeDocument (data : Document) : RuntimeM Js.Any :=
 
 private def documentCss := r#"
 .vbp-document { margin-block:.45rem .8rem; overflow-wrap:anywhere; }
-.vbp-document > summary { cursor:pointer; font-weight:600; }
 .vbp-document-body {
   max-height:52vh; overflow:auto; resize:vertical; min-height:6rem;
   padding:.35rem .55rem; margin-block:.35rem;
@@ -149,7 +148,6 @@ private def documentCss := r#"
 }
 .vbp-document-body > fieldset { border:0; margin:0; padding:0; min-inline-size:0; }
 .vbp-document-body [tabindex]:focus-visible { outline:2px solid var(--vscode-focusBorder, currentColor); }
-.vbp-checking { font-weight:normal; color:var(--vscode-descriptionForeground, inherit); }
 .vbp-document-body .vbp-current {
   outline:1px solid var(--vscode-focusBorder, currentColor); outline-offset:2px;
   background:var(--vscode-editor-rangeHighlightBackground, transparent);

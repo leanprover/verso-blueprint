@@ -83,7 +83,6 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
   assert.equal(warm, shell);
   const render = overrides => renderToStaticMarkup(React.createElement(warm.graphPanel, {
     panelId: "vbp-lg-test1",
-    isOpen: true,
     hops: "2",
     cone: "up",
     panel,
@@ -105,7 +104,7 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
   }));
   try {
     const safeHtml = render({ busy: true });
-    assert.match(safeHtml, /Blueprint Graph \(3 \/ 10 nodes\)/);
+    assert.doesNotMatch(safeHtml, /vbp-live-graph-summary/, "host owns the shared disclosure");
     assert.match(safeHtml, /title="Focused on thm:Cohn-Elkies"[^>]*>◎ thm:Cohn-Elkies</, "expected the focus display name from Lean");
     assert.match(safeHtml, /#vbp-lg-test1 svg g\.node#bp_node_42/, "expected scoped focus CSS");
     assert.match(safeHtml, /aria-label="Dependency direction"/);
@@ -123,10 +122,6 @@ test("shared VIR program survives cancellation and renders the live graph", asyn
     assert.match(full, /aria-label="Dependency direction"[^>]*><button[^>]*disabled=""/);
     assert.match(full, /data-center="a"/);
 
-    const closed = render({ isOpen: false });
-    assert.match(closed, /Blueprint Graph/);
-    assert.doesNotMatch(closed, /data-stub-dot|<button/);
-    assert.doesNotMatch(closed, /3 \/ 10 nodes/);
     const empty = render({ panel: emptyPanel });
     assert.match(empty, /Reload generated Blueprint data/);
     assert.match(empty, /sample warning/);
@@ -153,8 +148,8 @@ test("replacing the warm program preserves active panels until the last release"
     assert.equal(second, original);
     await acquireWidget(b, other.signal);
     left.abort();
-    const html = renderToStaticMarkup(React.createElement(second.graphPanel, { isOpen: false }));
-    assert.match(html, /Blueprint Graph/);
+    const html = renderToStaticMarkup(React.createElement(second.graphPanel, { panel: fixture.empty }));
+    assert.match(html, /Reload generated Blueprint data/);
     right.abort();
     assert.notEqual(await acquireWidget(a, again.signal), original);
   } finally {

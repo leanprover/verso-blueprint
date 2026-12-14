@@ -1,6 +1,7 @@
 """Replay editor events against the generated graph host in the VIR Client job."""
 import json
 import subprocess
+from functools import cache
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -9,14 +10,143 @@ from playwright.sync_api import expect
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_widget_graph(page):
-    script = subprocess.check_output(
+@cache
+def widget_script():
+    return subprocess.check_output(
         ["node", "tests/widget_graph_fixture.mjs"],
         cwd=ROOT, text=True,
     )
+
+
+def mount_widget(page):
     page.route("http://localhost/**", lambda route: route.fulfill(body="<main></main>", content_type="text/html"))
     page.goto("http://localhost/")
-    page.add_script_tag(content=script)
+    page.add_script_tag(content=widget_script())
+
+
+def test_saved_graph_and_cold_link(page):
+    mount_widget(page)
+    run = page.evaluate
+    run('sessionStorage.setItem("vbp.view", "graph"); ide.hold = true; ide.manual = true; ide.move(22)')
+    panel = page.locator(".vbp-live-graph-panel")
+    graph = page.locator("#graph")
+    expect(panel).to_have_attribute("aria-busy", "true")
+    expect(panel.get_by_text("Loading graph…")).to_be_visible()
+    assert run("[ide.requests, ide.documents]") == [1, 0]
+    run("ide.hold = false; ide.finish()")
+    expect(graph).to_be_visible()
+    page.add_style_tag(content=""":root {--vscode-button-foreground:white;
+      --vscode-button-background:#005fb8;--vscode-list-hoverBackground:#f2f2f2}""")
+    selected = page.get_by_role("radio", name="Graph")
+    selected.hover()
+    expect(selected.locator("+ span")).to_have_css("background-color", "rgb(0, 95, 184)")
+    run("ide.change(2)")
+    run("ide.progress(2, [])")
+    expect(graph).to_have_text("graph 2")
+    assert run("[ide.documents, ide.previewBundles]") == [0, 0]
+    run("ide.holdDocument = true")
+    graph.click()
+    page.wait_for_function("() => typeof ide.resumeDocument === 'function'")
+    run("ide.change(3)")
+    run("ide.progress(3, [])")
+    run("ide.holdDocument = false; ide.resumeDocument()")
+    expect(graph).to_have_text("graph 3")
+    expect(selected).to_be_checked()
+    # A slow link must not steal focus after the reader moves elsewhere.
+    run("ide.holdDocument = true; ide.resumeDocument = null")
+    graph.click()
+    expect(panel.get_by_text("Opening preview…")).to_be_visible()
+    expect(panel.locator(".vbp-live-graph-summary")).to_have_accessible_name("Blueprint (3 / 10 nodes)")
+    run("ide.move(26)")
+    run("ide.holdDocument = false; ide.resumeDocument()")
+    expect(panel.get_by_text("Opening preview…")).to_have_count(0)
+    expect(selected).to_be_checked()
+    graph.click()
+    expect(page.locator(".vbp-card-statement")).to_be_focused()
+    assert run("[ide.documents, ide.jumps]") == [3, 3]
+
+
+def test_collapsed_availability(page):
+    mount_widget(page)
+    run = page.evaluate
+    run('sessionStorage.setItem("vbp.panel", "closed"); ide.empty = true; ide.move(1)')
+    panel = page.locator(".vbp-live-graph-panel")
+    expect(panel).to_have_count(0)
+    run("ide.empty = false; ide.change(2)")
+    run("ide.progress(2, [])")
+    expect(panel).to_be_visible()
+    run("ide.move(2)")
+    assert run("[ide.probes, ide.requests, ide.bundles]") == [2, 0, 0]
+    summary = panel.locator(".vbp-live-graph-summary")
+    run("ide.hold = true")
+    summary.focus()
+    summary.press("Enter")
+    expect(panel.get_by_text("Loading graph…")).to_be_visible()
+    expect(summary).to_be_focused()
+    run("ide.hold = false; ide.finish()")
+    expect(page.locator("#graph")).to_be_visible()
+    summary.click()
+    expect(page.locator("#graph")).to_have_count(0)
+    run("ide.empty = true; ide.change(3)")
+    run("ide.progress(3, [])")
+    expect(panel).to_have_count(0)
+    assert run("[ide.probes, ide.requests, ide.bundles]") == [3, 1, 1]
+
+
+def test_split_layout_and_navigation(page):
+    mount_widget(page)
+    run = page.evaluate
+    run("ide.manual = true; ide.move(22)")
+    doc = page.get_by_role("region", name="Document Preview")
+    graph = page.get_by_role("region", name="Dependency graph")
+    split = page.get_by_role("radio", name="Split")
+    preview = page.get_by_role("radio", name="Preview")
+    proof = doc.locator("details.vbp-card-proof")
+    expect(preview).to_be_checked()
+    proof.get_by_text("Proof", exact=True).click()
+    preview.press("ArrowRight")
+    expect(split).to_be_checked()
+    expect(split).to_be_focused()
+    expect(graph.locator("#graph")).to_be_visible()
+    for width in (240, 315, 385, 800):
+        page.set_viewport_size({"width": width, "height": 800})
+        a = doc.bounding_box()
+        b = graph.bounding_box()
+        if width < 600:
+            assert a["y"] + a["height"] <= b["y"]
+        else:
+            assert a["x"] + a["width"] <= b["x"]
+        assert run("document.documentElement.scrollWidth <= innerWidth")
+    for count in (1, 2):
+        graph.locator("#graph").click()
+        expect(split).to_be_checked()
+        expect(doc.locator(".vbp-card-statement")).to_be_focused()
+        expect(proof).to_have_attribute("open", "")
+        assert run("[ide.documents, ide.requests, ide.jumps]") == [1, 1, count]
+    run("ide.label = 'other'; ide.move(24)")
+    expect(proof).to_have_attribute("aria-current", "location")
+    expect(graph.locator(".vbp-live-graph-focus")).to_contain_text("other")
+    assert run("[ide.documents, ide.requests]") == [1, 2]
+    run("ide.holdDocument = true; ide.change(2)")
+    run("ide.progress(2, [])")
+    expect(graph.locator("#graph")).to_have_text("graph 2")
+    expect(doc.get_by_role("button", name="Example.«sum.even» — Proved")).to_be_disabled()
+    run("ide.holdDocument = false; ide.resumeDocument()")
+    expect(proof).to_have_attribute("open", "")
+    run("ide.restart()")
+    expect(split).to_be_checked()
+    expect(graph.locator("#graph")).to_be_visible()
+    expect(doc).to_be_visible()
+    assert run("[ide.documents, ide.requests]") == [3, 4]
+    run("ide.empty = true; ide.change(3)")
+    run("ide.progress(3, [])")
+    expect(split).to_have_count(0)
+    expect(doc).to_be_visible()
+    expect(graph).not_to_be_visible()
+
+
+def test_widget_graph(page):
+    mount_widget(page)
     run = page.evaluate
     graph = page.locator("#graph")
     chip = page.locator(".vbp-live-graph-focus")
@@ -26,6 +156,10 @@ def test_widget_graph(page):
     assert run("[ide.requests, ide.bundles]") == [0, 0]
     run("ide.enabled = true; ide.move(1)")
     expect(graph).to_have_text("graph 1")
+    summary = panel.locator(".vbp-live-graph-summary")
+    expect(summary).to_have_text("Blueprint (3 / 10 nodes)")
+    expect(summary).to_have_accessible_name("Blueprint (3 / 10 nodes)")
+    expect(page.get_by_role("radiogroup")).to_have_count(0)
     legend = page.locator(".vbp-live-graph-legend")
     legend.locator("summary").click()
     expect(legend).to_contain_text("Statement border")
@@ -74,6 +208,7 @@ def test_widget_graph(page):
 
     panel.locator(".vbp-live-graph-summary").click()
     expect(graph).to_have_count(0)
+    expect(summary).to_have_accessible_name("Blueprint")
     run("ide.change(3)")
     run("ide.progress(3, [])")
     assert run("ide.requests") == 3
@@ -163,6 +298,13 @@ def test_widget_graph(page):
     doc = page.get_by_role("region", name="Document Preview")
     expect(statement).to_have_count(0)
     expect(doc).to_contain_text("Parity")
+    preview_mode = page.get_by_role("radio", name="Preview")
+    graph_mode = page.get_by_role("radio", name="Graph")
+    expect(preview_mode).to_be_checked()
+    expect(graph).to_have_count(0)
+    expect(page.get_by_role("region", name="Dependency graph")).to_have_count(0)
+    expect(panel.locator("summary.vbp-live-graph-summary")).to_have_count(1)
+    assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
     current = doc.locator('[aria-current="location"]')
     expect(current).to_have_count(1)
     expect(current).to_contain_text("A sum in")
@@ -197,10 +339,29 @@ def test_widget_graph(page):
     assert run("ide.lastTarget.range.line") == 43
     assert not proof.evaluate("el => el.open")
     proof.get_by_text("Proof", exact=True).click()
+    before = run("ide.requests")
     run("ide.label = 'other'; ide.move(24)")
+    assert run("ide.requests") == before
     expect(proof).to_have_attribute("open", "")
     expect(proof).to_have_attribute("aria-current", "location")
+    preview_mode.press("ArrowLeft")
+    expect(graph_mode).to_be_focused()
     expect(chip).to_contain_text("other")
+    graph_mode.press("ArrowRight")
+    expect(preview_mode).to_be_focused()
+    expect(graph).to_have_count(0)
+    preview_mode.press("End")
+    expect(graph).to_be_visible()
+    graph_mode.press("Home")
+    expect(preview_mode).to_be_focused()
+    graph_mode.click()
+    before = run("ide.jumps")
+    graph.click()
+    expect(preview_mode).to_be_checked()
+    expect(doc.locator(".vbp-card-statement")).to_be_focused()
+    expect(proof).to_have_attribute("open", "")
+    assert run("ide.jumps") == before + 1
+    assert run("ide.lastTarget.range.start.line") == 22
     assert run("[ide.documents, ide.previewBundles]") == [1, 1]
 
     doc.focus()
@@ -219,7 +380,9 @@ def test_widget_graph(page):
       return port.scrollTop;
     }""")
     assert offset > 100
+    top = doc.bounding_box()["y"]
     run("ide.change(7)")
+    assert abs(doc.bounding_box()["y"] - top) <= 1
     expect(doc).to_be_focused()
     expect(doc.get_by_role("button", name="Example.«sum.even» — Proved")).to_be_disabled()
     before = run("ide.jumps")
@@ -234,18 +397,66 @@ def test_widget_graph(page):
 
     # Insert two lines before the same proof. The new cursor points at the
     # inclusion in the old map until the delayed page catches up.
+    top = doc.bounding_box()["y"]
     run("ide.holdDocument = true; ide.sourceOffset = 2; ide.change(8)")
     run("ide.move(26)")
     run("ide.progress(8, [])")
     page.wait_for_function("() => typeof ide.resumeDocument === 'function'")
-    expect(page.locator(".vbp-checking")).to_be_visible()
+    expect(panel.get_by_text("Checking…")).to_be_visible()
+    assert abs(doc.bounding_box()["y"] - top) <= 1
     expect(current).to_have_count(0)
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
     run("ide.resumeDocument()")
     expect(proof).to_have_attribute("aria-current", "location")
-    expect(page.locator(".vbp-checking")).to_have_count(0)
+    expect(panel.get_by_text("Checking…")).to_have_count(0)
     assert abs(doc.evaluate("el => el.scrollTop") - offset) <= 1
-    run("ide.enabled = false; ide.move(27)")
+
+    # A cursor move on Graph must scroll the newly visible document on return.
+    graph_mode.click()
+    run("ide.move(28)")
+    preview_mode.click()
+    expect(current).to_have_text("Included chapter")
+    assert current.evaluate("""el => {
+      const bounds = el.getBoundingClientRect();
+      const panel = el.closest(".vbp-document-body").getBoundingClientRect();
+      return bounds.top >= panel.top && bounds.bottom <= panel.bottom;
+    }""")
+    before = run("[ide.documents, ide.requests]")
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(doc).not_to_be_visible()
+    run("ide.move(24)")
+    assert run("[ide.documents, ide.requests]") == before
+    panel.locator(".vbp-live-graph-summary").click()
+    expect(doc).to_be_visible()
+    expect(proof).to_have_attribute("open", "")
+
+    # Remote navigation must stay on Graph, even with a matching label here.
+    run("ide.linkUri = 'file:///Other.lean'; ide.label = 'external'; ide.move(27)")
+    graph_mode.click()
+    expect(chip).to_contain_text("external")
+    graph.click()
+    assert run("ide.lastTarget.uri") == "file:///Other.lean"
+    expect(graph_mode).to_be_checked()
+    run("ide.linkUri = null; ide.linkLine = 10; ide.label = 'before'; ide.move(26)")
+    expect(chip).to_contain_text("before")
+    graph.click()
+    assert run("ide.lastTarget.range.start.line") == 10
+    expect(graph_mode).to_be_checked()
+    run("ide.holdDocument = false; ide.restart()")
+    expect(graph_mode).to_be_checked()
+    expect(graph).to_be_visible()
+    run("ide.empty = true; ide.warningOnly = true; ide.change(9)")
+    run("ide.progress(9, [])")
+    expect(panel.get_by_text("sample warning")).to_be_visible()
+    expect(graph).to_have_count(0)
+    run("ide.warningOnly = false; ide.change(10)")
+    run("ide.progress(10, [])")
+    expect(page.get_by_role("radiogroup")).to_have_count(0)
+    expect(doc).to_be_visible()
+    panel.locator(".vbp-live-graph-summary").click()
+    run("ide.manual = false; ide.restart()")
+    expect(panel).to_have_count(0)
+    run("ide.enabled = false; ide.move(28)")
     expect(doc).to_have_count(0)
     expect(panel).to_have_count(0)
 

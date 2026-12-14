@@ -1140,6 +1140,15 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
     } { pos := zeroPos, focus := some quoted }
     ensure (quotedView.panel.focus == some "«sec:1».«thm:2»")
       "The focus must use public label formatting without stripping part of a qualified name"
+    let linked := { quotedView with locs := #[(Name.mkSimple "thm:2", "file:///Doc.lean", ⟨zeroPos, zeroPos⟩)] }
+    let wire := linked.toRpcJson
+    let some loc := (wire.getObjValAs? (Array Json) "locs").toOption.bind (·[0]?)
+      | throw <| IO.userError "Missing graph source location"
+    ensure ((loc.getObjValAs? String "label").toOption == some "thm:2" &&
+        (loc.getObjValAs? String "key").toOption == some "«thm:2»")
+      "Keep the public preview label distinct from the DOT key"
+    ensure (Widget.graphCountText 0 0 == "" && Widget.graphCountText 3 10 == "3 / 10 nodes" &&
+        Widget.graphCountText 7 7 == "7 nodes") "Unexpected graph counts"
 
     let removed := Widget.projectGraphView cachedKhop {
       pos := zeroPos, focus := some `removed, upstreamHops := some 1, downstreamHops := some 1

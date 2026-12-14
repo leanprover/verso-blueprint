@@ -13,9 +13,8 @@ public import Vir.ProofWidgets.Jsx
 Lean/VIR React component for the live `BlueprintGraph` Infoview panel.
 
 Owns the graph panel CSS, scoped focus-node highlight CSS, hop/cone button groups,
-focus chip, node count summary, warnings and notes, and `<details>` shell,
-leaving only native ProofWidgets `GraphvizDisplay`/`Maximizable` leaves and RPC
-session lifecycle in the thin JavaScript host.
+focus chip, warnings and notes,
+leaving panel visibility, navigation, RPC sessions and native ProofWidgets leaves to the host.
 -/
 
 public section
@@ -31,17 +30,8 @@ deriving instance Lean.Vir.Js.FromJsonSafe for GraphPanelData
 
 /-- Scoped CSS for the Blueprint Graph Infoview panel. -/
 def graphPanelCss : String := r#"
-.vbp-live-graph-panel {
-  margin: 0.25rem 0;
-}
 .vbp-live-graph-panel[aria-busy="true"] g.node {
   cursor: progress;
-}
-.vbp-live-graph-summary {
-  cursor: pointer;
-  user-select: none;
-  font-weight: 600;
-  margin-bottom: 0.25rem;
 }
 .vbp-live-graph-toolbar {
   container-type: inline-size;
@@ -218,15 +208,6 @@ def scopedFocusCss (panelId : String) (activeSvgId? : Option String) : String :=
       ""
   | none => ""
 
-/-- Format node count summary text (`3 / 10 nodes` or `10 nodes`). -/
-def graphCountText (shownNodes totalNodes : Nat) : String :=
-  if shownNodes == 0 then
-    ""
-  else if shownNodes < totalNodes then
-    s!"{shownNodes} / {totalNodes} nodes"
-  else
-    s!"{totalNodes} nodes"
-
 private def readStringProp (props : @& Props) (key : Js.String) (fallback : String := "") :
     RuntimeM String := do
   match ← Js.cast? (target := Js.String) (← Js.Object.get props key) with
@@ -320,12 +301,10 @@ private def renderGraphLegend : ReactM Node := do
     </details>
   }
 
-/-- Native React `FunctionComponent` rendering the full `BlueprintGraph` Infoview panel. -/
+/-- Render the graph controls and content inside the host's Blueprint panel. -/
 def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let panelIdKey ← js#"panelId"
   let busyKey ← js#"busy"
-  let isOpenKey ← js#"isOpen"
-  let onToggleKey ← js#"onToggle"
   let hopsKey ← js#"hops"
   let coneKey ← js#"cone"
   let panelKey ← js#"panel"
@@ -343,22 +322,7 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
   let compactOptions ← js%{ "useWorker" := (← JsValue.ofBool false), "fit" := (← JsValue.ofBool true) }
 
   FunctionComponent.ofLean fun props => do
-    let isOpen ← readBoolProp props isOpenKey true
     let busy ← readBoolProp props busyKey
-    let detailsProps ← js%{
-      "open" := (← JsValue.ofBool isOpen),
-      "onToggle" := (← Js.Object.get props onToggleKey),
-      "aria-busy" := (← JsValue.ofBool busy),
-      "className" := (← js#"vbp-live-graph-panel")
-    }
-    -- The host defers graph queries while closed, so even the previous count can be stale.
-    if !isOpen then
-      return ← jsx%{
-        <details @props={detailsProps}>
-          <style key="css">{Node.text (← JsValue.ofString graphPanelCss)}</style>
-          <summary key="sum" className="vbp-live-graph-summary">{ProofWidgets.Html.text "Blueprint Graph"}</summary>
-        </details>
-      }
     let .ok panel ← Js.decode? (α := GraphPanelData) (← Js.Object.get props panelKey)
       | return ← jsx%{<p role="alert">{ProofWidgets.Html.text "Invalid Blueprint graph metadata"}</p>}
     let panelId ← readStringProp props panelIdKey "vbp-lg"
@@ -366,7 +330,6 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
     let fullGraph := hops.isEmpty
     let hasFocus := fullGraph || panel.focus.isSome
     let activeSvgId? ← if hasFocus then readOptStringProp props activeSvgIdKey else pure none
-    let countStr := graphCountText panel.shownNodes panel.totalNodes
 
     let noteNode? : Option Node ←
       if panel.notes.isEmpty then
@@ -471,13 +434,11 @@ def createGraphPanel : RuntimeM (FunctionComponent Props) := do
         pure (#[toolbar] ++ notices ++ #[maxEl, ← renderGraphLegend])
 
     let css := graphPanelCss ++ scopedFocusCss panelId activeSvgId?
-    let summaryText := if countStr.isEmpty then "Blueprint Graph" else s!"Blueprint Graph ({countStr})"
     jsx%{
-      <details @props={detailsProps}>
+      <div aria-busy={← JsValue.ofBool busy}>
         <style key="css">{Node.text (← JsValue.ofString css)}</style>
-        <summary key="sum" className="vbp-live-graph-summary">{ProofWidgets.Html.text summaryText}</summary>
         {Js.Array.ofArray bodyChildren}
-      </details>
+      </div>
     }
 
 end VersoBlueprint.Vir.Widget

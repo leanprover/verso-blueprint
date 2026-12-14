@@ -410,16 +410,34 @@ structure GraphView where
   locs : Array (Name × (Lsp.DocumentUri × Lsp.Range)) := #[]
   panel : GraphPanelData := {}
 
+/-- Format node count summary text (`3 / 10 nodes` or `10 nodes`). -/
+def graphCountText (shownNodes totalNodes : Nat) : String :=
+  if shownNodes == 0 then
+    ""
+  else if shownNodes < totalNodes then
+    s!"{shownNodes} / {totalNodes} nodes"
+  else
+    s!"{totalNodes} nodes"
+
+private def hasGraphContent (nodes : Nat) (notes : Array GraphNote) (warnings : Array String) : Bool :=
+  nodes > 0 || !notes.isEmpty || !warnings.isEmpty
+
+private def CachedGraphModel.hasContent (g : CachedGraphModel) : Bool :=
+  hasGraphContent g.model.nodes.size g.notes g.warnings
+
 /-- Only the panel metadata crosses the VIR boundary. The host can skip loading
 the program for an empty document without knowing how to decode that metadata. -/
 def GraphView.toRpcJson (view : GraphView) : Json :=
   let panel := view.panel
-  let hidden := panel.shownNodes == 0 && panel.notes.isEmpty && panel.warnings.isEmpty
+  let visible := hasGraphContent panel.shownNodes panel.notes panel.warnings
   Json.mkObj [
     ("docVersion", toJson view.docVersion),
-    ("panel", if hidden then Json.null else writeGraphPanelJson panel),
+    ("panel", if visible then writeGraphPanelJson panel else Json.null),
     ("dot", toJson view.dot),
-    ("locs", toJson view.locs)
+    ("count", toJson (graphCountText panel.shownNodes panel.totalNodes)),
+    ("locs", .arr <| view.locs.map fun (name, uri, range) => Json.mkObj [
+      ("key", toJson name), ("label", toJson (Data.Label.publicString name)),
+      ("uri", toJson uri), ("range", toJson range)])
   ]
 
 /-- Combine live capture results and disk manifest state into a cached document graph model. -/
@@ -682,6 +700,17 @@ private def withWidgetDocument (doc : FileWorker.EditableDocument)
             if (← documentCacheRef.get).any (·.1 == key) then documentCacheRef.set none
           throw ⟨.internalError, toString err⟩
 
+/-- A collapsed plain file needs only the disclosure decision for this version.
+Do not project a neighborhood, emit DOT or load the rendering runtime. -/
+@[server_rpc_method]
+def BlueprintGraph.availability (params : CursorInfoParams) : RequestM (RequestTask Json) := do
+  let doc ← RequestM.readDoc
+  let reply (visible : Bool) := Json.mkObj [
+    ("docVersion", toJson doc.meta.version), ("hasGraph", toJson visible)]
+  withWidgetCursor doc params.pos fun _ enabled => do
+    if !enabled then return ← RequestM.asTask (pure (reply false))
+    withWidgetDocument doc fun _ _ model => pure (reply model.graph.hasContent)
+
 @[server_rpc_method]
 def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask Json) := do
   let doc ← RequestM.readDoc
@@ -907,8 +936,11 @@ def BlueprintWidget.documentView (params : CursorInfoParams) : RequestM (Request
   withWidgetCursor doc params.pos fun snap enabled => do
     if !enabled || !inManual snap.env then
       return ← RequestM.asTask (pure <| Json.mkObj [("docVersion", toJson doc.meta.version), ("panel", .null)])
-    let capture ← withWidgetDocument doc fun _ _ model => pure model.manualCapture?
-    RequestM.bindRequestTaskCheap capture fun snapshot? =>
+    -- Decide whether to offer the Graph tab without projecting a neighborhood
+    -- or transferring DOT while the reader is on Preview.
+    let capture ← withWidgetDocument doc fun _ _ model =>
+      pure (model.manualCapture?, model.graph.hasContent)
+    RequestM.bindRequestTaskCheap capture fun (snapshot?, hasGraph) =>
       VersoCast.Manual.Preview.Server.withPage (expectedVersion? := some doc.meta.version) fun page => do
         let (panel, targets) ← liftM (m := IO) <| Informal.Widget.documentView page.env
           doc.meta.uri page.document snapshot? page.hasErrors
@@ -922,6 +954,7 @@ def BlueprintWidget.documentView (params : CursorInfoParams) : RequestM (Request
           ("docVersion", toJson doc.meta.version), ("panel", writeDocumentJson panel),
           ("targets", toJson targets), ("sources", toJson sources.entries),
           ("includedParts", toJson includedParts),
+          ("hasGraph", toJson hasGraph),
           ("warning", toJson warning), ("prelude", toJson (Macros.texPreludeOfEnv page.env)) ]
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
