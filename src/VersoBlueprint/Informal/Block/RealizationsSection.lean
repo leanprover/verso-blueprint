@@ -417,14 +417,13 @@ private def sideContent (previews : Previews) (owner : String) (node : Node) (ad
       {{ <p class="bp_comparison_note">{{.text s!"This realization belongs to {address.node}."}}</p> }})
   | some realization =>
     -- Informal text is what the block shows: its prose, or the Markdown or TeX it adopted.
-    -- The block shows one text per role, so when the node has several, only its own
-    -- Verso text uses the block; another shows its captured file, or says it was not
-    -- captured.
+    -- The block shows one text per role, so when the node has several, only the one
+    -- captured from the block uses it; an authored one shows its captured files, or
+    -- says they were not captured.
     let informalTexts := node.realizations.filter fun r =>
       informalLanguage r.language && r.role == realization.role
     if informalLanguage realization.language then
-      let blockText := informalTexts.size == 1 || realization.language == "verso" ||
-        realization.documents.isEmpty
+      let blockText := informalTexts.size == 1 || realization.generated
       match if blockText then previews.prose address.node realization.role else none with
       | some key => (s!"previews:{[key]}", previewSlots [key])
       | none => documents realization

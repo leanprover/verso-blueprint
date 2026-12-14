@@ -108,7 +108,7 @@ const realizedRow: BlueprintManifestNode = {
       key: proseKey, system: null, planned: false,
       slug: "verso.statement", language: "verso", project: "P", role: "statement",
       declarations: [], documents: [], standing: "linked",
-      requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"], ordinaryNative: false,
+      requirements: [], reasons: [], checkedThrough: ["readerCorrespondence"], ordinaryNative: false, generated: false,
     }],
     links: [{
       key: { project: "P", name: "readerCorrespondence" },

@@ -147,6 +147,9 @@ structure Realization where
   /-- Captured from the node's own Lean code, which the heading mark checks. An
   authored Lean alternative is not. -/
   ordinaryNative : Bool := false
+  /-- Captured from the node's own Blueprint blocks, such as the prose its card
+  renders, rather than authored. -/
+  generated : Bool := false
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
 /-- A named claim of a link, such as "the prose statement corresponds to the Lean one". -/
@@ -339,6 +342,8 @@ private def slugPart (text : String) (keepCase := false) : String := Id.run do
 structure Index where
   registry : Translations.Registry
   slugs : Std.HashMap Realizations.RealizationKey String := {}
+  /-- Realizations captured from the nodes' own blocks rather than authored. -/
+  generated : Std.HashSet Realizations.RealizationKey := {}
   /-- Requirements whose selected review was made for different content. -/
   staleReviews : Std.HashSet Realizations.RequirementKey := {}
   /-- A node at the source of each link, to look the link up by. -/
@@ -439,12 +444,14 @@ def Index.build (registry : Translations.Registry)
     unless isUnmetPolicyObligation registry link do
       for node in Realizations.canonical (endpoints.map (·.realization.node)) do
         linksByNode := linksByNode.alter node fun found => some ((found.getD #[]).push link)
+  let generated := registry.contributions.realizations.foldl (init := {}) fun keys record =>
+    if record.provenance.generated then keys.insert record.value.key else keys
   let proofTargets : Std.HashMap Name (Array Realizations.RequirementKey) :=
     registry.proofTargets.foldl (init := {}) fun out request =>
       match request.subject.realization? with
       | some key => out.alter key.node fun found => some ((found.getD #[]).push request)
       | none => out
-  return { registry, slugs, staleReviews, linkNodes, evidence, linkSlugs, realizationsByNode, linksByNode, proofTargets, specificationNames }
+  return { registry, slugs, generated, staleReviews, linkNodes, evidence, linkSlugs, realizationsByNode, linksByNode, proofTargets, specificationNames }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -610,6 +617,7 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
       (index.registry.linkedWitnessesFor value.key).filterMap fun key =>
         (index.registry.translation? key).map displayLinkName
     ordinaryNative := index.registry.isOrdinaryNativeRealization value.key
+    generated := index.generated.contains value.key
   }
 
 private def Index.link (index : Index) (value : Translations.Translation) : Link :=

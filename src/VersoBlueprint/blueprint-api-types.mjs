@@ -280,6 +280,7 @@
  * @property {BlueprintRequirementReason[]} reasons Reasons on the realization itself, beyond its requirements' own.
  * @property {string[]} checkedThrough For an unchecked realization, links with complete correspondence to a complete opposite-side peer on the same node.
  * @property {boolean} ordinaryNative Whether it was captured from the node's own Lean code, which the heading mark checks; an authored Lean alternative is not.
+ * @property {boolean} generated Whether it was captured from the node's own Blueprint blocks, such as the prose its card renders, rather than authored.
  */
 
 /**

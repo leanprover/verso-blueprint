@@ -18,7 +18,7 @@ const display = {
   realizations: [{
     key: prose, system: null, planned: false, slug: "verso.statement", language: "verso", project: "P",
     role: "statement", declarations: [], documents: [], standing: "awaiting-review",
-    requirements: [{ ...requirement }], reasons: [], checkedThrough: [], ordinaryNative: false,
+    requirements: [{ ...requirement }], reasons: [], checkedThrough: [], ordinaryNative: false, generated: false,
   }],
   links: [{
     key: translation, coverageResult: null, correspondenceResult: "pending",
@@ -297,6 +297,7 @@ try {
       ["missing requirement reference link", rows => { delete rows.realizations[0].requirements[0].ref.link; }],
       ["missing realization ordinaryNative", rows => { delete rows.realizations[0].ordinaryNative; }],
       ["non-boolean realization ordinaryNative", rows => { rows.realizations[0].ordinaryNative = "yes"; }],
+      ["missing realization generated", rows => { delete rows.realizations[0].generated; }],
       ["invalid claim standing", rows => { rows.links[0].claims[0].standing = "pending"; }],
       ["invalid view standing", rows => { rows.views[0].standing = "pending"; }],
       ["invalid realization requirement status", rows => { rows.realizations[0].requirements[0].status = "waiting"; }],

@@ -418,6 +418,8 @@ run_cmd liftTermElabM do
   let nativeDisplay := (RealizationDisplay.Index.build nativeReg).node `pol_node
   ensure ((nativeDisplay.realizations.filter (·.ordinaryNative)).map (·.slug) == #["lean.statement"])
     s!"A generated Lean realization is the node's ordinary native one: {repr nativeDisplay.realizations}"
+  ensure (nativeDisplay.realizations.map (·.generated) == nativeDisplay.realizations.map (·.slug == "lean.statement"))
+    s!"Only the generated realization is marked generated: {repr nativeDisplay.realizations}"
 
 /-- Open claims beside the mark: generated links never count; `unassessed` counts only
 when something is required; a review on a Lean-to-Lean link counts; an authored Lean
