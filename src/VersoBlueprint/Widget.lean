@@ -9,6 +9,7 @@ import Lean.Server.Utils
 import ProofWidgets.Component.Panel.Basic
 import ProofWidgets.Component.GraphvizDisplay
 import ProofWidgets.Component.Maximizable
+import VersoBlueprint.Lib.VersoCast
 import VersoUtil.Base64
 import Verso.Output.Html.KaTeX
 import VersoBlueprint.Data
@@ -33,7 +34,7 @@ open Informal Data Environment
 
 register_option verso.blueprint.widget : Bool := {
   defValue := true
-  descr := "Enable the Blueprint graph and Statement Preview in the Lean Infoview."
+  descr := "Enable the Blueprint graph and previews in the Lean Infoview."
 }
 
 /-- Whether the Blueprint Infoview panels are enabled for `opts`. -/
@@ -382,6 +383,7 @@ structure CursorInfo where
   svgId : Option String := none
   /-- Present only at a marked declaration, never inherited from graph focus. -/
   declaration : Option Name := none
+  manual : Bool := false
   docVersion : Nat := 0
   enabled : Bool := true
 deriving FromJson, ToJson
@@ -576,7 +578,9 @@ def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTas
     let label := hit.map (·.label)
     let declaration := hit.bind (·.decl?)
     let svgId := label.map Informal.Graph.graphNodeSvgId
-    RequestM.asTask (pure { label, svgId, declaration, docVersion := doc.meta.version, enabled })
+    RequestM.asTask (pure {
+      label, svgId, declaration, manual := enabled && inManual snapHere.env
+      docVersion := doc.meta.version, enabled })
 
 /-- Only retain statement data for labels introduced by attributes in this file.
 The full validation snapshot can be released after this projection. -/
@@ -588,6 +592,9 @@ structure LocalStatement where
 private structure WidgetDocument where
   graph : CachedGraphModel
   statements : NameMap LocalStatement
+  /-- Only a Manual can request nodes from included parts. Share the existing
+  validation result with that request for the lifetime of this document version. -/
+  manualCapture? : Option Realizations.Capture.Snapshot
 
 def localStatements (env : Lean.Environment) (mod : Name)
     (snapshot? : Option Realizations.Capture.Snapshot) : NameMap LocalStatement := Id.run do
@@ -624,8 +631,9 @@ private def captureDocument (doc : FileWorker.EditableDocument) (snapEnd : Snaps
           code := "widget-capture-error", subject := doc.meta.uri, message := msg }]))
   let graph ← computeGraphModel state (currentAndImportedModules snapEnd.env) liveCapture? stamp? disk?
     (docUri? := some doc.meta.uri)
-  let statements := localStatements snapEnd.env doc.meta.mod (liveCapture?.bind (·.toOption))
-  return { graph, statements }
+  let snapshot? := liveCapture?.bind (·.toOption)
+  let statements := localStatements snapEnd.env doc.meta.mod snapshot?
+  return { graph, statements, manualCapture? := if inManual snapEnd.env then snapshot? else none }
 
 private structure DocumentCacheKey where
   uri : Lsp.DocumentUri
@@ -642,8 +650,8 @@ private initialize documentCacheRef : IO.Ref (Option (DocumentCacheKey × Docume
 /-- The two panels can open simultaneously. Share the in-flight capture as well as
 its result. Cancellation drops a subscriber without cancelling the other panel. -/
 private def withWidgetDocument (doc : FileWorker.EditableDocument)
-    (project : Snapshots.Snapshot → Option DiskGraphSnapshot → WidgetDocument → RequestM Json) :
-    RequestM (RequestTask Json) :=
+    (project : Snapshots.Snapshot → Option DiskGraphSnapshot → WidgetDocument → RequestM α) :
+    RequestM (RequestTask α) :=
   RequestM.bindWaitFindSnap doc (·.isAtEnd)
       (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
     let manifestTask ← ServerTask.IO.asTask do
@@ -707,6 +715,7 @@ private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphS
   if let some source := source? then
     if let some loc := source.source.location then
       let mod? := (modulesByDocumentPath state).get? source.document.path
+      if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
       let uri? ← sourceLocationToUri? loc mod?
       return uri?.map (·, loc.range)
   -- A generated location cannot resolve a local ambiguity or override a local source.
@@ -718,20 +727,26 @@ private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphS
   if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
   return (← sourceLocationToUri? loc mod?).map (·, loc.range)
 
-def statementView (env : Lean.Environment) (uri : Lsp.DocumentUri) (version : Nat)
-    (statement : LocalStatement) (disk? : Option DiskGraphSnapshot) (hasErrors : Bool) : IO Json := do
-  let node := statement.node
+private def declarationLinks (env : Lean.Environment) (uri : Lsp.DocumentUri)
+    (refs : Array Data.ExternalRef) (checks : ExternalDeclarationChecks) (hasErrors : Bool) :
+    IO (Array StatementDecl × Array (Option Target)) := do
   let mut decls : Array StatementDecl := #[]
   let mut targets : Array (Option Target) := #[]
-  let source? ← if statement.blocks.isEmpty then statementTarget? env disk? node.label else pure none
-  for decl in node.externalRefs do
+  for decl in refs do
     let target? ← declTarget? env uri decl.canonical
-    let status := node.statementExternalChecks.findSome? fun (name, status) =>
+    let status := checks.findSome? fun (name, status) =>
       if name == decl.canonical then status else none
     let badge := if hasErrors then none else
       status.map fun checked => ExternalCode.headerBadgeForDecl { decl with provedStatus := some checked }
     decls := decls.push { name := decl.canonical.toString, badge, canReveal := target?.isSome }
     targets := targets.push target?
+  return (decls, targets)
+
+def statementView (env : Lean.Environment) (uri : Lsp.DocumentUri) (version : Nat)
+    (statement : LocalStatement) (disk? : Option DiskGraphSnapshot) (hasErrors : Bool) : IO Json := do
+  let node := statement.node
+  let source? ← if statement.blocks.isEmpty then statementTarget? env disk? node.label else pure none
+  let (decls, targets) ← declarationLinks env uri node.externalRefs node.statementExternalChecks hasErrors
   let panel : StatementData := {
     heading := { caption := toString node.kind, displayLabel := "" }
     label := Data.Label.publicString node.label
@@ -760,6 +775,142 @@ def BlueprintWidget.statementView (params : CursorInfoParams) : RequestM (Reques
       let errors := (← doc.collectCurrentDiagnostics).any (·.severity? == some .error)
       liftM (m := IO) <| Informal.Widget.statementView snapEnd.env doc.meta.uri doc.meta.version
         statement disk? errors
+
+abbrev DocumentData := DocumentPanelData ManualPage
+
+run_elab do
+  Vir.Interface.JsonSafeWriter.generateJson
+    `Informal.Widget.writeDocumentJson (Lean.mkConst ``DocumentData)
+
+private structure Placement where
+  occurrence : BlockOccurrence
+  attached : Bool
+
+private abbrev Blocks := Array PreviewSource.ManualBlock
+private abbrev Placements := ReaderT (Name → Option Blocks) (StateM (Array Placement))
+
+/-- The site resolves citations against the bibliography. The live document
+keeps the keys, typed locator and any inline note without a site traversal. -/
+private def previewInline : Verso.Doc.Inline Verso.Genre.Manual → Verso.Doc.Inline Verso.Genre.Manual :=
+  Verso.Doc.Inline.rewriteOther (genre1 := Verso.Genre.Manual) (genre2 := Verso.Genre.Manual)
+    fun visit ext children => Id.run do
+      let children := children.map visit
+      if ext.name == `Informal.Cite.Inline.bpCite then
+        if let .ok cite := fromJson? (α := Informal.Cite.CiteInlineData) ext.data then
+          let keys := cite.citations.map (·.label)
+          let locator := Informal.Cite.locatorText cite.kind cite.index
+          let body := String.intercalate ", " (keys ++ locator.toList)
+          let note := if children.isEmpty then #[] else #[.text ", "] ++ children
+          return .concat (#[.text ("[" ++ body)] ++ note ++ #[.text "]"])
+      return .other ext children
+
+/-- Keep the original tree shape for Cast's source map. Only concatenations
+carry adjacency across their boundaries. Each list item and part starts fresh. -/
+private partial def placeBlocks (blocks : Blocks) (previous : Option Name := none) :
+    Placements (Blocks × Option Name) := do
+  let mut result := #[]
+  let mut prev := previous
+  for block in blocks do
+    let mut next := none
+    let block ← match block with
+      | .concat children => do
+        let (children, last) ← placeBlocks children prev
+        next := last
+        pure (.concat children)
+      | .para contents => pure (.para (contents.map previewInline))
+      | .blockquote children => do pure (.blockquote (← placeBlocks children).1)
+      | .ul items => do pure (.ul (← items.mapM fun i => do pure ⟨(← placeBlocks i.contents).1⟩))
+      | .ol n items => do pure (.ol n (← items.mapM fun i => do pure ⟨(← placeBlocks i.contents).1⟩))
+      | .dl items => do
+        pure (.dl (← items.mapM fun i => do
+          pure { term := i.term.map previewInline, desc := (← placeBlocks i.desc).1 }))
+      | .other ext children => do
+        if ext.name == `Informal.Block.groupMetadata || ext.name == `Informal.Source.Block.sourceDocument ||
+            (ext.name == `Informal.Block.externalMarkup &&
+              (ext.data.getObjValAs? String "display").toOption.getD "hidden" == "hidden") then
+          next := prev
+          pure (.other { ext with data := .null } #[])
+        else
+          let mut ext := ext
+          let mut body := children
+          if ext.name == `Informal.Block.informal then
+            if let .ok occurrence := fromJson? (α := BlockOccurrence) ext.data then
+              if occurrence.role == .adoptedStatement then
+                body := ((← read) occurrence.label).getD #[.para #[.text "Adopted statement unavailable."]]
+              next := some occurrence.label
+              let index := (← get).size
+              modify (·.push { occurrence, attached := prev == next })
+              ext := { ext with data := toJson index }
+          else if ext.name == `Informal.Block.informalCode || ext.name == `Informal.Block.informalForeignCode then
+            next := (ext.data.getObjValAs? Name "label").toOption
+          pure (.other ext (← placeBlocks body).1)
+      | other => pure other
+    prev := next
+    result := result.push block
+  return (result, prev)
+
+private partial def placePage (page : ManualPage) : Placements ManualPage := do
+  let (content, _) ← placeBlocks page.content
+  return { page with title := page.title.map previewInline, content, subParts := ← page.subParts.mapM placePage }
+
+/-- Resolve only headings present in the evaluated document, including imported
+parts. Site traversal owns numbering, so the editor names the live label. -/
+def documentView (env : Lean.Environment) (uri : Lsp.DocumentUri) (page : ManualPage)
+    (snapshot? : Option Realizations.Capture.Snapshot) (hasErrors : Bool) :
+    IO (DocumentData × Array (Option Target)) := do
+  let state := informalExt.getState env
+  let adopted (label : Name) : Option Blocks := do
+    let source ← (← state.inventory.get? label).defaultAdoptedStatement?
+    let prepared ← (← snapshot?).verifiedDocstringBlocks? source.selectedDocumentKey
+    return prepared.blocks
+  let (page, placements) := ((placePage page).run adopted).run #[]
+  let mut inventory : NameMap Data.NodeInventory := {}
+  for placement in placements do
+    let label := placement.occurrence.label
+    if let some node := state.inventory.get? label then inventory := inventory.insert label node
+  let nodes := TraversalIndex.Nodes.capture { state with inventory } snapshot?
+  let lookup := nodes.foldl (init := ({} : NameMap RenderNode)) fun acc node => acc.insert node.label node
+  let mut headings : Array DocumentHeading := #[]
+  let mut targets : Array (Option Target) := #[]
+  for { occurrence, attached } in placements do
+    let label := Data.Label.publicString occurrence.label
+    let proof := occurrence.isProof
+    let node? := lookup.get? occurrence.label
+    let title := if proof then (if attached then "Proof" else s!"Proof of {label}")
+      else (node?.map fun node => toString node.kind).getD "Statement"
+    let (decls, links) ← match node? with
+      | none => pure (#[], #[])
+      | some node =>
+        declarationLinks env uri
+          (if proof then node.proofExternalRefs else node.externalRefs)
+          (if proof then node.proofExternalChecks else node.statementExternalChecks) hasErrors
+    headings := headings.push {
+      label, title, proof, folded := proof && occurrence.foldProofBlock
+      decls, targetOffset := targets.size }
+    targets := targets ++ links
+  return ({ page, headings }, targets)
+
+@[server_rpc_method]
+def BlueprintWidget.documentView (params : CursorInfoParams) : RequestM (RequestTask Json) := do
+  let doc ← RequestM.readDoc
+  withWidgetCursor doc params.pos fun snap enabled => do
+    if !enabled || !inManual snap.env then
+      return ← RequestM.asTask (pure <| Json.mkObj [("docVersion", toJson doc.meta.version), ("panel", .null)])
+    let capture ← withWidgetDocument doc fun _ _ model => pure model.manualCapture?
+    RequestM.bindRequestTaskCheap capture fun snapshot? =>
+      VersoCast.Manual.Preview.Server.withPage (expectedVersion? := some doc.meta.version) fun page => do
+        let (panel, targets) ← liftM (m := IO) <| Informal.Widget.documentView page.env
+          doc.meta.uri page.document snapshot? page.hasErrors
+        let sources := VersoCast.SourceMap.Concrete.ofEnvironment page.env doc.meta.text
+        let warning :=
+          if page.hasErrors then some "Lean reported errors. This preview may be incomplete."
+          else if snapshot?.isNone && !(informalExt.getState page.env).inventory.isEmpty then
+            some "Blueprint validation failed. Declaration status and adopted statements are unavailable."
+          else none
+        return Json.mkObj [
+          ("docVersion", toJson doc.meta.version), ("panel", writeDocumentJson panel),
+          ("targets", toJson targets), ("sources", toJson sources.entries),
+          ("warning", toJson warning), ("prelude", toJson (Macros.texPreludeOfEnv page.env)) ]
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
 structure VirWidgetManifest where
@@ -831,10 +982,10 @@ def buildEmbeddedVirWidgetBundle (_ : Unit := ()) : Except String VirWidgetBundl
 
 private initialize virBundleCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
 private initialize virBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
-private initialize statementBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
+private initialize previewBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
 
 structure WidgetResourceParams where
-  statement : Bool := false
+  preview : Bool := false
 deriving FromJson, ToJson
 
 /-- Lightweight content-ID check so the Infoview webview skips re-fetching WASM/IR bytes
@@ -842,7 +993,7 @@ when its cached VIR widget runtime already matches the active Lean server. -/
 @[server_rpc_method]
 def BlueprintWidget.virManifest (params : WidgetResourceParams) : RequestM (RequestTask VirWidgetManifest) := do
   RequestM.asTask do
-    match (if params.statement then virWidgetManifestOf VersoBlueprintVir.statementResources
+    match (if params.preview then virWidgetManifestOf VersoBlueprintVir.previewResources
         else embeddedVirWidgetManifest ()) with
     | .ok manifest => return manifest
     | .error err => throw ⟨.internalError, err⟩
@@ -853,10 +1004,10 @@ directly from Lean's compiled `.olean` resources (zero end-user disk setup). -/
 def BlueprintWidget.virBundle (params : WidgetResourceParams) : RequestM (RequestTask VirWidgetBundle) := do
   RequestM.asTask do
     let result ← liftM (m := IO) <| withLazyMutex virBundleCacheMutexRef do
-      let cache := if params.statement then statementBundleCacheRef else virBundleCacheRef
+      let cache := if params.preview then previewBundleCacheRef else virBundleCacheRef
       if let some bundle ← cache.get then
         return Except.ok bundle
-      let result := if params.statement then buildVirWidgetBundleOf VersoBlueprintVir.statementResources
+      let result := if params.preview then buildVirWidgetBundleOf VersoBlueprintVir.previewResources
                     else buildEmbeddedVirWidgetBundle ()
       if let .ok bundle := result then cache.set (some bundle)
       return result
@@ -867,7 +1018,7 @@ def BlueprintWidget.virBundle (params : WidgetResourceParams) : RequestM (Reques
 /-- Adapt the UMD bundle already shipped by Verso to an Infoview module.
 Only Statement Preview requests it. No external scripts or fonts are needed. -/
 @[widget_module]
-def statementMath : Lean.Widget.Module where
+def previewMath : Lean.Widget.Module where
   javascript := "const module = {exports: {}}; const exports = module.exports;\n" ++
     Verso.Output.Html.katex.js ++ "\nexport default module.exports;"
 
@@ -877,7 +1028,7 @@ structure BlueprintGraph.Props extends PanelWidgetProps where
 @[widget_module]
 def BlueprintGraph : Component BlueprintGraph.Props where
   javascript := (include_str "blueprint-widget-host.mjs")
-    |>.replace "STATEMENT_MATH_HASH" (toString statementMath.javascriptHash)
+    |>.replace "PREVIEW_MATH_HASH" (toString previewMath.javascriptHash)
     |>.replace "GRAPHVIZ_DISPLAY_HASH" (toString GraphvizDisplay.javascriptHash)
     |>.replace "MAXIMIZABLE_HASH" (toString Maximizable.javascriptHash)
 

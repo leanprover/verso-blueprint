@@ -194,6 +194,37 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   unless (unchecked.get? formalLabel).any (fun s => !s.checked && s.blocks.isEmpty) do
     throwError "An unverified docstring should not appear as a statement"
 
+  if Widget.inManual env then
+    throwError "A local #docs value is not the active module document"
+  let page := widgetInfoDoc.toPart
+  let (view, _) ← Widget.documentView env "file:///Widget.lean" page (some snapshot) false
+  unless view.headings.map (·.title) == #["Theorem", "Proof"] do
+    throwError "Expected the live theorem and its adjacent proof"
+  let mark (label : Name) (role : OccurrenceRole) : PreviewSource.ManualBlock :=
+    .other (Informal.Block.informal { label, role, count := 0, foldProofBlock := true }) #[]
+  let hidden : PreviewSource.ManualBlock := .other {
+    name := `Informal.Block.externalMarkup
+    data := Json.mkObj [("display", .str "hidden"), ("raw", .str "private markup")] } #[]
+  let proof := mark formalLabel .proof
+  let cite : Doc.Inline Manual := .other {
+    name := `Informal.Cite.Inline.bpCite
+    data := toJson ({ kind := some .page, index := some "12" } : Informal.Cite.CiteInlineData) } #[]
+  let blocks := #[.concat #[mark formalLabel .authoredStatement, hidden], proof,
+    .para #[.text "Later"], proof, proof, .dl #[⟨#[cite], #[]⟩]]
+  let (doc, targets) ← Widget.documentView env "file:///Widget.lean" { page with content := blocks }
+    (some snapshot) false
+  unless doc.headings.map (·.title) == #["Theorem", "Proof", "Proof of widget.test.formal", "Proof"] &&
+      doc.headings[1]?.any (·.folded) && doc.page.content.size == blocks.size do
+    throwError "Expected transparent concatenations and distinct adjacent and detached proof headings"
+  unless doc.headings[0]?.any (fun h => h.decls.any (·.canReveal)) && targets.any (·.isSome) &&
+      doc.headings[1]?.any (·.decls.isEmpty) do
+    throwError "Expected declaration navigation only on the statement"
+  let wire := (Widget.writeDocumentJson doc).compress
+  unless hasSubstr wire "p. 12" do
+    throwError "Expected the citation locator in a description term"
+  if hasSubstr wire "private markup" then
+    throwError "Hidden external markup should not be sent to the Infoview"
+
 -- Verify merge semantics, empty-state gating, capture-error fallback, multi-graph warnings,
 -- live-preferred navigation locations, URI encoding, DiskGraphSnapshot projection, manifest
 -- path fallback, and manifest caching.

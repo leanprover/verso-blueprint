@@ -86,7 +86,7 @@ lean_lib VersoBlueprintVirWidgetProgram where
   srcDir := "src"
   roots := #[
     `VersoBlueprintVir.Widget.GraphPanel,
-    `VersoBlueprintVir.Widget.Statement,
+    `VersoBlueprintVir.Widget.Preview,
     `VersoBlueprintVir.Widget.Program
   ]
 
@@ -94,7 +94,7 @@ lean_lib VersoBlueprintVirWidgetResources where
   srcDir := "src"
   roots := #[`VersoBlueprintVir.Widget.Resources]
   needs := #[`+VersoBlueprintVir.Widget.Program:virResourcePack,
-    `+VersoBlueprintVir.Widget.Statement:virResourcePack]
+    `+VersoBlueprintVir.Widget.Preview:virResourcePack]
 
 lean_lib VersoBlueprintVirClientTests where
   srcDir := "tests"

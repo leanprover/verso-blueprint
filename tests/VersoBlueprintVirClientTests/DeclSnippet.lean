@@ -9,7 +9,7 @@ public import SubVerso.Highlighting.Export
 public import VersoManual.Basic
 public import VersoBlueprintRuntime.DeclSnippet
 public meta import Vir.Attributes
-meta import Vir.Compiler.Interface.LibraryAdapters
+public import VersoCast.Manual.Codec
 
 public section
 namespace VersoBlueprintVirClientTests.DeclSnippet
@@ -22,32 +22,6 @@ abbrev DenseSubVersoExport :=
 
 abbrev ManualDeclChunk :=
   DeclChunk DenseSubVersoExport (Verso.Doc.Block Verso.Genre.Manual)
-
-/-- Checked codec adapter for `Verso.Genre.Manual.Block.properties : Verso.NameMap String`. -/
-def manualPropertiesFromEntries (entries : Array (Lean.Name × String)) :
-    Except String (Verso.NameMap String) := do
-  let mut map : Verso.NameMap String := {}
-  for (key, value) in entries do
-    if h : Verso.NameMap.isPublic key then
-      map := map.insert key value h
-    else
-      throw "Manual properties require a nonempty all-string Name chain"
-  return map
-
-/-- Serialize `Verso.NameMap String` entries preserving `Lean.Name` components. -/
-def manualPropertiesToEntries (map : Verso.NameMap String) : Array (Lean.Name × String) := Id.run do
-  let mut entries := #[]
-  for (key, value) in map do
-    entries := entries.push (key.toName, value)
-  return entries
-
-run_meta do
-  let .forallE _ wire outcome _ := (← Lean.getConstInfo ``manualPropertiesFromEntries).type
-    | Lean.throwError "unexpected property decoder type"
-  let #[_, source] := outcome.getAppArgs
-    | Lean.throwError "unexpected property decoder result"
-  Vir.Interface.registerClosedLibraryAdapter source wire
-    ``manualPropertiesFromEntries ``manualPropertiesToEntries
 
 private def declKindTag : DeclKind → String
   | .«theorem» => "theorem"
