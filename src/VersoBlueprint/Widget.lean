@@ -10,6 +10,7 @@ import ProofWidgets.Component.Panel.Basic
 import ProofWidgets.Component.GraphvizDisplay
 import ProofWidgets.Component.Maximizable
 import VersoUtil.Base64
+import Verso.Output.Html.KaTeX
 import VersoBlueprint.Data
 import VersoBlueprint.Source.Resolution
 import VersoBlueprint.Environment
@@ -17,6 +18,9 @@ import VersoBlueprint.Graph
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.Realizations.Capture
 import VersoBlueprintRuntime.Widget
+import VersoBlueprintRuntime.Statement
+import VersoBlueprint.Lib.PreviewSource
+import VersoBlueprint.Macros
 import VersoBlueprintVir.Widget.Resources
 import Vir.Resources.Validate
 import Vir.Compiler.Interface.JsonSafeWriter
@@ -29,10 +33,10 @@ open Informal Data Environment
 
 register_option verso.blueprint.widget : Bool := {
   defValue := true
-  descr := "Enable the live Blueprint dependency graph panel in the Lean Infoview."
+  descr := "Enable the Blueprint graph and Statement Preview in the Lean Infoview."
 }
 
-/-- Whether the editor Infoview Blueprint graph widget is enabled for `opts`. -/
+/-- Whether the Blueprint Infoview panels are enabled for `opts`. -/
 def widgetEnabled (opts : Options) : Bool :=
   verso.blueprint.widget.get opts
 
@@ -76,9 +80,9 @@ def declarationRanges? (env : Lean.Environment) (decl : Name) : Option Declarati
   Lean.declRangeExt.find? (level := .exported) env decl <|>
     Lean.declRangeExt.find? (level := .server) env decl
 
-/-- Resolve the Blueprint node label under the cursor from InfoTree entries and declaration ranges. -/
-def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
-    (fileMap : FileMap) (lspPos : Lsp.Position) : Option Name :=
+/-- Resolve the Blueprint node under the cursor from InfoTree entries and declaration ranges. -/
+def findCursorNode (env : Lean.Environment) (infoTree : Elab.InfoTree)
+    (fileMap : FileMap) (lspPos : Lsp.Position) : Option Data.NodeInfo :=
   let utf8Pos := fileMap.lspPosToUtf8Pos lspPos
   let nodeAtSyntax? :=
     (infoTree.deepestNodes fun _ctxt info _arr =>
@@ -101,7 +105,7 @@ def findCursorLabel (env : Lean.Environment) (infoTree : Elab.InfoTree)
         guard (lspRangeContains ranges.range.toLspRange lspPos)
         pure nodeInfo
       | _ => none).head?
-  (nodeAtSyntax? <|> nodeAtDeclaration?).map (·.label)
+  nodeAtSyntax? <|> nodeAtDeclaration?
 
 /-- Convert an unowned or local source location path into a canonical `file://` document URI. -/
 def sourceLocationToUri (srcLoc : Informal.Data.SourceLocation) : IO Lsp.DocumentUri := do
@@ -376,6 +380,8 @@ deriving FromJson, ToJson
 structure CursorInfo where
   label : Option Name := none
   svgId : Option String := none
+  /-- Present only at a marked declaration, never inherited from graph focus. -/
+  declaration : Option Name := none
   docVersion : Nat := 0
   enabled : Bool := true
 deriving FromJson, ToJson
@@ -412,17 +418,6 @@ def GraphView.toRpcJson (view : GraphView) : Json :=
     ("dot", toJson view.dot),
     ("locs", toJson view.locs)
   ]
-
-private structure GraphCacheKey where
-  uri : Lsp.DocumentUri
-  version : Nat
-  endPosByteIdx : Nat
-  manifestPath : System.FilePath
-  manifestStamp : Option ManifestStamp
-deriving BEq
-
-private initialize graphCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
-private initialize graphCacheRef : IO.Ref (Option (GraphCacheKey × CachedGraphModel)) ← IO.mkRef none
 
 /-- Combine live capture results and disk manifest state into a cached document graph model. -/
 def computeGraphModel
@@ -558,7 +553,7 @@ def snapshotMatchesCursor
   else
     snapEndPos > utf8Pos || isAtEnd
 
-/-- Use the same command boundary and scoped option for both RPCs. The standard
+/-- Use the same command boundary and scoped option for all cursor-based RPCs. The standard
 `withWaitFindSnapAtPos` uses an inclusive boundary even inside a document. -/
 private def withWidgetCursor (doc : FileWorker.EditableDocument) (pos : Lsp.Position)
     (k : Snapshots.Snapshot → Bool → RequestM (RequestTask α)) : RequestM (RequestTask α) := do
@@ -573,68 +568,198 @@ private def withWidgetCursor (doc : FileWorker.EditableDocument) (pos : Lsp.Posi
 def BlueprintGraph.cursorInfo (params : CursorInfoParams) : RequestM (RequestTask CursorInfo) := do
   let doc ← RequestM.readDoc
   withWidgetCursor doc params.pos fun snapHere enabled => do
-    let label :=
+    let hit :=
       if enabled then
-        findCursorLabel snapHere.env snapHere.infoTree doc.meta.text params.pos
+        findCursorNode snapHere.env snapHere.infoTree doc.meta.text params.pos
       else
         none
+    let label := hit.map (·.label)
+    let declaration := hit.bind (·.decl?)
     let svgId := label.map Informal.Graph.graphNodeSvgId
-    RequestM.asTask (pure { label, svgId, docVersion := doc.meta.version, enabled })
+    RequestM.asTask (pure { label, svgId, declaration, docVersion := doc.meta.version, enabled })
 
-/-- Document-level graph RPC: returns a k-hop or full graph view from the cached merged model. -/
+/-- Only retain statement data for labels introduced by attributes in this file.
+The full validation snapshot can be released after this projection. -/
+structure LocalStatement where
+  node : RenderNode
+  blocks : Array PreviewSource.ManualBlock
+  checked : Bool
+
+private structure WidgetDocument where
+  graph : CachedGraphModel
+  statements : NameMap LocalStatement
+
+def localStatements (env : Lean.Environment) (mod : Name)
+    (snapshot? : Option Realizations.Capture.Snapshot) : NameMap LocalStatement := Id.run do
+  let state := informalExt.getState env
+  let labels := (state.blueprintAttributeLabelsByModule.getD mod {}).labels
+  if labels.isEmpty then return {}
+  let mut inventory : NameMap Data.NodeInventory := {}
+  for label in labels do
+    if let some node := state.inventory.get? label then
+      inventory := inventory.insert label node
+  let nodes := TraversalIndex.Nodes.capture { state with inventory } snapshot?
+  let mut result : NameMap LocalStatement := {}
+  for node in nodes do
+    let selection? := match snapshot? with
+      | some snapshot => PreviewSource.capturedSelection? env node.label snapshot (some .statement)
+      | none => (PreviewSource.environmentSelection? env node.label (some .statement)).filter
+          (!·.unverifiedDocstring)
+    result := result.insert node.label {
+      node, blocks := (selection?.map (·.blocks)).getD #[], checked := snapshot?.isSome }
+  return result
+
+private def captureDocument (doc : FileWorker.EditableDocument) (snapEnd : Snapshots.Snapshot)
+    (stamp? : Option ManifestStamp) (disk? : Except IO.Error DiskGraphSnapshot) :
+    IO WidgetDocument := do
+  let state := informalExt.getState snapEnd.env
+  let liveCapture? ←
+    if state.inventory.isEmpty then pure none
+    else
+      match ← (snapEnd.runTermElabM doc.meta Informal.Realizations.Capture.capture).toBaseIO with
+      | .ok result => pure (some result)
+      | .error err =>
+        let msg ← err.toMessageData.toString
+        pure (some (.error #[{
+          code := "widget-capture-error", subject := doc.meta.uri, message := msg }]))
+  let graph ← computeGraphModel state (currentAndImportedModules snapEnd.env) liveCapture? stamp? disk?
+    (docUri? := some doc.meta.uri)
+  let statements := localStatements snapEnd.env doc.meta.mod (liveCapture?.bind (·.toOption))
+  return { graph, statements }
+
+private structure DocumentCacheKey where
+  uri : Lsp.DocumentUri
+  version : Nat
+  endPosByteIdx : Nat
+  manifestPath : System.FilePath
+  manifestStamp : Option ManifestStamp
+deriving BEq
+
+private initialize documentCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
+private abbrev DocumentTask := ServerTask (Except IO.Error WidgetDocument)
+private initialize documentCacheRef : IO.Ref (Option (DocumentCacheKey × DocumentTask)) ← IO.mkRef none
+
+/-- The two panels can open simultaneously. Share the in-flight capture as well as
+its result. Cancellation drops a subscriber without cancelling the other panel. -/
+private def withWidgetDocument (doc : FileWorker.EditableDocument)
+    (project : Snapshots.Snapshot → Option DiskGraphSnapshot → WidgetDocument → RequestM Json) :
+    RequestM (RequestTask Json) :=
+  RequestM.bindWaitFindSnap doc (·.isAtEnd)
+      (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
+    let manifestTask ← ServerTask.IO.asTask do
+      let path ← resolveManifestPath
+      let (stamp?, disk?) ← readDiskGraphCached path
+      return (path, stamp?, disk?)
+    RequestM.bindTaskCostly manifestTask fun manifestTaskRes => do
+      RequestM.checkCancelled
+      let (manifestPath, stamp?, disk?) := match manifestTaskRes with
+        | .ok triple => triple
+        | .error err => (defaultManifestPath, none, .error err)
+      let key : DocumentCacheKey := {
+        uri := doc.meta.uri, version := doc.meta.version, endPosByteIdx := snapEnd.endPos.byteIdx
+        manifestPath, manifestStamp := stamp? }
+      let task ← liftM (m := IO) <| withLazyMutex documentCacheMutexRef do
+        if let some (previous, task) ← documentCacheRef.get then
+          if previous == key then return task
+        let task ← ServerTask.IO.asTask (captureDocument doc snapEnd stamp? disk?)
+        documentCacheRef.set (some (key, task))
+        return task
+      RequestM.mapTaskCostly task fun result => do
+        RequestM.checkCancelled
+        match result with
+        | .ok model => project snapEnd disk?.toOption model
+        | .error err =>
+          liftM (m := IO) <| withLazyMutex documentCacheMutexRef do
+            if (← documentCacheRef.get).any (·.1 == key) then documentCacheRef.set none
+          throw ⟨.internalError, toString err⟩
+
 @[server_rpc_method]
 def BlueprintGraph.graphView (params : GraphViewParams) : RequestM (RequestTask Json) := do
   let doc ← RequestM.readDoc
   withWidgetCursor doc params.pos fun _ enabled => do
     if !enabled then
       return ← RequestM.asTask (pure ({ docVersion := doc.meta.version } : GraphView).toRpcJson)
-    RequestM.bindWaitFindSnap doc (·.isAtEnd)
-        (notFoundX := throw ⟨.invalidParams, "no snapshot found at EOF"⟩) fun snapEnd => do
-      let manifestTask ← ServerTask.IO.asTask do
-        let path ← resolveManifestPath
-        let (stamp?, disk?) ← readDiskGraphCached path
-        return (path, stamp?, disk?)
-      RequestM.mapTaskCostly manifestTask fun manifestTaskRes => do
-        RequestM.checkCancelled
-        let (manifestPath, stamp?, disk?) := match manifestTaskRes with
-          | .ok triple => triple
-          | .error err => (defaultManifestPath, none, .error err)
-        let key : GraphCacheKey := {
-          uri := doc.meta.uri
-          version := doc.meta.version
-          endPosByteIdx := snapEnd.endPos.byteIdx
-          manifestPath
-          manifestStamp := stamp?
-        }
-        let cached? ← liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
-          return (← graphCacheRef.get).bind fun (cachedKey, cachedModel) =>
-            if cachedKey == key then some cachedModel else none
-        let cached ← match cached? with
-          | some cachedModel => pure cachedModel
-          | none =>
-            let state := informalExt.getState snapEnd.env
-            let importedMods := currentAndImportedModules snapEnd.env
-            let liveCapture? ←
-              if state.inventory.isEmpty then
-                pure none
-              else
-                liftM (m := IO) do
-                  match ← (snapEnd.runTermElabM doc.meta Informal.Realizations.Capture.capture).toBaseIO with
-                  | .ok result => pure (some result)
-                  | .error err =>
-                    let msg ← err.toMessageData.toString
-                    pure (some (.error #[{
-                      code := "widget-capture-error"
-                      subject := doc.meta.uri
-                      message := msg
-                    }]))
-            RequestM.checkCancelled
-            let model ← computeGraphModel state importedMods liveCapture? stamp? disk?
-              (docUri? := some doc.meta.uri)
-            liftM (m := IO) <| withLazyMutex graphCacheMutexRef do
-              graphCacheRef.set (some (key, model))
-            pure model
-        return ({ projectGraphView cached params with docVersion := doc.meta.version } : GraphView).toRpcJson
+    withWidgetDocument doc fun _ _ model =>
+      return ({ projectGraphView model.graph params with docVersion := doc.meta.version } : GraphView).toRpcJson
+
+abbrev StatementData := StatementPanelData PreviewSource.ManualBlock
+
+run_elab do
+  Vir.Interface.JsonSafeWriter.generateJson
+    `Informal.Widget.writeStatementJson (Lean.mkConst ``StatementData)
+
+private abbrev Target := Lsp.DocumentUri × Lsp.Range
+
+private def declTarget? (env : Lean.Environment) (uri : Lsp.DocumentUri) (name : Name) :
+    IO (Option Target) := do
+  let some ranges := declarationRanges? env name | return none
+  let target? ← match env.getModuleIdxFor? name with
+    | some idx => Lean.Server.documentUriFromModule? env.header.moduleNames[idx.toNat]!
+    | none => pure (if env.contains name then some uri else none)
+  return target?.map (·, ranges.selectionRange.toLspRange)
+
+private def statementTarget? (env : Lean.Environment) (disk? : Option DiskGraphSnapshot)
+    (label : Name) : IO (Option Target) := do
+  let state := informalExt.getState env
+  let some node := state.inventory.get? label | return none
+  let source? := node.defaultCuratedSource? `statement
+  if source?.any (·.ownDocstring.isSome) then return none
+  if let some source := source? then
+    if let some loc := source.source.location then
+      let mod? := (modulesByDocumentPath state).get? source.document.path
+      let uri? ← sourceLocationToUri? loc mod?
+      return uri?.map (·, loc.range)
+  -- A generated location cannot resolve a local ambiguity or override a local source.
+  if !(node.defaultProseCandidates `statement).isEmpty ||
+      !node.attachedDocstringCandidates.isEmpty || !node.ownDocstringCandidates.isEmpty then
+    return none
+  let some loc := disk?.bind (·.locationsByKey.get? (PreviewCache.statementKey label)) | return none
+  let mod? ← moduleFromSourceLocation? loc
+  if !System.FilePath.isAbsolute loc.path && mod?.isNone then return none
+  return (← sourceLocationToUri? loc mod?).map (·, loc.range)
+
+def statementView (env : Lean.Environment) (uri : Lsp.DocumentUri) (version : Nat)
+    (statement : LocalStatement) (disk? : Option DiskGraphSnapshot) (hasErrors : Bool) : IO Json := do
+  let node := statement.node
+  let mut decls : Array StatementDecl := #[]
+  let mut targets : Array (Option Target) := #[]
+  let source? ← if statement.blocks.isEmpty then statementTarget? env disk? node.label else pure none
+  for decl in node.externalRefs do
+    let target? ← declTarget? env uri decl.canonical
+    let status := node.statementExternalChecks.findSome? fun (name, status) =>
+      if name == decl.canonical then status else none
+    let badge := if hasErrors then none else
+      status.map fun checked => ExternalCode.headerBadgeForDecl { decl with provedStatus := some checked }
+    decls := decls.push { name := decl.canonical.toString, badge, canReveal := target?.isSome }
+    targets := targets.push target?
+  let panel : StatementData := {
+    heading := { caption := toString node.kind, displayLabel := "" }
+    label := Data.Label.publicString node.label
+    decls, blocks := statement.blocks, canOpen := source?.isSome
+    warning := if hasErrors then some "Lean reported errors in this file. Declaration status is unavailable."
+      else if !statement.checked then some "Blueprint validation failed. Showing authored text only."
+      else none }
+  return Json.mkObj [
+    ("docVersion", toJson version), ("panel", writeStatementJson panel),
+    ("targets", toJson targets), ("source", toJson source?),
+    ("prelude", toJson (Macros.texPreludeOfEnv env)) ]
+
+/-- Resolve the declaration again at the requested position. The client cannot
+substitute a stale label or turn an informal directive into a declaration. -/
+@[server_rpc_method]
+def BlueprintWidget.statementView (params : CursorInfoParams) : RequestM (RequestTask Json) := do
+  let doc ← RequestM.readDoc
+  let empty := Json.mkObj [("docVersion", toJson doc.meta.version), ("panel", Json.null)]
+  withWidgetCursor doc params.pos fun snap enabled => do
+    if !enabled then return ← RequestM.asTask (pure empty)
+    let some hit := findCursorNode snap.env snap.infoTree doc.meta.text params.pos
+      | return ← RequestM.asTask (pure empty)
+    if hit.decl?.isNone then return ← RequestM.asTask (pure empty)
+    withWidgetDocument doc fun snapEnd disk? model => do
+      let some statement := model.statements.get? hit.label | return empty
+      let errors := (← doc.collectCurrentDiagnostics).any (·.severity? == some .error)
+      liftM (m := IO) <| Informal.Widget.statementView snapEnd.env doc.meta.uri doc.meta.version
+        statement disk? errors
 
 /-- Content-addressed identities of the embedded VIR widget runtime and program packs. -/
 structure VirWidgetManifest where
@@ -706,30 +831,45 @@ def buildEmbeddedVirWidgetBundle (_ : Unit := ()) : Except String VirWidgetBundl
 
 private initialize virBundleCacheMutexRef : IO.Ref (Option Std.BaseMutex) ← IO.mkRef none
 private initialize virBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
+private initialize statementBundleCacheRef : IO.Ref (Option VirWidgetBundle) ← IO.mkRef none
+
+structure WidgetResourceParams where
+  statement : Bool := false
+deriving FromJson, ToJson
 
 /-- Lightweight content-ID check so the Infoview webview skips re-fetching WASM/IR bytes
 when its cached VIR widget runtime already matches the active Lean server. -/
 @[server_rpc_method]
-def BlueprintWidget.virManifest (_params : Json) : RequestM (RequestTask VirWidgetManifest) := do
+def BlueprintWidget.virManifest (params : WidgetResourceParams) : RequestM (RequestTask VirWidgetManifest) := do
   RequestM.asTask do
-    match embeddedVirWidgetManifest () with
+    match (if params.statement then virWidgetManifestOf VersoBlueprintVir.statementResources
+        else embeddedVirWidgetManifest ()) with
     | .ok manifest => return manifest
     | .error err => throw ⟨.internalError, err⟩
 
 /-- Serve the embedded VIR runtime WASM and `VersoBlueprintVir.Widget.Program` IR packages
 directly from Lean's compiled `.olean` resources (zero end-user disk setup). -/
 @[server_rpc_method]
-def BlueprintWidget.virBundle (_params : Json) : RequestM (RequestTask VirWidgetBundle) := do
+def BlueprintWidget.virBundle (params : WidgetResourceParams) : RequestM (RequestTask VirWidgetBundle) := do
   RequestM.asTask do
     let result ← liftM (m := IO) <| withLazyMutex virBundleCacheMutexRef do
-      if let some bundle ← virBundleCacheRef.get then
+      let cache := if params.statement then statementBundleCacheRef else virBundleCacheRef
+      if let some bundle ← cache.get then
         return Except.ok bundle
-      let result := buildEmbeddedVirWidgetBundle ()
-      if let .ok bundle := result then virBundleCacheRef.set (some bundle)
+      let result := if params.statement then buildVirWidgetBundleOf VersoBlueprintVir.statementResources
+                    else buildEmbeddedVirWidgetBundle ()
+      if let .ok bundle := result then cache.set (some bundle)
       return result
     match result with
     | .ok bundle => return bundle
     | .error err => throw ⟨.internalError, err⟩
+
+/-- Adapt the UMD bundle already shipped by Verso to an Infoview module.
+Only Statement Preview requests it. No external scripts or fonts are needed. -/
+@[widget_module]
+def statementMath : Lean.Widget.Module where
+  javascript := "const module = {exports: {}}; const exports = module.exports;\n" ++
+    Verso.Output.Html.katex.js ++ "\nexport default module.exports;"
 
 structure BlueprintGraph.Props extends PanelWidgetProps where
   deriving Server.RpcEncodable
@@ -737,6 +877,7 @@ structure BlueprintGraph.Props extends PanelWidgetProps where
 @[widget_module]
 def BlueprintGraph : Component BlueprintGraph.Props where
   javascript := (include_str "blueprint-widget-host.mjs")
+    |>.replace "STATEMENT_MATH_HASH" (toString statementMath.javascriptHash)
     |>.replace "GRAPHVIZ_DISPLAY_HASH" (toString GraphvizDisplay.javascriptHash)
     |>.replace "MAXIMIZABLE_HASH" (toString Maximizable.javascriptHash)
 

@@ -8,7 +8,7 @@ Author: Emilio J. Gallego Arias
 // renders the panel with the Graphviz and maximization components supplied here.
 import * as React from "react";
 import {
-  EditorContext, mapRpcError, useClientNotificationEffect, useEvent,
+  EditorContext, importWidgetModule, mapRpcError, useClientNotificationEffect, useEvent,
   useRpcSession, useServerNotificationEffect,
 } from "@leanprover/infoview";
 import GraphvizDisplay from "widget_module:hash,GRAPHVIZ_DISPLAY_HASH";
@@ -17,6 +17,7 @@ import { acquireWidget } from "./widget-runtime.mjs";
 
 const e = React.createElement;
 const cursorRPC = "Informal.Widget.BlueprintGraph.cursorInfo";
+const statementRPC = "Informal.Widget.BlueprintWidget.statementView";
 const graphRPC = "Informal.Widget.BlueprintGraph.graphView";
 
 function toDotDecodedKey(name) {
@@ -80,6 +81,7 @@ function useCursor(session, uri, line, character, refresh) {
         minVersion.current = info.docVersion;
         setCursor(prev => !info.enabled ? null : {
           key, version: info.docVersion, pos: { line, character },
+          declaration: info.declaration,
           focus: info.label ?? prev?.focus ?? null,
           svgId: info.label == null ? prev?.svgId : info.svgId,
           focusVersion: info.label == null ? prev?.focusVersion : info.docVersion,
@@ -101,15 +103,10 @@ function useCursor(session, uri, line, character, refresh) {
   return { cursor, verified, processing, error: error ?? (verified && cursor.error), recheck };
 }
 
-function useGraph(session, cursor, verified, active, hops, cone, refresh, recheck) {
-  const [graph, setGraph] = React.useState(null);
-  const fullGraph = hops === null;
-  const focus = fullGraph ? null : cursor.focus;
-  const upstreamHops = fullGraph ? null : cone === "down" ? 0 : hops;
-  const downstreamHops = fullGraph ? null : cone === "up" ? 0 : hops;
-  // Cursor position checks options on the server. It is not part of the graph
-  // identity, so moving within a neighborhood does not request another view.
-  const key = JSON.stringify([cursor.version, focus, fullGraph, upstreamHops, downstreamHops, refresh]);
+function useProjection(session, state, active, rpc, params, identity) {
+  const { cursor, verified, recheck } = state;
+  const [reply, setReply] = React.useState(null);
+  const key = JSON.stringify([cursor.version, ...identity]);
   // The projection owns the RPC. A position change only suspends the subscriber
   // until its scoped option and focus are known, even if the request finishes.
   const pending = React.useRef(null);
@@ -119,12 +116,10 @@ function useGraph(session, cursor, verified, active, hops, cone, refresh, rechec
   }, [active, key]);
 
   React.useEffect(() => {
-    if (!active || !verified || graph?.key === key) return;
+    if (!active || !verified || reply?.key === key) return;
     if (!pending.current) {
       const controller = new AbortController();
-      const result = session.current.call(graphRPC, {
-        pos: cursor.pos, focus, fullGraph, upstreamHops, downstreamHops,
-      }, { abortSignal: controller.signal });
+      const result = session.current.call(rpc, { pos: cursor.pos, ...params }, { abortSignal: controller.signal });
       pending.current = { controller, result };
     }
     let subscribed = true;
@@ -134,49 +129,55 @@ function useGraph(session, cursor, verified, active, hops, cone, refresh, rechec
       if (view.docVersion > cursor.version) {
         recheck(view.docVersion);
       } else if (view.docVersion !== cursor.version) {
-        setGraph({ key, error: "Blueprint source changed. Refresh the graph." });
+        setReply({ key, error: "Blueprint source changed. Refresh the preview." });
       } else {
-        setGraph({ key, view });
+        setReply({ key, view });
       }
     }, error => {
       if (!subscribed) return;
       pending.current = null;
-      setGraph({ key, error: mapRpcError(error).message });
+      setReply({ key, error: mapRpcError(error).message });
     });
     return () => { subscribed = false; };
-  }, [active, verified, key, graph?.key, recheck]);
-  return { view: graph?.view, error: graph?.error, busy: !verified || graph?.key !== key };
+  }, [active, verified, key, reply?.key, recheck]);
+  return { view: reply?.view, error: reply?.error, busy: !verified || reply?.key !== key };
 }
 
-function Failure({ error, retry }) {
+function Failure({ error, retry, title = "Blueprint graph" }) {
   return e("p", { role: "alert", style: { color: "var(--vscode-errorForeground, red)" } },
-    "Blueprint graph: " + error + " ", e("button", { onClick: retry }, "Retry"));
+    title + ": " + error + " ", e("button", { onClick: retry }, "Retry"));
 }
 
-class GraphBoundary extends React.Component {
+class PanelBoundary extends React.Component {
   state = { error: null };
   static getDerivedStateFromError(error) { return { error }; }
   render() {
     if (!this.state.error) return this.props.children;
-    return e(Failure, { error: this.state.error.message ?? String(this.state.error), retry: () => this.setState({ error: null }) });
+    return e(Failure, { title: this.props.title, error: this.state.error.message ?? String(this.state.error), retry: () => this.setState({ error: null }) });
   }
 }
 
-function GraphPanel({ session, ...props }) {
+function RuntimePanel({ session, statement = false, pos, ...props }) {
   const [runtime, setRuntime] = React.useState(null);
   const [attempt, retry] = React.useReducer(n => n + 1, 0);
   React.useEffect(() => {
     const ac = new AbortController();
     setRuntime(null);
-    acquireWidget(session.current, ac.signal).then(shell => {
-      if (!ac.signal.aborted) setRuntime({ shell });
+    Promise.all([
+      acquireWidget(session.current, ac.signal, statement),
+      statement ? importWidgetModule(session.current, pos, "STATEMENT_MATH_HASH") : null,
+    ]).then(([shell, math]) => {
+      if (!ac.signal.aborted) setRuntime({ shell, katex: math?.default });
     }).catch(error => {
       if (!ac.signal.aborted) setRuntime({ error: mapRpcError(error).message });
     });
     return () => ac.abort();
-  }, [attempt]);
+  }, [attempt, statement]);
   if (!runtime) return null;
-  if (runtime.error) return e(Failure, { error: runtime.error, retry });
+  if (runtime.error) return e(Failure, {
+    error: runtime.error, retry, title: statement ? "Statement Preview" : undefined,
+  });
+  if (statement) return e(StatementPanel, { ...runtime, ...props });
   return e(runtime.shell.graphPanel, props);
 }
 
@@ -185,9 +186,16 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   const [hops, setHops] = React.useState(2);
   const [cone, setCone] = React.useState("both");
   const [isOpen, setOpen] = React.useState(true);
-  const { cursor, verified, processing, recheck } = state;
-  const { view, error, busy } = useGraph(session, cursor, verified, isOpen && !processing,
-    hops, cone, refresh, recheck);
+  const { cursor, processing } = state;
+  const fullGraph = hops === null;
+  const focus = fullGraph ? null : cursor.focus;
+  const upstreamHops = fullGraph ? null : cone === "down" ? 0 : hops;
+  const downstreamHops = fullGraph ? null : cone === "up" ? 0 : hops;
+  // Cursor position checks options on the server. It is not part of the graph
+  // identity, so moving within a neighborhood does not request another view.
+  const params = { focus, fullGraph, upstreamHops, downstreamHops };
+  const { view, error, busy } = useProjection(session, state, isOpen && !processing,
+    graphRPC, params, [params, refresh]);
   const locations = React.useMemo(() =>
     new Map((view?.locs ?? []).map(([label, loc]) => [toDotDecodedKey(label), loc])), [view]);
   const attributer = React.useCallback(d => {
@@ -207,7 +215,7 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   const { panel, dot } = view;
   // All has no seed. It can still highlight a cursor from the displayed version.
   const focused = !busy && (hops !== null || cursor.focusVersion === view.docVersion);
-  return e(GraphBoundary, null, e(GraphPanel, {
+  return e(PanelBoundary, null, e(RuntimePanel, {
     session, panelId, isOpen, busy: isOpen && busy, hops: String(hops ?? ""), cone,
     onToggle: event => {
       if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
@@ -221,6 +229,42 @@ function GraphView({ session, editor, state, refresh, onRefresh }) {
   }));
 }
 
+const MathContext = React.createContext(null);
+
+function Formula({ source, children, ...attributes }) {
+  const { katex, prelude } = React.useContext(MathContext);
+  const displayMode = attributes["data-verso-math-mode"] === "display";
+  const html = React.useMemo(() =>
+    katex.renderToString(prelude ? `${prelude}\n${source}` : source, {
+      output: "mathml", displayMode, throwOnError: false, trust: false, macros: {},
+    }), [katex, prelude, source, displayMode]);
+  return e("span", { ...attributes, dangerouslySetInnerHTML: { __html: html } });
+}
+
+function StatementPanel({ shell, katex, view, busy, editor }) {
+  const Component = React.useMemo(() => shell.createPanel(Formula), [shell]);
+  const statement = React.useMemo(() => shell.decode(view.panel), [shell, view]);
+  function onReveal(event) {
+    if (busy) return;
+    const key = event.currentTarget.value;
+    const target = key === "statement" ? view.source : view.targets[Number(key)];
+    if (!target) return;
+    const [uri, range] = target;
+    editor.revealLocation({ uri, range }).catch(() => {});
+  }
+  return e(MathContext.Provider, { value: { katex, prelude: view.prelude } }, e(Component, { statement, busy, onReveal }));
+}
+
+function StatementView({ session, editor, state, refresh, onRefresh, pos }) {
+  const { cursor, processing } = state;
+  const { view, error, busy } = useProjection(session, state, !processing, statementRPC, {},
+    [cursor.declaration, cursor.focus, refresh]);
+  if (error) return e(Failure, { error, retry: onRefresh, title: "Statement Preview" });
+  if (!view?.panel) return null;
+  return e(PanelBoundary, { title: "Statement Preview" },
+    e(RuntimePanel, { session, statement: true, editor, view, busy, pos }));
+}
+
 function DocumentGraph({ editor, pos }) {
   const session = React.useRef(null);
   session.current = useRpcSession();
@@ -230,7 +274,10 @@ function DocumentGraph({ editor, pos }) {
     return state.cursor ? e(Failure, { error: state.error, retry: () => state.recheck(0) }) : null;
   }
   if (!state.cursor) return null;
-  return e(GraphView, { session, editor, state, refresh, onRefresh });
+  const props = { session, editor, state, refresh, onRefresh };
+  return e(React.Fragment, null,
+    state.cursor.declaration ? e(StatementView, { ...props, pos }) : null,
+    e(GraphView, props));
 }
 
 export default function BlueprintWidgetHost({ pos }) {
