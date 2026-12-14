@@ -695,6 +695,8 @@ hydration.
 
 | Component | Single owner | Used by | Duplication status |
 | --- | --- | --- | --- |
+| Statement caption and display label | `Informal.BlockHeading` | `NodeDisplay.numberedHeading?` for document occurrences and `PreviewManifest.Entry.heading` for manifest entries | `BlockHeading.title` also supplies proof and code panel titles |
+| Blueprint inline math, external images and references in Cast | `VersoBlueprint.Vir.Manual.createBlueprintManualRenderers` | declaration docstrings | the page owns the highlighter and KaTeX component |
 | Node wrapper, heading, title row, label, body container, and folded/open details shape | `Informal.Block.Render.renderInformalBlockModel` through `renderInformalBlockShell` | normal Manual blocks, manifest/cache rendering, grafted nodes, Slides nodes | single Lean owner |
 | Statement metadata panel for owner, effort, priority, tags, PR link, and issue link | `Informal.Block.Render.renderStatementMetadataPanel` fed by `MetadataPresentation` | normal Manual blocks and manifest/cache-backed nodes | single node owner; summary renders separate badge views from the same metadata model |
 | Header-extra slot ordering and wrapper classes | `Informal.Block.Render.renderHeaderExtras` | group, uses, used-by, code, and custom extras in normal and manifest-backed nodes | single layout owner |

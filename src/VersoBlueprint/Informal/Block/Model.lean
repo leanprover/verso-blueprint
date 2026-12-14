@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
+import VersoBlueprintRuntime.BlockHeading
 import VersoBlueprint.Realizations.PreparedBlocks
 import Lean
 import VersoBlueprint.Data
@@ -595,8 +596,13 @@ structure NodeDisplay where
   kind : Data.NodeKind
   number? : Option String := none
 
+/-- A proof shares the numbered heading of its statement. Only a document
+occurrence supplies a number. -/
+def NodeDisplay.numberedHeading? (display : NodeDisplay) : Option BlockHeading :=
+  display.number?.map fun number => { caption := toString display.kind, displayLabel := number }
+
 def NodeDisplay.title (display : NodeDisplay) : String :=
-  display.number?.map (fun number => s!"{display.kind} {number}") |>.getD (display.label.toString (escape := false))
+  display.numberedHeading?.map (·.title) |>.getD (display.label.toString (escape := false))
 
 def NodeDisplay.proofTitle (display : NodeDisplay) : String :=
   s!"Proof of {display.title}"

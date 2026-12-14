@@ -131,6 +131,7 @@ lean_lib VersoBlueprintHtmlId where
 lean_lib VersoBlueprintRuntime where
   srcDir := "src"
   roots := #[
+    `VersoBlueprintRuntime.BlockHeading,
     `VersoBlueprintRuntime.DeclSnippet,
     `VersoBlueprintRuntime.ManifestPolicy,
     `VersoBlueprintRuntime.ManifestResolver,

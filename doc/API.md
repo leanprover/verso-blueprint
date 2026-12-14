@@ -1315,6 +1315,14 @@ rendering, not all code associated with the semantic node. The render options
 map directly to graft behavior:
 `displayLabelOverride?`, `compact`, and `showHeader`.
 
+For custom headings, `entry.heading displayLabelOverride?` returns an
+`Informal.BlockHeading`. Use `caption` and `displayLabel` for separate spans
+or `heading.title` for a single line. A display override affects the statement,
+its proof target and its code panel. Keep using `entry.label` for node identity.
+Callers migrating from `PreviewManifest.EntryHeading` should rename the display
+field from `label` to `displayLabel` and pass the heading directly to
+`InformalBlockRenderContext.forBlock`.
+
 ## Browser ESM APIs
 
 Generated sites emit importable modules under `-verso-data/api/`:
