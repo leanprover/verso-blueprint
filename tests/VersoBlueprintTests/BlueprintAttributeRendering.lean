@@ -357,8 +357,8 @@ private def substringsInOrder (text : String) : List String → Bool
 #eval
   show IO Bool from do
     let files ← buildManualPreviewDataFiles manualImpls includedHybridAttributeModuleDoc
-    let ctx :=
-      Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ←
+      Informal.Graft.RenderContext.ofFiles files
     let node :=
       (({ label := "attr.hybrid.body" } :
         Informal.Graft.BlueprintNodeConfig).toNode)
@@ -481,7 +481,7 @@ private def modelAfterPlacementOverrides : RenderModel := blueprint_render_model
     let sameProse := collectProseBodies sameHtml
     let sameFiles ← buildManualPreviewDataFiles manualImpls placementBeforeManualSameDoc
       (model := modelAfterPlacementOverrides)
-    let samePreview := sameFiles.htmlCache.findHtml? (PreviewCache.statementKey sameLabel)
+    let samePreview := (← previewBodyHtml? sameFiles (PreviewCache.statementKey sameLabel))
 
     let sepLabel := Name.mkSimple "attr.placement.before.manual.separateDoc"
     let (sepHtml, _) ← renderManualDocHtmlAndState manualImpls placementBeforeManualSeparatePlacement
@@ -489,7 +489,7 @@ private def modelAfterPlacementOverrides : RenderModel := blueprint_render_model
     let sepProse := collectProseBodies sepHtml
     let sepFiles ← buildManualPreviewDataFiles manualImpls placementBeforeManualSeparatePlacement
       (model := modelAfterPlacementOverrides)
-    let sepPreview := sepFiles.htmlCache.findHtml? (PreviewCache.statementKey sepLabel)
+    let sepPreview := (← previewBodyHtml? sepFiles (PreviewCache.statementKey sepLabel))
 
     pure <|
       sameProse.any (fun p => hasSubstr p "Final authored Verso statement (same doc).") &&

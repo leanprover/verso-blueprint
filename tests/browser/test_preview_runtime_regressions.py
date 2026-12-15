@@ -9,6 +9,7 @@ from support import (
     blueprint_render_api_script,
     open_relation_popup,
     open_source_popup,
+    preview_body_texts,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -145,7 +146,8 @@ class TestPreviewRuntimeRegressions:
         expect(cached_link).to_have_attribute("href", blank_link.get_attribute("href"))
         expect(cached_link.locator("xpath=ancestor::*[contains(@class, 'bp_inline_preview_ref')]")).to_have_count(0)
         expect(body.locator('.bp_inline_preview_ref[data-bp-preview-key="prepared_resource_single--statement"]')).not_to_have_count(0)
-        assert len(cache_requests) == 1
+        # The available row is typed prose, which never needs the HTML cache.
+        assert cache_requests == []
         assert_no_runtime_errors(errors)
 
     def test_code_only_attribute_references_discover_preview(self, server: str, page: Page):
@@ -757,44 +759,31 @@ class TestPreviewRuntimeRegressions:
         assert metrics["overflowingItems"] == []
         assert metrics["overflowingLinks"] == []
 
-    def test_exact_cache_keys_keep_statement_and_proof_previews_distinct(self, server: str, page: Page):
+    def test_exact_preview_keys_keep_statement_and_proof_previews_distinct(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
 
+        statement_text, proof_text = preview_body_texts(
+            page, ["preview_facets--statement", "preview_facets--proof"]
+        )
+        assert "Statement facet marker" in statement_text
+        assert "Proof facet marker" in proof_text
+        assert "Proof facet marker" not in statement_text
         previews = page.evaluate(
-            preview_store_script(
+            blueprint_render_api_script(
                 """
-                const statement = await resolveBlueprintPreview("preview_facets--statement", api.dataApi);
-                const proof = await resolveBlueprintPreview("preview_facets--proof", api.dataApi);
+                const entry = async key => {
+                    const found = await api.dataApi.loadManifestEntry(key);
+                    return { label: found.label, facet: found.facet, href: found.href };
+                };
                 return {
-                    statement: {
-                        ok: statement.ok,
-                        reason: statement.reason,
-                        html: statement.html,
-                        label: statement.manifestEntry ? statement.manifestEntry.label : null,
-                        facet: statement.manifestEntry ? statement.manifestEntry.facet : null,
-                        href: statement.manifestEntry ? statement.manifestEntry.href : null
-                    },
-                    proof: {
-                        ok: proof.ok,
-                        reason: proof.reason,
-                        html: proof.html,
-                        label: proof.manifestEntry ? proof.manifestEntry.label : null,
-                        facet: proof.manifestEntry ? proof.manifestEntry.facet : null,
-                        href: proof.manifestEntry ? proof.manifestEntry.href : null
-                    }
+                    statement: await entry("preview_facets--statement"),
+                    proof: await entry("preview_facets--proof")
                 };
                 """
             )
         )
-
-        assert previews["statement"]["ok"]
-        assert previews["statement"]["reason"] == ""
-        assert previews["proof"]["ok"]
-        assert previews["proof"]["reason"] == ""
-        assert "Proof facet marker" in previews["proof"]["html"]
-        assert "Proof facet marker" not in previews["statement"]["html"]
-        assert "Statement facet marker" in previews["statement"]["html"]
         assert previews["statement"]["label"] == "preview_facets"
         assert previews["statement"]["facet"] == "statement"
         assert previews["proof"]["label"] == "preview_facets"
@@ -1659,13 +1648,15 @@ class TestPreviewRuntimeRegressions:
         cache = page.evaluate(
             preview_store_script(
                 """
-                const trigger = document.querySelector(
+                // Typed prose never reads the HTML cache: retry with a rendered fragment.
+                let previewKey = "";
+                for (const trigger of document.querySelectorAll(
                     ".bp_summary_preview_wrap_active[data-bp-preview-key]"
-                );
-                const previewKey =
-                    trigger instanceof Element
-                        ? (trigger.getAttribute("data-bp-preview-key") || "").trim()
-                        : "";
+                )) {
+                    const key = (trigger.getAttribute("data-bp-preview-key") || "").trim();
+                    const entry = await api.dataApi.loadManifestEntry(key);
+                    if (entry && !entry.typedBody) { previewKey = key; break; }
+                }
                 const first = await resolveBlueprintPreview(previewKey, api.dataApi);
                 const statusAfterFirst = api.dataApi.readHtmlCacheStatus();
                 const firstHtml = first.diagnosticHtml;
@@ -1694,7 +1685,7 @@ class TestPreviewRuntimeRegressions:
         assert "503" in cache["statusAfterFirst"]["lastError"]
         assert cache["secondOk"]
         assert cache["secondReason"] == ""
-        assert "<p" in cache["secondHtml"]
+        assert cache["secondHtml"].strip()
         assert cache["statusAfterSecond"]["state"] == "ready"
         assert cache["statusAfterSecond"]["attempts"] >= 2
         assert attempts["count"] > 1
@@ -2253,6 +2244,38 @@ class TestPreviewRuntimeRegressions:
         nested.hover()
         child_body = page.locator("#bp-inline-preview-child-panel .bp_preview_panel_body")
         expect(child_body).to_contain_text("Nested inner preview definition.")
+        assert any("/bodies/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert_no_runtime_errors(errors)
+
+    def test_relation_and_template_previews_render_typed_prose_without_the_html_cache(
+        self, server: str, page: Page
+    ):
+        """Relation panels and summary template previews read typed prose, never cached HTML."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.route("**/blueprint-html-cache.json", lambda route: route.fulfill(status=404, body="unused"))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        chip = page.locator('.bp_wrapper[title="nested_outer"] .bp_extra_slot_uses .bp_relation_chip').first
+        panel = open_relation_popup(page, chip)
+        expect(panel.locator(".bp_relation_preview_body")).to_contain_text("Nested inner preview definition.")
+        page.keyboard.press("Escape")
+
+        page.goto(f"{server}/Blueprint-Summary/")
+        page.locator(".bp_summary[data-bp-template-preview-bound='1']").wait_for()
+        page.locator("details").evaluate_all("els => els.forEach(el => { el.open = true; })")
+        trigger = page.locator(
+            '.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]'
+        ).first
+        trigger.scroll_into_view_if_needed()
+        trigger.hover()
+        template_panel = page.locator(".bp_summary_preview_panel:not([hidden])").first
+        expect(template_panel.locator(".bp_preview_panel_body")).to_contain_text(
+            "Nested inner preview definition."
+        )
         assert any("/bodies/" in u for u in requests), requests
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)

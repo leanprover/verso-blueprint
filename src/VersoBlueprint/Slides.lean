@@ -75,6 +75,7 @@ private def slidesMainWithBlueprintRenderer
     (config : VersoSlides.Config)
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File)
+    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock))
     (doc : Verso.Doc.Part VersoSlides.Slides)
     (quiet : Bool := false) : IO UInt32 := do
   let config := withBlueprintSlideTexPrelude config htmlCache?
@@ -92,7 +93,7 @@ private def slidesMainWithBlueprintRenderer
     errors := pure #[]
     warnings := pure #[]
   }
-  let renderContext := Informal.Graft.RenderContext.ofPreviewData? manifest? htmlCache?
+  let renderContext := Informal.Graft.RenderContext.ofPreviewData? manifest? htmlCache? typedBodies
     (logError := logError)
   let traverseDoc : VersoSlides.TraverseM (Verso.Doc.Part VersoSlides.Slides) :=
     let _ : Verso.Doc.Traverse VersoSlides.Slides VersoSlides.TraverseM :=
@@ -151,7 +152,12 @@ public def slidesMainWithBlueprintPreviews
     path.parent.getD "." / Informal.PreviewManifest.htmlCacheFilename)
   let manifest? ← previewManifest?.mapM Informal.Graft.readBlueprintManifest
   let htmlCache? ← htmlCachePath?.mapM Informal.Graft.readBlueprintHtmlCache
-  let rc ← slidesMainWithBlueprintRenderer config manifest? htmlCache? doc (quiet := quiet)
+  let dataDir? := previewManifest?.map fun path => path.parent.getD "."
+  let typedBodies ← match manifest?, dataDir? with
+    | some manifest, some dataDir =>
+      Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
+    | _, _ => pure {}
+  let rc ← slidesMainWithBlueprintRenderer config manifest? htmlCache? typedBodies doc (quiet := quiet)
   if rc == 0 then
     Informal.PreviewManifest.writeBlueprintRuntimeModules (config.outputDir / "-verso-data")
     writeBlueprintSlidesRuntimeModules config.outputDir
@@ -159,8 +165,8 @@ public def slidesMainWithBlueprintPreviews
       copyBlueprintManifest config.outputDir previewManifest
     if let some previewHtmlCache := htmlCachePath? then
       copyBlueprintHtmlCache config.outputDir previewHtmlCache
-    if let some previewManifest := previewManifest? then
-      copyBlueprintChunkStores config.outputDir (previewManifest.parent.getD ".")
+    if let some dataDir := dataDir? then
+      copyBlueprintChunkStores config.outputDir dataDir
   pure rc
 
 end Informal.Slides

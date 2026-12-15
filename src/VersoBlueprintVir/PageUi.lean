@@ -32,7 +32,7 @@ open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
 structure PageController where
-  bridge : HostBridge
+  typed : TypedPreviews
   tracker : PlacementTracker
   registry : DismissRegistry
   scope : DomScope
@@ -40,14 +40,14 @@ structure PageController where
   relations : RelationPanelController
 
 def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
-  let bridge ← parseHostBridge bridgeObj
+  let typed ← TypedPreviews.create (← parseHostBridge bridgeObj)
   let tracker ← PlacementTracker.create
   let registry ← RuntimeRef.new (#[] : Array (Element × DomM Unit))
   let scope ← DomScope.create
-  let inline? ← mountInlinePreview bridge tracker registry
-  let relations ← mountRelationPanels bridge tracker registry
-  let _ ← bindTemplatePreviewDescriptors bridge tracker registry scope none
-  return { bridge, tracker, registry, scope, inline?, relations }
+  let inline? ← mountInlinePreview typed tracker registry
+  let relations ← mountRelationPanels typed tracker registry
+  let _ ← bindTemplatePreviewDescriptors typed tracker registry scope none
+  return { typed, tracker, registry, scope, inline?, relations }
 
 def PageController.dispose (ctrl : PageController) : DomM Unit := do
   try
@@ -62,15 +62,19 @@ def PageController.dispose (ctrl : PageController) : DomM Unit := do
         ctrl.tracker.dispose
       finally
         ctrl.registry.set #[]
+        ctrl.typed.castStateRef.set none
 
 def PageController.hideAllPopups (ctrl : PageController) (root? : Option Element) : DomM Unit :=
   hidePreviewSurfaces ctrl.tracker ctrl.registry root?
 
 def PageController.refreshTemplates (ctrl : PageController) (root? : Option Element) : DomM Nat :=
-  bindTemplatePreviewDescriptors ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope root?
+  bindTemplatePreviewDescriptors ctrl.typed ctrl.tracker ctrl.registry ctrl.scope root?
 
 def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=
-  createExternalSurface ctrl.bridge ctrl.tracker ctrl.registry ctrl.scope opts
+  createExternalSurface ctrl.typed.bridge ctrl.tracker ctrl.registry ctrl.scope
+    (fun key isCurrent onReact onFallback onDiagnostic =>
+      ctrl.typed.resolve key isCurrent onReact onFallback onDiagnostic (panelKey := "surface"))
+    opts
 
 def PageController.bindAnchoredPopover (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=
   VersoBlueprint.Vir.PageUi.bindAnchoredPopover ctrl.scope opts

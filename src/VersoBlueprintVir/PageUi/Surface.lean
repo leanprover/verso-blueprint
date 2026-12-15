@@ -451,11 +451,18 @@ private def renderSurfaceTitle (titleEl : @& Element) (heading headingHref headi
   setText link heading
   titleEl.replaceChildren (← js#[NodeOrText.ofNode link])
 
+/-- Resolve a preview key to typed content, as `TypedPreviews.resolve` does:
+`(key, isCurrent, onReact node title, onFallback, onDiagnostic html)`. -/
+abbrev PreviewResolver :=
+  String → DomM Bool → (Lean.Vir.React.Node → String → DomM Unit) → DomM Unit →
+    (String → DomM Unit) → DomM Unit
+
 /-- Build an externally callable JS `PreviewSurface` object backed by Lean `DomM` state,
-`PlacementTracker`, `DismissRegistry`, and `DomScope` (used by `graph.mjs` and preview API). -/
+`PlacementTracker`, `DismissRegistry`, and `DomScope` (used by `graph.mjs` and preview API).
+Its `showPreview` renders a preview key with `resolvePreview`. -/
 def createExternalSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (scope : DomScope) (opts : Js.Any) : DomM Js.Any := do
+    (scope : DomScope) (resolvePreview : PreviewResolver) (opts : Js.Any) : DomM Js.Any := do
   let some panel ← jsElementField? opts "panel"
     | return ← jsNull
   let titleSel ← jsStringFieldD opts "titleSelector" ".bp_preview_panel_title"
@@ -494,6 +501,13 @@ def createExternalSurface
   let onHideCb? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
 
   let jsSurf ← Js.Object.empty
+  -- `showPreview` renders typed previews into a React root it owns until the body is
+  -- next cleared or replaced by HTML.
+  let reactRootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
+  let previewTokenRef ← RuntimeRef.new (0 : Nat)
+  let unmountReact : DomM Unit := do
+    if let some root ← reactRootRef.modifyGet fun root => (root, none) then
+      Lean.Vir.React.Root.unmount root
 
   let setSource (src? : Option Element) : DomM Unit := do
     setPreviewEyebrow eyebrow? src? defaultEyebrow
@@ -504,6 +518,8 @@ def createExternalSurface
       setPreviewTitleLabel title src?
 
   let hideContent : DomM Unit := do
+    previewTokenRef.modify (· + 1)
+    unmountReact
     setHidden panel true
     setText title ""
     match clearBodyCb? with
@@ -551,6 +567,7 @@ def createExternalSurface
         tracker.untrack panel
 
   let renderBodyFrom (content : Js.Any) (forceAllowEmpty : Bool) : DomM Bool := do
+    unmountReact
     match renderBodyCb? with
     | some fn =>
       let payloadVal ← match ← jsFieldOpt content "payload" with
@@ -620,6 +637,55 @@ def createExternalSurface
     let _ ← renderBodyFrom content true
     setHidden panel false
 
+  /- Show the preview of `content.previewKey`: its typed content when it has some, else
+  its rendered fragment. `content` carries the `showContent` chrome fields and an
+  optional `onShown()` callback. A later show or hide supersedes a pending one. -/
+  let showPreview (content : Js.Any) : DomM Unit := do
+    let key ← jsStringField content "previewKey"
+    if key.isEmpty then return ()
+    let token ← previewTokenRef.modifyGet fun t => (t + 1, t + 1)
+    let isCurrent : DomM Bool := return (← previewTokenRef.get) == token
+    let onShown? : Option (Js.Function0 Unit) ← jsFnField? content "onShown"
+    let shown : DomM Unit := do if let some fn := onShown? then fn.callVoid
+    let anchorVal ← match ← jsFieldOpt content "anchor" with
+      | some a => pure a
+      | none => jsNull
+    let chrome : DomM Unit := do
+      renderSurfaceTitle title (← jsStringField content "heading")
+        (← jsStringField content "headingHref") (← jsStringField content "headingTitle")
+      setSource ((← jsElementField? content "source") <|> (← Element.fromAny anchorVal))
+    let showHtml (html : String) : DomM Unit := do
+      if !(← isCurrent) || html.isEmpty then return ()
+      chrome
+      let rOpts ← toAny <$> js%{}
+      unmountReact
+      bridge.renderHtmlInto.callVoid body (← jsStr html) rOpts
+      setHidden panel false
+      positionWith anchorVal (← jsNull)
+      shown
+    resolvePreview key isCurrent
+      (fun node _ => do
+        chrome
+        let root ← match ← reactRootRef.get with
+          | some root => pure root
+          | none =>
+            clearChildren body
+            let root ← Lean.Vir.React.Root.createWithPrefix body (← jsStr "vbp-surface-")
+            reactRootRef.set (some root)
+            pure root
+        Lean.Vir.React.Root.render root node
+        setHidden panel false
+        positionWith anchorVal (← jsNull)
+        shown)
+      (bridge.resolvePreviewAsync key
+        (fun res => do
+          if (← jsStringField res "reason") == "semantic-preview-body-missing" then return ()
+          showHtml (← if ← jsBoolField res "ok" then jsStringField res "html"
+            else jsStringField res "diagnosticHtml"))
+        (showHtml (previewMessageHtml "error" "Preview unavailable"
+          "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")))
+      showHtml
+
   let getBehaviorFn ← domFn0 do toAny <$> behaviorToJsObject (← behaviorRef.get)
 
   jsSet jsSurf "panel" panel
@@ -636,6 +702,7 @@ def createExternalSurface
   jsSet jsSurf "hide" (← domFn0Void hideContent)
   jsSet jsSurf "showContent" (← domFn1 fun c => do JsValue.ofBool (← showContent c))
   jsSet jsSurf "replaceBody" (← domFn1Void replaceBody)
+  jsSet jsSurf "showPreview" (← domFn1Void showPreview)
   jsSet jsSurf "position" (← domFn2Void positionWith)
   jsSet jsSurf "pointerWithin" (← domFn1 fun (ev : Js.Any) => do
     if !(← jsIsPresent ev) then return ← JsValue.ofBool false

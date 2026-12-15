@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -43,7 +44,7 @@ private def lookupTemplate (templates : Array (String × String)) (key : String)
   (templates.find? fun (k, _) => k == key).map (·.2)
 
 private structure TemplateCtx where
-  bridge : HostBridge
+  typed : TypedPreviews
   panel : Element
   triggerSelector : String
   keyAttr : String
@@ -102,24 +103,33 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
     | none => ctx.hidePanel
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  ctx.bridge.resolvePreviewAsync lookupKey
-    (fun res => do
-      if (← ctx.reqTokenRef.get) != token then return ()
-      let ok ← jsBoolField res "ok"
-      let html ← if ok then jsStringField res "html" else jsStringField res "diagnosticHtml"
-      if html.isEmpty then
-        ctx.hidePanel
-        return ()
-      let resTitle ← do
-        let entry ← Js.Object.get res (← js#"manifestEntry")
-        if ← jsIsPresent entry then
-          pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-        else
-          pure ""
-      let heading := if resTitle.isEmpty then fallbackTitle else resTitle
+  let isCurrent : DomM Bool := return (← ctx.reqTokenRef.get) == token
+  let showHtml (heading html : String) : DomM Unit := do
+    if !(← isCurrent) then return ()
+    if html.isEmpty then
+      ctx.hidePanel
+      return ()
+    ctx.activeTriggerRef.set (some trigger)
+    let _ ← surface.showContent heading html (some trigger) (some trigger)
+  ctx.typed.resolve lookupKey isCurrent
+    (onReact := fun node title => do
       ctx.activeTriggerRef.set (some trigger)
-      let _ ← surface.showContent heading html (some trigger) (some trigger))
-    (do if (← ctx.reqTokenRef.get) == token then ctx.hidePanel)
+      let heading := if title.isEmpty then fallbackTitle else title
+      let _ ← surface.showReactNode heading node (some trigger) (some trigger))
+    (onDiagnostic := showHtml fallbackTitle)
+    (panelKey := "template")
+    (onFallback := ctx.typed.bridge.resolvePreviewAsync lookupKey
+      (fun res => do
+        let ok ← jsBoolField res "ok"
+        let html ← if ok then jsStringField res "html" else jsStringField res "diagnosticHtml"
+        let resTitle ← do
+          let entry ← Js.Object.get res (← js#"manifestEntry")
+          if ← jsIsPresent entry then
+            pure (Informal.BrowserString.trim (← jsStringField entry "title"))
+          else
+            pure ""
+        showHtml (if resTitle.isEmpty then fallbackTitle else resTitle) html)
+      (do if ← isCurrent then ctx.hidePanel))
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do
@@ -146,8 +156,9 @@ private def TemplateCtx.handlePanelLeave (ctx : TemplateCtx) (ev : Event) : DomM
 
 /-- Bind a single `[data-bp-template-preview-root]` element. -/
 def bindTemplatePreviewRoot
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
     (scope : DomScope) (root : Element) : DomM Bool := do
+  let bridge := typed.bridge
   if (← getAttr root "data-bp-template-preview-vir-bound") == "1" then
     return false
   let templateSelector ← readTemplateAttr root "template-selector" ""
@@ -170,7 +181,7 @@ def bindTemplatePreviewRoot
   let defaultBehavior := PanelBehavior.make mode placement
   let panel ← createPreviewPanel "" panelClass eyebrow closeLabel defaultBehavior.mode defaultBehavior.placement none true
   let ctx : TemplateCtx := {
-    bridge, panel, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
+    typed, panel, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
     activeTriggerRef := ← RuntimeRef.new none
     reqTokenRef := ← RuntimeRef.new 0
     hideTimerRef := ← RuntimeRef.new none
@@ -204,7 +215,7 @@ def bindTemplatePreviewRoot
 
 /-- Bind all `[data-bp-template-preview-root]` descriptors under `root?` (or `document`). -/
 def bindTemplatePreviewDescriptors
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
     (scope : DomScope) (root? : Option Element := none) : DomM Nat := do
   let roots ← match root? with
     | some r => do
@@ -217,7 +228,7 @@ def bindTemplatePreviewDescriptors
       docQuerySelAllArray doc "[data-bp-template-preview-root]"
   let mut count : Nat := 0
   for r in roots do
-    if ← bindTemplatePreviewRoot bridge tracker registry scope r then
+    if ← bindTemplatePreviewRoot typed tracker registry scope r then
       count := count + 1
   return count
 

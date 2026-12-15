@@ -108,6 +108,7 @@ one exists.
 | Filesystem IO | [`UPC-0039 Atomic File Staging, mkdtemp, and O_NOFOLLOW Primitives`](./cards/UPC-0039-atomic-file-staging-and-nofollow-io/README.md) | Lean | medium |
 | HTML fragments | [`UPC-0038 HTML Fragment ID-Scoping Helper`](./cards/UPC-0038-html-fragment-id-scoping-helper/README.md) | Verso | low |
 | Array algorithms | [`UPC-0040 Array Quicksort Permutation Law`](./cards/UPC-0040-array-qsort-perm/README.md) | Lean | medium |
+| VIR data | [`UPC-0042 Native json-safe-v1 Decoding`](./cards/UPC-0042-native-json-safe-decoding/README.md) | lean-vir | medium |
 
 ## Triage Candidates
 

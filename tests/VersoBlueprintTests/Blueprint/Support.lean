@@ -168,4 +168,11 @@ elab "default_formalization_model%" : term =>
   Lean.withOptions (·.erase `verso.blueprint.policies) do
     Lean.Elab.Term.elabTerm (← `(blueprint_render_model%)) none
 
+/-- A preview's body as readers see it: its typed body rendered natively, else its
+rendered fragment. -/
+def previewBodyHtml? (files : Informal.PreviewManifest.Files) (key : String) : IO (Option String) := do
+  match files.manifest.findEntry? key with
+  | some entry => (← Informal.Graft.RenderContext.ofFiles files).bodyHtml? entry
+  | none => pure (files.htmlCache.findHtml? key)
+
 end Verso.VersoBlueprintTests.Blueprint.Support

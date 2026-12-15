@@ -99,7 +99,7 @@ private structure InlineCtx where
   updateTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
-  castStateRef : RuntimeRef (Option VersoBlueprint.Vir.Manual.CastRenderState)
+  typed : TypedPreviews
 
 private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -221,8 +221,8 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
     ctx.bridge.resolvePreviewAsync lookupKey
       (fun res => do showHtml (← readResolvedPreviewHtml res))
       (do if ← isCurrent then ctx.hideChild)
-  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
-    (onReact := fun node => do
+  ctx.typed.resolve lookupKey isCurrent
+    (onReact := fun node _ => do
       let committed ← ctx.stateRef.modifyGet fun s =>
         let (next, ok) := s.commitChildShow token
         (ok, next)
@@ -346,8 +346,8 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     ctx.bridge.resolvePreviewAsync lookupKey
       (fun res => do showHtml (← readResolvedPreviewHtml res))
       (do if ← isCurrent then ctx.hideMain)
-  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
-    (onReact := fun node => do
+  ctx.typed.resolve lookupKey isCurrent
+    (onReact := fun node _ => do
       ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
         if inPanel then
           lockPanelSizeToCurrentRect mainSurface.panel
@@ -438,12 +438,13 @@ structure InlinePreviewController where
   dispose : DomM Unit
 
 def mountInlinePreview
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry) :
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
     DomM (Option InlinePreviewController) := do
   let doc ← Document.current
   let some body := Js.Nullable.toOption (← doc.getBody)
     | return none
   setAttr body "data-bp-inline-preview-bound" "1"
+  let bridge := typed.bridge
 
   let ctx : InlineCtx := {
     bridge
@@ -456,7 +457,7 @@ def mountInlinePreview
     updateTimerRef := ← RuntimeRef.new none
     mainSurfaceRef := ← RuntimeRef.new none
     childSurfaceRef := ← RuntimeRef.new none
-    castStateRef := ← RuntimeRef.new none
+    typed
   }
 
   let mainPanelEl ← getOrCreateInlinePanel "bp-inline-preview-panel" "bp_inline_preview_panel"
@@ -512,7 +513,6 @@ def mountInlinePreview
     try
       ctx.hideMain
     finally
-      ctx.castStateRef.set none
       scope.dispose
 
   return some {

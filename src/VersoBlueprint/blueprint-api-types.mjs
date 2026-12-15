@@ -416,7 +416,7 @@
  *
  * @typedef {Object} BlueprintHtmlCacheEntry
  * @property {string} key Canonical cache key.
- * @property {string} html Rendered HTML fragment.
+ * @property {string} [html] Rendered HTML fragment. Absent for prose with a typed body (`BlueprintManifestEntry.typedBody`), whose record exists only for its `codeOverrides`.
  * @property {string[][]} [codeOverrides] Two-item `[codeKey, html]` pairs for panels that differ from their canonical fragments.
  */
 

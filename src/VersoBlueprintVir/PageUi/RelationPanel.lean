@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -134,7 +135,7 @@ private structure RelationView where
   headingBadges? : Option Element
 
 private structure RelationCtx where
-  bridge : HostBridge
+  typed : TypedPreviews
   tracker : PlacementTracker
   registry : DismissRegistry
   panelCounterRef : RuntimeRef Nat
@@ -257,10 +258,20 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   if row.previewKey.isEmpty then
     if let some cb := onSettled? then cb
     return ()
-  ctx.bridge.resolvePreviewAsync row.previewKey
+  let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
+  let settled : DomM Unit := do if let some cb := onSettled? then cb
+  ctx.typed.resolve row.previewKey isCurrent
+    (onReact := fun node title =>
+      v.surface.replaceBodyReact (if title.isEmpty then row.title else title) node)
+    (onCommitted := settled)
+    (onDiagnostic := fun html => do
+      v.surface.replaceBody row.title html none (updateSource := false) (some (toAny noHydrateOpts))
+      settled)
+    (panelKey := "relation")
+    (onFallback := ctx.typed.bridge.resolvePreviewAsync row.previewKey
     (fun res => do
-      if !(← ctx.stateRef.get).shouldRenderRow token then
-        if let some cb := onSettled? then cb
+      if !(← isCurrent) then
+        settled
         return ()
       let ok ← jsBoolField res "ok"
       let resultTitle ← do
@@ -282,13 +293,13 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
           else if !diag.isEmpty then diag
           else relationDiagnosticHtml ""
         v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
-      if let some cb := onSettled? then cb)
+      settled)
     (do
       if (← ctx.stateRef.get).shouldRenderRow token then
         v.surface.replaceBody row.title
           (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
           none (updateSource := false) (some (toAny noHydrateOpts))
-      if let some cb := onSettled? then cb)
+      settled))
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
   let rows ← readRelationEntries ctx.wrap
@@ -340,9 +351,9 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let _ ← bodyEl.appendChild preview
 
   let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
-  ctx.bridge.hydrate.callVoid panel (toAny hydrateOpts)
+  ctx.typed.bridge.hydrate.callVoid panel (toAny hydrateOpts)
 
-  let some surface ← createPreviewSurface ctx.bridge ctx.tracker ctx.registry panel
+  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry panel
       (titleSelector := ".bp_relation_preview_title")
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
@@ -430,7 +441,7 @@ private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM 
         RelationCtx.focusPopup v
 
 private def createRelationInstance
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
     (panelCounterRef : RuntimeRef Nat) (wrap chip : Element) : DomM RelationCtx := do
   let rawMode ← getAttr wrap "data-bp-preview-mode"
   let configuredMode := if rawMode == "hover" then "hover" else "pinned"
@@ -442,7 +453,7 @@ private def createRelationInstance
   let viewScope ← DomScope.create
   let openScope ← DomScope.create
   return {
-    bridge, tracker, registry, panelCounterRef, wrap, chip
+    typed, tracker, registry, panelCounterRef, wrap, chip
     configuredMode, inSlide, loadingHtml
     stateRef, viewRef, hideTimerRef, viewScope, openScope
   }
@@ -451,7 +462,7 @@ structure RelationPanelController where
   dispose : DomM Unit
 
 def mountRelationPanels
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry) :
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
     DomM RelationPanelController := do
   let doc ← Document.current
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
@@ -462,7 +473,7 @@ def mountRelationPanels
       if ← Js.strictEqual inst.wrap wrap then
         return inst
     setAttr wrap "data-bp-bound" "1"
-    let inst ← createRelationInstance bridge tracker registry panelCounterRef wrap chip
+    let inst ← createRelationInstance typed tracker registry panelCounterRef wrap chip
     instancesRef.modify (·.push inst)
     return inst
 

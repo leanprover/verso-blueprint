@@ -146,7 +146,7 @@ private def sampleEmptyRelationManifest : ManifestFile := withNodeRows {
 
 private def sampleEmptyRelationCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:relation_source:statement", html := "<div>relation source</div>" }
+    { key := "informal:relation_source:statement", html? := some "<div>relation source</div>" }
   ]
 }
 
@@ -186,8 +186,8 @@ private def sampleGroupManifest : ManifestFile := withNodeRows {
 
 private def sampleGroupCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:group_member:statement", html := "<div>group member</div>" },
-    { key := "informal:group_peer:statement", html := "<div>group peer</div>" }
+    { key := "informal:group_member:statement", html? := some "<div>group member</div>" },
+    { key := "informal:group_peer:statement", html? := some "<div>group peer</div>" }
   ]
 }
 
@@ -206,7 +206,7 @@ private def sampleExternalGroupManifest : ManifestFile := withNodeRows {
 
 private def sampleExternalGroupCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:group_peer:statement", html := "<div>group peer</div>" }
+    { key := "informal:group_peer:statement", html? := some "<div>group peer</div>" }
   ]
 }
 
@@ -243,8 +243,8 @@ private def sampleCacheOnlyRelationManifest : ManifestFile := withNodeRows {
 
 private def sampleCacheOnlyRelationCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:relation_source:statement", html := "<div>relation source</div>" },
-    { key := "informal:cache_only_relation:statement", html := "<div>cache only</div>" }
+    { key := "informal:relation_source:statement", html? := some "<div>relation source</div>" },
+    { key := "informal:cache_only_relation:statement", html? := some "<div>cache only</div>" }
   ]
 }
 
@@ -281,7 +281,7 @@ private def sampleGraphReferenceManifest : ManifestFile := withNodeRows {
 
 private def sampleGraphReferenceCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:cache_only_graph:statement", html := "<div>cache only graph</div>" }
+    { key := "informal:cache_only_graph:statement", html? := some "<div>cache only graph</div>" }
   ]
 }
 
@@ -380,18 +380,18 @@ private def sampleUnfinalizedReferenceManifest : ManifestFile := withNodeRows {
 
 private def sampleUnfinalizedReferenceCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:reference_source:statement", html := "<div>reference source</div>" },
-    { key := "informal:valid_target:statement", html := "<div>valid target</div>" },
-    { key := "informal:cache_only_target:statement", html := "<div>cache only target</div>" },
-    { key := "lean:Valid", html := "<pre>Valid</pre>" }
+    { key := "informal:reference_source:statement", html? := some "<div>reference source</div>" },
+    { key := "informal:valid_target:statement", html? := some "<div>valid target</div>" },
+    { key := "informal:cache_only_target:statement", html? := some "<div>cache only target</div>" },
+    { key := "lean:Valid", html? := some "<pre>Valid</pre>" }
   ]
 }
 
 private def sampleCache : HtmlCacheFile := {
   entries := #[
-    { key := "informal:addition_spec:statement", html := "<div>addition spec</div>" },
-    { key := "informal:addition_assoc:statement", html := "<div>addition assoc</div>" },
-    { key := "lean:Nat.add_assoc", html := "<pre>Nat.add_assoc</pre>" }
+    { key := "informal:addition_spec:statement", html? := some "<div>addition spec</div>" },
+    { key := "informal:addition_assoc:statement", html? := some "<div>addition assoc</div>" },
+    { key := "lean:Nat.add_assoc", html? := some "<pre>Nat.add_assoc</pre>" }
   ]
 }
 
@@ -813,7 +813,7 @@ private def graphNodePreviewKeys
   for body in blankBodies do
     let cache : HtmlCacheFile := { sampleUnfinalizedReferenceCache with
       entries := sampleUnfinalizedReferenceCache.entries.map fun entry =>
-        if entry.key == target then { entry with html := body } else entry }
+        if entry.key == target then { entry with html? := some body } else entry }
     let artifacts := persistedFiles sampleUnfinalizedReferenceManifest cache
     let index := Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts
     unless !index.resolves target do
@@ -826,13 +826,13 @@ private def graphNodePreviewKeys
       | throw <| IO.userError "Reference filtering removed semantic source data"
     unless source.uses.all (fun entry => entry.previewKey.map (·.value) != some target) do
       throw <| IO.userError "Reference filtering retained a blank body's preview key"
-  let orphan := persistedFiles {} { entries := #[{ key := "orphan", html := " " }] }
+  let orphan := persistedFiles {} { entries := #[{ key := "orphan", html? := some " " }] }
   unless (VersoBlueprint.Vbp.checkGeneratedData orphan).contains
       "empty HTML cache body for key orphan" do
     throw <| IO.userError "Audit ignored an unreferenced blank cache body"
   for body in #["<span></span>", " body ", String.singleton (Char.ofNat 0x200B)] do
     let artifacts := persistedFiles sampleUnfinalizedReferenceManifest
-      { entries := #[{ key := target, html := body }] }
+      { entries := #[{ key := target, html? := some body }] }
     unless (Informal.PreviewManifest.PreviewArtifactIndex.ofPersistedFiles artifacts).resolves target do
       throw <| IO.userError "Blank-body check rejected a nonblank fragment"
 
@@ -1455,7 +1455,7 @@ private def queryExamples : List (String × List String) := [
   let entry : Informal.PreviewManifest.Entry := {
     key, targetKind := .block, label := label "code_shell", facet := .statement
     title := "Code shell", codeOnlyPreview := true }
-  let cache : HtmlCacheFile := { entries := #[{ key, html := "<span></span>" }] }
+  let cache : HtmlCacheFile := { entries := #[{ key, html? := some "<span></span>" }] }
   let check (keys : Array String) := VersoBlueprint.Vbp.checkGeneratedData <|
     persistedFiles (withNodeRows { previews := #[{ entry with leanCodePreviewKeys := keys }] }) cache
   (check #[]).isEmpty &&
@@ -1485,7 +1485,7 @@ private def queryExamples : List (String × List String) := [
       err.contains "missing manifest entry for uses of informal:relation_source:statement relation cache_only_relation" &&
         err.contains "informal:cache_only_relation:statement") &&
       !errors.any (fun err =>
-        err.contains "missing HTML cache entry" &&
+        err.contains "missing preview body" &&
           err.contains "informal:cache_only_relation:statement")
 
 /-- info: true -/
@@ -1495,13 +1495,13 @@ private def queryExamples : List (String × List String) := [
     let errors := VersoBlueprint.Vbp.checkGeneratedData <|
       persistedFiles sampleGraphReferenceManifest sampleGraphReferenceCache
     errors.any (fun err =>
-      err.contains "missing HTML cache entry for graph graph-fixture node semantic_graph_target" &&
+      err.contains "missing preview body for graph graph-fixture node semantic_graph_target" &&
         err.contains (Informal.PreviewManifest.externalMarkupEntryKey (label "semantic_graph_target"))) &&
     errors.any (fun err =>
         err.contains "missing manifest entry for graph graph-fixture node cache_only_graph" &&
           err.contains "informal:cache_only_graph:statement") &&
       !errors.any (fun err =>
-        err.contains "missing HTML cache entry for graph graph-fixture node cache_only_graph" &&
+        err.contains "missing preview body for graph graph-fixture node cache_only_graph" &&
           err.contains "informal:cache_only_graph:statement")
 
 /-- info: true -/
@@ -1512,7 +1512,7 @@ private def queryExamples : List (String × List String) := [
     let cacheEntry := sampleCache.entries[0]!
     -- Even byte-identical duplicates violate the unique-key artifact contract.
     let manifestCopies := #[entry, { entry with title := "conflicting title" }]
-    let cacheCopies := #[cacheEntry, { cacheEntry with html := "<p>conflicting body</p>" }]
+    let cacheCopies := #[cacheEntry, { cacheEntry with html? := some "<p>conflicting body</p>" }]
     manifestCopies.all (fun copy =>
       VersoBlueprint.Vbp.checkGeneratedData (persistedFiles
         { sampleManifest with previews := sampleManifest.previews.push copy } sampleCache) ==
@@ -1530,7 +1530,7 @@ private def queryExamples : List (String × List String) := [
     let cacheEntry := sampleCache.entries[0]!
     let errors := VersoBlueprint.Vbp.checkGeneratedData (persistedFiles
       { sampleManifest with previews := sampleManifest.previews.push entry }
-      { sampleCache with entries := sampleCache.entries.push { cacheEntry with html := " " } })
+      { sampleCache with entries := sampleCache.entries.push { cacheEntry with html? := some " " } })
     errors.contains s!"duplicate manifest preview key: {entry.key}" &&
       errors.contains s!"duplicate HTML cache key: {cacheEntry.key}" &&
       errors.contains s!"empty HTML cache body for key {cacheEntry.key}"

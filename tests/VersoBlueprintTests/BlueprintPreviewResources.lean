@@ -273,7 +273,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
           hasSubstr page s!"<a href=\"{href}\" title=\"resource_missing\">{reference.title}</a>" &&
           hasSubstr page "resource_omitted" do
         throw <| IO.userError "Unavailable previews changed link text, titles, or omitted-node fallback"
-      let some cached := files.htmlCache.findHtml? availableKey
+      let some cached := (← previewBodyHtml? files availableKey)
         | throw <| IO.userError "Missing statement resource"
       unless !(hasSubstr cached s!"data-bp-preview-key=\"{missingKey}\"") &&
           !(hasSubstr cached s!"data-bp-preview-key=\"{markupKey}\"") &&
@@ -281,7 +281,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
           hasSubstr cached s!"<a href=\"{href}\" title=\"resource_missing\">Nested unavailable target</a>" do
         throw <| IO.userError "Cached references changed links or retained unavailable previews"
       for entry in files.htmlCache.entries do
-        unless !(hasSubstr entry.html "verso-blueprint-preview-choice") do
+        unless !(entry.html?.any (hasSubstr · "verso-blueprint-preview-choice")) do
           throw <| IO.userError "Deferred render marker leaked into a serialized resource"
       for doc in files.htmlCache.hoverDocs do
         unless !(hasSubstr doc.html "verso-blueprint-preview-choice") do
@@ -353,7 +353,7 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
       unless missingRows >= 4 && missingBadges >= 3 do
         throw <| IO.userError s!"Missing uses/used-by/group rows or badges: {missingRows}/{missingBadges}"
       unless (files.manifest.findEntry? missingKey).isNone &&
-          (files.htmlCache.findHtml? missingKey).isNone do
+          (← previewBodyHtml? files missingKey).isNone do
         throw <| IO.userError "Blank resource unexpectedly acquired a manifest or cache body"
       seen.set true
     let generate := fun config => IO.FS.withIsolatedStreams <|
@@ -511,7 +511,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
       node.previewKey == PreviewKey.ofString? proofKey) &&
       graph.variants.any (·.previewKeyByNodeId.contains (Graph.graphNodeSvgId label, proofKey)) do
     throw <| IO.userError "Prepared graph and variants did not select the available proof"
-  let some embedded := files.htmlCache.findHtml? (PreviewCache.statementKey `embedded_graph_body)
+  let some embedded := (← previewBodyHtml? files (PreviewCache.statementKey `embedded_graph_body))
     | throw <| IO.userError "Missing theorem preview whose body is an embedded graph"
   let some afterTag := (embedded.splitOn "class=\"bp-graph-data\">")[1]?
     | throw <| IO.userError "The theorem preview did not resolve the deferred graph"
@@ -528,7 +528,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     unless source.uses.any (fun relation =>
         relation.label == target && relation.previewKey == PreviewKey.ofString? key) do
       throw <| IO.userError s!"Persisted relation did not select {key}"
-  let some cached := files.htmlCache.findHtml? sourceKey | throw <| IO.userError "Missing cached relation source"
+  let some cached := (← previewBodyHtml? files sourceKey) | throw <| IO.userError "Missing cached relation source"
   unless hasSubstr cached s!"data-bp-preview-key=\"{proofKey}\"" &&
       hasSubstr cached s!"data-bp-preview-key=\"{codeKey}\"" &&
       !hasSubstr cached s!"data-bp-preview-key=\"{statementKey}\"" do
@@ -548,9 +548,9 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     title := "Inert code-only body", codeOnlyPreview := true, defaultPreview := true }
   let files : PreviewManifest.PersistedFiles := {
     manifest := { previews := #[entry] }
-    htmlCache := { entries := #[{ key, html := "<span></span>" }] } }
+    htmlCache := { entries := #[{ key, html? := some "<span></span>" }] } }
   let index := PreviewManifest.PreviewArtifactIndex.ofPersistedFiles files
-  unless index.hasCacheKey key && !index.resolves key &&
+  unless index.hasBody key && !index.resolves key &&
       (VersoBlueprint.Vbp.checkGeneratedData files).any (fun error => hasSubstr error "no usable Lean fragments") do
     throw <| IO.userError "An inert code-only body alone satisfied standalone preview validation"
   let withoutDefault := { files with manifest := { previews := #[{ entry with defaultPreview := false }] } }

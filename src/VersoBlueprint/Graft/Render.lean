@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Verso.Output.Html
 import VersoBlueprint.Html
 import VersoBlueprint.Graft.Node
+import VersoBlueprint.PreviewBody
 import VersoBlueprint.PreviewManifest
 import VersoBlueprint.PreviewManifest.BlockRender
 
@@ -33,6 +34,10 @@ def withFacetExternalChecks (facts : Informal.BlockCodeData)
 public structure RenderContext where
   manifestIndex? : Option Informal.PreviewManifest.Index := none
   htmlCacheIndex : Informal.PreviewManifest.HtmlCache.Index := {}
+  /-- Typed prose bodies by preview key, as `PreviewBody.readBodies` reads them. -/
+  typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {}
+  /-- Whether the generating site has a project TeX prelude. -/
+  hasTexPrelude : Bool := false
   logError : String → IO Unit := fun _ => pure ()
 
 namespace RenderContext
@@ -40,13 +45,47 @@ namespace RenderContext
 public def ofPreviewData?
     (manifest? : Option Informal.PreviewManifest.File)
     (htmlCache? : Option Informal.PreviewManifest.HtmlCache.File := none)
+    (typedBodies : Std.HashMap String (Array Informal.PreviewSource.ManualBlock) := {})
     (logError : String → IO Unit := fun _ => pure ()) : RenderContext :=
   let htmlCache := htmlCache?.getD {}
   {
     manifestIndex? := manifest?.map (·.index)
     htmlCacheIndex := htmlCache.index
+    typedBodies
+    hasTexPrelude := manifest?.any (!·.texPrelude.trimAscii.isEmpty)
     logError
   }
+
+/-- The context of a generated site's data directory: its manifest, HTML cache and the
+typed bodies the manifest locates. -/
+public def ofDataDirectory (dataDir : System.FilePath)
+    (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext := do
+  let manifest ← Informal.PreviewManifest.readFile (dataDir / Informal.PreviewManifest.manifestFilename)
+  let htmlCache ← Informal.PreviewManifest.HtmlCache.readFile
+    (dataDir / Informal.PreviewManifest.htmlCacheFilename)
+  let typedBodies ← Informal.PreviewBody.readBodies dataDir (manifest.previews.filterMap (·.typedBody))
+  return ofPreviewData? manifest htmlCache typedBodies logError
+
+/-- The context of preview data generated in this process, optionally with a replaced
+manifest or HTML cache. -/
+public def ofFiles (files : Informal.PreviewManifest.Files)
+    (manifest : Informal.PreviewManifest.File := files.manifest)
+    (htmlCache : Informal.PreviewManifest.HtmlCache.File := files.htmlCache)
+    (logError : String → IO Unit := fun _ => pure ()) : IO RenderContext := do
+  let mut typedBodies := {}
+  for chunk in files.bodyChunks do
+    let json ← IO.ofExcept (Lean.Json.parse chunk.json)
+    for (key, blocks) in (← IO.ofExcept (Informal.PreviewBody.readChunk json)).records do
+      typedBodies := typedBodies.insert key blocks
+  return ofPreviewData? manifest htmlCache typedBodies logError
+
+/-- An entry's prose or rendered body as HTML: its typed body rendered natively, else
+its rendered fragment. -/
+public def bodyHtml? (ctx : RenderContext) (entry : Informal.PreviewManifest.Entry) :
+    IO (Option String) := do
+  if entry.typedBody.isNone then return ctx.htmlCacheIndex.findHtml? entry.key
+  let some blocks := ctx.typedBodies[entry.key]? | return none
+  return some (← Informal.PreviewBody.renderHtml blocks ctx.hasTexPrelude).render
 
 private structure ContentDiagnostic where
   title : String
@@ -79,7 +118,7 @@ private def resolveRenderedContent
     (entry : Informal.PreviewManifest.Entry) :
     IO (Except ContentDiagnostic Informal.PreviewManifest.BlockRender.RenderedContent) := do
   let bodyHtml ←
-    match ctx.htmlCacheIndex.findHtml? entry.key with
+    match ← ctx.bodyHtml? entry with
     | none =>
         ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
         return .error {

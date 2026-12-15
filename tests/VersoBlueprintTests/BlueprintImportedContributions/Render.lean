@@ -23,8 +23,8 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let files ← buildManualPreviewDataFiles manualImpls splitDoc
   let some statement := files.manifest.findEntry? "key_theorem--statement" | return false
   let some proof := files.manifest.findEntry? "key_theorem--proof" | return false
-  let some statementHtml := files.htmlCache.findHtml? statement.key | return false
-  let some proofHtml := files.htmlCache.findHtml? proof.key | return false
+  let some statementHtml := (← previewBodyHtml? files statement.key) | return false
+  let some proofHtml := (← previewBodyHtml? files proof.key) | return false
   return statement.statementUses == #[{ label := `statement_dep }] &&
     proof.proofUses == #[{ label := `proof_dep, intent := .technical }] &&
     hasSubstr statementHtml "A statement declared in this module." &&

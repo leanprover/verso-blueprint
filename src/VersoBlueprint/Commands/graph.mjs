@@ -325,23 +325,20 @@ function attachPreviewHandlers(previewUtils, graphBlock, graphContainer, preview
     previewController.hide();
     return;
   }
-  const show = async function (label, anchorNode) {
-    const requestToken = ++graphState.previewRequestToken;
+  // The surface chooses the preview's typed content or rendered fragment, and drops
+  // a request that a later show or hide supersedes.
+  const show = function (label, anchorNode) {
     const nodeId = anchorNode instanceof Element ? graphNodeId(anchorNode) : "";
     const previewKey = nodeId ? (previewKeys.get(nodeId) || "") : "";
     if (!previewKey) return;
-    const resolved = await previewUtils.resolvePreviewHtml(previewKey);
-    if (resolved && resolved.reason === "semantic-preview-body-missing") return;
-    const html = resolved.html || "";
-    if (requestToken !== graphState.previewRequestToken) return;
-    if (!html) return;
-    graphState.previewActiveNode = anchorNode instanceof Element ? anchorNode : null;
-    previewController.showContent({
+    const anchor = anchorNode instanceof Element ? anchorNode : null;
+    previewController.showPreview({
+      previewKey,
       heading: graphPreviewHeading(graphState.graphData, label, previewKey),
-      headingHref: graphPreviewHref(graphState.graphData, graphState.previewActiveNode, label, previewKey),
+      headingHref: graphPreviewHref(graphState.graphData, anchor, label, previewKey),
       headingTitle: graphPreviewLinkTitle(graphState.graphData, label, previewKey),
-      html: html,
-      anchor: graphState.previewActiveNode
+      anchor,
+      onShown: function () { graphState.previewActiveNode = anchor; }
     });
   };
   const canPreviewNode = function (node) {
@@ -600,7 +597,6 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
           placement: previewPanelBehavior.placement
         },
         onHide: function () {
-          graphState.previewRequestToken += 1;
           graphState.previewActiveNode = null;
         }
       });

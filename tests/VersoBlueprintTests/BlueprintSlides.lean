@@ -101,7 +101,7 @@ private def manifestCodeEntry (key : String) : Informal.PreviewManifest.Entry wh
 
 private def htmlCacheEntry (key html : String) : Informal.PreviewManifest.HtmlCache.Entry where
   key := key
-  html := html
+  html? := some html
 
 private def manifestBlockEntry (key : String) (codeKeys : Array String) :
     Informal.PreviewManifest.Entry where
@@ -133,13 +133,8 @@ private def buildPreviewDataFor
 private def writeSlidesPreviewDataFiles
     (root : System.FilePath)
     (files : Informal.PreviewManifest.Files) : IO System.FilePath := do
-  let manifestPath := root / Informal.PreviewManifest.manifestFilename
-  let htmlCachePath := root / Informal.PreviewManifest.htmlCacheFilename
-  if !(← root.pathExists) then
-    IO.FS.createDirAll root
-  IO.FS.writeFile manifestPath (Lean.toJson files.manifest).compress
-  IO.FS.writeFile htmlCachePath (Lean.toJson files.htmlCache).compress
-  pure manifestPath
+  files.writeTo root
+  pure (root / Informal.PreviewManifest.manifestFilename)
 
 /-- info: true -/
 #guard_msgs in
@@ -291,7 +286,7 @@ private def writeSlidesPreviewDataFiles
     let codeKey := Informal.TraversalIndex.LeanCodePreviews.lookupKey `Nat.add
     let some blockEntry := file.previews.find? (fun entry => entry.key == blockKey)
       | return false
-    let some blockHtml := cache.findHtml? blockKey
+    let some blockHtml := (← previewBodyHtml? files blockKey)
       | return false
     let some codeHtml := cache.findHtml? codeKey
       | return false
@@ -359,7 +354,7 @@ private def writeSlidesPreviewDataFiles
   show IO Bool from do
     let files ← buildPreviewDataFor leanCodeLinkPreviewDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:code.preview")
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "def:code.preview" key)
     let rendered := renderedHtml.render
@@ -378,7 +373,7 @@ private def writeSlidesPreviewDataFiles
   show IO Bool from do
     let files ← buildPreviewDataFor slideMetadataPanelDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "def:slide.meta.panel")
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "def:slide.meta.panel" key)
     let rendered := renderedHtml.render
@@ -399,7 +394,7 @@ private def writeSlidesPreviewDataFiles
   show IO Bool from do
     let files ← buildPreviewDataFor slideRelationStatusDoc
     let key := Informal.PreviewCache.statementKey (Lean.Name.mkSimple "thm:slide.status.user")
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "thm:slide.status.user" key)
     let rendered := renderedHtml.render
@@ -450,7 +445,7 @@ private def writeSlidesPreviewDataFiles
         entry.usedBy.size == 1 &&
           related.dependencies.any (·.facet == .statement)
       | none => false
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some file) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files (manifest := file)
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "def:group.target" key)
     let rendered := renderedHtml.render
@@ -486,7 +481,7 @@ private def writeSlidesPreviewDataFiles
       match file.groupForEntry? entry with
       | some group => !group.declared && group.entries.size == 1
       | none => false
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some file) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files (manifest := file)
     let renderedHtml ← Informal.Slides.renderBlueprintSlideNode ctx
       (blueprintNode "def:group.missing.target" key)
     let rendered := renderedHtml.render
@@ -573,11 +568,9 @@ private def writeSlidesPreviewDataFiles
     let customPrelude := "\\def\\slidemacro{SlideRendered}</script><script>"
     let root ← freshSlidesSmokeRoot
     let outDir := root / "slides-tex-prelude"
-    let manifestPath := root / Informal.PreviewManifest.manifestFilename
-    let htmlCachePath := root / Informal.PreviewManifest.htmlCacheFilename
-    IO.FS.createDirAll root
-    IO.FS.writeFile manifestPath (Lean.toJson files.manifest).compress
-    IO.FS.writeFile htmlCachePath (Lean.toJson { files.htmlCache with texPrelude := customPrelude }).compress
+    let manifestPath ← writeSlidesPreviewDataFiles root files
+    IO.FS.writeFile (root / Informal.PreviewManifest.htmlCacheFilename)
+      (Lean.toJson { files.htmlCache with texPrelude := customPrelude }).compress
     let rc ← Informal.Slides.slidesMainWithBlueprintPreviews
       { outputDir := outDir }
       (previewManifest? := some manifestPath)

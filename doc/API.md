@@ -28,11 +28,12 @@ The generator writes private data under `-verso-data/`.
   associations, a shared group catalog, ownership, tags, priority, effort,
   status metadata, display metadata, and the folding policy needed by reusable
   block renderers.
+- `bodies/` holds typed prose bodies, located by each entry's `typedBody`.
 - `blueprint-html-cache.json` contains rendered body fragments keyed by
-  preview keys for entries that have generated preview bodies. Some semantic
-  entries, such as source-backed external markup generated with
-  `--external-markup-render none`, intentionally have no cache fragment. The
-  cache is presentation data; do not parse it to rediscover graph topology,
+  preview keys for entries that have generated preview bodies and no typed
+  body. Some semantic entries, such as source-backed external markup generated
+  with `--external-markup-render none`, intentionally have no cache fragment.
+  The cache is presentation data; do not parse it to rediscover graph topology,
   labels, statuses, or dependency relationships.
 
 The cache also carries the Verso hover payloads referenced by those
@@ -50,8 +51,9 @@ In practice:
   `entry.sourceLocation` when a client needs the source file/range that
   produced the manifest entry; source location is an explicit result object
   with `{ ok, location, error }`, not an optional field
-- use the HTML cache when you already know a preview key and want the rendered
-  statement/proof/code fragment
+- use `Graft.RenderContext.bodyHtml?` when you already know a preview entry and
+  want its rendered statement or proof body, and the HTML cache for its code
+  fragments
 - keep the manifest and cache from the same generated site; keys are shared,
   but the rendered HTML is not a portable semantic source
 
@@ -520,7 +522,9 @@ HTML cache entry keys are audit errors, even when their payloads agree. Matching
 keys across the two files are expected and are not duplicates.
 A cache key with an empty or whitespace-only body is unavailable and receives an
 audit diagnostic even if nothing references it. Blank detection agrees with the
-browser's `String.trim()` contract, including Unicode whitespace.
+browser's `String.trim()` contract, including Unicode whitespace. A preview with
+a typed body must have no cache body. Its cache record, if any, must carry
+`codeOverrides`.
 
 Source-provenance data also lives in the manifest. Declared source documents
 are exported as `sourceDocuments`. Each manifest entry carries a `sources` array
@@ -661,11 +665,16 @@ references are `Informal.Inline.resolvedReference` extensions, whose data
 carries the label, the link and the preview trigger attributes of the native
 HTML. Citations and resolved Verso section references are ordinary links. Prose
 with any other extension has no typed body and keeps its rendered fragment.
-Inline main and child popups choose once: declaration rows, then the typed
-body, then the rendered fragment. A typed body that cannot load shows a preview
-diagnostic, not the HTML cache. Relation and template previews still read
-rendered fragments. Generated data is private to one VBP version: readers trust
-it and do not repair it.
+Prose with a typed body has no rendered fragment. Its HTML cache record, if it
+has one, holds only the `codeOverrides` of its code panels. Every preview surface
+chooses once: declaration rows, then the typed body, then the rendered fragment.
+These are inline main and child popups, relation and template previews, and
+surfaces shown with `surface.showPreview({previewKey, ...})`, such as the graph
+panel. A typed body that cannot load shows a preview diagnostic, not the HTML
+cache. Native readers (grafts and Slides) render typed bodies with
+`Graft.RenderContext.bodyHtml?`, from the context of `ofDataDirectory` for a
+written site or `ofFiles` for data generated in the same process. Generated data
+is private to one VBP version: readers trust it and do not repair it.
 
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
@@ -766,7 +775,8 @@ fragment; TeX falls back to escaped source. `.source` always emits escaped
 source; `.none` keeps
 external-markup entries semantic-only with no generated HTML-cache fragment.
 Relation, graph, and Lean-code preview references are serialized only when the
-referenced preview key resolves through both the manifest and HTML cache.
+referenced preview key has a manifest entry and a body: typed prose or an HTML
+cache fragment.
 Plain/direct renderers without prepared resource data may still start from
 traversal preview candidates; browser
 preview APIs report semantic-only missing bodies as
@@ -1055,13 +1065,12 @@ classes and diagnostics while reusing the same manifest/cache content:
 import VersoBlueprint.Graft
 
 def renderAuditNode
-    (manifest : Informal.PreviewManifest.File)
-    (htmlCache : Informal.PreviewManifest.HtmlCache.File)
+    (dataDir : System.FilePath)
     (label : String) : IO Verso.Output.Html := do
   let node :=
     ({ label := label, compact := true, showHeader := false } :
       Informal.Graft.BlueprintNodeConfig).toNode
-  let ctx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some htmlCache)
+  let ctx ← Informal.Graft.RenderContext.ofDataDirectory dataDir
   Informal.Graft.renderNodeFromManifestCache
     {
       blockRenderConfig := {
@@ -1075,8 +1084,9 @@ def renderAuditNode
     node
 ```
 
-Use `PreviewManifest.File.findEntry?` and
-`PreviewManifest.HtmlCache.File.findHtml?` when you need direct lookup. For
+Use `PreviewManifest.File.findEntry?` and `RenderContext.bodyHtml?` when you
+need direct lookup. `PreviewManifest.HtmlCache.File.findHtml?` finds only
+rendered fragments, so it misses prose with a typed body. For
 client-facing node lists, use `PreviewManifest.File.nodes` or `vbp query labels`.
 `nodeEntries` and `findPrimaryQueryableEntry?` select existing display resources.
 A bodyless occurrence has a node row even when it supplies no preview resource. Code
@@ -1094,6 +1104,9 @@ renderers should walk `leanCodePreviewKeys` in order, require the matching
 canonical fragments and substitute any override from the selected block.
 Keep the cache's hover table with its fragments. A missing snippet chunk
 does not prevent rendering the complete cached group.
+
+`PreviewManifest.Files.writeTo` writes generated data into a data directory,
+with the chunk stores its locators name.
 
 `renderNodeFromManifestCache` has three diagnostic branches that custom
 interfaces can keep or override with `ManifestRenderConfig.renderMissingNode`:

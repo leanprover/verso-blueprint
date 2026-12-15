@@ -153,7 +153,7 @@ class PreviewRuntimeTests(unittest.TestCase):
         self.assertIn("function renderBlueprintMath(root, options)", hydration)
         self.assertIn("function registerPreviewHydrator(name, fn)", hydration)
         self.assertIn("function setTemplatePreviewDescriptorBinder(fn)", hydration)
-        self.assertIn("async function resolvePreviewHtml(previewKey, dataApi)", render)
+        self.assertIn("async function resolveBlueprintPreview(previewKey, dataApi)", render)
         self.assertIn("export function startPageUi(preview)", page_ui_vir)
         self.assertIn("export function createPreviewSurfaceViaVir(options)", page_ui_vir)
         self.assertIn("export function bindAnchoredPopoverViaVir(options)", page_ui_vir)

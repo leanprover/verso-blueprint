@@ -507,13 +507,13 @@ def readPersistedGeneratedData (site : FilePath) : IO PersistedGeneratedData := 
   let htmlCache ← readHtmlCacheForSite site
   pure { manifest, htmlCache }
 
-private def pushMissingCacheKey
+private def pushMissingBody
     (index : PreviewArtifactIndex) (errors : Array String) (context key : String) :
     Array String :=
-  if index.hasCacheKey key then
+  if index.hasBody key then
     errors
   else
-    errors.push s!"missing HTML cache entry for {context}: {key}"
+    errors.push s!"missing preview body for {context}: {key}"
 
 private def pushMissingManifestKey
     (index : PreviewArtifactIndex) (errors : Array String) (context key : String) :
@@ -527,8 +527,8 @@ private def checkPreviewReference
     (index : PreviewArtifactIndex) (context key : String) (errors : Array String) :
     Array String :=
   let errors := pushMissingManifestKey index errors context key
-  let errors := pushMissingCacheKey index errors context key
-  if index.hasManifestKey key && index.hasCacheKey key && !index.resolves key then
+  let errors := pushMissingBody index errors context key
+  if index.hasManifestKey key && index.hasBody key && !index.resolves key then
     errors.push s!"preview for {context} has no usable Lean fragments: {key}"
   else errors
 
@@ -689,14 +689,23 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
   -- Membership indexes collapse duplicates; audit the original arrays as well.
   let keyErrors := duplicateKeyErrors "manifest preview" (manifest.previews.map (·.key)) ++
     duplicateKeyErrors "HTML cache" (data.htmlCache.entries.map (·.key))
-  let cacheErrors := data.htmlCache.entries.foldl (init := keyErrors) fun errors entry =>
-    if entry.hasBody then errors else errors.push s!"empty HTML cache body for key {entry.key}"
   let manifestIndex := manifest.index
+  -- Prose with a typed body has no fragment: its record exists only for code overrides.
+  let cacheErrors := data.htmlCache.entries.foldl (init := keyErrors) fun errors entry =>
+    let typed := (manifestIndex.findEntry? entry.key).any (·.typedBody.isSome)
+    match entry.html?, typed with
+    | some _, true => errors.push s!"typed preview {entry.key} also has an HTML cache body"
+    | some _, false =>
+      if entry.hasBody then errors else errors.push s!"empty HTML cache body for key {entry.key}"
+    | none, true =>
+      if entry.codeOverrides?.isSome then errors
+      else errors.push s!"HTML cache record {entry.key} has neither a body nor code overrides"
+    | none, false => errors.push s!"empty HTML cache body for key {entry.key}"
   let errors := manifest.previews.foldl
     (fun errors entry =>
       let errors :=
         if entry.requiresRenderedBody then
-          pushMissingCacheKey index errors s!"entry {entry.key}" entry.key
+          pushMissingBody index errors s!"entry {entry.key}" entry.key
         else
           errors
       let errors := entry.leanCodePreviewKeys.foldl
@@ -713,7 +722,7 @@ def checkGeneratedData (data : PersistedGeneratedData) : Array String :=
                   errors
                 else
                   errors.push s!"Lean preview key on {entry.key} does not target a Lean code preview: {key}"
-            pushMissingCacheKey index errors s!"Lean preview key on {entry.key}" key)
+            pushMissingBody index errors s!"Lean preview key on {entry.key}" key)
         errors
       let errors := checkRelatedEntries index s!"uses of {entry.key}" entry.uses errors
       checkRelatedEntries index s!"used-by of {entry.key}" entry.usedBy errors)

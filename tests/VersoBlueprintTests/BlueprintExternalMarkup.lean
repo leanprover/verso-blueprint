@@ -86,7 +86,7 @@ private def isSolePlacedStatement
 private def renderCachedStatement
     (files : PreviewManifest.Files) (entry : PreviewManifest.Entry) : IO String := do
   let node := ({ label := entry.authoredLabel } : Graft.BlueprintNodeConfig).toNode
-  let context := Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+  let context ← Graft.RenderContext.ofFiles files
   return (← Graft.renderNodeFromManifestCache {} context node).render
 
 #docs (Manual) externalMarkupDoc "External Markup" :=
@@ -604,7 +604,7 @@ def externalMarkupShowcaseDocBlueprint : Informal.BlueprintDocument := .capture 
       | return #["missing proposition 2.4 entry"]
     let some rewriteEntry := previewEntry? manifest rewriteKey
       | return #["missing native rewrite entry"]
-    let some nativeHtml := showcaseFiles.htmlCache.findHtml? nativeKey
+    let some nativeHtml := (← previewBodyHtml? showcaseFiles nativeKey)
       | return #["missing native HTML"]
     let some theorem21Html := showcaseFiles.htmlCache.findHtml? theorem21Key
       | return #["missing theorem 2.1 HTML"]

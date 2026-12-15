@@ -101,6 +101,11 @@ def installProjectPrelude (state : TraverseState) (chunks : Array String) : Trav
   let state := state.set hasProjectPreludeKey (!prelude.trimAscii.isEmpty) (by decide)
   state.modifyHtmlAssets (·.combine (mathHtmlAssets prelude))
 
+/-- Record whether the project has a TeX prelude without installing it, for rendering
+math outside the site that owns the prelude. -/
+def withProjectPreludeFlag (state : TraverseState) (hasPrelude : Bool) : TraverseState :=
+  state.set hasProjectPreludeKey hasPrelude (by decide)
+
 def projectPreludeChunks? (state : TraverseState) : Option (Array String) :=
   (state.get? projectPreludeKey).bind Except.toOption
 

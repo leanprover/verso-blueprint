@@ -21,6 +21,9 @@ provenance origins and render errors are never recomputed here) and their
 chunks load concurrently via `Js.Promise.all`. A prose body is one chunk record
 whose references and citations the generator already resolved; it has no HTML
 fallback. Any other entry takes its rendered fragment.
+
+Every preview surface makes this one choice: inline popups, relation panels,
+template previews and the graph's node panel.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -151,13 +154,14 @@ private def whenReactHostReady (ensureHost : Js.Function0 (Js.Promise Js.Any)) (
 as they run on rendered fragments: Slides, for example, point its links at the
 Blueprint site. Cast renders math itself. -/
 private def withPreviewHydrators (bridge : HostBridge)
-    (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) :
+    (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
   let opts ← js%{ "renderMath" := ← JsValue.ofBool false }
   let onCommit ← domFn1Void fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
     if let some element ← Element.fromAny element then
       bridge.hydrate.callVoid element (toAny opts)
+      onCommitted
   return do
     let props ← js%{ "ref" := onCommit }
     let inner ← node
@@ -168,27 +172,35 @@ private def unavailableBodyHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
     s!"The typed body of {lookupKey} could not be loaded. Rebuild the site or retry after the current build finishes."
 
+/-- What every preview surface needs to render typed previews: the host bridge and the
+page's one Cast render state. -/
+structure TypedPreviews where
+  bridge : HostBridge
+  castStateRef : RuntimeRef (Option CastRenderState)
+
+def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews :=
+  return { bridge, castStateRef := ← RuntimeRef.new none }
+
 /-- Resolve a manifest preview key into a `VersoCast` React node: its declaration
-list, else its typed prose body.
+list, else its typed prose body. `onReact` also receives the entry's title, and
+`onCommitted` runs once React has committed the node, for layout that measures it.
 - Declaration rows keep `onFallback` for any load failure.
 - An entry with a typed body uses only that body. If the body or the React host cannot
   load, it reports `onDiagnostic` with a preview message and never reads rendered HTML.
 - Any other entry takes `onFallback`: its native rendered fragment, or its bodyless
   diagnostic. -/
-def tryResolveReactPopup
-    (bridge : HostBridge)
-    (castStateRef : RuntimeRef (Option CastRenderState))
+def TypedPreviews.resolve
+    (previews : TypedPreviews)
     (lookupKey : String)
     (isCurrent : DomM Bool)
-    (onReact : Lean.Vir.React.Node → DomM Unit)
+    (onReact : Lean.Vir.React.Node → String → DomM Unit)
     (onFallback : DomM Unit)
     (onDiagnostic : String → DomM Unit)
-    (panelKey : String := "main") : DomM Unit := do
+    (panelKey : String := "main")
+    (onCommitted : DomM Unit := pure ()) : DomM Unit := do
+  let { bridge, castStateRef } := previews
   match bridge.loadManifestEntry?, bridge.loadChunk?, bridge.ensureReactHost? with
   | some loadManifest, some loadChunk, some ensureHost =>
-    let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
-      if ← isCurrent then
-        onReact (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node))
     let unavailable : DomM Unit := onDiagnostic (unavailableBodyHtml lookupKey)
     let entryProm ← loadManifest.call (← jsStr lookupKey)
     discard <| DomM.onSettled entryProm
@@ -196,6 +208,10 @@ def tryResolveReactPopup
         if !(← isCurrent) then return ()
         if !(← jsIsPresent entry) then
           return ← onFallback
+        let title := Informal.BrowserString.trim (← jsStringField entry "title")
+        let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
+          if ← isCurrent then
+            onReact (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node onCommitted)) title
         if let some items ← decodeDeclPopupItems? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := onFallback) do
             loadDeclRows loadChunk isCurrent items fun

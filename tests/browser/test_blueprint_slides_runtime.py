@@ -183,7 +183,24 @@ class TestBlueprintSlidesRuntime:
             html_cache = json.load(response)
         with urllib.request.urlopen(f"{slides_server}/-verso-docs.json") as response:
             verso_docs = json.load(response)
-        html_by_key = {entry["key"]: entry["html"] for entry in html_cache["entries"]}
+        html_by_key = {
+            entry["key"]: entry["html"] for entry in html_cache["entries"] if "html" in entry
+        }
+
+        def typed_body(entry) -> str:
+            """The deck's copy of a typed body, as encoded JSON text."""
+            locator = entry["typedBody"]
+            assert entry["key"] not in html_by_key
+            with urllib.request.urlopen(
+                f"{slides_server}/-verso-data/bodies/{locator['chunkName']}"
+            ) as response:
+                chunk = json.load(response)
+            return next(
+                json.dumps(record["snd"])
+                for record in chunk["records"]
+                if record["fst"] == locator["recordKey"]
+            )
+
         hover_docs = html_cache["hoverDocs"]
         assert "traverseState" not in manifest
         assert hover_docs
@@ -235,10 +252,8 @@ class TestBlueprintSlidesRuntime:
             "Informal.LeanCodePreview.Inline."
         )
         assert multiplication_proof_entry["leanCodePreviewKeys"] == []
-        assert "n * 1 = n" in html_by_key[multiplication_entry["key"]]
-        assert "Unfold the definition of multiplication" in html_by_key[
-            multiplication_proof_entry["key"]
-        ]
+        assert "n * 1 = n" in typed_body(multiplication_entry)
+        assert "Unfold the definition of multiplication" in typed_body(multiplication_proof_entry)
         assert "simp" in html_by_key[multiplication_entry["leanCodePreviewKeys"][0]]
         code_entries = [
             entry

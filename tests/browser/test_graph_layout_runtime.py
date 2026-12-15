@@ -14,9 +14,11 @@ from conftest import _shared_session_root, prebuilt_site_is_current, resolve_pre
 from scripts.blueprint_harness_utils import lean_low_priority_command
 from support import (
     PACKAGE_ROOT,
+    assert_no_runtime_errors,
     blueprint_render_api_script,
     find_free_port,
     lake_build_lock,
+    record_runtime_errors,
     wait_for_server,
 )
 
@@ -1146,6 +1148,28 @@ class TestGraphLayoutRuntime:
                 """
             )
         )
+
+    def test_graph_preview_renders_typed_prose_without_the_html_cache(self, server: str, page: Page):
+        """A graph node preview reads typed prose, never cached HTML."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.route("**/blueprint-html-cache.json", lambda route: route.fulfill(status=404, body="unused"))
+        page.set_viewport_size({"width": 1400, "height": 900})
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+
+        # The node can sit under the page's table of contents at this viewport.
+        preview_node_by_label(page, "nested_inner").dispatch_event("click")
+        panel = page.locator(".bp_graph_preview").first
+        expect(panel).to_be_visible()
+        expect(panel.locator(".bp_preview_panel_body")).to_contain_text("Nested inner preview definition.")
+        expect(panel.locator(".bp_preview_panel_title a").first).to_have_attribute(
+            "href", re.compile(r"nested_inner--statement$")
+        )
+        assert any("/bodies/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert_no_runtime_errors(errors)
 
     def test_graph_preview_can_switch_to_hover_autohide(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})

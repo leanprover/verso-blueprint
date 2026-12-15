@@ -220,7 +220,7 @@ pub fn unrendered_attachment() {}
     match key with
     | some key =>
         unless countSubstr html s!"data-bp-preview-key=\"{key}\"" == 4 &&
-            (files.manifest.findEntry? key).isSome && (files.htmlCache.findHtml? key).isSome do
+            (files.manifest.findEntry? key).isSome && (← previewBodyHtml? files key).isSome do
           throw <| IO.userError s!"Reference requested an unavailable preview for {label}"
     | none =>
         unless !hasSubstr html "bp_inline_preview_ref" do

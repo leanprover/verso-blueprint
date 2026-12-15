@@ -276,13 +276,13 @@ private def model : RenderModel := blueprint_render_model%
 #eval show IO Bool from do
   let html ← renderManualDocHtmlString impls ExternalDocstringFixture.chapter (model := model)
   let files ← buildManualPreviewDataFiles impls ExternalDocstringFixture.chapter (model := model)
-  let preview (label : Name) := files.htmlCache.findHtml? (PreviewCache.statementKey label)
+  let preview (label : Name) := previewBodyHtml? files (PreviewCache.statementKey label)
   let selectedPreview (html : String) := hasSubstr html markdownMarker &&
     !hasSubstr html "A different source marker for the other attached declaration"
   pure <| hasSubstr html markdownMarker && hasSubstr html proofMarker && hasSubstr html versoMarker &&
     hasSubstr html checkedMarker && !hasSubstr html awaitingMarker &&
-    (preview one).any selectedPreview && (preview two).any selectedPreview &&
-    (preview verso).any (fun html => hasSubstr html versoMarker)
+    (← preview one).any selectedPreview && (← preview two).any selectedPreview &&
+    (← preview verso).any (fun html => hasSubstr html versoMarker)
 
 -- `leanDocstring` coexists cleanly alongside an authored Verso statement body on the
 -- same directive (`verso` wins display; `docstring` is tracked independently).
@@ -420,7 +420,7 @@ private def modelAfterOverride : RenderModel := blueprint_render_model%
   --    must keep the rejected comment absent from both chapter prose and statement preview cache.
   let earlierHtml ← renderManualDocHtmlString impls ExternalDocstringFixture.chapter (model := modelAfterOverride)
   let earlierFiles ← buildManualPreviewDataFiles impls ExternalDocstringFixture.chapter (model := modelAfterOverride)
-  let earlierPreview := earlierFiles.htmlCache.findHtml? (PreviewCache.statementKey label)
+  let earlierPreview := (← previewBodyHtml? earlierFiles (PreviewCache.statementKey label))
   -- 2. Rendering both chapters together must keep the rejected comment absent while showing
   --    the authored manual statement in chapter prose and statement preview cache.
   let combinedPart : Verso.Doc.Part Manual := {
@@ -430,7 +430,7 @@ private def modelAfterOverride : RenderModel := blueprint_render_model%
   let combined : Verso.Doc.VersoDoc Manual := .mk (fun _ => combinedPart) "{}"
   let combinedHtml ← renderManualDocHtmlString impls combined (model := modelAfterOverride)
   let combinedFiles ← buildManualPreviewDataFiles impls combined (model := modelAfterOverride)
-  let combinedPreview := combinedFiles.htmlCache.findHtml? (PreviewCache.statementKey label)
+  let combinedPreview := (← previewBodyHtml? combinedFiles (PreviewCache.statementKey label))
   pure <|
     !hasSubstr earlierHtml rejectedText &&
     !(earlierPreview.any (fun html => hasSubstr html rejectedText)) &&
@@ -751,7 +751,7 @@ run_cmd liftTermElabM do
       let html ← renderManualBlocksHtmlWithState blocks impls state (logError := fail)
       let files ← PreviewManifest.buildPreviewDataFiles impls fail
         (PreviewManifest.PreparedPreviewState.prepare state)
-      return (collectProseBodies html, files.htmlCache.findHtml? key)
+      return (collectProseBodies html, (← previewBodyHtml? files key))
     let (original, state) ← traverseManualDocBlocksAndState impls adoptedPlacementDoc (model := verifiedModel)
     let (chapter, preview) ← render original state
     unless chapter.any (hasSubstr · markdownMarker) && preview.any (hasSubstr · markdownMarker) do

@@ -228,8 +228,8 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
       | return false
     let some proofEntry := files.manifest.previews.find? (·.key == proofKey)
       | return false
-    let ctx :=
-      Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ←
+      Informal.Graft.RenderContext.ofFiles files
     let statementNode :=
       (({ label := "thm:graft.facet.code" } :
         Informal.Graft.BlueprintNodeConfig).toNode)
@@ -250,13 +250,12 @@ private def facetProjectionGroup : Informal.PreviewManifest.GroupRelation :=
       !hasSubstr proofHtml.render "bp_code_panel_wrapper"
 
 private def renderAuditNode
-    (manifest : Informal.PreviewManifest.File)
-    (htmlCache : Informal.PreviewManifest.HtmlCache.File)
+    (files : Informal.PreviewManifest.Files)
     (label : String) : IO Html := do
   let node :=
     ({ label, compact := true, showHeader := false } :
       Informal.Graft.BlueprintNodeConfig).toNode
-  let ctx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some htmlCache)
+  let ctx ← Informal.Graft.RenderContext.ofFiles files
   Informal.Graft.renderNodeFromManifestCache
     {
       blockRenderConfig := {
@@ -306,7 +305,7 @@ private def renderAuditNode
 #eval
   show IO Bool from do
     let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
     let node := { graftNode "def:graft.manual.left" with displayLabel? := some "API view" }
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
       graftManifestRenderConfig
@@ -330,7 +329,7 @@ private def renderAuditNode
 #eval
   show IO Bool from do
     let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
-    let renderedHtml ← renderAuditNode files.manifest files.htmlCache "def:graft.manual.left"
+    let renderedHtml ← renderAuditNode files "def:graft.manual.left"
     let rendered := renderedHtml.render
     pure <|
       hasSubstr rendered "audit_graft_node" &&
@@ -378,7 +377,7 @@ private def renderAuditNode
   show IO Bool from do
     let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
     let node := graftNode "def:graft.manual.missing"
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+    let ctx ← Informal.Graft.RenderContext.ofFiles files
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
       graftManifestRenderConfig
       ctx
@@ -399,7 +398,7 @@ private def renderAuditNode
     let logError (msg : String) : IO Unit := logs.modify (·.push msg)
     let files ← buildManualPreviewDataFiles manualImpls manualMultiNodeGraftDoc
     let node := graftNode "def:graft.manual.left"
-    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some {}) logError
+    let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some {}) (logError := logError)
     let renderedHtml ← Informal.Graft.renderNodeFromManifestCache
       graftManifestRenderConfig
       ctx
@@ -571,7 +570,7 @@ private def exportInBothModes (state : TraverseState) :
       { panel with codeData := panel.codeData.map fun facts =>
         { facts with externalChecks := #[(name, some .missing)] } }
     else panel }
-  let ctx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some files.htmlCache)
+  let ctx ← Informal.Graft.RenderContext.ofFiles files (manifest := manifest)
   let some cached ← ctx.renderedContent? node entry
     | throw <| IO.userError "Missing manifest-backed graft content"
   let cachedHtml ← Informal.Graft.renderNodeFromManifestCache {} ctx node
@@ -579,8 +578,8 @@ private def exportInBothModes (state : TraverseState) :
       hasSubstr cachedHtml.render headingStatus && hasSubstr cachedHtml.render panelStatus do
     throw <| IO.userError "Manifest-backed graft lost the captured heading or external panel check"
   let blankCache := { files.htmlCache with entries := files.htmlCache.entries.map fun panel =>
-    if panel.key == codeKey then { panel with html := graftBlankPanelText } else panel }
-  let blankCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankCache)
+    if panel.key == codeKey then { panel with html? := some graftBlankPanelText } else panel }
+  let blankCtx ← Informal.Graft.RenderContext.ofFiles files (manifest := manifest) (htmlCache := blankCache)
   let some blank ← blankCtx.renderedContent? node entry
     | throw <| IO.userError "Expected the graft body even when its code fragment is blank"
   unless blank.codeBodies.isEmpty && blank.codeData.externalChecks.isEmpty do
@@ -637,7 +636,7 @@ private def exportInBothModes (state : TraverseState) :
   let some entry := files.manifest.findEntry? facetKey
     | throw <| IO.userError "Missing exported panel-identity facet"
   let duplicateEntry := { entry with leanCodePreviewKeys := keys ++ keys }
-  let context := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+  let context ← Informal.Graft.RenderContext.ofFiles files
   let node := graftNode "def:graft.manual.left"
   let some cached ← context.renderedContent? node duplicateEntry
     | throw <| IO.userError "Missing manifest-backed panel content"
@@ -725,7 +724,7 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
         !Informal.SourcePath.isHostAbsoluteOrFileUri loc.path do
     throw <| IO.userError
       s!"Expected out-of-workspace stdlib declaration `List.map` to publish portable module-relative sourceLocation, got {repr listMapEntries[0]!.sourceLocation}"
-  let ctx := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+  let ctx ← Informal.Graft.RenderContext.ofFiles files
   let some qualEntry := files.manifest.findEntry? qualifiedKey
     | throw <| IO.userError "Missing qualified manifest entry"
   let some shortEntry := files.manifest.findEntry? shortKey
@@ -769,7 +768,7 @@ private def graftListMapModel : Informal.RenderModel := blueprint_render_model%
   let renderGraft := fun (files : PreviewManifest.Files) (label : String) => do
     let .ok cache := Lean.fromJson? (α := PreviewManifest.HtmlCache.File) (Lean.toJson files.htmlCache)
       | throw <| IO.userError "Cache round trip failed"
-    let context := Informal.Graft.RenderContext.ofPreviewData? (some files.manifest) (some cache)
+    let context ← Informal.Graft.RenderContext.ofFiles files (htmlCache := cache)
     return (← Informal.Graft.renderNodeFromManifestCache {} context (graftNode label)).render
   let failed ← exportFacet { shortDecl with
     renderError? := some (.exception `List.map "facet-only render error"), sourceHref? := some "#failed" } false
@@ -843,7 +842,7 @@ end CanonicalSpellingFixture
 -- including the difference between an omitted field and an explicit null.
 open Lean in
 #eval show IO Unit from do
-  let base := toJson ({ key := "facet", html := "body" } : PreviewManifest.HtmlCache.Entry)
+  let base := toJson ({ key := "facet", html? := some "body" } : PreviewManifest.HtmlCache.Entry)
   let withOverrides := fun value => base.setObjVal! "codeOverrides" value
   let blank := String.ofList [Char.ofNat 0xFEFF, Char.ofNat 0x00A0]
   let valid := #[base, withOverrides (.arr #[]),
@@ -927,12 +926,12 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     entries := #[
       {
         key := groupKey
-        html := "<div class=\"bp_code_only_preview\"></div>"
+        html? := some "<div class=\"bp_code_only_preview\"></div>"
         codeOverrides? := some #[(declKey, "<div class=\"override-second\">override</div>")]
       },
-      { key := proseKey, html := "<p>Prose body.</p>" },
-      { key := inlineKey, html := "<pre>inline-first</pre>" },
-      { key := declKey, html := "<pre>decl-second</pre>" }
+      { key := proseKey, html? := some "<p>Prose body.</p>" },
+      { key := inlineKey, html? := some "<pre>inline-first</pre>" },
+      { key := declKey, html? := some "<pre>decl-second</pre>" }
     ]
   }
   let fullNode := ({ label := "code_only_group" } : Informal.Graft.BlueprintNodeConfig).toNode
@@ -942,7 +941,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   -- Valid mixed code-only group succeeds with both panels in order (including sparse override).
   let logs ← IO.mkRef (#[] : Array String)
   let logError (msg : String) : IO Unit := logs.modify (·.push msg)
-  let validCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some fullCache) logError
+  let validCtx := Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some fullCache) (logError := logError)
   let some validContent ← validCtx.renderedContent? fullNode groupEntry
     | throw <| IO.userError "Valid mixed code-only group was rejected"
   unless validContent.codeBodies.size == 2 &&
@@ -967,7 +966,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     throw <| IO.userError "Low-level codeHtmlEntries/codeHtmlBodies semantics changed"
   logs.set #[]
   let missingCtx :=
-    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some missingSecondCache) logError
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some missingSecondCache) (logError := logError)
   let .none ← missingCtx.renderedContent? fullNode groupEntry
     | throw <| IO.userError "Full code-only graft silently truncated a missing member"
   let missingLogs ← logs.get
@@ -1007,11 +1006,11 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
   let blankSecondCache : PreviewManifest.HtmlCache.File := {
     fullCache with
     entries := fullCache.entries.map fun e =>
-      if e.key == declKey then { e with html := blank } else e
+      if e.key == declKey then { e with html? := some blank } else e
   }
   logs.set #[]
   let blankCtx :=
-    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankSecondCache) logError
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankSecondCache) (logError := logError)
   let .none ← blankCtx.renderedContent? fullNode groupEntry
     | throw <| IO.userError "Full code-only graft silently truncated a blank member"
   let blankRendered := (← Informal.Graft.renderNodeFromManifestCache {} blankCtx fullNode).render
@@ -1028,7 +1027,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
       if e.key == groupKey then { e with codeOverrides? := some #[(declKey, blank)] } else e
   }
   let blankOverrideCtx :=
-    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankOverrideCache) logError
+    Informal.Graft.RenderContext.ofPreviewData? (some manifest) (some blankOverrideCache) (logError := logError)
   let blankOverrideRendered :=
     (← Informal.Graft.renderNodeFromManifestCache {} blankOverrideCtx fullNode).render
   unless hasSubstr blankOverrideRendered "Blueprint code-only group incomplete" &&
@@ -1042,7 +1041,7 @@ for (const entry of {(toJson invalid).compress}) assert.throws(() => decode(entr
     previews := #[{ groupEntry with leanCodePreviewKeys := #[] }, proseEntry, inlineEntry, declEntry]
   }
   let emptyKeysCtx :=
-    Informal.Graft.RenderContext.ofPreviewData? (some emptyKeysManifest) (some fullCache) logError
+    Informal.Graft.RenderContext.ofPreviewData? (some emptyKeysManifest) (some fullCache) (logError := logError)
   let emptyKeysRendered :=
     (← Informal.Graft.renderNodeFromManifestCache {} emptyKeysCtx fullNode).render
   unless hasSubstr emptyKeysRendered "Blueprint code-only group incomplete" &&
