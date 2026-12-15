@@ -16,6 +16,7 @@ fi
 python3 tests/integration/check_source_schema.py
 python3 tests/integration/check_native_reattachment.py
 python3 tests/integration/check_split_package_policy.py
+python3 tests/integration/check_frontier_site.py
 if command -v node >/dev/null; then
   node tests/integration/check_graph_contract.mjs
   node tests/integration/check_realization_display_contract.mjs

@@ -4042,6 +4042,281 @@ run_cmd liftTermElabM do
             cands.all (fun c => (jsonField? c "citations").isSome)))) &&
       ready.compress.utf8ByteSize < readyFull.compress.utf8ByteSize)
 
+
+-- `frontier` and `prose-backlog` report mutual, self and cross-role prose-citation deadlocks,
+-- reach native work through a prose citation, and mark exact creation targets.
+#eval show IO Unit from do
+  let policy : TranslationPolicy := {
+    kind := .formalization, sourceOrigin := `P, sourceFormat := `verso
+    targetOrigin := `P, targetFormat := `lean }
+  let mkCite (src : RealizationKey) (dst : Name) (dstKey : RealizationKey)
+      (demand : UseDemand := .complete) : UseEdge := {
+    source := src, authoredSelector := .bare dst demand
+    selectedTargets := #[dstKey], edgePurpose := .citation
+    origin := .manual, intent := .regular, defaultVisible := true
+    resolutionOutcome := {} }
+  let buildFixture (nodeSpecs : Array (Name × String)) (edges : Array UseEdge)
+      (kind : Informal.Data.NodeKind := .definition) : IO (ManifestFile × Snapshot) := do
+    let mut nodes := #[]
+    let mut docs := #[]
+    let mut models := #[]
+    for (n, title) in nodeSpecs do
+      nodes := nodes.push (contribution n { label := n, title, kind })
+      let (doc, model) := capturedDocument ⟨n, `P, `verso, `statement⟩ none
+      docs := docs.push doc
+      models := models.push model
+    let input : Input := { nodes, documents := docs, realizations := models }
+    let expanded ← IO.ofExcept ((Policies.expand input #[policy] {}).mapError reprStr)
+    let r ← registry expanded.input
+    let frontier := Frontier.capture r edges {} expanded.owners expanded.destinationRoles
+    let display := Informal.RealizationDisplay.Index.build r
+    let manifest : ManifestFile := {
+      nodes := nodeSpecs.map fun (n, title) => {
+        label := n
+        bodyless := some { label := n, title }
+        assessment := some {}
+        realizations := display.node n }
+      frontier }
+    return (manifest, frontier)
+  -- 1. Mutual 2-node prose-citation deadlock (`cycleA <-> cycleB`).
+  let a := `proseCycleA
+  let b := `proseCycleB
+  let aProse : RealizationKey := ⟨a, `P, `verso, `statement⟩
+  let bProse : RealizationKey := ⟨b, `P, `verso, `statement⟩
+  let aLean : RealizationKey := ⟨a, `P, `lean, `statement⟩
+  let bLean : RealizationKey := ⟨b, `P, `lean, `statement⟩
+  let (mutualManifest, _) ← buildFixture #[(a, "Cycle A"), (b, "Cycle B")] #[
+    mkCite aProse b bProse, mkCite bProse a aProse]
+  let mutualFrontierJson ← IO.ofExcept (executeQuery mutualManifest ["frontier", "proseCycleA"])
+  let mutualBacklog ← IO.ofExcept (executeQuery mutualManifest ["prose-backlog"])
+  expect "Mutual prose-citation deadlock reports one citation cycle on aLean/bLean"
+    ((jsonArrayField? mutualFrontierJson "cycles").any (fun cs => cs.size == 1 &&
+        (cs[0]?.bind (jsonField? · "realizations")) == some (toJson (canonical #[aLean, bLean])) &&
+        (cs[0]?.bind (jsonArrayField? · "requirements")) == some #[]))
+  expect "Mutual prose-citation deadlock marks unresolved prerequisites policy-citation-cycle"
+    ((jsonArrayField? mutualFrontierJson "unresolvedPrerequisites").any (fun rows =>
+        !rows.isEmpty && rows.all (fun row => jsonStringField? row "reason" == some "policy-citation-cycle" &&
+          jsonBoolField? row "blocksRoot" == some true)))
+  expect "Mutual prose-citation deadlock has no ready nextActions"
+    ((jsonArrayField? mutualFrontierJson "nextActions") == some #[])
+  expect "Mutual prose-citation deadlock reports cyclicCount=2, readyCount=0, inCycle=true in prose-backlog"
+    (jsonNatField? mutualBacklog "cyclicCount" == some 2 &&
+      jsonNatField? mutualBacklog "readyCount" == some 0 &&
+      (jsonArrayField? mutualBacklog "entries").any (fun rows =>
+        rows.size == 2 && rows.all (fun row => jsonBoolField? row "inCycle" == some true)))
+  expect "Mutual prose-citation deadlock holds each exact target and marks it in a cycle"
+    ((jsonArrayField? mutualBacklog "entries").any (fun rows => rows.all (fun row =>
+      (jsonArrayField? row "targetCandidates").any (fun cands => cands.size == 1 && cands.all (fun c =>
+        jsonBoolField? c "readyToCreate" == some false && jsonBoolField? c "inCycle" == some true)))))
+  -- 2. Self-citing prose node (`selfCite -> selfCite`).
+  let s := `proseSelfCycle
+  let sProse : RealizationKey := ⟨s, `P, `verso, `statement⟩
+  let sLean : RealizationKey := ⟨s, `P, `lean, `statement⟩
+  let (selfManifest, _) ← buildFixture #[(s, "Self Cycle")] #[mkCite sProse s sProse]
+  let selfFrontierJson ← IO.ofExcept (executeQuery selfManifest ["frontier", "proseSelfCycle"])
+  expect "Self-citing prose node reports a singleton citation cycle"
+    ((jsonArrayField? selfFrontierJson "cycles").any (fun cs => cs.size == 1 &&
+        (cs[0]?.bind (jsonField? · "realizations")) == some (toJson #[sLean])))
+  -- 3. Ready prose-only node offers its exact target in `prose-backlog` and as a `frontier` action.
+  let rNode := `proseReadyForWhy
+  let (readyManifest, _) ← buildFixture #[(rNode, "Ready Prose")] #[]
+  let rLean : RealizationKey := ⟨rNode, `P, `lean, `statement⟩
+  let readyFrontierJson ← IO.ofExcept (executeQuery readyManifest ["frontier", "proseReadyForWhy"])
+  let readyBacklog ← IO.ofExcept (executeQuery readyManifest ["prose-backlog"])
+  expect "prose-backlog offers the ready policy target of a prose-only node"
+    ((jsonArrayField? readyBacklog "entries").any (fun rows => rows.size == 1 && rows.all (fun row =>
+      (jsonArrayField? row "targetCandidates").any (fun cands => cands.size == 1 && cands.all (fun c =>
+        jsonBoolField? c "readyToCreate" == some true && (jsonField? c "inCycle").isNone)))) &&
+      (jsonArrayField? readyFrontierJson "nextActions").any (fun rows => rows.size == 1 &&
+        rows.all (fun row => jsonField? row "action" == some (toJson (Action.createTarget rLean)))))
+  -- 4. A prose citation to materialized Lean reaches its ready native check. This is a path
+  --    to native work: requirements block only through requirements, so no mixed cycle exists.
+  let proseUser := `mixedProseUser
+  let leanDep := `mixedLeanDep
+  let puProse : RealizationKey := ⟨proseUser, `P, `verso, `statement⟩
+  let puLean : RealizationKey := ⟨proseUser, `P, `lean, `statement⟩
+  let ldLean : RealizationKey := ⟨leanDep, `P, `lean, `statement⟩
+  let ldObj : ObjectKey := ⟨Context.forSystem `lean `P, "Mixed.dep"⟩
+  let ldReq : RequirementKey := ⟨.declaration ldLean ldObj, `statement⟩
+  let (puDoc, puModel) := capturedDocument puProse none
+  let ldModel : Contribution Realization := contribution `mixedLeanDepModel {
+    key := ldLean, context := ldObj.context
+    body := .materialized #[{ object := ldObj, projection := .statement, required := #[ldReq] }] #[] }
+  let mixedInput : Input := {
+    nodes := #[
+      contribution proseUser { label := proseUser, title := "Prose user" },
+      contribution leanDep { label := leanDep, title := "Lean dep" }]
+    documents := #[puDoc]
+    objects := #[contribution `mixedLeanDepObj { key := ldObj, resolution := .resolved }]
+    realizations := #[puModel, ldModel]
+    requirements := #[contribution `mixedLeanDepReq {
+      key := ldReq, expected := .check NativeLean.statementValidator
+      coverage := .dependencyClosure, prerequisites := #[] }] }
+  let mixedExpanded ← IO.ofExcept ((Policies.expand mixedInput #[policy] {}).mapError reprStr)
+  let mixedReg ← registry mixedExpanded.input
+  let mixedEdges := #[mkCite puProse leanDep ldLean .statement]
+  let mixedFrontier := Frontier.capture mixedReg mixedEdges (({} : Std.HashSet RequirementKey).insert ldReq)
+    mixedExpanded.owners mixedExpanded.destinationRoles
+  let mixedDisplay := Informal.RealizationDisplay.Index.build mixedReg
+  let mixedManifest : ManifestFile := {
+    nodes := #[
+      { label := proseUser, bodyless := some { label := proseUser, title := "Prose user" }, assessment := some {}, realizations := mixedDisplay.node proseUser },
+      { label := leanDep, bodyless := some { label := leanDep, title := "Lean dep" }, assessment := some {}, realizations := mixedDisplay.node leanDep }]
+    frontier := mixedFrontier }
+  let mixedFrontierJson ← IO.ofExcept (executeQuery mixedManifest ["frontier", "mixedProseUser", "--full"])
+  expect "A prose citation to unfinished Lean reaches the ready native action, held by the root's own target"
+    ((jsonArrayField? mixedFrontierJson "nextActions").any (fun rows => rows.any fun row =>
+        jsonField? row "action" == some (toJson (Action.finishNative ldReq)) &&
+          (jsonArrayField? row "path").any (!·.isEmpty)) &&
+      (jsonArrayField? mixedFrontierJson "unresolvedPrerequisites").any (fun rows => rows.any fun row =>
+        jsonStringField? row "label" == some "mixedLeanDep" && jsonBoolField? row "blocksRoot" == some true) &&
+      (jsonArrayField? mixedFrontierJson "cycles") == some #[] &&
+      puLean.node == proseUser)
+  -- 5. 3-node cross-role prose-citation cycle (`crossA.stmt -> crossB` complete, `crossB.lean.statement` complete,
+  --    `crossB.proof -> crossC`, `crossC.stmt -> crossA`): `frontier` and `prose-backlog` agree.
+  let crossA := `crossCycleA
+  let crossB := `crossCycleB
+  let crossC := `crossCycleC
+  let crossAProse : RealizationKey := ⟨crossA, `P, `verso, `statement⟩
+  let crossBProseStmt : RealizationKey := ⟨crossB, `P, `verso, `statement⟩
+  let crossBProseProof : RealizationKey := ⟨crossB, `P, `verso, `proof⟩
+  let crossCProse : RealizationKey := ⟨crossC, `P, `verso, `statement⟩
+  let crossALean : RealizationKey := ⟨crossA, `P, `lean, `statement⟩
+  let crossBLeanStmt : RealizationKey := ⟨crossB, `P, `lean, `statement⟩
+  let crossBLeanProof : RealizationKey := ⟨crossB, `P, `lean, `proof⟩
+  let crossCLean : RealizationKey := ⟨crossC, `P, `lean, `statement⟩
+  let (caDoc, caModel) := capturedDocument crossAProse none
+  let (cbStmtDoc, cbStmtModel) := capturedDocument crossBProseStmt none
+  let (cbProofDoc, cbProofModel) := capturedDocument crossBProseProof none
+  let (ccDoc, ccModel) := capturedDocument crossCProse none
+  let (cbLeanDoc, cbLeanModel) := capturedDocument crossBLeanStmt (some `lean)
+  let cbLeanReq : RequirementKey := ⟨.realization crossBLeanStmt, `complete⟩
+  let crossInput ← withMockEvidence {
+    nodes := #[
+      contribution crossA { label := crossA, title := "Cross A", kind := .definition },
+      contribution crossB { label := crossB, title := "Cross B", kind := .theorem },
+      contribution crossC { label := crossC, title := "Cross C", kind := .definition }]
+    documents := #[caDoc, cbStmtDoc, cbProofDoc, ccDoc, cbLeanDoc]
+    realizations := #[caModel, cbStmtModel, cbProofModel, ccModel, { cbLeanModel with value.required := #[cbLeanReq] }]
+    requirements := #[contribution `crossBLeanStmtReq { key := cbLeanReq, expected := .check `fixture }] }
+    `crossBLeanStmtObs cbLeanReq (.check { validator := `fixture, outcome := .passed })
+  let crossExpanded ← IO.ofExcept ((Policies.expand crossInput #[policy] {}).mapError reprStr)
+  let crossReg ← registry crossExpanded.input
+  let crossEdges := #[
+    mkCite crossAProse crossB crossBProseStmt .complete,
+    mkCite crossBProseProof crossC crossCProse .statement,
+    mkCite crossCProse crossA crossAProse .statement]
+  let crossFrontier := Frontier.capture crossReg crossEdges {} crossExpanded.owners crossExpanded.destinationRoles
+  let crossDisplay := Informal.RealizationDisplay.Index.build crossReg
+  let crossManifest : ManifestFile := {
+    nodes := #[
+      { label := crossA, bodyless := some { label := crossA, title := "Cross A" }, assessment := some {}, realizations := crossDisplay.node crossA },
+      { label := crossB, bodyless := some { label := crossB, title := "Cross B" }, assessment := some {}, realizations := crossDisplay.node crossB },
+      { label := crossC, bodyless := some { label := crossC, title := "Cross C" }, assessment := some {}, realizations := crossDisplay.node crossC }]
+    frontier := crossFrontier }
+  let crossFrontierJson ← IO.ofExcept (executeQuery crossManifest ["frontier", "crossCycleA"])
+  let crossBacklog ← IO.ofExcept (executeQuery crossManifest ["prose-backlog"])
+  let expectedCrossCycle := canonical #[crossALean, crossBLeanProof, crossCLean]
+  let crossBacklogEntries := (jsonArrayField? crossBacklog "entries").getD #[]
+  let crossBStatementInCycle := crossBacklogEntries.any fun row =>
+    (jsonArrayField? row "targetCandidates").any fun cands => cands.any fun c =>
+      jsonField? c "target" == some (Json.arr #[toJson crossB, toJson `P, toJson `lean, toJson `statement]) &&
+        (jsonField? c "inCycle").isSome
+  expect "3-node cross-role prose-citation cycle is detected identically by frontier and prose-backlog"
+    ((jsonArrayField? crossFrontierJson "cycles").any (fun cs => cs.size == 1 &&
+        (cs[0]?.bind (jsonField? · "realizations")) == some (toJson expectedCrossCycle)) &&
+      -- `cyclicCount` counts nodes: crossB is cyclic through its proof target, not its formalized statement.
+      jsonNatField? crossBacklog "cyclicCount" == some 3 && !crossBStatementInCycle &&
+      !expectedCrossCycle.contains crossBLeanStmt)
+  -- 6. Multi-target `why-not-complete` reports per-target `readyForFormalization` (statement ready, proof blocked).
+  let splitThm := `splitTargetThm
+  let splitDep := `splitTargetDep
+  let stProseStmt : RealizationKey := ⟨splitThm, `P, `verso, `statement⟩
+  let stProseProof : RealizationKey := ⟨splitThm, `P, `verso, `proof⟩
+  let sdProseStmt : RealizationKey := ⟨splitDep, `P, `verso, `statement⟩
+  let stLeanStmt : RealizationKey := ⟨splitThm, `P, `lean, `statement⟩
+  let stLeanProof : RealizationKey := ⟨splitThm, `P, `lean, `proof⟩
+  let (stsDoc, stsModel) := capturedDocument stProseStmt none
+  let (stpDoc, stpModel) := capturedDocument stProseProof none
+  let (sdDoc, sdModel) := capturedDocument sdProseStmt none
+  let splitInput : Input := {
+    nodes := #[
+      contribution splitThm { label := splitThm, title := "Split Theorem", kind := .theorem },
+      contribution splitDep { label := splitDep, title := "Split Dep", kind := .definition }]
+    documents := #[stsDoc, stpDoc, sdDoc]
+    realizations := #[stsModel, stpModel, sdModel] }
+  let splitExpanded ← IO.ofExcept ((Policies.expand splitInput #[policy] {}).mapError reprStr)
+  let splitReg ← registry splitExpanded.input
+  let splitFrontier := Frontier.capture splitReg #[mkCite stProseProof splitDep sdProseStmt .statement] {}
+    splitExpanded.owners splitExpanded.destinationRoles
+  let splitDisplay := Informal.RealizationDisplay.Index.build splitReg
+  let splitManifest : ManifestFile := {
+    nodes := #[
+      { label := splitThm, bodyless := some { label := splitThm, title := "Split Theorem" }, assessment := some {}, realizations := splitDisplay.node splitThm },
+      { label := splitDep, bodyless := some { label := splitDep, title := "Split Dep" }, assessment := some {}, realizations := splitDisplay.node splitDep }]
+    frontier := splitFrontier }
+  let splitBacklog ← IO.ofExcept (executeQuery splitManifest ["prose-backlog"])
+  let compactKeyJson (k : RealizationKey) : Json :=
+    Json.arr #[toJson k.node, toJson k.origin, toJson k.format, toJson k.role]
+  let splitCandidates := ((jsonArrayField? splitBacklog "entries").getD #[]).flatMap fun row =>
+    if jsonStringField? row "label" == some "splitTargetThm" then
+      (jsonArrayField? row "targetCandidates").getD #[] else #[]
+  expect "prose-backlog marks the statement target ready and the blocked proof target held on the same theorem"
+    (splitCandidates.size == 2 &&
+      splitCandidates.any (fun c => jsonField? c "target" == some (compactKeyJson stLeanStmt) &&
+        jsonBoolField? c "readyToCreate" == some true) &&
+      splitCandidates.any (fun c => jsonField? c "target" == some (compactKeyJson stLeanProof) &&
+        jsonBoolField? c "readyToCreate" == some false))
+  -- 7. Acyclic edge leaving a cyclic node stays `policy-citation-pending`, and off-site citations do not
+  --    inject phantom `rendered: false` dependencies into `frontier`.
+  let cycA := `edgeFilterA
+  let cycB := `edgeFilterB
+  let pendD := `edgeFilterD
+  let ghostOffsite := `edgeFilterOffsite
+  let cycAProse : RealizationKey := ⟨cycA, `P, `verso, `statement⟩
+  let cycBProse : RealizationKey := ⟨cycB, `P, `verso, `statement⟩
+  let pendDProse : RealizationKey := ⟨pendD, `P, `verso, `statement⟩
+  let offsiteCite : UseEdge := {
+    source := cycAProse
+    authoredSelector := .reachedBase ⟨ghostOffsite, `OtherEdition, `verso⟩ .statement
+    selectedTargets := #[]
+    edgePurpose := .citation, origin := .manual, intent := .regular, defaultVisible := true
+    resolutionOutcome := {} }
+  let (filterManifest, filterFrontier) ← buildFixture
+    #[(cycA, "Filter A"), (cycB, "Filter B"), (pendD, "Filter D")]
+    #[mkCite cycAProse cycB cycBProse .statement,
+      mkCite cycBProse cycA cycAProse .statement,
+      mkCite cycAProse pendD pendDProse .statement,
+      offsiteCite]
+  let filterFrontierJson ← IO.ofExcept (executeQuery filterManifest ["frontier", "edgeFilterA"])
+  expect "Acyclic citation leaving a cyclic node stays policy-citation-pending while cycle edge is policy-citation-cycle"
+    ((jsonArrayField? filterFrontierJson "unresolvedPrerequisites").any fun rows =>
+      rows.any (fun r => jsonStringField? r "label" == some "edgeFilterB" &&
+        jsonStringField? r "reason" == some "policy-citation-cycle") &&
+      rows.any (fun r => jsonStringField? r "label" == some "edgeFilterD" &&
+        jsonStringField? r "reason" == some "policy-citation-pending"))
+  expect "Off-site unassessed citation does not inject a phantom rendered=false dependency into frontier"
+    ((jsonArrayField? filterFrontierJson "dependencies").any fun deps =>
+      !deps.any (fun d => jsonStringField? d "label" == some "edgeFilterOffsite"))
+  -- 8. An off-site citation without evidence holds the root's target as `policy-citation-unassessed`.
+  let unassessedNode := `unassessedCiteNode
+  let unassessedProse : RealizationKey := ⟨unassessedNode, `P, `verso, `statement⟩
+  let unassessedLean : RealizationKey := ⟨unassessedNode, `P, `lean, `statement⟩
+  let unassessedEdge : UseEdge := {
+    source := unassessedProse
+    authoredSelector := .reachedBase ⟨`missingForeignNode, `OtherEdition, `verso⟩ .statement
+    selectedTargets := #[]
+    edgePurpose := .citation, origin := .manual, intent := .regular, defaultVisible := true
+    resolutionOutcome := {} }
+  let (unassessedManifest, _) ← buildFixture #[(unassessedNode, "Unassessed")] #[unassessedEdge]
+  let unassessedJson ← IO.ofExcept (executeQuery unassessedManifest ["frontier", "unassessedCiteNode"])
+  expect "An off-site citation without evidence holds the root's target as policy-citation-unassessed"
+    ((jsonArrayField? unassessedJson "unresolvedPrerequisites").any (fun rows => rows.size == 1 &&
+        rows.all fun row => jsonStringField? row "reason" == some "policy-citation-unassessed" &&
+          jsonBoolField? row "blocksRoot" == some true) &&
+      (jsonArrayField? unassessedJson "nextActions") == some #[] &&
+      unassessedLean.node == unassessedNode && filterFrontier.uses.size == 4)
+
 end TypedFrontier
 
 -- Site-wide `vbp query diagnostics` inventory on typed `Frontier.Snapshot` uses and source diagnostics,

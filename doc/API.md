@@ -674,7 +674,19 @@ graph (`key`, `prerequisites`, `status`, and `ordinaryNative`), minimal semantic
 incidences, and typed `actions` with exact anchors. The existing display rows
 carry the independent `coverageResult` and `correspondenceResult` projections.
 `vbp query frontier <label> [--full]` follows these identities across rendered and
-off-site nodes. By default, it returns the **open frontier**: the walk traverses
+off-site nodes. From each reached target it also follows the pending, visible
+citation checks owned by that exact target, so a chain of prose citations reaches
+its last link. A citation from a prose source outside the walk that holds a
+reached target is reported among `unresolvedPrerequisites`, without opening the
+source's other policy targets. The walk answers what is reachable: an authored
+route is navigation, not proof that an action unblocks the root. A row with open
+citation checks carries `blocksRoot`, true when one of the targets it holds is
+among the root's own targets or the destinations their pending checks wait on,
+transitively. Rows without citation checks carry no `blocksRoot`, because the
+snapshot does not record which work a failed or off-site selection holds. An
+action's `path` ends where the walk found it: one of the action's recorded
+anchors or, for `create-target`, its exact target; an empty path means a root
+realization holds it. By default, it returns the **open frontier**: the walk traverses
 all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`,
 and `cycles` stay exact, while settled/completed ancestor realizations and
 completed relations are omitted from `dependencies` and `relations` and summarized
@@ -702,11 +714,19 @@ and expose full node summary,
 `RealizationKey`, `citations`, and `selection` payloads under `--full`. Pass
 `--ready-only` to `prose-backlog` to return only ready entries with an empty
 `unresolvedReferences` array while preserving site-wide `totalCount`,
-`readyCount`, and `unresolvedReferenceCount`.
+`readyCount`, `cyclicCount`, and `unresolvedReferenceCount`.
 A `create-target` action carries its exact `target`. A missing policy
 destination is `pending` for an on-site citation and `unassessed` for an
 off-site citation without evidence. A citation check's `outstanding` lists the
 exact destination roles that still need to complete.
+Pending citation checks also form deadlocks: a target waits on a destination
+whose own checks wait, transitively, on the first target. `vbp query frontier`
+reports these among `cycles` with their `realizations` (and empty
+`requirements`) and gives the citations inside them the reason
+`policy-citation-cycle`. Requirement cycles stay separate, since requirements
+wait only on requirements. `vbp query prose-backlog` marks cyclic candidates
+and entries with `inCycle: true`; `cyclicCount` is the number of nodes with at
+least one target in a cycle.
 
 ```lean
 import VersoBlueprint.PreviewManifest
