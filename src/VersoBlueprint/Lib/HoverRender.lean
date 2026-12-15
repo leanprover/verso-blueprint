@@ -217,10 +217,25 @@ def InlinePreviewTarget.attrs (target : InlinePreviewTarget) : Array (String × 
     optional "data-bp-preview-status-class" (target.status?.map (·.2.1)) ++
     optional "data-bp-preview-status-title" (target.status?.map (·.2.2))
 
+/-- Wrap `node` in an inline preview trigger with the attributes `trigger`, or leave it
+alone when `trigger` is empty. -/
+def inlinePreviewTrigger (trigger : Array (String × String)) (node : Verso.Output.Html) :
+    Verso.Output.Html :=
+  if trigger.isEmpty then node else .element "span" trigger node
+
 /-- Render one inline preview trigger. Blueprint emits no page-local preview
 templates: the runtime loads the body by `lookupKey?`. -/
 def inlinePreviewTargetNode
     (node : Verso.Output.Html) (target : InlinePreviewTarget) : Verso.Output.Html :=
-  .element "span" target.attrs node
+  inlinePreviewTrigger target.attrs node
+
+/-- A reference to `label`: a link to `href?` titled with the label, or a titled span when
+the target has no destination. Native HTML and typed preview bodies share it, and the
+browser's Cast renderer builds the same structure. -/
+def referenceLink (label : String) (href? : Option String) (content : Verso.Output.Html) :
+    Verso.Output.Html :=
+  match href? with
+  | some href => .element "a" #[("href", href), ("title", label)] content
+  | none => .element "span" #[("title", label)] content
 
 end Informal.HoverRender

@@ -27,7 +27,6 @@ private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   | .ok "display" => some .display
   | _ => none
 
-deriving instance Lean.FromJson for VersoBlueprint.PreviewBody.ResolvedReference
 
 /-- A reference resolved by the generator, as native HTML renders it: the trigger
 attributes around a link titled with the label, or around a titled span when the

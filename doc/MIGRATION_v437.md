@@ -470,7 +470,8 @@ manifest and HTML cache, so their popups find typed bodies and declaration rows.
 Graph-style consumers of a preview surface call
 `surface.showPreview({previewKey, heading, headingHref, headingTitle, anchor, onShown})`
 instead of resolving HTML and calling `showContent`. The page preview API no
-longer has `resolvePreviewHtml`.
+longer has `resolvePreviewHtml`. Inline and template popups whose content cannot
+load now show a preview diagnostic instead of closing, as relation panels do.
 
 Preview hydrators registered with `registerPreviewHydrator` now also run on
 typed popups, after React commits them, with math rendering left to Cast.

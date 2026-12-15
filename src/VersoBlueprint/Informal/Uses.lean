@@ -130,10 +130,7 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
       let some reference ← ExtensionDecode.report? (RenderingResolution.reference state label)
         | pure .empty
       let content ← if inlines.isEmpty then pure #[.text reference.title] else inlines.mapM goI
-      let labelText := label.toString (escape := false)
-      let node := match reference.href with
-        | some href => html%{<a href={href} title={labelText}>{content}</a>}
-        | none => html%{<span title={labelText}>{content}</span>}
+      let node := HoverRender.referenceLink (label.toString (escape := false)) reference.href (.seq content)
       let content := PreviewResources.select renderPreview reference.previewKeys
         (fun key => HoverRender.inlinePreviewTargetNode node (reference.previewTarget state label key))
         (fun _ => node)

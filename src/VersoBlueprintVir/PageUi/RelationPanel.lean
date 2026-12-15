@@ -26,10 +26,6 @@ open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
-private def relationDiagnosticHtml (detail : String) : String :=
-  previewMessageHtml "error" "Preview unavailable"
-    (if detail.isEmpty then "The preview cache content could not be loaded." else detail)
-
 private def relationBadgeSpec? (code : String) : Option (String × String × String) :=
   match code with
   | "s" => some ("bp_relation_badge_axis bp_relation_badge_statement", "Declared in the statement", "statement")
@@ -234,9 +230,9 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
         label.setAttribute attrNameJs val
 
 private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow)
-    (onSettled? : Option (DomM Unit) := none) : DomM Unit := do
+    (onSettled : DomM Unit := pure ()) : DomM Unit := do
   if row.current then
-    if let some cb := onSettled? then cb
+    onSettled
     return ()
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginRowActivation row.index
@@ -249,57 +245,20 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   }
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
-    else relationDiagnosticHtml "This block has no rendered preview."
-  v.surface.replaceBody row.title initialHtml (some row.element) (updateSource := true) (some (toAny noHydrateOpts))
+    else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
+  v.surface.replace row.title (.inr initialHtml) (some row.element) (updateSource := true)
+    (some (toAny noHydrateOpts))
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
   if row.previewKey.isEmpty then
-    if let some cb := onSettled? then cb
+    onSettled
     return ()
   let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
-  let settled : DomM Unit := do if let some cb := onSettled? then cb
-  ctx.typed.resolve row.previewKey isCurrent
-    (onReact := fun node title =>
-      v.surface.replaceBodyReact (if title.isEmpty then row.title else title) node)
-    (onCommitted := settled)
-    (onDiagnostic := fun html => do
-      v.surface.replaceBody row.title html none (updateSource := false) (some (toAny noHydrateOpts))
-      settled)
-    (panelKey := "relation")
-    (onFallback := ctx.typed.bridge.resolvePreviewAsync row.previewKey
-    (fun res => do
-      if !(← isCurrent) then
-        settled
-        return ()
-      let ok ← jsBoolField res "ok"
-      let resultTitle ← do
-        let entry ← Js.Object.get res (← js#"manifestEntry")
-        if ← jsIsPresent entry then
-          pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-        else
-          pure ""
-      let heading := if resultTitle.isEmpty then row.title else resultTitle
-      if ok then
-        let html ← jsStringField res "html"
-        v.surface.replaceBody heading html none (updateSource := false) (some (toAny (← js%{})))
-      else
-        let reason ← jsStringField res "reason"
-        let diag ← jsStringField res "diagnosticHtml"
-        let html :=
-          if reason == "semantic-preview-body-missing" then
-            relationDiagnosticHtml "This block has no rendered preview."
-          else if !diag.isEmpty then diag
-          else relationDiagnosticHtml ""
-        v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
-      settled)
-    (do
-      if (← ctx.stateRef.get).shouldRenderRow token then
-        v.surface.replaceBody row.title
-          (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
-          none (updateSource := false) (some (toAny noHydrateOpts))
-      settled))
+  ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
+    (onCommitted := onSettled)
+    fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
   let rows ← readRelationEntries ctx.wrap
@@ -428,7 +387,7 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
     if let some htmlPanel ← HTMLElement.fromElement v.panel then
       removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := selectedRow v.rows then
-    ctx.activateRow v row (onSettled? := if shouldFit then some (ctx.fitHeight v) else none)
+    ctx.activateRow v row (onSettled := if shouldFit then ctx.fitHeight v else pure ())
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
   let cur ← ctx.stateRef.get

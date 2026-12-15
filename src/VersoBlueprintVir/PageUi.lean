@@ -72,8 +72,9 @@ def PageController.refreshTemplates (ctrl : PageController) (root? : Option Elem
 
 def PageController.createSurface (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=
   createExternalSurface ctrl.typed.bridge ctrl.tracker ctrl.registry ctrl.scope
-    (fun key isCurrent onReact onFallback onDiagnostic =>
-      ctrl.typed.resolve key isCurrent onReact onFallback onDiagnostic (panelKey := "surface"))
+    (fun key isCurrent display =>
+      -- The graph opens nothing for a node without a preview body.
+      ctrl.typed.resolve key isCurrent display (panelKey := "surface") (showBodyless := false))
     opts
 
 def PageController.bindAnchoredPopover (ctrl : PageController) (opts : Js.Any) : DomM Js.Any :=

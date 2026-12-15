@@ -20,7 +20,8 @@ Declaration rows arrive pre-resolved from `PreviewManifest` (status badges,
 provenance origins and render errors are never recomputed here) and their
 chunks load concurrently via `Js.Promise.all`. A prose body is one chunk record
 whose references and citations the generator already resolved; it has no HTML
-fallback. Any other entry takes its rendered fragment.
+fallback. Any other entry takes its rendered fragment. Loading failures show one
+diagnostic, whichever path failed.
 
 Every preview surface makes this one choice: inline popups, relation panels,
 template previews and the graph's node panel.
@@ -167,10 +168,10 @@ private def withPreviewHydrators (bridge : HostBridge)
     let inner ← node
     jsx%{<div @props={props}>{pure inner}</div>}
 
-/-- The diagnostic for a typed body that could not be loaded. -/
-private def unavailableBodyHtml (lookupKey : String) : String :=
+/-- The diagnostic for a preview whose content could not be loaded. -/
+private def unavailablePreviewHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
-    s!"The typed body of {lookupKey} could not be loaded. Rebuild the site or retry after the current build finishes."
+    s!"The preview of {lookupKey} could not be loaded. Refresh the page, or rebuild the site if this persists."
 
 /-- What every preview surface needs to render typed previews: the host bridge and the
 page's one Cast render state. -/
@@ -181,54 +182,68 @@ structure TypedPreviews where
 def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews :=
   return { bridge, castStateRef := ← RuntimeRef.new none }
 
-/-- Resolve a manifest preview key into a `VersoCast` React node: its declaration
-list, else its typed prose body. `onReact` also receives the entry's title, and
-`onCommitted` runs once React has committed the node, for layout that measures it.
-- Declaration rows keep `onFallback` for any load failure.
-- An entry with a typed body uses only that body. If the body or the React host cannot
-  load, it reports `onDiagnostic` with a preview message and never reads rendered HTML.
-- Any other entry takes `onFallback`: its native rendered fragment, or its bodyless
-  diagnostic. -/
+/-- Show the preview of a manifest key through `display`, which receives the content and the
+entry's title (empty when unknown). Every preview surface uses this one choice:
+- an entry with declaration rows shows them in `VersoCast`, else its rendered fragment;
+- an entry with a typed body shows only that body, or a diagnostic if it cannot load;
+- any other entry shows its rendered fragment, or the host's diagnostic for it. With
+  `showBodyless := false`, an entry without a preview body shows nothing.
+
+Content is shown only while `isCurrent` holds, and `onCommitted` runs once it is in the
+page, for layout that measures it. -/
 def TypedPreviews.resolve
     (previews : TypedPreviews)
     (lookupKey : String)
     (isCurrent : DomM Bool)
-    (onReact : Lean.Vir.React.Node → String → DomM Unit)
-    (onFallback : DomM Unit)
-    (onDiagnostic : String → DomM Unit)
+    (display : PreviewContent → String → DomM Unit)
     (panelKey : String := "main")
+    (showBodyless : Bool := true)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
   let { bridge, castStateRef } := previews
+  let showHtml (html title : String) : DomM Unit := do
+    if ← isCurrent then
+      display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
+      onCommitted
+  let fallback : DomM Unit :=
+    bridge.resolvePreviewAsync lookupKey
+      (fun result => do
+        let title ← match ← jsFieldOpt result "manifestEntry" with
+          | some entry => pure (Informal.BrowserString.trim (← jsStringField entry "title"))
+          | none => pure ""
+        if ← jsBoolField result "ok" then
+          showHtml (← jsStringField result "html") title
+        else if showBodyless || (← jsStringField result "reason") != "semantic-preview-body-missing" then
+          showHtml (← jsStringField result "diagnosticHtml") title)
+      (showHtml "" "")
   match bridge.loadManifestEntry?, bridge.loadChunk?, bridge.ensureReactHost? with
   | some loadManifest, some loadChunk, some ensureHost =>
-    let unavailable : DomM Unit := onDiagnostic (unavailableBodyHtml lookupKey)
     let entryProm ← loadManifest.call (← jsStr lookupKey)
     discard <| DomM.onSettled entryProm
       (onFulfilled := fun entry => do
         if !(← isCurrent) then return ()
         if !(← jsIsPresent entry) then
-          return ← onFallback
+          return ← fallback
         let title := Informal.BrowserString.trim (← jsStringField entry "title")
         let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
           if ← isCurrent then
-            onReact (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node onCommitted)) title
+            display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node onCommitted))) title
         if let some items ← decodeDeclPopupItems? entry then
-          return ← whenReactHostReady ensureHost isCurrent (onFail := onFallback) do
+          return ← whenReactHostReady ensureHost isCurrent (onFail := fallback) do
             loadDeclRows loadChunk isCurrent items fun
               | some rows => do render (renderDeclList castStateRef rows (← resolveMathComponent bridge) panelKey)
-              | none => onFallback
+              | none => fallback
         if let some loc ← decodeTypedBody? entry then
-          return ← whenReactHostReady ensureHost isCurrent (onFail := unavailable) do
+          return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadBody loadChunk isCurrent loc fun
               | some blocks => do
                 let mathFn ← resolveMathComponent bridge
                 render do
                   let cast ← CastRenderState.getOrCreate castStateRef mathFn
                   VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
-              | none => unavailable
-        onFallback)
+              | none => showHtml "" title
+        fallback)
       (onRejected := fun _ => do
-        if ← isCurrent then onFallback)
-  | _, _, _ => onFallback
+        if ← isCurrent then fallback)
+  | _, _, _ => fallback
 
 end VersoBlueprint.Vir.PageUi

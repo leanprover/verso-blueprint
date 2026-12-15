@@ -5,8 +5,10 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import Lean.Data.Json.FromToJson
+
 /-! Typed prose bodies of site previews, shared by the native generator and the
-browser VIR runtime. `Init`-only, like the other `VersoBlueprintRuntime` types. -/
+browser VIR runtime, with the JSON codec both use for resolved references. -/
 
 public section
 namespace VersoBlueprint.PreviewBody
@@ -32,7 +34,7 @@ structure ResolvedReference where
   label : String
   href : Option String := none
   trigger : Array (String × String) := #[]
-deriving Repr, DecidableEq, Inhabited, BEq
+deriving Repr, DecidableEq, Inhabited, BEq, Lean.ToJson, Lean.FromJson
 
 /-- One store chunk: typed prose bodies keyed by preview key, sorted, unique and nonempty. -/
 structure BodyChunk (Block : Type) where

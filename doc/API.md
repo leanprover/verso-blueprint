@@ -670,8 +670,9 @@ has one, holds only the `codeOverrides` of its code panels. Every preview surfac
 chooses once: declaration rows, then the typed body, then the rendered fragment.
 These are inline main and child popups, relation and template previews, and
 surfaces shown with `surface.showPreview({previewKey, ...})`, such as the graph
-panel. A typed body that cannot load shows a preview diagnostic, not the HTML
-cache. Native readers (grafts and Slides) render typed bodies with
+panel. Content that cannot load shows the same preview diagnostic on every
+surface; a typed body never falls back to the HTML cache. The graph opens nothing
+for a node without a preview body. Native readers (grafts and Slides) render typed bodies with
 `Graft.RenderContext.bodyHtml?`, from the context of `ofDataDirectory` for a
 written site or `ofFiles` for data generated in the same process. Generated data
 is private to one VBP version: readers trust it and do not repair it.

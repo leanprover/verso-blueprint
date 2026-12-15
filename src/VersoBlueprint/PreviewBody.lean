@@ -27,9 +27,6 @@ open VersoBlueprint.PreviewBody
 
 namespace Informal.PreviewBody
 
--- The runtime type is `Init`-only, so each side derives its own codec.
-deriving instance ToJson, FromJson for ResolvedReference
-
 -- The shared name must be the extension's own.
 #guard mathExtension == ``Informal.Math.Inline.bpMath
 
@@ -243,7 +240,7 @@ def readBodies (dataDir : System.FilePath) (locators : Array ChunkLocator) :
       bodies := bodies.insert key blocks
   return bodies
 
-/-- The native rendering of a resolved reference, as `Inline.informal` renders it. -/
+/-- The native rendering of a resolved reference, the HTML `Inline.informal` renders. -/
 def resolvedReferenceDescr : InlineDescr where
   traverse _ _ _ := pure none
   toTeX := none
@@ -251,13 +248,8 @@ def resolvedReferenceDescr : InlineDescr where
     let some (reference : ResolvedReference) ← ExtensionDecode.decode? data
         (fun error => s!"Malformed resolved reference ({error}): {data}")
       | pure .empty
-    let content ← content.mapM goI
-    let label := reference.label
-    let node : Verso.Output.Html := match reference.href with
-      | some href => .element "a" #[("href", href), ("title", label)] (.seq content)
-      | none => .element "span" #[("title", label)] (.seq content)
-    let node := if reference.trigger.isEmpty then node else .element "span" reference.trigger node
-    return .element "span" #[] node
+    let link := HoverRender.referenceLink reference.label reference.href (.seq (← content.mapM goI))
+    return .element "span" #[] (HoverRender.inlinePreviewTrigger reference.trigger link)
 
 /-- Render a typed body as its native HTML. `hasTexPrelude` says whether the site that
 generated it has a project TeX prelude, as math needs to know. -/

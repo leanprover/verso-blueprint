@@ -98,38 +98,16 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   if !ctx.allowHtmlCache then
     match lookupTemplate ctx.templates key with
     | some html =>
+      if html.isEmpty then return ← ctx.hidePanel
       ctx.activeTriggerRef.set (some trigger)
-      let _ ← surface.showContent fallbackTitle html (some trigger) (some trigger)
+      surface.show fallbackTitle (.inr html) (some trigger) (some trigger)
     | none => ctx.hidePanel
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
   let isCurrent : DomM Bool := return (← ctx.reqTokenRef.get) == token
-  let showHtml (heading html : String) : DomM Unit := do
-    if !(← isCurrent) then return ()
-    if html.isEmpty then
-      ctx.hidePanel
-      return ()
+  ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content title => do
     ctx.activeTriggerRef.set (some trigger)
-    let _ ← surface.showContent heading html (some trigger) (some trigger)
-  ctx.typed.resolve lookupKey isCurrent
-    (onReact := fun node title => do
-      ctx.activeTriggerRef.set (some trigger)
-      let heading := if title.isEmpty then fallbackTitle else title
-      let _ ← surface.showReactNode heading node (some trigger) (some trigger))
-    (onDiagnostic := showHtml fallbackTitle)
-    (panelKey := "template")
-    (onFallback := ctx.typed.bridge.resolvePreviewAsync lookupKey
-      (fun res => do
-        let ok ← jsBoolField res "ok"
-        let html ← if ok then jsStringField res "html" else jsStringField res "diagnosticHtml"
-        let resTitle ← do
-          let entry ← Js.Object.get res (← js#"manifestEntry")
-          if ← jsIsPresent entry then
-            pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-          else
-            pure ""
-        showHtml (if resTitle.isEmpty then fallbackTitle else resTitle) html)
-      (do if ← isCurrent then ctx.hidePanel))
+    surface.show (if title.isEmpty then fallbackTitle else title) content (some trigger) (some trigger)
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do

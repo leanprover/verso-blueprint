@@ -65,13 +65,6 @@ private def lockPanelSizeToCurrentRect (panel : @& Element) : DomM Unit := do
     setStyleProp style "width" (formatPx rect.width)
     setStyleProp style "min-height" (formatPx rect.height)
 
-private def readResolvedPreviewHtml (res : Js.Any) : DomM String := do
-  if !(← jsIsPresent res) then return ""
-  if ← jsBoolField res "ok" then
-    let html ← jsStringField res "html"
-    if !html.isEmpty then return html
-  jsStringField res "diagnosticHtml"
-
 private def cancelTimerRef (ref : RuntimeRef (Option Timeout)) : DomM Unit := do
   if let some tok ← ref.get then
     ref.set none
@@ -203,38 +196,15 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
     if !titleOverride.isEmpty then return titleOverride
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     return if rawTitle.isEmpty then key else rawTitle
-  let showHtml (html : String) : DomM Unit := do
-    if !(← isCurrent) then return ()
-    let heading ← resolveHeading
+  ctx.typed.resolve lookupKey isCurrent (panelKey := "child") fun content _ => do
     let committed ← ctx.stateRef.modifyGet fun s =>
       let (next, ok) := s.commitChildShow token
       (ok, next)
     if !committed then return ()
-    if html.isEmpty then
-      ctx.hideChild
-      return ()
     cancelTimerRef ctx.mainHideTimerRef
     cancelTimerRef ctx.childHideTimerRef
     ctx.childActiveTriggerRef.set (some trigger)
-    let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {})
-  let fallbackHtml : DomM Unit :=
-    ctx.bridge.resolvePreviewAsync lookupKey
-      (fun res => do showHtml (← readResolvedPreviewHtml res))
-      (do if ← isCurrent then ctx.hideChild)
-  ctx.typed.resolve lookupKey isCurrent
-    (onReact := fun node _ => do
-      let committed ← ctx.stateRef.modifyGet fun s =>
-        let (next, ok) := s.commitChildShow token
-        (ok, next)
-      if !committed then return ()
-      cancelTimerRef ctx.mainHideTimerRef
-      cancelTimerRef ctx.childHideTimerRef
-      let heading ← resolveHeading
-      ctx.childActiveTriggerRef.set (some trigger)
-      let _ ← childSurface.showReactNode heading node (some trigger) (some trigger) (some {}))
-    (onFallback := fallbackHtml)
-    (onDiagnostic := showHtml)
-    (panelKey := "child")
+    childSurface.show (← resolveHeading) content (some trigger) (some trigger) (some {})
 
 private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   let some childSurface ← ctx.childSurfaceRef.get | return ()
@@ -279,9 +249,10 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
       if ← isCurrent then ctx.hideChild
     discard <| Js.Promise.thenVoidWithRejection prom onOk onErr
 
-private def InlineCtx.commitMainAndRender (ctx : InlineCtx) (mainSurface : PreviewSurface)
-    (trigger : Element) (key : String) (token : Nat)
-    (renderBody : String → Bool → PanelBehavior → DomM Unit) : DomM Unit := do
+/-- Show `content` in the main popup for `trigger`, unless a newer request took it over.
+From a trigger inside the popup, the content replaces the body in place. -/
+private def InlineCtx.showMain (ctx : InlineCtx) (mainSurface : PreviewSurface)
+    (trigger : Element) (key : String) (token : Nat) (content : PreviewContent) : DomM Unit := do
   let inPanel ← elContains mainSurface.panel trigger
   let host? ←
     if inPanel then
@@ -300,27 +271,18 @@ private def InlineCtx.commitMainAndRender (ctx : InlineCtx) (mainSurface : Previ
   ctx.applyHostKind mainSurface.panel host?
   let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
   let heading := if rawTitle.isEmpty then key else rawTitle
-  renderBody heading inPanel nextBehavior
-
-private def InlineCtx.showMainHtml (ctx : InlineCtx) (mainSurface : PreviewSurface)
-    (trigger : Element) (key : String) (token : Nat) (html : String) : DomM Unit := do
-  if !(← ctx.stateRef.get).isMainRequestCurrent token then return ()
-  if html.isEmpty then
-    ctx.hideMain
-    return ()
-  ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
-    if inPanel then
-      lockPanelSizeToCurrentRect mainSurface.panel
-      ctx.activeTriggerRef.set none
-      mainSurface.replaceBody heading html (some trigger) (updateSource := true)
-      cancelTimerRef ctx.updateTimerRef
-      let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
-      ctx.updateTimerRef.set (some tok)
-    else
-      ctx.hideChild
-      clearPanelSizeLock mainSurface.panel
-      ctx.activeTriggerRef.set (some trigger)
-      let _ ← mainSurface.showContent heading html (some trigger) (some trigger) (some nextBehavior)
+  if inPanel then
+    lockPanelSizeToCurrentRect mainSurface.panel
+    ctx.activeTriggerRef.set none
+    mainSurface.replace heading content (some trigger) (updateSource := true)
+    cancelTimerRef ctx.updateTimerRef
+    let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
+    ctx.updateTimerRef.set (some tok)
+  else
+    ctx.hideChild
+    clearPanelSizeLock mainSurface.panel
+    ctx.activeTriggerRef.set (some trigger)
+    mainSurface.show heading content (some trigger) (some trigger) (some nextBehavior)
 
 private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
   if ← ctx.triggerInsidePanels trigger then
@@ -340,30 +302,8 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     let (next, t) := s.beginMainShow
     (t, next)
   let isCurrent : DomM Bool := return (← ctx.stateRef.get).isMainRequestCurrent token
-  let showHtml (html : String) : DomM Unit := do
-    if ← isCurrent then ctx.showMainHtml mainSurface trigger key token html
-  let fallbackHtml : DomM Unit :=
-    ctx.bridge.resolvePreviewAsync lookupKey
-      (fun res => do showHtml (← readResolvedPreviewHtml res))
-      (do if ← isCurrent then ctx.hideMain)
-  ctx.typed.resolve lookupKey isCurrent
-    (onReact := fun node _ => do
-      ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
-        if inPanel then
-          lockPanelSizeToCurrentRect mainSurface.panel
-          ctx.activeTriggerRef.set none
-          mainSurface.replaceBodyReact heading node (some trigger) (updateSource := true)
-          cancelTimerRef ctx.updateTimerRef
-          let tok ← Timer.setTimeout (ctx.stateRef.modify InlinePopupState.finishPanelUpdate) (180 : Float)
-          ctx.updateTimerRef.set (some tok)
-        else
-          ctx.hideChild
-          clearPanelSizeLock mainSurface.panel
-          ctx.activeTriggerRef.set (some trigger)
-          let _ ← mainSurface.showReactNode heading node (some trigger) (some trigger) (some nextBehavior))
-    (onFallback := fallbackHtml)
-    (onDiagnostic := showHtml)
-    (panelKey := "main")
+  ctx.typed.resolve lookupKey isCurrent (panelKey := "main") fun content _ =>
+    ctx.showMain mainSurface trigger key token content
 
 private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let some trigger ← resolveInlineTrigger ev | return ()
