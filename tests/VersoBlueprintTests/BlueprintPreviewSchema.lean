@@ -150,7 +150,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 35 &&
+        manifestInternalSchemaVersion == 36 &&
         fileProps.contains "nodes" && fileProps.contains "completion" &&
         nodeRowProps?.any (Â·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
@@ -161,6 +161,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         fileProps.contains "texPrelude" &&
         defs.contains "VersoBlueprint.ChunkLocator" &&
         entryProps.contains "key" &&
+        entryProps.contains "typedBody" &&
         entryProps.contains "targetKind" &&
         entryProps.contains "label" &&
         entryProps.contains "authoredLabel" &&

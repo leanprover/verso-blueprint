@@ -103,19 +103,19 @@ def UsesConfig.validate [Monad m] [MonadLog m] [AddMessageContext m] [MonadOptio
   return cfg.useRef?
 
 /-- A prose reference previews its target block, named and marked as its heading is: the
-popup's header is the target itself, linked, with its label in the tooltip. -/
-private def RenderingResolution.Reference.withPreview
+popup's header is the target itself, linked, with its label in the tooltip. Native HTML and
+typed preview bodies emit the same trigger. -/
+def RenderingResolution.Reference.previewTarget
     (reference : RenderingResolution.Reference) (state : TraverseState) (label : Data.Label)
-    (key : PreviewKey) (node : Verso.Output.Html) : Verso.Output.Html :=
+    (key : PreviewKey) : HoverRender.InlinePreviewTarget :=
   let id := s!"bp-uses-{HoverRender.previewKey (toString key)}"
   let status? := (Informal.TraversalIndex.Nodes.capturedData? state label).map fun data =>
     let visual := CodeSummary.blockStatusVisual data
     (visual.symbol, visual.classSuffix, statusMeaning visual.symbol)
-  let target := { HoverRender.InlinePreviewTarget.withLookupKey id reference.title (toString key) with
+  { HoverRender.InlinePreviewTarget.withLookupKey id reference.title (toString key) with
     headerLabel? := some (Data.Label.publicString label)
     headerHref? := reference.href
     status? }
-  HoverRender.inlinePreviewTargetNode node target
 
 open Verso.Doc.Html in
 /-- Render authored references with checked semantics and the selected output's
@@ -135,7 +135,8 @@ private def informalReferenceToHtml (renderPreview : PreviewResources.Render := 
         | some href => html%{<a href={href} title={labelText}>{content}</a>}
         | none => html%{<span title={labelText}>{content}</span>}
       let content := PreviewResources.select renderPreview reference.previewKeys
-        (fun key => reference.withPreview state label key node) (fun _ => node)
+        (fun key => HoverRender.inlinePreviewTargetNode node (reference.previewTarget state label key))
+        (fun _ => node)
         (defaultOnly := true)
       return html%{<span>{content}</span>}
 

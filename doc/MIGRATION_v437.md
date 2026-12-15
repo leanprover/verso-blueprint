@@ -434,6 +434,21 @@ back to the HTML cache. Custom renderers that used `ExternalDeclRenderedHtml` sh
 `Informal.DeclSnippet.renderDeclSnippetHtmlWithHovers` with the destination
 hover state. Keep status badges and source links specific to each occurrence.
 
+## Typed preview bodies and schema 36
+
+Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 35
+checkpoints are rejected. A preview entry with prose now has `entry.typedBody`, a
+chunk locator into `-verso-data/bodies/`. Each chunk holds the entry's prose as
+Verso Manual blocks in VIR `json-safe-v1`. Prose references become the
+`Informal.Inline.resolvedReference` extension, whose data carries the link and
+the same preview trigger attributes as native HTML. Citations become ordinary
+links. Deploy `-verso-data/bodies/` with the rest of the generated data. The HTML
+cache keeps every prose body for grafts, slides and other readers.
+
+Declaration snippet locators are now `VersoBlueprint.ChunkLocator`, with the same
+JSON fields. The browser chunk cache is `createChunkCache` in
+`preview-runtime-chunks.mjs` and takes its store `directory`.
+
 ## Declaration popup rows and schema 34
 
 Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 34

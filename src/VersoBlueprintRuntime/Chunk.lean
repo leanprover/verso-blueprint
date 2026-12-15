@@ -22,4 +22,11 @@ structure ChunkLocator where
   recordKey : String
 deriving Repr, DecidableEq, Inhabited, BEq
 
+/-- The `-verso-data/` directory of declaration snippet chunks. The generator writes
+it and the browser runtime names it when loading a chunk. -/
+def declSnippetStore : String := "snippets"
+
+/-- The `-verso-data/` directory of typed preview body chunks. -/
+def previewBodyStore : String := "bodies"
+
 end VersoBlueprint
