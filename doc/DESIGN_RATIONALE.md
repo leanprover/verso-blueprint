@@ -217,7 +217,9 @@ flowchart TD
   source["Blueprint source modules<br/>informal directives, Lean code, citations, groups"]
   elab["Lean / Verso elaboration<br/>directive parsing and local semantic registration"]
   env["Environment.State<br/>persisted Blueprint source and authoring records"]
-  capture["Realizations.Capture<br/>collect, check, admit, and bind current inputs"]
+  capture["Realizations.Capture<br/>collect source facts and check declarations"]
+  assess["Realizations.Elaboration<br/>derive obligations, admit and bind evidence"]
+  policies["Configured policies"]
   traverse["Verso traversal<br/>numbering, hrefs, anchors, local preview blocks"]
   indexes["TraversalIndex domains<br/>Nodes, InlineCode, ForeignInlineCode,<br/>TraversalPreviews, LeanCodePreviews,<br/>citations, external-decl anchors"]
   render["HTML page rendering<br/>manual pages, graph, summary, bibliography"]
@@ -230,7 +232,9 @@ flowchart TD
   elab --> env
   env --> traverse
   env --> capture
-  capture --> render
+  capture --> assess
+  policies --> assess
+  assess --> render
   traverse --> indexes
   indexes --> render
   indexes --> manifest
@@ -276,11 +280,12 @@ The same flow can be read as four contracts:
    persistent store. No imported record carries a validation result, admitted
    registry, or proof evidence.
 
-   A consumer calls `Realizations.Capture.capture` after the owning modules have
+   A consumer calls `Realizations.Assessment.run` after the owning modules have
    been built. Capture collects the complete ordinary and authored input,
-   performs the current Lean checks, admits the complete model, and binds fresh
-   observations to that exact model. A structural/import failure returns no
-   partial snapshot. Graphs, summaries, headings and CLI status queries use
+   performs current Lean checks and returns replayable facts. Pure elaboration
+   generates the native, expected-proof, translation and dependency contracts.
+   Admission binds fresh observations to that exact model. A structural or import
+   failure returns no partial snapshot. Graphs, summaries, headings and CLI status queries use
    `Snapshot.assessmentFor`; retained display snapshots are inventory only.
    `Node.proseView`, `usesOn`, and `nativeRefsOn` are derived presentation
    helpers, not alternate semantic storage or completion authority.
@@ -1392,9 +1397,10 @@ sources appear in frontier source diagnostics.
 Completion blocking policy is centralized in one place so summary pages, graph
 coloring, and other status views do not silently drift apart.
 
-`Realizations.Capture` collects ordinary source registrations and native associations,
-admits the complete model, and binds fresh native observations to that same
-snapshot. Graph, summary, headings and CLI use `Snapshot.assessmentFor` and its
+`Realizations.Capture` collects ordinary source registrations, native associations
+and fresh observations. `Realizations.Elaboration` derives contracts, admits
+the complete model and binds those observations to the resulting snapshot.
+Graph, summary, headings and CLI use `Snapshot.assessmentFor` and its
 safe detailed report. Declaration panels summarize captured and retained
 display statuses for their own declarations.
 

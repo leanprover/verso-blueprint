@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintRealizationAdapter.ParserSource
 import VersoBlueprintTests.BlueprintRealizationAdapter.Provider
 import VersoBlueprintTests.SorryImport.Provider
@@ -554,7 +554,7 @@ run_cmd do
 
 private def hiddenCapture (plan : Capture.Plan) : TermElabM Unit := do
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let registry := snapshot.registry
   let key (label : String) (name role : Name) : RequirementKey :=
     ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, role⟩ : RealizationKey))

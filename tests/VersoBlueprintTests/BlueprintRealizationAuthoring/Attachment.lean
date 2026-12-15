@@ -38,7 +38,7 @@ run_cmd liftCoreM <| Realizations.Authoring.stage `rocq batch
 -- it never stands in for the real native proof checks or Rocq source resolution.
 run_cmd do
   let binding ← liftTermElabM do
-    let initial ← Realizations.Capture.capture
+    let initial ← Realizations.Assessment.run
     let registry ← match initial with
       | .ok snapshot => pure snapshot.registry
       | .error issues => throwError "Complete authoring batch did not capture: {repr issues}"
@@ -60,7 +60,7 @@ run_cmd do
       { requirement := Owner.rocqReview, judgment := none }] }
 
 run_cmd liftTermElabM do
-  let captured ← Realizations.Capture.capture
+  let captured ← Realizations.Assessment.run
   let registry ← match captured with
     | .ok snapshot => pure snapshot.registry
     | .error issues => throwError "Complete reviewed authoring batch did not capture: {repr issues}"

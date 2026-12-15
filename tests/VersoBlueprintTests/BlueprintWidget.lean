@@ -166,7 +166,7 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
 -- Verify live source locations exist in Environment.State for both `@[blueprint]` and informal directives.
 #eval show TermElabM Unit from do
   let state := Environment.informalExt.getState (← getEnv)
-  let capture ← Realizations.Capture.capture
+  let capture ← Realizations.Assessment.run
   let live ← Widget.computeGraphModel state {} (some capture) none
     (.error (.noFileOrDirectory "blueprint-manifest.json" 2 "no such file"))
   let view := Widget.projectGraphView live { pos := { line := 0, character := 0 } }

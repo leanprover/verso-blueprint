@@ -9,7 +9,7 @@ import VersoBlueprint.Math
 import Lean
 import VersoManual
 import VersoBlueprint.Lib.HoverRender
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Snapshot
 import VersoBlueprint.Graph
 
 namespace Informal
@@ -176,7 +176,7 @@ private unsafe def getExtensionImpls : Lean.Elab.Term.TermElabM Verso.Genre.Manu
 
 private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Capture.Snapshot) :
+    (snapshot? : Option Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let impls ← getExtensionImpls
   let env ← Lean.getEnv
@@ -218,7 +218,7 @@ private unsafe def renderPreviewBlocksHtmlUsingCaptureUnsafe
 @[implemented_by renderPreviewBlocksHtmlUsingCaptureUnsafe]
 private opaque renderPreviewBlocksHtmlUsingCapture
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot? : Option Realizations.Capture.Snapshot) :
+    (snapshot? : Option Realizations.Assessment.Snapshot) :
     Lean.Elab.Term.TermElabM Verso.Output.Html
 
 /-- Source-only producer previews do not capture or infer validation. -/
@@ -229,7 +229,7 @@ def renderPreviewBlocksHtml
 /-- Render preview blocks with the node data from an already completed capture. -/
 def renderPreviewBlocksHtmlWithSnapshot
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual))
-    (snapshot : Informal.Realizations.Capture.Snapshot) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
+    (snapshot : Informal.Realizations.Assessment.Snapshot) : Lean.Elab.Term.TermElabM Verso.Output.Html :=
   renderPreviewBlocksHtmlUsingCapture blocks (some snapshot)
 
 end Informal

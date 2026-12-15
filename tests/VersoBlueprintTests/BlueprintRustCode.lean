@@ -153,7 +153,7 @@ pub fn bad() {}
     hasSubstr out "bp_foreign_code"
 
 run_cmd do
-  let .ok snapshot ← Lean.Elab.Command.liftTermElabM Informal.Realizations.Capture.capture
+  let .ok snapshot ← Lean.Elab.Command.liftTermElabM Informal.Realizations.Assessment.run
     | throwError "Failed to capture multi-language realizations"
   let defaultOrigin ← Lean.Elab.Command.liftTermElabM Informal.Environment.sourceProject
   let captured := snapshot.registry.realizations.filter (·.key.node == `foreign_multi)

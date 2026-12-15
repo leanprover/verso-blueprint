@@ -9,7 +9,7 @@ open Verso.Genre Informal
 
 open Lean Elab Command in
 run_cmd liftTermElabM do
-  let .ok snapshot ← Realizations.Capture.capture
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Could not capture the imported empty placeholder"
   let prose : Realizations.RealizationBase := ⟨`filled_facet, `blueprintFixtures, `verso⟩
   let native : Realizations.RealizationBase := ⟨`filled_facet, `blueprintFixtures, `lean⟩

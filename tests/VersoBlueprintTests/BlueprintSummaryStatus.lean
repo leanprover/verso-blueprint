@@ -49,7 +49,7 @@ run_cmd liftTermElabM do
   let counts : Commands.EntryStatusCounts := { completedDepsNo := 1 }
   ensure ((Commands.statusCountsText counts).contains "native checks complete, prerequisites unfinished: 1")
     "Summary text must identify the selected Blueprint prerequisites tracked by this count"
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) := assessments.getD label default
@@ -68,8 +68,8 @@ run_cmd liftTermElabM do
   ensure (summary.pendingInformalEntries.any (·.label == Name.mkSimple "capture.complete"))
     "Optional prose assessment must not erase informational missing-prose coverage"
   let externalProof := Name.mkSimple "summary.externalProofOnly"
-  let raw := { Capture.Raw.ofState (← Environment.resolvedState) with optionPolicies := some #[] }
-  let proofOnly ← obtain (Capture.evaluate (Capture.plan {
+  let raw := Capture.Raw.ofState (← Environment.resolvedState)
+  let proofOnly ← obtain (Assessment.evaluate (Capture.plan {
     raw with nodes := raw.nodes.filter (·.1 == externalProof), authored := #[] }) {})
   let proofSummary ← liftM (m := CoreM) (Commands.buildSummary proofOnly)
   ensure (proofOnly.registry.realizations.any (fun model =>
@@ -127,9 +127,8 @@ run_cmd liftTermElabM do
   let wrongExpected := snapshot.assessmentFor (Name.mkSimple "capture.wrongExpected")
   ensure (wrongExpected.statement == some .complete && wrongExpected.proof == some .unfinished)
     "An expected proposition mismatch must be reflected in the proof standing"
-  let expectedKey : RequirementKey := ⟨.declaration
-    ((⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
-    ⟨⟨some `lean, `blueprintFixtures⟩, "RealizationCaptureFixture.wrongExpected"⟩, `expectedProof⟩
+  let expectedKey : RequirementKey := ⟨.realization
+    ⟨Name.mkSimple "capture.wrongExpected", `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
   ensure ((snapshot.registry.requirement? expectedKey).isSome &&
     !(snapshot.registry.resultForRequirement expectedKey).complete)
     "The exact independent expectation must remain present and unfinished"
@@ -176,7 +175,7 @@ run_cmd liftTermElabM do
   ensure (attached forward false && attached resolved true)
     "The two attachment controls must share a canonical name but differ in registration-time resolution"
 
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let forwardAssessment := snapshot.assessmentFor forward
   let resolvedAssessment := snapshot.assessmentFor resolved
   ensure (resolvedAssessment.axiomLike && !resolvedAssessment.isComplete)
@@ -195,7 +194,7 @@ run_cmd liftTermElabM do
   let forward := Name.mkSimple "summary.forwardAxiom"
   let resolved := Name.mkSimple "summary.resolvedAxiom"
   let declaration := ``declaredLaterAxiom
-  let raw := { Capture.Raw.ofState (← Environment.resolvedState) with optionPolicies := some #[] }
+  let raw := Capture.Raw.ofState (← Environment.resolvedState)
   let some (_, node) := raw.nodes.find? (·.1 == resolved) | throwError "Missing resolved axiom control"
   let #[association] := node.nativeAssociations | throwError "Expected one resolved axiom attachment"
   let some range := association.reference.range? | throwError "Expected a recorded declaration range"
@@ -204,7 +203,7 @@ run_cmd liftTermElabM do
     range? := some { range with charUtf16 := range.charUtf16 + 1 } } }
   let plan := Capture.plan { raw with nodes := raw.nodes.map fun (label, accepted) =>
     (label, if label == resolved then { accepted with nativeAssociations := #[stale] } else accepted) }
-  let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+  let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))
   let failed := (snapshot.nativeRealizationsFor resolved).any fun model => model.declarations.any fun d =>
     d.object.native == declaration.toString && !d.sourceIssues.isEmpty
   ensure (failed && snapshot.sourceDiagnostics.nodes.any fun (label, issue) =>
@@ -229,7 +228,7 @@ run_cmd liftTermElabM do
       if entry.request.name == declaration && entry.request.selectionRange?.isNone then
         { entry with result := entry.result.map fun prepared => { prepared with roles := #[`statement, `proof] } }
       else entry }
-  let siblingSnapshot ← obtain (Capture.evaluate siblingPlan disagreeingObs)
+  let siblingSnapshot ← obtain (Assessment.evaluate siblingPlan disagreeingObs)
   ensure (siblingSnapshot.sourceDiagnostics.nodes.any fun (label, issue) =>
       label == forward && issue.code == "native-role-disagreement")
     "Mutated sibling roles must trigger native-role-disagreement on the disagreeing label"
@@ -241,7 +240,7 @@ run_cmd liftTermElabM do
   -- An authored check using a native validator on an ordinary declaration must
   -- not be miscounted as an incomplete generated native declaration in summary.
   let completeLabel := Name.mkSimple "capture.complete"
-  let baseSnapshot ← obtain (← Capture.capture)
+  let baseSnapshot ← obtain (← Assessment.run)
   let some proofModel := (baseSnapshot.nativeRealizationsFor completeLabel).find? (·.key.role == `proof)
     | throwError "Missing proof realization on capture.complete"
   let some completeDecl := proofModel.declarations[0]?
@@ -258,7 +257,7 @@ run_cmd liftTermElabM do
     project := completeDecl.object.context.project
     authored := { requirements := #[authoredCheck] } }
   let authoredPlan := Capture.plan { raw with authored := raw.authored.push authoredRecord }
-  let withAuthored ← obtain (Capture.evaluate authoredPlan (← obtain (← Capture.observe authoredPlan)))
+  let withAuthored ← obtain (Assessment.evaluate authoredPlan (← obtain (← Capture.observe authoredPlan)))
   ensure (withAuthored.registry.requirement? authoredCheck.key |>.isSome)
     "Authored check using native validator must be admitted into the snapshot registry"
   let baseSummary ← liftM (m := CoreM) (Commands.buildSummary baseSnapshot)
@@ -284,8 +283,8 @@ run_cmd liftTermElabM do
         source := .unavailable "Synthetic fixture has no physical path" }
       let some _ ← Environment.contribute label { introduces := true, kind := some .lemma, sources := #[source] }
         | throwError "Could not register the curated coverage fixture {label}"
-      let raw := { Capture.Raw.ofState (← Environment.resolvedState) with optionPolicies := some #[] }
-      let snapshot ← obtain (Capture.evaluate (Capture.plan {
+      let raw := Capture.Raw.ofState (← Environment.resolvedState)
+      let snapshot ← obtain (Assessment.evaluate (Capture.plan {
         raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }) {})
       let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
       ensure (summary.totalEntries == 1 && summary.informalOnlyEntries == expected)
@@ -350,7 +349,7 @@ run_cmd liftTermElabM do
       source := directiveSource }
     let some _ ← Environment.contribute withAlt { sources := #[altSource] }
       | throwError "Could not register the alternative statement realization"
-    let snapshot ← obtain (← Capture.capture)
+    let snapshot ← obtain (← Assessment.run)
     ensure ((snapshot.registry.realization? altKey).any fun r =>
         r.documents.any fun docKey =>
           (snapshot.registry.document? docKey).any fun doc => !doc.text.trimAscii.isEmpty)

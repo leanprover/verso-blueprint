@@ -489,6 +489,7 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
     | .check validator => { base with kind := "check", validator := name validator }
     | .review criterion reviewer =>
       { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
+    | .proofTarget _ => { base with kind := "proof" }
     | .proof _ witness => { base with kind := "proof", witness := witness.native }
     | .proves witness => { base with kind := "proves", witness := witness.native }
 

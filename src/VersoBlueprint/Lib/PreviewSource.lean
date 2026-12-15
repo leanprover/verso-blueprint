@@ -131,13 +131,13 @@ def environmentSelection? (env : Environment) (label : Name)
 /-- Select a verified preview for one facet, or prefer statement then proof
 when no facet is requested. -/
 def capturedSelection? (env : Environment) (label : Name)
-    (snapshot : Realizations.Capture.Snapshot) (facet? : Option PreviewCache.Facet := none) :
+    (snapshot : Realizations.Assessment.Snapshot) (facet? : Option PreviewCache.Facet := none) :
     Option Selection :=
   selection? env label facet? fun source =>
     (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).map (·.blocks)
 
 def renderBlocksHtml (blocks? : Option (Array ManualBlock))
-    (snapshot? : Option Realizations.Capture.Snapshot := none) :
+    (snapshot? : Option Realizations.Assessment.Snapshot := none) :
     Lean.Elab.Term.TermElabM Verso.Output.Html := do
   let some blocks := blocks? | return .empty
   if blocks.isEmpty then return .empty
@@ -146,7 +146,7 @@ def renderBlocksHtml (blocks? : Option (Array ManualBlock))
   | some snapshot => Informal.renderPreviewBlocksHtmlWithSnapshot blocks snapshot
 
 def renderSelectionHtml (selection? : Option Selection)
-    (snapshot? : Option Realizations.Capture.Snapshot := none) :
+    (snapshot? : Option Realizations.Assessment.Snapshot := none) :
     Lean.Elab.Term.TermElabM Verso.Output.Html :=
   renderBlocksHtml (selection?.map (·.blocks)) snapshot?
 

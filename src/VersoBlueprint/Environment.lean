@@ -454,6 +454,25 @@ def sourceProject? [Monad n] [MonadEnv n] [MonadOptions n] : n (Option Name) := 
     if owner == moduleName then return some project
   return configuredProject (← getOptions)
 
+/-- Resolve the project-wide defaults once, before running any source providers.
+An explicit empty list suppresses the fallback while preserving imported rules. -/
+def configuredPolicies (state : State) : CoreM (Except Realizations.Diagnostic (Array Realizations.TranslationPolicy)) := do
+  let options ← getOptions
+  let option := if options.contains `verso.blueprint.policies then some (verso.blueprint.policies.get options) else none
+  let selected ← match Realizations.Policies.parseOption option with
+    | .ok value => pure value
+    | .error issue => return .error issue
+  let env ← getEnv
+  let projects := (← sourceProject?).map (#[·]) |>.getD (state.rootProjects env)
+  match Realizations.Policies.effective selected (state.authoringRecords.flatMap (·.authored.policies)) projects with
+  | .error issue => return .error issue
+  | .ok (policies, fallback) =>
+    if let some project := fallback then
+      unless (policyWarnings.getState env).contains project do
+        modifyEnv fun env => policyWarnings.modifyState env (·.insert project)
+        logWarning m!"Blueprint selected the implicit Verso-to-Lean policy for '{project}'. Set 'verso.blueprint.policies' explicitly to configure it."
+    return .ok policies
+
 /-- Resolve context at the producing site, never from an importing query. -/
 def sourceProject : CoreM Name := do
   let some project ← sourceProject?

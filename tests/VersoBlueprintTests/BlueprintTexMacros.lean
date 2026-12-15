@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintTexMacros.Root
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.HtmlDocument
 
 namespace Verso.VersoBlueprintTests.BlueprintTexMacros
@@ -113,7 +113,7 @@ def widgetPreviewDocBlueprint : Informal.BlueprintDocument := .capture widgetPre
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let .ok snapshot ← Informal.Realizations.Capture.capture | return false
+    let .ok snapshot ← Informal.Realizations.Assessment.run | return false
     let label := Name.mkSimple "widget_preview"
     let some selection := PreviewSource.capturedSelection? (← getEnv) label snapshot
       | return false
@@ -309,7 +309,7 @@ checkRawMathInput(root => renderBlueprintMath(root, {
 "#
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let .ok snapshot ← Informal.Realizations.Capture.capture
+  let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture failed for TeX macro preview tests"
   let env ← getEnv
   let renderLabel (name : String) := do

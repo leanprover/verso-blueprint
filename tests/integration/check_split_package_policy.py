@@ -104,7 +104,7 @@ run_cmd liftTermElabM do
       ((env.getModuleIdxFor? `LibA.completeA).bind env.getModulePackageByIdx?) == some "LibA" &&
       ((env.getModuleIdxFor? `LibB.completeB).bind env.getModulePackageByIdx?) == some "LibB" do
     throwError "Test requires three distinct compiled Lake package identities"
-  let snapshot ← match ← Capture.capture with
+  let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected split-package manual: {repr issues}"
   let frontier := snapshot.frontier
@@ -190,7 +190,7 @@ Independent edition attaching the same unannotated foreign theorem.
 :::::::
 
 run_cmd liftTermElabM do
-  let snapshot ← match ← Capture.capture with
+  let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected second manual importing first manual: {repr issues}"
   let label := Name.mkSimple "lib-a-complete"

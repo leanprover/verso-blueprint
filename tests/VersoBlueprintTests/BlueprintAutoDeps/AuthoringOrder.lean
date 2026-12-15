@@ -280,8 +280,8 @@ theorem attrEarlyMixedProof : P3 := base3
   unless failures.isEmpty do
     throwError "Inventory usesOn failures: {failures}"
 
-  -- 2. Check agreement across `Capture.capture`, saved frontier, and `Graph.buildModel`.
-  let .ok snapshot ← Realizations.Capture.capture
+  -- 2. Check agreement across `Assessment.run`, saved frontier, and `Graph.buildModel`.
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Capture failed on same-module authoring-order fixture"
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map Realizations.Node.label)
   for item in expected do
@@ -389,7 +389,7 @@ attribute [blueprint "order.late_conflict.target"] lateConflictTarget
   unless issue.code == Realizations.DiagnosticCode.conflictingDependencyIntents &&
       issue.subject == consumerLabel.toString do
     throwError "Unexpected inventory error {issue.message}"
-  let .error issues ← Realizations.Capture.capture
+  let .error issues ← Realizations.Assessment.run
     | throwError "Capture accepted conflicting dependency intents"
   unless issues == #[issue] do throwError "Capture and inventory disagree on the conflict"
 

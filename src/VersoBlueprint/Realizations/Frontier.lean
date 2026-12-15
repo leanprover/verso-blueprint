@@ -248,12 +248,17 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
       else out
   let mut uses := uses
   let mut actions := #[]
+  let mut demands := #[]
+  let mut policyTargets : Std.HashSet RealizationKey := {}
   let mut requirements := #[]
   for req in r.requirements do
     let result := r.resultForRequirement req.key
     let ordinaryNative := ordinary.contains req.key
     requirements := requirements.push {
       key := req.key, prerequisites := req.prerequisites, status := result.status, ordinaryNative }
+    if let .realization key := req.key.subject then
+      if (req.expected matches .proofTarget _) && result.status == .pending then
+        demands := demands.push key
     if let .declaration key _ := req.key.subject then
       -- A pending native contract has an available provider and every direct
       -- prerequisite is closure-complete. Otherwise the Registry returns blocked.
@@ -267,6 +272,9 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
           actions := actions.push { action := .reviewCorrespondence owner req.key, anchors }
   for (owner, obligation) in owners.toArray do
     let some relation := r.translation? owner | continue
+    if !demands.isEmpty then
+      for endpoint in relation.target do
+        if endpoint.role == .semantic then policyTargets := policyTargets.insert endpoint.realization
     let sources := match obligation.slot with
       | .statement => #[obligation.source]
       | .proof | .proofCoverage => canonical #[obligation.source, obligation.source.base.keyFor `statement]
@@ -280,6 +288,11 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
         ready := ready && check.status == .complete
       if ready then
         actions := actions.push { action := .createTarget target, anchors := #[obligation.source] }
+  -- Preserve the policy's existing citation and prerequisite gates when
+  -- it already owns this target. Otherwise the goal itself requests work.
+  for target in demands do
+    unless policyTargets.contains target do
+      actions := actions.push { action := .createTarget target, anchors := #[target] }
   let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
     if endpoint.role == .semantic then some endpoint.realization else none
   let relations := r.translations.map fun relation => {

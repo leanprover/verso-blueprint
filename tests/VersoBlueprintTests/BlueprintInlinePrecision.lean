@@ -38,7 +38,7 @@ theorem inline_main_complete : True := by
     match state.inventory.get? label with
     | none => pure false
     | some node =>
-      let .ok snapshot ← Realizations.Capture.capture | pure false
+      let .ok snapshot ← Realizations.Assessment.run | pure false
       let assessment := snapshot.assessmentFor label
       let helperProofGapOnly :=
         node.inlineCodes.any fun code =>

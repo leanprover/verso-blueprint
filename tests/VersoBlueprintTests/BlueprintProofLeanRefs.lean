@@ -413,7 +413,7 @@ run_meta do
 
 open Lean Elab Command in
 run_cmd liftTermElabM do
-  let .ok snapshot ← Realizations.Capture.capture
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Mixed proof capture failed"
   let mixedLabel := Name.mkSimple "proof.attachments.mixed"
   let dependent := Name.mkSimple "proof.attachments.mixedDependent"

@@ -3108,7 +3108,7 @@ open Verso Genre Manual in
     nodes := #[(node, { sources })], registered := ({} : NameSet).insert node
     facts := [], authored := #[], initialIssues := #[] }
   let capture (sources : Array Informal.SourceData.SourceSelection) :=
-    Informal.Realizations.Capture.evaluate (Informal.Realizations.Capture.plan (raw sources)) {}
+    Informal.Realizations.Assessment.evaluate (Informal.Realizations.Capture.plan (raw sources)) {}
   unless key.hasLosslessPublicWire &&
       (fromJson? (α := Informal.Realizations.RealizationKey) (toJson key)).toOption == some key &&
       ({ key with origin := Name.mkSimple "nested/base" }).hasLosslessPublicWire do
@@ -3119,7 +3119,7 @@ open Verso Genre Manual in
   let slashRaw := { (raw #[]) with
     nodes := #[(slash, { sources := #[slashSource] })]
     registered := ({} : NameSet).insert slash }
-  let slashSnapshot ← IO.ofExcept <| (Informal.Realizations.Capture.evaluate
+  let slashSnapshot ← IO.ofExcept <| (Informal.Realizations.Assessment.evaluate
     (Informal.Realizations.Capture.plan slashRaw) {}).mapError reprStr
   unless (slashSnapshot.registry.realization? { key with node := slash }).isSome do
     throw <| IO.userError "Capture must publish an unambiguous label containing a slash"
@@ -3203,7 +3203,7 @@ open Verso Genre Manual in
       project := `P
       authored := { realizations := #[model], references := #[(object, none)], requirements := #[req] } }] }
   let snapshot ← IO.ofExcept <|
-    (Informal.Realizations.Capture.evaluate (Informal.Realizations.Capture.plan raw) {}).mapError reprStr
+    (Informal.Realizations.Assessment.evaluate (Informal.Realizations.Capture.plan raw) {}).mapError reprStr
   let assessment := snapshot.assessmentFor node
   let frontier := snapshot.frontier
   let manifest := frontierFixture node frontier (some assessment)
@@ -3239,7 +3239,7 @@ run_cmd liftTermElabM do
     let some _ ← Environment.contribute root {
       introduces := true, kind := some .lemma, sources := #[visible, hidden], uses := #[use `blueprintFixtures `verso, use `notes `docstring] }
       | throwError "Could not register the off-site dependency visibility fixture"
-    let .ok snapshot ← Capture.capture | throwError "Could not capture the off-site visibility fixture"
+    let .ok snapshot ← Assessment.run | throwError "Could not capture the off-site visibility fixture"
     let assessment := snapshot.assessmentFor root
     let capturedFrontier := snapshot.frontier
     let uses := capturedFrontier.uses.filter (·.source.node == root)
@@ -3646,7 +3646,7 @@ The cited helper still needs a Lean account.
 open Lean Elab Command in
 set_option verso.blueprint.policies "[{\"kind\":\"formalization\",\"sourceOrigin\":\"blueprintFixtures\",\"sourceFormat\":\"verso\",\"targetOrigin\":\"blueprintFixtures\",\"targetFormat\":\"lean\"}]" in
 run_cmd liftTermElabM do
-  let .ok snapshot ← Capture.capture | throwError "Could not capture typed policy control"
+  let .ok snapshot ← Assessment.run | throwError "Could not capture typed policy control"
   let root := label "frontier-complete-parent"
   let helper : RealizationKey := ⟨label "frontier-helper", `blueprintFixtures, `lean, `statement⟩
   let assessment := snapshot.assessmentFor root
@@ -3690,7 +3690,7 @@ run_cmd liftTermElabM do
       setEnv before
       let uses : Array AuthoredUse := demands.map fun demand => { source, target := .bare helper demand }
       let some _ ← Environment.contribute parent { uses } | throwError "Could not register the citations"
-      let .ok snapshot ← Capture.capture | throwError "Could not capture the citation fixture"
+      let .ok snapshot ← Assessment.run | throwError "Could not capture the citation fixture"
       let frontier := snapshot.frontier
       let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one coalesced citation"
       let expected := if demands.contains .complete then UseDemand.complete else .statement
@@ -3754,7 +3754,7 @@ run_cmd liftTermElabM do
       let requirement : RequirementKey := ⟨.declaration helperBody object, role⟩
       let some _ ← Environment.contribute parent { uses := #[{ source, target := .bare helper demand }] }
         | throwError "Could not register the native-only citation"
-      let .ok snapshot ← Capture.capture | throwError "Could not capture the native-only citation"
+      let .ok snapshot ← Assessment.run | throwError "Could not capture the native-only citation"
       let frontier := snapshot.frontier
       let #[edge] := frontier.uses.filter (·.source == source) | throwError "Expected one native-only citation"
       let some check := edge.citationChecks.find? (·.target == parentStatement)
@@ -3845,7 +3845,7 @@ run_cmd liftTermElabM do
     Authoring.stage `frontierOptionalAudit {
       requirements := #[{ key := optionalAudit, expected := .check NativeLean.statementValidator
                           coverage := .dependencyClosure }] }
-    let .ok snapshot ← Capture.capture | throwError "Could not capture the optional native audit"
+    let .ok snapshot ← Assessment.run | throwError "Could not capture the optional native audit"
     let frontier := snapshot.frontier
     unless (snapshot.assessmentFor node).isComplete &&
         frontier.requirements.any (fun row => row.key == optionalAudit && row.status == .pending && !row.ordinaryNative) &&

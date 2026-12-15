@@ -23,7 +23,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 
 /-- The native proof contract that the production capture selected for one
 proof-axis dependency. -/
-private def selectedProof (snapshot : Capture.Snapshot) (consumer target : String) : TermElabM RequirementKey := do
+private def selectedProof (snapshot : Assessment.Snapshot) (consumer target : String) : TermElabM RequirementKey := do
   let some use := snapshot.uses.find? fun use => use.source == Name.mkSimple consumer &&
       use.axis == `proof && use.reference.label == Name.mkSimple target
     | throwError "Missing captured dependency {consumer} -> {target}"
@@ -48,7 +48,7 @@ private def unassessedProofKeyRequirement : RequirementKey :=
 run_cmd liftTermElabM do
   let before := Environment.informalExt.getState (← getEnv)
   ensure before.authoringProject?.isNone "Imports must not configure the consumer"
-  let snapshot ← obtain (← Realizations.Capture.capture)
+  let snapshot ← obtain (← Realizations.Assessment.run)
   let r := snapshot.registry
   ensure ((r.resultForRequirement Owner.proof).complete &&
     (r.resultFor (.realization Owner.proseKey)).status == .unassessed &&
@@ -173,14 +173,14 @@ private def isolated (action : TermElabM α) : TermElabM α := do
   let env ← getEnv
   try action finally setEnv env
 
-private def capturePlanned : TermElabM (Except (Array Diagnostic) Capture.Snapshot) := do
-  let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+private def capturePlanned : TermElabM (Except (Array Diagnostic) Assessment.Snapshot) := do
+  let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
   let plan := Capture.plan raw
   match ← Capture.observe plan with
   | .error issues => pure (.error issues)
-  | .ok observations => pure (Capture.evaluate plan observations)
+  | .ok observations => pure (Assessment.evaluate plan observations)
 
-private def querySnapshot : TermElabM (Except (Array Diagnostic) Capture.Snapshot) := do
+private def querySnapshot : TermElabM (Except (Array Diagnostic) Assessment.Snapshot) := do
   let before := Environment.informalExt.getState (← getEnv)
   let sentinel ← mkFreshExprMVar (mkConst ``True)
   let metaBefore ← getMCtx
@@ -216,7 +216,7 @@ run_cmd liftTermElabM do
   ensure ((r.resultFor (.realization key)).complete)
     s!"A separately authored consumer specification can validate an imported default: {repr (r.resultFor (.realization key))}"
   let some requirement := r.requirements.find? (fun requirement => requirement.key.name == `expectedProof &&
-      requirement.key.subject == .declaration key unassessedWitness)
+      requirement.key.subject == .realization key)
     | throwError "Missing consumer-owned native requirement"
   let .proof goal _ := requirement.expected | throwError "Wrong requirement"
   ensure ((r.resultForRequirement requirement.key).complete &&
@@ -252,9 +252,9 @@ run_cmd liftTermElabM do
   isolated do
     Realizations.Authoring.expectNative `secondFlagSpec Owner.node
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedFlag
-    let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+    let plan := Capture.plan (Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)))
     let observations ← obtain (← Capture.observe plan (fun _ => throw (IO.userError "Unexpected source read")))
-    let snapshot ← obtain (Capture.evaluate plan observations)
+    let snapshot ← obtain (Assessment.evaluate plan observations)
     let r := snapshot.registry
     let some req := r.requirement? Owner.expectedProof | throwError "Missing shared expectation"
     let .proof goal _ := req.expected | throwError "Expected an independent proof requirement"
@@ -281,15 +281,16 @@ run_cmd liftTermElabM do
   isolated do
     Realizations.Authoring.expectNative `wrongIndependentGoal (Name.mkSimple "authoring.nativeDependent")
       `VersoBlueprintTests.BlueprintRealizationAuthoring.wrongExpected
-    let plan := Capture.plan { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+    let plan := Capture.plan (Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)))
     for unreadable in #[false, true] do
       let read (path : System.FilePath) : IO String := do
         if unreadable && path.toString.endsWith "/BlueprintRealizationAuthoring.lean" then
           throw (IO.userError "unavailable independent specification")
         IO.FS.readFile path
-      let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan read)))
+      let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan read)))
       let key ← selectedProof snapshot "authoring.dependsOnlyOnNative" "authoring.nativeDependent"
-      let expected := { key with name := `expectedProof }
+      let .declaration target _ := key.subject | throwError "Missing ordinary proof subject"
+      let expected : RequirementKey := ⟨.realization target, `expectedProof⟩
       let downstream := snapshot.assessmentFor (Name.mkSimple "authoring.dependsOnlyOnNative")
       ensure ((snapshot.registry.resultForRequirement key).complete &&
         !(snapshot.registry.resultForRequirement expected).complete &&
@@ -301,7 +302,7 @@ run_cmd liftTermElabM do
     let r ← obtain (← query)
     let specs := r.contributions.requirements.filter (fun record =>
       record.provenance.moduleName == `VersoBlueprintTests.BlueprintRealizationAuthoring)
-    let expectedKey : RequirementKey := ⟨.declaration unassessedProofKey unassessedWitness, `expectedProof⟩
+    let expectedKey : RequirementKey := ⟨.realization unassessedProofKey, `expectedProof⟩
     let authoredSpecs := r.requirements.filter fun requirement =>
       requirement.key == expectedKey &&
         (match requirement.expected with
@@ -470,7 +471,7 @@ run_cmd liftTermElabM do
       `VersoBlueprintTests.BlueprintRealizationAuthoring.assumedExpected
     Realizations.Authoring.expectNative `laterAmbiguous (Name.mkSimple "authoring.ambiguous")
       `VersoBlueprintTests.BlueprintRealizationAuthoring.expectedTrue
-    let raw := { Capture.Raw.ofState (Environment.informalExt.getState (← getEnv)) with optionPolicies := some #[] }
+    let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
     let plan := Capture.plan raw
     match ← Capture.observe plan with
     | .error issues =>
@@ -531,7 +532,7 @@ run_cmd liftTermElabM do
     let .ok nativeCheck := checkedResult.result | throwError "Own-native check did not run"
     ensure (nativeCheck.body.outcome == .passed)
       "An unreadable owning file must not suppress the real own-native check"
-    let snapshot ← obtain (Capture.evaluate plan observations)
+    let snapshot ← obtain (Assessment.evaluate plan observations)
     ensure (observations.documents.isEmpty && !(snapshot.diagnostics.any (·.code == "source-unavailable")) &&
       snapshot.nativeChecks.any (fun result => result.declaration == witness && result.body.outcome == .passed) &&
       (snapshot.registry.resultFor (.realization unassessedProofKey)).complete)
@@ -542,7 +543,7 @@ run_cmd liftTermElabM do
 run_cmd liftTermElabM do
   let initialEnv ← getEnv
   try
-    let baseline ← obtain (← Realizations.Capture.capture)
+    let baseline ← obtain (← Realizations.Assessment.run)
     let base := baseline.registry.contributions
     let moduleName ← getMainModule
     for (contractName, expectation) in #[
@@ -578,7 +579,6 @@ run_cmd liftTermElabM do
         realizations := #[model], requirements := #[requirement] }
       if isReview && contractName == `proof then
         let raw := Capture.Raw.ofState (Environment.informalExt.getState (← getEnv))
-        let raw := { raw with optionPolicies := some #[] }
         let answers ← obtain (← Capture.observe (Capture.plan raw))
         for name in #[NativeLean.statementContext, NativeLean.sourceContext,
             NativeLean.expectedContext, selectedUses, `blueprint.unrecognizedProviderInput] do
@@ -593,14 +593,14 @@ run_cmd liftTermElabM do
             provenance := { id := `uncheckedDescriptor, moduleName, source := "Raw replay fixture" }
             project := Owner.projectName
             authored := batch } }
-          let .error issues := Capture.evaluate (Capture.plan unvalidated) answers
+          let .error issues := Assessment.evaluate (Capture.plan unvalidated) answers
             | throwError "Capture accepted an unchecked provider-owned input: {name}"
           ensure (issues.any (·.code == DiagnosticCode.reservedBindingInputName))
             s!"Wrong replay rejection for {name}: {repr issues}"
         let supplemental : Environment.AuthoredBatch := {
           bindingInputs := #[{ subject := key.subject, name := `editor.comments, content := "Author-supplied context" }] }
         Authoring.stage `supplementalDescriptorControl supplemental
-      let snapshot ← obtain (← Realizations.Capture.capture)
+      let snapshot ← obtain (← Realizations.Assessment.run)
       ensure (snapshot.registry.requirement? key == some requirement)
         "Capture rewrote an authored alternative contract based on its name or validator"
       ensure ((snapshot.registry.resultForRequirement key).status == expectedStatus)

@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintAssessmentSnapshot.Owner
 import VersoBlueprint.Realizations.Authoring
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Informal.RealizationDisplay
 
 /-! End-to-end consumer for an imported immutable assessment snapshot. The
@@ -37,7 +37,7 @@ private def hasExactProseSelection (registry : Registry) (expected : String) : B
     documents.any (fun document => document.text.contains expected) &&
     documents.all (fun document => !(document.text.contains "theorem witness : True"))
 
-private def hasExactMutualAssociations (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
+private def hasExactMutualAssociations (snapshot : Realizations.Assessment.Snapshot) : Bool := Id.run do
   let registry := snapshot.registry
   let some selected := registry.realization? mutualSelectedStatement | return false
   let some sibling := registry.realization? mutualSiblingStatement | return false
@@ -57,7 +57,7 @@ private def hasExactMutualAssociations (snapshot : Realizations.Capture.Snapshot
     selectedSource.resolution == .resolved && siblingSource.resolution == .resolved &&
     selectedSource.document.isNone && siblingSource.document.isNone
 
-private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
+private def hasProofValuedDefinitionRoles (snapshot : Realizations.Assessment.Snapshot) : Bool := Id.run do
   let registry := snapshot.registry
   let some statement := registry.realization? proofValueStatement | return false
   let some proof := registry.realization? proofValueProof | return false
@@ -71,7 +71,7 @@ private def hasProofValuedDefinitionRoles (snapshot : Realizations.Capture.Snaps
     (registry.resultForRequirement proofValueStatementCheck).complete &&
     (registry.resultForRequirement proofValueProofCheck).complete
 
-private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Bool := Id.run do
+private def hasCustomNativeBase (snapshot : Realizations.Assessment.Snapshot) : Bool := Id.run do
   let registry := snapshot.registry
   let defaultLean : RealizationBase := ⟨customNativeLabel, `assessmentSnapshot, `lean⟩
   let some customStatement := registry.realization? customBaseStatement | return false
@@ -103,7 +103,7 @@ private def hasCustomNativeBase (snapshot : Realizations.Capture.Snapshot) : Boo
     (registry.resultForRequirement customDependentStatementCheck).complete &&
     (registry.resultForRequirement customDependentProofCheck).complete
 
-private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot)
+private def hasDefaultUseSelection (snapshot : Realizations.Assessment.Snapshot)
     (expectAdmittedProof : Bool := false) : Bool := Id.run do
   let registry := snapshot.registry
   let selectedUses := snapshot.uses.filter fun use =>
@@ -132,7 +132,7 @@ private def hasDefaultUseSelection (snapshot : Realizations.Capture.Snapshot)
     (registry.resultForRequirement mainDependentStatementCheck).complete &&
     (if expectAdmittedProof then !defaultComplete && !downstreamComplete else defaultComplete && downstreamComplete)
 
-private def defaultUseSelectionDetails (snapshot : Realizations.Capture.Snapshot) : String := Id.run do
+private def defaultUseSelectionDetails (snapshot : Realizations.Assessment.Snapshot) : String := Id.run do
   let registry := snapshot.registry
   let selectedUses := snapshot.uses.filter fun use =>
     use.source == mainDependentLabel && use.reference.label == label
@@ -157,7 +157,7 @@ private def defaultUseSelectionDetails (snapshot : Realizations.Capture.Snapshot
 private def originalDocstring := "The attribute statement is true. Ω 🧭"
 private def editedDocstring := "The attribute statement is still true. Ω 🧭"
 
-private def checkOwnDocstring (snapshot : Realizations.Capture.Snapshot) (swapped : Bool)
+private def checkOwnDocstring (snapshot : Realizations.Assessment.Snapshot) (swapped : Bool)
     (expectedText : String) : TermElabM Unit := do
   let registry := snapshot.registry
   let some statement := registry.realization? docstringStatement
@@ -193,7 +193,7 @@ private def reviewSelection (registry : Registry) (key : RealizationKey) (requir
     | throwError "Missing fixture document"
   return (binding, document.text)
 
-private def checkHeaderUse (snapshot : Capture.Snapshot) (target : Name) (body : String) :
+private def checkHeaderUse (snapshot : Assessment.Snapshot) (target : Name) (body : String) :
     TermElabM Unit := do
   let uses := snapshot.uses.filter (·.source == docstringLabel `headerUse)
   let #[use] := uses | throwError "Expected a single theorem header use, got {repr uses}"
@@ -214,13 +214,13 @@ private def mockJudgment (id reviewer : Name) (outcome : Outcome) (binding : Con
     explanation := "MOCK test judgment; not a human review" } }
 
 private def captureWithMockProseReview (requirement : RequirementKey) (binding : ContentBinding) :
-    TermElabM Capture.Snapshot := do
+    TermElabM Assessment.Snapshot := do
   let judgmentId := `mockStableStatement
   liftM (m := TermElabM) (α := Unit)
     (Realizations.Authoring.stage `mockStableStatement {
       reviews := #[mockJudgment judgmentId `AliceMock .passed binding requirement]
       reviewSelections := #[{ requirement, judgment := some judgmentId }] })
-  obtain (← Capture.capture)
+  obtain (← Assessment.run)
 
 private def captureWithAuthored (base : Lean.Environment) (id : Name)
     (batch : Environment.AuthoredBatch) : TermElabM Registry := do
@@ -232,7 +232,7 @@ private def captureWithAuthored (base : Lean.Environment) (id : Name)
     match staged with
     | .error issues => throwError "Cannot stage isolated authored review case: {repr issues}"
     | .ok _ => pure ()
-    obtain ((← Realizations.Capture.capture).map (·.registry))
+    obtain ((← Realizations.Assessment.run).map (·.registry))
   finally
     setEnv previous
 
@@ -270,7 +270,7 @@ run_cmd liftTermElabM do
   let mode := (← IO.getEnv "VBP_SNAPSHOT_MODE").getD "smoke"
   if mode == "baseline" || mode == "capture" then
     let started ← IO.monoMsNow
-    let initialSnapshot ← obtain (← Realizations.Capture.capture)
+    let initialSnapshot ← obtain (← Realizations.Assessment.run)
     let initial := initialSnapshot.registry
     logInfo m!"AssessmentSnapshot actual initial capture elapsedMs={(← IO.monoMsNow) - started}"
     ensure ((initial.resultForRequirement proofCheck).complete &&
@@ -327,7 +327,7 @@ run_cmd liftTermElabM do
       (Realizations.Authoring.stage `mockDocstring {
         reviews := #[mockJudgment judgmentId `AliceMock .passed savedBinding docstringReview]
         reviewSelections := #[{ requirement := docstringReview, judgment := some judgmentId }] })
-    let snapshot ← obtain (← Realizations.Capture.capture)
+    let snapshot ← obtain (← Realizations.Assessment.run)
     let edited := mode == "docstring-text"
     checkOwnDocstring snapshot true (if edited then editedDocstring else originalDocstring)
     let registry := snapshot.registry
@@ -397,7 +397,7 @@ run_cmd liftTermElabM do
         reviews := #[judgment]
         reviewSelections := #[{ requirement := aliceReview, judgment := some judgmentId }] })
     let started ← IO.monoMsNow
-    let reviewedSnapshot ← obtain (← Realizations.Capture.capture)
+    let reviewedSnapshot ← obtain (← Realizations.Assessment.run)
     let reviewed := reviewedSnapshot.registry
     logInfo m!"AssessmentSnapshot actual reviewed capture elapsedMs={(← IO.monoMsNow) - started}"
     let expectedProse := if mode == "prose" then editedProseSentence else originalProseSentence
@@ -444,10 +444,10 @@ run_cmd liftTermElabM do
   -- First capture establishes the real current binding. This test review is
   -- explicitly mock Alice input; no human reviewed this fixture.
   let initialStarted ← IO.monoMsNow
-  let unreviewedSnapshot ← obtain (← Realizations.Capture.capture)
+  let unreviewedSnapshot ← obtain (← Realizations.Assessment.run)
   let unreviewed := unreviewedSnapshot.registry
-  let reconstructed := ({ registry := unreviewed, uses := #[] } : Capture.Snapshot).withUses unreviewedSnapshot.uses
-  let direct : Capture.Snapshot := { registry := unreviewed, uses := unreviewedSnapshot.uses }
+  let reconstructed := ({ registry := unreviewed, uses := #[] } : Assessment.Snapshot).withUses unreviewedSnapshot.uses
+  let direct : Assessment.Snapshot := { registry := unreviewed, uses := unreviewedSnapshot.uses }
   let assessments := unreviewedSnapshot.assessmentMap
   for node in #[label, customDependentLabel] do
     let expected := unreviewedSnapshot.assessmentFor node
@@ -504,7 +504,7 @@ run_cmd liftTermElabM do
       reviews := #[judgment]
       reviewSelections := #[{ requirement := aliceReview, judgment := some judgmentId }] })
   let reviewedStarted ← IO.monoMsNow
-  let reviewedSnapshot ← obtain (← Realizations.Capture.capture)
+  let reviewedSnapshot ← obtain (← Realizations.Assessment.run)
   let reviewed := reviewedSnapshot.registry
   logInfo m!"AssessmentSnapshot actual reviewed capture elapsedMs={(← IO.monoMsNow) - reviewedStarted}"
   ensure ((reviewed.localResult aliceReview).complete &&

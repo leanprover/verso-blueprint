@@ -200,14 +200,14 @@ def checkDeclaration (project : Name) (witness : ObjectKey)
   finally
     saved.restore (restoreInfo := true)
 
-private def checkExpected (project : Name) (witness : ObjectKey) (expected : TermElabM Expr)
-    (documents : Array DocumentKey) (semantics : SemanticContext)
-    (session : Option Data.SorryInspectionSession) : TermElabM (Except Diagnostic Checked) := do
+/-- The same kernel and closure checks apply before and after a witness
+arrives. No synthetic declaration is needed to validate a requested goal. -/
+private def withGoal (subject : ObjectKey) (expected : TermElabM Expr)
+    (documents : Array DocumentKey) (session : Option Data.SorryInspectionSession)
+    (next : Goal → Expr → Data.SorryInspectionSession → TermElabM (Except Diagnostic α)) :
+    TermElabM (Except Diagnostic α) := do
   let saved ← Term.saveState
   try
-    let name ← match nativeName project witness with
-      | .ok name => pure name
-      | .error diagnostic => return .error diagnostic
     let proposition ← withoutErrToSorry expected
     synthesizeSyntheticMVarsNoPostponing
     let proposition ← instantiateMVars proposition
@@ -217,22 +217,36 @@ private def checkExpected (project : Name) (witness : ObjectKey) (expected : Ter
     setEnv saved.meta.core.env
     if proposition.hasMVar || proposition.hasFVar || proposition.hasLooseBVars ||
         proposition.hasLevelMVar || proposition.hasLevelParam then
-      return .error <| issue "open-expectation" witness "Expected proposition must be closed, with concrete universes"
+      return .error <| issue "open-expectation" subject "Expected proposition must be closed, with concrete universes"
     if proposition.hasSorry then
-      return .error <| issue "admitted-expectation" witness "Expected proposition contains an admission"
+      return .error <| issue "admitted-expectation" subject "Expected proposition contains an admission"
     checkWithKernel proposition
     unless ← isProp proposition do
-      return .error <| issue DiagnosticCode.nonProposition witness "Expected term is not a proposition"
+      return .error <| issue DiagnosticCode.nonProposition subject "Expected term is not a proposition"
     let session ← match session with
       | some session => pure session
       | none => liftM Data.newSorryInspectionSession
     let dependencies := proposition.getUsedConstants
     unless ← liftM (session.checkDependencies dependencies) do
-      return .error <| issue "unverified-expectation" witness
+      return .error <| issue "unverified-expectation" subject
         "Expected proposition has admitted or unavailable dependencies"
     -- This is an opaque structural fingerprint, not the equality algorithm. It
     -- comes from the independently checked expectation, never the witness type.
-    let goal : Goal := { context := witness.context, fingerprint := Semantic.fingerprint proposition, documents }
+    let goal : Goal := { context := subject.context, fingerprint := Semantic.fingerprint proposition, documents }
+    next goal proposition session
+  catch ex =>
+    return .error <| issue "invalid-expectation-or-witness" subject (← ex.toMessageData.toString)
+  finally
+    saved.restore (restoreInfo := true)
+
+private def checkExpected (project : Name) (witness : ObjectKey) (expected : TermElabM Expr)
+    (documents : Array DocumentKey) (semantics : SemanticContext)
+    (session : Option Data.SorryInspectionSession) : TermElabM (Except Diagnostic Checked) := do
+  let name ← match nativeName project witness with
+    | .ok name => pure name
+    | .error diagnostic => return .error diagnostic
+  withGoal witness expected documents session fun goal proposition session => do
+    let dependencies := proposition.getUsedConstants
     let semanticResult ← semantics .implementation project (#[name] ++ dependencies)
     let (context, semanticDiagnostics) := match semanticResult with
       | .ok context => (some context, #[])
@@ -266,11 +280,6 @@ private def checkExpected (project : Name) (witness : ObjectKey) (expected : Ter
         outcome, coverage
         assumptions := assumptions.map Name.toString
         explanation := status.reportJson.compress } }
-  catch ex =>
-    return .error <| issue "invalid-expectation-or-witness" witness (← ex.toMessageData.toString)
-  finally
-    saved.restore (restoreInfo := true)
-
 /-- Check in the current environment, without retaining elaborator/environment
 changes. Only closed, monomorphic expected propositions are supported here;
 universe-polymorphic contracts need an explicit later API. Binders *inside* a
@@ -282,18 +291,26 @@ def check (project : Name) (witness : ObjectKey) (expected : Syntax)
     (session : Option Data.SorryInspectionSession := none) : TermElabM (Except Diagnostic Checked) :=
   checkExpected project witness (elabTermEnsuringType expected (some (mkSort .zero))) documents semantics session
 
+private def specificationValue (specification : Name) : TermElabM Expr := do
+  let term ← elabTermEnsuringType (mkCIdent specification) (some (mkSort .zero))
+  let .const name levels := term.consumeMData | throwError "Expected a named proposition definition"
+  let some (.defnInfo info) := (← getEnv).checked.get.find? name
+    | throwError "Expected a checked proposition definition"
+  unless name == specification && info.safety == .safe do throwError "Expected a safe specification"
+  return info.value.instantiateLevelParams info.levelParams levels
+
+/-- Validate the specification itself even if its requested proof is absent. -/
+def checkGoal (project specification : Name) (session : Data.SorryInspectionSession) :
+    TermElabM (Except Diagnostic Goal) :=
+  withGoal ⟨Context.forSystem `lean project, specification.toString⟩
+    (specificationValue specification) #[] (some session) fun goal _ _ => pure (.ok goal)
+
 /-- A named specification selects the value of its checked Prop definition.
 Two owners can independently write the same proposition. Their checked bodies
 determine the goal, while their names and sources remain capture provenance. -/
 def checkSpecification (project : Name) (witness : ObjectKey) (specification : Name)
     (documents : Array DocumentKey) (semantics : SemanticContext) (session : Data.SorryInspectionSession) :
     TermElabM (Except Diagnostic Checked) :=
-  checkExpected project witness (do
-    let term ← elabTermEnsuringType (mkCIdent specification) (some (mkSort .zero))
-    let .const name levels := term.consumeMData | throwError "Expected a named proposition definition"
-    let some (.defnInfo info) := (← getEnv).checked.get.find? name
-      | throwError "Expected a checked proposition definition"
-    unless name == specification && info.safety == .safe do throwError "Expected a safe specification"
-    return info.value.instantiateLevelParams info.levelParams levels) documents semantics (some session)
+  checkExpected project witness (specificationValue specification) documents semantics (some session)
 
 end Informal.Validation.NativeLean

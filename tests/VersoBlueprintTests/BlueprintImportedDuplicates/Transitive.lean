@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprintTests.BlueprintImportedDuplicates.Reexport
 import VersoBlueprint
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 open Lean
 open Informal
@@ -19,7 +19,7 @@ namespace Verso.VersoBlueprintTests.BlueprintImportedDuplicates.Transitive
 -- and author collisions reject the whole capture; no partial blueprint model
 -- is exposed from the otherwise readable document.
 run_cmd liftTermElabM do
-  match ← Capture.capture with
+  match ← Assessment.run with
   | .error diagnostics =>
     unless diagnostics.any (fun diagnostic => diagnostic.code == "imported-conflict" &&
         diagnostic.subject == (Name.mkSimple "dup.imported.group").toString) &&

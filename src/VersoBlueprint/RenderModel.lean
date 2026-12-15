@@ -8,7 +8,7 @@ import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Math
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.TraversalIndex
 
 open Lean Verso Doc
@@ -45,7 +45,7 @@ elab "blueprint_render_model%" : term => do
   let externalDeclSnippets ← checkedExternalDeclSnippetStore
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let snapshot ← Realizations.Capture.capture
+  let snapshot ← Realizations.Assessment.run
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"

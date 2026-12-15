@@ -8,7 +8,7 @@ import VersoBlueprintTests.BlueprintAttribute.Reexport
 import VersoBlueprintTests.BlueprintAttribute.HybridProvider
 import VersoBlueprintTests.BlueprintAttribute.DefaultLabelProvider
 import VersoBlueprintTests.BlueprintAttribute.ProjectionGraft
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 open Lean
 open Lean.Elab Command Term
@@ -257,7 +257,7 @@ run_cmd liftTermElabM do
       label == markdownLabel || label == versoLabel || label == reverseLabel }
   let snapshot ← match ← Realizations.Capture.observe plan with
     | .ok observations =>
-      match Realizations.Capture.evaluate plan observations with
+      match Realizations.Assessment.evaluate plan observations with
       | .ok snapshot => pure snapshot
       | .error issues => throwError "Docstring capture failed: {repr issues}"
     | .error issues => throwError "Docstring observation failed: {repr issues}"
@@ -305,7 +305,7 @@ run_cmd liftTermElabM do
           { fact with source := fact.source.map relocate } else fact }
     let .ok observed ← Realizations.Capture.observe plan (fun _ => throw (IO.userError "Unexpected source read"))
       | throwError "Compiled observation aborted"
-    let .ok snapshot := Realizations.Capture.evaluate plan observed | throwError "Compiled replay aborted"
+    let .ok snapshot := Realizations.Assessment.evaluate plan observed | throwError "Compiled replay aborted"
     return snapshot.registry.document? moved.selectedDocumentKey
   let first ← capture "/checkout-one/Provider.lean"
   let second ← capture "/checkout-two/Provider.lean"

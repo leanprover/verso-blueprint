@@ -139,11 +139,11 @@ flowchart TD
 | Authoring and imports | Accepted ordinary source records plus staged authored envelopes. Persist source facts and recorded human judgments, never native success. | `Environment`, `Authoring`, producers. Ordinary node admission is not final assessment admission. Are conflicts/forward references handled at the correct boundary? |
 | Plan | Immutable collected input to typed request inventories and an ordered recipe. Recipe positions are private to the plan. | `Capture.plan`. Are source identity, ownership and context retained without deriving meaning from display names? |
 | Observe | Plan plus current source/checking environment; returns observations or diagnostics. Each answer is identified by the request it answers, and a request asked several times is answered once. | `Capture.observe`, `NativeSource`, `Validation.Lean`, `Validation.Semantic`. Are physical reads and shared semantic work reused only within a compatible capture? |
-| Evaluate and admit | Plan and supplied observations; no new file/tool reads. | `Capture.evaluate` replays the collection recipe against observations, looking each answer up by its request. Missing, duplicate and mismatched answers are rejected; answers to requests the plan does not make are ignored. Finalization wires uses and checks the structural batch once. It computes bindings from the selected content, validates existing and freshly bound evidence together, then evaluates the whole registry. Only the final snapshot is published. Measure preparation, replay and evaluation separately. |
+| Replay | Plan and supplied observations. No new file or tool reads. | `Capture.replay` checks request identities and yields `Capture.Facts`. Missing, duplicate or mismatched answers fail. Unrequested answers have no effect. Are ordinary declarations still free of generated requirements? |
+| Elaborate and admit | One inventory and the selected policies. | `Elaboration` creates native contracts, proof demands, policy relations and dependency gates. The registry admits and binds the complete batch atomically. Can different policies reuse identical observations without changing source facts? |
 | Query and presentation | Read-only admitted snapshot and derived indexes/results. | `Registry`, `Report`, `Snapshot.assessmentFor`, CLI/graph consumers. Can every result be explained by the exact contract, without a hidden universal node-completion policy? |
 
-These are distinct representations with one direction of authority, not five
-independently mutable stores. Inspect which invariants each transformation
+These representations share one direction of authority. Inspect which invariants each transformation
 establishes; do not assume the word “snapshot” establishes them automatically.
 
 In particular, keep three dependency structures distinct:
