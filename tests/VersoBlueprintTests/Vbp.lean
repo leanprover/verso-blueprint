@@ -862,11 +862,12 @@ private def writeRawManifestOnlySite (site : System.FilePath) (manifestJson : Js
 
 private def queryExamples : List (String × List String) := [
   ("selectors", ["selectors"]),
-  ("labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", ["labels"]),
+  ("labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]", ["labels"]),
   ("node <label>", ["node", "addition_assoc"]),
   ("node-compact <label>", ["node-compact", "addition_assoc"]),
   ("status <label>", ["status", "addition_assoc"]),
   ("frontier <label> [--full]", ["frontier", "addition_assoc"]),
+  ("outstanding [--offset <n>] [--limit <n>]", ["outstanding", "--limit", "3", "--offset", "0"]),
   ("realizations <label>", ["realizations", "addition_assoc"]),
   ("why-not-complete <label>", ["why-not-complete", "addition_assoc"]),
   ("uses <label>", ["uses", "addition_assoc"]),
@@ -4025,7 +4026,8 @@ run_cmd liftTermElabM do
           (jsonField? row "key").isNone &&
           (jsonField? row "owner").isNone &&
           (jsonArrayField? row "targetCandidates").any (fun cands =>
-            !cands.isEmpty && cands.all (fun c => (jsonArrayField? c "target").any (·.size == 4))))) &&
+            cands.any (fun c => jsonBoolField? c "readyToCreate" == some true) &&
+            cands.all (fun c => (jsonArrayField? c "target").any (·.size == 4))))) &&
       jsonArrayField? ready "unresolvedReferences" == some #[])
   expect "prose-backlog --ready-only and --full compose identically in either flag order"
     (readyFull == fullReady &&
@@ -4036,7 +4038,8 @@ run_cmd liftTermElabM do
         rows.all (fun row =>
           (jsonField? row "key").isSome &&
           (jsonArrayField? row "targetCandidates").any (fun cands =>
-            !cands.isEmpty && cands.all (fun c => (jsonField? c "citations").isSome)))) &&
+            cands.any (fun c => jsonBoolField? c "readyToCreate" == some true) &&
+            cands.all (fun c => (jsonField? c "citations").isSome)))) &&
       ready.compress.utf8ByteSize < readyFull.compress.utf8ByteSize)
 
 end TypedFrontier
@@ -4155,26 +4158,26 @@ end TypedFrontier
       rows.any (fun r =>
         jsonStringField? r "label" == some "one_lift_height" &&
         jsonStringField? r "targetLabel" == some "height_le" &&
-        jsonStringField? r "targetState" == some "complete" &&
+        jsonStringField? r "targetNativeState" == some "complete" &&
         jsonBoolField? r "selectedByOrdinaryNative" == some true &&
         jsonField? r "explainedBy" == some .null) &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "lean_uses_prose" &&
         jsonStringField? r "targetLabel" == some "prose_prereq" &&
-        jsonStringField? r "targetState" == some "prose-only" &&
+        jsonStringField? r "targetNativeState" == some "prose-only" &&
         jsonStringField? r "code" == some "missing-realization" &&
         jsonStringField? r "explainedBy" == some "prose-only-target") &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "lean_uses_stub" &&
         jsonStringField? r "targetLabel" == some "prose_prereq" &&
-        jsonStringField? r "targetState" == some "prose-only" &&
+        jsonStringField? r "targetNativeState" == some "prose-only" &&
         jsonStringField? r "code" == some "planned-realization" &&
         jsonStringField? r "explainedBy" == some "prose-only-target") &&
       rows.any (fun r =>
         jsonStringField? r "label" == some "visible_offsite_src" &&
         jsonStringField? r "targetLabel" == some "missing_offsite_target" &&
         jsonStringField? r "code" == some "missing-node" &&
-        jsonField? r "targetState" == some .null &&
+        jsonField? r "targetNativeState" == some .null &&
         jsonStringField? r "explainedBy" == some "off-site-missing-target")) do
     throw <| IO.userError s!"Diagnostics failedSelections rows unexpected: {diag.compress}"
   unless (jsonArrayField? diag "sourceDiagnostics").any (fun rows =>
@@ -4190,7 +4193,7 @@ end TypedFrontier
         jsonStringField? r "code" == some "invalid-adoption") &&
       rows.any (fun r =>
         jsonField? r "label" == some .null &&
-        jsonField? r "sourceState" == some .null &&
+        jsonField? r "sourceNativeState" == some .null &&
         jsonField? r "document" == some .null &&
         jsonStringField? r "code" == some "policy-quarantine" &&
         jsonStringField? r "subject" == some "policy:example") &&
@@ -4212,14 +4215,14 @@ end TypedFrontier
   let queryHelp := VersoBlueprint.Vbp.Main.queryHelpText
   let checkHelp := VersoBlueprint.Vbp.Main.checkHelpText
   unless mainHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
-      mainHelp.contains "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
+      mainHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
       discoverHelp.contains "lake exe vbp discover" &&
       serveHelp.contains "lake exe vbp serve [--site <dir>] [--port <n>]" &&
       serveHelp.contains "--site <dir>" &&
       serveHelp.contains "--port <n>" &&
       queryHelp.contains "lake exe vbp query [--site <dir>] <selector>" &&
       queryHelp.contains "Query selectors:" &&
-      queryHelp.contains "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
+      queryHelp.contains "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]" &&
       checkHelp.contains "lake exe vbp check [--site <dir>]" &&
       checkHelp.contains "--site <dir>" do
     throw <| IO.userError "Subcommand help texts missing expected usage lines"
@@ -4291,6 +4294,11 @@ end TypedFrontier
       owner, ownerDisplayName, tags
     }
     assessment
+    completion := assessment.map fun _ =>
+      match name with
+      | "complete_thm" => ⟨2, 2⟩
+      | "prose_lemma" => {}
+      | _ => ⟨0, 1⟩
   }
   let filteredLabelsManifest : ManifestFile := {
     nodes := #[
@@ -4298,39 +4306,65 @@ end TypedFrontier
         (owner := some (label "alice")) (ownerDisplayName := some "Alice") (tags := #["nat-add", "compiler"]),
       mkRow "prose_lemma" (some .lemma) (some {}),
       mkRow "complete_thm" (some .theorem) (some { statement := some .complete, proof := some .complete }),
+      mkRow "pending_thm" (some .theorem) (some { statement := some .complete }),
       mkRow "lcb_thm" (some .theorem) (some { statement := some .waiting, proof := some .complete }),
       mkRow "actionable_thm" (some .theorem) (some { statement := some .complete, proof := some .unfinished }),
       mkRow "native_blocked_thm" (some .theorem) (some { statement := some .unfinished, proof := some .unfinished }),
       mkRow "uncaptured_node" (some .theorem) none,
       mkRow "bodyless_unknown_kind" none none
     ]
+    completion := some { blueprint := ⟨2, 7⟩, nodes := ⟨1, 6⟩, unassessedNodes := 1 }
     frontier := { actions := #[finishNative (label "actionable_thm") `proof] }
   }
+  let why ← IO.ofExcept (executeQuery filteredLabelsManifest ["why-not-complete", "prose_owned"])
+  let some validation := jsonField? why "validation" | throw <| IO.userError "Missing node progress"
+  unless jsonStringField? validation "state" == some "incomplete" &&
+      jsonStringField? validation "nativeState" == some "prose-only" &&
+      (why.getObjValAs? (Array String) "tags").toOption == some #["nat-add", "compiler"] do
+    throw <| IO.userError "Explanations must retain the node's requested work, native state and tags"
+  let actionableWhy ← IO.ofExcept (executeQuery filteredLabelsManifest ["why-not-complete", "actionable_thm"])
+  unless (jsonField? actionableWhy "validation" >>= (jsonStringField? · "actionableStage")) == some "proof" do
+    throw <| IO.userError "Explanations must expose the same native stage as the work queue"
   let labelNames (json : Json) : Array String :=
     ((jsonArrayField? json "labels").getD #[]).filterMap (jsonStringField? · "label")
   let queryLabels (args : List String) : IO (Array String) := do
     match executeQuery filteredLabelsManifest ("labels" :: args) with
     | .ok json => pure (labelNames json)
     | .error err => throw <| IO.userError s!"labels {args} failed: {err}"
-  unless (← queryLabels []).size == 8 &&
-      (← queryLabels ["--state", "prose-only"]) == #["prose_owned", "prose_lemma"] &&
-      (← queryLabels ["--state", "complete"]) == #["complete_thm"] &&
-      (← queryLabels ["--state", "locally-complete-blocked"]) == #["lcb_thm"] &&
-      (← queryLabels ["--state", "native-actionable"]) == #["actionable_thm"] &&
-      (← queryLabels ["--state", "native-blocked"]) == #["native_blocked_thm"] &&
-      (← queryLabels ["--state", "uncaptured"]) == #["uncaptured_node", "bodyless_unknown_kind"] &&
+  unless (← queryLabels []).size == 9 &&
+      (← queryLabels ["--native-state", "prose-only"]) == #["prose_owned", "prose_lemma"] &&
+      (← queryLabels ["--completion", "complete"]) == #["complete_thm"] &&
+      (← queryLabels ["--native-state", "complete"]) == #["complete_thm", "pending_thm"] &&
+      (← queryLabels ["--native-state", "complete", "--completion", "incomplete"]) == #["pending_thm"] &&
+      (← queryLabels ["--completion", "unassessed"]) == #["prose_lemma"] &&
+      (← queryLabels ["--completion", "incomplete", "--native-state", "prose-only"]) == #["prose_owned"] &&
+      (← queryLabels ["--native-state", "locally-complete-blocked"]) == #["lcb_thm"] &&
+      (← queryLabels ["--native-state", "native-actionable"]) == #["actionable_thm"] &&
+      (← queryLabels ["--native-state", "native-blocked"]) == #["native_blocked_thm"] &&
+      (← queryLabels ["--completion", "uncaptured"]) == #["uncaptured_node", "bodyless_unknown_kind"] &&
       (← queryLabels ["--owner", "Alice"]) == #["prose_owned"] &&
       (← queryLabels ["--owner", "alice"]) == #["prose_owned"] &&
       (← queryLabels ["--tag", "nat-add", "--tag", "compiler"]) == #["prose_owned"] &&
       (← queryLabels ["--tag", "nat-add", "--tag", "missing-tag"]).isEmpty &&
       (← queryLabels ["--kind", "Lemma"]) == #["prose_lemma"] &&
       (← queryLabels ["--kind", "unknown"]) == #["bodyless_unknown_kind"] &&
-      (← queryLabels ["--state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]) == #["prose_owned"] do
+      (← queryLabels ["--native-state", "prose-only", "--owner", "Alice", "--tag", "compiler", "--kind", "theorem"]) == #["prose_owned"] do
     throw <| IO.userError "Filtered labels query mismatch"
+  let .error migration := VersoBlueprint.Vbp.parseQueryPlan ["labels", "--state", "complete"]
+    | throw <| IO.userError "The old state selector changed meaning silently"
+  unless migration.contains "--completion" && migration.contains "--native-state" do
+    throw <| IO.userError "Missing labels migration guidance"
+  for args in [["--offset"], ["--limit", "0"], ["--offset", "-1"], ["--limit", "bad"],
+      ["--limit", "1", "--limit", "2"], ["--offset", "0", "--offset", "2"], ["extra"]] do
+    if (VersoBlueprint.Vbp.parseQueryPlan ("outstanding" :: args)).isOk then
+      throw <| IO.userError s!"Accepted invalid outstanding arguments {args}"
   for badLabels in [
-    ["labels", "--state"],
-    ["labels", "--state", "bogus"],
-    ["labels", "--state", "complete", "--state", "prose-only"],
+    ["labels", "--completion"],
+    ["labels", "--completion", "bogus"],
+    ["labels", "--completion", "prose-only"],
+    ["labels", "--native-state", "incomplete"],
+    ["labels", "--native-state", "complete", "--native-state", "complete"],
+    ["labels", "--completion", "complete", "--completion", "prose-only"],
     ["labels", "--owner"],
     ["labels", "--owner", "--tag"],
     ["labels", "--owner", "Alice", "--owner", "Bob"],
@@ -4357,7 +4391,8 @@ end TypedFrontier
         throw <| IO.userError s!"parseQuerySiteOptions failed for {validSitePlacement}: {err}"
   for malformedQueryWithSite in [
     ["query", "labels", "--kind", "--site", "_out/does-not-exist-vbp-test", "lemma"],
-    ["query", "labels", "--state", "--site", "_out/does-not-exist-vbp-test", "complete"],
+    ["query", "labels", "--completion", "--site", "_out/does-not-exist-vbp-test", "complete"],
+    ["query", "labels", "--native-state", "--site", "_out/does-not-exist-vbp-test", "complete"],
     ["query", "labels", "--owner", "--site", "_out/does-not-exist-vbp-test", "Alice"],
     ["query", "labels", "--tag", "--site", "_out/does-not-exist-vbp-test", "nat-add"]
   ] do
@@ -4391,7 +4426,7 @@ end TypedFrontier
           throw <| IO.userError s!"Unexpected parseQuerySiteOptions for {validBacklogSite}"
     | .error err =>
         throw <| IO.userError s!"parseQuerySiteOptions failed for {validBacklogSite}: {err}"
-  unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--state", "--owner", "--tag", "--kind"] &&
+  unless VersoBlueprint.Vbp.querySelectorValueOptions "labels" == ["--completion", "--native-state", "--owner", "--tag", "--kind"] &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "prose-backlog").isEmpty &&
       (VersoBlueprint.Vbp.querySelectorValueOptions "stats").isEmpty do
     throw <| IO.userError "Unexpected querySelectorValueOptions metadata"

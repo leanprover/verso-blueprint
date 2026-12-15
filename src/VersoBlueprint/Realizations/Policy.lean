@@ -54,15 +54,17 @@ private def issue [ToJson α] (code : String) (key : α) (message : String)
     (provenance : Array Provenance := #[]) : Diagnostic :=
   { code, subject := (toJson key).compress, message, provenance }
 
+private def formats : PolicyKind → Name × Name
+  | .formalization => (`verso, `lean)
+  | .informalization => (`lean, `verso)
+
 private def validate (policy : TranslationPolicy) : Except Diagnostic TranslationPolicy := do
   let fail := issue DiagnosticCode.invalidTranslationPolicy policy
   if #[policy.sourceOrigin, policy.sourceFormat, policy.targetOrigin, policy.targetFormat].any Name.isAnonymous then
     throw (fail "Policy origins and formats must be nonempty")
   if policy.sourceOrigin == policy.targetOrigin && policy.sourceFormat == policy.targetFormat then
     throw (fail "A translation policy cannot pair a base with itself")
-  let expected := match policy.kind with
-    | .formalization => (`verso, `lean)
-    | .informalization => (`lean, `verso)
+  let expected := formats policy.kind
   unless (policy.sourceFormat, policy.targetFormat) == expected do
     throw (fail s!"Unsupported policy direction; this kind requires {expected.1} → {expected.2}")
   if policy.requireReview.any (fun (criterion, reviewer) => criterion.isAnonymous || reviewer.isAnonymous) then
@@ -122,24 +124,35 @@ def Obligation.key (obligation : Obligation) : TranslationKey :=
 def reviewKey (owner : TranslationKey) (criterion reviewer : Name) : RequirementKey :=
   ⟨.translation owner, namespaced policyReviewNamespace #[criterion, reviewer]⟩
 
-private def overrideOf (relation : Translation) : Option Obligation := do
-  let kind ← match relation.kind with
+/-- Semantic endpoints shared by policy matching and the saved frontier. -/
+def semanticKeys (endpoints : Array Endpoint) : Array RealizationKey :=
+  endpoints.filterMap fun endpoint =>
+    if endpoint.role == .semantic then some endpoint.realization else none
+
+/-- Identify the policy slot a relation could implement. Matching a slot
+does not establish that the project selected a policy for this relation. -/
+def matchingObligation? (relationKind : TranslationKind) (sources targets : Array RealizationKey) :
+    Option Obligation := do
+  let kind ← match relationKind with
     | .formalization => some PolicyKind.formalization
     | .informalization => some PolicyKind.informalization
     | _ => none
-  let #[source] := relation.source.filter (·.role == .semantic) | none
-  let targets := (relation.target.filter (·.role == .semantic)).map (·.realization)
+  let #[source] := sources | none
   let target ← targets[0]?
+  guard (source.node == target.node && (source.format, target.format) == formats kind)
   guard (targets.all (·.base == target.base))
   let roles := canonical (targets.map (·.role))
-  let slot ← if source.realization.role == `statement && roles.contains `statement &&
+  let slot ← if source.role == `statement && roles.contains `statement &&
       roles.all (fun role => role == `statement || role == `implementation) then some .statement
     else if roles == #[`proof] then
-      if source.realization.role == `proof then some .proof
-      else if kind == .formalization && source.realization.role == `statement then some .proofCoverage
+      if source.role == `proof then some .proof
+      else if kind == .formalization && source.role == `statement then some .proofCoverage
       else none
     else none
-  return { kind, source := source.realization, target := target.base, slot }
+  return { kind, source, target := target.base, slot }
+
+private def overrideOf (relation : Translation) : Option Obligation :=
+  matchingObligation? relation.kind (semanticKeys relation.source) (semanticKeys relation.target)
 
 structure DestinationRoleFlags where
   statement : Bool := false

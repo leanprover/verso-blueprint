@@ -86,14 +86,14 @@ const visual: BlueprintGraphNodeVisual = {
   penwidth: "1", fontcolor: "#000", peripheries: 1,
 };
 const row: BlueprintManifestNode = {
-  label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null,
-  realizations: { realizations: [], links: [], views: [], prerequisites: [] },
+  label: "code-only", primaryKey: "code-only--statement", bodyless: null, assessment: null, completion: null,
+  realizations: { realizations: [], links: [], views: [], proofTargets: [], prerequisites: [] },
 };
 const proseKey = { node: "thm", origin: "P", format: "verso", role: "statement" };
 const leanKey = { ...proseKey, format: "lean" };
 // A populated realization record checks the closed string unions end to end.
 const realizedRow: BlueprintManifestNode = {
-  label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null,
+  label: "thm", primaryKey: "thm--statement", bodyless: null, assessment: null, completion: null,
   realizations: {
     realizations: [{
       key: proseKey, system: null, planned: false,
@@ -113,6 +113,7 @@ const realizedRow: BlueprintManifestNode = {
     }],
     views: [{ language: "verso", realizations: ["verso.statement"], standing: "linked", role: "",
       through: ["readerCorrespondence"] }],
+    proofTargets: [],
     prerequisites: [],
   },
 };
@@ -129,7 +130,7 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 34,
+  vbpInternalSchemaVersion: 35, completion: null,
   nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{

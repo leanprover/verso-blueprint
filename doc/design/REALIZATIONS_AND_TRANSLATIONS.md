@@ -333,7 +333,13 @@ uses the actual authored relation key and retains the policy slot.
 `Completion.Report.countAt` adds memberships to a report. A project may count
 the same correspondence at the source, destination or both. Membership has no
 effect on evidence, prerequisite closure, readiness or the number of blueprint
-requests. The existing native assessment remains a separate projection.
+requests. The native assessment remains a separate projection.
+
+The renderer folds the default selection once per snapshot to produce node
+counts and blueprint totals. The detailed report uses the same fold and keeps
+each request and its provenance. Only counts cross the manifest boundary for
+this projection. Recomputing a selection from the visible pages would drop
+project-wide reviews and could count the same node twice.
 See the [Lean API](../API.md#node-and-blueprint-completion-in-lean) and
 [attribution regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
 

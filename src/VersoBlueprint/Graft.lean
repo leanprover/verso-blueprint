@@ -172,6 +172,7 @@ private def renderManualGraftNode
             renderLeanCodeBodies goB state id resolved
         let content : Informal.PreviewManifest.BlockRender.RenderedContent := {
           assessment := resolved.data.assessment
+          completion := resolved.data.completion
           realizations := resolved.data.realizations
           body
           codeBodies

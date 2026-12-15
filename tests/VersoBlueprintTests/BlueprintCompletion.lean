@@ -58,7 +58,18 @@ run_cmd liftTermElabM do
   let registry := snapshot.registry
   let some binding := registry.bindingFor review | throwError "Unbound review"
   let report := snapshot.completion
+  let index := snapshot.completionIndex
+  ensure (index.progress.blueprint == ⟨2, 3⟩ && index.progress.nodes == ⟨2, 2⟩ &&
+      index.progress.unassessedNodes == 1 &&
+      registry.nodes.all (fun n => index.byNode[n.label]? == report.node? n.label))
+    "A blueprint-only review must stay visible even when all assessed nodes are complete"
   let request := Request.correspondence link
+  let (projected, frontier) := snapshot.completionWithFrontier
+  let selected ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  ensure (projected.progress == index.progress && selected.size == 1 && selected.any (fun row =>
+      row.request == request && row.node?.isNone && row.result.status == .pending &&
+      row.result.codes.contains "no-current-review"))
+    "A relation destination must not claim a project-wide review in the site projection"
   let some item := report.items.find? (·.request == request) | throwError "Lost the shared review"
   ensure (item.result.status == .pending && item.policy.isNone && !item.provenance.isEmpty &&
       report.blueprint == ⟨2, 3⟩ && report.nodes == ⟨2, 2⟩ && report.unassessedNodes == 1)
@@ -158,6 +169,12 @@ run_cmd liftTermElabM do
   ensure (report.node? `A == some ⟨1, 2⟩ && report.node? `matching == some ⟨3, 3⟩ &&
       report.node? `unrelated == some ⟨1, 3⟩ && report.blueprint == ⟨6, 10⟩)
     "The statement, proof subject and independently requested result must count exactly once"
+  let (index, frontier) := snapshot.completionWithFrontier
+  let openRows ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  let expected := report.items.filter (!·.result.complete)
+  ensure (index.progress.blueprint == report.blueprint && openRows.size == expected.size &&
+      expected.all (fun item => openRows.any (·.request == item.request)))
+    "The frontier must include every unfinished request exactly once"
 
 -- Options select the policies for a build. Replaying under those same
 -- policies must reproduce the selected work, including the project default.

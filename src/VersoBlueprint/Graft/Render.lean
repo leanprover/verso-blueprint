@@ -106,9 +106,11 @@ private def resolveRenderedContent
     facts.append (data.getD {})
   let codeBodies := codeEntries.map fun (_, html) =>
     Informal.PreviewManifest.BlockRender.htmlFragment html
+  let row := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)
   return .ok {
-    assessment := ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label) |>.bind (·.assessment)
-    realizations := (ctx.manifestIndex?.bind (·.nodesByLabel.get? entry.label)).map (·.realizations) |>.getD {}
+    assessment := row.bind (·.assessment)
+    completion := row.bind (·.completion)
+    realizations := (row.map (·.realizations)).getD {}
     body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
     codeBodies
     codeData := withFacetExternalChecks codeData entry.codeData

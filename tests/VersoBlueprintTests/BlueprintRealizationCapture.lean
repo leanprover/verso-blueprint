@@ -1020,6 +1020,14 @@ run_cmd liftTermElabM do
       edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular
       defaultVisible := true }
     ensure (actions #[citation]).isEmpty "A proof request bypassed an unresolved policy citation"
+  let display := (RealizationDisplay.Index.build r pending.specificationNames).node label
+  let #[shown] := display.proofTargets | throwError "A request without a witness must be visible"
+  ensure (display.realizations.isEmpty && shown.ref.key == goal &&
+    shown.specifications == #["RealizationCaptureFixture.expectedTrue"] &&
+    display.explanations.any (fun row => row.kind == "proof-target" && row.start == some shown.ref))
+    "The pending proof must be addressable by goal and specification without a fictitious realization"
+  let decoded ← obtain (fromJson? (α := RealizationDisplay.Node) (toJson display))
+  ensure (decoded == display) "Proof demand changed during round trip"
   let mismatched := { observations with goals := observations.goals.map fun entry =>
     { entry with result := .ok { requested with context := Context.forSystem `lean `Other } } }
   match Assessment.evaluate plan mismatched with

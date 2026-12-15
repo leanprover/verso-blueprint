@@ -55,10 +55,41 @@ structure ActionRow where
   anchors : Array RealizationKey
   deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
 
+/-- Compact evidence for a selected unfinished judgment. Preserve exact blockers
+without copying source text or diagnostic provenance into the frontier. -/
+structure Reasons where
+  codes : Array String := #[]
+  blockedBy : Array RequirementKey := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenResult extends Reasons where
+  status : Status
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenRealization extends OpenResult where
+  key : RealizationKey
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure Delivery where
+  target : RealizationBase
+  slot : ObligationSlot
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A proves relation selects the whole translation. Other relations may
+select two independent judgments, with a shared optional policy owner. -/
+structure OpenRelation where
+  delivery? : Option Delivery := none
+  translation? : Option OpenResult := none
+  coverage? : Option OpenResult := none
+  correspondence? : Option OpenResult := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
 structure RequirementRow where
   key : RequirementKey
   prerequisites : Array RequirementKey
   status : Status
+  /-- Present only when this requirement itself counts as unfinished work. -/
+  openReasons? : Option Reasons := none
   /-- Whether this requirement is an ordinary native declaration check. -/
   ordinaryNative : Bool := false
   deriving Inhabited, Repr, ToJson, FromJson
@@ -70,6 +101,7 @@ structure RelationIncidence where
   source : Array RealizationKey
   target : Array RealizationKey
   standing : Standing := .unassessed
+  openRequests? : Option OpenRelation := none
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- A source or provider diagnostic associated with an admitted concept, a
@@ -89,6 +121,7 @@ structure Snapshot where
   relations : Array RelationIncidence := #[]
   actions : Array ActionRow := #[]
   sourceDiagnostics : Array NodeDiagnostic := #[]
+  openRealizations? : Option (Array OpenRealization) := none
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Actionable native stages in priority order. -/
@@ -293,11 +326,9 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   for target in demands do
     unless policyTargets.contains target do
       actions := actions.push { action := .createTarget target, anchors := #[target] }
-  let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
-    if endpoint.role == .semantic then some endpoint.realization else none
   let relations := r.translations.map fun relation => {
     key := relation.key, kind := relation.kind
-    source := semantic relation.source, target := semantic relation.target
+    source := Policies.semanticKeys relation.source, target := Policies.semanticKeys relation.target
     standing := r.standingFor (.translation relation.key) : RelationIncidence }
   return {
     relations

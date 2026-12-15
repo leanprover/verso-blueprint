@@ -286,11 +286,12 @@ replay. Ordinary directives and attributes already use the same environment
 admission path. A registration/import candidate is committed as a unit;
 capture rejects structural conflicts instead of returning a partial registry.
 
-Use `Informal.Realizations.Capture.capture` for consumer validation rather than
+Use `Informal.Realizations.Assessment.run` for consumer validation rather than
 assembling a `Registry` from display data. Capture gathers the ordinary source
-inventory and explicit authoring records, checks current Lean inputs, admits the
-complete model, and returns one snapshot for graph, summary, headings, and CLI
-queries. Pure `Validation`/`Translations` APIs can evaluate supplied contracts
+inventory and explicit authoring records and checks current Lean inputs.
+Elaboration derives obligations and admits the complete model. Graph, summary,
+headings and CLI queries share the resulting snapshot.
+Pure `Validation`/`Translations` APIs can evaluate supplied contracts
 and observations, but a supplied `passed` observation is not authenticated or
 rechecked by those pure functions. Use the native capture/provider path when a
 real Lean check is required. See [Lean completeness and realization
@@ -392,8 +393,18 @@ than assemble provider descriptors themselves.
 
 Standalone source adapters can use `NativeSource.prepare` for checked declaration
 identity and `NativeSource.prepareDocumented` for the declaration's own comment.
-Ordinary graph and query consumers use `Capture.capture` for admitted models and
-validation evidence.
+Ordinary graph and query consumers use `Assessment.run` for admitted models and
+validation evidence. For experiments on a single immutable source inventory,
+call `Capture.collect (Capture.Raw.ofState state)` with resolved inventory.
+This returns `Capture.Facts` even if project policy options are invalid.
+Use `Capture.plan`, `Capture.observe` and `Capture.replay` separately to
+inspect or reuse the keyed provider answers.
+Call `Elaboration.evaluate facts extra` for each additional array of translation
+policies. Authored policies apply in every run. This pure API performs no file
+reads and consults no ambient project options. `Assessment.evaluate plan answers`
+is the short form with authored rules only. The production entry point resolves
+project options, imports and the implicit default through
+`Environment.configuredPolicies` before observation.
 
 Capture resolves native declarations, including inline Lean code and named
 specifications, from the checked environment. Direct documentation comes from
@@ -615,11 +626,12 @@ methods on `Informal.PreviewManifest.File` rather than reimplementing filters:
 `findBlockEntriesByLabel`, `findPrimaryBlockEntry?`, `sourceDocument?`,
 `entriesWithSource`, `entriesForSourceDocument`, `ownerValues`, and `tagValues`.
 The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
-carries the captured validation. When the label has a display resource,
+carries native validation. The separate `completion` field counts
+[requested work](#completion-in-generated-sites). When the label has a display resource,
 `primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
 and `bodyless` supplies the occurrence metadata and canonical link. The node
 still participates in status, counts and the work queue.
-The internal manifest schema is version 34. Lean/VBP manifest readers check the
+The internal manifest schema is version 35. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.
 
@@ -786,7 +798,7 @@ contains no derived edge, child, or DOT-variant caches:
 ```lean
 import VersoBlueprint.Graph
 
-def semanticGraph (snapshot : Informal.Realizations.Capture.Snapshot) :
+def semanticGraph (snapshot : Informal.Realizations.Assessment.Snapshot) :
     Informal.Graph.GraphModel :=
   let roots := snapshot.registry.nodes.map (·.label)
   Informal.Graph.buildModel snapshot roots
@@ -1081,6 +1093,127 @@ Callers migrating from `PreviewManifest.EntryHeading` should rename the display
 field from `label` to `displayLabel` and pass the heading directly to
 `InformalBlockRenderContext.forBlock`.
 
+## Node and blueprint completion in Lean
+
+Import `VersoBlueprint.Realizations.Completion` and derive a report once
+from an admitted `Informal.Realizations.Assessment.Snapshot`. For example,
+to distinguish an unknown label from an existing node with no requests, use
+
+```lean
+import VersoBlueprint.Realizations.Completion
+
+open Informal.Realizations.Assessment
+
+def completionText (report : Completion.Report) (label : Lean.Name) : String :=
+  match report.node? label with
+  | none => "unknown node"
+  | some counts =>
+    if !counts.assessed then "unassessed"
+    else if counts.complete then "complete"
+    else s!"{counts.satisfied}/{counts.total} obligations met"
+```
+
+With `let report := snapshot.completion`, inspect `report.itemsFor? label`
+for the exact requests, current results, provenance and policy slots.
+A checked statement with a missing requested proof has one of two judgments
+satisfied. Attaching a proof adds a judgment for that realization. A matching
+witness satisfies all three. An unrelated theorem satisfies only the statement,
+since its proof realization also depends on the independent expectation.
+Counts describe judgments, so a single repair can close several of them.
+`report.blueprint` counts distinct requests. `report.nodes` counts assessed
+nodes and `report.unassessedNodes` counts the others. A blueprint can have
+an outstanding review even when all assessed nodes are complete.
+
+Use `report.countAt #[(.correspondence link, label)]` to count an existing
+translation judgment toward a node in a new report. It returns an error for
+an unknown label or a request outside the report. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-reports)
+explain the default attribution. Adding a local attribution preserves existing attributions
+and leaves the generated site unchanged.
+
+For counts alone, use `let index := snapshot.completionIndex`. The generator
+computes this once. `index.byNode[label]?` gives the default counts for one
+node. `index.progress` gives the blueprint and node totals. Both paths use
+the same selection rules. The index skips building detailed provenance rows.
+
+### Completion in generated sites
+
+`manifest.completion` covers the admitted blueprint. A site may include only
+some of its nodes. Each captured row carries both `assessment` and `completion`.
+A captured row with no requested work has zero `satisfied` and `total` and is
+unassessed. A source-only row has null values for both fields. The CLI exposes
+the counts as `validation.completion` and derives `validation.state` from them.
+
+Generated manifests use default attribution. Each request counts at most once
+across the nodes. Readers check that the project totals cover the visible
+results and at least one result per hidden assessed node. Additional requests
+can belong to the blueprint alone. A node needs room for every native role
+and every pending proof target. Each unfinished role and missing witness
+requires a separate outstanding result. These are consistency checks. Rebuild
+the project to evaluate the original evidence and policies.
+
+Use these queries to distinguish a node with all its obligations met from
+one that has passed its native checks and still has work outstanding.
+
+```sh
+lake exe vbp query labels --completion complete
+lake exe vbp query labels --native-state complete --completion incomplete
+lake exe vbp query stats
+```
+
+In `stats`, `completion` gives project totals. The histograms `byState` and
+`byNativeState` count labels in the site. Native graph colors, role standings
+and readiness use the same validation results as before. Use the site summary
+for obligations met and nodes complete.
+
+### Outstanding requests
+
+```sh
+lake exe vbp query outstanding
+lake exe vbp query outstanding --offset 50 --limit 25
+lake exe vbp query why-not-complete myTheorem
+```
+
+`outstanding` covers the admitted blueprint, including nodes outside the site
+and judgments assigned to no node. The response has `scope` set to `blueprint`,
+`asOf`, `completion`, `outstandingCount`, `outstanding`, `offset` and `nextOffset`.
+The count is the difference between total and satisfied before pagination.
+It and `completion` are null if there was no capture. Offsets start at zero.
+The default page has up to 50 entries. Supply a positive limit and use
+`nextOffset` on the same captured site until it is null.
+
+Each item identifies a selected judgment by `kind` and its typed `key`. Kinds
+are `realization`, `requirement`, `translation` (a proves relation), `coverage`
+and `correspondence`. Two judgments on one relation can share a key. The
+`status` belongs to the judgment. Diagnostic `codes` and direct `blockedBy`
+requirement keys appear when present. A policy delivery includes `policySlot`
+and `policyTarget`. Relation items add `relationKind`, `standing`, `sources`
+and `targets`. Only `node` indicates attribution. A missing `node` means that
+the request counts solely toward the blueprint, even if a target names a node.
+
+For example, one missing proof may leave an explicit proof request and a
+formalization delivery outstanding. Both count. A single creation action
+may address both. Use `frontier <label>` to inspect available actions. In
+`prose-backlog`, each candidate has `readyToCreate` in compact and full output.
+The node flag `readyForFormalization` is true if any candidate is ready.
+`--ready-only` keeps all candidates of those nodes, including blocked ones.
+An unwitnessed proof target remains a candidate even when its policy has
+yet to evaluate citations. Only a matching creation action makes it ready.
+The backlog covers Lean creation actions, citation checks and unwitnessed
+proof targets. Use `outstanding` for the full set of open judgments.
+In `stats`, `readyProseCount` counts nodes with a ready candidate, including
+a node with a Lean statement ready for a proof. `proseOnlyCount` instead
+counts nodes with prose and no native role. Neither count bounds the other.
+
+The generator uses `snapshot.completionWithFrontier` to produce the completion
+index and frontier together. It stores only unfinished judgments, attached to
+their existing requirement and relation rows or listed in `openRealizations`.
+Full frontier queries may include these `openRequests` and `openReasons`
+fields. The CLI checks the uniqueness of outstanding identities and reconciles
+the blueprint and node counts on load. When a relation records a policy delivery,
+the CLI also checks its direction, endpoints and slot. Matching endpoints alone
+do not establish policy ownership. The bundled browser runtime does not decode
+completion or frontier rows; read them through `vbp query` or the Lean API above.
+
 ## Lean completeness evidence
 
 `Informal.Data.analyzeDeclaration name` analyzes the current checked Lean
@@ -1097,10 +1230,9 @@ This shares no negative cache across environments. External directive snapshots
 use this batch entrypoint. When import visibility shows a body-hidden theorem or
 definition as an axiom, snapshots record its original kind.
 
-`Informal.Realizations.Capture.capture` collects ordinary accepted source registrations,
-checks their native declarations, admits the full candidate, and binds fresh
-observations to that same snapshot. It returns an admitted registry, selected
-uses and diagnostics; structural/import conflicts reject the whole capture.
+`Informal.Realizations.Assessment.run` coordinates source capture and pure
+elaboration under the configured policies. It returns an admitted registry, selected
+uses and diagnostics. Structural or import conflicts reject the whole assessment.
 `Snapshot.assessmentFor` projects the existing evaluator for public consumers.
 Source/provider errors in `Snapshot.sourceDiagnostics` retain typed node or
 document associations; their human-readable subjects can name a transitive
@@ -1143,6 +1275,16 @@ lists realizations and links with their exact keys, readable slugs, and
 projection. Claims have their own standing. External document rows can carry
 captured text for content without a native preview.
 
+`realizations.proofTargets` lists independent Lean proof requirements awaiting
+witnesses. Each entry carries a requirement, including its exact `ref.key`,
+and `specifications`, the names of the checked proposition definitions.
+The requirement key uses the Lean proof role as its subject and `expectedProof`
+as its name. After attachment, the same key appears on the actual proof.
+A pending request has no evidence binding and adds no realization row.
+`why-not-complete` reports a `proof-target` explanation. When targets are
+present the CLI assessment also includes `proofTargets` with the key, names
+and status. Native standing continues to describe available native content.
+
 `realizations.prerequisites` holds the requirements elsewhere that the node's open
 requirements wait on, directly or through others, so every chain can be followed
 from the node row alone. Each requirement carries its `ref` (the node, subject
@@ -1163,10 +1305,16 @@ assessment, else `uncaptured`.
 
 ### Why not complete?
 
-`lake exe vbp query why-not-complete <label>` answers why each of a node's
-realizations and links is not complete, computed by
-`Informal.RealizationDisplay.Node.explanations` from the node row. Pages use the
-same function. Each explanation has the subject (`kind`, `name`), its
+`lake exe vbp query why-not-complete <label>` returns the node's `tags` and
+the `captured`, `state`, `completion`, `nativeState` and `actionableStage` fields of `validation`
+alongside `scope` set to `node` and the complete `outstanding` subset attributed
+to this label. Use that array to account for the difference between requested
+and satisfied work. Read `validation.state` before interpreting the separate
+facet-level `explanations` list. An optional prose facet can report `no-requirements` even when
+the node has met all requested obligations.
+
+Pages and the CLI both compute the facet list with
+`Informal.RealizationDisplay.Node.explanations` from the node row. Each explanation has the subject (`kind`, `name`), its
 `standing`, its own `reasons`, the requirements still open in
 `blocking`, and in `causes` the requirements where the chains of what they wait
 on end: requirements whose own evidence fails or that sit in a cycle, possibly
@@ -1206,6 +1354,18 @@ assessment from unavailable validation. The captured response includes
 `state`, the graph status fields, `actionableStage`, `proseCorrespondence`,
 `sourceDiagnostics`, and `externalDeclarationChecks` (each captured external
 check alongside its facet and canonical name).
+
+Use the three `standing` fields to describe individual roles and
+`actionableStage` to choose the next action. The graph labels
+`statementStatus` and `proofStatus` group roles for display. In particular,
+a definition's statement cell covers both its signature and its implementation.
+If `standing.statement` is `complete` and `standing.implementation` is
+`unfinished`, show “Signature checked, implementation unfinished”. The
+graph cell can say “ready to formalize” while the signature is already checked.
+When `actionableStage` is `implementation`, offer “Finish implementation”.
+The corresponding `work-queue` entry carries that action in `nextStep`.
+Use `status <label>` for the individual standings.
+
 Use `lake exe vbp query realizations <label>` and `why-not-complete <label>` for
 realization/link requirement results, and `lake exe vbp query diagnostics` for
 site-wide failed selections and source diagnostics. It replaces the former aggregate `verdict`, `complete`,

@@ -109,7 +109,7 @@ private def nodeStatusJson (manifest : ManifestFile) (row : NodeRow)
         ("sourceSnapshotStatus", decl.provedStatus.reportJson)]
   let sourceDiagnostics := manifest.frontier.sourceDiagnostics.filterMap fun entry =>
     if entry.node == row.label then some (toJson entry.diagnostic) else none
-  let validation := Json.mkObj <| assessmentFields row.realizations assessment? actionableStage? ++
+  let validation := Json.mkObj <| assessmentFields row actionableStage? ++
     (if assessment?.isSome then [
       ("sourceDiagnostics", Json.arr sourceDiagnostics),
       ("externalDeclarationChecks", Json.arr nativeDeclarations)]
@@ -144,6 +144,8 @@ private def statsJson (manifest : ManifestFile) : Json :=
     ("failedSelectionsByCode", countsJson census.failedSelectionsByCode),
     ("sourceDiagnosticCount", Json.num census.sourceDiagnosticCount),
     ("byState", countsJson census.byState),
+    ("byNativeState", countsJson census.byNativeState),
+    ("completion", toJson manifest.completion),
     ("byKind", countsJson byKind),
     ("byOwner", countsJson byOwner),
     ("byTag", countsJson byTag)
@@ -165,6 +167,7 @@ private def withNode (manifest : ManifestFile) (label : String)
 
 private structure LabelFilter where
   state? : Option String := none
+  nativeState? : Option String := none
   owner? : Option String := none
   tags : Array String := #[]
   kind? : Option String := none
@@ -180,16 +183,19 @@ private def parseFilterValue (option raw : String) : Except String String :=
 
 private partial def parseLabelFilter : List String → LabelFilter → Except String LabelFilter
   | [], filter => .ok filter
-  | "--state" :: raw :: rest, filter => do
-      if filter.state?.isSome then
-        .error "duplicate --state option"
-      else
-        let state ← parseFilterValue "--state" raw
-        if validNodeStates.contains state then
-          parseLabelFilter rest { filter with state? := some state }
-        else
-          .error s!"unknown --state value '{state}'; expected one of {String.intercalate ", " validNodeStates}"
-  | "--state" :: [], _ => .error "missing value after --state"
+  | "--state" :: _, _ =>
+      .error "labels --state is ambiguous. Use --completion for requested work or --native-state for Lean checks."
+  | option@"--completion" :: args, filter | option@"--native-state" :: args, filter => do
+      let native := option == "--native-state"
+      let selected := if native then filter.nativeState? else filter.state?
+      if selected.isSome then throw s!"duplicate {option} option"
+      let raw :: rest := args | throw s!"missing value after {option}"
+      let state ← parseFilterValue option raw
+      let states := if native then validNativeStates else validNodeStates
+      unless states.contains state do
+        throw s!"unknown {option} value '{state}', expected one of {String.intercalate ", " states}"
+      let next := if native then { filter with nativeState? := some state } else { filter with state? := some state }
+      parseLabelFilter rest next
   | "--owner" :: raw :: rest, filter => do
       if filter.owner?.isSome then
         .error "duplicate --owner option"
@@ -215,12 +221,42 @@ private partial def parseLabelFilter : List String → LabelFilter → Except St
 
 private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (actionableStage? : Option String) : Bool :=
-  filter.state?.all (fun state => nodeAssessmentState row.assessment actionableStage? == state) &&
+  filter.state?.all (fun state => nodeState row == state) &&
+  filter.nativeState?.all (fun state => nativeState row.assessment actionableStage? == state) &&
   filter.owner?.all (fun owner =>
     node.ownerDisplayName == some owner ||
       node.owner.any (fun n => Informal.PreviewManifest.labelString n == owner)) &&
   filter.tags.all (fun tag => node.tags.contains tag) &&
   filter.kind?.all (fun kind => kindString node.kind == kind)
+
+private def parseOutstandingPage (args : List String) : Except String (Nat × Nat) := do
+  let rec parse (offset limit : Option Nat) : List String → Except String (Nat × Nat)
+    | [] => return (offset.getD 0, limit.getD 50)
+    | option :: rest => do
+      unless option == "--offset" || option == "--limit" do
+        throw s!"unknown outstanding option '{option}'"
+      let raw :: args := rest | throw s!"missing value after {option}"
+      let some n := raw.toNat? | throw s!"expected a natural number after {option}"
+      if option == "--offset" then
+        if offset.isSome then throw "duplicate --offset option"
+        parse (some n) limit args
+      else
+        if limit.isSome then throw "duplicate --limit option"
+        if n == 0 then throw "--limit must be positive"
+        parse offset (some n) args
+  parse none none args
+
+private def outstandingResponse (manifest : ManifestFile) (offset limit : Nat) : Json :=
+  let counts := manifest.completion.map (·.blueprint)
+  let total := counts.map fun c => c.total - c.satisfied
+  let entries := outstandingPage manifest none offset limit
+  let next := offset + entries.size
+  responseJson [
+    ("scope", Json.str "blueprint"),
+    ("asOf", Json.str (if counts.isSome then "captured-build" else "uncaptured")),
+    ("completion", toJson counts), ("outstandingCount", toJson total),
+    ("offset", toJson offset), ("nextOffset", if total.any (next < ·) then toJson next else Json.null),
+    ("outstanding", Json.arr entries)]
 
 private partial def parseProseBacklogOptions :
     List String → ProseBacklogOptions → Except String ProseBacklogOptions
@@ -295,13 +331,13 @@ private def QuerySelector.custom
 
 private def querySelectors : List QuerySelector := [
   QuerySelector.custom "labels"
-    "labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]"
-    ["--state", "--owner", "--tag", "--kind"]
+    "labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]"
+    ["--completion", "--native-state", "--owner", "--tag", "--kind"]
     fun args => do
       let filter ← parseLabelFilter args {}
       return {
         run := fun manifest =>
-          let stageMap := manifest.frontier.actionableStageMap
+          let stageMap := if filter.nativeState?.isSome then manifest.frontier.actionableStageMap else {}
           responseJson [
             ("labels", Json.arr (nodeSummaries manifest fun row node _ =>
               filter.matches row node (stageMap.get? row.label)))
@@ -323,6 +359,10 @@ private def querySelectors : List QuerySelector := [
       run := fun manifest =>
         withNode manifest label fun row node entry => frontierJson manifest row node entry (full := full)
     },
+  QuerySelector.custom "outstanding" "outstanding [--offset <n>] [--limit <n>]" ["--offset", "--limit"]
+    fun args => do
+      let (offset, limit) ← parseOutstandingPage args
+      return { run := fun manifest => outstandingResponse manifest offset limit },
   -- The records a card's realizations section, popups and link pages render.
   QuerySelector.oneArg "realizations" "label" fun label manifest =>
     withNode manifest label fun row _ _ =>
@@ -331,12 +371,18 @@ private def querySelectors : List QuerySelector := [
         ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
         ("realizations", toJson row.realizations)
       ],
-  -- The records the page's "Why not complete?" popups render, from the same function.
+  -- Selected work and facet-level popup details are independent projections.
   QuerySelector.oneArg "why-not-complete" "label" fun label manifest =>
-    withNode manifest label fun row _ _ =>
+    withNode manifest label fun row node _ =>
+      let stage := manifest.frontier.actionableStageMap.get? row.label
       responseJson [
         ("label", nameJson row.label),
+        ("tags", stringArrayJson node.tags),
+        ("validation", Json.mkObj (progressFields row stage)),
         ("asOf", Json.str (if row.assessment.isSome then "captured-build" else "uncaptured")),
+        ("scope", Json.str "node"),
+        ("outstanding", Json.arr (outstandingPage manifest (some row.label) 0
+          (row.completion.map (·.total) |>.getD 0))),
         ("explanations", toJson row.realizations.explanations)
       ],
   QuerySelector.oneArg "uses" "label" fun label manifest =>

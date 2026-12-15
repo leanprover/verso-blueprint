@@ -23,8 +23,8 @@ Read `references/authoring-patterns.md` before editing Blueprint source, adding 
 
 1. Run `lake exe vbp discover` first to identify the package, generator, top-level Blueprint module, output paths, and chapter candidates. If the Blueprint lives in a nested subproject (such as `blueprint/`), run `vbp` from that subproject root, and prefer the repository's documented build wrapper (such as `make blueprint`) when one manages required build environment variables or multi-step orchestration.
 2. Build with `lake exe vbp build` before querying unless generated output already exists and the user only asks to inspect it. Use `lake exe vbp serve [--site <dir>] [--port <n>]` to serve an already-built site without forcing a rebuild.
-3. Query with `lake exe vbp query ...` (for example `lake exe vbp query labels --state prose-only --owner Alice`); do not ask users to inspect manifest/cache files directly for normal tasks. Run `lake exe vbp <subcommand> --help` for focused local usage on any subcommand.
-4. Use `lake exe vbp query stats` for a single-call site-wide census (`byState`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount`, `proseOnlyCount`, `readyProseCount`, `unresolvedReferenceCount`, `failedSelectionCount`, `failedNativeSelectionCount`, `failedSelectionsByCode`, `sourceDiagnosticCount`, plus kind/owner/tag counts), `lake exe vbp query diagnostics` for a single-call site-wide list of all failed dependency selections and node `sourceDiagnostics` whenever those counters are nonzero, `lake exe vbp query node-compact <label>` for compact node metadata, declarations, and status (or `node <label>` for the full manifest record), `lake exe vbp query status <label>` for captured native checks and labeled realization/relation assessments, `lake exe vbp query frontier <label>` to explain a target's open prose/native prerequisites and blockers without inventing false local proof tasks (drill into any summarized ancestor with `frontier <ancestor>` or `node-compact <ancestor>`), `lake exe vbp query work-queue` for actionable Lean checks, and `lake exe vbp query prose-backlog` (or `lake exe vbp query prose-backlog --ready-only` to return only nodes with at least one ready formalization target, omitting blocked entries and `unresolvedReferences`) for prose-only nodes awaiting formalization and site-wide unresolved authored references. Do not infer clean dependency selection health from `actionableCount == 0` and `unresolvedReferenceCount == 0` alone: also check `failedSelectionCount`, `failedNativeSelectionCount`, `sourceDiagnosticCount`, and `byState`.
+3. Query with `lake exe vbp query ...` (for example `lake exe vbp query labels --native-state prose-only --owner Alice`); do not ask users to inspect manifest/cache files directly for normal tasks. Run `lake exe vbp <subcommand> --help` for focused local usage on any subcommand.
+4. Use `lake exe vbp query stats` for a single-call site-wide census (`byState`, `byNativeState`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount`, `proseOnlyCount`, `readyProseCount`, `unresolvedReferenceCount`, `failedSelectionCount`, `failedNativeSelectionCount`, `failedSelectionsByCode`, `sourceDiagnosticCount`, plus kind/owner/tag counts), `lake exe vbp query diagnostics` for a single-call site-wide list of all failed dependency selections and node `sourceDiagnostics` whenever those counters are nonzero, `lake exe vbp query node-compact <label>` for compact node metadata, declarations, and status (or `node <label>` for the full manifest record), `lake exe vbp query status <label>` for captured native checks and labeled realization/relation assessments, `lake exe vbp query frontier <label>` to explain a target's open prose/native prerequisites and blockers without inventing false local proof tasks (drill into any summarized ancestor with `frontier <ancestor>` or `node-compact <ancestor>`), `lake exe vbp query work-queue` for actionable Lean checks, and `lake exe vbp query prose-backlog` (or `lake exe vbp query prose-backlog --ready-only` to return only nodes with at least one ready formalization target, omitting blocked entries and `unresolvedReferences`) for prose-only nodes awaiting formalization and site-wide unresolved authored references. Do not infer clean dependency selection health from `actionableCount == 0` and `unresolvedReferenceCount == 0` alone: also check `failedSelectionCount`, `failedNativeSelectionCount`, `sourceDiagnosticCount`, and `byState`.
 5. Edit source conservatively when requested. Preserve stable labels, use existing chapter/module patterns, and keep dependency intent clear.
 6. Rebuild after source edits. Use `lake exe vbp check` when auditing persisted, copied, or externally supplied generated output. Report changed labels, changed dependency edges, and remaining diagnostics.
 
@@ -33,17 +33,24 @@ Read `references/authoring-patterns.md` before editing Blueprint source, adding 
 Build the current sources before claiming that a declaration is complete, even
 when an older generated site exists. `status <label>` answers as of generation;
 `check` audits persisted consistency and does not establish source freshness.
+Use `validation.state` and `validation.completion` for the node's requested
+work. A zero total is unassessed. `validation.nativeState` describes Lean
+progress separately. Check `stats.completion.blueprint` for project-wide
+reviews that may still be open when every assessed node is complete.
 Read `validation.captured`, `validation.sourceDiagnostics`, and the explicit
 native role standings (`validation.standing.statement`,
 `validation.standing.implementation`, and `validation.standing.proof`). A native result does not establish
 prose correspondence or an axiom-free theorem.
 `sourceDeclarationSnapshots` is display inventory, not current validation
 evidence. A preview can be uncaptured. `work-queue` lists only actionable
-captured Lean checks; use `prose-backlog` for prose-only nodes and
+captured Lean checks. Use `prose-backlog` for Lean targets awaiting creation and
 `frontier <label>` for target-scoped blockers and open plan prerequisites.
 For one node's realizations (Lean, prose, other systems) and the links between
 them, use `realizations <label>`; to learn why one of them or a link is not
 complete and where to act first, use `why-not-complete <label>`.
+Use `outstanding` to include project-only reviews and follow `nextOffset`
+until null. Before dispatching work from `prose-backlog --ready-only`,
+check `readyToCreate` on the exact candidate. A sibling may still be blocked.
 Inspect known holes separately from unavailable coverage; do not infer a local
 proof-writing task from a missing body, an inherited blocker, or a clean graph
 color. Read `references/vbp.md` for the current query shape and trust boundary.

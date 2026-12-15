@@ -141,7 +141,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The internal manifest schema is now **34** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The internal manifest schema is now **35** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 3 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 Status consumers should read `validation.standing` with nullable
@@ -312,6 +312,39 @@ carries `correspondenceComplete`, and `Report.TranslationReport` exports
 `coverageResult` and `correspondenceResult` independently. Existing schema 24
 sites receive the standard rebuild instruction from `lake exe vbp`.
 
+## Requested work and native checks
+
+Rebuild generated sites and saved HTML checkpoints for internal schema 35.
+Custom manifest producers should compute
+`let (index, frontier) := snapshot.completionWithFrontier` once. Save that
+frontier with the manifest so the CLI can account for each unfinished result.
+Set the file's `completion` to `some index.progress` and each captured
+row's `completion` to `index.byNode[label]?`. Leave both `assessment` and
+`completion` absent for uncaptured rows. Readers reject missing counts on
+captured rows and inconsistent totals. Rebuild any earlier schema 35 development
+snapshots that lack outstanding requests.
+
+`labels --state` now returns a migration error. Choose the axis explicitly.
+Use `validation.state`, `labels --completion` and `stats.byState` for requested work.
+Clients following Lean checks should switch to `validation.nativeState`,
+`labels --native-state` and `stats.byNativeState`. This includes callers
+filtering on `complete`, which is valid on both axes. Diagnostic fields
+`sourceState` and `targetState` become `sourceNativeState` and `targetNativeState`.
+The new `completion` in the manifest and in `stats` covers the whole blueprint.
+[Query examples](API.md#completion-in-generated-sites) show how to combine filters.
+
+## Independent proof targets
+
+Manifest display rows now include `proofTargets`, empty when no proof is
+requested without a witness. Consumers selecting the `expectedProof`
+requirement should use the exact Lean proof realization as its subject.
+The selected witness belongs to the checked expectation and evidence.
+Rebuild dependent bindings that reference the previous declaration subject.
+
+To request a proof before its declaration exists, register `expectNative`
+against an existing node. Omit placeholder declaration references. No
+separate planning contribution is needed.
+
 ## Retired `assessment.details` and unified `NodeAssessment`
 
 Rebuild generated manifests for internal schema 32. The manifest node catalog
@@ -360,6 +393,20 @@ the typed payload of `create-target`, `finish-native`, and
 `review-correspondence`. Creation actions identify their exact target.
 `path` steps identify realizations or requirements, and
 `cycles[*].requirements` identifies exact validation contracts. A node's presentation status still describes native Lean completion.
+
+## Replaying assessments
+
+For lower-level Lean callers, `Capture.Raw.ofState` takes only resolved state.
+Move additional policies from `Raw.optionPolicies` to
+`Elaboration.evaluate facts policies`, with `facts` obtained from
+`Capture.collect raw` or `Capture.replay plan observations`.
+For configured builds import `VersoBlueprint.Realizations.Assessment` and
+replace `Capture.capture` with `Assessment.run`. The admitted types
+`Snapshot` and `SelectedUse` now live under `Assessment`. Replace
+`Capture.evaluate` with `Assessment.evaluate` to replay an assessment
+using authored policies alone. Native use selection lives at
+`Elaboration.selectNativeTarget`. The ordinary native index helper is now
+`Translations.ordinaryNativeByNode input.realizations`.
 
 ## Registry standing in realization displays
 

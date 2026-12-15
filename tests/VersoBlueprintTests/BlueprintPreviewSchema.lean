@@ -150,8 +150,9 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 34 &&
-        fileProps.contains "nodes" &&
+        manifestInternalSchemaVersion == 35 &&
+        fileProps.contains "nodes" && fileProps.contains "completion" &&
+        nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
         fileProps.contains "previews" &&
@@ -490,15 +491,21 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
     key := ⟨.declaration realization declaration, `proof⟩, prerequisites := #[completed.key],
     status := .pending, ordinaryNative := true }
   let action : Informal.Frontier.ActionRow := { action := .finishNative requirement.key, anchors := #[realization] }
-  let frontier : Informal.Frontier.Snapshot := { requirements := #[completed, requirement], actions := #[action] }
+  let unfinished : Informal.Frontier.OpenRealization := { key := realization, status := .pending }
+  let frontier : Informal.Frontier.Snapshot := {
+    requirements := #[completed, requirement], actions := #[action], openRealizations? := some #[unfinished] }
+  let completion : Informal.Realizations.Assessment.Completion.Progress :=
+    { blueprint := ⟨1, 2⟩, nodes := ⟨0, 1⟩, unassessedNodes := 1 }
   let capturedState := state
     |> (Informal.TraversalIndex.RenderOverviews.saveData · `frontier frontier)
+    |> (Informal.TraversalIndex.RenderOverviews.saveData · `completion (some completion))
     |> (Informal.TraversalIndex.Nodes.saveNode · {
       label := `custom_assessed, parent := some `custom_demo_group, assessment := some customAssessment
+      completion := some ⟨1, 2⟩
       realizations := { realizations := #[{
         key := realization, system := some `lean, slug := "lean.proof", language := "lean",
         project := "example", role := "proof", declarations := #[declaration.native], standing := .unfinished }] } })
-    |> (Informal.TraversalIndex.Nodes.saveNode · { label := `custom_prose, assessment := some {} })
+    |> (Informal.TraversalIndex.Nodes.saveNode · { label := `custom_prose, assessment := some {}, completion := some {} })
   let captured ← buildPreviewDataFiles {} (fun msg => throw <| IO.userError msg)
     (PreparedPreviewState.prepare capturedState)
   let readyModel : Informal.Graph.GraphModel := { customModel with nodes := customModel.nodes.map fun node =>
@@ -566,8 +573,13 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
       actions := #[statementAction, action] }
     let siblingAssessment := { customAssessment with statement := some .unfinished, proof := some .waiting }
     discard <| readFixture {
-      withFrontier { requirements := #[completed, siblingRequirement], actions := #[statementAction] } with
-      nodes := setAssessment (some siblingAssessment), graphs := #[] }
+      withFrontier {
+        requirements := #[completed, siblingRequirement], actions := #[statementAction]
+        openRealizations? := some #[{ unfinished with key := sibling }, { unfinished with status := .blocked }] } with
+      nodes := (setAssessment (some siblingAssessment)).map fun row =>
+        if row.label == sibling.node then { row with completion := some ⟨0, 2⟩ } else row
+      completion := some { completion with blueprint := ⟨0, 2⟩ }
+      graphs := #[] }
     for graphs in #[#[], captured.manifest.graphs] do
       for read in #[readFile, readFileWithoutGraphs] do
         let readFixture (manifest : File) := do
@@ -580,6 +592,13 @@ private def expectManifestError (message : String) (action : IO Unit) : IO Unit 
         let badRole := { requirement.key with name := `statement }
         let noDecl := { requirement.key with subject := .realization realization }
         for (invalid, diagnostic) in #[
+            (withFrontier { frontier with openRealizations? := none }, "disagree with blueprint completion"),
+            (withFrontier { frontier with openRealizations? := some #[unfinished, unfinished] },
+              "duplicate outstanding request"),
+            (withFrontier { frontier with openRealizations? := some #[{ unfinished with status := .complete }] },
+              "Completed or duplicate outstanding request"),
+            (withFrontier { frontier with openRealizations? := some #[{ unfinished with key := helper }] },
+              "disagree with completion for custom_assessed"),
             (withFrontier { frontier with requirements := #[completed, { requirement with status := .complete }] },
               "requires an existing pending requirement"),
             (withFrontier { frontier with requirements := #[completed] }, "requires an existing pending requirement"),

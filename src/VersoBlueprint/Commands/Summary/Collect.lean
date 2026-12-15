@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprint.Commands.Summary.Data
 import VersoBlueprint.Commands.Summary.Order
 import VersoBlueprint.Data
@@ -672,7 +673,8 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
 
 def buildSummary (snapshot : Realizations.Assessment.Snapshot)
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
-    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : CoreM Summary := do
+    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap)
+    (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) : CoreM Summary := do
   reportImportedConflicts
   let showDebugDiagnostics :=
     (← getOptions).get
@@ -687,6 +689,7 @@ def buildSummary (snapshot : Realizations.Assessment.Snapshot)
   let metadataAudit := collectMetadataAudit ctx
   return {
     summary with
+      completion := some completion
       showDebugDiagnostics := showDebugDiagnostics
       theoremLikeByParent := collectTheoremLikeByParent ctx
       actionablePriorities := actionablePriorities

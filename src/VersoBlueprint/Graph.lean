@@ -513,7 +513,7 @@ def graphLegendGroups : Array LegendGroup :=
     {
       key := "proof"
       title := "Proof Status"
-      summary? := some "Fill color tracks native proof checks and selected prerequisites."
+      summary? := some "Fill color tracks native proof checks and selected prerequisites. Separate proof requests and reviews count toward node completion in the summary."
       items := #[
         legendItem proofStatusUnassessedText (some { background := proofBackgroundNeutralColor }),
         legendItem proofStatusNoneText (some { background := proofBackgroundNeutralColor }),
