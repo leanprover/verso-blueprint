@@ -122,12 +122,6 @@ def jsStringField (obj : Js.Any) (name : String) : RuntimeM String :=
 def jsBoolField (obj : Js.Any) (name : String) : RuntimeM Bool := do
   jsAsBool (← Js.Object.get obj (← jsStr name))
 
-def jsFloatField (obj : Js.Any) (name : String) : RuntimeM Float := do
-  let raw ← Js.Object.get obj (← jsStr name)
-  match ← Js.cast? (target := Js Float) raw with
-  | some f => JsValue.toFloat f
-  | none => return (0 : Float)
-
 def jsFloatField? (obj : Js.Any) (name : String) : RuntimeM (Option Float) := do
   let raw ← Js.Object.get obj (← jsStr name)
   match ← Js.cast? (target := Js Float) raw with
@@ -258,9 +252,6 @@ def getStyleProp (style : @& CSSStyleDeclaration) (prop : String) : DomM String 
 
 def querySel (el : @& Element) (selector : String) : DomM (Option Element) := do
   return Js.Nullable.toOption (← el.querySelector (← jsStr selector))
-
-def docQuerySel (doc : @& Document) (selector : String) : DomM (Option Element) := do
-  return Js.Nullable.toOption (← doc.querySelector (← jsStr selector))
 
 def querySelAllArray (el : @& Element) (selector : String) : DomM (Array Element) := do
   Js.NodeList.toLeanArray (← el.querySelectorAll (← jsStr selector))

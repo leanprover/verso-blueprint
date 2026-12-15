@@ -33,16 +33,6 @@ def inferDecl? (decl : Name) : CoreM DeclarationReferences := do
   | some info => infer decl info
   | none => pure {}
 
-def inferDeclUses (base : RealizationBase) (decls : Array Name) : CoreM (Array AuthoredUse) := do
-  let env ← getEnv
-  let state := Environment.informalExt.getState env
-  let attachmentsFor (name : Name) : Array RealizationBase :=
-    state.leanNameLabels.getD name.eraseMacroScopes #[]
-  let expandHelpers := verso.blueprint.autoDeps.expandUntagged.get (← getOptions)
-  let decls ← autoDepDecls decls
-  let spec : SourceData.AutoDepSpec := { base, decls, expandHelpers }
-  return (← resolveSpecs env attachmentsFor #[spec]).1
-
 end DependencyAnalysis
 
 end Informal
