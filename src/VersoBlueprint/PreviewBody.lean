@@ -25,7 +25,10 @@ open VersoBlueprint.PreviewBody
 
 namespace Informal.PreviewBody
 
-deriving instance ToJson, FromJson for ResolvedReference
+deriving instance ToJson for ResolvedReference
+
+-- The shared name must be the extension's own.
+#guard mathExtension == ``Informal.Math.Inline.bpMath
 
 abbrev ManualBodyChunk := BodyChunk PreviewSource.ManualBlock
 
@@ -55,27 +58,38 @@ def cite (state : TraverseState) (cfg : Cite.CiteInlineData)
   .concat <| cfg.layout (fun text => #[.text text]) id links
     (if note.isEmpty then none else some note)
 
-/-- Resolve the references and citations of preview blocks. Every other extension
-is kept for the Cast renderer. Like native HTML, a reference or citation that does not
-resolve renders as nothing; native rendering of the same blocks already reported it. -/
+/-- A Verso section reference that traversal resolved within this site, as the plain
+link Verso's own HTML renders. Remote references keep their rendered fragment. -/
+def sectionLink? (data : Json) (content : Array (Verso.Doc.Inline Genre.Manual)) :
+    Option (Verso.Doc.Inline Genre.Manual) := do
+  guard <| (data.getObjVal? "remote").toOption.all (· == .null)
+  let destination ← (data.getObjValAs? Verso.Multi.Link "resolvedDestination").toOption
+  return .link content destination.link
+
+/-- The typed body of preview blocks, when the browser can render it faithfully.
+Authored references, citations and resolved Verso section references are lowered with
+the native resolvers. Any other extension in `typedInlineExtensions` is kept. Anything
+else, including every block extension and a reference that does not resolve, leaves the
+body on its rendered fragment: `none`. -/
 def resolveBlocks (state : TraverseState) (available : PreviewKey → Bool)
-    (blocks : Array PreviewSource.ManualBlock) : Array PreviewSource.ManualBlock :=
-  let nothing : Verso.Doc.Inline Genre.Manual := .concat #[]
-  Id.run <| blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
+    (blocks : Array PreviewSource.ManualBlock) : Option (Array PreviewSource.ManualBlock) :=
+  blocks.mapM <| Verso.Doc.Block.rewriteOtherM (genre1 := Genre.Manual) (genre2 := Genre.Manual)
     (fun visit ext children => do
       let body ← children.mapM visit
       if ext.name == ``Informal.Inline.informal then
-        let .ok (data : InlineData) := fromJson? ext.data | return nothing
-        let .ok (target, title) := reference state available data.label | return nothing
+        let data : InlineData ← (fromJson? ext.data).toOption
+        let (target, title) ← (reference state available data.label).toOption
         let content := if body.isEmpty then #[.text title] else body
         return .other { ext with name := resolvedReferenceExtension, data := toJson target } content
       if ext.name == ``Informal.Cite.Inline.bpCite then
-        let .ok cfg := fromJson? ext.data | return nothing
-        return cite state cfg body
+        return cite state (← (fromJson? ext.data).toOption) body
+      if ext.name == ``Verso.Genre.Manual.Inline.ref then
+        return ← sectionLink? ext.data body
+      guard (typedInlineExtensions.contains ext.name)
       return .other ext body)
-    (fun _ visit ext children => do return .other ext (← children.mapM visit))
+    (fun _ _ _ _ => none)
 
-/-- An encoded body chunk ready to write to `previewBodyStore`. -/
+/-- An encoded body chunk ready to write to `previewBodyStore.directory`. -/
 structure PackedChunk where
   chunkName : String
   revision : String

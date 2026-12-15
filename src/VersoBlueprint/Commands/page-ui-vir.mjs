@@ -20,22 +20,21 @@ let bootstrapBound = false;
 let cleanupBootstrap = null;
 let hashListenerBound = false;
 let unregisterBeforeDispose = null;
-// One bounded LRU cache of decoded VIR `JSL` chunk handles per store, named
-// by the Lean side (`VersoBlueprint.declSnippetStore`, `previewBodyStore`).
+// One bounded LRU cache of decoded VIR `JSL` chunk handles per store directory.
+// Lean names each store's directory and decoder (`VersoBlueprint.ChunkStore`) with
+// every request; a store keeps the decoder it was first requested with.
 // VIR handles are GC-managed via FinalizationRegistry + program.dispose();
 // the LRU caps retained strong references and drops stale pre-clear writes.
-const chunkStores = new Map([
-  ["snippets", { decoder: "VersoBlueprint.DeclSnippet.decodeChunk", cache: createChunkCache({ directory: "snippets", maxEntries: 8 }) }],
-  ["bodies", { decoder: "VersoBlueprint.PreviewBody.decodeChunk", cache: createChunkCache({ directory: "bodies", maxEntries: 8 }) }]
-]);
+/** @type {Map<string, { decoder: string, cache: ReturnType<typeof createChunkCache> }>} */
+const chunkStores = new Map();
 
-/** Whether a manifest entry has a typed popup, which needs the React host. */
-function hasTypedPopup(entry) {
-  return Boolean(
-    entry &&
-    typeof entry === "object" &&
-    ((Array.isArray(entry.declPopupItems) && entry.declPopupItems.length > 0) || entry.typedBody)
-  );
+function chunkStore(directory, decoder) {
+  let store = chunkStores.get(directory);
+  if (!store) {
+    store = { decoder, cache: createChunkCache({ directory, maxEntries: 8 }) };
+    chunkStores.set(directory, store);
+  }
+  return store.decoder === decoder ? store : null;
 }
 let cachedMathPrelude = null;
 let cachedMathComponent = null;
@@ -103,24 +102,19 @@ function buildHostBridge(preview, expectedGen) {
   }
 
   return {
-    async loadManifestEntry(key) {
-      const entry = await dataApi.loadManifestEntry(key);
-      if (hasTypedPopup(entry)) {
-        await ensureReactHostReady();
-      }
-      return entry;
-    },
+    ensureReactHost: ensureReactHostReady,
+    loadManifestEntry: dataApi.loadManifestEntry,
     resolveLabel: dataApi.resolveLabel,
     resolvePreview(key) {
       return resolveBlueprintPreview(key, dataApi);
     },
-    async loadChunk(store, locator) {
-      const chunkStore = chunkStores.get(store);
-      if (!chunkStore) {
-        return { ok: false, url: "", error: "unknown chunk store " + String(store) };
+    async loadChunk(directory, decoder, locator) {
+      const store = chunkStore(directory, decoder);
+      if (!store) {
+        return { ok: false, url: "", error: "chunk store " + directory + " has another decoder" };
       }
-      const result = await chunkStore.cache.load(locator, {
-        urlResolver: name => dataApi.dataUrl(store + "/" + name),
+      const result = await store.cache.load(locator, {
+        urlResolver: name => dataApi.dataUrl(directory + "/" + name),
         fetchJson: dataApi.fetchJson,
         decode(rawJson) {
           if (expectedGen !== mountGeneration || !mountedProgram) {
@@ -128,14 +122,14 @@ function buildHostBridge(preview, expectedGen) {
           }
           return mountedProgram.callWith(
             { argumentRepresentation: "json-safe-v1" },
-            chunkStore.decoder,
+            decoder,
             rawJson
           );
         }
       });
       if (!result.ok) {
         previewDebug("chunk.loadFailed", {
-          store,
+          directory,
           url: result.url,
           error: result.error
         });
@@ -359,6 +353,7 @@ export function disposePageUi() {
     try { ctrl.dispose(); } catch (_err) {}
   }
   for (const { cache } of chunkStores.values()) cache.clear();
+  chunkStores.clear();
   cachedMathPrelude = null;
   cachedMathComponent = null;
   mountedCreateMathComponent = null;

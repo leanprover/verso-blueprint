@@ -526,9 +526,10 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
     # Format v13 interning/varints + single-file .virres delivery covering
-    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer + keyboard/dismissal hooks.
+    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer + keyboard/dismissal hooks,
+    # and typed prose popups with their reference decoder, diagnostics and hydration.
     assert info["memberCount"] <= 85, info
-    assert info["totalIrBytes"] <= 1_450_000, info
+    assert info["totalIrBytes"] <= 1_460_000, info
     assert info["totalGzipBytes"] <= 555_000, info
     assert info["packBytes"] <= 1_500_000, info
     assert info["packGzipBytes"] <= 525_000, info

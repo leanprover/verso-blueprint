@@ -36,4 +36,16 @@ See {Informal.citet preview.showcase.cite (kind := lemma) (index := 1)}[] for a
 bibliography-backed inline preview.
 :::
 
+:::definition "typed_native_only"
+An {index}[indexed term] keeps its rendered body.
+:::
+
+:::theorem "typed_section_link"
+Read the {ref "issue-130-external-decl-heading-repro"}[nested heading example].
+:::
+
+:::lemma_ "typed_body_user"
+Hover {uses "typed_section_link"}[] and {uses "typed_native_only"}[].
+:::
+
 {blueprint_bibliography}

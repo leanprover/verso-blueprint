@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Dom
+public import VersoBlueprintVir.PageUi.Surface
 public import VersoBlueprintVir.DeclSnippet
 meta import Vir.Compiler.Interface.JsonSafeDecoder
 
@@ -18,8 +19,8 @@ by Cast from chunks decoded with VIR `json-safe-v1`.
 Declaration rows arrive pre-resolved from `PreviewManifest` (status badges,
 provenance origins and render errors are never recomputed here) and their
 chunks load concurrently via `Js.Promise.all`. A prose body is one chunk record
-whose references and citations the generator already resolved. Any other entry,
-or any failed load, takes the HTML fallback.
+whose references and citations the generator already resolved; it has no HTML
+fallback. Any other entry takes its rendered fragment.
 -/
 
 namespace VersoBlueprint.Vir.PageUi
@@ -31,7 +32,9 @@ open VersoBlueprint (ChunkLocator)
 open VersoBlueprint.PreviewBody (BodyChunk)
 open VersoBlueprint.DeclSnippet
 open VersoBlueprint.Vir.DeclSnippet
-open VersoBlueprint.Vir.Manual (CastRenderState fromChunkHandle)
+open VersoBlueprint.Vir.Manual (CastRenderState)
+
+abbrev ManualBlock := Verso.Doc.Block Verso.Genre.Manual
 
 -- Generate decoders for the closed manifest types, never the loaded chunks.
 run_elab do
@@ -60,10 +63,19 @@ private def locatorToJsObject (loc : ChunkLocator) : DomM Js.Object :=
     "recordKey" := (← jsStr loc.recordKey)
   }
 
-/-- Request one chunk of `store` from the host's bounded cache. -/
-private def requestChunk (loadChunk : Js.Function2 Js.String Js.Any (Js.Promise Js.Any))
-    (store : String) (loc : ChunkLocator) : DomM (Js.Promise Js.Any) := do
-  loadChunk.call (← jsStr store) (toAny (← locatorToJsObject loc))
+/-- Request one chunk of `store` from the host's bounded cache, which decodes it with
+the store's own decoder. -/
+private def requestChunk (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
+    (store : VersoBlueprint.ChunkStore) (loc : ChunkLocator) : DomM (Js.Promise Js.Any) := do
+  loadChunk.call (← jsStr store.directory) (← jsStr store.decoder) (toAny (← locatorToJsObject loc))
+
+/-- A handle from `declSnippetStore`, whose decoder returns this type. -/
+private def declChunkOfHandle (handle : @& Js.Any) : RuntimeM ManualDeclChunk :=
+  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
+
+/-- A handle from `previewBodyStore`, whose decoder returns this type. -/
+private def bodyChunkOfHandle (handle : @& Js.Any) : RuntimeM (BodyChunk ManualBlock) :=
+  LeanRef.fromJSL (JsHandleView.unsafeCast handle)
 
 /-- The decoded chunk handle of a successful load result. -/
 private def loadedHandle? (result : Js.Any) : DomM (Option Js.Any) := do
@@ -89,14 +101,14 @@ private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
     | .snippet loc badge origin =>
       let some result := results[next]? | return none
       let some handle ← loadedHandle? result | return none
-      let chunk : ManualDeclChunk ← fromChunkHandle handle
+      let chunk ← declChunkOfHandle handle
       let some snippet := findRecord? chunk loc.recordKey | return none
       rows := rows.push (.snippet (chunk.exports, snippet) badge origin)
       next := next + 1
   return if next == results.size then some rows else none
 
 private def loadDeclRows
-    (loadChunk : Js.Function2 Js.String Js.Any (Js.Promise Js.Any))
+    (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (items : Array DeclPopupItem)
     (onDone : Option (Array LoadedDeclRow) → DomM Unit) : DomM Unit := do
@@ -115,23 +127,54 @@ private def loadDeclRows
       if ← isCurrent then onDone none)
 
 private def loadBody
-    (loadChunk : Js.Function2 Js.String Js.Any (Js.Promise Js.Any))
+    (loadChunk : Js.Function3 Js.String Js.String Js.Any (Js.Promise Js.Any))
     (isCurrent : DomM Bool)
     (loc : ChunkLocator)
-    (onDone : Option (Array (Verso.Doc.Block Verso.Genre.Manual)) → DomM Unit) : DomM Unit := do
+    (onDone : Option (Array ManualBlock) → DomM Unit) : DomM Unit := do
   let prom ← requestChunk loadChunk VersoBlueprint.previewBodyStore loc
   discard <| DomM.onSettled prom
     (onFulfilled := fun result => do
       if !(← isCurrent) then return ()
       let some handle ← loadedHandle? result | return ← onDone none
-      let chunk : BodyChunk (Verso.Doc.Block Verso.Genre.Manual) ← fromChunkHandle handle
-      onDone (chunk.find? loc.recordKey))
+      onDone ((← bodyChunkOfHandle handle).find? loc.recordKey))
     (onRejected := fun _ => do
       if ← isCurrent then onDone none)
 
+/-- Run `onReady` once the page's React host is ready, `onFail` if it cannot load. -/
+private def whenReactHostReady (ensureHost : Js.Function0 (Js.Promise Js.Any)) (isCurrent : DomM Bool)
+    (onReady onFail : DomM Unit) : DomM Unit := do
+  discard <| DomM.onSettled (← ensureHost.call)
+    (onFulfilled := fun _ => do if ← isCurrent then onReady)
+    (onRejected := fun _ => do if ← isCurrent then onFail)
+
+/-- Wrap a typed popup so the page's preview hydrators run on it once React commits it,
+as they run on rendered fragments: Slides, for example, point its links at the
+Blueprint site. Cast renders math itself. -/
+private def withPreviewHydrators (bridge : HostBridge)
+    (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) :
+    DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
+  let opts ← js%{ "renderMath" := ← JsValue.ofBool false }
+  let onCommit ← domFn1Void fun (element : Js.Any) => do
+    -- React passes `null` when it detaches the element.
+    if let some element ← Element.fromAny element then
+      bridge.hydrate.callVoid element (toAny opts)
+  return do
+    let props ← js%{ "ref" := onCommit }
+    let inner ← node
+    jsx%{<div @props={props}>{pure inner}</div>}
+
+/-- The diagnostic for a typed body that could not be loaded. -/
+private def unavailableBodyHtml (lookupKey : String) : String :=
+  previewMessageHtml "error" "Preview unavailable"
+    s!"The typed body of {lookupKey} could not be loaded. Rebuild the site or retry after the current build finishes."
+
 /-- Resolve a manifest preview key into a `VersoCast` React node: its declaration
-list, else its typed prose body. Invokes `onFallback` for any other entry or on
-failure. -/
+list, else its typed prose body.
+- Declaration rows keep `onFallback` for any load failure.
+- An entry with a typed body uses only that body. If the body or the React host cannot
+  load, it reports `onDiagnostic` with a preview message and never reads rendered HTML.
+- Any other entry takes `onFallback`: its native rendered fragment, or its bodyless
+  diagnostic. -/
 def tryResolveReactPopup
     (bridge : HostBridge)
     (castStateRef : RuntimeRef (Option CastRenderState))
@@ -139,11 +182,14 @@ def tryResolveReactPopup
     (isCurrent : DomM Bool)
     (onReact : Lean.Vir.React.Node → DomM Unit)
     (onFallback : DomM Unit)
+    (onDiagnostic : String → DomM Unit)
     (panelKey : String := "main") : DomM Unit := do
-  match bridge.loadManifestEntry?, bridge.loadChunk? with
-  | some loadManifest, some loadChunk =>
+  match bridge.loadManifestEntry?, bridge.loadChunk?, bridge.ensureReactHost? with
+  | some loadManifest, some loadChunk, some ensureHost =>
     let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
-      if ← isCurrent then onReact (← Lean.Vir.React.ReactM.run node)
+      if ← isCurrent then
+        onReact (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node))
+    let unavailable : DomM Unit := onDiagnostic (unavailableBodyHtml lookupKey)
     let entryProm ← loadManifest.call (← jsStr lookupKey)
     discard <| DomM.onSettled entryProm
       (onFulfilled := fun entry => do
@@ -151,18 +197,22 @@ def tryResolveReactPopup
         if !(← jsIsPresent entry) then
           return ← onFallback
         if let some items ← decodeDeclPopupItems? entry then
-          return ← loadDeclRows loadChunk isCurrent items fun
-            | some rows => do render (renderDeclList castStateRef rows (← resolveMathComponent bridge) panelKey)
-            | none => onFallback
+          return ← whenReactHostReady ensureHost isCurrent (onFail := onFallback) do
+            loadDeclRows loadChunk isCurrent items fun
+              | some rows => do render (renderDeclList castStateRef rows (← resolveMathComponent bridge) panelKey)
+              | none => onFallback
         if let some loc ← decodeTypedBody? entry then
-          return ← loadBody loadChunk isCurrent loc fun
-            | some blocks => do
-              let mathFn ← resolveMathComponent bridge
-              render do (← CastRenderState.getOrCreate castStateRef mathFn).renderBlocks blocks
-            | none => onFallback
+          return ← whenReactHostReady ensureHost isCurrent (onFail := unavailable) do
+            loadBody loadChunk isCurrent loc fun
+              | some blocks => do
+                let mathFn ← resolveMathComponent bridge
+                render do
+                  let cast ← CastRenderState.getOrCreate castStateRef mathFn
+                  VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
+              | none => unavailable
         onFallback)
       (onRejected := fun _ => do
         if ← isCurrent then onFallback)
-  | _, _ => onFallback
+  | _, _, _ => onFallback
 
 end VersoBlueprint.Vir.PageUi

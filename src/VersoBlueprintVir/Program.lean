@@ -9,6 +9,7 @@ meta import Vir.Attributes
 public import VersoBlueprintVir.ExternalMarkup
 import VersoBlueprint.Lib.HtmlId
 public import VersoBlueprintRuntime.ManifestPolicy
+meta import VersoBlueprintRuntime.Chunk
 public import VersoBlueprintVir.DeclSnippet
 public import VersoBlueprintVir.PageUi
 public import Vir.Browser
@@ -219,3 +220,7 @@ public def VersoBlueprint.PageUi.mountPage
     "bindAnchoredPopover" := ← VersoBlueprint.Vir.PageUi.domFn1 ctrl.bindAnchoredPopover,
     "dispose" := ← VersoBlueprint.Vir.PageUi.domFn0Void ctrl.dispose
   }
+
+-- Each store's decoder, named once in `VersoBlueprint.ChunkStore`, is the export above.
+#guard VersoBlueprint.declSnippetStore.decoder == (``VersoBlueprint.DeclSnippet.decodeChunk).toString
+#guard VersoBlueprint.previewBodyStore.decoder == (``VersoBlueprint.PreviewBody.decodeChunk).toString

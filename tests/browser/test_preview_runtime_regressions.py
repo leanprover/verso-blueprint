@@ -2257,16 +2257,57 @@ class TestPreviewRuntimeRegressions:
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
-    def test_prose_popup_falls_back_to_html_when_typed_body_is_missing(self, server: str, page: Page):
+    def test_typed_prose_popup_reports_a_missing_body_without_the_html_cache(self, server: str, page: Page):
+        """A typed prose entry has no HTML recovery path: a missing body is a diagnostic."""
         errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
         page.route("**/bodies/*.json", lambda route: route.fulfill(status=404, body="missing"))
         page.goto(f"{server}/Inline-Hover-Previews/")
         page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
 
         page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.hover()
-        expect(page.locator("#bp-inline-preview-panel .bp_preview_panel_body")).to_contain_text(
-            "Outer theorem refers to"
-        )
+        body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+        expect(body.locator('[data-bp-preview-message="error"]')).to_contain_text("Preview unavailable")
+        expect(body).to_contain_text("nested_outer--statement")
+        expect(body).not_to_contain_text("Outer theorem refers to")
+        assert any("/bodies/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert_no_runtime_errors(errors)
+
+    def test_typed_prose_popup_keeps_verso_section_links(self, server: str, page: Page):
+        """An ordinary Verso section reference stays a working link in a typed body."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_section_link--statement"]').first.hover()
+        body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+        link = body.locator("a", has_text="nested heading example")
+        expect(link).to_have_attribute("href", re.compile(r"#issue-130-external-decl-heading-repro$"))
+        link.click()
+        page.wait_for_url(re.compile(r"#issue-130-external-decl-heading-repro$"))
+        expect(page.locator("#issue-130-external-decl-heading-repro")).to_be_attached()
+        assert any("/bodies/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert_no_runtime_errors(errors)
+
+    def test_prose_with_unsupported_extensions_keeps_its_rendered_fragment(self, server: str, page: Page):
+        """Prose the browser cannot render faithfully has no typed body and uses native HTML."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="typed_native_only--statement"]').first.hover()
+        body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+        # Verso's index role renders no visible text in native HTML either.
+        expect(body).to_contain_text("keeps its rendered body")
+        assert any("blueprint-html-cache.json" in u for u in requests), requests
+        assert not any("/bodies/" in u for u in requests), requests
         assert_no_runtime_errors(errors)
 
     def test_page_ui_hash_opens_closed_details_on_load_and_hashchange(self, server: str, page: Page):

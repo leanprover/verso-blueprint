@@ -22,11 +22,20 @@ structure ChunkLocator where
   recordKey : String
 deriving Repr, DecidableEq, Inhabited, BEq
 
-/-- The `-verso-data/` directory of declaration snippet chunks. The generator writes
-it and the browser runtime names it when loading a chunk. -/
-def declSnippetStore : String := "snippets"
+/-- A chunk store: the `-verso-data/` directory the generator writes and the VIR export
+that decodes its chunks. The browser runtime receives both from Lean with each request,
+so the pairing that decides a chunk's type is written once, here. -/
+structure ChunkStore where
+  directory : String
+  decoder : String
+deriving Repr, DecidableEq, Inhabited
 
-/-- The `-verso-data/` directory of typed preview body chunks. -/
-def previewBodyStore : String := "bodies"
+/-- Declaration snippet chunks for typed declaration popups. -/
+def declSnippetStore : ChunkStore :=
+  { directory := "snippets", decoder := "VersoBlueprint.DeclSnippet.decodeChunk" }
+
+/-- Typed prose body chunks for site prose popups. -/
+def previewBodyStore : ChunkStore :=
+  { directory := "bodies", decoder := "VersoBlueprint.PreviewBody.decodeChunk" }
 
 end VersoBlueprint

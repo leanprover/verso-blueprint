@@ -15,6 +15,15 @@ namespace VersoBlueprint.PreviewBody
 Authored references (`Informal.Inline.informal`) carry only their label. -/
 def resolvedReferenceExtension : Lean.Name := `Informal.Inline.resolvedReference
 
+/-- Blueprint inline math, `Informal.Math.Inline.bpMath`. -/
+def mathExtension : Lean.Name := `Informal.Math.Inline.bpMath
+
+/-- The only extensions a typed body may contain. The browser's Cast renderers render
+each as native HTML does. The generator lowers authored references, citations and
+resolved Verso section references first, and keeps any body with another extension,
+inline or block, on its rendered fragment. -/
+def typedInlineExtensions : Array Lean.Name := #[resolvedReferenceExtension, mathExtension]
+
 /-- An authored reference resolved against the generated site. `trigger` holds the
 preview trigger attributes native HTML emits for the selected preview, and is empty
 when the target has none. The inline content already holds the title when the author
@@ -25,7 +34,7 @@ structure ResolvedReference where
   trigger : Array (String × String) := #[]
 deriving Repr, DecidableEq, Inhabited, BEq
 
-/-- One store chunk: typed prose bodies keyed by preview key, sorted and unique. -/
+/-- One store chunk: typed prose bodies keyed by preview key, sorted, unique and nonempty. -/
 structure BodyChunk (Block : Type) where
   records : Array (String × Array Block) := #[]
 deriving Repr, Inhabited, BEq

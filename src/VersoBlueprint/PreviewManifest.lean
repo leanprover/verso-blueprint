@@ -850,10 +850,12 @@ structure Entry extends Informal.BlockMetadata where
   /-- Canonical Lean code data associated with this informal node, if any. -/
   codeData : Option Informal.BlockCodeData := none
   /-- Ordered declaration occurrences. External declaration entries have one row.
-  Code-only groups use these rows only when every member is external. An empty
-  array selects the normal HTML path for other previews, including mixed groups. -/
+  Code-only groups use these rows only when every member is external. Other
+  previews, including mixed groups, have no rows. -/
   declPopupItems : Array VersoBlueprint.DeclSnippet.DeclPopupItem := #[]
-  /-- Locator of this entry's typed prose body under `-verso-data/bodies/`, when it has prose. -/
+  /-- Locator of this entry's typed prose body under `-verso-data/bodies/`, when it has
+  prose that the browser renders faithfully (`PreviewBody.resolveBlocks`). Inline main and
+  child popups prefer declaration rows, then this body, then the rendered fragment. -/
   typedBody : Option VersoBlueprint.ChunkLocator := none
   /--
   Issue number derived from `issueUrl` when its trailing path segment is numeric.
@@ -3093,7 +3095,7 @@ def buildPreviewDataFiles
   -- Typed bodies select their nested previews with the same default availability as the HTML.
   let bodies := htmlEntries.filterMap fun entry => do
     guard !entry.proseBlocks.isEmpty
-    return (entry.key, PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks)
+    return (entry.key, ← PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks)
   let (bodyChunks, bodyLocators) := PreviewBody.pack bodies
   let manifest := { manifest with
     previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }
@@ -3228,12 +3230,12 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
     IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
     IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
     if !files.declSnippetChunks.isEmpty then
-      let snippetDir := dataDir / VersoBlueprint.declSnippetStore
+      let snippetDir := dataDir / VersoBlueprint.declSnippetStore.directory
       IO.FS.createDirAll snippetDir
       for chunk in files.declSnippetChunks do
         IO.FS.writeFile (snippetDir / chunk.chunkName) chunk.json
     if !files.bodyChunks.isEmpty then
-      let bodyDir := dataDir / VersoBlueprint.previewBodyStore
+      let bodyDir := dataDir / VersoBlueprint.previewBodyStore.directory
       IO.FS.createDirAll bodyDir
       for chunk in files.bodyChunks do
         IO.FS.writeFile (bodyDir / chunk.chunkName) chunk.json

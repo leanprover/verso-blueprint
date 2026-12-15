@@ -63,6 +63,9 @@ async function defaultFetchChunkJson(url) {
  * @param {{ directory: string, maxEntries?: number, onEvict?: ((entry: { cacheKey: string, url: string, revision: string, value: unknown }) => void) | null }} config
  */
 export function createChunkCache(config) {
+  if (!config || typeof config.directory !== "string" || !config.directory) {
+    throw new TypeError("createChunkCache requires a store directory");
+  }
   const directory = config.directory;
   const maxEntries =
     typeof config.maxEntries === "number" && config.maxEntries >= 1

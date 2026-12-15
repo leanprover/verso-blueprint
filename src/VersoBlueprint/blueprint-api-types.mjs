@@ -231,8 +231,8 @@
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
- * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. An empty array selects the HTML path, including for mixed inline and external previews.
- * @property {BlueprintChunkLocator} [typedBody] Typed prose body in the `bodies` store, present when the entry has prose. The typed popup renders it; the HTML cache keeps the same body for other readers.
+ * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. Other previews, including mixed inline and external groups, have no rows.
+ * @property {BlueprintChunkLocator | null} typedBody Typed prose body in the `bodies` store, or null. It is present when the entry's prose renders faithfully in the browser, and inline popups then render only this body. Without it, popups use the entry's rendered fragment.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.
@@ -561,7 +561,7 @@
  *
  * @typedef {Object} BlueprintManifestFile
  * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
- * @property {35} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {36} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.

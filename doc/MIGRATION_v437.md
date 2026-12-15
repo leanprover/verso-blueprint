@@ -437,17 +437,26 @@ hover state. Keep status badges and source links specific to each occurrence.
 ## Typed preview bodies and schema 36
 
 Run `lake exe vbp build` and recreate saved traversal checkpoints. Schema 35
-checkpoints are rejected. A preview entry with prose now has `entry.typedBody`, a
-chunk locator into `-verso-data/bodies/`. Each chunk holds the entry's prose as
-Verso Manual blocks in VIR `json-safe-v1`. Prose references become the
-`Informal.Inline.resolvedReference` extension, whose data carries the link and
-the same preview trigger attributes as native HTML. Citations become ordinary
-links. Deploy `-verso-data/bodies/` with the rest of the generated data. The HTML
-cache keeps every prose body for grafts, slides and other readers.
+checkpoints are rejected. Deploy `-verso-data/bodies/` with the rest of the
+generated data: inline popups for most prose now read it instead of the HTML cache.
+
+Every preview entry now has `typedBody`, a chunk locator into
+`-verso-data/bodies/` or null. It is set when the entry's prose renders
+faithfully in the browser. Prose references become the
+`Informal.Inline.resolvedReference` extension, carrying the native link and
+preview trigger attributes. Citations and resolved Verso section references
+become ordinary links. Prose with any other extension, such as a project block,
+a `tech` term or a remote reference, has no typed body. Its popup uses the
+rendered fragment as before. Inline popups for an entry with a typed body read
+only that body. If it cannot load, the popup shows a diagnostic. The HTML cache
+still holds every prose body for grafts, slides and other readers.
+
+Preview hydrators registered with `registerPreviewHydrator` now also run on
+typed popups, after React commits them, with math rendering left to Cast.
 
 Declaration snippet locators are now `VersoBlueprint.ChunkLocator`, with the same
 JSON fields. The browser chunk cache is `createChunkCache` in
-`preview-runtime-chunks.mjs` and takes its store `directory`.
+`preview-runtime-chunks.mjs`. It requires its store `directory`.
 
 ## Declaration popup rows and schema 34
 

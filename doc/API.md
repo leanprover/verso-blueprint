@@ -637,9 +637,9 @@ The internal manifest schema is version 35. Lean/VBP manifest readers check the
 
 Each preview entry has an ordered `declPopupItems` array. A `leanDecl` entry
 has one row. A code-only block with exclusively external declarations has
-one row per occurrence, in the order of `leanCodePreviewKeys`. An empty
-array selects the HTML path for other entries, including groups that mix
-inline and external code. A diagnostic row occupies its place in the list.
+one row per occurrence, in the order of `leanCodePreviewKeys`. Other entries,
+including groups that mix inline and external code, have no rows. A
+diagnostic row occupies its place in the list.
 
 | `BlueprintDeclPopupItem.kind` | Payload |
 | --- | --- |
@@ -654,13 +654,18 @@ Use `codeData` for the underlying declaration facts, including declarations
 whose preview failed. A row describes one occurrence, so two rows can
 share a locator and display different badges.
 
-A preview entry with prose also has `typedBody`, a locator into
-`-verso-data/bodies/`. The record holds the entry's prose as Manual blocks in
-VIR `json-safe-v1`, the same prose as its rendered fragment. Authored
-references are `Informal.Inline.resolvedReference` extensions. Their data
+Every preview entry has `typedBody`: a locator into `-verso-data/bodies/`, or
+null. It is set when the entry's prose renders faithfully in the browser. The
+record holds that prose as Manual blocks in VIR `json-safe-v1`. Authored
+references are `Informal.Inline.resolvedReference` extensions, whose data
 carries the label, the link and the preview trigger attributes of the native
-HTML. Citations are ordinary links. The page renders typed bodies with Cast
-and uses the rendered fragment only when a chunk cannot load.
+HTML. Citations and resolved Verso section references are ordinary links. Prose
+with any other extension has no typed body and keeps its rendered fragment.
+Inline main and child popups choose once: declaration rows, then the typed
+body, then the rendered fragment. A typed body that cannot load shows a preview
+diagnostic, not the HTML cache. Relation and template previews still read
+rendered fragments. Generated data is private to one VBP version: readers trust
+it and do not repair it.
 
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
