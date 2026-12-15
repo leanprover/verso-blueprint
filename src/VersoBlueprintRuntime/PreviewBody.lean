@@ -30,4 +30,9 @@ structure BodyChunk (Block : Type) where
   records : Array (String × Array Block) := #[]
 deriving Repr, Inhabited, BEq
 
+/-- The body stored under `recordKey`. -/
+def BodyChunk.find? {Block : Type} (chunk : BodyChunk Block) (recordKey : String) :
+    Option (Array Block) :=
+  (chunk.records.find? (·.1 == recordKey)).map (·.2)
+
 end VersoBlueprint.PreviewBody

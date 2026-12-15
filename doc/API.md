@@ -654,6 +654,14 @@ Use `codeData` for the underlying declaration facts, including declarations
 whose preview failed. A row describes one occurrence, so two rows can
 share a locator and display different badges.
 
+A preview entry with prose also has `typedBody`, a locator into
+`-verso-data/bodies/`. The record holds the entry's prose as Manual blocks in
+VIR `json-safe-v1`, the same prose as its rendered fragment. Authored
+references are `Informal.Inline.resolvedReference` extensions. Their data
+carries the label, the link and the preview trigger attributes of the native
+HTML. Citations are ordinary links. The page renders typed bodies with Cast
+and uses the rendered fragment only when a chunk cannot load.
+
 The `metadata` query selects nodes with owner, tag, priority, or effort metadata.
 `manifest.frontier.actionableStageMap` projects ready native declaration checks by
 label. The work queue joins that map to included nodes and picks one stage per

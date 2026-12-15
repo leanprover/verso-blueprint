@@ -2234,6 +2234,41 @@ class TestPreviewRuntimeRegressions:
 
         assert_no_runtime_errors(errors)
 
+    def test_prose_popups_render_typed_bodies_without_the_html_cache(self, server: str, page: Page):
+        """Prose popups and their nested triggers come from typed bodies, not cached HTML."""
+        errors = record_runtime_errors(page)
+        requests: list[str] = []
+        page.on("request", lambda req: requests.append(req.url))
+        page.route("**/blueprint-html-cache.json", lambda route: route.fulfill(status=404, body="unused"))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.hover()
+        main_body = page.locator("#bp-inline-preview-panel .bp_preview_panel_body")
+        expect(main_body).to_contain_text("Outer theorem refers to")
+        nested = main_body.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"]').first
+        expect(nested).to_have_attribute("data-bp-preview-id", re.compile(r"^bp-uses-"))
+        expect(nested.locator("a")).to_have_attribute("href", re.compile(r"nested_inner"))
+
+        nested.hover()
+        child_body = page.locator("#bp-inline-preview-child-panel .bp_preview_panel_body")
+        expect(child_body).to_contain_text("Nested inner preview definition.")
+        assert any("/bodies/" in u for u in requests), requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
+        assert_no_runtime_errors(errors)
+
+    def test_prose_popup_falls_back_to_html_when_typed_body_is_missing(self, server: str, page: Page):
+        errors = record_runtime_errors(page)
+        page.route("**/bodies/*.json", lambda route: route.fulfill(status=404, body="missing"))
+        page.goto(f"{server}/Inline-Hover-Previews/")
+        page.locator("body[data-bp-inline-preview-bound='1']").wait_for()
+
+        page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.hover()
+        expect(page.locator("#bp-inline-preview-panel .bp_preview_panel_body")).to_contain_text(
+            "Outer theorem refers to"
+        )
+        assert_no_runtime_errors(errors)
+
     def test_page_ui_hash_opens_closed_details_on_load_and_hashchange(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         vir_requests: list[str] = []

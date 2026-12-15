@@ -6,7 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
-public import VersoBlueprintVir.PageUi.DeclPopup
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -99,7 +99,7 @@ private structure InlineCtx where
   updateTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
-  castStateRef : RuntimeRef (Option VersoBlueprint.Vir.DeclSnippet.CastRenderState)
+  castStateRef : RuntimeRef (Option VersoBlueprint.Vir.Manual.CastRenderState)
 
 private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -221,7 +221,7 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
         ctx.childActiveTriggerRef.set (some trigger)
         let _ ← childSurface.showContent heading html (some trigger) (some trigger) (some {}))
       (do if ← isCurrent then ctx.hideChild)
-  tryResolveDeclReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
+  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
     (onReact := fun node => do
       let committed ← ctx.stateRef.modifyGet fun s =>
         let (next, ok) := s.commitChildShow token
@@ -346,7 +346,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
         if !(← isCurrent) then return ()
         ctx.showMainHtml mainSurface trigger key token html)
       (do if ← isCurrent then ctx.hideMain)
-  tryResolveDeclReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
+  tryResolveReactPopup ctx.bridge ctx.castStateRef lookupKey isCurrent
     (onReact := fun node => do
       ctx.commitMainAndRender mainSurface trigger key token fun heading inPanel nextBehavior => do
         if inPanel then

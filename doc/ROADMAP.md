@@ -147,6 +147,9 @@ Work through these changes independently, starting with keyboard access.
   renderer once. Share the highlighter, math and image extension handling and
   reference semantics across Cast consumers. Keep static HTML and React output
   separate. Check both the browser and the widget with project-specific macros.
+- [x] **Typed prose bodies.** Schema 35 adds `typedBody`: page prose popups
+  render Manual blocks whose references and citations the generator resolved
+  with the native HTML resolvers. Grafts and slides still read fragments.
 - [x] **Manifest and row resolution.** Schema 34 uses ordered
   `declPopupItems` as the sole source of display locators. Static HTML and
   the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator

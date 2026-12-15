@@ -232,6 +232,7 @@
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
  * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. An empty array selects the HTML path, including for mixed inline and external previews.
+ * @property {BlueprintChunkLocator} [typedBody] Typed prose body in the `bodies` store, present when the entry has prose. The typed popup renders it; the HTML cache keeps the same body for other readers.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.

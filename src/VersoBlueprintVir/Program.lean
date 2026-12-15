@@ -169,7 +169,15 @@ for bounded LRU caching on the browser side. -/
 public def VersoBlueprint.DeclSnippet.decodeChunk
     (chunk : VersoBlueprint.Vir.DeclSnippet.ManualDeclChunk) :
     Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
-  VersoBlueprint.Vir.DeclSnippet.toChunkHandle chunk
+  VersoBlueprint.Vir.Manual.toChunkHandle chunk
+
+/-- Decode a revisioned typed prose body chunk via `json-safe-v1` into a self-owning
+`JSL` handle, cached by the browser like declaration chunks. -/
+@[vir_export]
+public def VersoBlueprint.PreviewBody.decodeChunk
+    (chunk : VersoBlueprint.PreviewBody.BodyChunk (Verso.Doc.Block Verso.Genre.Manual)) :
+    Lean.Vir.RuntimeM Lean.Vir.Js.Any :=
+  VersoBlueprint.Vir.Manual.toChunkHandle chunk
 
 /-- Mount the complete Blueprint Page UI controller (delegated inline previews,
 delegated relation panels, template previews, and placement tracker) and return a JS controller handle. -/
