@@ -159,7 +159,7 @@ private def checkObjectSchema (name : String) (fields : Array (String Ã— (Json â
         fileProps.contains "groups" &&
         fileProps.contains "sourceDocuments" &&
         fileProps.contains "texPrelude" &&
-        defs.contains "VersoBlueprint.DeclSnippet.DeclSnippetLocator" &&
+        defs.contains "VersoBlueprint.ChunkLocator" &&
         entryProps.contains "key" &&
         entryProps.contains "targetKind" &&
         entryProps.contains "label" &&

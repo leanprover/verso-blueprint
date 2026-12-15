@@ -2,7 +2,7 @@ import { ensureBlueprintReactHost, getBlueprintProgram, registerBeforeProgramDis
 import { escapeHtml, previewDebug } from "./preview-runtime-base.mjs";
 import { hydrateRenderedPreview, setTemplatePreviewDescriptorBinder } from "./preview-runtime-hydration.mjs";
 import { renderHtmlInto, resolveBlueprintPreview } from "./preview-runtime-render.mjs";
-import { createDeclSnippetChunkCache } from "./preview-runtime-snippets.mjs";
+import { createChunkCache } from "./preview-runtime-chunks.mjs";
 
 // Lazy bootstrap for the Lean VIR Page UI engine (`VersoBlueprintVir.PageUi`).
 // Zero `/vir/` network requests are fired on initial static page load or `#fragment`
@@ -23,7 +23,8 @@ let unregisterBeforeDispose = null;
 // Bounded LRU cache for decoded VIR `JSL ManualDeclChunk` handles.
 // VIR handles are GC-managed via FinalizationRegistry + program.dispose();
 // the LRU caps retained strong references and drops stale pre-clear writes.
-const declSnippetCache = createDeclSnippetChunkCache({
+const declSnippetCache = createChunkCache({
+  directory: "snippets",
   maxEntries: 8
 });
 let cachedMathPrelude = null;

@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  createDeclSnippetChunkCache,
-  normalizeDeclSnippetLocator,
-  snippetChunkUrl,
-} from "../src/VersoBlueprint/Commands/preview-runtime-snippets.mjs";
+  createChunkCache,
+  normalizeChunkLocator,
+  chunkUrl,
+} from "../src/VersoBlueprint/Commands/preview-runtime-chunks.mjs";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
 
-test("normalizeDeclSnippetLocator rejects invalid and path-traversal locators", () => {
-  assert.equal(normalizeDeclSnippetLocator(null), null);
-  assert.equal(normalizeDeclSnippetLocator({ chunkName: "", revision: "abc", recordKey: "Foo" }), null);
+test("normalizeChunkLocator rejects invalid and path-traversal locators", () => {
+  assert.equal(normalizeChunkLocator(null), null);
+  assert.equal(normalizeChunkLocator({ chunkName: "", revision: "abc", recordKey: "Foo" }), null);
   assert.equal(
-    normalizeDeclSnippetLocator({ chunkName: "../evil.json", revision: "abc", recordKey: "Foo" }),
+    normalizeChunkLocator({ chunkName: "../evil.json", revision: "abc", recordKey: "Foo" }),
     null,
   );
   assert.equal(
-    normalizeDeclSnippetLocator({ chunkName: "sub/chunk.json", revision: "abc", recordKey: "Foo" }),
+    normalizeChunkLocator({ chunkName: "sub/chunk.json", revision: "abc", recordKey: "Foo" }),
     null,
   );
   assert.deepEqual(
-    normalizeDeclSnippetLocator({
+    normalizeChunkLocator({
       chunkName: "decls-0-abcd1234.json",
       revision: "abcd1234",
       recordKey: "Foo.bar",
@@ -32,14 +32,15 @@ test("normalizeDeclSnippetLocator rejects invalid and path-traversal locators", 
   );
 });
 
-test("snippetChunkUrl resolves under -verso-data/snippets/", () => {
-  const url = snippetChunkUrl("decls-0-1234.json", "https://example.org/site/-verso-data/");
+test("chunkUrl resolves under -verso-data/snippets/", () => {
+  const url = chunkUrl("snippets", "decls-0-1234.json", "https://example.org/site/-verso-data/");
   assert.equal(url, "/site/-verso-data/snippets/decls-0-1234.json");
 });
 
-test("createDeclSnippetChunkCache deduplicates in-flight fetches, reports LRU eviction, and retries failed requests", async () => {
+test("createChunkCache deduplicates in-flight fetches, reports LRU eviction, and retries failed requests", async () => {
   const evicted = [];
-  const cache = createDeclSnippetChunkCache({
+  const cache = createChunkCache({
+    directory: "snippets",
     maxEntries: 2,
     onEvict: (entry) => evicted.push(entry.value),
   });
@@ -130,8 +131,8 @@ test("createDeclSnippetChunkCache deduplicates in-flight fetches, reports LRU ev
   assert.deepEqual(evicted.map((v) => v.handle).sort(), ["H0", "H1", "H2", "H3"]);
 });
 
-test("createDeclSnippetChunkCache drops stale pre-clear in-flight loads without decoding or overwriting fresh entries", async () => {
-  const cache = createDeclSnippetChunkCache({ maxEntries: 8 });
+test("createChunkCache drops stale pre-clear in-flight loads without decoding or overwriting fresh entries", async () => {
+  const cache = createChunkCache({ directory: "snippets", maxEntries: 8 });
   const loc = { chunkName: "decls-race-r1.json", revision: "r1", recordKey: "Race" };
 
   /** @type {(v: unknown) => void} */
@@ -184,9 +185,10 @@ test("createDeclSnippetChunkCache drops stale pre-clear in-flight loads without 
   assert.equal(after.value.tag, "fresh");
 });
 
-test("createDeclSnippetChunkCache bounds more than 8 distinct chunks and rejects malformed payloads", async () => {
+test("createChunkCache bounds more than 8 distinct chunks and rejects malformed payloads", async () => {
   const evicted = [];
-  const cache = createDeclSnippetChunkCache({
+  const cache = createChunkCache({
+    directory: "snippets",
     maxEntries: 8,
     onEvict: (entry) => evicted.push(entry.revision),
   });

@@ -195,13 +195,13 @@
  */
 
 /**
- * Manifest locator pointing an external Lean declaration to its revisioned
- * VIR `json-safe-v1` snippet chunk under `-verso-data/snippets/`.
+ * Manifest locator pointing one record to its revisioned VIR `json-safe-v1`
+ * data chunk under `-verso-data/`.
  *
- * @typedef {Object} BlueprintDeclSnippetLocator
- * @property {string} chunkName Content-hashed chunk filename under `-verso-data/snippets/`.
+ * @typedef {Object} BlueprintChunkLocator
+ * @property {string} chunkName Content-hashed chunk filename inside its store directory under `-verso-data/`.
  * @property {string} revision Content revision hash (FNV-1a 64-bit hex) of the encoded chunk JSON.
- * @property {string} recordKey Canonical declaration record key inside the chunk's `records` array.
+ * @property {string} recordKey Record key inside the chunk's `records` array.
  */
 
 /**
@@ -222,7 +222,7 @@
 
 /**
  * Ordered declaration preview row. Only a snippet row requires a chunk load.
- * @typedef {{kind: "snippet", fields: {locator: BlueprintDeclSnippetLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
+ * @typedef {{kind: "snippet", fields: {locator: BlueprintChunkLocator, badge: BlueprintWireOption<BlueprintDeclHeaderBadge>, origin: BlueprintWireOption<BlueprintDeclHeaderOrigin>}} | {kind: "missing", value: string} | {kind: "renderError", fields: {written: string, message: string, sourceHref: BlueprintWireOption<string>}}} BlueprintDeclPopupItem
  */
 
 /**

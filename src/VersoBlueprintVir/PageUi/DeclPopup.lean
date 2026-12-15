@@ -40,7 +40,7 @@ private def decodeDeclPopupItems? (manifestEntry : Js.Any) : DomM (Option (Array
   | .ok items => return if items.isEmpty then none else some items
   | .error _ => return none
 
-private def locatorToJsObject (loc : DeclSnippetLocator) : DomM Js.Object :=
+private def locatorToJsObject (loc : ChunkLocator) : DomM Js.Object :=
   js%{
     "chunkName" := (← jsStr loc.chunkName),
     "revision" := (← jsStr loc.revision),

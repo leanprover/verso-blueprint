@@ -5,6 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
+public import VersoBlueprintRuntime.Chunk
+
 /-! Pure `Init`-only declaration snippet types shared between the native Blueprint
 generator (`VersoBlueprint.DeclSnippet`) and the browser VIR React runtime
 (`VersoBlueprintVir.Program`).
@@ -182,16 +184,6 @@ def DeclSnippet.presentation (snippet : DeclSnippet Block) : DeclPresentation :=
   | .recursor => { kindClass := "recursor", kindMarker := "recursor", keywordText := "recursor" }
   | .primitive => { kindClass := "primitive", kindMarker := "primitive", keywordText := "primitive" }
 
-/-- Manifest locator pointing a declaration key to its revisioned snippet chunk. -/
-structure DeclSnippetLocator where
-  /-- Content-hashed chunk filename under `-verso-data/snippets/`. -/
-  chunkName : String
-  /-- Content revision hash (FNV-1a 64-bit hex) of the encoded chunk JSON. -/
-  revision : String
-  /-- Canonical declaration record key inside the chunk's `records` array. -/
-  recordKey : String
-deriving Repr, DecidableEq, Inhabited, BEq
-
 /-- A declaration occurrence. Loading a snippet changes only how its record is
 located. Its badge, origin and the diagnostic rows are fixed by the producer. -/
 inductive DeclRow (Locator : Type) where
@@ -203,6 +195,6 @@ inductive DeclRow (Locator : Type) where
 deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- Manifest rows carry a revisioned chunk locator until the browser loads it. -/
-abbrev DeclPopupItem := DeclRow DeclSnippetLocator
+abbrev DeclPopupItem := DeclRow ChunkLocator
 
 end VersoBlueprint.DeclSnippet

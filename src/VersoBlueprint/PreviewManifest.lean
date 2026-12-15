@@ -675,7 +675,7 @@ private def virClientModuleMjs : String := include_str "Commands/blueprint-vir-c
 
 private def reactHostModuleMjs : String := include_str "Commands/blueprint-react-host.mjs"
 
-private def previewRuntimeSnippetsModuleMjs : String := include_str "Commands/preview-runtime-snippets.mjs"
+private def previewRuntimeChunksModuleMjs : String := include_str "Commands/preview-runtime-chunks.mjs"
 
 private def manifestResolverModuleMjs : String := include_str "Commands/manifest-resolver.mjs"
 
@@ -686,7 +686,7 @@ private def previewRuntimeModules : Array (String × String) := #[
   (previewRuntimeSourceMetadataModuleFilename, previewRuntimeSourceMetadataModuleMjs),
   (previewRuntimeHydrationModuleFilename, previewRuntimeHydrationModuleMjs),
   (previewRuntimeApiModuleFilename, previewRuntimeApiModuleMjs),
-  ("preview-runtime-snippets.mjs", previewRuntimeSnippetsModuleMjs),
+  ("preview-runtime-chunks.mjs", previewRuntimeChunksModuleMjs),
   ("page-ui-vir.mjs", pageUiVirModuleMjs),
   ("blueprint-vir-client.mjs", virClientModuleMjs),
   ("blueprint-react-host.mjs", reactHostModuleMjs),
@@ -1977,7 +1977,7 @@ private partial def popupWireSchema (model : Vir.Interface.InterfaceType) :
     let fields ← descriptor.fields.mapM fun field => do
       return (field.name, ← popupWireSchema field.type)
     let schema := requiredObjectSchema fields
-    if name == ``VersoBlueprint.DeclSnippet.DeclSnippetLocator then
+    if name == ``VersoBlueprint.ChunkLocator then
       unless (← get).seen.contains name do
         modify fun st => { st with seen := st.seen.insert name, defs := st.defs.push (name.toString, schema) }
       return jsonSchemaRef name
