@@ -56,16 +56,16 @@ function openHashDetails() {
   if (!(target instanceof Element)) return;
   // A layer's address shows that layer. The page UI loads its text: when it mounts,
   // or at once by the change event once it is mounted.
-  if (target.matches(".bp_layer_choice > input")) {
+  if (target instanceof HTMLInputElement && target.matches(".bp_layer_choice > input")) {
     if (!target.checked) {
       target.checked = true;
       if (mountedController) target.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
+    if (!mountedController) ensurePageUiMounted(pageOwner).catch(() => {});
   }
   // A realization popup's address: the page UI opens it once mounted.
   if (target.matches("button[data-bp-popup]")) {
-    if (!mountedController) ensurePageUiMounted(activePreview).catch(() => {});
+    if (!mountedController) ensurePageUiMounted(pageOwner).catch(() => {});
     return;
   }
   for (let cur = target.closest("details"); cur; cur = cur.parentElement?.closest("details") ?? null) {
@@ -340,7 +340,7 @@ function installLazyBootstrap(preview) {
       const tplRoot = target.closest("[data-bp-template-preview-root]");
       const selector = tplRoot?.getAttribute("data-bp-template-preview-trigger-selector");
       const trigger = selector ? target.closest(selector) : null;
-      if (trigger && tplRoot.contains(trigger) && !target.closest("a[href]")) chip = trigger;
+      if (trigger && tplRoot?.contains(trigger) && !target.closest("a[href]")) chip = trigger;
     }
     if (!chip) return;
     ev.preventDefault();
@@ -357,7 +357,7 @@ function installLazyBootstrap(preview) {
   const onChange = (ev) => {
     if (mountedController) return;
     const target = ev.target;
-    if (!(target instanceof Element) || !target.matches(".bp_layer_choice > input")) return;
+    if (!(target instanceof HTMLInputElement) || !target.matches(".bp_layer_choice > input")) return;
     // Only the last switch replays: every earlier one is already shown by CSS, and
     // the page program fills every checked layer when it mounts. Each switch has its
     // own token, so choosing the same radio again still replays the latest.
