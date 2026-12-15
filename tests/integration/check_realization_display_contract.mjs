@@ -233,6 +233,18 @@ try {
     assert.deepEqual(backlog.entries[0].targetCandidates.map(t => t.readyToCreate), [true, true]);
   }
   assert.equal(response(twoTargets, "stats").readyProseCount, 1);
+  // Mixed readiness: a ready statement with a blocked proof keeps the node in
+  // the ready-only backlog, and only the statement may be dispatched.
+  const mixed = structuredClone(manifest);
+  mixed.frontier.actions = [twoTargets.frontier.actions[0]];
+  const targetRole = candidate => Array.isArray(candidate.target) ? candidate.target[3] : candidate.target.role;
+  for (const flags of [[], ["--full"]]) {
+    const backlog = response(mixed, "prose-backlog", "--ready-only", ...flags);
+    assert.equal(backlog.readyCount, 1);
+    assert.deepEqual(backlog.entries[0].targetCandidates.map(t => [targetRole(t), t.readyToCreate]).sort(),
+      [["proof", false], ["statement", true]]);
+  }
+  assert.equal(response(mixed, "stats").readyProseCount, 1);
   const partial = structuredClone(pending);
   partial.frontier.actions = [twoTargets.frontier.actions[1]];
   const partialStats = response(partial, "stats");
