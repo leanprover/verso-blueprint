@@ -11,9 +11,9 @@ namespace VersoBlueprint.Vbp.Internal
 open Lean Informal.Frontier Informal.Realizations Informal.Validation
 open Informal.RealizationDisplay (Link)
 
-def validNodeStates : List String := ["complete", "incomplete", "unassessed", "uncaptured"]
+def validCompletionStates : List String := ["complete", "incomplete", "unassessed", "uncaptured"]
 
-def nodeState (row : NodeRow) : String :=
+def completionState (row : NodeRow) : String :=
   (row.completion.map (·.state)).getD "uncaptured"
 
 def validNativeStates : List String := [
@@ -149,7 +149,7 @@ def compactDeclarationsJson (manifest : ManifestFile) (label : String) : Array J
 its requested work is complete. Keep these fields independent of facet data. -/
 def progressFields (row : NodeRow) (actionableStage? : Option String) : List (String × Json) :=
   [("captured", toJson row.assessment.isSome),
-   ("state", Json.str (nodeState row)), ("completion", toJson row.completion),
+   ("completionState", Json.str (completionState row)), ("completion", toJson row.completion),
    ("nativeState", Json.str (nativeState row.assessment actionableStage?)),
    ("actionableStage", optionStringJson actionableStage?)]
 

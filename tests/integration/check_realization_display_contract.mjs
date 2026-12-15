@@ -100,7 +100,7 @@ try {
     const result = query(candidate);
     assert.equal(result.status, 0, result.stderr);
     const status = JSON.parse(result.stdout).status;
-    assert.equal(status.state, "incomplete");
+    assert.equal(status.completionState, "incomplete");
     assert.equal(status.nativeState, "prose-only");
     assert.deepEqual(status.completion, candidate.nodes[0].completion);
     const compact = status.proseCorrespondence;
@@ -122,7 +122,7 @@ try {
   function expectProgress(candidate, expected) {
     const result = query(candidate);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).status.state, expected);
+    assert.equal(JSON.parse(result.stdout).status.completionState, expected);
     validProgress++;
   }
   function rejectProgress(base, mutate) {

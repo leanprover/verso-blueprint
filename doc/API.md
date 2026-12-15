@@ -1133,7 +1133,7 @@ explain which node each request counts toward.
 some of its nodes. Each captured row carries both `assessment` and `completion`.
 A captured row with no requested work has zero `satisfied` and `total` and is
 unassessed. A source-only row has null values for both fields. The CLI exposes
-the counts as `validation.completion` and derives `validation.state` from them.
+the counts as `validation.completion` and derives `validation.completionState` from them.
 
 Each request counts toward at most one node, and some requests belong to the
 blueprint alone.
@@ -1150,7 +1150,7 @@ lake exe vbp query labels --native-state complete --completion incomplete
 lake exe vbp query stats
 ```
 
-In `stats`, `completion` gives project totals. The histograms `byState` and
+In `stats`, `completion` gives project totals. The histograms `byCompletionState` and
 `byNativeState` count labels in the site. Native graph colors, role standings
 and readiness use the same validation results as before. Use the site summary
 for obligations met and nodes complete.
@@ -1296,10 +1296,10 @@ assessment, else `uncaptured`.
 ### Why not complete?
 
 `lake exe vbp query why-not-complete <label>` returns the node's `tags` and
-the `captured`, `state`, `completion`, `nativeState` and `actionableStage` fields of `validation`
+the `captured`, `completionState`, `completion`, `nativeState` and `actionableStage` fields of `validation`
 alongside `scope` set to `node` and the complete `outstanding` subset attributed
 to this label. Use that array to account for the difference between requested
-and satisfied work. Read `validation.state` before interpreting the separate
+and satisfied work. Read `validation.completionState` before interpreting the separate
 facet-level `explanations` list. An optional prose facet can report `no-requirements` even when
 the node has met all requested obligations.
 
@@ -1341,7 +1341,7 @@ counts stay in the known-sorry evidence.
 `sourceDeclarationSnapshots`. `validation.captured` distinguishes a captured
 assessment from unavailable validation. The captured response includes
 `standing.statement`, `standing.implementation`, `standing.proof`, `axiomLike`,
-`state`, the graph status fields, `actionableStage`, `proseCorrespondence`,
+`completionState`, `nativeState`, the graph status fields, `actionableStage`, `proseCorrespondence`,
 `sourceDiagnostics`, and `externalDeclarationChecks` (each captured external
 check alongside its facet and canonical name).
 

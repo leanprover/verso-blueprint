@@ -4318,7 +4318,7 @@ end TypedFrontier
   }
   let why ← IO.ofExcept (executeQuery filteredLabelsManifest ["why-not-complete", "prose_owned"])
   let some validation := jsonField? why "validation" | throw <| IO.userError "Missing node progress"
-  unless jsonStringField? validation "state" == some "incomplete" &&
+  unless jsonStringField? validation "completionState" == some "incomplete" &&
       jsonStringField? validation "nativeState" == some "prose-only" &&
       (why.getObjValAs? (Array String) "tags").toOption == some #["nat-add", "compiler"] do
     throw <| IO.userError "Explanations must retain the node's requested work, native state and tags"

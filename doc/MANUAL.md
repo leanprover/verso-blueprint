@@ -563,7 +563,7 @@ A single proof can satisfy several requests, so their count alone cannot
 estimate the effort left. Check the exact candidate's `readyToCreate` before
 choosing work from `prose-backlog --ready-only`.
 
-`lake exe vbp query status <label>` reports `validation.state` for requested
+`lake exe vbp query status <label>` reports `validation.completionState` for requested
 work and `validation.nativeState` for the Lean checks. For example, an author
 can attach a checked statement and request a proof that nobody has supplied.
 Find such cases with `lake exe vbp query labels --native-state complete --completion incomplete`.

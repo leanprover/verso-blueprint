@@ -311,7 +311,7 @@ private def compactRelationJson (link : Link) : Json :=
 structure SiteCensus where
   capturedNodeCount : Nat
   uncapturedNodeCount : Nat
-  byState : Std.HashMap String Nat
+  byCompletionState : Std.HashMap String Nat
   byNativeState : Std.HashMap String Nat
   actionableCount : Nat
   proseOnlyCount : Nat
@@ -389,7 +389,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
   let frontier := FrontierIndex.build manifest
   let work := formalizationWork manifest index
   let stageMap := manifest.frontier.actionableStageMap
-  let mut byState := {}
+  let mut byCompletionState := {}
   let mut byNativeState := {}
   let mut capturedNodeCount := 0
   let mut failedSelectionsByCode := {}
@@ -397,7 +397,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
   let mut failedNativeSelectionCount := 0
   let mut unresolvedReferenceCount := 0
   for row in manifest.nodes do
-    byState := incrementCount byState (nodeState row)
+    byCompletionState := incrementCount byCompletionState (completionState row)
     byNativeState := incrementCount byNativeState (nativeState row.assessment (stageMap.get? row.label))
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
@@ -412,7 +412,7 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
       if edge.ordinaryNative then
         failedNativeSelectionCount := failedNativeSelectionCount + 1
   return {
-    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byState, byNativeState
+    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byCompletionState, byNativeState
     actionableCount := manifest.nodes.countP (fun row => (workQueueAssessment? stageMap row).isSome)
     proseOnlyCount := (manifest.nodes.filter fun row =>
       row.realizations.realizations.any (fun model => !model.planned && isProseFormat model.key.format) &&

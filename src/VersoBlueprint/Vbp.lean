@@ -143,7 +143,7 @@ private def statsJson (manifest : ManifestFile) : Json :=
     ("failedNativeSelectionCount", Json.num census.failedNativeSelectionCount),
     ("failedSelectionsByCode", countsJson census.failedSelectionsByCode),
     ("sourceDiagnosticCount", Json.num census.sourceDiagnosticCount),
-    ("byState", countsJson census.byState),
+    ("byCompletionState", countsJson census.byCompletionState),
     ("byNativeState", countsJson census.byNativeState),
     ("completion", toJson manifest.completion),
     ("byKind", countsJson byKind),
@@ -166,7 +166,7 @@ private def withNode (manifest : ManifestFile) (label : String)
     return mkJson row node (index.primaryEntry? row)).getD (missingLabelJson label)
 
 private structure LabelFilter where
-  state? : Option String := none
+  completionState? : Option String := none
   nativeState? : Option String := none
   owner? : Option String := none
   tags : Array String := #[]
@@ -187,14 +187,14 @@ private partial def parseLabelFilter : List String → LabelFilter → Except St
       .error "labels --state is ambiguous. Use --completion for requested work or --native-state for Lean checks."
   | option@"--completion" :: args, filter | option@"--native-state" :: args, filter => do
       let native := option == "--native-state"
-      let selected := if native then filter.nativeState? else filter.state?
+      let selected := if native then filter.nativeState? else filter.completionState?
       if selected.isSome then throw s!"duplicate {option} option"
       let raw :: rest := args | throw s!"missing value after {option}"
       let state ← parseFilterValue option raw
-      let states := if native then validNativeStates else validNodeStates
+      let states := if native then validNativeStates else validCompletionStates
       unless states.contains state do
         throw s!"unknown {option} value '{state}', expected one of {String.intercalate ", " states}"
-      let next := if native then { filter with nativeState? := some state } else { filter with state? := some state }
+      let next := if native then { filter with nativeState? := some state } else { filter with completionState? := some state }
       parseLabelFilter rest next
   | "--owner" :: raw :: rest, filter => do
       if filter.owner?.isSome then
@@ -221,7 +221,7 @@ private partial def parseLabelFilter : List String → LabelFilter → Except St
 
 private def LabelFilter.matches (filter : LabelFilter) (row : NodeRow)
     (node : NodeOccurrenceMetadata) (actionableStage? : Option String) : Bool :=
-  filter.state?.all (fun state => nodeState row == state) &&
+  filter.completionState?.all (fun state => completionState row == state) &&
   filter.nativeState?.all (fun state => nativeState row.assessment actionableStage? == state) &&
   filter.owner?.all (fun owner =>
     node.ownerDisplayName == some owner ||

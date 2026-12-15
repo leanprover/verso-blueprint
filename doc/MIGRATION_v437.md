@@ -323,8 +323,10 @@ row's `completion` to `index.byNode[label]?`. Leave both `assessment` and
 `completion` absent for uncaptured rows. Rebuild any earlier schema 35
 development snapshots that lack outstanding requests.
 
-`labels --state` now returns a migration error. Choose the axis explicitly.
-Use `validation.state`, `labels --completion` and `stats.byState` for requested work.
+`labels --state` now returns a migration error, and the `validation.state` and
+`stats.byState` fields are gone, so old readers fail instead of silently changing
+meaning. Choose the axis explicitly.
+Use `validation.completionState`, `labels --completion` and `stats.byCompletionState` for requested work.
 Clients following Lean checks should switch to `validation.nativeState`,
 `labels --native-state` and `stats.byNativeState`. This includes callers
 filtering on `complete`, which is valid on both axes. Diagnostic fields

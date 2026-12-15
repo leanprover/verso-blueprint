@@ -93,7 +93,7 @@ class VersoBlueprintSkillTests(unittest.TestCase):
         self.assertIn("lake exe vbp query prose-backlog", skill)
         self.assertIn("lake exe vbp query node-compact <label>", skill)
         self.assertIn("why-not-complete <label>", skill)
-        for key in ("byState", "byNativeState", "validation.completion", "validation.nativeState"):
+        for key in ("byCompletionState", "byNativeState", "validation.completion", "validation.nativeState"):
             self.assertIn(key, skill)
             self.assertIn(key, text)
         self.assertIn("actionableCount", text)
