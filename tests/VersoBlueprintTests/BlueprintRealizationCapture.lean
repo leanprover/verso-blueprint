@@ -980,6 +980,14 @@ run_cmd liftTermElabM do
   let r := pending.registry
   let some request := r.requirement? goal | throwError "Lost the request with its witness"
   let .proofTarget requested := request.expected | throwError "Expected an independent proof target"
+  -- A proof request names a realization. Any other subject is rejected, never dropped.
+  let elsewhere := { r.contributions with requirements := r.contributions.requirements.map fun c =>
+    if c.value.key == goal then { c with value.key := { goal with subject := .translation ⟨target.origin, `elsewhere⟩ } }
+    else c }
+  match Translations.admit elsewhere with
+  | .error issues =>
+    ensure (issues.any (·.code == DiagnosticCode.invalidRequirement)) "Wrong diagnostic for a misplaced proof request"
+  | .ok _ => throwError "A proof request on a non-realization subject was admitted"
   ensure (r.realizations.isEmpty && r.evidence.isEmpty && (r.bindingFor goal).isNone &&
     (r.resultForRequirement goal).status == .pending && pending.diagnostics.isEmpty &&
     pending.frontier.actions.map (·.action) == #[.createTarget target])

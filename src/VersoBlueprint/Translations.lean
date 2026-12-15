@@ -134,8 +134,8 @@ structure Input where
   baseClassifications : Array (RealizationBase × Array Name) := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
-/-- Typed proof requests, the single source for every proof-target query.
-A requested proof is an applicable destination even before any declaration
+/-- Typed proof requests. The registry stores this list for proof-target
+queries. A requested proof is an applicable destination even before any declaration
 supplies that role. Admission separately validates the exact context and shape. -/
 def Input.proofTargets (input : Input) : Array RequirementKey :=
   canonical <| input.requirements.filterMap fun record => do

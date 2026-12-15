@@ -1124,7 +1124,7 @@ Counts describe judgments, so a single repair can close several of them.
 `index.progress.blueprint` counts distinct requests. `index.progress.nodes`
 counts assessed nodes and `index.progress.unassessedNodes` counts the others.
 A blueprint can have an outstanding review even when all assessed nodes are
-complete. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-reports)
+complete. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-selection)
 explain which node each request counts toward.
 
 ### Completion in generated sites

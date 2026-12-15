@@ -325,9 +325,11 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
   for target in demands do
     unless policyTargets.contains target do
       actions := actions.push { action := .createTarget target, anchors := #[target] }
+  let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
+    if endpoint.role == .semantic then some endpoint.realization else none
   let relations := r.translations.map fun relation => {
     key := relation.key, kind := relation.kind
-    source := Policies.semanticKeys relation.source, target := Policies.semanticKeys relation.target
+    source := semantic relation.source, target := semantic relation.target
     standing := r.standingFor (.translation relation.key) : RelationIncidence }
   return {
     relations

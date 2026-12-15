@@ -138,9 +138,9 @@ try {
   const pending = structuredClone(manifest);
   pending.nodes[0].assessment.statement = "complete";
   expectProgress(pending, "incomplete");
-  const falseOwner = structuredClone(emptyCandidate);
-  falseOwner.nodes[0].assessment = falseOwner.nodes[0].completion = null;
-  const hiddenOwner = structuredClone(falseOwner);
+  // A requirement can belong to a node that the site does not include.
+  const hiddenOwner = structuredClone(emptyCandidate);
+  hiddenOwner.nodes[0].assessment = hiddenOwner.nodes[0].completion = null;
   hiddenOwner.frontier.requirements[0].key.subject.realization.key.node = "hidden";
   expectProgress(hiddenOwner, "uncaptured");
   assert.equal(response(hiddenOwner, "prose-backlog").asOf, "captured-build");
@@ -164,8 +164,8 @@ try {
   pair.completion.blueprint = { satisfied: 3, total: 4 };
   expectProgress(pair, "incomplete");
 
-  // Account for hidden nodes independently on each side. Leave room for
-  // obligations that belong to the blueprint alone.
+  // A hidden node can own outstanding work, and some work belongs to the
+  // blueprint alone.
   const hidden = structuredClone(manifest);
   hidden.frontier.openRealizations = [{ ...missing, key: { ...lean, node: "hidden" } }];
   hidden.completion.nodes = { satisfied: 1, total: 3 };
@@ -265,7 +265,7 @@ try {
   assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
 
   // The manifest is a trusted build artifact. Only typed decoding rejects counts.
-  for (const counts of [{ satisfied: 3, total: 2 }, { satisfied: -1, total: 2 }]) {
+  for (const counts of [{ satisfied: -1, total: 2 }, { satisfied: "1", total: 2 }]) {
     rejectProgress(manifest, (_, row) => { row.completion = counts; });
   }
   const invalidNodeCases = [

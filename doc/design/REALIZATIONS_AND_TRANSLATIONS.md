@@ -302,7 +302,7 @@ Build the owning sources first. Queries read a generated capture; they do not
 recheck edited files. Preview declaration inventories remain display data and
 cannot establish native completeness without capture.
 
-## Completion reports
+## Completion selection
 
 `Assessment.Snapshot.completionItems` reads existing registry results. It
 builds one item per requested result. `completionIndex` counts each node's

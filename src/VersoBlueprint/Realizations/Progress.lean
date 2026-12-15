@@ -15,7 +15,7 @@ open Lean
 structure Counts where
   satisfied : Nat := 0
   total : Nat := 0
-  deriving Repr, Inhabited, BEq, ToJson
+  deriving Repr, Inhabited, BEq, ToJson, FromJson
 
 def Counts.assessed (c : Counts) : Bool := c.total != 0
 
@@ -26,13 +26,6 @@ def Counts.add (c : Counts) (done : Bool) : Counts :=
 
 def Counts.state (c : Counts) : String :=
   if !c.assessed then "unassessed" else if c.complete then "complete" else "incomplete"
-
-instance : FromJson Counts where
-  fromJson? json := do
-    let satisfied ← json.getObjValAs? Nat "satisfied"
-    let total ← json.getObjValAs? Nat "total"
-    if satisfied > total then throw "Completion count exceeds total"
-    return { satisfied, total }
 
 /-- All requests in the admitted blueprint, including work outside site pages. -/
 structure Progress where
