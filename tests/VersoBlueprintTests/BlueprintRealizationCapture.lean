@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Attachment
 import VersoBlueprintTests.BlueprintRealizationCapture.FenceOwner
@@ -1041,6 +1042,15 @@ run_cmd liftTermElabM do
   let empty ← obtain (Assessment.evaluate noDemand {})
   ensure (empty.registry.requirements.isEmpty && empty.frontier.actions.isEmpty)
     "An unrequested address alone cannot introduce work"
+  let #[item] := pending.completion.items | throwError "A missing proof is one obligation"
+  ensure (item.request == .requirement goal && item.result.status == .pending &&
+      pending.completion.node? label == some ⟨0, 1⟩ &&
+      !pending.completion.blueprint.complete &&
+      filled.completion.items.any (fun i => i.request == item.request && i.result.complete) &&
+      filled.completion.blueprint.complete &&
+      withdrawn.completion.items == pending.completion.items &&
+      !empty.completion.blueprint.assessed)
+    "The goal must keep its identity through attachment and withdrawal without becoming optional"
   let unknown := Capture.plan { absent with nodes := #[] }
   match ← Capture.observe unknown with
   | .error issues => ensure (issues.any (·.code == DiagnosticCode.missingNode)) "Wrong missing node diagnostic"

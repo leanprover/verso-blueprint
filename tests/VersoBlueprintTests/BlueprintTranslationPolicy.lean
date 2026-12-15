@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
@@ -398,6 +399,16 @@ run_cmd liftTermElabM do
   let target := Name.mkSimple "policy-real-theorem"
   let owner := key target .statement
   let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  let some rows := reviewed.completion.itemsFor? target | throwError "Missing policy target"
+  let some judgment := rows.find? (·.request == .correspondence owner)
+    | throwError "Lost the required review"
+  verify (bare.completion.items == again.completion.items &&
+      (covered.completion.node? target).any (·.complete) &&
+      (reviewed.completion.node? target).any (fun c => c.assessed && !c.complete) &&
+      rows.any (fun item => item.request == .coverage owner && item.result.complete) &&
+      judgment.policy == reviewed.policyOwners[owner]? && judgment.result.status == .pending &&
+      (reviewed.assessmentFor target).isComplete)
+    "A policy review must block delivery independently of native validity and coverage"
   verify (!facts.declarations.isEmpty && facts.realizations.all fun record =>
       record.value.required.isEmpty && record.value.declarations.all (·.required.isEmpty))
     "Observation generated requirements before elaboration"
@@ -623,6 +634,11 @@ run_cmd liftTermElabM do
   verify ((beforeImpl.registry.translation? generatedStmt).isNone &&
       (beforeImpl.registry.translation? overrideKey).isSome)
     "Before implementation joins, the statement-only override suppresses the generated statement obligation"
+  let some rows := beforeImpl.completion.itemsFor? label | throwError "Missing override target"
+  let slots := rows.filter fun item => item.policy.any (·.key == generatedStmt)
+  verify (slots.size == 2 && slots.any (·.request == .coverage overrideKey) &&
+      slots.any (·.request == .correspondence overrideKey))
+    "The authored override must own both selected projections exactly once"
   let approvedOverride : Environment.AuthoringRecord := { overrideRecord with
     authored := { overrideRecord.authored with
       reviews := #[{

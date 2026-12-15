@@ -302,6 +302,41 @@ Build the owning sources first. Queries read a generated capture; they do not
 recheck edited files. Preview declaration inventories remain display data and
 cannot establish native completeness without capture.
 
+## Completion reports
+
+`Assessment.Snapshot.completion` reads existing registry results. It builds
+one item per requested result and indexes each node's share of the work.
+The blueprint includes all items. A selection is unassessed when empty,
+complete when nonempty with all results complete, and incomplete otherwise.
+A pending review, missing witness, unassessed selected result or failed
+prerequisite keeps a nonempty selection incomplete.
+
+| Why the item counts | Result used | Default attribution |
+| --- | --- | --- |
+| Ordinary Lean attachment or a realization with required checks | Whole realization, including declaration checks | Its node |
+| Explicit proof demand before or after a witness arrives | Exact proof requirement | Its node |
+| Translation selected by policy, including an override | Coverage and correspondence separately where applicable | Policy destination |
+| Authored relation with required work on the relation or a claim | Applicable projections, or the whole subject for a proves relation | Blueprint only unless selected by policy |
+
+A statement and an independent proof demand are different promises. Likewise
+a check of the attached proof as a whole and its agreement with a requested
+proposition answer different questions. Their results can share prerequisites.
+A correspondence result includes its required reviews and claims. The unit
+of progress is the selected result, so two required reviewers for that
+correspondence still produce one correspondence item.
+
+A retired root stays with its holder. Internal prerequisites contribute
+through their parent. Merely declaring a relation, registering an optional
+check or mentioning a contextual endpoint assigns no work. A policy override
+uses the actual authored relation key and retains the policy slot.
+
+`Completion.Report.countAt` adds memberships to a report. A project may count
+the same correspondence at the source, destination or both. Membership has no
+effect on evidence, prerequisite closure, readiness or the number of blueprint
+requests. The existing native assessment remains a separate projection.
+See the [Lean API](../API.md#node-and-blueprint-completion-in-lean) and
+[attribution regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
+
 ## Migration and bounded example
 
 Update clients from `Facet` / facet subjects to separately keyed realizations with
