@@ -1847,49 +1847,6 @@ private def assessmentGraphStatus (assessment : Validation.NodeAssessment)
   let (statement, proof) := Graph.statusesForAssessment assessment stage
   (statement, proof, stage)
 
-open Realizations.Assessment.Completion in
-private def File.validateOutstanding (file : File) : Except String Unit := do
-  let mut relations : Std.HashSet Realizations.TranslationKey := {}
-  for row in file.frontier.relations do
-    if relations.contains row.key then throw "Duplicate frontier relation"
-    relations := relations.insert row.key
-    let some detail := row.openRequests? | continue
-    let proves := row.kind == .proves
-    if proves != detail.translation?.isSome ||
-        proves == (detail.coverage?.isSome || detail.correspondence?.isSome) then
-      throw "Invalid outstanding judgments for frontier relation"
-    if let some delivery := detail.delivery? then
-      let owner := Realizations.Policies.matchingObligation? row.kind row.source row.target
-      unless owner.any (fun o => o.target == delivery.target && o.slot == delivery.slot) do
-        throw "Policy delivery disagrees with frontier relation"
-  let initial : Std.HashSet Request × Std.HashMap Name Nat := ({}, {})
-  let (seen, byNode) ← foldOutstandingM file.frontier initial fun (seen, counts) item => do
-    if item.result.status == .complete || seen.contains item.request then
-      throw "Completed or duplicate outstanding request"
-    if let .requirement key := item.request then
-      unless key.subject matches .realization _ do
-        throw "Expected a realization requirement for outstanding proof request"
-    let counts := match item.node? with
-      | none => counts
-      | some label => counts.alter label fun n => some (n.getD 0 + 1)
-    return (seen.insert item.request, counts)
-  let some progress := file.completion
-    | unless seen.isEmpty do throw "Outstanding requests without blueprint completion"
-  unless seen.size == progress.blueprint.total - progress.blueprint.satisfied &&
-      byNode.size == progress.nodes.total - progress.nodes.satisfied do
-    throw "Outstanding requests disagree with blueprint completion"
-  for row in file.nodes do
-    -- Hidden nodes can own requests. An explicitly uncaptured row cannot.
-    let expected := row.completion.elim 0 fun counts => counts.total - counts.satisfied
-    unless byNode.getD row.label 0 == expected do
-      throw s!"Outstanding requests disagree with completion for {row.label}"
-    for target in row.realizations.proofTargets do
-      let .realization key := target.ref.key.subject
-        | throw s!"Invalid proof target for {row.label}"
-      unless key.node == row.label && key.role == `proof && key.format == `lean &&
-          target.status != .complete && seen.contains (.requirement target.ref.key) do
-        throw s!"Invalid proof target for {row.label}"
-
 /-- A persisted catalog has exactly one row per included label. Its primary key
 must name that label's preferred resource. Graph occurrences must agree with
 one another and with the validated native actions and assessment used by queries
@@ -1921,11 +1878,6 @@ private def File.validateNodes (file : File) : Except String Unit := do
     unless consistent do
       throw s!"finishNative {realization.role} action disagrees with the native assessment for {realization.node}"
   let stageMap := file.frontier.actionableStageMap
-  let mut complete := 0
-  let mut incomplete := 0
-  let mut unassessed := 0
-  let mut satisfied := 0
-  let mut outstanding := 0
   for row in file.nodes do
     match row.primaryKey, row.bodyless with
     | some key, none =>
@@ -1937,42 +1889,12 @@ private def File.validateNodes (file : File) : Except String Unit := do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
     if let some assessment := row.assessment then
-      let some counts := row.completion | throw s!"Missing completion for {row.label}"
-      unless file.completion.isSome do throw "Missing blueprint completion"
-      -- Each ordinary native role selects at least one result. Open proof
-      -- targets are separate requests. Passing a role alone proves no more.
-      let roles := assessment.presentStandings
-      let targets := row.realizations.proofTargets.size
-      let openRoles := roles.countP (· != .complete)
-      if counts.satisfied > counts.total || counts.total < roles.size + targets ||
-          counts.total - counts.satisfied < openRoles + targets then
-        throw s!"Completion contradicts native checks or proof requests for {row.label}"
-      if !counts.assessed then unassessed := unassessed + 1
-      else if counts.complete then complete := complete + 1
-      else incomplete := incomplete + 1
-      satisfied := satisfied + counts.satisfied
-      outstanding := outstanding + (counts.total - counts.satisfied)
       if assessment.axiomLike && !assessment.hasNative then
         throw s!"prose-only node {row.label} cannot set axiomLike"
       let stage := stageMap.get? row.label
       let (statement, proof) := Graph.statusesForAssessment assessment stage
       if let some error := Graph.statusCoherenceError? statement proof stage then
         throw s!"incoherent status for Blueprint node {row.label}: {error}"
-    else if row.completion.isSome then
-      throw s!"Unexpected completion for uncaptured node {row.label}"
-  -- A site may include only a subset of the admitted nodes.
-  if let some progress := file.completion then
-    if complete > progress.nodes.satisfied || incomplete > progress.nodes.total - progress.nodes.satisfied ||
-        unassessed > progress.unassessedNodes then
-      throw "Visible node counts exceed blueprint progress"
-    -- Default attribution counts a request at most once. Each hidden
-    -- assessed node needs at least one result of the corresponding kind.
-    -- Other results can be blueprint-only, so these are lower bounds.
-    let hiddenComplete := progress.nodes.satisfied - complete
-    let hiddenIncomplete := progress.nodes.total - progress.nodes.satisfied - incomplete
-    if satisfied + hiddenComplete > progress.blueprint.satisfied ||
-        outstanding + hiddenIncomplete > progress.blueprint.total - progress.blueprint.satisfied then
-      throw "Blueprint completion cannot account for assessed nodes"
   let mut seenGraphStatuses : Std.HashMap Name GraphStatus := {}
   for graph in file.graphs do
     for node in graph.nodes do
@@ -1992,8 +1914,6 @@ private def File.validateNodes (file : File) : Except String Unit := do
       | none =>
         unless status == unassessedGraphStatus do
           throw s!"assessed graph node {node.label} is missing from the manifest node catalog"
-
-  file.validateOutstanding
 
 private def readManifest (path : System.FilePath) (includeGraphs : Bool) : IO File := do
   let json ← readJsonFile path "Blueprint manifest"

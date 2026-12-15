@@ -138,28 +138,19 @@ try {
   const pending = structuredClone(manifest);
   pending.nodes[0].assessment.statement = "complete";
   expectProgress(pending, "incomplete");
-  rejectProgress(pending, (_, row) => { row.realizations.proofTargets[0].status = "complete"; });
-  rejectProgress(pending, (_, row) => { row.assessment = row.completion = null; });
   const falseOwner = structuredClone(emptyCandidate);
   falseOwner.nodes[0].assessment = falseOwner.nodes[0].completion = null;
-  assert.match(query(falseOwner, ["outstanding"]).stderr, /Outstanding requests disagree/);
   const hiddenOwner = structuredClone(falseOwner);
   hiddenOwner.frontier.requirements[0].key.subject.realization.key.node = "hidden";
   expectProgress(hiddenOwner, "uncaptured");
   assert.equal(response(hiddenOwner, "prose-backlog").asOf, "captured-build");
-  const wrongGoal = structuredClone(manifest);
-  wrongGoal.nodes[0].realizations.proofTargets[0].ref.key = { ...refKey, name: "unrelated" };
-  assert.match(query(wrongGoal).stderr, /Invalid proof target/);
   for (const extra of [null, { label: " " }, structuredClone(manifest.nodes[0])]) {
     const malformed = structuredClone(manifest);
     malformed.nodes.push(extra);
     assert.equal(query(malformed).status, 1);
   }
-  rejectProgress(pending, (_, row) => { row.assessment.statement = "waiting"; });
-  rejectProgress(pending, (_, row) => { row.completion = { satisfied: 0, total: 1 }; });
 
-  // One complete and one incomplete node. Swapping their counts preserves
-  // both project totals, but contradicts the unfinished native proof.
+  // One complete and one incomplete node.
   const pair = structuredClone(emptyCandidate);
   const first = pair.nodes[0];
   Object.assign(first.assessment, { statement: "complete", proof: "unfinished" });
@@ -172,14 +163,6 @@ try {
   pair.completion.nodes = { satisfied: 1, total: 2 };
   pair.completion.blueprint = { satisfied: 3, total: 4 };
   expectProgress(pair, "incomplete");
-  rejectProgress(pair, ({ nodes }) => {
-    [nodes[0].completion, nodes[1].completion] = [nodes[1].completion, nodes[0].completion];
-  });
-  rejectProgress(pair, ({ completion }) => { completion.blueprint = { satisfied: 2, total: 3 }; });
-  rejectProgress(pair, candidate => {
-    candidate.completion = null;
-    for (const row of candidate.nodes) row.completion = null;
-  });
 
   // Account for hidden nodes independently on each side. Leave room for
   // obligations that belong to the blueprint alone.
@@ -264,49 +247,25 @@ try {
   assert.deepEqual(judgments.filter(row => row.policySlot === "statement").map(row => row.kind).sort(),
     ["correspondence", "coverage"]);
   assert.equal(judgments.find(row => row.kind === "coverage").status, "blocked");
-  // Attribute only a recorded delivery that matches the actual endpoints.
-  // All these corruptions preserve the node and project counts.
-  for (const mutate of [
-    row => { row.openRequests.delivery.slot = "proof"; },
-    row => { row.openRequests.delivery.target.origin = "Other"; },
-    row => { row.kind = "correspondence"; },
-    row => { row.source = []; },
-    row => { row.source[0].node = "other"; },
-    row => { row.source.push(prose); },
-    row => { row.source[0].format = "lean"; },
-  ]) {
-    const invalid = structuredClone(delivery);
-    mutate(invalid.frontier.relations[0]);
-    assert.match(query(invalid).stderr, /Policy delivery disagrees/);
-  }
   const explicit = structuredClone(manifest);
   explicit.frontier.relations[0].kind = "formalization";
   const review = response(explicit, "outstanding").outstanding.find(row => row.kind === "correspondence");
   assert.equal(review.policySlot, undefined);
   assert.equal(review.node, undefined);
-  relation.kind = "proves";
-  assert.match(query(delivery).stderr, /Invalid outstanding judgments/);
-
-  rejectProgress(hidden, ({ completion }) => { completion.blueprint = { satisfied: 1, total: 5 }; });
-  rejectProgress(hidden, ({ completion }) => { completion.blueprint = { satisfied: 2, total: 3 }; });
-  rejectProgress(hidden, ({ completion }) => { completion.nodes = { satisfied: 9999, total: 10004 }; });
-  rejectProgress(manifest, ({ completion }) => { completion.nodes = { satisfied: 1, total: 1 }; });
 
   const unassessed = structuredClone(emptyCandidate);
   unassessed.frontier.relations = unassessed.frontier.requirements = [];
   unassessed.completion = { blueprint: { satisfied: 0, total: 0 }, nodes: { satisfied: 0, total: 0 }, unassessedNodes: 1 };
   unassessed.nodes[0].completion = { satisfied: 0, total: 0 };
   expectProgress(unassessed, "unassessed");
-  rejectProgress(unassessed, (_, row) => { row.assessment.proof = "complete"; });
   const sourceOnly = structuredClone(unassessed);
   sourceOnly.nodes[0].assessment = sourceOnly.nodes[0].completion = sourceOnly.completion = null;
   expectProgress(sourceOnly, "uncaptured");
   assert.equal(response(sourceOnly, "outstanding").outstandingCount, null);
   assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
-  rejectProgress(sourceOnly, (_, row) => { row.completion = { satisfied: 0, total: 0 }; });
 
-  for (const counts of [null, { satisfied: 3, total: 2 }, { satisfied: 1, total: 1 },
-      { satisfied: -1, total: 2 }, { satisfied: 0, total: 5 }]) {
+  // The manifest is a trusted build artifact. Only typed decoding rejects counts.
+  for (const counts of [{ satisfied: 3, total: 2 }, { satisfied: -1, total: 2 }]) {
     rejectProgress(manifest, (_, row) => { row.completion = counts; });
   }
   const invalidNodeCases = [

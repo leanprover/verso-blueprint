@@ -1143,13 +1143,11 @@ A captured row with no requested work has zero `satisfied` and `total` and is
 unassessed. A source-only row has null values for both fields. The CLI exposes
 the counts as `validation.completion` and derives `validation.state` from them.
 
-Generated manifests use default attribution. Each request counts at most once
-across the nodes. Readers check that the project totals cover the visible
-results and at least one result per hidden assessed node. Additional requests
-can belong to the blueprint alone. A node needs room for every native role
-and every pending proof target. Each unfinished role and missing witness
-requires a separate outstanding result. These are consistency checks. Rebuild
-the project to evaluate the original evidence and policies.
+Each request counts toward at most one node, and some requests belong to the
+blueprint alone.
+The manifest is a trusted build artifact: readers decode its typed fields but
+do not cross-check the stored counts against the outstanding rows. Rebuild the
+project to evaluate the original evidence and policies.
 
 Use these queries to distinguish a node with all its obligations met from
 one that has passed its native checks and still has work outstanding.
