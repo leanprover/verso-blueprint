@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintAssessmentSnapshot.Owner
 import VersoBlueprint.Realizations.Authoring
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Informal.RealizationDisplay
 
 /-! The display projection of the assessment snapshot fixture: one node with
@@ -22,7 +22,7 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
 private def captureNode : TermElabM RealizationDisplay.Node := do
-  let .ok snapshot ← Realizations.Capture.capture
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Capture rejected the fixture"
   return (RealizationDisplay.Index.build snapshot.registry).node label
 

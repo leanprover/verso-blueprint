@@ -67,7 +67,7 @@ def checkDiamond : Elab.Term.TermElabM Unit := do
     #[useRef "order.mod.base" .automatic, useRef "order.mod.manual_extra" .manual]
 
   -- Verify agreement across capture, saved frontier and graph.
-  let .ok snapshot ← Realizations.Capture.capture
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Capture failed on import-only cross-module authoring-order fixture"
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map Realizations.Node.label)
   for (text, expectedProofLabels) in #[

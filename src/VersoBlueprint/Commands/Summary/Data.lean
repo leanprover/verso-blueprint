@@ -7,6 +7,7 @@ Author: Emilio J. Gallego Arias
 import Lean
 import VersoBlueprint.Data
 import VersoBlueprint.ProvedStatus
+import VersoBlueprint.Realizations.Progress
 
 namespace Informal.Commands
 
@@ -155,6 +156,7 @@ structure MetadataEntryItem where
 deriving Inhabited, FromJson, ToJson
 
 structure Summary where
+  completion : Option Realizations.Assessment.Completion.Progress := none
   showDebugDiagnostics : Bool := false
   totalEntries : Nat := 0
   definitions : Nat := 0

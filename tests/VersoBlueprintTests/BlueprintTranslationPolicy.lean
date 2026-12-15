@@ -3,8 +3,9 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprintTests.BlueprintRealizations
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintTranslationPolicy.DependencyOwner
 
 namespace VersoBlueprintTests.BlueprintTranslationPolicy
@@ -373,16 +374,57 @@ The computational definition statement.
 private def verify (condition : Bool) (message : MessageData) : TermElabM Unit :=
   unless condition do throwError message
 
-private def captureRaw (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
-  let plan := Capture.plan raw
-  let .ok observed ← Capture.observe plan | throwError "Policy fixture observation failed"
-  match Capture.evaluate plan observed with
+private def captureRaw (raw : Capture.Raw) (policies : Array TranslationPolicy := #[]) : TermElabM Assessment.Snapshot := do
+  match (← Capture.collect raw).bind (Elaboration.evaluate · policies) with
   | .ok snapshot => pure snapshot
   | .error issues => throwError "Policy fixture rejected: {repr issues}"
 
+-- One replayable inventory, three selections. No new provider calls or
+-- source edits can explain the differences between these registries.
+set_option verso.blueprint.policies "malformed" in
 run_cmd liftTermElabM do
   let raw := Capture.Raw.ofState (← Environment.resolvedState)
-  let snapshot ← captureRaw { raw with optionPolicies := some #[policy] }
+  let .ok facts ← Capture.collect raw | throwError "Capture consulted the policy option"
+  let .error issues ← Assessment.run | throwError "Configured assessment ignored a malformed policy"
+  verify (issues.any (·.code == DiagnosticCode.invalidTranslationPolicy))
+    "Expected an invalid policy diagnostic from the configured assessment"
+  let evaluate (rules : Array TranslationPolicy) : TermElabM Assessment.Snapshot := do
+    match Elaboration.evaluate facts rules with
+    | .error issues => throwError "Elaboration failed: {repr issues}"
+    | .ok snapshot => return snapshot
+  let bare ← evaluate #[]
+  let covered ← evaluate #[{ policy with requireReview := none }]
+  let reviewed ← evaluate #[policy]
+  let again ← evaluate #[]
+  let target := Name.mkSimple "policy-real-theorem"
+  let owner := key target .statement
+  let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
+  let rows := reviewed.completionItems.filter (·.node? == some target)
+  let some judgment := rows.find? (·.request == .correspondence owner)
+    | throwError "Lost the required review"
+  verify (bare.completionItems == again.completionItems &&
+      (covered.completionIndex.byNode[target]?).any (·.complete) &&
+      (reviewed.completionIndex.byNode[target]?).any (fun c => c.assessed && !c.complete) &&
+      rows.any (fun item => item.request == .coverage owner && item.result.complete) &&
+      judgment.policy == reviewed.policyOwners[owner]? && judgment.result.status == .pending &&
+      (reviewed.assessmentFor target).isComplete)
+    "A policy review must block delivery independently of native validity and coverage"
+  verify (!facts.declarations.isEmpty && facts.realizations.all fun record =>
+      record.value.required.isEmpty && record.value.declarations.all (·.required.isEmpty))
+    "Observation generated requirements before elaboration"
+  verify (bare.registry.contributions == again.registry.contributions &&
+      bare.registry.realizations == covered.registry.realizations &&
+      covered.registry.realizations == reviewed.registry.realizations &&
+      !bare.registry.requirements.isEmpty && (bare.registry.translation? owner).isNone &&
+      (covered.registry.coverageResult owner).any (·.complete) &&
+      (covered.registry.requirement? review).isNone &&
+      (reviewed.registry.requirement? review).isSome &&
+      (reviewed.registry.correspondenceResult owner).any (·.status == .pending))
+    "Reusing source facts must preserve native checks and isolate each policy selection"
+
+run_cmd liftTermElabM do
+  let raw := Capture.Raw.ofState (← Environment.resolvedState)
+  let snapshot ← captureRaw raw #[policy]
   let r := snapshot.registry
   for (label, roles, proofCoverage) in #[
       ("policy-real-theorem", #[`statement], true),
@@ -409,16 +451,25 @@ run_cmd liftTermElabM do
   let right := importPolicy `PolicyRight policy
   let withImports (entries : Array Environment.Entry) := {
     raw with
-    optionPolicies := some #[policy]
     authored := (entries.foldl Environment.State.collectImportedEntry {}).authoringRecords }
-  let forward ← captureRaw (withImports #[shared, left, shared, right])
-  let reverse ← captureRaw (withImports #[shared, right, shared, left])
+  let forward ← captureRaw (withImports #[shared, left, shared, right]) #[policy]
+  let reverse ← captureRaw (withImports #[shared, right, shared, left]) #[policy]
   let owner := key theoremLabel .statement
   let reviews := canonical #[Policies.reviewKey owner `statement_correspondence `MockReviewer,
     Policies.reviewKey owner `statement_correspondence `OtherReviewer]
   verify (forward.registry.translations == reverse.registry.translations &&
     (forward.registry.translation? owner).any (·.required == reviews))
     "Reversed import branches with a shared policy must produce the same two reviewers"
+  for imported in #[forward, reverse] do
+    let items := imported.completionItems
+    let reviewActions := imported.frontier.actions.filter fun row => match row.action with
+      | .reviewCorrespondence relation _ => relation == owner
+      | _ => false
+    verify (items.countP (·.request == .correspondence owner) == 1 &&
+        items.countP (·.request == .coverage owner) == 1 &&
+        reviewActions.size == 2 &&
+        reviews.all (fun review => reviewActions.any (·.action == .reviewCorrespondence owner review)))
+      "Repeated two-reviewer imports must select one correspondence, one coverage and two review actions"
   let target := Name.mkSimple "policy-import-target"
   let source := Name.mkSimple "policy-import-consumer"
   let .some edge := snapshot.uses.find? (·.source == source) | throwError "Missing imported use"
@@ -430,7 +481,6 @@ run_cmd liftTermElabM do
   let targetKey := native target `proof
   let withSelectors (targets : Array AuthoredTarget) := {
     raw with
-    optionPolicies := some #[]
     nodes := raw.nodes.map fun (label, inventory) =>
       (label, if label == source then
         { inventory with uses := targets.map fun target => { source := sourceKey, target } }
@@ -438,7 +488,7 @@ run_cmd liftTermElabM do
   let selectors : Array AuthoredTarget := #[.bare target .complete, .exact targetKey]
   let forward ← captureRaw (withSelectors selectors)
   let reverse ← captureRaw (withSelectors selectors.reverse)
-  let edges (snapshot : Capture.Snapshot) := snapshot.uses.filter (·.source == source)
+  let edges (snapshot : Assessment.Snapshot) := snapshot.uses.filter (·.source == source)
   let #[selected] := edges forward | throwError "Equivalent selectors must deduplicate"
   let #[same] := edges reverse | throwError "Reversed selectors must deduplicate"
   let witness : ObjectKey := ⟨Context.forSystem `lean sourceKey.origin, (``PolicyDependencyOwner.consumer).toString⟩
@@ -528,7 +578,7 @@ run_cmd liftTermElabM do
       uses := #[{ source := rootKey, target }] }),
       (reference, { sources })]
     registered := ({} : NameSet).insert root |>.insert reference
-    facts := [], authored := #[record], initialIssues := #[], optionPolicies := some #[] }
+    facts := [], authored := #[record], initialIssues := #[] }
   let bare ← captureRaw (raw (.bare reference .complete) referenceSources record)
   let .some binding := bare.registry.bindingFor review | throwError "Missing prose binding"
   let approved := { record with
@@ -578,8 +628,7 @@ run_cmd liftTermElabM do
   let withProse : Capture.Raw := {
     Capture.Raw.ofState state with
     nodes := (Capture.Raw.ofState state).nodes.map fun (l, inv) =>
-      if l == label then (l, { inv with sources := inv.sources.push proseSource }) else (l, inv)
-    optionPolicies := some #[policy] }
+      if l == label then (l, { inv with sources := inv.sources.push proseSource }) else (l, inv) }
   let overrideRecord : Environment.AuthoringRecord := {
     provenance := { id := `narrowOverrideStage, moduleName := ← getMainModule, source := "override stage" }
     project := policy.targetOrigin
@@ -588,13 +637,18 @@ run_cmd liftTermElabM do
         key := overrideKey, kind := .formalization
         source := #[⟨proseStmt, .semantic⟩]
         target := #[⟨leanStmt, .semantic⟩] }] } }
-  let beforeImpl ← captureRaw { withProse with authored := withProse.authored.push overrideRecord }
+  let beforeImpl ← captureRaw { withProse with authored := withProse.authored.push overrideRecord } #[policy]
   let generatedStmt := key label .statement
   let some overrideBinding := beforeImpl.registry.bindingFor overrideReview
     | throwError "Missing review binding on narrow override before implementation staging"
   verify ((beforeImpl.registry.translation? generatedStmt).isNone &&
       (beforeImpl.registry.translation? overrideKey).isSome)
     "Before implementation joins, the statement-only override suppresses the generated statement obligation"
+  let rows := beforeImpl.completionItems.filter (·.node? == some label)
+  let slots := rows.filter fun item => item.policy.any (·.key == generatedStmt)
+  verify (slots.size == 2 && slots.any (·.request == .coverage overrideKey) &&
+      slots.any (·.request == .correspondence overrideKey))
+    "The authored override must own both selected projections exactly once"
   let approvedOverride : Environment.AuthoringRecord := { overrideRecord with
     authored := { overrideRecord.authored with
       reviews := #[{
@@ -609,14 +663,14 @@ run_cmd liftTermElabM do
         key := leanImpl, context := Context.forSystem `lean policy.targetOrigin
         body := .materialized #[{ object := implObj, projection := .implementation, required := #[implCheck] }] #[] }]
       requirements := #[{ key := implCheck, expected := .check `mock_body_validator }] } }
-  let afterImpl ← captureRaw { withProse with authored := withProse.authored ++ #[approvedOverride, implRecord] }
+  let afterImpl ← captureRaw { withProse with authored := withProse.authored ++ #[approvedOverride, implRecord] } #[policy]
   verify ((afterImpl.registry.realization? leanImpl).isSome &&
       !(afterImpl.registry.resultFor (.realization leanImpl)).complete &&
       (afterImpl.registry.translation? generatedStmt).any (fun tr =>
         tr.target == #[⟨leanStmt, .semantic⟩, ⟨leanImpl, .semantic⟩]) &&
       (afterImpl.registry.coverageResult generatedStmt).any (fun res => !res.complete))
     "Staging a materialized Lean implementation re-emits the generated statement obligation covering both statement and implementation"
-  let withoutOverride ← captureRaw { withProse with authored := withProse.authored.push implRecord }
+  let withoutOverride ← captureRaw { withProse with authored := withProse.authored.push implRecord } #[policy]
   verify ((withoutOverride.registry.translation? generatedStmt).any (fun tr =>
       tr.target == #[⟨leanStmt, .semantic⟩, ⟨leanImpl, .semantic⟩]))
     "Without an override, the generated statement obligation includes the staged materialized implementation"
@@ -667,11 +721,11 @@ run_cmd liftTermElabM do
   let rawBase : Capture.Raw := {
     nodes := #[(openThm, { sources := #[openProseSource], kind := .theorem })]
     registered := ({} : NameSet).insert openThm
-    facts := [], authored := #[], initialIssues := #[], optionPolicies := some #[noReviewPolicy] }
+    facts := [], authored := #[], initialIssues := #[] }
   let stmtObl := key openThm .statement
   let proofCovObl := key openThm .proofCoverage
   -- State 1: Prose theorem alone → both obligations blocked.
-  let state1 ← captureRaw rawBase
+  let state1 ← captureRaw rawBase #[noReviewPolicy]
   verify ((state1.registry.coverageResult stmtObl).any (·.status == .blocked) &&
       (state1.registry.coverageResult proofCovObl).any (·.status == .blocked))
     "Prose theorem alone keeps generated statement and proof-coverage obligations blocked"
@@ -693,7 +747,7 @@ run_cmd liftTermElabM do
   let rejectRaw (raw : Capture.Raw) : Lean.Elab.Term.TermElabM Unit := do
     let plan := Capture.plan raw
     let .ok observations ← Capture.observe plan | throwError "Could not observe the wrong-context control"
-    let .error issues := Capture.evaluate plan observations | throwError "Capture admitted a wrong-context target"
+    let .error issues := (Capture.replay plan observations).bind (Elaboration.evaluate · #[noReviewPolicy]) | throwError "Capture admitted a wrong-context target"
     verify (issues.any (·.code == DiagnosticCode.wrongFormatContext))
       "Capture rejects prose supplied under a Lean key"
   rejectRaw { rawBase with authored := #[stageFakeRecord] }

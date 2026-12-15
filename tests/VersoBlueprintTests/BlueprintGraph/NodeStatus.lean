@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintRealizationCapture
 
 open Lean Elab Command Term
@@ -30,7 +30,7 @@ private def nativeProofCheck (node declaration : Name) : RequirementKey :=
 def statementOnly : Prop := True
 
 run_cmd liftTermElabM do
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let registry := snapshot.registry
   let complete := snapshot.assessmentFor (label "capture.complete")
   let admitted := snapshot.assessmentFor (label "capture.admitted")
@@ -68,8 +68,7 @@ run_cmd liftTermElabM do
   ensure (wrongAssessment.proof == some .unfinished && wrongNode.statementStatus == .formalized &&
     wrongNode.proofStatus == .incomplete && wrongNode.actionableStage?.isNone)
     "A failed expected proposition belongs to the proof standing without creating ordinary native work"
-  let expectedKey := { (nativeProofCheck wrongExpected `RealizationCaptureFixture.wrongExpected) with
-    name := `expectedProof }
+  let expectedKey : RequirementKey := ⟨.realization ⟨wrongExpected, `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
   ensure ((registry.requirement? expectedKey).isSome &&
     (registry.resultForRequirement expectedKey).diagnostics.any (·.message.contains "wrong-proposition"))
     "The registry must expose the wrong-proposition result on its own expected proof contract"

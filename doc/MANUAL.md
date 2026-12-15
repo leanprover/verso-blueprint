@@ -499,21 +499,86 @@ realizations, translation claims, requirements, or an independently written
 expected proposition. It is not required as a separate opt-in for ordinary
 Blueprint attributes or directives.
 
-For Lean consumers, `Informal.Realizations.Capture.capture` collects ordinary
+### Request a proof before writing it
+
+Suppose the project `Probe` already has a theorem node labeled `preservation`.
+To request a Lean proof, define the proposition in the module making the
+request and register it with the authoring API. Import
+`VersoBlueprint.Realizations.Authoring` in that module.
+
+```lean
+open Lean Elab Command Informal
+
+def Preserves : Prop := ∀ n : Nat, n + 1 = Nat.succ n
+
+run_cmd liftCoreM do
+  Realizations.Authoring.configureProject `Probe
+  Realizations.Authoring.expectNative `goal `preservation ``Preserves
+```
+
+The first argument identifies this authoring site. Use a distinct identifier
+for each call. The definition must be a closed, checked proposition with
+concrete universes. Leave future Lean attachments out of the document and
+keep strict resolution enabled for names you actually supply.
+
+Build with `lake exe vbp build`. Look for the request in
+`lake exe vbp query why-not-complete preservation` and available work in
+`lake exe vbp query frontier preservation`. The requirement can be pending
+even if a citation blocks starting work. A formalization policy by itself
+can also request work without an independently specified proposition.
+
+Later, attach a theorem such as
+`theorem correctPreservation : Preserves := fun _ => rfl` to the node's
+Lean proof in `Probe`. Keep the request in place. VBP checks the selected
+proof against the proposition on each capture. An unrelated theorem can
+pass its own native check and still fail this requirement. Removing the
+attachment leaves the request pending again. A misspelled attachment, an
+unknown node or multiple competing proof declarations is an error.
+
+### Captured assessments
+
+For Lean consumers, `Informal.Realizations.Assessment.run` collects ordinary
 Blueprint registrations after the owning modules have been built. Capture uses
 the loaded declarations and compiled registrations. It reads files only for
 explicitly authored external documents with project-relative paths. Lean and
 Verso document identities use the owning module and the selected content or
-declaration. Moving a checkout leaves these identities stable. Its successful
-snapshot contains the admitted registry, selected dependency edges and diagnostics;
-consumers do not construct a registry manually. A checked native declaration, an
-independently specified proposition and correspondence with prose are separate
+declaration. Moving a checkout leaves these identities stable. VBP elaborates
+the captured facts under the configured policies before returning the admitted
+registry, selected dependency edges and diagnostics in one snapshot.
+A checked native declaration, an independently specified proposition and correspondence with prose are separate
 requirements. Missing source or unresolved dependencies remain explicit. The normal
 `BlueprintDocument` capture supplies the same admitted snapshot to the graph,
 summary, headings and query manifest. A structural/import conflict rejects the
 whole capture; it does not publish a partial project.
 
-`lake exe vbp query status <label>` reports `validation.standing` for the
+The summary shows how many requested obligations are met and how many nodes
+have met all their obligations. Nodes with no requests are unassessed and
+excluded from the second denominator. Each requested result counts once in
+the blueprint total and toward at most one node. A relation without a policy
+owner, such as a translation review between two nodes, counts only toward the
+blueprint, so it can remain open even if every assessed node is complete.
+
+The counts describe the current requests, not a history of effort. Attaching
+a proof adds a judgment for the new proof realization, so a node can move from
+1/2 to 1/3 when the theorem does not match the requested statement, or to 3/3
+when it does.
+
+Use `lake exe vbp query outstanding` to find the remaining requests across
+the blueprint. Follow `nextOffset` with `--offset` until it is null. Use
+`lake exe vbp query why-not-complete <label>` for work attributed to one node.
+A single proof can satisfy several requests, so their count alone cannot
+estimate the effort left. Check the exact candidate's `readyToCreate` before
+choosing work from `prose-backlog --ready-only`.
+
+`lake exe vbp query status <label>` reports `validation.completionState` for requested
+work and `validation.nativeState` for the Lean checks. For example, an author
+can attach a checked statement and request a proof that nobody has supplied.
+Find such cases with `lake exe vbp query labels --native-state complete --completion incomplete`.
+Use `--completion` with `complete`, `incomplete`, `unassessed` or `uncaptured`.
+The last value means the site has no completion data for the node.
+Graph colors continue to describe native checks.
+
+The same query reports `validation.standing` for the
 `statement`, `implementation`, and `proof` roles, alongside an `axiomLike` flag.
 Each slot summarizes the ordinary Lean realizations of that role. A null slot
 indicates that no realization applies. A `waiting` standing indicates that local
@@ -915,8 +980,8 @@ There is no fixed hop limit; Lean's normal heartbeat/cancellation checks still
 apply. This is expression inspection, not reduction or execution of helper code.
 
 Each attribute, document block or inline Lean fence records its own `autoDeps`
-setting, helper expansion policy and exclusions. Capture resolves these inputs
-after all imports, using the complete set of associations. Moving a provider
+setting, helper expansion policy and exclusions. The environment resolves these
+inputs after all imports, using the complete set of associations. Moving a provider
 later in a file or into another imported module preserves the final dependencies.
 Individual inventory reads use the associations available at the time of the
 read. A conflict involving an inferred edge is reported when resolving the

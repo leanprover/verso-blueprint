@@ -33,12 +33,26 @@ private def actionableEntryDescription : String :=
 private def leanRequirementsCompleteDescription : String :=
   "The ordinary Lean declarations pass their native checks and selected Blueprint prerequisites."
 
+private def requestedWorkCards (data : Summary) : Output.Html :=
+  match data.completion with
+  | Option.none => .empty
+  | Option.some progress =>
+    let ratio (counts : Realizations.Assessment.Completion.Counts) :=
+      if counts.assessed then s!"{counts.satisfied} / {counts.total}" else "Unassessed"
+    html%{
+      {summaryCard "Blueprint obligations met" (ratio progress.blueprint)
+        (Option.some "Counts each requested result once, including project-wide reviews.")}
+      {summaryCard "Nodes complete" (ratio progress.nodes)
+        (Option.some s!"Among nodes with requested work. Excludes {progress.unassessedNodes} unassessed.")}
+    }
+
 private def summaryOverviewSection (data : Summary) (rows : SummaryRows) : Output.Html :=
   let showBlockers := !rows.blockerRows.isEmpty
   let showPendingInformal := !rows.pendingInformalRows.isEmpty
   let showQuickWins := !rows.quickWinRows.isEmpty
   summarySection "Overview" html%{
       <div class="bp_summary_grid">
+        {requestedWorkCards data}
         {summaryCard "Total entries" (toString data.totalEntries) (Option.some (statusCountsText data.totalStatus))}
         {summaryCard
             "Ready now"

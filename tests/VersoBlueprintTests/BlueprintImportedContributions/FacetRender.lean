@@ -15,7 +15,7 @@ def facetBlueprint : BlueprintDocument := .capture
 
 open Lean Elab Command in
 run_cmd liftTermElabM do
-  let .ok snapshot ← Realizations.Capture.capture
+  let .ok snapshot ← Realizations.Assessment.run
     | throwError "Could not capture the filled placeholder"
   let prose : Realizations.RealizationBase := ⟨`filled_facet, `blueprintFixtures, `verso⟩
   for (role, text) in #[(`statement, "A completed statement from page one."),

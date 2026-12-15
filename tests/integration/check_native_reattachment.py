@@ -66,7 +66,7 @@ run_cmd liftTermElabM do
   let state := Environment.informalExt.getState env
   unless !state.projectsByModule.isEmpty && (state.rootProjects env).isEmpty do
     throwError "Foreign registration projects leaked into implicit policy selection"
-  let .ok snapshot ← Capture.capture | throwError "Imported projects made implicit policy ambiguous"
+  let .ok snapshot ← Assessment.run | throwError "Imported projects made implicit policy ambiguous"
   unless snapshot.policyOwners.isEmpty do throwError "A foreign project generated root policies"
 
 set_option verso.blueprint.project "OptionProject" in
@@ -114,7 +114,7 @@ run_cmd liftTermElabM do
   unless env.getModulePackage? == some "PkgB" &&
       ((env.getModuleIdxFor? `editionA).bind env.getModulePackageByIdx?) == some "PkgA" do
     throwError "The control requires distinct compiled package identities"
-  let snapshot ← match ← Capture.capture with
+  let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected the consumer: {repr issues}"
   for (label, origin, decl) in #[

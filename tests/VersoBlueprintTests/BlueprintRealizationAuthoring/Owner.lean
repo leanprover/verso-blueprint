@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Realizations.Authoring
 import VersoBlueprint
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintTests.BlueprintRealizationFlag
 
 open Lean Elab Command Term Informal
@@ -22,7 +22,7 @@ def proseKey : RealizationKey := (⟨node, projectName, `versodocstring, `statem
 def rocqKey : RealizationKey := ⟨node, `«rocq-reference», `rocq, `statement⟩
 def native : ObjectKey := ⟨⟨some `lean, projectName⟩, "VersoBlueprintTests.BlueprintRealizationAuthoring.Owner.involutive"⟩
 def proof : RequirementKey := ⟨.declaration leanProofKey native, `proof⟩
-def expectedProof : RequirementKey := ⟨.declaration leanProofKey native, `expectedProof⟩
+def expectedProof : RequirementKey := ⟨.realization leanProofKey, `expectedProof⟩
 def versoLink : TranslationKey := ⟨projectName, `versoToLean⟩
 def rocqLink : TranslationKey := ⟨projectName, `rocqToLean⟩
 def versoReview : RequirementKey := ⟨.claim ⟨versoLink, `statement⟩, `correspondence⟩
@@ -91,7 +91,7 @@ run_cmd liftCoreM <| Realizations.Authoring.stage `prefixSite {}
 
 run_cmd liftTermElabM do
   let before ← Environment.stagedAuthoring
-  match (← Realizations.Capture.capture).map (·.registry) with
+  match (← Realizations.Assessment.run).map (·.registry) with
   | .error issues => unless issues.any (·.code == DiagnosticCode.unknownVocabulary) do
       throwError "Expected missing vocabulary for the staged forward endpoint: {repr issues}"
   | .ok _ => throwError "Owner alone admitted an endpoint outside its vocabulary"

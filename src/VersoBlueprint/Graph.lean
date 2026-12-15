@@ -8,7 +8,7 @@ import VersoBlueprint.Data
 import VersoBlueprint.Lib.HtmlId
 import VersoBlueprint.Lib.PreviewKey
 import VersoBlueprint.PreviewCache
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Snapshot
 
 namespace Informal.Graph
 
@@ -513,7 +513,7 @@ def graphLegendGroups : Array LegendGroup :=
     {
       key := "proof"
       title := "Proof Status"
-      summary? := some "Fill color tracks native proof checks and selected prerequisites."
+      summary? := some "Fill color tracks native proof checks and selected prerequisites. Separate proof requests and reviews count toward node completion in the summary."
       items := #[
         legendItem proofStatusUnassessedText (some { background := proofBackgroundNeutralColor }),
         legendItem proofStatusNoneText (some { background := proofBackgroundNeutralColor }),
@@ -650,11 +650,11 @@ private def styledNodeVisual (kind : Data.NodeKind) (label : Name)
       tooltip? := some (String.intercalate " | " tooltipParts)
     }
 
-def capturedUses (snapshot : Realizations.Capture.Snapshot) (label role : Name) :
+def capturedUses (snapshot : Realizations.Assessment.Snapshot) (label role : Name) :
     Array Data.UseRef :=
   Data.UseRef.mergeByLabel #[] (snapshot.defaultGraphUses label role)
 
-private def expandLabels (snapshot : Realizations.Capture.Snapshot) (roots : Array Name) : Array Name :=
+private def expandLabels (snapshot : Realizations.Assessment.Snapshot) (roots : Array Name) : Array Name :=
   Id.run <| do
     let mut queue : Array Name := uniqueInOrder roots
     let mut enqueued : NameSet := queue.foldl (init := {}) fun acc label => acc.insert label
@@ -974,7 +974,7 @@ def NodeData.ofMetadata
   }
 
 private def capturedNodeData
-    (snapshot : Realizations.Capture.Snapshot)
+    (snapshot : Realizations.Assessment.Snapshot)
     (assessmentFor : Name → Validation.NodeAssessment)
     (actionableStages : NameMap String)
     (resolveHref? : Name → Option String)
@@ -1003,7 +1003,7 @@ private def capturedNodeData
       (warnings := { unknownRef := true })
 
 def buildModel
-    (snapshot : Realizations.Capture.Snapshot)
+    (snapshot : Realizations.Assessment.Snapshot)
     (roots : Array Name)
     (resolveHref? : Name → Option String := fun _ => none)
     (resolveTitle? : Name → Option String := fun _ => none)

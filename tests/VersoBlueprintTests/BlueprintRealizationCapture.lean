@@ -3,11 +3,12 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintCanonicalSourcePersistence.Attachment
 import VersoBlueprintTests.BlueprintRealizationCapture.FenceOwner
 import VersoBlueprintTests.BlueprintRealizationCapture.IncrementalFenceOwner
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Realizations.Authoring
 
 open Lean Meta Elab Command Term Informal
@@ -65,12 +66,15 @@ private def key (label : String) (declaration : Name) (name : Name := `proof) : 
   ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, name⟩
 
+private def goalKey (label : String) : RequirementKey :=
+  ⟨.realization ⟨Name.mkSimple label, `blueprintFixtures, `lean, `proof⟩, `expectedProof⟩
+
 private def implementationKey (label : String) (declaration : Name) : RequirementKey :=
   ⟨.declaration ((⟨Name.mkSimple label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey))
     ⟨⟨some `lean, `blueprintFixtures⟩, declaration.toString⟩, `implementation⟩
 
 private def resolvedRaw : CoreM Capture.Raw := do
-  return { Capture.Raw.ofState (← Environment.resolvedState) with optionPolicies := some #[] }
+  return Capture.Raw.ofState (← Environment.resolvedState)
 
 -- Real imported sources and fresh kernel observations; no mocked provider facts.
 run_cmd liftTermElabM do
@@ -78,13 +82,13 @@ run_cmd liftTermElabM do
   let before ← Environment.resolvedState
   ensure before.authoringRecords.isEmpty "Control accidentally enrolled opt-in defaults"
   let start ← IO.monoMsNow
-  let plan := Capture.plan { Capture.Raw.ofState before with optionPolicies := some #[] }
+  let plan := Capture.plan (Capture.Raw.ofState before)
   let reads ← IO.mkRef (#[] : Array System.FilePath)
   let observations ← obtain (← Capture.observe plan fun path => do
     reads.modify (·.push path)
     IO.FS.readFile path)
   let observedAt ← IO.monoMsNow
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let evaluatedAt ← IO.monoMsNow
   let elapsed := evaluatedAt - start
   logInfo m!"split phases: observe {observedAt - start} ms; evaluate {evaluatedAt - observedAt} ms"
@@ -98,11 +102,11 @@ run_cmd liftTermElabM do
     documented := observations.documented.reverse
     checks := observations.checks.reverse, specifications := observations.specifications.reverse
     expected := observations.expected.reverse }
-  let replay ← obtain (Capture.evaluate plan reversed)
+  let replay ← obtain (Assessment.evaluate plan reversed)
   ensure (snapshot.registry.contributions == replay.registry.contributions &&
     snapshot.sourceDiagnostics == replay.sourceDiagnostics && reprStr snapshot.uses == reprStr replay.uses)
     "Observation insertion order changed exact contributions, bindings, diagnostics or selected-use metadata"
-  let nativeInventory (s : Capture.Snapshot) := s.nativeChecks.map fun c =>
+  let nativeInventory (s : Assessment.Snapshot) := s.nativeChecks.map fun c =>
     (c.declaration, c.kind, c.statement, c.body, c.status)
   ensure (nativeInventory snapshot == nativeInventory replay) "Observation order changed native inventory"
   -- Answers are identified by the request they answer, not by a plan position.
@@ -112,8 +116,8 @@ run_cmd liftTermElabM do
   let reorderedPlan := Capture.plan { rebuiltRaw with nodes := rebuiltRaw.nodes.reverse }
   ensure (reorderedPlan.checks.map (·.witness) != plan.checks.map (·.witness))
     "Cross-plan control must place its requests at different positions"
-  let crossPlan ← obtain (Capture.evaluate reorderedPlan observations)
-  let registryView (s : Capture.Snapshot) := (s.registry.nodes, s.registry.documents, s.registry.objects,
+  let crossPlan ← obtain (Assessment.evaluate reorderedPlan observations)
+  let registryView (s : Assessment.Snapshot) := (s.registry.nodes, s.registry.documents, s.registry.objects,
     s.registry.realizations, s.registry.requirements, s.registry.evidence, s.registry.bindingInputs)
   ensure (registryView snapshot == registryView crossPlan && snapshot.sourceDiagnostics == crossPlan.sourceDiagnostics &&
     snapshot.frontier.sourceDiagnostics == crossPlan.frontier.sourceDiagnostics &&
@@ -127,14 +131,14 @@ run_cmd liftTermElabM do
   -- Fault injection only at the pure boundary; successful facts come from real
   -- providers, never mocked proof success.
   let rejects (code : String) (batch : Capture.Observations) : TermElabM Unit := do
-    match Capture.evaluate plan batch with
+    match Assessment.evaluate plan batch with
     | .ok _ => throwError "Malformed observation batch was admitted: {code}"
     | .error issues => ensure (issues.any (·.code == code)) s!"Wrong batch rejection: {repr issues}"
   let some documented := observations.documented.find? fun entry =>
       entry.result.toOption.any (·.format == `markdown)
     | throwError "Missing a compiled Markdown answer"
   let .ok markdown := documented.result | throwError "Missing the Markdown control"
-  let edited ← obtain (Capture.evaluate plan { observations with
+  let edited ← obtain (Assessment.evaluate plan { observations with
     documented := observations.documented.map fun entry =>
       if entry.request == documented.request then
         { entry with result := .ok { markdown with format := `unexpected } }
@@ -156,7 +160,7 @@ run_cmd liftTermElabM do
       { node with nativeAssociations := node.nativeAssociations.map fun association =>
         { association with realization.format := `rocq } })
   let malformed := Capture.plan { rebuiltRaw with nodes := malformedNodes }
-  let .error malformedIssues := Capture.evaluate malformed observations
+  let .error malformedIssues := Assessment.evaluate malformed observations
     | throwError "A foreign-format envelope admitted an ordinary Lean declaration"
   ensure (malformedIssues.any (·.code == DiagnosticCode.wrongNativeContext))
     "A native association must validate its format at the public capture boundary"
@@ -165,7 +169,7 @@ run_cmd liftTermElabM do
       if source.payload matches .leanInline _ then { source with destination.realization.format := `rocq }
       else source })
   let inlinePlan := Capture.plan { rebuiltRaw with nodes := inlineNodes }
-  let .error inlineIssues := Capture.evaluate inlinePlan observations
+  let .error inlineIssues := Assessment.evaluate inlinePlan observations
     | throwError "A foreign-format inline envelope admitted an ordinary Lean declaration"
   ensure (inlineIssues.any (·.code == "source-payload-context"))
     "A compiled inline selection must validate its format at the public capture boundary"
@@ -181,7 +185,7 @@ run_cmd liftTermElabM do
     (name, if name != label then node else
       { node with sources := node.sources.push fake, uses := node.uses.push fakeUse })
   let fakePlan := Capture.plan { rebuiltRaw with nodes := fakeNodes }
-  let withText ← obtain (Capture.evaluate fakePlan observations)
+  let withText ← obtain (Assessment.evaluate fakePlan observations)
   let summary := withText.assessmentFor label
   ensure ((withText.registry.realization? (fake.destination.keyFor `proof)).isSome &&
     (withText.nativeRealizationsFor label).all (·.key.origin != `alternate) &&
@@ -190,7 +194,7 @@ run_cmd liftTermElabM do
 
   let some native := observations.native[0]? | throwError "Missing actual native request"
   rejects "duplicate-observation" { observations with native := observations.native.push native }
-  let unrequested ← obtain (Capture.evaluate plan { observations with native := observations.native.push {
+  let unrequested ← obtain (Assessment.evaluate plan { observations with native := observations.native.push {
     native with request := { native.request with name := `unrequestedDeclaration } } })
   ensure (unrequested.registry.contributions == snapshot.registry.contributions &&
     unrequested.sourceDiagnostics == snapshot.sourceDiagnostics)
@@ -240,7 +244,7 @@ run_cmd liftTermElabM do
   ensure (admittedCheck.roles == #[.statement, .proof] && admittedCheck.body.outcome == .failed &&
       weakenedCheck.roles == #[.statement])
     "Disagreement control must retain failed proof evidence and an axiom statement replay"
-  let disagreement ← obtain (Capture.evaluate plan { observations with checks := observations.checks.map fun answer =>
+  let disagreement ← obtain (Assessment.evaluate plan { observations with checks := observations.checks.map fun answer =>
     if answer.request == admittedAnswer.request then { answer with result := .ok weakenedCheck } else answer })
   let groupedLabel := Name.mkSimple "capture.grouped"
   let disagreed := disagreement.assessmentFor groupedLabel
@@ -328,7 +332,7 @@ run_cmd liftTermElabM do
     nodes := #[(displayLeft, accepted), (displayRight, accepted)]
     registered := pending, facts := [], authored := #[], initialIssues := #[] }
   let collisionPlan := Capture.plan collisionRaw
-  match Capture.evaluate collisionPlan {} with
+  match Assessment.evaluate collisionPlan {} with
   | .ok _ => throwError "Capture accepted names that cannot round-trip through public graph JSON"
   | .error issues => ensure (issues.any (·.code == "unsupported-public-label")) "Unsupported public names need a specific capture diagnostic"
   let flat := Name.mkSimple "public.dotted"
@@ -341,18 +345,18 @@ run_cmd liftTermElabM do
     registered := (({} : NameSet).insert flat).insert hierarchical }
   for nodes in #[publicRaw.nodes, publicRaw.nodes.reverse] do
     let publicPlan := Capture.plan { publicRaw with nodes }
-    match Capture.evaluate publicPlan {} with
+    match Assessment.evaluate publicPlan {} with
     | .ok _ => throwError "Capture accepted ambiguous graph/CLI labels"
     | .error issues => ensure (issues.any (·.code == "ambiguous-public-label")) "Public label collisions need a specific capture diagnostic"
   for label in #[flat, hierarchical] do
     let singlePlan := Capture.plan { publicRaw with nodes := #[(label, accepted)] }
-    let single ← obtain (Capture.evaluate singlePlan {})
+    let single ← obtain (Assessment.evaluate singlePlan {})
     ensure (single.registry.nodes.size == 1) "Either public spelling is supported when unambiguous"
   -- Unresolved targets also enter the public graph, and must not alias a node.
   let withUse : Data.NodeInventory := { accepted with uses := #[{
       source := ⟨flat, `blueprintFixtures, `verso, `statement⟩, target := .bare hierarchical }] }
   let targetPlan := Capture.plan { publicRaw with nodes := #[(flat, withUse)] }
-  match Capture.evaluate targetPlan {} with
+  match Assessment.evaluate targetPlan {} with
   | .ok _ => throwError "Unresolved dependency target aliased a public node label"
   | .error issues => ensure (issues.any (·.code == "ambiguous-public-label")) "Missing target alias diagnostic"
   let withGroup (parent : Name) : Data.NodeInventory := { accepted with
@@ -360,10 +364,10 @@ run_cmd liftTermElabM do
   let groupRaw : Capture.Raw := { publicRaw with
     nodes := #[(`firstGroupNode, withGroup flat), (`secondGroupNode, withGroup hierarchical)]
     registered := (({} : NameSet).insert `firstGroupNode).insert `secondGroupNode }
-  match Capture.evaluate (Capture.plan groupRaw) {} with
+  match Assessment.evaluate (Capture.plan groupRaw) {} with
   | .ok _ => throwError "Capture accepted ambiguous parent group labels"
   | .error issues => ensure (issues.any (·.code == "ambiguous-public-label")) "Missing group alias diagnostic"
-  let separateNamespaces ← obtain (Capture.evaluate
+  let separateNamespaces ← obtain (Assessment.evaluate
     (Capture.plan { publicRaw with nodes := #[(flat, withGroup hierarchical)] }) {})
   ensure (separateNamespaces.registry.nodes.size == 1) "Node and group label namespaces must stay independent"
   ensure (toJson displayLeft == toJson displayRight)
@@ -391,7 +395,7 @@ run_cmd liftTermElabM do
   ensure (docLeft.selectedDocumentKey != docRight.selectedDocumentKey)
     "The internal docstring selection keys must retain distinct typed source owners"
   let observed ← obtain (← Capture.observe docPlan)
-  let .error issues := Capture.evaluate docPlan observed
+  let .error issues := Assessment.evaluate docPlan observed
     | throwError "Capture published colliding public realization keys"
   ensure (issues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
     s!"Capture lost the realization-key collision diagnostic: {repr issues}"
@@ -417,7 +421,7 @@ run_cmd liftTermElabM do
   ensure (answers.documents.size == 2 &&
       answers.documents.all (fun answer => answer.result.1.text == "External format witness" && answer.result.2.isEmpty))
     "Both pending formats must come from successful authored document observations"
-  let .error pendingIssues := Capture.evaluate pendingPlan answers
+  let .error pendingIssues := Assessment.evaluate pendingPlan answers
     | throwError "Capture published colliding public keys for pending translation endpoints"
   ensure (pendingIssues.any (·.code == DiagnosticCode.unsupportedPublicRealizationKey))
     s!"Pending endpoint keys escaped wire validation: {repr pendingIssues}"
@@ -477,14 +481,14 @@ run_cmd liftTermElabM do
   let observations ← obtain (← Capture.observe plan (fun path => do
     reads.modify (· + 1)
     IO.FS.readFile path))
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let first := snapshot.registry.document? external
   ensure ((← reads.get) == 1 && first.any (·.text.contains "Theorem toggle_involutive") &&
     first.any (·.format == `rocq) && first.map (·.text) == (snapshot.registry.document? sameFile).map (·.text) &&
     snapshot.sourceDiagnostics.documents.size == 2 &&
     snapshot.sourceDiagnostics.documents.all (·.2.code == "invalid-external-source"))
     "Capture must read the relative external file once and reject Lean and absolute inputs"
-  match Capture.evaluate plan { observations with documents := #[] } with
+  match Assessment.evaluate plan { observations with documents := #[] } with
   | .error issues => ensure (issues.any (·.code == "missing-observation")) "Wrong missing document diagnostic"
   | .ok _ => throwError "Capture evaluated an authored external document without its observation"
 
@@ -509,11 +513,11 @@ run_cmd liftTermElabM do
       project := `blueprintFixtures
       authored := { requirements := sources.map fun source =>
         { key := review source, expected := .review `statementCorrespondence `MockReviewer } } }] }
-  let captureWith (raw : Capture.Raw) (reader : System.FilePath → IO String) : TermElabM Capture.Snapshot := do
+  let captureWith (raw : Capture.Raw) (reader : System.FilePath → IO String) : TermElabM Assessment.Snapshot := do
     let plan := Capture.plan raw
     let observations ← obtain (← Capture.observe plan reader)
-    obtain (Capture.evaluate plan observations)
-  let selectedText (snapshot : Capture.Snapshot) (source : SourceData.SourceSelection) : Option String :=
+    obtain (Assessment.evaluate plan observations)
+  let selectedText (snapshot : Assessment.Snapshot) (source : SourceData.SourceSelection) : Option String :=
     (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
   let real ← captureWith raw IO.FS.readFile
   ensure (real.diagnostics.isEmpty && real.registry.documents.size == sources.size &&
@@ -580,7 +584,7 @@ run_cmd liftTermElabM do
     ⟨(.realization (source.destination.keyFor (source.destination.role.getD .anonymous))), `review⟩
   let captureBuild (node : Data.NodeInventory)
       (reviews : Array Validation.ReviewJudgment := #[])
-      (reviewSelections : Array Validation.ReviewSelection := #[]) : TermElabM Capture.Snapshot := do
+      (reviewSelections : Array Validation.ReviewSelection := #[]) : TermElabM Assessment.Snapshot := do
     let raw : Capture.Raw := {
       nodes := #[(sharedLabel, node)]
       registered := ({} : NameSet).insert sharedLabel
@@ -596,8 +600,8 @@ run_cmd liftTermElabM do
           reviewSelections } }] }
     let plan := Capture.plan raw
     let observations ← obtain (← Capture.observe plan IO.FS.readFile)
-    obtain (Capture.evaluate plan observations)
-  let selectedText (snapshot : Capture.Snapshot) (source : SourceData.SourceSelection) : Option String :=
+    obtain (Assessment.evaluate plan observations)
+  let selectedText (snapshot : Assessment.Snapshot) (source : SourceData.SourceSelection) : Option String :=
     (snapshot.registry.documents.find? (·.key == source.selectedDocumentKey)).map (·.text)
   let snap1 ← captureBuild build1
   let some md1 := build1.sources.find? (·.format == `markdown) | throwError "Missing build 1 md source"
@@ -663,7 +667,7 @@ run_cmd liftTermElabM do
       nodes := raw.nodes.filter (fun (label, _) => labels.any (fun entry => label == Name.mkSimple entry.1)),
       authored := #[] }
     let observations ← obtain (← Capture.observe plan)
-    let snapshot ← obtain (Capture.evaluate plan observations)
+    let snapshot ← obtain (Assessment.evaluate plan observations)
     for (label, moduleName) in labels do
       let view := snapshot.assessmentFor (Name.mkSimple label)
       let issue := snapshot.sourceDiagnostics.nodes.any fun (node, diagnostic) =>
@@ -717,7 +721,7 @@ run_cmd liftTermElabM do
     registered := pending, facts := [], authored := #[], initialIssues := #[] }
   let plan := Capture.plan raw
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let diagnostics (node : Name) := snapshot.sourceDiagnosticsFor node
   let hasUnavailableSource (items : Array Diagnostic) := items.any fun item =>
     item.code == "source-association-unavailable"
@@ -774,7 +778,7 @@ run_cmd liftTermElabM do
     }
     let badPlan := Capture.plan badRaw
     let badObs ← obtain (← Capture.observe badPlan)
-    match Capture.evaluate badPlan badObs with
+    match Assessment.evaluate badPlan badObs with
     | .ok _ => throwError s!"Capture admitted an unroundtrippable document key project {badProject}"
     | .error captureIssues =>
       ensure (captureIssues.any (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
@@ -801,13 +805,13 @@ run_cmd liftTermElabM do
       authored := { requirements := #[{ key := review, expected := .review `statementCorrespondence `MockReviewer }] } }] }
   let plan := Capture.plan raw
   ensure plan.documents.isEmpty "A prose-only realization must not request a source document"
-  let captureWith (reader : System.FilePath → IO String) : TermElabM Capture.Snapshot := do
+  let captureWith (reader : System.FilePath → IO String) : TermElabM Assessment.Snapshot := do
     let observations ← obtain (← Capture.observe plan reader)
-    obtain (Capture.evaluate plan observations)
+    obtain (Assessment.evaluate plan observations)
   let real ← captureWith IO.FS.readFile
   let unreadable ← captureWith fun path => throw (IO.userError s!"injected unreadable source {path}")
   let expectedText ← obtain prose.selectedText
-  let selected (snapshot : Capture.Snapshot) :=
+  let selected (snapshot : Assessment.Snapshot) :=
     snapshot.registry.documents.find? (·.key == prose.selectedDocumentKey)
   ensure (!expectedText.trimAscii.isEmpty && (selected real).map (·.text) == some expectedText &&
     selected unreadable == selected real &&
@@ -837,16 +841,16 @@ run_cmd liftTermElabM do
   let plan := Capture.plan raw
   ensure (plan.documents.isEmpty && plan.documented.isEmpty && !plan.native.isEmpty)
     "The control must request only plain native declarations"
-  let captureWith (reader : System.FilePath → IO String) : TermElabM Capture.Snapshot := do
+  let captureWith (reader : System.FilePath → IO String) : TermElabM Assessment.Snapshot := do
     let observations ← obtain (← Capture.observe plan reader)
-    obtain (Capture.evaluate plan observations)
+    obtain (Assessment.evaluate plan observations)
   let real ← captureWith IO.FS.readFile
   let unreadable ← captureWith fun path => throw (IO.userError s!"injected unreadable source {path}")
-  let checks (snapshot : Capture.Snapshot) := reprStr (snapshot.nativeChecks.map fun checked =>
+  let checks (snapshot : Assessment.Snapshot) := reprStr (snapshot.nativeChecks.map fun checked =>
     (checked.declaration, checked.roles, checked.statement, checked.body, checked.status))
-  let completion (snapshot : Capture.Snapshot) := snapshot.registry.realizations.map fun model =>
+  let completion (snapshot : Assessment.Snapshot) := snapshot.registry.realizations.map fun model =>
     (model.key, (snapshot.registry.resultFor (.realization model.key)).status)
-  let bindings (snapshot : Capture.Snapshot) := snapshot.registry.requirements.map fun requirement =>
+  let bindings (snapshot : Assessment.Snapshot) := snapshot.registry.requirements.map fun requirement =>
     (requirement.key, snapshot.registry.bindingFor requirement.key)
   ensure ((real.registry.resultFor (.realization proofModel)).complete && (real.registry.bindingFor review).isSome &&
     real.registry.documents.isEmpty && real.diagnostics.isEmpty)
@@ -864,7 +868,7 @@ run_cmd liftTermElabM do
   let duplicate := Capture.plan { raw with
     nodes := raw.nodes.push (mirror, mirrorNode), registered := raw.registered.insert mirror }
   let duplicateObservations ← obtain (← Capture.observe duplicate)
-  let duplicateSnapshot ← obtain (Capture.evaluate duplicate duplicateObservations)
+  let duplicateSnapshot ← obtain (Assessment.evaluate duplicate duplicateObservations)
   ensure (duplicate.checks.size == 2 && duplicateObservations.checks.size == 1 &&
     duplicateSnapshot.nativeChecks.size == 1 &&
     (duplicateSnapshot.assessmentFor label).isComplete &&
@@ -888,7 +892,7 @@ run_cmd liftTermElabM do
     registered := ({} : NameSet).insert label, facts := [], authored := #[], initialIssues := #[] }
   let plan := Capture.plan raw
   let observations ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let implementation := (⟨label, `blueprintFixtures, `lean, `implementation⟩ : RealizationKey)
   ensure (observations.native.all (·.result.isOk) && snapshot.diagnostics.isEmpty &&
     (snapshot.registry.resultFor (.realization implementation)).complete)
@@ -905,7 +909,7 @@ run_cmd liftTermElabM do
     let some source := node.sources.find? (·.ownDocstring.isSome) | throwError "Missing compiled docstring"
     let plan := Capture.plan { raw with nodes := #[(label, node)], facts := raw.facts.filter (·.label == label) }
     let observed ← obtain (← Capture.observe plan fun _ => throw (IO.userError "Unexpected source read"))
-    let snapshot ← obtain (Capture.evaluate plan observed)
+    let snapshot ← obtain (Assessment.evaluate plan observed)
     ensure (observed.documents.isEmpty && snapshot.sourceDiagnostics.nodes.isEmpty &&
       (snapshot.registry.document? source.selectedDocumentKey).any (·.text.trimAscii.toString == comment))
       "A fenced definition lost its direct compiled docstring"
@@ -942,9 +946,9 @@ run_cmd liftTermElabM do
     try
       Authoring.configureProject `blueprintFixtures
       Authoring.expectNative `sourceWrapper (Name.mkSimple "capture.complete") expected
-      let snapshot ← obtain (← Capture.capture)
+      let snapshot ← obtain (← Assessment.run)
       ensure ((snapshot.registry.resultForRequirement
-        (key "capture.complete" `RealizationCaptureFixture.complete `expectedProof)).complete)
+        (goalKey "capture.complete")).complete)
         s!"Owned expected proposition lost its exact source association: {expected}"
       let some ranges ← findDeclarationRanges? expected
         | throwError "Missing original expected-proposition ranges"
@@ -956,18 +960,130 @@ run_cmd liftTermElabM do
 run_cmd liftCoreM <| Authoring.configureProject `blueprintFixtures
 run_cmd liftCoreM <| Authoring.expectNative `expectedComplete (Name.mkSimple "capture.complete") `RealizationCaptureFixture.expectedTrue
 
+-- Withdraw only the native attachment. The independent request still names
+-- the same proof role, without adding content or a policy to this node.
+run_cmd liftTermElabM do
+  let label := Name.mkSimple "capture.complete"
+  let target : RealizationKey := ⟨label, `blueprintFixtures, `lean, `proof⟩
+  let goal := goalKey "capture.complete"
+  let raw ← resolvedRaw
+  let some (_, node) := raw.nodes.find? (·.1 == label) | throwError "Missing goal fixture"
+  let raw := { raw with
+    nodes := #[(label, node)]
+    facts := raw.facts.filter (·.label == label)
+    authored := raw.authored.filter fun record => record.nativeGoals.any (·.1 == label) }
+  let absent := { raw with facts := [], nodes := #[(label, { node with
+    nativeAssociations := #[], sources := #[], uses := #[], planning := #[] })] }
+  let plan := Capture.plan absent
+  let observations ← obtain (← Capture.observe plan)
+  let pending ← obtain (Assessment.evaluate plan observations)
+  let r := pending.registry
+  let some request := r.requirement? goal | throwError "Lost the request with its witness"
+  let .proofTarget requested := request.expected | throwError "Expected an independent proof target"
+  -- A proof request names a realization. Any other subject is rejected, never dropped.
+  let elsewhere := { r.contributions with requirements := r.contributions.requirements.map fun c =>
+    if c.value.key == goal then { c with value.key := { goal with subject := .translation ⟨target.origin, `elsewhere⟩ } }
+    else c }
+  match Translations.admit elsewhere with
+  | .error issues =>
+    ensure (issues.any (·.code == DiagnosticCode.invalidRequirement)) "Wrong diagnostic for a misplaced proof request"
+  | .ok _ => throwError "A proof request on a non-realization subject was admitted"
+  ensure (r.realizations.isEmpty && r.evidence.isEmpty && (r.bindingFor goal).isNone &&
+    (r.resultForRequirement goal).status == .pending && pending.diagnostics.isEmpty &&
+    pending.frontier.actions.map (·.action) == #[.createTarget target])
+    "A goal should create work with no plan, policy, content, evidence or missing-source warning"
+  -- Applying policy to the same target must preserve its source and citation
+  -- gates. A second unguarded creation action would incorrectly bypass them.
+  let prose := { target with format := `verso, role := `statement }
+  let doc : DocumentKey := ⟨Context.prose target.origin, "test.verso"⟩
+  let source : Contribution Realization := {
+    value := { key := prose, context := doc.context, body := .materialized #[] #[doc] }
+    provenance := { id := `prose, moduleName := `test } }
+  let policy : TranslationPolicy := {
+    kind := .formalization, sourceOrigin := target.origin, sourceFormat := `verso
+    targetOrigin := target.origin, targetFormat := `lean }
+  let policyInput : Translations.Input := { r.contributions with
+    documents := #[{ value := { key := doc, format := `verso, text := "Claim" }
+                     provenance := { id := `document, moduleName := `test } }]
+    realizations := #[source] }
+  let statementOnly := #[(target.base, #[`statement])]
+  let control ← obtain (Policies.expand { policyInput with
+    baseClassifications := statementOnly, requirements := #[] } #[policy] {})
+  ensure (!(control.destinationRoles.get target.base).proof)
+    "A statement alone must not request a proof"
+  for classifications in #[#[], statementOnly] do
+    let expanded ← obtain (Policies.expand { policyInput with
+      baseClassifications := classifications } #[policy] {})
+    let registry ← obtain (Translations.admit expanded.input)
+    ensure (registry.contributions.baseClassifications == classifications &&
+        (registry.realization? target).isNone)
+      "A proof request must preserve the observed roles and leave the witness absent"
+    let actions (uses : Array Frontier.UseEdge) :=
+      (Frontier.capture registry uses {} expanded.owners expanded.destinationRoles).actions.filter
+        (·.action == .createTarget target)
+    ensure ((actions #[]).map (·.anchors) == #[#[prose]])
+      "An explicit requirement must share the policy creation action"
+    let citation : Frontier.UseEdge := {
+      source := prose, authoredSelector := .bare `other .statement, selectedTargets := #[]
+      edgePurpose := .citation, resolutionOutcome := {}, origin := .manual, intent := .regular
+      defaultVisible := true }
+    ensure (actions #[citation]).isEmpty "A proof request bypassed an unresolved policy citation"
+  let display := (RealizationDisplay.Index.build r pending.specificationNames).node label
+  let #[shown] := display.proofTargets | throwError "A request without a witness must be visible"
+  ensure (display.realizations.isEmpty && shown.ref.key == goal &&
+    shown.specifications == #["RealizationCaptureFixture.expectedTrue"] &&
+    display.explanations.any (fun row => row.kind == "proof-target" && row.start == some shown.ref))
+    "The pending proof must be addressable by goal and specification without a fictitious realization"
+  let decoded ← obtain (fromJson? (α := RealizationDisplay.Node) (toJson display))
+  ensure (decoded == display) "Proof demand changed during round trip"
+  let mismatched := { observations with goals := observations.goals.map fun entry =>
+    { entry with result := .ok { requested with context := Context.forSystem `lean `Other } } }
+  match Assessment.evaluate plan mismatched with
+  | .error issues => ensure (issues.any (·.code == "mismatched-observation")) "Wrong goal ownership diagnostic"
+  | .ok _ => throwError "A request borrowed a checked specification from another project"
+  match Assessment.evaluate plan { observations with goals := #[] } with
+  | .error issues => ensure (issues.any (·.code == "missing-observation")) "Wrong absent goal diagnostic"
+  | .ok _ => throwError "A pending goal still requires validation"
+  let filledPlan := Capture.plan raw
+  let filled ← obtain (Assessment.evaluate filledPlan (← obtain (← Capture.observe filledPlan)))
+  let some bound := filled.registry.requirement? goal | throwError "Changed identity on attachment"
+  let .proof checked _ := bound.expected | throwError "Missing bound proof"
+  ensure (checked == requested && (filled.registry.resultForRequirement goal).complete &&
+    (filled.registry.bindingFor goal).isSome && !filled.frontier.actions.any (·.action == .createTarget target))
+    "The same goal must check its attached witness and retire its creation action"
+  let withdrawn ← obtain (Assessment.evaluate plan observations)
+  ensure (withdrawn.registry.contributions == r.contributions)
+    "Removing a witness must recover the original request without stale evidence"
+  let noDemand := Capture.plan { absent with authored := #[] }
+  let empty ← obtain (Assessment.evaluate noDemand {})
+  ensure (empty.registry.requirements.isEmpty && empty.frontier.actions.isEmpty)
+    "An unrequested address alone cannot introduce work"
+  let #[item] := pending.completionItems | throwError "A missing proof is one obligation"
+  ensure (item.request == .requirement goal && item.result.status == .pending &&
+      pending.completionIndex.byNode[label]? == some ⟨0, 1⟩ &&
+      !pending.completionIndex.progress.blueprint.complete &&
+      filled.completionItems.any (fun i => i.request == item.request && i.result.complete) &&
+      filled.completionIndex.progress.blueprint.complete &&
+      withdrawn.completionItems == pending.completionItems &&
+      !empty.completionIndex.progress.blueprint.assessed)
+    "The goal must keep its identity through attachment and withdrawal without becoming optional"
+  let unknown := Capture.plan { absent with nodes := #[] }
+  match ← Capture.observe unknown with
+  | .error issues => ensure (issues.any (·.code == DiagnosticCode.missingNode)) "Wrong missing node diagnostic"
+  | .ok _ => throwError "A goal must not introduce its own node"
+
 run_cmd liftTermElabM do
   let plan := Capture.plan (← resolvedRaw)
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
-  ensure ((snapshot.registry.resultForRequirement (key "capture.complete" `RealizationCaptureFixture.complete `expectedProof)).complete)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
+  ensure ((snapshot.registry.resultForRequirement (goalKey "capture.complete")).complete)
     "Independently authored expected proposition did not check"
-  let replay ← obtain (Capture.evaluate plan { observations with
+  let replay ← obtain (Assessment.evaluate plan { observations with
     specifications := observations.specifications.reverse, expected := observations.expected.reverse })
   ensure (replay.registry.contributions == snapshot.registry.contributions)
     "Expected-goal table order changed provenance, goal documents or bindings"
   let rejects (code : String) (batch : Capture.Observations) : TermElabM Unit := do
-    match Capture.evaluate plan batch with
+    match Assessment.evaluate plan batch with
     | .ok _ => throwError "Malformed authored observation batch was admitted"
     | .error issues => ensure (issues.any (·.code == code)) s!"Wrong authored batch rejection: {repr issues}"
   rejects "missing-observation" { observations with specifications := #[] }
@@ -986,10 +1102,10 @@ run_cmd liftTermElabM do
     "Native expected-goal check dropped its semantic-context failure"
   let failedSemantics : Capture.Observations := { observations with
     expected := observations.expected.modify 0 fun entry => { entry with result := .ok checkedWithoutContext } }
-  let preserved ← obtain (Capture.evaluate plan failedSemantics)
+  let preserved ← obtain (Assessment.evaluate plan failedSemantics)
   ensure (preserved.diagnostics.contains semanticDiagnostic)
     "Expected-proof semantic-context failure was dropped during capture evaluation"
-  let assertScoped (snapshot : Capture.Snapshot) (diagnostic : Diagnostic) : TermElabM Unit := do
+  let assertScoped (snapshot : Assessment.Snapshot) (diagnostic : Diagnostic) : TermElabM Unit := do
     for (label, belongs) in #[("capture.complete", true), ("capture.admitted", false)] do
       let errors := snapshot.sourceDiagnosticsFor (Name.mkSimple label)
       ensure (errors.contains diagnostic == belongs)
@@ -999,19 +1115,19 @@ run_cmd liftTermElabM do
   -- injected failures, not fabricated successful validation observations.
   let genericDiagnostic := { semanticDiagnostic with subject := "native" }
   let genericFailure := { checkedWithoutContext with semanticDiagnostics := #[genericDiagnostic] }
-  let generic ← obtain (Capture.evaluate plan { observations with
+  let generic ← obtain (Assessment.evaluate plan { observations with
     expected := observations.expected.modify 0 fun entry => { entry with result := .ok genericFailure } })
   assertScoped generic genericDiagnostic
   let nativeFailure := { observations with native := observations.native.map fun entry =>
     if entry.request.name != ``complete then entry else
       { entry with result := entry.result.map fun prepared => { prepared with
         semanticContext := none, statementContext := none, semanticDiagnostics := #[semanticDiagnostic] } } }
-  let native ← obtain (Capture.evaluate plan nativeFailure)
+  let native ← obtain (Assessment.evaluate plan nativeFailure)
   assertScoped native semanticDiagnostic
   rejects "duplicate-observation" { observations with expected := observations.expected.push expected }
   -- An answer to a request this plan does not make is ignored.
   let unrequestedAnswer := { expected with request := { expected.request with expected := `unrequestedExpectation } }
-  let unrequested ← obtain (Capture.evaluate plan
+  let unrequested ← obtain (Assessment.evaluate plan
     { observations with expected := observations.expected.push unrequestedAnswer })
   ensure (unrequested.registry.contributions == snapshot.registry.contributions)
     "An unrequested expected-goal answer changed the snapshot"
@@ -1027,7 +1143,7 @@ run_cmd liftTermElabM do
   let env ← getEnv
   try
     Authoring.expectNative `competingExpectation (Name.mkSimple "capture.complete") `RealizationCaptureFixture.expectedFalse
-    match ← Capture.capture with
+    match ← Assessment.run with
     | .ok _ => throwError "Competing specification was silently overwritten"
     | .error issues => ensure (issues.any (·.code == "semantic-conflict")) s!"Wrong specification rejection: {repr issues}"
   finally setEnv env
@@ -1039,16 +1155,16 @@ run_cmd liftTermElabM do
   let observed ← obtain (← Capture.observe plan (fun _ => do
     reads.modify (· + 1)
     throw (IO.userError "Unexpected source read")))
-  let snapshot ← obtain (Capture.evaluate plan observed)
+  let snapshot ← obtain (Assessment.evaluate plan observed)
   ensure ((← reads.get) == 0 && observed.documents.isEmpty &&
-    (snapshot.registry.resultForRequirement (key "capture.complete" ``complete `expectedProof)).complete)
+    (snapshot.registry.resultForRequirement (goalKey "capture.complete")).complete)
     "A compiled expectation must be checked without opening its specification file"
 
 run_cmd liftTermElabM do
   let env ← getEnv
   try
     Authoring.expectNative `ambiguousWitness (Name.mkSimple "capture.grouped") `RealizationCaptureFixture.expectedTrue
-    match ← Capture.capture with
+    match ← Assessment.run with
     | .ok _ => throwError "Node-level specification silently selected one of multiple declarations"
     | .error issues => ensure (issues.any (·.code == "ambiguous-native-expectation")) "Wrong multi-witness diagnostic"
   finally setEnv env
@@ -1077,11 +1193,11 @@ run_cmd liftTermElabM do
     observed.native.any (·.request == alternateRequest))
     "Sibling control must exercise distinct successful source requests for one declaration"
   let proofKey := key "capture.complete" ``complete
-  let snapshot ← obtain (Capture.evaluate plan observed)
+  let snapshot ← obtain (Assessment.evaluate plan observed)
   ensure (!snapshot.diagnostics.any (·.code == "source-unavailable") &&
     (snapshot.registry.resultForRequirement proofKey).complete)
     "An unreadable recorded owning path blocked a passed native check"
-  let reverseControl ← obtain (Capture.evaluate reversed observed)
+  let reverseControl ← obtain (Assessment.evaluate reversed observed)
   ensure (snapshot.registry.bindingFor proofKey == reverseControl.registry.bindingFor proofKey &&
     (reverseControl.registry.resultForRequirement proofKey).complete)
     "Agreeing source requests changed the proof when reordered"
@@ -1093,8 +1209,8 @@ run_cmd liftTermElabM do
       if answer.request == alternateRequest then
         { answer with result := answer.result.map change }
       else answer }
-    let first ← obtain (Capture.evaluate plan changed)
-    let second ← obtain (Capture.evaluate reversed { changed with native := changed.native.reverse })
+    let first ← obtain (Assessment.evaluate plan changed)
+    let second ← obtain (Assessment.evaluate reversed { changed with native := changed.native.reverse })
     for disputed in #[first, second] do
       let view := disputed.assessmentFor target
       ensure (!view.statementLocallyComplete && view.proof.any (!·.isLocallyComplete) && (disputed.registry.requirement? proofKey).isSome &&
@@ -1126,7 +1242,7 @@ run_cmd liftTermElabM do
   let plan := Capture.plan { (Capture.Raw.ofState state) with
     nodes := #[(target, targetNode), (source, sourceNode)], authored := #[] }
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   for base in bases do
     let some proof := snapshot.registry.realization? (base.keyFor `proof)
       | throwError "Missing custom proof realization"
@@ -1139,7 +1255,7 @@ run_cmd liftTermElabM do
     (snapshot.registry.localResult proof).complete && !(snapshot.registry.resultForRequirement proof).complete)
     "An unqualified dependency must never select a competing origin"
   for base in bases do
-    let selected ← obtain (Capture.selectNativeTarget snapshot.registry.contributions
+    let selected ← obtain (Elaboration.selectNativeTarget snapshot.registry.contributions
       (snapshot.nativeChecks.foldl (fun out check => out.insert check.declaration check)
         ({} : Std.HashMap ObjectKey NativeLean.CheckedDeclaration)) base .complete)
     ensure (selected.size == 1 && selected.all (fun contract => contract.subject.realization? == some (base.keyFor `proof)))
@@ -1151,20 +1267,20 @@ run_cmd liftTermElabM do
   try
     let nativeProof := key "capture.dependent" ``dependent
     let selection := { nativeProof with name := `proof.dependencySelection }
-    let baseline ← obtain (← Capture.capture)
+    let baseline ← obtain (← Assessment.run)
     let some contract := baseline.registry.requirement? selection
       | throwError "Missing generated dependency-selection gate"
     ensure (contract.expected == .check dependencySelectionValidator)
       "Expected a generated selection check"
     Authoring.stage `dependencyGateCollision { requirements := #[contract] }
-    let rejectsCollision (result : Except (Array Diagnostic) Capture.Snapshot) : TermElabM Unit := do
+    let rejectsCollision (result : Except (Array Diagnostic) Assessment.Snapshot) : TermElabM Unit := do
       let .error issues := result
         | throwError "An authored duplicate took ownership of a generated dependency gate"
       ensure (issues.any fun issue =>
         issue.code == "semantic-conflict" && issue.subject == (toJson selection).compress &&
         issue.provenance.size == 2 && issue.provenance.any (·.generated) && issue.provenance.any (! ·.generated))
         s!"Expected a collision naming both producers, got {repr issues}"
-    rejectsCollision (← Capture.capture)
+    rejectsCollision (← Assessment.run)
     let raw ← resolvedRaw
     let forged := raw.authored.map fun record =>
       if record.authored.requirements.contains contract then
@@ -1174,7 +1290,7 @@ run_cmd liftTermElabM do
       "A persisted authoring record cannot mark itself generated"
     let plan := Capture.plan { raw with authored := forged }
     let observations ← obtain (← Capture.observe plan)
-    rejectsCollision (Capture.evaluate plan observations)
+    rejectsCollision (Assessment.evaluate plan observations)
   finally setEnv env
 
 -- A Lean source may only contribute a recognized native role.
@@ -1203,7 +1319,7 @@ run_cmd liftTermElabM do
       code := DiagnosticCode.missingDeclaration
       subject := request.name.toString
       message := "Unresolved attachment" } } }
-  rejectsUnknownRole (Capture.evaluate plan replay)
+  rejectsUnknownRole (Assessment.evaluate plan replay)
 
 -- A proposition definition genuinely has one statement contract.
 @[blueprint "capture.propositionOnly"]
@@ -1223,10 +1339,15 @@ run_cmd liftTermElabM do
       Authoring.stage `borrowedProofOwner {
         realizations := #[{ key := { realization with role }, context, body := .materialized #[{ object := witness }] #[] }] }
       Authoring.expectNative `borrowedExpectedProof node `RealizationCaptureFixture.expectedTrue
-      match ← Capture.capture with
-      | .ok _ => throwError "An authored realization supplied another node's native expected proof"
+      match ← Assessment.run with
+      | .ok snapshot =>
+        let goal := goalKey "capture.propositionOnly"
+        ensure (role == `account && (snapshot.registry.resultForRequirement goal).status == .pending &&
+          (snapshot.registry.bindingFor goal).isNone)
+          "An unrelated account cannot discharge the requested proof"
       | .error issues =>
-        ensure (issues.any (·.code == "ambiguous-native-expectation")) s!"Wrong owner rejection: {repr issues}"
+        ensure (role == `proof && issues.any (·.code == "ambiguous-native-expectation"))
+          s!"Wrong owner rejection: {repr issues}"
   finally setEnv env
 
 -- A checked sibling cannot certify an absent member on either placement or
@@ -1248,7 +1369,7 @@ run_cmd liftTermElabM do
             { association with placement, reference := { association.reference with canonical := absentName } }
           else association
         return { state with inventory := state.inventory.insert target { node with nativeAssociations := associations } }
-      let snapshot ← obtain (← Capture.capture)
+      let snapshot ← obtain (← Assessment.run)
       let missingRole := (⟨target, `blueprintFixtures, `lean, placement⟩ : RealizationKey)
       let missingResult := snapshot.registry.resultFor (.declaration missingRole absent)
       ensure (missingResult.status == .blocked && missingResult.diagnostics.any (·.code == "missing-declaration") &&
@@ -1299,7 +1420,7 @@ run_cmd liftTermElabM do
     Environment.modify fun state => { state with importedConflicts := #[{
       kind := .node, label := `rejectedImportedNode, reasons := #["explicit negative import control"] }] }
     let before := Environment.informalExt.getState (← getEnv)
-    match ← Capture.capture with
+    match ← Assessment.run with
     | .ok _ => throwError "Import rejection produced a partial registry"
     | .error issues => ensure (issues.any (·.code == "imported-conflict")) "Lost import rejection"
     ensure (reprStr before == reprStr (Environment.informalExt.getState (← getEnv))) "Rejected capture mutated its input"
@@ -1313,12 +1434,12 @@ theorem wrongExpected : True := True.intro
 run_cmd liftCoreM <| Authoring.expectNative `wrongExpectedGoal (Name.mkSimple "capture.wrongExpected") `RealizationCaptureFixture.expectedFalse
 
 run_cmd liftTermElabM do
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let assessment := snapshot.assessmentFor (Name.mkSimple "capture.wrongExpected")
   ensure (assessment.statement == some .complete && assessment.proof == some .unfinished)
     "A failing expectation on the proof realization must be reflected in the proof standing"
   ensure (!(snapshot.registry.resultForRequirement
-    (key "capture.wrongExpected" `RealizationCaptureFixture.wrongExpected `expectedProof)).complete)
+    (goalKey "capture.wrongExpected")).complete)
     "Wrong expected proposition acquired a completed proof"
 
 -- The actual observation scope restores all three kinds of elaborator state
@@ -1421,7 +1542,7 @@ run_cmd liftTermElabM do
   let state ← Environment.resolvedState
   let plan := Capture.plan (Capture.Raw.ofState state)
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   let stageMap := snapshot.frontier.actionableStageMap
 
   let mixedLabel := Name.mkSimple "capture.statementWithMissingProof"
@@ -1494,7 +1615,7 @@ run_cmd liftTermElabM do
 attribute [blueprint "capture.resolvedLater"] declaredLater
 
 run_cmd liftTermElabM do
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let missing := Name.mkSimple "capture.forwardNative"
   let resolved := Name.mkSimple "capture.resolvedLater"
   let state ← Environment.resolvedState
@@ -1512,7 +1633,7 @@ run_cmd liftTermElabM do
 -- A shared declaration's genuine check still needs evidence at each label.
 run_cmd liftTermElabM do
   let state ← Environment.resolvedState
-  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+  let raw := Capture.Raw.ofState state
   let passed := Name.mkSimple "capture.complete"
   let incomplete := Name.mkSimple "capture.admitted"
   let disagreed := Name.mkSimple "capture.disagreed"
@@ -1533,7 +1654,7 @@ run_cmd liftTermElabM do
   let changed := { observations with native := observations.native.map fun answer =>
     if !(alternateRequests.contains answer.request) then answer else
       { answer with result := answer.result.map fun prepared => { prepared with roles := #[`statement] } } }
-  let snapshot ← obtain (Capture.evaluate plan changed)
+  let snapshot ← obtain (Assessment.evaluate plan changed)
   ensure ((snapshot.sourceDiagnostics.nodes.filter fun (label, issue) =>
       label == disagreed && issue.code == "native-role-disagreement").size == 2 &&
     !(snapshot.assessmentFor disagreed).statementLocallyComplete &&
@@ -1557,7 +1678,7 @@ run_cmd liftTermElabM do
 -- Facet panels use the selected realization even when a label and object are shared.
 run_cmd liftTermElabM do
   let state ← Environment.resolvedState
-  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+  let raw := Capture.Raw.ofState state
   let label := Name.mkSimple "storage.native"
   let some registered := state.inventory.get? label | throwError "Missing imported plain native fixture"
   let #[original] := registered.nativeAssociations | throwError "Expected one native attachment"
@@ -1575,7 +1696,7 @@ run_cmd liftTermElabM do
   let changed := { observations with native := observations.native.map fun answer =>
     if answer.request != alternateRequest then answer else
       { answer with result := answer.result.map fun prepared => { prepared with roles := #[`statement] } } }
-  let snapshot ← obtain (Capture.evaluate plan changed)
+  let snapshot ← obtain (Assessment.evaluate plan changed)
   let name := original.reference.canonical
   let object : ObjectKey := ⟨original.context, name.toString⟩
   let accepted : RequirementKey := ⟨.declaration (original.realization.keyFor `implementation) object, `implementation⟩
@@ -1594,15 +1715,15 @@ run_cmd liftTermElabM do
 run_cmd liftTermElabM do
   let flat := Name.mkSimple "foo.bar»"
   let nested := Name.str (Name.mkSimple "foo") "bar»"
-  let edge : Capture.SelectedUse := {
+  let edge : Assessment.SelectedUse := {
     use := { source := ⟨`using, `blueprintFixtures, `lean, `proof⟩, target := .bare `target .complete }
     sourceContext := Context.forSystem `lean `blueprintFixtures }
-  let withKey (name : Name) : Capture.SelectedUse :=
+  let withKey (name : Name) : Assessment.SelectedUse :=
     { edge with requirements := #[⟨.realization ⟨`target, `blueprintFixtures, `lean, `proof⟩, name⟩] }
   ensure (toJson flat == toJson nested && flat != nested) "Control requires colliding display names"
   ensure ((withKey flat).bindingData != (withKey nested).bindingData)
     "Selected requirement identities must preserve typed names"
-  let unresolved (code subject message : String) : Capture.SelectedUse :=
+  let unresolved (code subject message : String) : Assessment.SelectedUse :=
     { edge with diagnostic := some { code, subject, message } }
   ensure ((unresolved DiagnosticCode.missingNode "target" "first wording").bindingData ==
       (unresolved DiagnosticCode.missingNode "Target Display" "reworded diagnostic").bindingData)
@@ -1640,7 +1761,7 @@ run_cmd liftTermElabM do
   let plan := Capture.plan { raw with
     nodes := raw.nodes.filter (fun (label, _) => cases.any (·.1 == label)), authored := #[] }
   let observations ← obtain (← Capture.observe plan)
-  let snapshot ← obtain (Capture.evaluate plan observations)
+  let snapshot ← obtain (Assessment.evaluate plan observations)
   for (label, declaration, unsupported) in cases do
     let rejected := snapshot.sourceDiagnostics.nodes.any fun (owner, diagnostic) =>
       owner == label && diagnostic.subject == declaration.toString &&
@@ -1678,10 +1799,10 @@ run_cmd liftTermElabM do
     let top := Name.mkSimple "capture.chainTop"
     let middleProof := key "capture.chainMiddle" ``chainMiddle
     let topProof := key "capture.chainTop" ``chainTop
-    let baseline ← obtain (← Capture.capture)
+    let baseline ← obtain (← Assessment.run)
     let some middleContract := baseline.registry.requirement? middleProof
       | throwError "Missing generated proof contract for middle theorem"
-    let topSelectedMiddle (snapshot : Capture.Snapshot) : Bool :=
+    let topSelectedMiddle (snapshot : Assessment.Snapshot) : Bool :=
       match snapshot.uses.find? fun use =>
           use.source == top && use.axis == `proof && use.reference.label == middle with
       | some use => match use.selected with
@@ -1695,7 +1816,7 @@ run_cmd liftTermElabM do
       topSelectedMiddle baseline)
       "Three-theorem chain baseline must select middle proof and complete"
     Authoring.stage `authoredMiddleProofCopy { requirements := #[middleContract] }
-    let staged ← obtain (← Capture.capture)
+    let staged ← obtain (← Assessment.run)
     ensure (staged.registry.requirement? middleProof == some middleContract &&
       (staged.assessmentFor middle).isComplete &&
       (staged.assessmentFor top).isComplete &&
@@ -1733,13 +1854,13 @@ run_cmd liftTermElabM do
   let checks : Std.HashMap ObjectKey NativeLean.CheckedDeclaration :=
     ({} : Std.HashMap ObjectKey NativeLean.CheckedDeclaration).insert object checked
   for axis in #[`statement, `proof] do
-    match Capture.selectNativeTarget (mkInput .implementation) checks realization.base (if axis == `proof then .complete else .statement) with
+    match Elaboration.selectNativeTarget (mkInput .implementation) checks realization.base (if axis == `proof then .complete else .statement) with
     | .ok keys =>
       ensure (keys == #[implKey])
         s!"Valid implementation projection must select the implementation contract on {axis}"
     | .error issue =>
       throwError "Valid implementation projection rejected on {axis}: {repr issue}"
-    match Capture.selectNativeTarget (mkInput .statement) checks realization.base (if axis == `proof then .complete else .statement) with
+    match Elaboration.selectNativeTarget (mkInput .statement) checks realization.base (if axis == `proof then .complete else .statement) with
     | .ok keys =>
       throwError "Malformed statement projection on implementation realization was accepted on {axis}: {repr keys}"
     | .error issue =>
@@ -1760,7 +1881,7 @@ run_cmd liftTermElabM do
   let plan (sources : Array SourceData.SourceSelection) :=
     Capture.plan { raw with nodes := #[(label, { node with sources })], authored := #[] }
   let recipe := plan #[statement, proof]
-  let snapshot ← obtain (Capture.evaluate recipe (← obtain (← Capture.observe recipe)))
+  let snapshot ← obtain (Assessment.evaluate recipe (← obtain (← Capture.observe recipe)))
   let statementKey := statement.destination.keyFor `statement
   let proofKey := proof.destination.keyFor `proof
   ensure (statementKey.origin == proofKey.origin && statementKey.format != proofKey.format &&
@@ -1769,7 +1890,7 @@ run_cmd liftTermElabM do
     "The sources at the same origin must stay separated by format"
   let secondProof := { proof with payload := .prose { sourceText := some "More proof prose." } }
   let combined := plan #[statement, proof, secondProof]
-  let combinedSnapshot ← obtain (Capture.evaluate combined (← obtain (← Capture.observe combined)))
+  let combinedSnapshot ← obtain (Assessment.evaluate combined (← obtain (← Capture.observe combined)))
   ensure ((combinedSnapshot.registry.realization? proofKey).any fun model =>
     model.documents.size == 2)
     "Sources of a role with the same origin must compose"
@@ -1789,7 +1910,7 @@ run_cmd liftTermElabM do
     nodes := #[(label, { sources := #[source], uses := #[use] })]
     registered := ({} : NameSet).insert label
     facts := [], authored := #[], initialIssues := #[] }
-  let snapshot ← obtain (Capture.evaluate (Capture.plan raw) {})
+  let snapshot ← obtain (Assessment.evaluate (Capture.plan raw) {})
   ensure ((snapshot.registry.realization? (base.keyFor `implementation)).any (·.context == context) &&
     snapshot.uses.size == 1 && snapshot.uses.all (fun edge => edge.context == some context &&
       edge.selected.isOk == false))
@@ -1832,7 +1953,7 @@ run_cmd liftTermElabM do
     source := ⟨label, `QueueB, `lean, `statement⟩
     target := .reachedBase ⟨Name.mkSimple "capture-mixed-origin-missing", `QueueB, `lean⟩ .complete
   }] } | throwError "could not register mixed-origin dependency"
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let frontier := snapshot.frontier
   let model := (Graph.buildModel snapshot #[label] (actionableStages := frontier.actionableStageMap)).canonicalize
   let some node := model.nodes.find? (·.label == label) | throwError "missing mixed-origin graph node"
@@ -1859,12 +1980,12 @@ run_cmd liftTermElabM do
       Authoring.configureProject `blueprintFixtures
       Verso.VersoBlueprintTests.Blueprint.Support.stageProofCoverageReview node (some requirementName) claimName
       if requirementName == badName || claimName == badName then
-        let .error issues ← Capture.capture
+        let .error issues ← Assessment.run
           | throwError "Capture admitted a quarantined requirement key that cannot round-trip"
         ensure (issues.size == 1 && issues.all (·.code == DiagnosticCode.unsupportedPublicFrontierKey))
           s!"Expected the public-key diagnostic from capture, got {repr issues}"
       else
-        let snapshot ← obtain (← Capture.capture)
+        let snapshot ← obtain (← Assessment.run)
         let proof : RealizationKey := ⟨node, `blueprintFixtures, `lean, `proof⟩
         let live : RequirementKey := ⟨.realization proof, `selectedReview⟩
         let result := snapshot.registry.resultForRequirement live

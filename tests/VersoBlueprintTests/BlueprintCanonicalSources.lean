@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Data
 import VersoBlueprint.SourceData
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Realizations.NativeSource
 import VersoBlueprintTests.BlueprintRealizationAdapter.Provider
 
@@ -209,7 +209,7 @@ private def proofModel : Realization := {
     sources.foldlM (init := {}) fun state source =>
       (state.addNode node `Concept { introduces := true, sources := #[source] } []).map (·.1)
   let capture (state : Environment.State) :=
-    Capture.evaluate (Capture.plan (Capture.Raw.ofState state)) {}
+    Assessment.evaluate (Capture.plan (Capture.Raw.ofState state)) {}
   for order in #[#[canonical, first, alt], #[first, canonical, alt],
       #[first, alt, canonical], #[alt, first, canonical]] do
     let state ← IO.ofExcept ((registerSequentially order).mapError reprStr)

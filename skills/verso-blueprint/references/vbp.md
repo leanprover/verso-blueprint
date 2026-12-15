@@ -18,11 +18,12 @@ Query selectors:
 
 ```text
 selectors
-labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]
+labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]
 node <label>
 node-compact <label>
 status <label>
 frontier <label> [--full]
+outstanding [--offset <n>] [--limit <n>]
 realizations <label>
 why-not-complete <label>
 uses <label>
@@ -93,14 +94,15 @@ generated data also prints an error to stderr and exits nonzero.
 All query commands print compact JSON for agent consumption. The JSON shape is fully unstable today; do not treat it as a compatibility contract. Top-level query objects include `"apiStability":"unstable"`. Query arguments are validated before generated data is read, so unknown or malformed selectors do not require a built site. Query reads the semantic manifest only for valid selectors; use `check` when you need to validate the rendered HTML cache as well.
 
 - `selectors`: query selector forms supported by this `vbp` binary. This selector does not require generated Blueprint data.
-- `labels [--state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: compact node summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Multi-node list queries (`labels`, `work-queue`, default `prose-backlog`, `metadata`, `search`, `code`) emit compact node summary fields (`label`, `title`, optional `kind`, non-default `facet`, distinct `authoredLabel`, and populated triage fields only, omitting null/empty triage fields, `key`, `href`, and `leanCodePreviewKeys`; inspect a single node with `node <label>` or `node-compact <label>`). Optional filters combine as logical AND and are validated before reading the manifest:
-  - `--state <state>`: one of `complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`.
+- `labels [--completion <state>] [--native-state <state>] [--owner <owner>] [--tag <tag>] [--kind <kind>]`: compact node summaries for included Blueprint nodes in `manifest.nodes` (including statement blocks, external-markup statements, proof-only nodes, and bodyless nodes). Multi-node list queries (`labels`, `work-queue`, default `prose-backlog`, `metadata`, `search`, `code`) emit compact node summary fields (`label`, `title`, optional `kind`, non-default `facet`, distinct `authoredLabel`, and populated triage fields only, omitting null/empty triage fields, `key`, `href`, and `leanCodePreviewKeys`; inspect a single node with `node <label>` or `node-compact <label>`). Optional filters combine as logical AND and are validated before reading the manifest:
+  - `--completion <state>` selects requested work. Choose `complete`, `incomplete`, `unassessed` or `uncaptured`.
+  - `--native-state <state>` selects one of `complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`.
   - `--owner <owner>`: exact match against `ownerDisplayName` or authored `owner` label.
   - `--tag <tag>`: exact tag match (may be repeated to require multiple tags).
   - `--kind <kind>`: one of `definition`, `proposition`, `lemma`, `theorem`, `corollary`, `unknown` (case-insensitive).
 - `node <label>`: one complete node entry with title, kind, href, parent/group, owner/tags/priority/effort/PR/issue links, statement/proof uses, reverse uses, group data, and Lean preview keys (or bodyless occurrence metadata when no preview resource exists).
 - `node-compact <label>`: compact node record retaining authored identity, metadata/links, source location, statement/proof uses, reverse-use labels, canonical declarations/ranges (without rendered HTML payloads), and compact captured status (including independent `proseCorrespondence`), while omitting sibling group expansion and full `codeData` blobs.
-- `status <label>`: the generated capture's native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, nullable role standings under `standing`, `axiomLike`, graph statuses, `actionableStage`, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
+- `status <label>`: requested work, native checks and node-scoped diagnostics. Returns `asOf: "captured-build"` or `"uncaptured"`, `validation` (including `captured`, nullable role standings under `standing`, `axiomLike`, graph statuses, `actionableStage`, `sourceDiagnostics`, and `externalDeclarationChecks`), and display-only `sourceDeclarationSnapshots`. For per-realization and link requirement results, use `realizations <label>` or `why-not-complete <label>`.
 - `frontier <label> [--full]`: follows exact realization citations, policy relations, and
   validation requirements from a node. Read `target` for captured status and
   independent `proseCorrespondence` for prose and docstring realizations.
@@ -112,7 +114,8 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   `create-target`, `finish-native`, and `review-correspondence`.
   By default, `frontier` returns the open frontier in compact form: the walk still traverses all reachable prerequisites internally so `nextActions`, `unresolvedPrerequisites`, and `cycles` stay exact, while settled/completed ancestor realizations and completed relations are omitted and summarized in `counts.omittedCompletedAncestors` and `counts.omittedCompletedRelations`. Emitted `dependencies` record compact `[origin, format, role]` `realization` tuples, `depth`, `via` vertex tuples, and `edgePurpose` (omitting default `rendered: true` and `planned: false`); `relations` emit open relations without internal keys, null/false defaults, or empty evidence arrays; `unresolvedPrerequisites` record origins, diagnostics, and compact `[node, origin, format, role]` `outstanding` tuples without repeating the dependency tree `path`; `nextActions` and `cycles` `path` steps carry compact `to` vertex tuples and `edgePurpose` fields (collapsing runs of `>= 2` settled intermediate steps into `skippedCompleted`), and `target.assessment.proseCorrespondence` summarizes completed root links in `omittedCompletedTranslations` / `omittedCompletedOtherTranslations`. Pass `--full` to include the complete transitive cone (all completed ancestors, root links, and relations) with full typed `PathStep` (`source`, `target`, `edgePurpose`), `UseEdge` `selection`, and full relation records (`RealizationDisplay.Link` for rendered relations, and `RelationIncidence` with `key`, `kind`, `source`, `target`, `standing` for off-site relations without a display row; use `--` before labels starting with `--`).
 - `realizations <label>`: the node's realizations in each language, the links relating them with their claims, and each requirement's result, reasons and evidence (review outcomes, the axioms a checked proof relies on).
-- `why-not-complete <label>`: for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.
+- `outstanding [--offset <n>] [--limit <n>]` lists unfinished requests for the whole blueprint, including work outside site pages. Follow `nextOffset` until null (default page size 50). Use `kind` and `key` together for identity. A missing `node` means project-only work. Read `codes` and `blockedBy` when present. A single repair may resolve several requests.
+- `why-not-complete <label>` includes the node's full `outstanding` subset and returns `tags` and a brief `validation` with the same node progress as `status`. Optional facets can have explanations even on a complete node. Read `explanations` for each realization or link of the node that is not complete, the open requirements, where the chains of what they wait on end (possibly on other nodes), and `start`, the requirement to act on first.
 - `uses <label>`: statement/proof dependencies and resolved related entries for one label.
 - `used-by <label>`: reverse dependencies for one label.
 - `group <label>`: group metadata and sibling entries for one label, when present.
@@ -121,11 +124,13 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
   `nextStep` is `statement`, `implementation`, or `proof`, in that priority order.
   Each entry also includes `statementStatus` and `proofStatus`. The queue is
   available with or without a graph block. Use `prose-backlog` (or
-  `prose-backlog --ready-only`) for prose-only nodes and `frontier <label>` for
+  `prose-backlog --ready-only`) for Lean targets awaiting creation and `frontier <label>` for
   blocked prerequisites. Missing or unusable external declarations appear in
   `diagnostics`.
-- `prose-backlog [--ready-only] [--full]`: included nodes with policy-driven
-  formalization candidates. By default, each entry uses compact node summary
+- `prose-backlog [--ready-only] [--full]`: included nodes with Lean targets
+  requested explicitly or through policy. Only dispatch a target with
+  `readyToCreate` set to true in compact or full output. A ready node can
+  also have blocked targets. By default, each entry uses compact node summary
   fields and lists `targetCandidates` with compact `[node, origin, format, role]`
   `target` tuples (matching `outstanding` tuples directly, including for
   punctuated labels) and citation counts (`pendingCount`, `unassessedCount`, and
@@ -145,7 +150,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `diagnostics [--full]`: single-call site-wide inventory of captured dependency selection
   failures (`failedSelections`) and source/provider diagnostics
   (`sourceDiagnostics` — covering captured nodes, site-level diagnostics such as
-  policy quarantine with `label`/`authoredLabel`/`sourceState`/`sourceLocation`
+  policy quarantine with `label`/`authoredLabel`/`sourceNativeState`/`sourceLocation`
   set to `null`, and unattached source-document diagnostics which also carry
   their `document` key `{context, path}`), along with `capturedNodeCount`,
   `uncapturedNodeCount`, `failedSelectionCount`, `failedNativeSelectionCount`,
@@ -160,7 +165,7 @@ All query commands print compact JSON for agent consumption. The JSON shape is f
 - `metadata`: included nodes with owner, tags, priority, or effort metadata.
 - `search <text>`: included nodes whose label, title, owner, tag, or parent title contains the text, case-insensitively.
 - `code <decl>`: statement-level entries with Lean preview keys or code data containing the declaration text.
-- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog.readyCount`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-realization`, `planned-realization`, or `missing-node`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
+- `stats`: site-wide census of distinct included node labels, including `statements`, `capturedNodeCount`, `uncapturedNodeCount`, `actionableCount` (matching `work-queue`), `proseOnlyCount` and `readyProseCount` (matching `prose-backlog.readyCount`), `unresolvedReferenceCount` (matching `prose-backlog.unresolvedReferenceCount`), `failedSelectionCount` (total captured dependency selections with an error across included nodes, including non-native/prose and hidden selections), `failedNativeSelectionCount` (subset selected by ordinary native Lean realizations), `failedSelectionsByCode` (counts by selection diagnostic code such as `missing-realization`, `planned-realization`, or `missing-node`), `sourceDiagnosticCount` (matching `diagnostics.sourceDiagnosticCount`), `byCompletionState` (requested work), `byNativeState` (`complete`, `locally-complete-blocked`, `native-actionable`, `native-blocked`, `prose-only`, `uncaptured`), `byKind`, `byOwner`, and `byTag`. The separate `completion` totals include the entire admitted blueprint, even work outside the site. Prefer `stats` over sweeping `node-compact` across every label when summarizing site progress; check `failedSelectionCount`, `failedNativeSelectionCount`, and `sourceDiagnosticCount` alongside `actionableCount` and `unresolvedReferenceCount`, and drill into them with `diagnostics` because on-site cross-package selection failures, hidden/non-visible selection failures, and source diagnostics do not appear in `work-queue` or off-site `unresolvedReferenceCount`.
 
 If generated data is missing, run `lake exe vbp build` first. If a label is unknown, `query` returns JSON with `"error":"unknown-label"`.
 
@@ -174,6 +179,8 @@ consistency and cannot establish freshness.
 
 After checking `validation.captured: true`, read these fields under `validation`:
 
+- `validation.completionState` reports completion of requested work. `validation.completion` gives satisfied and total counts. A zero total is unassessed. Null counts mean no captured completion.
+- `validation.nativeState` reports native progress independently. A completed statement can still have a pending proof request.
 - `validation.standing.statement`, `validation.standing.implementation`, and
   `validation.standing.proof` carry the ordinary Lean standings by role.
   A null slot indicates an absent role. `waiting` indicates locally complete

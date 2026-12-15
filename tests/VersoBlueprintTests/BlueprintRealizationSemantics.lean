@@ -24,7 +24,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 
 run_cmd liftTermElabM do
   let mode := (← IO.getEnv "VBP_SEMANTIC_REVIEW_MODE").getD "smoke"
-  let r ← obtain ((← Realizations.Capture.capture).map (·.registry))
+  let r ← obtain ((← Realizations.Assessment.run).map (·.registry))
   ensure ((r.resultForRequirement proofKey).complete == (mode != "proof-hole") &&
     !(r.resultFor (.translation correspondence)).complete)
     "Actual native validity and unreviewed correspondence must remain separate"

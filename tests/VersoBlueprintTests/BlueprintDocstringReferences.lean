@@ -173,7 +173,7 @@ run_cmd liftTermElabM do
   let some fallback ← Informal.Environment.getNodeInventory? (Name.mkSimple "attr.doc.markdownFallback")
     | throwError "Unsupported Markdown prevented native registration"
   let some source := fallback.ownDocstringStatement? | throwError "Missing Markdown fallback reference"
-  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture failed"
+  let .ok snapshot ← Informal.Realizations.Assessment.run | throwError "Capture failed"
   let some body := snapshot.verifiedDocstringBlocks? source.selectedDocumentKey
     | throwError "Missing prepared Markdown fallback"
   let #[.para before, .para #[.text separator], .para after] := body.blocks
@@ -205,7 +205,7 @@ run_cmd liftTermElabM do
   let expected : Informal.Data.UseRef := { label := target, intent := .technical }
   let some adoptedNode ← Informal.Environment.getNodeInventory? adopted
     | throwError "Missing adopted docstring node"
-  let .ok snapshot ← Informal.Realizations.Capture.capture
+  let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Could not capture the adopted docstring and its dependencies"
   let #[use] := snapshot.uses.filter (·.source == adopted)
     | throwError "Expected one dependency from the adopted docstring"
@@ -247,7 +247,7 @@ run_cmd liftTermElabM do
   try
     modifyEnv fun env =>
       Lean.versoDocStringExt.insert env ``driftedDocstring replacement (allowOverwrite := true)
-    let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture failed after docstring replacement"
+    let .ok snapshot ← Informal.Realizations.Assessment.run | throwError "Capture failed after docstring replacement"
     let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing drifted registration"
     let some selection := node.ownDocstringStatement? | throwError "Missing registered docstring reference"
     let key := selection.selectedDocumentKey
@@ -284,7 +284,7 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "attr.doc.ambiguous"
   let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing ambiguous registration"
   let some selection := node.ownDocstringStatement? | throwError "The attribute discarded its ambiguous docstring"
-  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the ambiguous registration"
+  let .ok snapshot ← Informal.Realizations.Assessment.run | throwError "Capture rejected the ambiguous registration"
   unless selection.format == `versodocstring && selection.ownDocstring.any (·.directUses.isEmpty) &&
       (snapshot.verifiedDocstringBlocks? selection.selectedDocumentKey).isNone &&
       snapshot.sourceDiagnostics.nodes.any (fun (owner, issue) =>
@@ -324,7 +324,7 @@ run_cmd liftTermElabM do
       first.request.context == second.request.context &&
       conversions.size == 1 && conversions.any (hasSubstr · decl.toString) do
     throwError "Expected two independently verified requests and one conversion in the same project"
-  let .ok snapshot := Informal.Realizations.Capture.evaluate plan observed
+  let .ok snapshot := Informal.Realizations.Assessment.evaluate plan observed
     | throwError "Could not evaluate the shared docstring observations"
   let store := snapshot.renderDocstringBlocks
   unless snapshot.docstringBlocks.size == 2 && store.bodies.size == 1 &&
@@ -362,7 +362,7 @@ run_cmd liftTermElabM do
   let split := Name.mkSimple "attr.doc.splitOverride"
   let docstringTarget := Name.mkSimple "attr.doc.target"
   let explicitTarget := Name.mkSimple "attr.doc.automatic"
-  let .ok snapshot ← Informal.Realizations.Capture.capture | throwError "Capture rejected the authored overrides"
+  let .ok snapshot ← Informal.Realizations.Assessment.run | throwError "Capture rejected the authored overrides"
   let expected : Array Informal.Data.UseRef := #[{ label := explicitTarget }]
   for label in #[combined, split] do
     let some node ← Informal.Environment.getNodeInventory? label | throwError "Missing the authored override {label}"
@@ -391,7 +391,7 @@ The authored statement supplies its own dependency intent.
 
 open Lean.Elab.Command in
 run_cmd liftTermElabM do
-  let .ok snapshot ← Informal.Realizations.Capture.capture
+  let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture rejected agreeing or shadowed adopted dependencies"
   let target := Name.mkSimple "attr.doc.target"
   for (labelText, adopted, intent) in
@@ -416,7 +416,7 @@ open Lean.Elab.Command in
 run_cmd liftTermElabM do
   let label := Name.mkSimple "attr.doc.conflictingIntent"
   let target := Name.mkSimple "attr.doc.target"
-  let .error issues ← Informal.Realizations.Capture.capture
+  let .error issues ← Informal.Realizations.Assessment.run
     | throwError "Capture accepted conflicting equal-authority dependency intents"
   unless issues.any (fun issue =>
       issue.code == Informal.Realizations.DiagnosticCode.conflictingDependencyIntents &&

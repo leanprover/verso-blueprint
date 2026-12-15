@@ -8,7 +8,7 @@ import VersoBlueprint.Commands.Graph
 import VersoBlueprint.Commands.Summary
 import VersoBlueprint.ExternalRefSnapshot
 import VersoBlueprint.Math
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.TraversalIndex
 
 open Lean Verso Doc
@@ -45,11 +45,11 @@ elab "blueprint_render_model%" : term => do
   let externalDeclSnippets ← checkedExternalDeclSnippetStore
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let snapshot ← Realizations.Capture.capture
+  let snapshot ← Realizations.Assessment.run
   let snapshot ← match snapshot with
     | .ok snapshot => pure snapshot
     | .error issues => throwError m!"Cannot capture Blueprint realization state: {repr issues}"
-  let frontier := snapshot.frontier
+  let (completion, frontier) := snapshot.completionWithFrontier
   let actionableStages := frontier.actionableStageMap
   let assessments := snapshot.assessmentMap
   let assessmentFor (label : Name) :=
@@ -58,7 +58,7 @@ elab "blueprint_render_model%" : term => do
     | none => snapshot.assessmentFor label
   let projectOpts ← getOptions
   let root ← workspaceRoot
-  let realizations := RealizationDisplay.Index.build snapshot.registry
+  let realizations := RealizationDisplay.Index.build snapshot.registry snapshot.specificationNames
   let nodes ← (TraversalIndex.Nodes.capture state (some snapshot)
     (fun label => some (assessmentFor label)) realizations.node).mapM fun node => do
       let externalRefs ← liftM <| node.externalRefs.mapM (refreshExternalRefSourceHref projectOpts root)
@@ -81,10 +81,12 @@ elab "blueprint_render_model%" : term => do
             pure acc
           pure { definedDefs, definedTheorems }
         | none => pure node.literateDeclarations
-      pure { node with externalRefs, proofExternalRefs, literateDeclarations }
+      pure { node with externalRefs, proofExternalRefs, literateDeclarations
+                       completion := completion.byNode.get? node.label }
   let graph := Graph.buildModel snapshot (snapshot.registry.nodes.map (·.label))
     (groupTitles := state.groups.toArray) (assessmentFor := assessmentFor) (actionableStages := actionableStages)
-  let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor) (actionableStages := actionableStages)
+  let summary ← Commands.buildSummary snapshot (assessmentFor := assessmentFor)
+    (actionableStages := actionableStages) (completion := completion.progress)
   let projectTexPreludeChunks := Macros.texPreludeChunksOfEnv env
   let model : RenderModel := {
     nodes, graph, summary
@@ -106,6 +108,7 @@ def RenderModel.install (model : RenderModel) (state : TraverseState) : Traverse
     model.projectTexPreludeChunks model.externalDeclSnippets
   let state := TraversalIndex.RenderOverviews.saveData state `graph model.graph
   let state := TraversalIndex.RenderOverviews.saveData state `summary model.summary
+  let state := TraversalIndex.RenderOverviews.saveData state `completion model.summary.completion
   TraversalIndex.RenderOverviews.saveData state `frontier model.frontier
 
 /-- Use Verso's initialization boundary for HTML, TeX, previews, and saved traversal states. -/

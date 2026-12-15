@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintImportedDuplicates.ProviderA
 import VersoBlueprintTests.BlueprintImportedDuplicates.ProviderB
 import VersoBlueprint
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 open Lean
 open Informal
@@ -19,7 +19,7 @@ namespace Verso.VersoBlueprintTests.BlueprintImportedDuplicates.Direct
 -- Conflicting imported author/group metadata rejects the whole public capture;
 -- there is no partial document model from which to render a misleading summary.
 run_cmd liftTermElabM do
-  match ← Capture.capture with
+  match ← Assessment.run with
   | .error diagnostics =>
     unless diagnostics.any (fun diagnostic => diagnostic.code == "imported-conflict" &&
         diagnostic.subject == (Name.mkSimple "dup.imported.group").toString) &&

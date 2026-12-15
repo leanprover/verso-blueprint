@@ -7,7 +7,7 @@ import VersoBlueprintTests.BlueprintExternalDocstring.Consumer
 import VersoBlueprintTests.BlueprintExternalDocstring.ConflictOwner
 import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprint.Realizations.Authoring
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Lib.PreviewSource
 
 open Lean Elab Command Term Verso Verso.Genre Informal Realizations
@@ -46,21 +46,21 @@ private def obtain [Repr ε] (result : Except ε α) : TermElabM α :=
   | .ok value => pure value
   | .error issues => throwError "Unexpected capture rejection: {repr issues}"
 
-private def statementDocuments (snapshot : Capture.Snapshot) (label : Name) (language : Name) :
+private def statementDocuments (snapshot : Assessment.Snapshot) (label : Name) (language : Name) :
     Array Document :=
   snapshot.registry.realizations.flatMap fun model =>
     if model.key.node == label && model.key.role == `statement && model.context == ⟨none, project⟩ then
       (model.documents.filterMap snapshot.registry.document?).filter (·.format == language)
     else #[]
 
-private def hasStatement (snapshot : Capture.Snapshot) (label : Name)
+private def hasStatement (snapshot : Assessment.Snapshot) (label : Name)
     (language : Name := `docstring) (body : String := upstreamBody) : Bool :=
   (statementDocuments snapshot label language).any (·.text.trimAscii.toString == body)
 
-private def hasNoMarkdown (snapshot : Capture.Snapshot) (label : Name) : Bool :=
+private def hasNoMarkdown (snapshot : Assessment.Snapshot) (label : Name) : Bool :=
   (statementDocuments snapshot label `docstring).all (·.text.trimAscii.isEmpty)
 
-private def hasNativeProof (snapshot : Capture.Snapshot) (label : Name) (declaration : Name) : Bool :=
+private def hasNativeProof (snapshot : Assessment.Snapshot) (label : Name) (declaration : Name) : Bool :=
   (snapshot.nativeRealizationsFor label).any fun model =>
     model.context == ⟨some `lean, project⟩ && model.key.role == `proof &&
       model.declarations.any (·.object.native == declaration.toString) &&
@@ -77,7 +77,7 @@ private def adoptionOccurrences (blocks : Array (Verso.Doc.Block Manual)) :
       return .other container (← children.mapM go))
   ((visit (.concat blocks)).run #[]).2
 
-private def ensureAdoptedBody (state : Environment.State) (snapshot : Capture.Snapshot)
+private def ensureAdoptedBody (state : Environment.State) (snapshot : Assessment.Snapshot)
     (nodes : Array RenderNode) (label : Name) (available : Bool) : TermElabM Unit := do
   let some source := (state.inventory.get? label).bind (·.adoptedStatement?)
     | throwError "Missing adoption for {label}"
@@ -96,7 +96,7 @@ private def ensureAdoptedBody (state : Environment.State) (snapshot : Capture.Sn
     (resolved.map (·.blocks.size)).getD 0 == (if available then 1 else 0))
     s!"Unexpected adopted body visibility for {label}"
 
-private def ensurePreviewSelection (label : Name) (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
+private def ensurePreviewSelection (label : Name) (capture : Except (Array Realizations.Diagnostic) Assessment.Snapshot)
     (expected : Option (PreviewCache.Facet × String)) : TermElabM Unit := do
   let env ← getEnv
   let (selection?, snapshot?) := match capture with
@@ -115,7 +115,7 @@ private def ensurePreviewSelection (label : Name) (capture : Except (Array Reali
       ensure (!hasSubstr html marker) s!"Preview for {label} rendered a different body: {html}"
   ensure (!hasSubstr html "A different source marker") s!"Preview for {label} rendered another declaration: {html}"
 
-private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diagnostic) Capture.Snapshot)
+private def ensureNestedPreviewRender (capture : Except (Array Realizations.Diagnostic) Assessment.Snapshot)
     (adopted checked : Bool) : TermElabM Unit := do
   -- Render the original statement and proof occurrences inside a selected
   -- preview, so each must resolve its own presentation facts in traversal.
@@ -145,12 +145,12 @@ run_cmd liftTermElabM do
       { key := adoptedReview label, expected := .review `correspondence `MockReviewer } }
   let env ← getEnv
   let state := Environment.informalExt.getState env
-  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+  let raw := Capture.Raw.ofState state
   let plan := Capture.plan raw
   let capture (plan : Capture.Plan) (readFile : System.FilePath → IO String := IO.FS.readFile) := do
     let observations ← obtain (← Capture.observe plan readFile)
-    obtain (Capture.evaluate plan observations)
-  let valid ← obtain (← Capture.capture)
+    obtain (Assessment.evaluate plan observations)
+  let valid ← obtain (← Assessment.run)
   let validNodes := TraversalIndex.Nodes.capture state (some valid)
   for (label, marker) in #[(one, markdownMarker), (two, markdownMarker),
       (verso, versoMarker), (versoWithProof, versoMarker)] do
@@ -212,7 +212,7 @@ run_cmd liftTermElabM do
   liftM (m := TermElabM) (α := Unit) <| Authoring.stage `adoptedReviewApprovals {
     reviews
     reviewSelections := reviews.map fun review => { requirement := review.requirement, judgment := some review.id } }
-  let reviewed ← obtain (← Capture.capture)
+  let reviewed ← obtain (← Assessment.run)
   for review in reviews do
     let result := reviewed.registry.localResult review.requirement
     ensure ((reviewed.registry.selectedReview review.requirement).toOption == some (some review.id))
@@ -302,10 +302,10 @@ run_cmd liftTermElabM do
       (node.proseView project `verso `statement).any (·.hasBody) &&
       node.adoptedStatement?.isSome)
     "Coexisting directive must retain both verso and docstring realizations with verso owning default display"
-  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+  let raw := Capture.Raw.ofState state
   let plan := Capture.plan { raw with nodes := raw.nodes.filter (·.1 == label), authored := #[] }
   let observations ← obtain (← Capture.observe plan)
-  let valid ← obtain (Capture.evaluate plan observations)
+  let valid ← obtain (Assessment.evaluate plan observations)
   let versoKey := (⟨label, project, `verso, `statement⟩ : Realizations.RealizationKey)
   let docKey := (⟨label, project, `docstring, `statement⟩ : Realizations.RealizationKey)
   ensure ((valid.registry.realization? versoKey).isSome && (valid.registry.realization? docKey).isSome &&
@@ -560,7 +560,7 @@ run_cmd liftTermElabM do
     let proof := named proofLabel `proof
     let some _ ← Environment.contribute proofLabel { sources := #[proof] }
       | throwError "A named proof docstring should register before its concept"
-    let .error standalone ← Capture.capture
+    let .error standalone ← Assessment.run
       | throwError "A standalone named docstring created a public concept"
     ensure (standalone.any (·.code == DiagnosticCode.namedDocstringMissingConcept))
       s!"Wrong standalone named-docstring rejection: {repr standalone}"
@@ -572,7 +572,7 @@ run_cmd liftTermElabM do
       let extState := Environment.informalExt.getState (← getEnv)
       ensure (!extension.introduces && !(Capture.Raw.ofState extState).registered.contains proofLabel)
         "An empty or realization-scoped registration established a concept"
-      let .error issues ← Capture.capture
+      let .error issues ← Assessment.run
         | throwError "A named docstring and a metadata-free extension created a concept"
       ensure (issues.any (·.code == DiagnosticCode.namedDocstringMissingConcept))
         s!"Wrong metadata-free extension rejection: {repr issues}"
@@ -581,7 +581,7 @@ run_cmd liftTermElabM do
       "Attached and named docstrings must have distinct document keys"
     let some _ ← Environment.contribute proofLabel { introduces := true, kind := some .theorem }
       | throwError "Independent concept registration did not compose with the named proof docstring"
-    let completed ← obtain (← Capture.capture)
+    let completed ← obtain (← Assessment.run)
     ensure ((completed.registry.realization? (proof.destination.keyFor `proof)).any
         (fun model => model.key.origin == notes && completed.hiddenUseSources.contains model.key) &&
       (completed.verifiedDocstringBlocks? proof.selectedDocumentKey).isSome)
@@ -591,7 +591,7 @@ run_cmd liftTermElabM do
     let bundledProof := named bundledLabel `proof
     let some _ ← Environment.contribute bundledLabel { introduces := true, kind := some .theorem, sources := #[bundledProof] }
       | throwError "An explicit concept and named proof docstring should register together"
-    let bundled ← obtain (← Capture.capture)
+    let bundled ← obtain (← Assessment.run)
     ensure ((bundled.registry.nodes.any (·.label == bundledLabel)) &&
       (bundled.verifiedDocstringBlocks? bundledProof.selectedDocumentKey).isSome)
       "Capture lost concept evidence bundled with the named proof docstring"
@@ -612,11 +612,11 @@ run_cmd liftTermElabM do
 
     let badProject := { source with destination.realization.origin := `OtherPackage }
     let state := Environment.informalExt.getState (← getEnv)
-    let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+    let raw := Capture.Raw.ofState state
     let plan := Capture.plan { raw with nodes := raw.nodes.map fun (name, node) =>
       if name == one then (name, { node with sources := #[badProject] }) else (name, node) }
     let obs ← obtain (← Capture.observe plan)
-    let badSnap ← obtain (Capture.evaluate plan obs)
+    let badSnap ← obtain (Assessment.evaluate plan obs)
     ensure (badSnap.sourceDiagnostics.nodes.any (fun (label, issue) =>
         label == one && issue.code == DiagnosticCode.docstringSourceProjectMismatch) &&
       (badSnap.verifiedDocstringBlocks? badProject.selectedDocumentKey).isNone)
@@ -632,7 +632,7 @@ run_cmd liftTermElabM do
         | throwError "Could not register the independent concept {label}"
     let some rootInventory ← Environment.contribute root { sources := #[rootSource], uses := #[use] }
       | throwError "Could not register the named statement and its dependency"
-    let snapshot ← obtain (← Capture.capture)
+    let snapshot ← obtain (← Assessment.run)
     let graph := (Graph.buildModel snapshot #[root]).finish "named-uses" {}
     let rendered := RenderNode.ofNode root rootInventory (assessment := some (snapshot.assessmentFor root))
     ensure (snapshot.uses.any (fun edge => edge.source == root && edge.reference.label == target &&
@@ -651,7 +651,7 @@ run_cmd liftTermElabM do
     let some mixedInventory ← Environment.contribute mixedRoles {
       introduces := true, kind := some .theorem, sources := #[namedStatement, authoredProof], uses := #[namedUse] }
       | throwError "Could not register the mixed prose roles"
-    let mixedSnapshot ← obtain (← Capture.capture)
+    let mixedSnapshot ← obtain (← Assessment.run)
     let mixedGraph := (Graph.buildModel mixedSnapshot #[mixedRoles]).finish "mixed-prose-roles" {}
     ensure ((RenderNode.ofNode mixedRoles mixedInventory).statementUses.isEmpty &&
       (Graph.capturedUses mixedSnapshot mixedRoles `statement).isEmpty &&
@@ -680,7 +680,7 @@ run_cmd liftTermElabM do
       let some inventory ← Environment.contributeRecord fact { sources := #[source], uses := #[use] }
         | throwError "Could not register mixed native and named-docstring owners"
       let preCaptureRendered := RenderNode.ofNode mixed inventory (assessment := none)
-      let snapshot ← obtain (← Capture.capture)
+      let snapshot ← obtain (← Assessment.run)
       let graph := (Graph.buildModel snapshot #[mixed]).finish "mixed-owners" {}
       let state := Environment.informalExt.getState (← getEnv)
       let some rendered := (TraversalIndex.Nodes.capture state (some snapshot)).find? (·.label == mixed)
@@ -721,10 +721,10 @@ run_cmd liftTermElabM do
   let label := Name.mkSimple "external.docstring.adoptionRetraversal"
   let key := PreviewCache.statementKey label
   let sources := Environment.informalExt.getState (← getEnv)
-  let captured ← obtain (← Capture.capture)
+  let captured ← obtain (← Assessment.run)
   let some adoption := (sources.inventory.get? label).bind (·.defaultAdoptedStatement?)
     | throwError "Missing the adopted source selection for the re-traversal fixture"
-  let forSnapshot (snapshot : Capture.Snapshot) : RenderModel :=
+  let forSnapshot (snapshot : Assessment.Snapshot) : RenderModel :=
     { nodes := TraversalIndex.Nodes.capture sources (some snapshot)
       docstringBlocks := snapshot.renderDocstringBlocks }
   let verifiedModel := forSnapshot captured
@@ -824,7 +824,7 @@ run_cmd liftTermElabM do
     Syntax.missing
   let some _ ← Environment.contribute labelFirst { sources := #[altStmt, altProof] }
     | throwError "Could not register alternative statement and proof after directives"
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let state := Environment.informalExt.getState (← getEnv)
   for (label, expectedStmt, expectedProof) in #[
       (Name.mkSimple "external.docstring.altBeforeDirective", "Canonical statement body.", "Canonical proof body."),
@@ -897,15 +897,15 @@ run_cmd liftTermElabM do
         let some node := state.inventory.get? label | throwError "Missing the composed docstring fixture"
         let choose (node : Data.NodeInventory) :=
           if first.ownDocstring.isSome then node.ownDocstringStatement? else node.adoptedStatement?
-        let plan := Capture.plan ({ Capture.Raw.ofState state with optionPolicies := some #[] })
+        let plan := Capture.plan (Capture.Raw.ofState state)
         if canonical then
-          let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+          let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))
           ensure ((choose node).any (·.selectedDocumentKey == first.selectedDocumentKey) &&
             sources.all (fun source => (snapshot.verifiedDocstringBlocks? source.selectedDocumentKey).isSome))
             "The canonical docstring must win in either registration order, with both bodies retained"
         else
           let issues := NodeAssembly.defaultProseIssues label node
-          let snapshot ← obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+          let snapshot ← obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))
           let reported := snapshot.sourceDiagnostics.nodes.filterMap fun (owner, issue) =>
             if owner == label && issue.code == DiagnosticCode.ambiguousDefaultProse then some issue else none
           ensure ((choose node).isNone && reported == issues && issues.size == 1 &&
@@ -919,6 +919,6 @@ run_cmd liftTermElabM do
           if first.ownDocstring.isSome then
             let shadowed ← compose (sources.push shadow)
             let shadowedPlan := Capture.plan (Capture.Raw.ofState shadowed)
-            discard <| obtain (Capture.evaluate shadowedPlan (← obtain (← Capture.observe shadowedPlan)))
+            discard <| obtain (Assessment.evaluate shadowedPlan (← obtain (← Capture.observe shadowedPlan)))
 
 end VersoBlueprintTests.BlueprintExternalDocstring

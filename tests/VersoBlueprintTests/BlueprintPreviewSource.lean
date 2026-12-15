@@ -8,7 +8,7 @@ import VersoBlueprintTests.Blueprint.Support
 import VersoBlueprintTests.BlueprintPreviewSource.Provider
 import VersoBlueprint.GraphApi
 import VersoBlueprint.Lib.PreviewSource
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 open Lean
 open Informal
@@ -20,7 +20,7 @@ namespace Verso.VersoBlueprintTests.BlueprintPreviewSource
 -- previews keep their proof fallback, before and after capture.
 #eval show Lean.Elab.Term.TermElabM Unit from do
   let env ← getEnv
-  let .ok snapshot ← Realizations.Capture.capture | throwError "Preview capture failed"
+  let .ok snapshot ← Realizations.Assessment.run | throwError "Preview capture failed"
   let statement := Name.mkSimple "preview.imported"
   let proof := Name.mkSimple "preview.proof_fallback"
   for select in #[fun label facet? => PreviewSource.environmentSelection? env label facet?,
@@ -236,7 +236,7 @@ Text after the embedded graph.
 :::::::
 
 #eval show Lean.Elab.Term.TermElabM Unit from do
-  let .ok snapshot ← Informal.Realizations.Capture.capture
+  let .ok snapshot ← Informal.Realizations.Assessment.run
     | throwError "Capture failed for embedded graph preview"
   let selection? := Informal.PreviewSource.capturedSelection? (← getEnv)
     (Name.mkSimple "preview.embedded_graph") snapshot

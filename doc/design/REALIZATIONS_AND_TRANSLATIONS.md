@@ -8,12 +8,13 @@ its Alice judgments are explicitly mocked test data, not certified human reviews
 ## One captured authority
 
 Blueprint compiles current source-canonical input into an immutable assessment
-snapshot through `plan → observe → evaluate`. Raw module contributions, resolved
+snapshot through `plan → observe → replay → elaborate → admit`.
+Raw module contributions, resolved
 records, indexes and reports are derived representations of that input. They
 cannot independently redefine ownership or completion. Native success is never
 persisted in the source extension or imported as authoritative evidence.
 
-Use capture after the owning source modules have been built. Structural conflicts
+Use `Assessment.run` after building the owning source modules. Structural conflicts
 reject the complete collected candidate, including imported and explicitly authored
 records. There is no admitted partial registry. Missing sources and unsuccessful
 assessments instead remain diagnostics on the admitted objects they affect.
@@ -47,7 +48,7 @@ correspondences or automatic composition. Tags classify and do not supply policy
 
 Semantic facets and `Requirement.scope` are removed. Raw `SourceSelection`s use
 `SourceDestination` roles. An authored use names an exact source realization
-and a bare label, reached base, or exact realization as its target. Capture
+and a bare label, reached base, or exact realization as its target. Elaboration
 resolves the selector within the source's formal system or prose origin and
 records the selected validation contracts for native dependency checks.
 
@@ -98,6 +99,52 @@ therefore lack an automated formal relation route. A future route must match the
 receiving edge's exact selected statement, rather than merely accept a checked
 witness against an unrelated expected goal.
 
+### Observation and elaboration
+
+`Capture.lean` plans requests and captures source identities, documents,
+uses, declaration roles and provider answers. `Capture.replay` reconstructs
+those facts from the same keyed requests without creating a registry.
+An authored envelope can already contain explicit requirements and reviews.
+Observation retains it verbatim. Ordinary declarations carry no generated
+requirements at this boundary. A checked proposition with no witness stays
+distinguishable from a checked witness at the same address.
+
+`Elaboration.lean` derives contracts from these facts. It attaches ordinary
+checks only for intrinsic declaration roles, retains the selected owner's
+failures, elaborates author requests and expands the selected policies.
+With the full vocabulary available it selects uses and wires exact prerequisites.
+Only then does registry admission bind fresh evidence. `Snapshot.lean`
+provides read-only views. The public `Assessment.run` coordinates these
+phases and returns one admitted snapshot.
+
+### Proof demand before a witness
+
+The project may require a particular proposition at an exact proof address.
+The authored input is a node, its configured project and a specification
+definition. Capture resolves the node and validates the owned proposition
+even if the address has no content. The key
+`(.realization (node, project, lean, proof), expectedProof)` identifies that
+requirement throughout. Specification names are presentation provenance.
+The checked proposition determines agreement between equivalent requests.
+
+With no witness, `.proofTarget goal` is pending and has no content binding.
+Evidence cannot discharge it. Ordinary references still require resolution.
+The only subject admission exception here is for this typed demand at an
+existing node in the exact project, format and role. A matching ordinary
+proof yields `.proof goal witness` on the same key. The registry checks
+current evidence and the proof's other obligations. An ordinary native
+dependency keeps selecting its own declaration check. A required judgment
+about a translation still needs its own evidence.
+
+The frontier derives a creation action from a pending request when no policy
+owns the target. Where a policy owns it, the policy's existing readiness
+conditions and anchors apply. An explicit proof request keeps the proof role
+applicable at its exact destination even when the attached declarations
+supply only a statement. This preserves citation and review requirements
+without changing the observed roles or creating a witness.
+A goal never inserts a planning stub. Existing
+stubs can still own authored dependency information independently.
+
 ### Current review selection
 
 `.review criterion reviewer` names the required reviewer explicitly. An authored
@@ -113,7 +160,7 @@ No timestamp arbitration, review-history traversal or authentication is implied.
 Multiple required reviewers use separate conjunctive obligations.
 
 The pure registry checks supplied observations but does not authenticate them or
-run Lean. `Realizations.Capture.capture` obtains actual native observations; human
+run Lean. `Realizations.Assessment.run` obtains actual native observations; human
 judgments remain explicitly authored inputs. Do not stamp an old judgment with a
 new binding on rebuild. Unassessed prose does not block unrelated native proof.
 
@@ -190,7 +237,7 @@ provider authentication or a proof of general hash injectivity.
 Ordinary attributes/directives register through the existing Blueprint Environment
 extension. Configure the logical project using `verso.blueprint.project` or the
 package's weak Lake option. The owning module's project is preserved on import.
-Public capture requires unambiguous readable labels; arbitrary typed names remain
+Elaboration requires unambiguous public labels. Arbitrary typed names remain
 supported by the pure registry.
 
 Ordinary chapter `(lean := ...)` directives register the declaration name,
@@ -198,7 +245,8 @@ kind, owning source, ranges, and display snippet without inspecting the proof
 dependencies. Declaration previews before the project capture show `awaiting
 capture`. The generator uses each declaration's current native check for the
 panel and code preview. Registration records authored uses and per-site
-`autoDeps` inputs. Capture resolves the automatic dependencies after imports.
+`autoDeps` inputs. The environment resolves these dependencies after imports,
+before capture.
 Individual inventory reads resolve the requested label against the currently
 available associations. A name that did not resolve at its authoring site remains
 missing for that attachment, even if a later declaration or another node uses
@@ -214,9 +262,9 @@ Configure each module that calls `Authoring.stage id batch`. Staging retains raw
 source records; it does not admit a fragment or mutate query state. `expectNative`
 names a proposition definition owned by that specification module. If two modules
 state the same proposition for one ordinary proof, capture checks each
-specification's ownership in the loaded environment, compares the checked
-compiled goals, retains both provenances, and binds the expected proposition/witness
-semantic descriptor. Rebuilding updates the compiled input. Different structural
+specification's ownership in the loaded environment. Elaboration submits both
+checked goals for admission, which compares them, retains both provenances
+and binds the proposition and witness. Rebuilding updates the compiled input. Different structural
 goals still conflict. An ordinary proof
 dependency selects the target's native proof check regardless of the result of
 an independently authored expected goal.
@@ -253,6 +301,46 @@ for those external declarations when the site has a captured assessment.
 Build the owning sources first. Queries read a generated capture; they do not
 recheck edited files. Preview declaration inventories remain display data and
 cannot establish native completeness without capture.
+
+## Completion selection
+
+`Assessment.Snapshot.completionItems` reads existing registry results. It
+builds one item per requested result. `completionIndex` counts each node's
+share of the work from those items.
+The blueprint includes all items. A selection is unassessed when empty,
+complete when nonempty with all results complete, and incomplete otherwise.
+A pending review, missing witness, unassessed selected result or failed
+prerequisite keeps a nonempty selection incomplete.
+
+| Why the item counts | Result used | Counted at |
+| --- | --- | --- |
+| Ordinary Lean attachment or a realization with required checks | Whole realization, including declaration checks | Its node |
+| Explicit proof demand before or after a witness arrives | Exact proof requirement | Its node |
+| Translation selected by policy, including an override | Coverage and correspondence separately where applicable | Policy destination |
+| Authored relation with required work on the relation or a claim | Applicable projections, or the whole subject for a proves relation | Blueprint only unless selected by policy |
+
+A statement and an independent proof demand are different promises. Likewise
+a check of the attached proof as a whole and its agreement with a requested
+proposition answer different questions. Their results can share prerequisites.
+A correspondence result includes its required reviews and claims. The unit
+of progress is the selected result, so two required reviewers for that
+correspondence still produce one correspondence item.
+
+A retired root stays with its holder. Internal prerequisites contribute
+through their parent. Merely declaring a relation, registering an optional
+check or mentioning a contextual endpoint assigns no work. A policy override
+uses the actual authored relation key and retains the policy slot.
+
+Each item counts toward at most one node. Counting has no effect on evidence,
+prerequisite closure, readiness or the number of blueprint requests. The
+native assessment remains a separate projection.
+
+The renderer builds the item list once per snapshot to produce node counts,
+blueprint totals and the outstanding rows saved in the manifest. Recomputing a
+selection from the visible pages would drop project-wide reviews and could
+count the same node twice.
+See the [Lean API](../API.md#node-and-blueprint-completion-in-lean) and
+[completion regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
 
 ## Migration and bounded example
 

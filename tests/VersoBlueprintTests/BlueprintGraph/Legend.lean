@@ -7,7 +7,7 @@ Author: Emilio J. Gallego Arias
 import VersoBlueprintTests.BlueprintGraph.Shared
 import VersoBlueprint
 import VersoBlueprint.Graph
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 namespace Verso.VersoBlueprintTests.BlueprintGraph.Legend
 
@@ -86,7 +86,7 @@ The other member uses the first.
 #guard_msgs in
 #eval
   show Lean.Elab.Term.TermElabM Bool from do
-    let .ok snapshot ← Informal.Realizations.Capture.capture | return false
+    let .ok snapshot ← Informal.Realizations.Assessment.run | return false
     let state := Informal.Environment.informalExt.getState (← getEnv)
     let rootModel := Informal.Graph.buildModel snapshot #[Name.mkSimple "widget.legend.root"]
       (groupTitles := state.groups.toArray)

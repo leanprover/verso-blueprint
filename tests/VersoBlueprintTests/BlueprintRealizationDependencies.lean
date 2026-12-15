@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint
 import VersoBlueprint.Realizations.Authoring
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 /-! Which native contracts each declared use selects. Every selection below comes
 from an ordinary capture of this module's real declarations; nothing is mocked.
@@ -163,7 +163,7 @@ private def contract (label : String) (declaration : Name) (role : Name) : Requi
   ⟨.declaration ((⟨Name.mkSimple ("dependencies." ++ label), `dependencyFixtures, `lean, role⟩ : RealizationKey))
     ⟨context, declaration.toString⟩, role⟩
 
-private def selection (snapshot : Capture.Snapshot) (source : String) (role : Name) (target : String) :
+private def selection (snapshot : Assessment.Snapshot) (source : String) (role : Name) (target : String) :
     TermElabM (Except Diagnostic (Array RequirementKey)) := do
   let matching := snapshot.uses.filter fun use => use.source == Name.mkSimple ("dependencies." ++ source) &&
     use.axis == role && use.reference.label == Name.mkSimple ("dependencies." ++ target)
@@ -171,7 +171,7 @@ private def selection (snapshot : Capture.Snapshot) (source : String) (role : Na
   ensure (use.context == some context) "A use was selected outside its source project context"
   return use.selected
 
-private def selects (snapshot : Capture.Snapshot) (source : String) (role : Name) (target : String)
+private def selects (snapshot : Assessment.Snapshot) (source : String) (role : Name) (target : String)
     (expected : Array RequirementKey) : TermElabM Unit := do
   match ← selection snapshot source role target with
   | .ok keys =>
@@ -179,7 +179,7 @@ private def selects (snapshot : Capture.Snapshot) (source : String) (role : Name
       throwError "{source} -> {target} ({role}) selected {repr keys}, expected {repr expected}"
   | .error diagnostic => throwError "{source} -> {target} ({role}) failed: {repr diagnostic}"
 
-private def fails (snapshot : Capture.Snapshot) (source : String) (role : Name) (target code : String) :
+private def fails (snapshot : Assessment.Snapshot) (source : String) (role : Name) (target code : String) :
     TermElabM Unit := do
   match ← selection snapshot source role target with
   | .ok keys => throwError "{source} -> {target} ({role}) selected {repr keys}, expected {code}"
@@ -188,7 +188,7 @@ private def fails (snapshot : Capture.Snapshot) (source : String) (role : Name) 
       throwError "{source} -> {target} ({role}) failed with {diagnostic.code}, expected {code}"
 
 run_cmd liftTermElabM do
-  let snapshot ← match ← Realizations.Capture.capture with
+  let snapshot ← match ← Realizations.Assessment.run with
     | .ok snapshot => pure snapshot
     | .error diagnostics => throwError "Capture rejected the fixture: {repr diagnostics}"
   let registry := snapshot.registry
@@ -500,10 +500,10 @@ private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
 
 run_cmd liftTermElabM do
   let state ← Environment.resolvedState
-  let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
-  let capture (raw : Capture.Raw) : TermElabM Capture.Snapshot := do
+  let raw := Capture.Raw.ofState state
+  let capture (raw : Capture.Raw) : TermElabM Assessment.Snapshot := do
     let plan := Capture.plan raw
-    obtain (Capture.evaluate plan (← obtain (← Capture.observe plan)))
+    obtain (Assessment.evaluate plan (← obtain (← Capture.observe plan)))
   let iris := Name.mkSimple "n1b.iris"
   let helper := Name.mkSimple "n1b.iris.helper"
   let irisRaw := { raw with nodes := raw.nodes.filter (fun (label, _) => label == iris || label == helper), authored := #[] }
@@ -522,7 +522,7 @@ run_cmd liftTermElabM do
   let irisProof (origin decl : Name) := proofContract iris origin decl
   let v1 := irisProof `iris_v1 ``irisV1
   let v2 := irisProof `iris_v2 ``irisV2
-  let checkOrigins (snapshot : Capture.Snapshot) : TermElabM Unit := do
+  let checkOrigins (snapshot : Assessment.Snapshot) : TermElabM Unit := do
     let r := snapshot.registry
     ensure ((r.localResult v1).complete && !(r.resultForRequirement v1).complete &&
       (r.resultForRequirement v2).complete)
@@ -602,7 +602,7 @@ run_cmd liftTermElabM do
     if row.request.witness.native == (``irisHelperV1).toString then
       { row with result := row.result.map fun checked => { checked with classification := some .implementation } }
     else row
-  let failed ← obtain (Capture.evaluate failedPlan { observations with checks := failedChecks })
+  let failed ← obtain (Assessment.evaluate failedPlan { observations with checks := failedChecks })
   let #[failedEdge] := failed.uses.filter (·.source == iris) | throwError "Missing the rejected native use"
   ensure (failedEdge.targets == #[⟨helper, `iris_v1, `lean, `statement⟩] &&
     failedEdge.diagnostic.any (·.code == DiagnosticCode.nativeRoleDisagreement))
@@ -622,7 +622,7 @@ run_cmd liftTermElabM do
   for uses in #[#[implicitUse, conflicting], #[conflicting, implicitUse]] do
     let plan := Capture.plan (replaceUses uses)
     let observations ← obtain (← Capture.observe plan)
-    let .error issues := Capture.evaluate plan observations | throwError "Equal-authority conflict passed"
+    let .error issues := Assessment.evaluate plan observations | throwError "Equal-authority conflict passed"
     ensure (issues.any (·.code == DiagnosticCode.conflictingDependencyIntents))
       "Conflicts are checked after target resolution, in either registration order"
   let gate : RequirementKey := { v1 with name := `proof.dependencySelection }

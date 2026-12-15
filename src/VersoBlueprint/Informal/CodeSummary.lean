@@ -500,7 +500,13 @@ def renderPanelIndicator (label : Data.Label) (cdata : ComputedData)
 
 private def headingStatusMark (data : BlockData) (source : BlockCodeData) : BlockStatusMark :=
   let missingDeclaration := source.externalDecls.any fun decl => !decl.present || decl.provedStatus.any (·.isMissing)
-  statusMarkFromAssessment missingDeclaration data.assessment
+  let mark := statusMarkFromAssessment missingDeclaration data.assessment
+  match data.completion with
+  | some counts =>
+    let progress := if counts.assessed then s!"{counts.satisfied} of {counts.total} obligations met"
+      else "No obligations selected"
+    { mark with title := s!"{mark.title} {progress}." }
+  | none => mark
 
 /-- The status mark a block's heading shows, for previews that list the block. -/
 def blockStatusVisual (data : BlockData) : StatusVisual :=

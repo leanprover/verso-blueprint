@@ -104,10 +104,10 @@ run_cmd liftTermElabM do
       ((env.getModuleIdxFor? `LibA.completeA).bind env.getModulePackageByIdx?) == some "LibA" &&
       ((env.getModuleIdxFor? `LibB.completeB).bind env.getModulePackageByIdx?) == some "LibB" do
     throwError "Test requires three distinct compiled Lake package identities"
-  let snapshot ← match ← Capture.capture with
+  let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected split-package manual: {repr issues}"
-  let frontier := snapshot.frontier
+  let (completion, frontier) := snapshot.completionWithFrontier
   let created := frontier.actions.filterMap fun row =>
     match row.action with | .createTarget target => some target | _ => none
   for label in #["local-complete", "lib-a-complete", "lib-a-sorry", "lib-b-complete", "multi-origin-complete",
@@ -168,8 +168,9 @@ run_cmd liftTermElabM do
     { label
       bodyless := some { label, title := node.title }
       assessment := assessments.get? label
+      completion := completion.byNode[label]?
       realizations := displayIndex.node label }
-  let manifest : Informal.PreviewManifest.File := { nodes, frontier }
+  let manifest : Informal.PreviewManifest.File := { nodes, frontier, completion := some completion.progress }
   IO.FS.writeFile MANIFEST_PATH (toJson manifest).pretty
 """
 
@@ -190,7 +191,7 @@ Independent edition attaching the same unannotated foreign theorem.
 :::::::
 
 run_cmd liftTermElabM do
-  let snapshot ← match ← Capture.capture with
+  let snapshot ← match ← Assessment.run with
     | .ok snapshot => pure snapshot
     | .error issues => throwError "Capture rejected second manual importing first manual: {repr issues}"
   let label := Name.mkSimple "lib-a-complete"

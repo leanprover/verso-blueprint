@@ -887,7 +887,9 @@ def Entry.primarySource? (entry : Entry) : Option Informal.Source.Ref :=
 
 /-- Convert manifest entry metadata to the shared informal block model. -/
 def Entry.blockData (entry : Entry) (assessment : Option Validation.NodeAssessment := none)
-    (realizations : Informal.RealizationDisplay.Node := {}) : Informal.BlockData := {
+    (realizations : Informal.RealizationDisplay.Node := {})
+    (completion : Option Realizations.Assessment.Completion.Counts := none) : Informal.BlockData := {
+  completion
   assessment
   realizations
   toBlockMetadata := entry.toBlockMetadata
@@ -949,6 +951,7 @@ structure NodeRow where
   primaryKey : Option String := none
   bodyless : Option NodeOccurrenceMetadata := none
   assessment : Option Validation.NodeAssessment
+  completion : Option Realizations.Assessment.Completion.Counts := none
   /-- The node's realizations and their links, shaped for display. -/
   realizations : Informal.RealizationDisplay.Node := {}
   deriving Inhabited, Repr, ToJson, FromJson
@@ -956,6 +959,8 @@ structure NodeRow where
 structure File where
   /-- Included Blueprint labels, independent of graph blocks and preview multiplicity. -/
   nodes : Array NodeRow := #[]
+  /-- Progress across the entire blueprint, including off-site requests. -/
+  completion : Option Realizations.Assessment.Completion.Progress := none
   /-- Exact captured frontier, including helpers without a rendered row. -/
   frontier : Informal.Frontier.Snapshot := {}
   /--
@@ -2493,7 +2498,7 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
       parentTitle := blockParentTitle? state data
       uses := buildUsesRelations state data, usedBy := buildUsedByRelations state data }
   return {
-    label := data.label, assessment := data.assessment, realizations := data.realizations
+    label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations
     primaryKey := primary.map (·.1.key), bodyless }
 
 /-- Prefer real prose on either facet, then a code-only facet, then a witness/markup body. -/
@@ -2986,6 +2991,7 @@ private def mergeCustomGraphCatalog
           nodes := nodes.push {
             label := node.label
             assessment
+            completion := captured?.bind (·.completion)
             realizations := (captured?.map (·.realizations)).getD {}
             primaryKey := none
             bodyless := some { baseMeta with parentTitle }
@@ -3041,7 +3047,13 @@ def buildPreviewDataFiles
       | .ok frontier => pure frontier
       | .error message => throw (IO.userError message)
   let texPrelude := (Informal.Math.projectPrelude? state).getD ""
+  let completion : Option Realizations.Assessment.Completion.Progress ←
+    if (state.getDomainObject? TraversalIndex.RenderOverviews.spec.name "completion").isNone then pure none
+    else match TraversalIndex.RenderOverviews.required state `completion with
+      | .ok value => pure value
+      | .error message => throw (IO.userError message)
   let manifest : File := {
+    completion
     nodes := siteNodes.map (SiteNode.row state), previews, sourceDocuments, frontier, texPrelude
     groups := buildGroupRelations state siteNodes }
   let defaultKeys := siteNodes.foldl (init := ({} : Lean.NameMap PreviewKey)) fun keys node =>

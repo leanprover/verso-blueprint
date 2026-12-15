@@ -38,6 +38,11 @@ const display = {
       }] }],
   }],
   views: [{ language: "verso", realizations: ["verso.statement"], standing: "awaiting-review", role: "", through: [] }],
+  proofTargets: [{
+    ...requirement, name: "expectedProof", kind: "proof", specifications: ["P.Preserves"],
+    ref: { ...requirement.ref, name: "expectedProof", subject: "n/P/lean/proof",
+      key: { name: "expectedProof", subject: { realization: { key: { ...lean, role: "proof" } } } } },
+  }],
   prerequisites: [{
     ...requirement, waitsOn: [requirement.ref],
     ref: { ...requirement.ref, kind: "declaration", subject: "lean.statement", declaration: "Checked",
@@ -46,10 +51,22 @@ const display = {
       } } } } },
   }],
 };
+const missing = { status: "pending", codes: ["witness-unavailable"], blockedBy: [] };
 const manifest = {
-  vbpInternalSchemaVersion: 34,
+  vbpInternalSchemaVersion: 35,
+  completion: { blueprint: { satisfied: 1, total: 3 }, nodes: { satisfied: 0, total: 1 }, unassessedNodes: 0 },
   graphs: [], groups: [], previews: [], sourceDocuments: [], texPrelude: "",
-  frontier: { uses: [], requirements: [], relations: [], actions: [], sourceDiagnostics: [] },
+  frontier: {
+    uses: [], actions: [], sourceDiagnostics: [],
+    requirements: [{
+      key: display.proofTargets[0].ref.key, status: "pending", prerequisites: [], ordinaryNative: false,
+      openReasons: { codes: missing.codes, blockedBy: [] },
+    }],
+    relations: [{
+      key: translation, kind: "correspondence", source: [prose], target: [lean], standing: "awaiting-review",
+      openRequests: { correspondence: { ...missing, codes: ["no-current-review"] } },
+    }],
+  },
   nodes: [{
     label, primaryKey: null,
     bodyless: {
@@ -58,6 +75,7 @@ const manifest = {
       issueUrl: null, prUrl: null, priority: null, effort: null, tags: [], statementUses: [], proofUses: [],
       uses: [], usedBy: [],
     },
+    completion: { satisfied: 1, total: 2 },
     assessment: {
       statement: null, implementation: null, proof: null, axiomLike: false,
     },
@@ -69,10 +87,10 @@ const site = mkdtempSync(join(tmpdir(), "vbp-display-contract-"));
 try {
   const dataDir = join(site, "-verso-data");
   mkdirSync(dataDir);
-  function query(candidate) {
+  function query(candidate, args = ["node-compact", label]) {
     writeFileSync(join(dataDir, "blueprint-manifest.json"), JSON.stringify(candidate));
     const result = spawnSync("./scripts/lean-low-priority", [".lake/build/bin/vbp", "query",
-      "--site", site, "node-compact", label], { cwd: new URL("../../", import.meta.url), encoding: "utf8" });
+      "--site", site, ...args], { cwd: new URL("../../", import.meta.url), encoding: "utf8" });
     assert.ifError(result.error);
     return result;
   }
@@ -81,17 +99,175 @@ try {
     Object.assign(candidate.nodes[0].realizations.links[0], { coverageResult, correspondenceResult });
     const result = query(candidate);
     assert.equal(result.status, 0, result.stderr);
-    const compact = JSON.parse(result.stdout).status.proseCorrespondence;
+    const status = JSON.parse(result.stdout).status;
+    assert.equal(status.completionState, "incomplete");
+    assert.equal(status.nativeState, "prose-only");
+    assert.deepEqual(status.completion, candidate.nodes[0].completion);
+    const compact = status.proseCorrespondence;
+    assert.deepEqual(status.proofTargets, [{
+      key: display.proofTargets[0].ref.key, specifications: ["P.Preserves"], status: "pending",
+    }]);
     assert.equal(compact.hasVerifiedCorrespondence, correspondenceResult === "complete");
     assert.equal(compact.translations[0].coverageResult, coverageResult);
     assert.equal(compact.translations[0].correspondenceResult, correspondenceResult);
   }
 
-  const emptyDisplay = { realizations: [], links: [], views: [], prerequisites: [] };
+  const emptyDisplay = { realizations: [], links: [], views: [], proofTargets: [], prerequisites: [] };
   const emptyCandidate = structuredClone(manifest);
   emptyCandidate.nodes[0].realizations = structuredClone(emptyDisplay);
   const emptyResult = query(emptyCandidate);
   assert.equal(emptyResult.status, 0, emptyResult.stderr);
+
+  let validProgress = 0, invalidProgress = 0;
+  function expectProgress(candidate, expected) {
+    const result = query(candidate);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).status.completionState, expected);
+    validProgress++;
+  }
+  function rejectProgress(base, mutate) {
+    const candidate = structuredClone(base);
+    mutate(candidate, candidate.nodes[0]);
+    const result = query(candidate);
+    assert.equal(result.status, 1, JSON.stringify(candidate.completion));
+    assert.match(result.stderr, /could not decode Blueprint manifest/);
+    invalidProgress++;
+  }
+
+  // A checked native statement and an independent pending proof.
+  const pending = structuredClone(manifest);
+  pending.nodes[0].assessment.statement = "complete";
+  expectProgress(pending, "incomplete");
+  // A requirement can belong to a node that the site does not include.
+  const hiddenOwner = structuredClone(emptyCandidate);
+  hiddenOwner.nodes[0].assessment = hiddenOwner.nodes[0].completion = null;
+  hiddenOwner.frontier.requirements[0].key.subject.realization.key.node = "hidden";
+  expectProgress(hiddenOwner, "uncaptured");
+  assert.equal(response(hiddenOwner, "prose-backlog").asOf, "captured-build");
+  for (const extra of [null, { label: " " }, structuredClone(manifest.nodes[0])]) {
+    const malformed = structuredClone(manifest);
+    malformed.nodes.push(extra);
+    assert.equal(query(malformed).status, 1);
+  }
+
+  // One complete and one incomplete node.
+  const pair = structuredClone(emptyCandidate);
+  const first = pair.nodes[0];
+  Object.assign(first.assessment, { statement: "complete", proof: "unfinished" });
+  const second = structuredClone(first);
+  second.label = second.bodyless.label = second.bodyless.authoredLabel = "other";
+  second.assessment.proof = "complete";
+  second.completion = { satisfied: 2, total: 2 };
+  pair.nodes.push(second);
+  pair.frontier.relations = [];
+  pair.completion.nodes = { satisfied: 1, total: 2 };
+  pair.completion.blueprint = { satisfied: 3, total: 4 };
+  expectProgress(pair, "incomplete");
+
+  // A hidden node can own outstanding work, and some work belongs to the
+  // blueprint alone.
+  const hidden = structuredClone(manifest);
+  hidden.frontier.openRealizations = [{ ...missing, key: { ...lean, node: "hidden" } }];
+  hidden.completion.nodes = { satisfied: 1, total: 3 };
+  hidden.completion.blueprint = { satisfied: 2, total: 5 };
+  expectProgress(hidden, "incomplete");
+
+  // A page boundary must neither hide project-only work nor assign the
+  // correspondence to a node merely because that node is its target.
+  function response(candidate, ...args) {
+    const result = query(candidate, args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const firstPage = response(hidden, "outstanding", "--limit", "2");
+  assert.equal(firstPage.nextOffset, 2);
+  assert.equal(firstPage.outstandingCount, 3);
+  const lastPage = response(hidden, "outstanding", "--offset", String(firstPage.nextOffset));
+  assert.equal(lastPage.nextOffset, null);
+  const requests = firstPage.outstanding.concat(lastPage.outstanding);
+  assert.deepEqual(requests, response(hidden, "outstanding").outstanding);
+  assert.equal(requests.find(row => row.kind === "realization").node, "hidden");
+  const shared = requests.find(row => row.kind === "correspondence");
+  assert.deepEqual(shared.targets, [lean]);
+  assert.equal(shared.node, undefined);
+  const local = response(hidden, "why-not-complete", label);
+  assert.equal(local.scope, "node");
+  assert.deepEqual(local.outstanding, requests.filter(row => row.node === label));
+  assert.equal(local.outstanding.length, 1);
+  assert.equal(local.outstanding[0].kind, "requirement");
+  assert.deepEqual(local.outstanding[0].codes, ["witness-unavailable"]);
+  assert.equal(local.outstanding[0].policySlot, undefined);
+
+  // No action and no citation do not erase an independent proof target.
+  for (const flags of [[], ["--full"]]) {
+    const held = response(pending, "prose-backlog", ...flags);
+    assert.equal(held.totalCount, 1);
+    assert.equal(held.readyCount, 0);
+    assert.deepEqual(held.entries[0].targetCandidates.map(t => t.readyToCreate), [false]);
+    assert.deepEqual(response(pending, "prose-backlog", "--ready-only", ...flags).entries, []);
+  }
+  const twoTargets = structuredClone(manifest);
+  twoTargets.frontier.actions = ["statement", "proof"].map(role => ({
+    action: { createTarget: { target: { ...lean, role } } }, anchors: [prose],
+  }));
+  for (const flags of [[], ["--full"]]) {
+    const backlog = response(twoTargets, "prose-backlog", "--ready-only", ...flags);
+    assert.equal(backlog.readyCount, 1);
+    assert.deepEqual(backlog.entries[0].targetCandidates.map(t => t.readyToCreate), [true, true]);
+  }
+  assert.equal(response(twoTargets, "stats").readyProseCount, 1);
+  // Mixed readiness: a ready statement with a blocked proof keeps the node in
+  // the ready-only backlog, and only the statement may be dispatched.
+  const mixed = structuredClone(manifest);
+  mixed.frontier.actions = [twoTargets.frontier.actions[0]];
+  const targetRole = candidate => Array.isArray(candidate.target) ? candidate.target[3] : candidate.target.role;
+  for (const flags of [[], ["--full"]]) {
+    const backlog = response(mixed, "prose-backlog", "--ready-only", ...flags);
+    assert.equal(backlog.readyCount, 1);
+    assert.deepEqual(backlog.entries[0].targetCandidates.map(t => [targetRole(t), t.readyToCreate]).sort(),
+      [["proof", false], ["statement", true]]);
+  }
+  assert.equal(response(mixed, "stats").readyProseCount, 1);
+  const partial = structuredClone(pending);
+  partial.frontier.actions = [twoTargets.frontier.actions[1]];
+  const partialStats = response(partial, "stats");
+  assert.equal(partialStats.proseOnlyCount, 0);
+  assert.equal(partialStats.readyProseCount, 1);
+
+  // The same anchor can carry two distinct selected judgments. Only the
+  // policy destination contributes them to a node's local counts.
+  const delivery = structuredClone(manifest);
+  const relation = delivery.frontier.relations[0];
+  relation.kind = "formalization";
+  relation.openRequests.delivery = { slot: "statement", target: { node: label, origin: "P", format: "lean" } };
+  relation.openRequests.coverage = { ...missing, status: "blocked", codes: ["missing-realization"] };
+  delivery.completion.blueprint.total = delivery.nodes[0].completion.total = 4;
+  const judgments = response(delivery, "why-not-complete", label).outstanding;
+  assert.equal(judgments.length, 3);
+  assert.deepEqual(judgments.filter(row => row.policySlot === "statement").map(row => row.kind).sort(),
+    ["correspondence", "coverage"]);
+  assert.equal(judgments.find(row => row.kind === "coverage").status, "blocked");
+  const explicit = structuredClone(manifest);
+  explicit.frontier.relations[0].kind = "formalization";
+  const review = response(explicit, "outstanding").outstanding.find(row => row.kind === "correspondence");
+  assert.equal(review.policySlot, undefined);
+  assert.equal(review.node, undefined);
+
+  const unassessed = structuredClone(emptyCandidate);
+  unassessed.frontier.relations = unassessed.frontier.requirements = [];
+  unassessed.completion = { blueprint: { satisfied: 0, total: 0 }, nodes: { satisfied: 0, total: 0 }, unassessedNodes: 1 };
+  unassessed.nodes[0].completion = { satisfied: 0, total: 0 };
+  expectProgress(unassessed, "unassessed");
+  const sourceOnly = structuredClone(unassessed);
+  sourceOnly.nodes[0].assessment = sourceOnly.nodes[0].completion = sourceOnly.completion = null;
+  expectProgress(sourceOnly, "uncaptured");
+  assert.equal(response(sourceOnly, "outstanding").outstandingCount, null);
+  assert.equal(response(unassessed, "outstanding").outstandingCount, 0);
+
+  // The manifest is a trusted build artifact. Only typed decoding rejects counts.
+  for (const counts of [{ satisfied: -1, total: 2 }, { satisfied: "1", total: 2 }]) {
+    rejectProgress(manifest, (_, row) => { row.completion = counts; });
+  }
   const invalidNodeCases = [
     ["omitted realizations", node => { delete node.realizations; }],
     ["null realizations", node => { node.realizations = null; }],
@@ -104,6 +280,10 @@ try {
       ["malformed realization key", rows => { rows.realizations[0].key = []; }],
       ["missing requirement reference key", rows => { delete rows.realizations[0].requirements[0].ref.key; }],
       ["missing requirement reference node", rows => { delete rows.realizations[0].requirements[0].ref.node; }],
+      ["missing proof targets", rows => { delete rows.proofTargets; }],
+      ["missing proof specifications", rows => { delete rows.proofTargets[0].specifications; }],
+      ["invalid proof specification", rows => { rows.proofTargets[0].specifications = [false]; }],
+      ["invalid proof targets", rows => { rows.proofTargets = [{}]; }],
       ["invalid obligation subject", rows => { rows.prerequisites[0].ref.key.subject = { declaration: {} }; }],
       ["missing prerequisite reference key", rows => { delete rows.prerequisites[0].waitsOn[0].key; }],
       ["invalid realization standing", rows => { rows.realizations[0].standing = "pending"; }],
@@ -130,7 +310,7 @@ try {
     assert.equal(result.status, 1, `${name}: ${result.stderr}`);
     assert.match(result.stderr, /could not decode Blueprint manifest/, name);
   }
-  console.log(`Realization display contract: 4 valid and ${invalidNodeCases.length} invalid CLI fixtures passed`);
+  console.log(`Realization display contract: ${4 + validProgress} valid and ${invalidNodeCases.length + invalidProgress} invalid CLI fixtures passed`);
 } finally {
   rmSync(site, { recursive: true, force: true });
 }

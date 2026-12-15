@@ -31,6 +31,9 @@ def Goal.sameProposition (a b : Goal) : Bool :=
 
 /-- Proof checking, human review, and named executable checks remain distinct. -/
 inductive Expectation where
+  /-- An independently checked proposition awaiting an exact native proof.
+  No observation can discharge it until capture selects a witness. -/
+  | proofTarget (goal : Goal)
   | proof (goal : Goal) (witness : ObjectKey)
   /-- Exact own-type support; the registry checks the receiving P/S selections. -/
   | proves (witness : ObjectKey)
@@ -199,6 +202,8 @@ structure ReviewJudgment where
   deriving Repr, Inhabited, BEq, DecidableEq
 
 def Expectation.valid : Expectation → Bool
+  | .proofTarget goal =>
+    goal.context.valid && goal.context.system == some `lean && !blank goal.fingerprint && goal.documents.isEmpty
   | .proof goal witness =>
     goal.context.valid && goal.context.system.isSome && !blank goal.fingerprint && witness.valid && witness.context == goal.context
   | .proves witness => witness.valid && witness.context.system == some `lean

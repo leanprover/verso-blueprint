@@ -25,7 +25,9 @@ def configureProject (project : Name) : CoreM Unit := do
 def stage (id : Name) (batch : Environment.AuthoredBatch) : CoreM Unit := do
   orThrow (← Environment.stageAuthored id batch)
 
-/-- Name a separately authored proposition definition in this specification module. -/
+/-- Require the configured project's Lean proof of an existing node to
+establish an independently defined proposition. With no attached witness
+the requirement is pending, even without a formalization policy. -/
 def expectNative (id node expectedProposition : Name) : CoreM Unit := do
   orThrow (← Environment.stageNativeExpectation id node expectedProposition)
 

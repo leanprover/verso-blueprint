@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprintTests.BlueprintRealizations
 import VersoBlueprint.Informal.RealizationDisplay
 
@@ -372,6 +373,11 @@ def mockOwnType : Observation := .check {
   let input ← withMockEvidence input `proof proofKey mockProof
   let input ← withMockEvidence input `review reviewKey mockReview
   let r ← registry input
+  let snapshot : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  expect "Completion retains the cycle and leaves internal prerequisites under their roots"
+    (snapshot.completionIndex.progress.blueprint == ⟨0, 2⟩ &&
+      snapshot.completionItems.all (fun item => item.result.status == .blocked &&
+        item.result.blockedBy.contains proofKey))
   for key in #[proofKey, reviewKey] do
     let result := r.resultForRequirement key
     expect "P12: local validation retained" result.localComplete
@@ -1068,6 +1074,12 @@ def withMissingProofHelper : IO Input := do
     if c.value.subject == (.declaration leanKey leanObject) && c.value.name == NativeLean.statementContext then
       { c with value := { c.value with content := c.value.content ++ " statement changed" } } else c }
   let statementChanged ← registry statementOnly
+  let delivery (r : Registry) : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  let delivered (r : Registry) := (delivery r).completionIndex.progress.blueprint.complete
+  expect "Stale approval and failed prerequisite closure both prevent delivery"
+    (delivered before && !delivered after && !delivered statementChanged &&
+      (delivery statementChanged).completionItems.any (fun i =>
+        i.request == .correspondence translationKey && hasIssue i.result DiagnosticCode.staleContent))
   expect "selection: selected statement edit invalidates review"
     (statementChanged.bindingFor reviewKey != before.bindingFor reviewKey &&
       hasIssue (statementChanged.localResult reviewKey) "stale-content")
@@ -1655,6 +1667,14 @@ private def passedTarget : Observation :=
     ⟨declarationSubject, retired, DiagnosticCode.retiredObligation, none⟩] }
   let blocked (result : Result) :=
     result.status == .blocked && result.blockedBy == #[retired] && hasIssue result DiagnosticCode.retiredObligation
+  let snapshot : Informal.Realizations.Assessment.Snapshot := { registry := r, uses := #[] }
+  let items := snapshot.completionItems
+  expect "An independent successful sibling cannot substitute for retired work"
+    (items.any (fun i => i.request == .subject parentSubject && blocked i.result) &&
+      items.any (fun i => i.request == .subject (.realization sibling) && i.result.complete) &&
+      items.any (fun i => i.request == .coverage formalizationKey && blocked i.result) &&
+      items.any (fun i => i.request == .correspondence formalizationKey && i.result.complete) &&
+      !snapshot.completionIndex.progress.blueprint.complete)
   expect "a retired declaration root blocks its exact owner and target coverage while the review stays current"
     ((r.localResult proof).complete && (r.localResult portReview).complete &&
       blocked (r.resultFor declarationSubject) && blocked (r.resultFor parentSubject) &&

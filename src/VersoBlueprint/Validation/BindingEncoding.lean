@@ -106,6 +106,7 @@ def goal (value : Goal) : Json :=
     Json.arr (value.documents.map documentKey)]
 
 def expectation : Expectation → Json
+  | .proofTarget expected => tagged "proof-target" #[goal expected]
   | .proof expected witness => tagged "proof-expectation" #[goal expected, objectKey witness]
   | .proves witness => tagged "own-type-expectation" #[objectKey witness]
   | .review criterion reviewer => tagged "review-expectation" #[name criterion, name reviewer]

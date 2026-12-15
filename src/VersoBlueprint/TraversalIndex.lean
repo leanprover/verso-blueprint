@@ -8,7 +8,7 @@ import Lean
 import VersoManual
 import VersoBlueprint.Informal.Block.Model
 import VersoBlueprint.Math
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Snapshot
 import VersoBlueprint.Informal.GroupData
 import VersoBlueprint.Informal.LeanCodePreviewKey
 import VersoBlueprint.Graph
@@ -323,7 +323,7 @@ def saveOccurrence (state : TraverseState) (occurrence : Informal.BlockOccurrenc
 /-- Project an optional completed capture into the node records used by rendering.
 Without a capture, checks are absent and adopted statement bodies stay hidden. -/
 def capture (state : Informal.Environment.State)
-    (snapshot? : Option Informal.Realizations.Capture.Snapshot := none)
+    (snapshot? : Option Informal.Realizations.Assessment.Snapshot := none)
     (assessmentFor? : Name → Option Informal.Validation.NodeAssessment :=
       fun label => snapshot?.map (·.assessmentFor label))
     (realizationsFor : Name → Informal.RealizationDisplay.Node := fun _ => {}) :

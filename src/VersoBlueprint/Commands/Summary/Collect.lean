@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Lean
+import VersoBlueprint.Realizations.Completion
 import VersoBlueprint.Commands.Summary.Data
 import VersoBlueprint.Commands.Summary.Order
 import VersoBlueprint.Data
@@ -49,7 +50,7 @@ private def bumpUsageCounts (acc : UsageCounts) (inStatement inProof : Bool) : U
     proofUses := acc.proofUses + (if inProof then 1 else 0)
   }
 
-private def buildUsageMaps (snapshot : Realizations.Capture.Snapshot)
+private def buildUsageMaps (snapshot : Realizations.Assessment.Snapshot)
     (entries : Array (Name × Realizations.Node)) : NameMap UsageCounts × NameMap (Array Name) :=
   entries.foldl (init := (({} : NameMap UsageCounts), ({} : NameMap (Array Name)))) fun (usageMap, reverseMap) (sourceLabel, _) =>
     let statementDeps := Informal.Graph.capturedUses snapshot sourceLabel `statement |>.map (·.label)
@@ -99,11 +100,11 @@ private def entryStatusFlags (assessment : Validation.NodeAssessment) : EntrySta
 private def mkIndexItem (label : Name) (kind : Data.NodeKind) (leanObjects : List Name := []) : IndexItem :=
   { label, kind := toString kind, leanObjects }
 
-private def defaultLeanRealizations (snapshot : Realizations.Capture.Snapshot) (label : Name) :
+private def defaultLeanRealizations (snapshot : Realizations.Assessment.Snapshot) (label : Name) :
     Array Realizations.Realization :=
   snapshot.nativeRealizationsFor label
 
-private def hasCuratedProse (snapshot : Realizations.Capture.Snapshot)
+private def hasCuratedProse (snapshot : Realizations.Assessment.Snapshot)
     (node : Data.NodeInventory) (role : Name) : Bool :=
   (node.defaultCuratedSource? role).any fun source =>
     let key := source.selectedDocumentKey
@@ -122,7 +123,7 @@ private structure NodeLeanSummary where
   missingLeanDecls : List MissingLeanDeclItem := []
 deriving Inhabited
 
-private def nodeLeanSummary (snapshot : Realizations.Capture.Snapshot) (label : Name)
+private def nodeLeanSummary (snapshot : Realizations.Assessment.Snapshot) (label : Name)
     (node : Realizations.Node) : NodeLeanSummary := Id.run do
   let realizations := defaultLeanRealizations snapshot label
   let declarations := (realizations.flatMap (·.declarations)).foldl
@@ -162,7 +163,7 @@ private def nodeLeanSummary (snapshot : Realizations.Capture.Snapshot) (label : 
 /- Render failures are retained registration-time presentation facts, not fresh
 proof evidence. Restrict them to associations selected by this exact current
 default Lean realization and its captured context. -/
-private def nodeRenderFailures (state : Environment.State) (snapshot : Realizations.Capture.Snapshot)
+private def nodeRenderFailures (state : Environment.State) (snapshot : Realizations.Assessment.Snapshot)
     (label : Name) (node : Realizations.Node) : List RenderFailureItem := Id.run do
   let realizations := defaultLeanRealizations snapshot label
   let mut failures : Array RenderFailureItem := #[]
@@ -252,7 +253,7 @@ deriving Inhabited
 
 private structure SummaryBuildContext where
   state : Environment.State
-  snapshot : Realizations.Capture.Snapshot
+  snapshot : Realizations.Assessment.Snapshot
   actionableStages : NameMap String
   entries : Array (Name × Realizations.Node)
   nodeDetails : Std.HashMap Name SummaryNodeDetails
@@ -261,7 +262,7 @@ private structure SummaryBuildContext where
   usageMap : NameMap UsageCounts
   reverseMap : NameMap (Array Name)
 
-private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realizations.Capture.Snapshot)
+private def mkSummaryBuildContext (state : Environment.State) (snapshot : Realizations.Assessment.Snapshot)
     (assessmentFor : Name → Validation.NodeAssessment)
     (actionableStages : NameMap String) : SummaryBuildContext :=
   let entries := snapshot.registry.nodes.map fun node => (node.label, node)
@@ -670,9 +671,10 @@ private def collectTagRollups (ctx : SummaryBuildContext) : List TagRollupItem :
       }
   (sortTagRollupItems (rollups.toArray.map fun pair => pair.2)).toList
 
-def buildSummary (snapshot : Realizations.Capture.Snapshot)
+def buildSummary (snapshot : Realizations.Assessment.Snapshot)
     (assessmentFor : Name → Validation.NodeAssessment := snapshot.assessmentFor)
-    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap) : CoreM Summary := do
+    (actionableStages : NameMap String := snapshot.frontier.actionableStageMap)
+    (completion : Realizations.Assessment.Completion.Progress := snapshot.completionIndex.progress) : CoreM Summary := do
   reportImportedConflicts
   let showDebugDiagnostics :=
     (← getOptions).get
@@ -687,6 +689,7 @@ def buildSummary (snapshot : Realizations.Capture.Snapshot)
   let metadataAudit := collectMetadataAudit ctx
   return {
     summary with
+      completion := some completion
       showDebugDiagnostics := showDebugDiagnostics
       theoremLikeByParent := collectTheoremLikeByParent ctx
       actionablePriorities := actionablePriorities

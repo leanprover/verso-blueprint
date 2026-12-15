@@ -1,0 +1,186 @@
+/-
+Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+Author: Emilio J. Gallego Arias
+-/
+import VersoBlueprint
+import VersoBlueprint.Realizations.Authoring
+import VersoBlueprint.Realizations.Completion
+
+open Lean Elab Command Term Informal Verso Genre Manual
+
+namespace BlueprintCompletion
+
+set_option doc.verso true
+set_option verso.blueprint.project "Probe"
+set_option verso.blueprint.policies "[]"
+
+def Original : Prop := ∀ n : Nat, n + 1 = Nat.succ n
+def Port : Prop := ∀ n : Nat, Nat.succ n = n + 1
+
+#docs (Manual) book "Translations" :=
+:::::::
+:::definition "A" (lean := "Original")
+The source proposition.
+:::
+:::definition "B" (lean := "Port")
+The ported proposition.
+:::
+:::definition "C"
+A note about equality.
+:::
+:::::::
+
+open Informal.Realizations Informal.Translations Informal.Validation
+
+private def stmt (label : Name) : RealizationKey := ⟨label, `Probe, `lean, `statement⟩
+private def link : TranslationKey := ⟨`Probe, `port⟩
+private def review : RequirementKey := ⟨.translation link, `faithful⟩
+
+run_cmd liftCoreM do
+  Authoring.configureProject `Probe
+  Authoring.stage `translate {
+    translations := #[{
+      key := link, kind := .correspondence
+      source := #[⟨stmt `A, .semantic⟩, ⟨⟨`C, `Probe, `verso, `statement⟩, .context⟩]
+      target := #[⟨stmt `B, .semantic⟩]
+      required := #[review] }]
+    requirements := #[{ key := review, expected := .review `fidelity `Alice }] }
+
+open Assessment.Completion
+
+private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
+  unless condition do throwError message
+
+/-- Unfinished items and saved outstanding rows, with their counting nodes,
+sorted by request so duplicates remain visible. -/
+private def openRequests (snapshot : Assessment.Snapshot) :
+    TermElabM (Array (Request × Option Name) × Array (Request × Option Name)) := do
+  let (_, frontier) := snapshot.completionWithFrontier
+  let rows ← foldOutstandingM frontier #[] fun out (row : Outstanding) => pure (out.push (row.request, row.node?))
+  let items := (snapshot.completionItems.filter (!·.result.complete)).map fun item => (item.request, item.node?)
+  let sort (pairs : Array (Request × Option Name)) := pairs.qsort fun a b => compare a.1 b.1 == .lt
+  return (sort items, sort rows)
+
+-- One pending review, two checked statements and one contextual endpoint.
+run_cmd liftTermElabM do
+  let .ok snapshot ← Assessment.run | throwError "Could not assess the port"
+  let registry := snapshot.registry
+  let some binding := registry.bindingFor review | throwError "Unbound review"
+  let index := snapshot.completionIndex
+  ensure (index.progress.blueprint == ⟨2, 3⟩ && index.progress.nodes == ⟨2, 2⟩ &&
+      index.progress.unassessedNodes == 1 && index.byNode[`C]? == some ⟨0, 0⟩)
+    "A blueprint-only review must stay visible even when all assessed nodes are complete"
+  let request := Request.correspondence link
+  let (projected, frontier) := snapshot.completionWithFrontier
+  let selected ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  ensure (projected.progress == index.progress && selected.size == 1 && selected.any (fun row =>
+      row.request == request && row.node?.isNone && row.result.status == .pending &&
+      row.result.codes.contains "no-current-review"))
+    "A relation destination must not claim a project-wide review in the site projection"
+  let (items, rows) ← openRequests snapshot
+  ensure (items == rows && items.any (·.2.isNone))
+    "Outstanding rows must match the unfinished items, including blueprint-only work"
+  let some item := snapshot.completionItems.find? (·.request == request) | throwError "Lost the shared review"
+  ensure (item.result.status == .pending && item.policy.isNone && item.node?.isNone &&
+      registry.bindingFor review == some binding &&
+      (snapshot.frontier.actions.filter (·.action == .reviewCorrespondence link review)).size == 1)
+    "The blueprint must count a project-wide promise once, with one action and binding"
+
+  -- An explicitly MOCK approval completes the shared result. No human review
+  -- is asserted. The registry admits the same binding.
+  let input := registry.contributions
+  let site : Provenance := { id := `mockPortApproval, moduleName := ← getMainModule }
+  let approved : Input := { input with
+    evidence := input.evidence.push {
+      provenance := site
+      value := { id := site.id, requirement := review, binding
+                 observation := .review { criterion := `fidelity, reviewer := `Alice, outcome := .passed } } }
+    reviewSelections := #[{
+      provenance := { site with id := `mockSelection }
+      value := { requirement := review, judgment := some site.id } }] }
+  let .ok current := admit approved | throwError "Could not admit the mock approval"
+  let approvedProgress := ({ registry := current, uses := #[] } : Assessment.Snapshot).completionIndex.progress
+  ensure (approvedProgress.blueprint == ⟨3, 3⟩ && approvedProgress.nodes == ⟨2, 2⟩ &&
+      approvedProgress.unassessedNodes == 1 && current.bindingFor review == some binding)
+    "One approval should discharge the shared review and leave the context unassessed"
+
+  -- No policy, contract or work follows from navigation alone.
+  let .ok optional := admit { input with
+      translations := input.translations.map fun c => { c with value.required := #[] }
+      requirements := input.requirements.filter (·.value.key != review) }
+    | throwError "Could not admit the optional relation"
+  let navigation : Assessment.Snapshot := { registry := optional, uses := #[] }
+  let navigationProgress := navigation.completionIndex.progress
+  ensure (navigationProgress.blueprint == ⟨2, 2⟩ && navigationProgress.blueprint.complete &&
+      navigationProgress.nodes.complete && navigationProgress.unassessedNodes == 1)
+    "Optional links and unassessed nodes must not veto requested work"
+
+  -- A prerequisite on a detached contract must not promote the subject.
+  let retired := { review with name := `retired }
+  let .ok unused := admit { input with
+      translations := optional.contributions.translations
+      retiredBlockers := #[⟨review.subject, retired, DiagnosticCode.retiredObligation, some review.name⟩] }
+    | throwError "Could not admit the detached review"
+  let detached : Assessment.Snapshot := { registry := unused, uses := #[] }
+  ensure (detached.completionItems == navigation.completionItems)
+    "Retiring a prerequisite of an unused check must not add work"
+
+  let .ok empty := admit { nodes := input.nodes } | throwError "Could not admit bare nodes"
+  let unassessed := ({ registry := empty, uses := #[] } : Assessment.Snapshot).completionIndex.progress
+  ensure (!unassessed.blueprint.assessed && !unassessed.blueprint.complete &&
+      unassessed.nodes.total == 0 && unassessed.unassessedNodes == 3)
+    "An empty selection must stay unassessed"
+
+-- A predicate is a delivered statement. Only A also promises a proof.
+run_cmd liftCoreM <| Authoring.expectNative `portProof `A ``Original
+
+run_cmd liftTermElabM do
+  let .ok snapshot ← Assessment.run | throwError "Could not assess the requested proof"
+  let index := snapshot.completionIndex
+  let proof := { stmt `A with role := `proof }
+  ensure ((snapshot.assessmentFor `A).isComplete && (snapshot.registry.realization? proof).isNone &&
+      index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`B]? == some ⟨1, 1⟩ &&
+      index.progress.blueprint == ⟨2, 4⟩ && index.progress.nodes == ⟨1, 2⟩ &&
+      snapshot.completionItems.any (fun i => i.request == .requirement ⟨.realization proof, `expectedProof⟩ &&
+        i.result.status == .pending))
+    "A checked statement must neither erase an explicit proof request nor create one on another node"
+
+-- An attached proof selects its own subject in addition to the exact
+-- expectation. One wrong witness can therefore leave two judgments open.
+@[blueprint "matching"]
+theorem matching : Original := fun _ => rfl
+
+@[blueprint "unrelated"]
+theorem unrelated : True := True.intro
+
+run_cmd liftCoreM do
+  Authoring.expectNative `matchingProof `matching ``Original
+  Authoring.expectNative `unrelatedProof `unrelated ``Original
+
+run_cmd liftTermElabM do
+  let .ok snapshot ← Assessment.run | throwError "Could not assess the witnesses"
+  let (index, frontier) := snapshot.completionWithFrontier
+  ensure (index.byNode[`A]? == some ⟨1, 2⟩ && index.byNode[`matching]? == some ⟨3, 3⟩ &&
+      index.byNode[`unrelated]? == some ⟨1, 3⟩ && index.progress.blueprint == ⟨6, 10⟩)
+    "The statement, proof subject and independently requested result must count exactly once"
+  let openRows ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
+  let expected := snapshot.completionItems.filter (!·.result.complete)
+  let (items, rows) ← openRequests snapshot
+  ensure (openRows.size == expected.size && items == rows)
+    "The frontier must include every unfinished request exactly once"
+
+-- Options select the policies for a build. Replaying under those same
+-- policies must reproduce the selected work, including the project default.
+run_cmd liftTermElabM <| withOptions (·.erase `verso.blueprint.policies) do
+  let .ok state ← Environment.resolveInventory.run | throwError "Could not resolve the inventory"
+  let .ok policies ← Environment.configuredPolicies state | throwError "Could not select the default"
+  let plan := Capture.plan (Capture.Raw.ofState state)
+  let .ok observations ← Capture.observe plan | throwError "Could not observe the plan"
+  let .ok facts := Capture.replay plan observations | throwError "Could not replay observations"
+  let .ok replay := Elaboration.assess facts policies | throwError "Could not assess replay"
+  let .ok fresh ← Assessment.run | throwError "Could not assess the current inventory"
+  ensure (!policies.isEmpty && !fresh.policyOwners.isEmpty && replay.completionItems == fresh.completionItems)
+    "Configured replay and a fresh assessment selected different work"
+
+end BlueprintCompletion

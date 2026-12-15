@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprintTests.BlueprintImportedContributions.Attachment
 import VersoBlueprintTests.Blueprint.Support
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 
 open Lean Informal Verso.Genre Elab Command Term Realizations
 open Verso.VersoBlueprintTests.Blueprint.Support
@@ -19,7 +19,7 @@ private def obtain [Repr ε] (value : Except ε α) : TermElabM α :=
 theorem dependencyOnly : True := trivial
 
 run_cmd liftTermElabM do
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   for label in #[`key_theorem, `dependency_only] do
     unless summary.pendingInformalEntries.any (·.label == label) do
@@ -50,7 +50,7 @@ The actual informal proof.
 :::::::
 
 run_cmd liftTermElabM do
-  let snapshot ← obtain (← Capture.capture)
+  let snapshot ← obtain (← Assessment.run)
   let summary ← liftM (m := CoreM) (Commands.buildSummary snapshot)
   unless !summary.pendingInformalEntries.any (·.label == `dependency_only) &&
       summary.pendingInformalEntries.any (·.label == `key_theorem) do

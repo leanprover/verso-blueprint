@@ -55,10 +55,41 @@ structure ActionRow where
   anchors : Array RealizationKey
   deriving Inhabited, Repr, BEq, Ord, ToJson, FromJson
 
+/-- Compact evidence for a selected unfinished judgment. Preserve exact blockers
+without copying source text or diagnostic provenance into the frontier. -/
+structure Reasons where
+  codes : Array String := #[]
+  blockedBy : Array RequirementKey := #[]
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenResult extends Reasons where
+  status : Status
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure OpenRealization extends OpenResult where
+  key : RealizationKey
+  deriving Inhabited, Repr, ToJson, FromJson
+
+structure Delivery where
+  target : RealizationBase
+  slot : ObligationSlot
+  deriving Inhabited, Repr, ToJson, FromJson
+
+/-- A proves relation selects the whole translation. Other relations may
+select two independent judgments, with a shared optional policy owner. -/
+structure OpenRelation where
+  delivery? : Option Delivery := none
+  translation? : Option OpenResult := none
+  coverage? : Option OpenResult := none
+  correspondence? : Option OpenResult := none
+  deriving Inhabited, Repr, ToJson, FromJson
+
 structure RequirementRow where
   key : RequirementKey
   prerequisites : Array RequirementKey
   status : Status
+  /-- Present only when this requirement itself counts as unfinished work. -/
+  openReasons? : Option Reasons := none
   /-- Whether this requirement is an ordinary native declaration check. -/
   ordinaryNative : Bool := false
   deriving Inhabited, Repr, ToJson, FromJson
@@ -70,6 +101,7 @@ structure RelationIncidence where
   source : Array RealizationKey
   target : Array RealizationKey
   standing : Standing := .unassessed
+  openRequests? : Option OpenRelation := none
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- A source or provider diagnostic associated with an admitted concept, a
@@ -89,6 +121,7 @@ structure Snapshot where
   relations : Array RelationIncidence := #[]
   actions : Array ActionRow := #[]
   sourceDiagnostics : Array NodeDiagnostic := #[]
+  openRealizations? : Option (Array OpenRealization) := none
   deriving Inhabited, Repr, ToJson, FromJson
 
 /-- Actionable native stages in priority order. -/
@@ -248,6 +281,7 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
       else out
   let mut uses := uses
   let mut actions := #[]
+  let mut policyTargets : Std.HashSet RealizationKey := {}
   let mut requirements := #[]
   for req in r.requirements do
     let result := r.resultForRequirement req.key
@@ -265,8 +299,14 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
           let anchors := (relation.source ++ relation.target).filterMap fun endpoint =>
             if endpoint.role == .semantic then some endpoint.realization else none
           actions := actions.push { action := .reviewCorrespondence owner req.key, anchors }
+  let demands := r.proofTargets.filterMap fun request => do
+    guard ((r.resultForRequirement request).status == .pending)
+    request.subject.realization?
   for (owner, obligation) in owners.toArray do
     let some relation := r.translation? owner | continue
+    if !demands.isEmpty then
+      for endpoint in relation.target do
+        if endpoint.role == .semantic then policyTargets := policyTargets.insert endpoint.realization
     let sources := match obligation.slot with
       | .statement => #[obligation.source]
       | .proof | .proofCoverage => canonical #[obligation.source, obligation.source.base.keyFor `statement]
@@ -280,6 +320,11 @@ def capture (r : Registry) (uses : Array UseEdge) (ordinary : Std.HashSet Requir
         ready := ready && check.status == .complete
       if ready then
         actions := actions.push { action := .createTarget target, anchors := #[obligation.source] }
+  -- Preserve the policy's existing citation and prerequisite gates when
+  -- it already owns this target. Otherwise the goal itself requests work.
+  for target in demands do
+    unless policyTargets.contains target do
+      actions := actions.push { action := .createTarget target, anchors := #[target] }
   let semantic (endpoints : Array Endpoint) := endpoints.filterMap fun endpoint =>
     if endpoint.role == .semantic then some endpoint.realization else none
   let relations := r.translations.map fun relation => {

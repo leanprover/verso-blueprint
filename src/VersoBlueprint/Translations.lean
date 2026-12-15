@@ -130,13 +130,33 @@ structure Input where
   vocab : Vocab := {}
   retiredBlockers : Array RetiredBlocker := #[]
   /-- Complete role evidence rules out inapplicable missing endpoints. An exact
-  registered realization, including a planning stub, takes precedence. -/
+  registered realization, planning stub or typed proof request takes precedence. -/
   baseClassifications : Array (RealizationBase × Array Name) := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
+/-- Typed proof requests. The registry stores this list for proof-target
+queries. A requested proof is an applicable destination even before any declaration
+supplies that role. Admission separately validates the exact context and shape. -/
+def Input.proofTargets (input : Input) : Array RequirementKey :=
+  canonical <| input.requirements.filterMap fun record => do
+    let .proofTarget _ := record.value.expected | none
+    guard record.value.key.subject.realization?.isSome
+    return record.value.key
+
+/-- The realizations that the typed proof requests ask for. -/
+def Input.proofTargetRealizations (input : Input) : Array RealizationKey :=
+  input.proofTargets.filterMap (·.subject.realization?)
+
+/-- Only extend known role restrictions. An unclassified base remains open.
+The provider's actual classification and the inventory stay unchanged. -/
+def Input.endpointRoles (input : Input) (classified : Std.HashMap RealizationBase (Array Name)) :
+    Std.HashMap RealizationBase (Array Name) :=
+  input.proofTargetRealizations.foldl (init := classified) fun roles key =>
+    roles.alter key.base fun known => known.map fun existing => canonical (existing.push key.role)
+
 /-- Ordinary native models grouped by concept, retaining their producer selections. -/
-def Input.ordinaryNativeByNode (input : Input) : Std.HashMap Name (Array Realization) :=
-  input.realizations.foldl (init := {}) fun out record =>
+def ordinaryNativeByNode (records : Array (Contribution Realization)) : Std.HashMap Name (Array Realization) :=
+  records.foldl (init := {}) fun out record =>
     if record.isOrdinaryNativeRealization then
       out.alter record.value.key.node fun found => some ((found.getD #[]).push record.value)
     else out
@@ -185,7 +205,8 @@ structure Registry where
   private declarationSubjectIndex : Std.HashSet (RealizationKey × ObjectKey)
   private effectiveVocab : Vocab
   private vocabIndex : Std.HashMap (Name × Name) (Array Name)
-  private baseClassificationIndex : Std.HashMap RealizationBase (Array Name)
+  private endpointRoles : Std.HashMap RealizationBase (Array Name)
+  private proofTargetKeys : Array RequirementKey
   private translationIndex : Std.HashMap TranslationKey Translation
   private claimIndex : Std.HashMap ClaimKey Claim
   private claimsByTranslationIndex : Std.HashMap TranslationKey (Array Claim) := {}
@@ -224,6 +245,8 @@ def Registry.realizations (r : Registry) : Array Realization := r.realizationVal
 def Registry.translations (r : Registry) : Array Translation := r.translationValues
 def Registry.claims (r : Registry) : Array Claim := r.claimValues
 def Registry.requirements (r : Registry) : Array Requirement := r.requirementValues
+/-- Admitted typed proof requests, each on a realization subject. -/
+def Registry.proofTargets (r : Registry) : Array RequirementKey := r.proofTargetKeys
 def Registry.evidence (r : Registry) : Array Evidence := r.evidenceValues
 def Registry.evidenceForRequirement (r : Registry) (key : RequirementKey) : Array Evidence :=
   r.evidenceIndex[key]?.getD #[]
@@ -389,7 +412,7 @@ def endpointIssue? (endpoint : Endpoint) (hasNode hasRealization allowed : Bool)
 def Registry.endpointAdmissionIssue? (r : Registry) (endpoint : Endpoint) : Option Diagnostic :=
   let key := endpoint.realization
   endpointIssue? endpoint (r.nodeIndex.contains key.node) (r.realizationIndex.contains key)
-    (r.vocabIndex[(key.origin, key.format)]?.any (·.contains key.role)) r.baseClassificationIndex[key.base]?
+    (r.vocabIndex[(key.origin, key.format)]?.any (·.contains key.role)) r.endpointRoles[key.base]?
 
 def Registry.nodeReferenceIssues (r : Registry) : Array Diagnostic :=
   r.nodes.filterMap fun node =>
@@ -504,7 +527,16 @@ def Registry.claimReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
 def Registry.requirementReferenceIssues (r : Registry) : Array Diagnostic := Id.run do
   let mut diagnostics := #[]
   for requirement in r.requirements do
-    if !r.hasSubject requirement.key.subject || requirement.key.name.isAnonymous || !requirement.expected.valid then
+    -- Only a typed proof demand may introduce an absent role. Its node, exact
+    -- context and role must already make sense, and it cannot hide content.
+    let validSubject := match requirement.expected, requirement.key.subject with
+      | .proofTarget goal, .realization key =>
+        key.valid && key.format == `lean && key.role == `proof && key.origin == goal.context.project &&
+          r.nodeIndex.contains key.node && requirement.coverage == .dependencyClosure &&
+          (r.realization? key).all (fun model => model.isPlanned && model.context == goal.context)
+      | .proofTarget _, _ => false
+      | _, subject => r.hasSubject subject
+    if !validSubject || requirement.key.name.isAnonymous || !requirement.expected.valid then
       diagnostics := diagnostics.push <| issue DiagnosticCode.invalidRequirement requirement.key "Invalid subject/name/expectation"
     if let .proves witness := requirement.expected then
       let valid : Bool := match requirement.key.subject with
@@ -808,6 +840,8 @@ private def Registry.selectRequirementContent (r : Registry)
     (content : Std.HashMap Subject SelectedContent) (documents : Std.HashMap DocumentKey SelectedContent)
     (contractInputs : Array BindingInput) (requirement : Requirement) : SelectedContent := Id.run do
   let key := requirement.key
+  if requirement.expected matches .proofTarget _ then
+    return { availability.unmaterialized := true }
   let selected := content[key.subject]?.getD {}
   -- Retirement removes the live dependency edge, but the contract still names the same obligation.
   let retired := (r.retiredByHolder[(key.subject, some key.name)]?.getD #[]).map (·.retired)
@@ -919,6 +953,9 @@ def Registry.selectedReview (r : Registry) (key : RequirementKey) : Except Strin
 private def Registry.computeLocalResult (r : Registry) (key : RequirementKey) : Result := Id.run do
   let some req := r.requirement? key
     | return { status := .blocked, diagnostics := #[issue DiagnosticCode.unknownRequirement key "Missing requirement"] }
+  if req.expected matches .proofTarget _ then
+    return { status := .pending, diagnostics := #[issue DiagnosticCode.witnessUnavailable key
+      "The requested proof has no attached witness"] }
   let mut candidates := r.evidenceForRequirement key
   let mut reviewIssues := #[]
   if let .review .. := req.expected then
@@ -1278,12 +1315,14 @@ private def admitCore (input : Input) (demandDriven : Bool)
     retiredByHolder := retiredByHolder.alter (blocker.holder, blocker.requirement) fun found =>
       some ((found.getD #[]).push blocker)
     retiredKeys := retiredKeys.insert blocker.retired
-  let ordinaryNativeByNode := input.ordinaryNativeByNode
+  let ordinaryNativeByNode := ordinaryNativeByNode input.realizations
   let ordinaryNativeKeys := ordinaryNativeByNode.fold (fun keys _ models =>
     models.foldl (fun keys model => keys.insert model.key) keys) ({} : Std.HashSet RealizationKey)
   let r : Registry := {
     input, ordinaryNativeByNode, ordinaryNativeKeys, effectiveVocab, vocabIndex := effectiveVocab.index
-    retiredByHolder, retiredKeys, baseClassificationIndex, reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
+    retiredByHolder, retiredKeys, endpointRoles := input.endpointRoles baseClassificationIndex
+    proofTargetKeys := input.proofTargets
+    reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
     nodeValues := nodes, documentValues := documents, objectValues := objects
     realizationValues := realizations, translationValues := translations
     claimValues := claims, requirementValues := requirements

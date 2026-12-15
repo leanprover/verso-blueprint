@@ -200,6 +200,12 @@ structure View where
   through : Array String := #[]
 deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
 
+/-- A requested proof with no witness. The names point to the checked
+specifications without making their spelling part of the proof contract. -/
+structure ProofTarget extends Requirement where
+  specifications : Array String := #[]
+deriving Inhabited, Repr, BEq, ToJson, FromJson, Quote
+
 /-- Everything a node shows about its realizations. Empty when nothing was captured. -/
 structure Node where
   realizations : Array Realization := #[]
@@ -208,6 +214,8 @@ structure Node where
   /-- The views a reader can switch between, Lean first. Empty when the node has
   nothing beyond its Lean code and informal text, so it offers no switch. -/
   views : Array View := #[]
+  /-- Checked proof requests without a witness. They do not create realizations. -/
+  proofTargets : Array ProofTarget := #[]
   /-- Requirements elsewhere that the node's open requirements wait on, directly
   or through others: enough to follow every chain to where it ends. -/
   prerequisites : Array Requirement := #[]
@@ -275,6 +283,8 @@ structure Index where
   linkNodes : Std.HashMap Realizations.TranslationKey Name := {}
   evidence : Std.HashMap Realizations.RequirementKey (Array Evidence) := {}
   realizationsByNode : Std.HashMap Name (Array Realizations.Realization) := {}
+  specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}
+  proofTargets : Std.HashMap Name (Array Realizations.RequirementKey) := {}
   linksByNode : Std.HashMap Name (Array Translations.Translation) := {}
 
 /-- Use the formal system, or the first selected document format for prose. -/
@@ -322,7 +332,8 @@ private def evidenceOf (registry : Translations.Registry) (value : Validation.Ev
     { kind := "review", outcome := outcomeText o.outcome, current, mismatch, selected
       reviewer := o.reviewer.toString (escape := false), note := o.explanation }
 
-def Index.build (registry : Translations.Registry) : Index := Id.run do
+def Index.build (registry : Translations.Registry)
+    (specificationNames : Std.HashMap Realizations.RealizationKey (Array Name) := {}) : Index := Id.run do
   let sorted := registry.realizations.qsort (fun a b => compare a.key b.key == .lt)
   let mut slugs : Std.HashMap Realizations.RealizationKey String := {}
   let mut baseCounts : Std.HashMap (Name × String) Nat := {}
@@ -356,7 +367,12 @@ def Index.build (registry : Translations.Registry) : Index := Id.run do
     unless isUnmetPolicyObligation registry link do
       for node in Realizations.canonical (endpoints.map (·.realization.node)) do
         linksByNode := linksByNode.alter node fun found => some ((found.getD #[]).push link)
-  return { registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode }
+  let proofTargets : Std.HashMap Name (Array Realizations.RequirementKey) :=
+    registry.proofTargets.foldl (init := {}) fun out request =>
+      match request.subject.realization? with
+      | some key => out.alter key.node fun found => some ((found.getD #[]).push request)
+      | none => out
+  return { registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode, proofTargets, specificationNames }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=
   { key := endpoint.realization
@@ -396,7 +412,7 @@ private def Index.ref (index : Index) (key : Realizations.RequirementKey) : Requ
   let linkNode (link : Realizations.TranslationKey) := (index.linkNodes[link]?.map name).getD ""
   match key.subject with
   | .realization realization =>
-    { key, node := name realization.node, kind := "realization", subject := index.slugs.getD realization "",
+    { key, node := name realization.node, kind := "realization", subject := index.slugs.getD realization realization.address,
       name := name key.name }
   | .declaration realization object =>
     { key, node := name realization.node, kind := "declaration", subject := index.slugs.getD realization "",
@@ -489,6 +505,7 @@ private def Index.requirement (index : Index) (key : Realizations.RequirementKey
     | .check validator => { base with kind := "check", validator := name validator }
     | .review criterion reviewer =>
       { base with kind := "review", criterion := name criterion, reviewer := name reviewer }
+    | .proofTarget _ => { base with kind := "proof" }
     | .proof _ witness => { base with kind := "proof", witness := witness.native }
     | .proves witness => { base with kind := "proves", witness := witness.native }
 
@@ -570,11 +587,16 @@ private def Index.prerequisites (index : Index) (own : Array Realizations.Requir
 def Index.node (index : Index) (label : Name) : Node :=
   let own := index.realizationsByNode.getD label #[]
   let incident := index.linksByNode.getD label #[]
-  let ownKeys := own.flatMap (·.requirements) ++ incident.flatMap (·.required) ++
+  let targets := index.proofTargets.getD label #[]
+  let ownKeys := targets ++ own.flatMap (·.requirements) ++ incident.flatMap (·.required) ++
     incident.flatMap fun link => (index.registry.claimsForTranslation link.key).flatMap (·.required)
   let realizations := own.map index.realization
   let links := incident.map index.link
   { realizations, links, views := views realizations links (label.toString (escape := false))
+    proofTargets := targets.filterMap fun request => do
+      let .realization key := request.subject | none
+      let names := Realizations.canonical (index.specificationNames.getD key #[])
+      return { toRequirement := index.requirement request, specifications := names.map Name.toString }
     prerequisites := index.prerequisites ownKeys }
 
 /-! ## Why not complete?
@@ -590,7 +612,7 @@ what it waits on, by an address the agent can look up next.
 
 /-- Why one realization or link of a node is not complete. -/
 structure Explanation where
-  /-- `realization` or `link`. A link explains its claims' requirements too. -/
+  /-- `realization`, `proof-target` or `link`. A link explains its claims' requirements too. -/
   kind : String
   /-- The realization's slug, or the link's name. -/
   name : String
@@ -649,7 +671,7 @@ private def explanation (node : Node) (kind name : String) (standing : Validatio
     (reasons : Array Reason) (requirements : Array Requirement) : Option Explanation := Id.run do
   if standing == .complete then return none
   let blocking := blocking requirements
-  let known := node.realizations.flatMap (·.requirements) ++ node.links.flatMap (fun link =>
+  let known := node.proofTargets.map (·.toRequirement) ++ node.realizations.flatMap (·.requirements) ++ node.links.flatMap (fun link =>
     link.requirements ++ link.claims.flatMap (·.requirements)) ++ node.prerequisites
   let note :=
     if !blocking.isEmpty || !reasons.isEmpty then ""
@@ -672,6 +694,9 @@ def Node.explainLink? (node : Node) (link : Link) : Option Explanation :=
 
 /-- Why each of the node's realizations and links that is not complete is not. -/
 def Node.explanations (node : Node) : Array Explanation :=
-  node.realizations.filterMap node.explainRealization? ++ node.links.filterMap node.explainLink?
+  node.realizations.filterMap node.explainRealization? ++ node.links.filterMap node.explainLink? ++
+    node.proofTargets.filterMap fun request => do
+      let .realization key := request.ref.key.subject | none
+      explanation node "proof-target" key.address .missing #[] #[request.toRequirement]
 
 end Informal.RealizationDisplay

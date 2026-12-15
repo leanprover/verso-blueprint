@@ -4,7 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 import VersoBlueprint.Realizations.Authoring
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprint.Informal.RealizationDisplay
 import VersoBlueprintTests.BlueprintRealizationAdapter.Provider
 
@@ -68,10 +68,10 @@ run_cmd liftTermElabM do
     Authoring.configureProject project
     Authoring.expectNative `flagExpectation label ``flagSpecification
     let state := Informal.Environment.informalExt.getState (← getEnv)
-    let raw := { Capture.Raw.ofState state with optionPolicies := some #[] }
+    let raw := Capture.Raw.ofState state
     let plan := Capture.plan { raw with nodes := #[(label, node)] }
     let observations ← obtain (← Capture.observe plan)
-    let snapshot ← obtain (Capture.evaluate plan observations)
+    let snapshot ← obtain (Assessment.evaluate plan observations)
     pure snapshot.registry
   finally
     setEnv env
@@ -81,7 +81,7 @@ run_cmd liftTermElabM do
   let informalKey := prose.key
   let proofRealization := association.realization.keyFor `proof
   let statementRealization := association.realization.keyFor `statement
-  let proof : RequirementKey := ⟨.declaration proofRealization witness, `expectedProof⟩
+  let proof : RequirementKey := ⟨.realization proofRealization, `expectedProof⟩
   let some actualEvidence := nativeRegistry.evidence.find? (·.requirement == proof)
     | throwError "Missing captured expected proof evidence"
   let .proof observation := actualEvidence.observation

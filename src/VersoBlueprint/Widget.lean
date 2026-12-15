@@ -18,7 +18,7 @@ import VersoBlueprint.Environment
 import VersoBlueprint.Graph
 import VersoBlueprint.Informal.ExternalMarkupView
 import VersoBlueprint.PreviewManifest
-import VersoBlueprint.Realizations.Capture
+import VersoBlueprint.Realizations.Assessment
 import VersoBlueprintRuntime.Widget
 import VersoBlueprintRuntime.Statement
 import VersoBlueprint.Lib.PreviewSource
@@ -444,7 +444,7 @@ def GraphView.toRpcJson (view : GraphView) : Json :=
 def computeGraphModel
     (state : Environment.State)
     (importedMods : NameSet)
-    (liveCapture? : Option (Except (Array Realizations.Diagnostic) Realizations.Capture.Snapshot))
+    (liveCapture? : Option (Except (Array Realizations.Diagnostic) Realizations.Assessment.Snapshot))
     (manifestStamp? : Option ManifestStamp)
     (disk? : Except IO.Error DiskGraphSnapshot)
     (docUri? : Option Lsp.DocumentUri := none)
@@ -613,10 +613,10 @@ private structure WidgetDocument where
   statements : NameMap LocalStatement
   /-- Only a Manual can request nodes from included parts. Share the existing
   validation result with that request for the lifetime of this document version. -/
-  manualCapture? : Option Realizations.Capture.Snapshot
+  manualCapture? : Option Realizations.Assessment.Snapshot
 
 def localStatements (env : Lean.Environment) (mod : Name)
-    (snapshot? : Option Realizations.Capture.Snapshot) : NameMap LocalStatement := Id.run do
+    (snapshot? : Option Realizations.Assessment.Snapshot) : NameMap LocalStatement := Id.run do
   let state := informalExt.getState env
   let labels := (state.blueprintAttributeLabelsByModule.getD mod {}).labels
   if labels.isEmpty then return {}
@@ -642,7 +642,7 @@ private def captureDocument (doc : FileWorker.EditableDocument) (snapEnd : Snaps
   let liveCapture? ←
     if state.inventory.isEmpty then pure none
     else
-      match ← (snapEnd.runTermElabM doc.meta Informal.Realizations.Capture.capture).toBaseIO with
+      match ← (snapEnd.runTermElabM doc.meta Informal.Realizations.Assessment.run).toBaseIO with
       | .ok result => pure (some result)
       | .error err =>
         let msg ← err.toMessageData.toString
@@ -896,7 +896,7 @@ private partial def placePage (page : ManualPage) : Placements ManualPage := do
 /-- Resolve only headings present in the evaluated document, including imported
 parts. Site traversal owns numbering, so the editor names the live label. -/
 def documentView (env : Lean.Environment) (uri : Lsp.DocumentUri) (page : ManualPage)
-    (snapshot? : Option Realizations.Capture.Snapshot) (hasErrors : Bool) :
+    (snapshot? : Option Realizations.Assessment.Snapshot) (hasErrors : Bool) :
     IO (DocumentData × Array (Option Target)) := do
   let state := informalExt.getState env
   let adopted (label : Name) : Option Blocks := do

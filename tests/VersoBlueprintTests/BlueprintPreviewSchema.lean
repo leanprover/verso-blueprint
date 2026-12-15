@@ -150,8 +150,9 @@ private def checkObjectSchema (name : String) (fields : Array (String × (Json �
         !fileProps.contains "traverseState" &&
         fileProps.contains "vbpInternalSchemaVersion" &&
         fileRequired.contains manifestInternalSchemaVersionField &&
-        manifestInternalSchemaVersion == 34 &&
-        fileProps.contains "nodes" &&
+        manifestInternalSchemaVersion == 35 &&
+        fileProps.contains "nodes" && fileProps.contains "completion" &&
+        nodeRowProps?.any (·.contains "completion") &&
         fileProps.contains "frontier" && fileRequired.contains "frontier" &&
         nodeRowHasRealizations &&
         fileProps.contains "previews" &&

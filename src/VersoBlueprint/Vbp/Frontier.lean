@@ -311,7 +311,8 @@ private def compactRelationJson (link : Link) : Json :=
 structure SiteCensus where
   capturedNodeCount : Nat
   uncapturedNodeCount : Nat
-  byState : Std.HashMap String Nat
+  byCompletionState : Std.HashMap String Nat
+  byNativeState : Std.HashMap String Nat
   actionableCount : Nat
   proseOnlyCount : Nat
   readyProseCount : Nat
@@ -321,14 +322,49 @@ structure SiteCensus where
   failedSelectionsByCode : Std.HashMap String Nat
   sourceDiagnosticCount : Nat
 
+open Informal.Realizations.Assessment.Completion in
+private def outstandingJson (item : Outstanding) : Json := Id.run do
+  let (kind, key) := match item.request with
+    | .subject (.realization k) => ("realization", toJson k)
+    | .subject (.translation k) => ("translation", toJson k)
+    | .subject subject => ("subject", toJson subject)
+    | .requirement k => ("requirement", toJson k)
+    | .coverage k => ("coverage", toJson k)
+    | .correspondence k => ("correspondence", toJson k)
+  let mut fields := [("kind", Json.str kind), ("key", key), ("status", toJson item.result.status)]
+  if let some node := item.node? then fields := ("node", nameJson node) :: fields
+  if let some policy := item.delivery? then
+    fields := [("policySlot", toJson policy.slot), ("policyTarget", toJson policy.target)] ++ fields
+  if let some relation := item.relation? then
+    fields := [("relationKind", toJson relation.kind), ("standing", toJson relation.standing),
+      ("sources", toJson relation.source), ("targets", toJson relation.target)] ++ fields
+  unless item.result.codes.isEmpty do fields := ("codes", toJson item.result.codes) :: fields
+  unless item.result.blockedBy.isEmpty do fields := ("blockedBy", toJson item.result.blockedBy) :: fields
+  return Json.mkObj fields
+
+/-- Only materialize the requested page. A relation target is navigation,
+not necessarily the node at which its judgment counts. -/
+def outstandingPage (manifest : ManifestFile) (node? : Option Name) (offset limit : Nat) :
+    Array Json := Id.run do
+  let (_, entries) ← Assessment.Completion.foldOutstandingM manifest.frontier (0, #[]) fun
+      (index, entries) item => do
+    if entries.size >= limit || (node?.isSome && item.node? != node?) then return (index, entries)
+    if index < offset then return (index + 1, entries)
+    return (index + 1, entries.push (outstandingJson item))
+  return entries
+
 private structure FormalizationWork where
   targets : Std.HashMap Name (Array RealizationKey)
   citations : Std.HashMap RealizationKey (Array CitationCheck)
-  ready : Std.HashSet Name
+  ready : Std.HashSet RealizationKey
 
-private def formalizationWork (data : Snapshot) (site : ManifestIndex) : FormalizationWork :=
-  -- Policy validation fixes the target format to Lean for formalization and
-  -- Verso for informalization. Creation actions and citation checks are policy-owned.
+private def FormalizationWork.readyNodeCount (work : FormalizationWork) : Nat :=
+  work.targets.fold (init := 0) fun n _ targets =>
+    if targets.any work.ready.contains then n + 1 else n
+
+private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) : FormalizationWork :=
+  let data := manifest.frontier
+  -- Both explicit goals and policy deliveries can request Lean targets.
   let included (target : RealizationKey) :=
     target.format == `lean && (site.nodesByLabel[target.node]?).any (fun row => (site.nodeMetadata? row).isSome)
   let readyTargets := data.actions.filterMap fun row => do
@@ -338,22 +374,31 @@ private def formalizationWork (data : Snapshot) (site : ManifestIndex) : Formali
   let citations := groupBy (data.uses.flatMap fun edge =>
     edge.citationChecks.filterMap fun check =>
       if included check.target then some (check.target, check) else none)
-  let targets := canonical (readyTargets ++ citations.toArray.map Prod.fst)
+  -- An unwitnessed goal is still a candidate when its policy gates
+  -- creation before citation checks run. Only an action grants readiness.
+  let goals := manifest.nodes.flatMap fun row =>
+    row.realizations.proofTargets.filterMap fun goal => do
+      let .realization key := goal.ref.key.subject | none
+      guard (included key)
+      return key
+  let targets := canonical (readyTargets ++ citations.toArray.map Prod.fst ++ goals)
   { targets := groupBy (targets.map fun target => (target.node, target)), citations
-    ready := readyTargets.foldl (fun out target => out.insert target.node) {} }
+    ready := .ofArray readyTargets }
 
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
   let frontier := FrontierIndex.build manifest
-  let work := formalizationWork manifest.frontier index
+  let work := formalizationWork manifest index
   let stageMap := manifest.frontier.actionableStageMap
-  let mut byState := {}
+  let mut byCompletionState := {}
+  let mut byNativeState := {}
   let mut capturedNodeCount := 0
   let mut failedSelectionsByCode := {}
   let mut failedSelectionCount := 0
   let mut failedNativeSelectionCount := 0
   let mut unresolvedReferenceCount := 0
   for row in manifest.nodes do
-    byState := incrementCount byState (nodeAssessmentState row.assessment (stageMap.get? row.label))
+    byCompletionState := incrementCount byCompletionState (completionState row)
+    byNativeState := incrementCount byNativeState (nativeState row.assessment (stageMap.get? row.label))
     if row.assessment.isSome then
       capturedNodeCount := capturedNodeCount + 1
   let sourceDiagnosticCount := (activeSourceDiagnostics manifest index).size
@@ -367,12 +412,12 @@ def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.inde
       if edge.ordinaryNative then
         failedNativeSelectionCount := failedNativeSelectionCount + 1
   return {
-    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byState
+    capturedNodeCount, uncapturedNodeCount := manifest.nodes.size - capturedNodeCount, byCompletionState, byNativeState
     actionableCount := manifest.nodes.countP (fun row => (workQueueAssessment? stageMap row).isSome)
     proseOnlyCount := (manifest.nodes.filter fun row =>
       row.realizations.realizations.any (fun model => !model.planned && isProseFormat model.key.format) &&
       !(row.assessment.any (·.hasNative))).size
-    readyProseCount := work.ready.size
+    readyProseCount := work.readyNodeCount
     unresolvedReferenceCount, failedSelectionCount, failedNativeSelectionCount, failedSelectionsByCode
     sourceDiagnosticCount }
 
@@ -384,7 +429,7 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
   let site := manifest.index
   let index := FrontierIndex.build manifest
   let capturedCount := (manifest.nodes.filter (·.assessment.isSome)).size
-  let work := formalizationWork manifest.frontier site
+  let work := formalizationWork manifest site
   let mut totalCount : Nat := 0
   let mut entries := #[]
   for row in manifest.nodes do
@@ -392,18 +437,19 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
     unless !targets.isEmpty do continue
     let some node := site.nodeMetadata? row | continue
     totalCount := totalCount + 1
-    let isReady := work.ready.contains row.label
+    let isReady := targets.any work.ready.contains
     if opts.readyOnly && !isReady then continue
     let candidates := targets.map fun target =>
       let checks := canonical (work.citations[target]?.getD #[])
+      let ready := ("readyToCreate", toJson (work.ready.contains target))
       if opts.full then
-        Json.mkObj [("target", toJson target), ("citations", toJson checks)]
+        Json.mkObj [("target", toJson target), ready, ("citations", toJson checks)]
       else
         let pendingCount := checks.countP (·.status == .pending)
         let unassessedCount := checks.countP (·.status == .unassessed)
         let outstanding := canonical (checks.flatMap (·.outstanding))
         Json.mkObj ([
-          ("target", compactRealizationRef target),
+          ("target", compactRealizationRef target), ready,
           ("pendingCount", Json.num pendingCount),
           ("unassessedCount", Json.num unassessedCount)
         ] ++ if outstanding.isEmpty then [] else
@@ -423,12 +469,12 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
       unless opts.readyOnly do
         references := references.push (useJson index edge (full := opts.full))
   return responseJson [
-    ("asOf", Json.str (if capturedCount == 0 then "uncaptured" else "captured-build")),
+    ("asOf", Json.str (if manifest.completion.isSome then "captured-build" else "uncaptured")),
     ("capturedNodeCount", toJson capturedCount),
     ("uncapturedNodeCount", toJson (manifest.nodes.size - capturedCount)),
     ("readyOnly", Json.bool opts.readyOnly),
     ("totalCount", toJson totalCount),
-    ("readyCount", toJson work.ready.size),
+    ("readyCount", toJson work.readyNodeCount),
     ("unresolvedReferenceCount", toJson unresolvedReferenceCount),
     ("entries", Json.arr entries), ("unresolvedReferences", Json.arr references)]
 
@@ -631,7 +677,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       ] ++ renderedFields ++ modelFields ++ viaFields)
   let metadata := Json.mkObj (nodeSummaryFields rootNode rootEntry ++ [
     ("sourceLocation", (rootEntry.map (toJson ·.sourceLocation)).getD .null),
-    ("assessment", compactAssessmentJson rootRow.realizations rootRow.assessment
+    ("assessment", compactAssessmentJson rootRow
       (manifest.frontier.actionableStageMap.get? rootRow.label) (omitCompletedLinks := !full)),
     ("declarations", Json.arr (compactDeclarationsJson manifest (Informal.PreviewManifest.labelString rootRow.label)))])
   return responseJson [

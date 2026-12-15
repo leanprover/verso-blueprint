@@ -339,6 +339,7 @@
  * Fields that do not apply to its kind are empty strings.
  *
  * @typedef {Object} BlueprintRealizationRequirement
+ * @property {string[]} [specifications] Names of checked proposition definitions, present on proofTargets entries.
  * @property {BlueprintRequirementRef} ref Its address.
  * @property {string} name Requirement name.
  * @property {"check"|"review"|"proof"|"proves"} kind What satisfies it.
@@ -405,6 +406,7 @@
  * @property {BlueprintRealization[]} realizations The node's realizations, in key order.
  * @property {BlueprintRealizationLink[]} links Links with an endpoint among them.
  * @property {BlueprintRealizationView[]} views Views a reader can switch between, Lean first; empty when the node has nothing beyond its Lean code and informal text.
+ * @property {BlueprintRealizationRequirement[]} proofTargets Explicit proof requirements without witnesses. Each entry includes its specification names.
  * @property {BlueprintRealizationRequirement[]} prerequisites Requirements elsewhere that the node's open requirements wait on, directly or through others.
  */
 
@@ -463,6 +465,19 @@
  */
 
 /**
+ * @typedef {Object} BlueprintCompletionCounts
+ * @property {number} satisfied Requested results currently complete.
+ * @property {number} total Selected results. Zero means unassessed.
+ */
+
+/**
+ * @typedef {Object} BlueprintProgress
+ * @property {BlueprintCompletionCounts} blueprint Distinct requests across the entire blueprint.
+ * @property {BlueprintCompletionCounts} nodes Completed and assessed nodes.
+ * @property {number} unassessedNodes Registered nodes with no requests.
+ */
+
+/**
  * Semantic node row in the manifest's top-level `nodes` array. Each row
  * has either a primary resource or bodyless occurrence metadata.
  *
@@ -471,6 +486,7 @@
  * @property {string | null} primaryKey Manifest resource supplying the node's display metadata.
  * @property {BlueprintNodeOccurrenceMetadata | null} bodyless Display metadata when no primary resource exists.
  * @property {BlueprintRealizationDisplay} realizations The node's realizations and their links, shaped for display; empty lists when nothing was captured.
+ * @property {BlueprintCompletionCounts | null} completion Requested work at this label.
  * @property {BlueprintNodeAssessment | null} assessment Captured assessment, independent of graph and preview occurrences.
  */
 
@@ -543,7 +559,8 @@
  * Top-level generated `blueprint-manifest.json` payload.
  *
  * @typedef {Object} BlueprintManifestFile
- * @property {34} vbpInternalSchemaVersion Internal generated-data schema marker.
+ * @property {BlueprintProgress | null} completion Progress across the entire blueprint.
+ * @property {35} vbpInternalSchemaVersion Internal generated-data schema marker.
  * @property {BlueprintFrontierSnapshot} frontier Exact captured dependencies and readiness.
  * @property {BlueprintManifestNode[]} nodes Included Blueprint node rows, one per label.
  * @property {BlueprintManifestEntry[]} previews Keyed semantic preview entries.
