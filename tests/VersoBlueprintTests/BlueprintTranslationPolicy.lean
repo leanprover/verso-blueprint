@@ -399,12 +399,12 @@ run_cmd liftTermElabM do
   let target := Name.mkSimple "policy-real-theorem"
   let owner := key target .statement
   let review := Policies.reviewKey owner `statement_correspondence `MockReviewer
-  let some rows := reviewed.completion.itemsFor? target | throwError "Missing policy target"
+  let rows := reviewed.completionItems.filter (·.node? == some target)
   let some judgment := rows.find? (·.request == .correspondence owner)
     | throwError "Lost the required review"
-  verify (bare.completion.items == again.completion.items &&
-      (covered.completion.node? target).any (·.complete) &&
-      (reviewed.completion.node? target).any (fun c => c.assessed && !c.complete) &&
+  verify (bare.completionItems == again.completionItems &&
+      (covered.completionIndex.byNode[target]?).any (·.complete) &&
+      (reviewed.completionIndex.byNode[target]?).any (fun c => c.assessed && !c.complete) &&
       rows.any (fun item => item.request == .coverage owner && item.result.complete) &&
       judgment.policy == reviewed.policyOwners[owner]? && judgment.result.status == .pending &&
       (reviewed.assessmentFor target).isComplete)
@@ -634,7 +634,7 @@ run_cmd liftTermElabM do
   verify ((beforeImpl.registry.translation? generatedStmt).isNone &&
       (beforeImpl.registry.translation? overrideKey).isSome)
     "Before implementation joins, the statement-only override suppresses the generated statement obligation"
-  let some rows := beforeImpl.completion.itemsFor? label | throwError "Missing override target"
+  let rows := beforeImpl.completionItems.filter (·.node? == some label)
   let slots := rows.filter fun item => item.policy.any (·.key == generatedStmt)
   verify (slots.size == 2 && slots.any (·.request == .coverage overrideKey) &&
       slots.any (·.request == .correspondence overrideKey))

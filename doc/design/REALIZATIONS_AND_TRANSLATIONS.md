@@ -304,14 +304,15 @@ cannot establish native completeness without capture.
 
 ## Completion reports
 
-`Assessment.Snapshot.completion` reads existing registry results. It builds
-one item per requested result and indexes each node's share of the work.
+`Assessment.Snapshot.completionItems` reads existing registry results. It
+builds one item per requested result. `completionIndex` counts each node's
+share of the work from those items.
 The blueprint includes all items. A selection is unassessed when empty,
 complete when nonempty with all results complete, and incomplete otherwise.
 A pending review, missing witness, unassessed selected result or failed
 prerequisite keeps a nonempty selection incomplete.
 
-| Why the item counts | Result used | Default attribution |
+| Why the item counts | Result used | Counted at |
 | --- | --- | --- |
 | Ordinary Lean attachment or a realization with required checks | Whole realization, including declaration checks | Its node |
 | Explicit proof demand before or after a witness arrives | Exact proof requirement | Its node |
@@ -330,18 +331,16 @@ through their parent. Merely declaring a relation, registering an optional
 check or mentioning a contextual endpoint assigns no work. A policy override
 uses the actual authored relation key and retains the policy slot.
 
-`Completion.Report.countAt` adds memberships to a report. A project may count
-the same correspondence at the source, destination or both. Membership has no
-effect on evidence, prerequisite closure, readiness or the number of blueprint
-requests. The native assessment remains a separate projection.
+Each item counts toward at most one node. Counting has no effect on evidence,
+prerequisite closure, readiness or the number of blueprint requests. The
+native assessment remains a separate projection.
 
-The renderer folds the default selection once per snapshot to produce node
-counts and blueprint totals. The detailed report uses the same fold and keeps
-each request and its provenance. Only counts cross the manifest boundary for
-this projection. Recomputing a selection from the visible pages would drop
-project-wide reviews and could count the same node twice.
+The renderer builds the item list once per snapshot to produce node counts,
+blueprint totals and the outstanding rows saved in the manifest. Recomputing a
+selection from the visible pages would drop project-wide reviews and could
+count the same node twice.
 See the [Lean API](../API.md#node-and-blueprint-completion-in-lean) and
-[attribution regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
+[completion regression](../../tests/VersoBlueprintTests/BlueprintCompletion.lean).
 
 ## Migration and bounded example
 

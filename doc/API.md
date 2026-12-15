@@ -1095,17 +1095,18 @@ field from `label` to `displayLabel` and pass the heading directly to
 
 ## Node and blueprint completion in Lean
 
-Import `VersoBlueprint.Realizations.Completion` and derive a report once
-from an admitted `Informal.Realizations.Assessment.Snapshot`. For example,
-to distinguish an unknown label from an existing node with no requests, use
+Import `VersoBlueprint.Realizations.Completion` and derive the counts once
+from an admitted `Informal.Realizations.Assessment.Snapshot` with
+`let index := snapshot.completionIndex`. For example, to distinguish an
+unknown label from an existing node with no requests, use
 
 ```lean
 import VersoBlueprint.Realizations.Completion
 
 open Informal.Realizations.Assessment
 
-def completionText (report : Completion.Report) (label : Lean.Name) : String :=
-  match report.node? label with
+def completionText (index : Completion.Index) (label : Lean.Name) : String :=
+  match index.byNode[label]? with
   | none => "unknown node"
   | some counts =>
     if !counts.assessed then "unassessed"
@@ -1113,27 +1114,18 @@ def completionText (report : Completion.Report) (label : Lean.Name) : String :=
     else s!"{counts.satisfied}/{counts.total} obligations met"
 ```
 
-With `let report := snapshot.completion`, inspect `report.itemsFor? label`
-for the exact requests, current results, provenance and policy slots.
+`snapshot.completionItems` lists the exact requests, their current results
+and policy slots. `item.node?` names the node at which an item counts, if any.
 A checked statement with a missing requested proof has one of two judgments
 satisfied. Attaching a proof adds a judgment for that realization. A matching
 witness satisfies all three. An unrelated theorem satisfies only the statement,
 since its proof realization also depends on the independent expectation.
 Counts describe judgments, so a single repair can close several of them.
-`report.blueprint` counts distinct requests. `report.nodes` counts assessed
-nodes and `report.unassessedNodes` counts the others. A blueprint can have
-an outstanding review even when all assessed nodes are complete.
-
-Use `report.countAt #[(.correspondence link, label)]` to count an existing
-translation judgment toward a node in a new report. It returns an error for
-an unknown label or a request outside the report. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-reports)
-explain the default attribution. Adding a local attribution preserves existing attributions
-and leaves the generated site unchanged.
-
-For counts alone, use `let index := snapshot.completionIndex`. The generator
-computes this once. `index.byNode[label]?` gives the default counts for one
-node. `index.progress` gives the blueprint and node totals. Both paths use
-the same selection rules. The index skips building detailed provenance rows.
+`index.progress.blueprint` counts distinct requests. `index.progress.nodes`
+counts assessed nodes and `index.progress.unassessedNodes` counts the others.
+A blueprint can have an outstanding review even when all assessed nodes are
+complete. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-reports)
+explain which node each request counts toward.
 
 ### Completion in generated sites
 

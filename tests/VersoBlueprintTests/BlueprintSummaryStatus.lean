@@ -55,13 +55,9 @@ run_cmd liftTermElabM do
   let assessmentFor (label : Name) := assessments.getD label default
   let state := Environment.informalExt.getState (← getEnv)
   let labels := snapshot.registry.nodes.map (·.label)
-  let report := snapshot.completion
   let compact := snapshot.completionIndex
-  ensure (compact.progress.blueprint == report.blueprint && compact.progress.nodes == report.nodes &&
-      compact.progress.unassessedNodes == report.unassessedNodes &&
-      labels.all (fun label => compact.byNode[label]? == report.node? label) &&
-      summary.completion == some compact.progress)
-    "Site progress must match the detailed selection across all admitted nodes"
+  ensure (labels.all (compact.byNode.contains ·) && summary.completion == some compact.progress)
+    "Site progress must cover all admitted nodes"
   let preparedNodes := TraversalIndex.Nodes.capture state (some snapshot) (fun label => assessments.get? label)
   let preparedGraph := Graph.buildModel snapshot labels (assessmentFor := assessmentFor)
   let preparedSummary ← liftM (m := CoreM) (Commands.buildSummary snapshot (assessmentFor := assessmentFor))

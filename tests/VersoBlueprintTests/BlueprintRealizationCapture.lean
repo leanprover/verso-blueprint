@@ -1050,14 +1050,14 @@ run_cmd liftTermElabM do
   let empty ← obtain (Assessment.evaluate noDemand {})
   ensure (empty.registry.requirements.isEmpty && empty.frontier.actions.isEmpty)
     "An unrequested address alone cannot introduce work"
-  let #[item] := pending.completion.items | throwError "A missing proof is one obligation"
+  let #[item] := pending.completionItems | throwError "A missing proof is one obligation"
   ensure (item.request == .requirement goal && item.result.status == .pending &&
-      pending.completion.node? label == some ⟨0, 1⟩ &&
-      !pending.completion.blueprint.complete &&
-      filled.completion.items.any (fun i => i.request == item.request && i.result.complete) &&
-      filled.completion.blueprint.complete &&
-      withdrawn.completion.items == pending.completion.items &&
-      !empty.completion.blueprint.assessed)
+      pending.completionIndex.byNode[label]? == some ⟨0, 1⟩ &&
+      !pending.completionIndex.progress.blueprint.complete &&
+      filled.completionItems.any (fun i => i.request == item.request && i.result.complete) &&
+      filled.completionIndex.progress.blueprint.complete &&
+      withdrawn.completionItems == pending.completionItems &&
+      !empty.completionIndex.progress.blueprint.assessed)
     "The goal must keep its identity through attachment and withdrawal without becoming optional"
   let unknown := Capture.plan { absent with nodes := #[] }
   match ← Capture.observe unknown with
