@@ -807,7 +807,7 @@ def replay (p : Plan) (observations : Observations) : Except (Array Diagnostic) 
 /-- Execute the observation phase, converting ordinary exceptions to diagnostics.
 Lean runtime resource exceptions and interrupts propagate; they cannot produce
 partial observations. Environment, metavariables and info state are restored on
-every exit, while traces are retained. This is also the scope used by `observe. -/
+every exit, while traces are retained. This is also the scope used by `observe`. -/
 def withObservationState (action : TermElabM (Except (Array Diagnostic) α)) :
     TermElabM (Except (Array Diagnostic) α) := do
   let saved ← Term.saveState

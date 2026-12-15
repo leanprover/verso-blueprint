@@ -1115,17 +1115,26 @@ def completionText (index : Completion.Index) (label : Lean.Name) : String :=
 ```
 
 `snapshot.completionItems` lists the exact requests, their current results
-and policy slots. `item.node?` names the node at which an item counts, if any.
-A checked statement with a missing requested proof has one of two judgments
-satisfied. Attaching a proof adds a judgment for that realization. A matching
-witness satisfies all three. An unrelated theorem satisfies only the statement,
-since its proof realization also depends on the independent expectation.
-Counts describe judgments, so a single repair can close several of them.
-`index.progress.blueprint` counts distinct requests. `index.progress.nodes`
-counts assessed nodes and `index.progress.unassessedNodes` counts the others.
-A blueprint can have an outstanding review even when all assessed nodes are
-complete. The [selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-selection)
+and policy slots. Each item counts once toward the blueprint and toward at
+most one node, given by `item.node?`. A relation without a policy owner counts
+only toward the blueprint. `index.progress.blueprint` counts distinct requests.
+`index.progress.nodes` counts assessed nodes and
+`index.progress.unassessedNodes` counts the others. A blueprint can have an
+outstanding review even when all assessed nodes are complete. The
+[selection rules](design/REALIZATIONS_AND_TRANSLATIONS.md#completion-selection)
 explain which node each request counts toward.
+
+There is no built-in API for attributing a request to additional nodes, and
+authored attribution to several nodes is not supported. A custom view can
+select and group `completionItems` itself, for example to show a cross-node
+review at both endpoints.
+
+Counts describe the current judgments, not historical effort. A checked
+statement with a missing requested proof has one of two judgments satisfied
+(1/2). Attaching a proof adds a judgment for that proof realization. An
+unrelated theorem satisfies only the statement (1/3), since its proof
+realization also depends on the independent expectation. A matching witness
+satisfies all three (3/3). A single repair can close several judgments.
 
 ### Completion in generated sites
 

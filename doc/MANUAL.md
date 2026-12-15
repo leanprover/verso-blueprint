@@ -553,8 +553,15 @@ whole capture; it does not publish a partial project.
 
 The summary shows how many requested obligations are met and how many nodes
 have met all their obligations. Nodes with no requests are unassessed and
-excluded from the second denominator. A separate review of a translation
-can remain open even if every assessed node is complete.
+excluded from the second denominator. Each requested result counts once in
+the blueprint total and toward at most one node. A relation without a policy
+owner, such as a translation review between two nodes, counts only toward the
+blueprint, so it can remain open even if every assessed node is complete.
+
+The counts describe the current requests, not a history of effort. Attaching
+a proof adds a judgment for the new proof realization, so a node can move from
+1/2 to 1/3 when the theorem does not match the requested statement, or to 3/3
+when it does.
 
 Use `lake exe vbp query outstanding` to find the remaining requests across
 the blueprint. Follow `nextOffset` with `--offset` until it is null. Use

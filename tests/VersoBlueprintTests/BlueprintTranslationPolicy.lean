@@ -460,6 +460,16 @@ run_cmd liftTermElabM do
   verify (forward.registry.translations == reverse.registry.translations &&
     (forward.registry.translation? owner).any (·.required == reviews))
     "Reversed import branches with a shared policy must produce the same two reviewers"
+  for imported in #[forward, reverse] do
+    let items := imported.completionItems
+    let reviewActions := imported.frontier.actions.filter fun row => match row.action with
+      | .reviewCorrespondence relation _ => relation == owner
+      | _ => false
+    verify (items.countP (·.request == .correspondence owner) == 1 &&
+        items.countP (·.request == .coverage owner) == 1 &&
+        reviewActions.size == 2 &&
+        reviews.all (fun review => reviewActions.any (·.action == .reviewCorrespondence owner review)))
+      "Repeated two-reviewer imports must select one correspondence, one coverage and two review actions"
   let target := Name.mkSimple "policy-import-target"
   let source := Name.mkSimple "policy-import-consumer"
   let .some edge := snapshot.uses.find? (·.source == source) | throwError "Missing imported use"

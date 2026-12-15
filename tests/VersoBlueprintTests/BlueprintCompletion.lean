@@ -52,6 +52,16 @@ open Assessment.Completion
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
+/-- Unfinished items and saved outstanding rows, with their counting nodes,
+sorted by request so duplicates remain visible. -/
+private def openRequests (snapshot : Assessment.Snapshot) :
+    TermElabM (Array (Request × Option Name) × Array (Request × Option Name)) := do
+  let (_, frontier) := snapshot.completionWithFrontier
+  let rows ← foldOutstandingM frontier #[] fun out (row : Outstanding) => pure (out.push (row.request, row.node?))
+  let items := (snapshot.completionItems.filter (!·.result.complete)).map fun item => (item.request, item.node?)
+  let sort (pairs : Array (Request × Option Name)) := pairs.qsort fun a b => compare a.1 b.1 == .lt
+  return (sort items, sort rows)
+
 -- One pending review, two checked statements and one contextual endpoint.
 run_cmd liftTermElabM do
   let .ok snapshot ← Assessment.run | throwError "Could not assess the port"
@@ -68,6 +78,9 @@ run_cmd liftTermElabM do
       row.request == request && row.node?.isNone && row.result.status == .pending &&
       row.result.codes.contains "no-current-review"))
     "A relation destination must not claim a project-wide review in the site projection"
+  let (items, rows) ← openRequests snapshot
+  ensure (items == rows && items.any (·.2.isNone))
+    "Outstanding rows must match the unfinished items, including blueprint-only work"
   let some item := snapshot.completionItems.find? (·.request == request) | throwError "Lost the shared review"
   ensure (item.result.status == .pending && item.policy.isNone && item.node?.isNone &&
       registry.bindingFor review == some binding &&
@@ -153,8 +166,8 @@ run_cmd liftTermElabM do
     "The statement, proof subject and independently requested result must count exactly once"
   let openRows ← foldOutstandingM frontier (#[] : Array Outstanding) fun out row => pure (out.push row)
   let expected := snapshot.completionItems.filter (!·.result.complete)
-  ensure (openRows.size == expected.size &&
-      expected.all (fun item => openRows.any (·.request == item.request)))
+  let (items, rows) ← openRequests snapshot
+  ensure (openRows.size == expected.size && items == rows)
     "The frontier must include every unfinished request exactly once"
 
 -- Options select the policies for a build. Replaying under those same
