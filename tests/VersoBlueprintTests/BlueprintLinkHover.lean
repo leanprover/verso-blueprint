@@ -37,6 +37,29 @@ private def hoverCitePreviewKey : String :=
     (some Informal.Cite.CitePartKind.lemma)
     (some "3")
 
+/-- Native HTML and TeX share one citation layout. Brackets mark the parts HTML
+wraps in a span. -/
+private def citeLayout (style : Informal.Cite.CitationStyle) (index : Option String)
+    (note? : Option String) : String :=
+  let cfg : Informal.Cite.CiteInlineData := { style, kind := index.map fun _ => .lemma, index }
+  cfg.layout id (s!"[{·}]") ["A", "B"] note?
+
+/--
+info: [(A[; ]B)]
+[([A[; ]B, [Lemma 3]])]
+[([A[; ]B, [Lemma 3]], N)]
+A[; ]B
+[A[; ]B, [Lemma 3]]
+[A[; ]B, N]
+[[A[; ]B, [Lemma 3]], N]
+-/
+#guard_msgs in
+#eval for line in [citeLayout .parenthetical none none, citeLayout .parenthetical (some "3") none,
+    citeLayout .parenthetical (some "3") (some "N"), citeLayout .textual none none,
+    citeLayout .textual (some "3") none, citeLayout .here none (some "N"),
+    citeLayout .textual (some "3") (some "N")] do
+  IO.println line
+
 /-- info: true -/
 #guard_msgs in
 #eval

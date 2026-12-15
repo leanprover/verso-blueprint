@@ -408,11 +408,6 @@ private def authorText (c : Citable) : String :=
   | [a, b] => s!"{last a} and {last b}"
   | a :: _ => s!"{last a} et al."
 
-private def joinHtml (sep : Verso.Output.Html) (xs : List Verso.Output.Html) : Verso.Output.Html :=
-  match xs with
-  | [] => .empty
-  | x :: rest => rest.foldl (init := x) fun acc y => acc ++ sep ++ y
-
 def normalizedLocatorIndex (index : Option String) : Option String :=
   match index.map (·.trimAscii.toString) with
   | some i =>
@@ -428,12 +423,38 @@ def locatorText (kind : Option CitePartKind) (index : Option String) : Option St
   | some k, some i =>
     some s!"{k.text} {i}"
 
+/-- Arrange citation pieces, the locator and an authored note in the order every
+output uses. `group` wraps a composite part, such as an HTML span; text outputs
+pass `id`. -/
+def CiteInlineData.layout [Append α] (cfg : CiteInlineData) (text : String → α) (group : α → α)
+    (pieces : List α) (note? : Option α) : α :=
+  let body := match pieces with
+    | [] => text ""
+    | first :: rest => rest.foldl (init := first) fun acc piece => acc ++ group (text "; ") ++ piece
+  let core := match locatorText cfg.kind cfg.index with
+    | some loc => group (body ++ text ", " ++ group (text loc))
+    | none => body
+  match cfg.style, note? with
+  | .parenthetical, none => group (text "(" ++ core ++ text ")")
+  | .parenthetical, some note => group (text "(" ++ core ++ text ", " ++ note ++ text ")")
+  | .textual, none | .here, none => core
+  | .textual, some note | .here, some note => group (core ++ text ", " ++ note)
+
 private def pieceText (style : CitationStyle) (c : Citable) : String :=
   let who := authorText c
   let year := c.year
   match style with
   | .textual => s!"{who} ({year})"
   | .parenthetical | .here => s!"{who}, {year}"
+
+/-- The text of one cited item and its bibliography destination, if the site has one. -/
+def CiteItem.reference (item : CiteItem) (state : TraverseState) (style : CitationStyle) :
+    String × Option String :=
+  let base? := Resolve.resolveDomainHref? state Verso.Genre.Manual.sectionDomain
+      "Contents--Blueprint-Bibliography" <|> TraversalIndex.Bibliography.href? state item.label
+  let href? := base?.map fun href =>
+    s!"{href.takeWhile (· != '#')}#bp-bib-{citationAnchorId item.label}"
+  (pieceText style item.citation, href?)
 
 def citationPreviewKey (item : CiteItem) (style : CitationStyle)
     (kind : Option CitePartKind) (index : Option String) : String :=
@@ -522,31 +543,9 @@ inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyl
       let some cfg ← Informal.ExtensionDecode.decode? (α := CiteInlineData) data
           (fun _ => "Malformed data in Inline.bpCite.toTeX")
         | pure .empty
-      let pieces := cfg.citations.map (fun item => pieceText cfg.style item.citation)
-      let body := String.intercalate "; " pieces
-      let loc? := locatorText cfg.kind cfg.index
-      let textNote? ←
-        if content.isEmpty then
-          pure (Option.none : Option _)
-        else
-          some <$> content.mapM go
-      let txt :=
-        match cfg.style with
-        | .parenthetical =>
-          let core := match loc? with
-            | Option.none => body
-            | some loc => s!"{body}, {loc}"
-          match textNote? with
-          | Option.none => .raw s!"({core})"
-          | some textNote => .raw s!"({core}, " ++ textNote ++ .raw ")"
-        | .textual | .here =>
-          let core := match loc? with
-            | Option.none => body
-            | some loc => s!"{body}, {loc}"
-          match textNote? with
-          | Option.none => .raw core
-          | some textNote => .raw core ++ .raw ", " ++ textNote
-      pure txt
+      let pieces := cfg.citations.map fun item => Output.TeX.raw (pieceText cfg.style item.citation)
+      let note? ← if content.isEmpty then pure none else some <$> content.mapM go
+      pure <| cfg.layout .raw id pieces (note?.map Output.TeX.seq)
   toHtml :=
     open Verso.Doc.Html in
     some <| fun goI id data content => do
@@ -561,18 +560,7 @@ inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyl
         | some anchorId => html%{<span id={anchorId}>{h}</span>}
         | Option.none => h
       let mkLink (item : CiteItem) := do
-        let base? :=
-          match Resolve.resolveDomainHref? st Verso.Genre.Manual.sectionDomain "Contents--Blueprint-Bibliography" with
-          | some href => some href
-          | Option.none =>
-            Informal.TraversalIndex.Bibliography.href? st item.label
-        let href? := base?.map (fun href =>
-          let cleanBase :=
-            match href.splitOn "#" with
-            | [] => href
-            | first :: _ => first
-          s!"{cleanBase}#bp-bib-{citationAnchorId item.label}")
-        let txt := pieceText cfg.style item.citation
+        let (txt, href?) := item.reference st cfg.style
         let linkNode : Output.Html :=
           match href? with
           | some href => html%{<a href={href}>{.text txt}</a>}
@@ -585,30 +573,9 @@ inline_extension Inline.bpCite (citations : List CiteItem) (style : CitationStyl
             previewKey (citationPreviewTitle item) with eyebrow? := some "Citation" }
           pure <| Informal.HoverRender.inlinePreviewTargetNode linkNode previewTarget
       let links ← cfg.citations.mapM mkLink
-      let body := joinHtml html%{<span>; </span>} links
-      let locatorHtml? := (locatorText cfg.kind cfg.index).map (fun loc => html%{<span>{.text loc}</span>})
-      let htmlNote? : Option Output.Html ←
-        if content.isEmpty then
-          pure Option.none
-        else
-          some <$> content.mapM goI
-      match cfg.style with
-      | .parenthetical =>
-        let core :=
-          match locatorHtml? with
-          | Option.none => body
-          | some loc => html%{<span>{body}, {loc}</span>}
-        match htmlNote? with
-        | Option.none => pure <| wrapTarget html%{<span>({core})</span>}
-        | some htmlNote => pure <| wrapTarget html%{<span>({core}, {htmlNote})</span>}
-      | .textual | .here =>
-        let core :=
-          match locatorHtml? with
-          | Option.none => body
-          | some loc => html%{<span>{body}, {loc}</span>}
-        match htmlNote? with
-        | Option.none => pure <| wrapTarget core
-        | some htmlNote => pure <| wrapTarget html%{<span>{core}, {htmlNote}</span>}
+      let note? ← if content.isEmpty then pure none else some <$> content.mapM goI
+      let span (h : Output.Html) : Output.Html := html%{<span>{h}</span>}
+      pure <| wrapTarget (cfg.layout .text span links (note?.map Output.Html.seq))
 
 end Informal.Cite
 
