@@ -154,4 +154,15 @@ public def copyBlueprintHtmlCache
   let contents ← IO.FS.readFile source
   writeTextFileWithDirs (blueprintSlidesHtmlCachePath outputDir) contents
 
+/-- Copy a generated site's chunk stores into a slide deck, so its typed popups load the
+same declaration rows and prose bodies as the site. -/
+public def copyBlueprintChunkStores
+    (outputDir dataDir : System.FilePath) : IO Unit := do
+  for store in [VersoBlueprint.declSnippetStore, VersoBlueprint.previewBodyStore] do
+    let source := dataDir / store.directory
+    unless ← source.isDir do continue
+    for file in ← source.readDir do
+      writeTextFileWithDirs (outputDir / "-verso-data" / store.directory / file.fileName)
+        (← IO.FS.readFile file.path)
+
 end Informal.Slides
