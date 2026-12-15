@@ -354,7 +354,7 @@ def expand (input : Input) (policies : Array TranslationPolicy)
   let roles := destinationRoles input.baseClassifications observed (input.nodes.map (·.value)) models
   -- Preserve the policy owner and its citation gates when an attachment
   -- supplies only a statement at a base with a separate proof request.
-  let roles := input.proofTargets.foldl (init := roles) fun index key =>
+  let roles := input.proofTargetRealizations.foldl (init := roles) fun index key =>
     { index with byBase := index.byBase.insert key.base ((index.get key.base).add key.role) }
   let obligations := obligations input policies roles models
   let overrides := input.translations.foldl (init := ({} : Std.HashMap Obligation (Array (Contribution Translation))))

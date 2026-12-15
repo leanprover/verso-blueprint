@@ -367,10 +367,11 @@ def Index.build (registry : Translations.Registry)
     unless isUnmetPolicyObligation registry link do
       for node in Realizations.canonical (endpoints.map (·.realization.node)) do
         linksByNode := linksByNode.alter node fun found => some ((found.getD #[]).push link)
-  let proofTargets : Std.HashMap Name (Array Realizations.RequirementKey) := registry.requirements.foldl (init := {}) fun out req => Id.run do
-    let .proofTarget _ := req.expected | return out
-    let .realization key := req.key.subject | return out
-    return out.alter key.node fun found => some ((found.getD #[]).push req.key)
+  let proofTargets : Std.HashMap Name (Array Realizations.RequirementKey) :=
+    registry.proofTargets.foldl (init := {}) fun out request =>
+      match request.subject.realization? with
+      | some key => out.alter key.node fun found => some ((found.getD #[]).push request)
+      | none => out
   return { registry, slugs, staleReviews, linkNodes, evidence, realizationsByNode, linksByNode, proofTargets, specificationNames }
 
 private def Index.address (index : Index) (endpoint : Translations.Endpoint) : Address :=

@@ -134,19 +134,24 @@ structure Input where
   baseClassifications : Array (RealizationBase × Array Name) := #[]
   deriving Repr, Inhabited, BEq, DecidableEq, ToJson
 
-/-- A requested proof is an applicable destination even before any declaration
+/-- Typed proof requests, the single source for every proof-target query.
+A requested proof is an applicable destination even before any declaration
 supplies that role. Admission separately validates the exact context and shape. -/
-def Input.proofTargets (input : Input) : Array RealizationKey :=
-  input.requirements.filterMap fun record => do
+def Input.proofTargets (input : Input) : Array RequirementKey :=
+  canonical <| input.requirements.filterMap fun record => do
     let .proofTarget _ := record.value.expected | none
-    let .realization key := record.value.key.subject | none
-    return key
+    guard record.value.key.subject.realization?.isSome
+    return record.value.key
+
+/-- The realizations that the typed proof requests ask for. -/
+def Input.proofTargetRealizations (input : Input) : Array RealizationKey :=
+  input.proofTargets.filterMap (·.subject.realization?)
 
 /-- Only extend known role restrictions. An unclassified base remains open.
 The provider's actual classification and the inventory stay unchanged. -/
 def Input.endpointRoles (input : Input) (classified : Std.HashMap RealizationBase (Array Name)) :
     Std.HashMap RealizationBase (Array Name) :=
-  input.proofTargets.foldl (init := classified) fun roles key =>
+  input.proofTargetRealizations.foldl (init := classified) fun roles key =>
     roles.alter key.base fun known => known.map fun existing => canonical (existing.push key.role)
 
 /-- Ordinary native models grouped by concept, retaining their producer selections. -/
@@ -201,6 +206,7 @@ structure Registry where
   private effectiveVocab : Vocab
   private vocabIndex : Std.HashMap (Name × Name) (Array Name)
   private endpointRoles : Std.HashMap RealizationBase (Array Name)
+  private proofTargetKeys : Array RequirementKey
   private translationIndex : Std.HashMap TranslationKey Translation
   private claimIndex : Std.HashMap ClaimKey Claim
   private claimsByTranslationIndex : Std.HashMap TranslationKey (Array Claim) := {}
@@ -239,6 +245,8 @@ def Registry.realizations (r : Registry) : Array Realization := r.realizationVal
 def Registry.translations (r : Registry) : Array Translation := r.translationValues
 def Registry.claims (r : Registry) : Array Claim := r.claimValues
 def Registry.requirements (r : Registry) : Array Requirement := r.requirementValues
+/-- Admitted typed proof requests, each on a realization subject. -/
+def Registry.proofTargets (r : Registry) : Array RequirementKey := r.proofTargetKeys
 def Registry.evidence (r : Registry) : Array Evidence := r.evidenceValues
 def Registry.evidenceForRequirement (r : Registry) (key : RequirementKey) : Array Evidence :=
   r.evidenceIndex[key]?.getD #[]
@@ -1313,6 +1321,7 @@ private def admitCore (input : Input) (demandDriven : Bool)
   let r : Registry := {
     input, ordinaryNativeByNode, ordinaryNativeKeys, effectiveVocab, vocabIndex := effectiveVocab.index
     retiredByHolder, retiredKeys, endpointRoles := input.endpointRoles baseClassificationIndex
+    proofTargetKeys := input.proofTargets
     reviewSelectionIndex, reviewSelectionValues := values input.reviewSelections
     nodeValues := nodes, documentValues := documents, objectValues := objects
     realizationValues := realizations, translationValues := translations
