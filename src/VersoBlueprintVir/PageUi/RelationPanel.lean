@@ -160,9 +160,8 @@ private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element)
   return (← closestEl node ".bp_inline_preview_panel").isSome
 
 private def RelationCtx.hidePanelDom (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
-  setHidden v.panel true
+  v.surface.hideContent
   let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
-  if !ctx.inSlide then v.surface.position none
   setAttr ctx.chip "aria-expanded" "false"
   removeClass ctx.wrap "bp_relation_wrap_open"
   ctx.openScope.dispose
@@ -229,11 +228,20 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
       if let some val := Js.Nullable.toOption (← link.getAttribute attrNameJs) then
         label.setAttribute attrNameJs val
 
-private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow)
-    (onSettled : DomM Unit := pure ()) : DomM Unit := do
-  if row.current then
-    onSettled
-    return ()
+-- Fit once per opening, on the first row that actually commits. Keyboard focus
+-- or pointer movement can supersede the initial selection before it loads.
+private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
+  if v.rows.size < 2 || !(← ctx.stateRef.get).isOpen then return ()
+  if let some htmlPanel ← HTMLElement.fromElement v.panel then
+    let style ← htmlPanel.getStyle
+    if !(← getStyleProp style "height").isEmpty then return ()
+    let rect ← readElementRect v.panel
+    setStyleProp style "height" (formatPx (rect.bottom - rect.top))
+    if !ctx.inSlide then v.surface.position (some ctx.chip)
+
+private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) :
+    DomM Unit := do
+  if row.current then return ()
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginRowActivation row.index
     (t, next)
@@ -253,11 +261,11 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
   if row.previewKey.isEmpty then
-    onSettled
+    ctx.fitHeight v
     return ()
   let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
   ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
-    (onCommitted := onSettled)
+    (onCommitted := ctx.fitHeight v)
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
@@ -350,15 +358,6 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
 private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
   (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
 
-private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
-  if !(← ctx.stateRef.get).isOpen then return ()
-  if let some htmlPanel ← HTMLElement.fromElement v.panel then
-    let style ← htmlPanel.getStyle
-    if !(← getStyleProp style "height").isEmpty then return ()
-    let rect ← readElementRect v.panel
-    setStyleProp style "height" (formatPx (rect.bottom - rect.top))
-    if !ctx.inSlide then v.surface.position (some ctx.chip)
-
 private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit := do
   ctx.cancelHide
   let v? ← match ← ctx.viewRef.get with
@@ -382,12 +381,11 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   ctx.openScope.on doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
       if (← JsValue.toString (← kb.getKey)) == "Escape" then ctx.closePopup
-  let shouldFit := v.rows.size >= 2
-  if shouldFit then
+  if v.rows.size >= 2 then
     if let some htmlPanel ← HTMLElement.fromElement v.panel then
       removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := selectedRow v.rows then
-    ctx.activateRow v row (onSettled := if shouldFit then ctx.fitHeight v else pure ())
+    ctx.activateRow v row
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
   let cur ← ctx.stateRef.get

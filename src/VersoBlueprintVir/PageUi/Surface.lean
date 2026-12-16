@@ -498,16 +498,26 @@ def createExternalSurface
     else
       setPreviewTitleLabel title src?
 
-  let hideContent : DomM Unit := do
+  -- Both synchronous replacement and teardown supersede any pending showPreview.
+  let resetBody : DomM Unit := do
     previewTokenRef.modify (· + 1)
     unmountReactRoot reactRootRef
+
+  let dismiss : DomM Unit := do
+    resetBody
     setHidden panel true
+    tracker.untrack panel
+
+  -- Disposing the page must not invoke application callbacks.
+  scope.addDisposer dismiss
+
+  let hideContent : DomM Unit := do
+    dismiss
     setText title ""
     match clearBodyCb? with
     | some fn => fn.callVoid body
     | none => clearChildren body
     setSource none
-    tracker.untrack panel
     if let some fn := onHideCb? then
       fn.callVoid (toAny jsSurf)
 
@@ -548,7 +558,7 @@ def createExternalSurface
         tracker.untrack panel
 
   let renderBodyFrom (content : Js.Any) (forceAllowEmpty : Bool) : DomM Bool := do
-    unmountReactRoot reactRootRef
+    resetBody
     match renderBodyCb? with
     | some fn =>
       let payloadVal ← match ← jsFieldOpt content "payload" with

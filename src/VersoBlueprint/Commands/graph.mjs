@@ -364,10 +364,7 @@ function attachPreviewHandlers(previewUtils, graphBlock, graphContainer, preview
   });
   const showFromNode = function (node) {
     if (!(node instanceof Element) || !canPreviewNode(node)) return false;
-    if (graphState.previewActiveNode === node && !previewController.panel.hidden) {
-      previewController.position(node);
-      return true;
-    }
+    // Reselecting the visible node must supersede any other pending preview.
     const label = graphNodeLabel(node);
     show(label, node);
     return true;

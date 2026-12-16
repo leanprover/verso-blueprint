@@ -1801,7 +1801,34 @@ class TestPreviewRuntimeRegressions:
         assert "Preview HTML cache unavailable" not in result["html"]
         assert_no_runtime_errors(errors)
 
-    def test_used_by_panel_loads_html_cache_backed_preview(self, server: str, page: Page):
+    def test_relation_panel_fits_after_keyboard_open(self, server: str, page: Page):
+        page.goto(f"{server}/Preview-Relationships/")
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+        chip = page.locator('.bp_wrapper[title="used_target"] .bp_relation_wrap .bp_relation_chip').first
+        chip.press("Enter")
+        panel = page.locator(".bp_relation_panel")
+        expect(panel.locator(".bp_relation_target:focus")).to_have_count(1)
+        expect(panel).to_have_attribute("style", re.compile(r"(?:^|; )height: [1-9]"))
+
+    def test_relation_panel_fits_after_early_row_switch(self, server: str, page: Page):
+        page.goto(f"{server}/Preview-Relationships/")
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+        chip = page.locator('.bp_wrapper[title="used_target"] .bp_relation_wrap .bp_relation_chip').first
+        # Switch rows in the same turn, before the initial preview can commit.
+        chip.evaluate("""chip => {
+            chip.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
+            document.querySelector('.bp_relation_panel [data-bp-relation-preview-key="used_proof--statement"]')
+                .dispatchEvent(new MouseEvent("mouseenter"));
+        }""")
+        panel = page.locator(".bp_relation_panel")
+        body = panel.locator(".bp_relation_preview_body")
+        expect(body).to_contain_text("Statement facet marker for preview relationships.")
+        expect(panel).to_have_attribute("style", re.compile(r"(?:^|; )height: [1-9]"))
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(body).to_be_empty()
+
+    def test_used_by_panel_switches_previews_at_fixed_height(self, server: str, page: Page):
         errors = record_runtime_errors(page)
         page.goto(f"{server}/Preview-Relationships/")
 

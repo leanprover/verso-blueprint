@@ -154,13 +154,15 @@ private def whenReactHostReady (ensureHost : Js.Function0 (Js.Promise Js.Any)) (
 /-- Wrap a typed popup so the page's preview hydrators run on it once React commits it,
 as they run on rendered fragments: Slides, for example, point its links at the
 Blueprint site. Cast renders math itself. -/
-private def withPreviewHydrators (bridge : HostBridge)
+private def withPreviewHydrators (bridge : HostBridge) (isCurrent : DomM Bool)
     (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) (onCommitted : DomM Unit) :
     DomM (Lean.Vir.React.ReactM Lean.Vir.React.Node) := do
   let opts ← js%{ "renderMath" := ← JsValue.ofBool false }
   let onCommit ← domFn1Void fun (element : Js.Any) => do
     -- React passes `null` when it detaches the element.
     if let some element ← Element.fromAny element then
+      -- React can commit after the user has selected another preview.
+      if !(← isCurrent) then return ()
       bridge.hydrate.callVoid element (toAny opts)
       onCommitted
   return do
@@ -226,7 +228,7 @@ def TypedPreviews.resolve
         let title := Informal.BrowserString.trim (← jsStringField entry "title")
         let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
           if ← isCurrent then
-            display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge node onCommitted))) title
+            display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
         if let some items ← decodeDeclPopupItems? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := fallback) do
             loadDeclRows loadChunk isCurrent items fun

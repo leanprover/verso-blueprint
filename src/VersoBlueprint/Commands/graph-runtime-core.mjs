@@ -229,7 +229,6 @@
     const state = {
       previewActiveNode: null,
       previewController: null,
-      previewRequestToken: 0,
       groupHoverAnchorNode: null,
       groupHoverController: null,
       groupHoverShownKey: "",

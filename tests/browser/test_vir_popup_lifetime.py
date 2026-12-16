@@ -1,9 +1,12 @@
 """Interaction between Blueprint's page lifetime and nested Cast previews."""
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 
 from conftest import serve_site
+from support import hold_preview_response
 from test_vir_client import external_markup_manifest
 
 
@@ -92,29 +95,10 @@ def test_declaration_popup_preserves_diagnostic_rows(page, declaration_trigger, 
 @pytest.mark.parametrize("resource", ["/blueprint-manifest.json", "/snippets/"])
 @pytest.mark.parametrize("persisted", [False, True])
 def test_pagehide_during_declaration_load(page, declaration_trigger, resource, persisted):
-    # Hold a real response at the fetch boundary, after the Lean caller has
-    # installed both continuations. Release it only after the pagehide handlers.
-    page.evaluate("""resource => {
-        const fetch = window.fetch.bind(window);
-        window.fetch = async (...args) => {
-            const response = await fetch(...args);
-            if (!response.url.includes(resource)) return response;
-            const body = await response.arrayBuffer();
-            await new Promise(resolve => {
-                window.resumeResponse = resolve;
-                document.body.dataset.responseHeld = "true";
-            });
-            return new Response(body, {headers: response.headers});
-        };
-    }""", resource)
-    declaration_trigger.hover()
-    expect(page.locator("body")).to_have_attribute("data-response-held", "true", timeout=15000)
-    page.evaluate("""async persisted => {
-        window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted}));
-        window.resumeResponse();
-        // Let the promise chain settle and the browser report unhandled rejections.
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    }""", persisted)
+    with hold_preview_response(page, resource, declaration_trigger.hover):
+        page.evaluate("""persisted => {
+            window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted}));
+        }""", persisted)
     tokens = page.locator("#bp-inline-preview-panel [data-verso-token]")
     if persisted:
         expect(tokens.first).to_be_visible()
@@ -180,3 +164,74 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         page.mouse.move(1, 1)
         declaration_trigger.hover()
         expect(main).to_be_visible()
+
+
+@pytest.fixture
+def external_surface(page, server):
+    page.goto(server)
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        await api.mountPageUi();
+        const panel = document.createElement('aside');
+        panel.id = 'surface-test';
+        panel.hidden = true;
+        panel.innerHTML = '<header></header><section></section>';
+        document.body.appendChild(panel);
+        window.surface = api.createPreviewSurface({
+            panel, titleSelector: 'header', bodySelector: 'section',
+            onHide: () => panel.dataset.hiddenByUser = 'yes'
+        });
+    }""")
+    return page.locator("#surface-test")
+
+
+@pytest.mark.parametrize("operation", ["showContent", "replaceBody", "hide", "dispose"])
+def test_surface_supersedes_pending_preview(page, external_surface, operation):
+    """No stale body, diagnostic or onShown after a replacement or teardown."""
+    def show():
+        page.evaluate("""() => surface.showPreview({
+            previewKey: 'group_peer_one--statement',
+            onShown: () => surface.panel.dataset.stale = 'yes'
+        })""")
+
+    with hold_preview_response(page, "/bodies/", show):
+        if operation == "dispose":
+            page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
+        else:
+            page.evaluate("op => surface[op]({heading: 'New', html: 'Replacement'})", operation)
+    assert external_surface.get_attribute("data-stale") is None
+    assert external_surface.get_attribute("data-hidden-by-user") == ("yes" if operation == "hide" else None)
+    if operation in ("hide", "dispose"):
+        expect(external_surface).to_be_hidden()
+    else:
+        expect(external_surface.locator("section")).to_have_text("Replacement")
+
+
+def test_dispose_unmounts_open_surface(page, external_surface):
+    page.evaluate("() => surface.showPreview({previewKey: 'group_peer_one--statement'})")
+    expect(external_surface).to_contain_text("First peer in the same group.")
+    page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
+    expect(external_surface).to_be_hidden()
+    expect(external_surface.locator("section")).to_be_empty()
+
+
+def test_superseded_react_commit_skips_hydration(page, external_surface):
+    """Select another key after root.render but before React runs its ref."""
+    def show():
+        page.evaluate("""async () => {
+            const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+            api.registerPreviewHydrator('observeCommit', root => {
+                if (surface.body.contains(root)) surface.panel.dataset.hydrated = root.textContent;
+            });
+            surface.showPreview({
+                previewKey: 'group_peer_one--statement',
+                onShown: () => queueMicrotask(() => surface.showPreview({
+                    previewKey: 'typed_native_only--statement'
+                }))
+            });
+        }""")
+
+    with hold_preview_response(page, "/blueprint-html-cache.json", show):
+        expect(external_surface).to_contain_text("First peer in the same group.")
+        assert external_surface.get_attribute("data-hydrated") is None
+    expect(external_surface).to_have_attribute("data-hydrated", re.compile("keeps its rendered body"))

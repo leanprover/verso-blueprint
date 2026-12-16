@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -97,6 +97,37 @@ def blueprint_render_api_script(body: str) -> str:
 
 def wait_for_blueprint_render_api(page: Page) -> None:
     page.evaluate(blueprint_render_api_script("return true;"))
+
+
+@contextmanager
+def hold_preview_response(page: Page, resource: str, trigger):
+    """Run the interaction while a real response is held at the fetch boundary."""
+    page.evaluate("""resource => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await fetch.call(window, ...args);
+            if (!response.url.includes(resource)) return response;
+            window.fetch = fetch;
+            const body = await response.arrayBuffer();
+            await new Promise(resolve => {
+                window.resumeResponse = resolve;
+                document.body.dataset.responseHeld = "true";
+            });
+            return new Response(body, {headers: response.headers});
+        };
+    }""", resource)
+    trigger()
+    expect(page.locator("body")).to_have_attribute("data-response-held", "true", timeout=15000)
+    try:
+        yield
+    finally:
+        page.evaluate("""async () => {
+            window.resumeResponse();
+            delete window.resumeResponse;
+            delete document.body.dataset.responseHeld;
+            // Let the promise chain settle and the browser report unhandled rejections.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""")
 
 
 def preview_body_texts(page: Page, keys: list[str]) -> list[str]:

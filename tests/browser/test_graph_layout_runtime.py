@@ -17,6 +17,7 @@ from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
     find_free_port,
+    hold_preview_response,
     lake_build_lock,
     record_runtime_errors,
     wait_for_server,
@@ -1170,6 +1171,20 @@ class TestGraphLayoutRuntime:
         assert any("/bodies/" in u for u in requests), requests
         assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert_no_runtime_errors(errors)
+
+    def test_graph_reselecting_visible_node_supersedes_pending_preview(self, server: str, page: Page):
+        goto_graph_page(page, f"{server}/Dependency-Graph/")
+        wait_for_graph(page)
+        inner = preview_node_by_label(page, "nested_inner")
+        inner.dispatch_event("click")
+        body = page.locator(".bp_graph_preview .bp_preview_panel_body").first
+        expect(body).to_contain_text("Nested inner preview definition.")
+
+        # Reselect the visible typed preview before the native fragment arrives.
+        other = preview_node_by_label(page, "typed_native_only")
+        with hold_preview_response(page, "/blueprint-html-cache.json", lambda: other.dispatch_event("click")):
+            inner.dispatch_event("click")
+        expect(body).to_contain_text("Nested inner preview definition.")
 
     def test_graph_preview_can_switch_to_hover_autohide(self, server: str, page: Page):
         page.set_viewport_size({"width": 1400, "height": 900})
