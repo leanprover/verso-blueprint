@@ -573,15 +573,6 @@ private def withProject (state : Verso.Genre.Manual.TraverseState) (model : Info
             "missing finishNative action for pending ordinary requirement"),
           (withFrontier { withHelper with actions := frontier.actions },
             s!"missing finishNative action for pending ordinary requirement: {(toJson helperKey).compress}"),
-          (withFrontier { frontier with requirements := #[completed,
-              { requirement with prerequisites := requirement.prerequisites.push requirement.key }] },
-            "prerequisite cycle"),
-          (withFrontier { frontier with requirements := #[
-              { completed with prerequisites := #[requirement.key] }, requirement] },
-            "prerequisite cycle"),
-          (withFrontier { frontier with requirements := #[
-              { completed with prerequisites := #[completed.key] }, requirement] },
-            "prerequisite cycle"),
           (withFrontier { frontier with requirements := #[requirement] },
             "requires completed prerequisite"),
           (withFrontier { frontier with requirements := #[{ completed with status := .blocked }, requirement] },

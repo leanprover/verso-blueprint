@@ -56,6 +56,13 @@ theorem groupedAdmitted : True := by sorry
 @[blueprint "capture.groupedDependent" (uses := ["capture.grouped"]) (proofUses := ["capture.grouped"])]
 theorem groupedDependent : True := True.intro
 
+/-- A local proof hole cannot make a cycle actionable. -/
+@[blueprint "capture.holeCycle" (proofUses := ["capture.holeBack"])]
+theorem holeCycle : True := by sorry
+
+@[blueprint "capture.holeBack" (proofUses := ["capture.holeCycle"])]
+theorem holeBack : True := True.intro
+
 private def ensure (condition : Bool) (message : String) : TermElabM Unit :=
   unless condition do throwError message
 
@@ -309,6 +316,18 @@ run_cmd liftTermElabM do
     "Complete native theorem did not complete"
   ensure (!(registry.resultForRequirement (key "capture.admitted" `RealizationCaptureFixture.admitted)).complete)
     "Admitted theorem completed"
+  let frontier := snapshot.frontier
+  let pending := key "capture.admitted" ``admitted
+  let blocked := key "capture.holeCycle" ``holeCycle
+  ensure ((registry.localResult blocked).status == .pending &&
+      (registry.resultForRequirement blocked).status == .blocked &&
+      (registry.resultForRequirement blocked).blockedBy.contains blocked &&
+      !frontier.actions.any (·.action == .finishNative blocked))
+    "A local proof hole in a prerequisite cycle must not offer a repair"
+  let #[repair] := frontier.actions.filter (·.action == .finishNative pending)
+    | throwError "An independent unfinished proof must offer exactly one action"
+  ensure (repair.anchors == pending.subject.realization?.toArray)
+    "The native repair must point to its exact proof realization"
   for (label, declaration) in #[("capture.dependent", `RealizationCaptureFixture.dependent),
       ("capture.missing", `RealizationCaptureFixture.missing),
       ("capture.cycleA", `RealizationCaptureFixture.cycleA),
@@ -317,6 +336,8 @@ run_cmd liftTermElabM do
     let requirement := key label declaration
     ensure ((registry.localResult requirement).complete && !(registry.resultForRequirement requirement).complete)
       s!"Native proof and Blueprint closure were conflated for {label}"
+    ensure (!frontier.actions.any (·.action == .finishNative requirement))
+      s!"A blocked proof offered a native action for {label}"
   ensure (snapshot.uses.any fun use => use.reference.label == Name.mkSimple "capture.absent" &&
     match use.selected with | .error diagnostic => diagnostic.code == DiagnosticCode.missingNode | _ => false)
     "Missing edge disappeared or became an invented target requirement"
@@ -1441,6 +1462,8 @@ run_cmd liftTermElabM do
   ensure (!(snapshot.registry.resultForRequirement
     (goalKey "capture.wrongExpected")).complete)
     "Wrong expected proposition acquired a completed proof"
+  ensure (!(snapshot.frontier.actionableStageMap.contains (Name.mkSimple "capture.wrongExpected")))
+    "A wrong expected proposition must not suggest completing an already checked declaration"
 
 -- The actual observation scope restores all three kinds of elaborator state
 -- even when an unexpected exception escapes a provider. No provider success is
