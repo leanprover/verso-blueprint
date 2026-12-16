@@ -5,7 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-public import VersoBlueprintVir.PageUi.Surface
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -17,10 +17,10 @@ opens its comparison (claims, then the realizations it relates, side by side).
 `Informal.RealizationsSection` renders each popup into a
 `<template data-bp-popup-template>` beside a `button[data-bp-popup]` that carries its
 address and title, inside a card's visually hidden `.bp_realization_popups`. The
-first time a popup opens, its panel is built from the template, each
-`[data-bp-preview-slot]` is filled from the preview cache, and each
-`pre[data-bp-document-slug]` from its node's manifest row, so pages do not carry
-every document.
+first time a popup opens, its panel is built. Each time it opens, the panel is filled
+from the template: each `[data-bp-preview-slot]` from the page's typed previews, and
+each `pre[data-bp-document-file]` from its own file, so pages do not carry every
+document. Closing a popup empties it and unmounts its slots' React roots.
 
 A popup's address is its button's id, `bp-<kind>=<node>/<slug>`. Any
 `[data-bp-popup-opens="<id>"]` on the page, in a card's hover previews or in another
@@ -42,22 +42,37 @@ open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
 
-private def noPreviewHtml : String :=
-  "<p class=\"bp_comparison_note\">This content has no rendered preview.</p>"
+/-- The preview slots shown together: the React root of each, and a generation that
+`clear` advances so a pending preview does not land in an emptied slot. -/
+private structure PreviewSlots where
+  roots : RuntimeRef (Array (RuntimeRef (Option Lean.Vir.React.Root)))
+  generation : RuntimeRef Nat
 
-/-- Fill each preview slot under `root` from the preview cache. -/
-private def fillPreviewSlots (bridge : HostBridge) (root : @& Element) : DomM Unit := do
+private def PreviewSlots.create : DomM PreviewSlots :=
+  return { roots := ← RuntimeRef.new #[], generation := ← RuntimeRef.new 0 }
+
+/-- Unmount every slot's root, and drop the previews still pending for them. -/
+private def PreviewSlots.clear (slots : PreviewSlots) : DomM Unit := do
+  slots.generation.modify (· + 1)
+  for root in ← slots.roots.modifyGet fun roots => (roots, #[]) do
+    unmountReactRoot root
+
+/-- Fill each preview slot under `root` through the page's typed previews. Each slot has
+its own React root and `panelKey`, so slots shown together keep distinct heading ids;
+`counter` numbers them across the page. -/
+private def PreviewSlots.fill (slots : PreviewSlots) (typed : TypedPreviews)
+    (counter : RuntimeRef Nat) (root : @& Element) : DomM Unit := do
+  let generation ← slots.generation.get
+  let isCurrent : DomM Bool := return (← slots.generation.get) == generation
   for slot in ← querySelAllArray root "[data-bp-preview-slot]" do
     let key ← getAttrTrimmed slot "data-bp-preview-slot"
-    Js.Function.call3Void bridge.renderHtmlInto slot
-      (← jsStr (previewMessageHtml "loading" "Loading preview" "")) (toAny (← Js.Object.empty))
-    -- A preview that cannot be shown, for whatever reason, reads as missing.
-    let fill (html : String) : DomM Unit := do
-      Js.Function.call3Void bridge.renderHtmlInto slot
-        (← jsStr (if html.isEmpty then noPreviewHtml else html)) (toAny (← Js.Object.empty))
-    bridge.resolvePreviewAsync key
-      (fun res => do fill (← if ← jsBoolField res "ok" then jsStringField res "html" else pure ""))
-      (fill "")
+    let n ← counter.modifyGet fun n => (n + 1, n + 1)
+    let rootRef ← RuntimeRef.new (none : Option Lean.Vir.React.Root)
+    slots.roots.modify (·.push rootRef)
+    let display (content : PreviewContent) : DomM Unit :=
+      renderPreviewContent typed.bridge rootRef s!"vbp-realization-slot-{n}-" slot content
+    display (.inr (previewMessageHtml "loading" "Loading preview" ""))
+    typed.resolve key isCurrent (fun content _ => display content) (panelKey := s!"realization-{n}")
 
 /-- Fill each document under `root` with its text, from its own file. -/
 private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit := do
@@ -84,6 +99,9 @@ private def fillDocuments (bridge : HostBridge) (root : @& Element) : DomM Unit 
 private structure PopupView where
   panel : Element
   surface : PreviewSurface
+  /-- The template's markup, which fills the panel each time it opens. -/
+  html : String
+  title : String
 
 private structure PopupCtx where
   button : Element
@@ -104,14 +122,19 @@ structure RealizationPopupController where
   dispose : DomM Unit
 
 def mountRealizationPopups
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry) :
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
     DomM RealizationPopupController := do
+  let bridge := typed.bridge
   let doc ← Document.current
   let instancesRef ← RuntimeRef.new (#[] : Array PopupCtx)
   let currentRef ← RuntimeRef.new (none : Option OpenPopup)
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
   let scope ← DomScope.create
   let openScope ← DomScope.create
+  -- The open popup's slots, and every shown layer's, which stay until disposal.
+  let popupSlots ← PreviewSlots.create
+  let layerSlots ← PreviewSlots.create
+  let slotCounter ← RuntimeRef.new (0 : Nat)
 
   let close : DomM Unit := do
     let some current ← currentRef.modifyGet fun cur => (cur, none) | return ()
@@ -121,8 +144,8 @@ def mountRealizationPopups
     let hadFocus ← match Js.Nullable.toOption (← doc.getActiveElement) with
       | some active => elContains v.panel active
       | none => pure false
-    setHidden v.panel true
-    tracker.untrack v.panel
+    popupSlots.clear
+    v.surface.hideContent
     if hadFocus then focusElement current.anchor
 
   let instanceFor (button : Element) : DomM PopupCtx := do
@@ -142,7 +165,8 @@ def mountRealizationPopups
     if !(← matchesSel button "button[data-bp-popup]") then return none
     return some (← instanceFor button)
 
-  let buildView (ctx : PopupCtx) (anchor : Element) : DomM (Option PopupView) := do
+  -- The panel and its surface; the controller's scope owns the surface's close handler.
+  let buildView (ctx : PopupCtx) : DomM (Option PopupView) := do
     let some parent := Js.Nullable.toOption (← ctx.button.getParentElement) | return none
     let some template ← querySel parent ":scope > template[data-bp-popup-template]" | return none
     let html ← JsValue.toString (← template.getInnerHTML)
@@ -154,14 +178,11 @@ def mountRealizationPopups
     setAttr panel "id" s!"bp-realization-popup-{panelNum}"
     setAttr panel "role" "dialog"
     setAttr panel "aria-label" (if eyebrow.isEmpty then title else s!"{eyebrow}: {title}")
-    let some surface ← createPreviewSurface bridge tracker registry panel
+    let some surface ← createPreviewSurface bridge tracker registry scope panel
         (defaultBehavior := PanelBehavior.make "pinned" "anchored")
         (onClose? := some close)
       | panel.remove; return none
-    -- The popup's own button carries its eyebrow and title, whichever opener opened it.
-    let _ ← surface.showContent title html (some anchor) (some ctx.button)
-    fillPreviewSlots bridge surface.body
-    let view := { panel, surface }
+    let view := { panel, surface, html, title }
     ctx.viewRef.set (some view)
     return some view
 
@@ -171,13 +192,14 @@ def mountRealizationPopups
     close
     let v? ← match ← ctx.viewRef.get with
       | some v => pure (some v)
-      | none => buildView ctx anchor
+      | none => buildView ctx
     let some v := v? | return ()
-    -- Each opening loads what has not loaded yet, so a failed document retries.
+    -- The popup's own button carries its eyebrow and title, whichever opener opened it.
+    v.surface.showHtml v.title v.html (some anchor) (source? := some ctx.button)
+    -- Each opening fills the panel afresh, so a failed document or preview retries.
+    popupSlots.fill typed slotCounter v.surface.body
     fillDocuments bridge v.surface.body
     currentRef.set (some { ctx, view := v, anchor, addressed })
-    setHidden v.panel false
-    v.surface.position (some anchor)
     setAttr anchor "aria-expanded" "true"
     setAttr anchor "aria-controls" (← getAttr v.panel "id")
     openScope.on doc "pointerdown" (capture := true) fun ev => do
@@ -204,7 +226,7 @@ def mountRealizationPopups
   let fillLayer (layer : Element) : DomM Unit := do
     if (← getAttr layer "data-bp-filled") != "1" then
       setAttr layer "data-bp-filled" "1"
-      fillPreviewSlots bridge layer
+      layerSlots.fill typed slotCounter layer
     fillDocuments bridge layer
 
   -- The layer a layer radio shows. Layer names are language names, safe in a selector.
@@ -263,6 +285,7 @@ def mountRealizationPopups
   let dispose : DomM Unit := do
     try
       close
+      layerSlots.clear
     finally
       try
         scope.dispose

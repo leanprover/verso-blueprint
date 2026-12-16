@@ -252,6 +252,9 @@ def getStyleProp (style : @& CSSStyleDeclaration) (prop : String) : DomM String 
 def querySel (el : @& Element) (selector : String) : DomM (Option Element) := do
   return Js.Nullable.toOption (← el.querySelector (← jsStr selector))
 
+def docQuerySel (doc : @& Document) (selector : String) : DomM (Option Element) := do
+  return Js.Nullable.toOption (← doc.querySelector (← jsStr selector))
+
 def querySelAllArray (el : @& Element) (selector : String) : DomM (Array Element) := do
   Js.NodeList.toLeanArray (← el.querySelectorAll (← jsStr selector))
 

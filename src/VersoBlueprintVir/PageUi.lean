@@ -49,7 +49,7 @@ def mountPageController (bridgeObj : @& Js.Object) : DomM PageController := do
   let scope ← DomScope.create
   let inline? ← mountInlinePreview typed tracker registry
   let relations ← mountRelationPanels typed tracker registry
-  let realizations ← mountRealizationPopups typed.bridge tracker registry
+  let realizations ← mountRealizationPopups typed tracker registry
   realizations.openAddressed
   let _ ← bindTemplatePreviewDescriptors typed tracker registry scope none
   return { typed, tracker, registry, scope, inline?, relations, realizations }

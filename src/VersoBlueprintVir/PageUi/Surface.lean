@@ -353,12 +353,13 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
     (renderOpts? : Option Js.Any) : DomM Unit :=
   renderPreviewContent s.bridge s.reactRootRef s.reactRootPrefix s.body content renderOpts?
 
-/-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
+/-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. Its chrome
+(eyebrow, status, title link) comes from `source?`, else from the anchor. -/
 private def PreviewSurface.present (s : PreviewSurface)
     (heading headingHref headingTitle : String) (anchor? : Option Element)
-    (fill : DomM Unit) : DomM Unit := do
+    (fill : DomM Unit) (source? : Option Element := none) : DomM Unit := do
   s.setHeading heading headingHref headingTitle
-  s.setSource anchor?
+  s.setSource (source? <|> anchor?)
   fill
   setHidden s.panel false
   s.position anchor?
@@ -369,11 +370,13 @@ def PreviewSurface.showResolved (s : PreviewSurface) (heading : String)
     (headingHref headingTitle : String := "") : DomM Unit :=
   s.present heading headingHref headingTitle anchor? (s.renderContent content none)
 
-/-- Show a synchronous fragment in place of any pending preview. -/
+/-- Show a synchronous fragment in place of any pending preview. The panel opens at
+`anchor?` and takes its chrome from `source?` when that differs, as a popup opened by
+another element does. -/
 def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
-    (anchor? : Option Element) : DomM Unit := do
+    (anchor? : Option Element) (source? : Option Element := none) : DomM Unit := do
   let _ ← s.supersede
-  s.showResolved heading (.inr html) anchor?
+  s.present heading "" "" anchor? (s.renderContent (.inr html) none) source?
 
 /-- Update the current request in place. A relation row supplies its source when
 selected, then retains that chrome when the loading message gives way to content. -/
