@@ -262,6 +262,10 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
       let missingKey := PreviewCache.key `resource_missing .statement
       let markupKey := PreviewSource.externalMarkupKey `resource_markup
       let availableKey := PreviewCache.key `resource_statement .statement
+      unless (emitted.manifest.findNodeRow? "resource_missing").any (fun row =>
+          row.primaryKey.isNone && row.bodyless.any (·.label == `resource_missing)) &&
+          (emitted.manifest.findPrimaryQueryableEntry? "resource_statement").any (·.key == availableKey) do
+        throw <| IO.userError "Expected bodyless metadata and the statement's primary resource"
       unless !(hasSubstr page s!"data-bp-preview-key=\"{missingKey}\"") &&
           !(hasSubstr page s!"data-bp-preview-key=\"{markupKey}\"") &&
           hasSubstr page s!"data-bp-preview-key=\"{availableKey}\"" do
@@ -454,6 +458,14 @@ The proof's prepared marker.
 This statement body will also render blank.
 :::
 
+:::theorem "blank_statement_only_proof"
+This statement has no Lean code to display.
+:::
+
+:::proof "blank_statement_only_proof"
+Only this proof will have a body.
+:::
+
 :::theorem "references_blank_statement_with_proof"
 This node uses {uses "blank_statement_with_proof"}[] and {uses "blank_statement_with_code"}[].
 :::
@@ -486,7 +498,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
     (fun _ go container contents =>
       if container.name == ``Informal.Block.informal &&
           (fromJson? (α := BlockOccurrence) container.data).toOption.any
-            (fun occurrence => (occurrence.label == label || occurrence.label == codeLabel) &&
+            (fun occurrence => #[label, codeLabel, `blank_statement_only_proof].contains occurrence.label &&
               !occurrence.isProof) then
         .other container #[.other { name := `blankStatementBody } #[]]
       else .other container (contents.map go))
@@ -494,6 +506,12 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
   let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw (IO.userError msg))
     (PreviewManifest.PreparedPreviewState.prepare state)
   let index := PreviewManifest.PreviewArtifactIndex.ofFiles files
+  -- A code-only statement still owns metadata even when the proof is a
+  -- better default preview. Without either prose or code, the proof owns both.
+  for (node, primary) in #[(label, statementKey), (codeLabel, codeKey),
+      (`blank_statement_only_proof, PreviewCache.proofKey `blank_statement_only_proof)] do
+    unless (files.manifest.findPrimaryQueryableEntry? node.toString).any (·.key == primary) do
+      throw <| IO.userError s!"Incorrect primary metadata resource for {node}"
   unless index.resolves statementKey && index.resolves proofKey &&
       index.defaultKey? label == PreviewKey.ofString? proofKey &&
       index.facetKey? label .statement == PreviewKey.ofString? statementKey &&

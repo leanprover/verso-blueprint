@@ -1706,22 +1706,6 @@ def File.entriesForSourceDocument (file : File) (id : String) : Array Entry :=
 def File.blockStatementEntries (file : File) : Array Entry :=
   file.previews.filter (fun entry => entry.isBlock && entry.isStatement)
 
-/-- Give each included label one row. A block statement supplies its primary metadata
-ahead of an external markup statement or a proof-only resource. -/
-def collectNodeRows (entries : Array Entry) (assessmentFor : Name → Option Validation.NodeAssessment) :
-    Array NodeRow := Id.run do
-  let mut order := #[]
-  let mut primary : Std.HashMap Name (Nat × String) := {}
-  for entry in entries do
-    unless entry.isBlock || entry.isExternalMarkup do continue
-    let rank := if entry.isBlock && entry.isStatement then 0 else if entry.isExternalMarkup then 1 else 2
-    match primary.get? entry.label with
-    | none => order := order.push entry.label
-    | some (oldRank, _) => if oldRank ≤ rank then continue
-    primary := primary.insert entry.label (rank, entry.key)
-  return order.map fun label => {
-    label, primaryKey := (primary.get? label).map (·.2), assessment := assessmentFor label }
-
 /-- One primary metadata resource per included semantic label. -/
 def File.nodeEntries (file : File) : Array Entry :=
   let index := file.index
@@ -1845,15 +1829,14 @@ private def checkManifestInternalSchema (json : Json) : Except String Unit := do
 
 /-- Check catalog identity, preview selection and native action consistency. -/
 private def File.validateNodes (file : File) : Except String Unit := do
-  let expected := collectNodeRows file.previews (fun _ => none)
   let index := file.index
   unless index.nodesByLabel.size == file.nodes.size do
     throw "missing or duplicate Blueprint node rows"
-  let primary := expected.foldl (init := ({} : Std.HashMap Name String)) fun rows row =>
-    row.primaryKey.elim rows (fun key => rows.insert row.label key)
-  for row in expected do
-    unless (index.nodesByLabel.get? row.label).any (·.primaryKey == row.primaryKey) do
-      throw s!"incorrect primary resource for Blueprint node {row.label}"
+  -- SiteNode.row chooses the primary resource. Check the persisted links in
+  -- both directions without ranking the available facets again.
+  for entry in file.previews do
+    if entry.isBlueprintNodeTarget && !((index.nodesByLabel.get? entry.label).any (·.primaryKey.isSome)) then
+      throw s!"missing primary resource for Blueprint node {entry.label}"
   file.frontier.validateNativeActions
   -- Check every action role before the stage projection chooses the highest priority.
   for row in file.frontier.actions do
@@ -1873,12 +1856,11 @@ private def File.validateNodes (file : File) : Except String Unit := do
   let stageMap := file.frontier.actionableStageMap
   for row in file.nodes do
     match row.primaryKey, row.bodyless with
-    | some key, none =>
-      unless primary.get? row.label == some key do
+    | some _, none =>
+      unless (index.primaryEntry? row).any (·.isBlueprintNodeTarget) do
         throw s!"incorrect primary resource for Blueprint node {row.label}"
     | none, some data =>
-      unless data.label == row.label && data.authoredLabel == labelString row.label &&
-          !(primary.contains row.label) do
+      unless data.label == row.label && data.authoredLabel == labelString row.label do
         throw s!"incorrect bodyless metadata for Blueprint node {row.label}"
     | _, _ => throw s!"expected either a primary resource or bodyless metadata for Blueprint node {row.label}"
     if let some assessment := row.assessment then
