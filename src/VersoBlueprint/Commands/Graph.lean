@@ -50,16 +50,17 @@ register_option verso.blueprint.graph.defaultPreviewPlacement : String := {
 }
 
 structure GraphBlockData where
-  graphModel : Option Informal.Graph.GraphModel := none
+  /-- Project labels to show: `none` shows the whole project, `some #[]` an empty graph. -/
+  selection : Option (Array Name) := none
   options : GraphOptions := {}
   previewMode : Informal.HoverRender.PreviewMode := .pinned
   previewPlacement : Informal.HoverRender.PreviewPlacement := .docked
 deriving Inhabited, FromJson, ToJson
 
-/-- Custom graphs supply a model; project graphs use the initialized rendering registry. -/
+/-- Every graph shows the captured project or a selection of its nodes. -/
 def GraphBlockData.resolveModel (data : GraphBlockData) (state : Verso.Genre.Manual.TraverseState) :
     Except String Informal.Graph.GraphModel :=
-  Informal.GraphApi.resolveModel state data.graphModel
+  Informal.GraphApi.resolveModel state data.selection
 
 def parseGraphPreviewMode? (s : String) : Option Informal.HoverRender.PreviewMode :=
   match s.trimAscii.toString.toLower with
@@ -314,7 +315,7 @@ block_extension Block.graph (graphData : GraphBlockData) where
         -- Resolution and missing-model diagnostics belong to finalization. Do
         -- not decode or duplicate the project topology on each traversal pass.
         modify fun state =>
-          Informal.GraphApi.saveData state id graphData.graphModel graphData.options
+          Informal.GraphApi.saveData state id graphData.selection graphData.options
       | Option.none =>
         pure ()
       return none

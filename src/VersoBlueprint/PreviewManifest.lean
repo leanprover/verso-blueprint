@@ -2919,113 +2919,6 @@ private def validateSourceRefs
               if range.validationErrors.isEmpty then
                 validateTextSpan logError projectRoot key document range
 
-/-- Merge graph-only nodes with capture or finalized statuses into the
-manifest node and group catalogs, and report any finalized status conflicts
-across site rows and custom graphs regardless of graph order. -/
-private def mergeCustomGraphCatalog
-    (state : TraverseState)
-    (logError : String → IO Unit)
-    (siteNodes : Array NodeRow)
-    (siteGroups : Array GroupRelation)
-    (stageMap : Lean.NameMap String)
-    (graphs : Array Informal.Graph.GraphData) : IO (Array NodeRow × Array GroupRelation) := do
-  let customGroups : Lean.NameMap (String × Bool) :=
-    graphs.foldl (init := {}) fun acc graph =>
-      graph.groups.foldl (init := acc) fun acc group =>
-        let title := group.title.trimAscii.toString
-        let title := if title.isEmpty then labelString group.label else title
-        match acc.get? group.label with
-        | none => acc.insert group.label (title, group.declared)
-        | some (_, existingDeclared) =>
-          if !existingDeclared && group.declared then
-            acc.insert group.label (title, true)
-          else
-            acc
-  let mut nodes := siteNodes
-  let mut groups := siteGroups
-  let mut groupIndexes : Lean.NameMap Nat := {}
-  for idx in [:groups.size] do
-    groupIndexes := groupIndexes.insert groups[idx]!.label idx
-  let mut recorded : Lean.NameMap (String × GraphStatus) :=
-    siteNodes.foldl (init := {}) fun acc row =>
-      let status := row.assessment.map (assessmentGraphStatus · (stageMap.get? row.label))
-      acc.insert row.label ("site node catalog", status.getD unassessedGraphStatus)
-  let checkStatus (label : Name) (firstOwner graphKey : String) (expected actual : GraphStatus) : IO Unit := do
-    unless expected == actual do
-      logError s!"Blueprint manifest: conflicting graph status for {label} between {firstOwner} and graph '{graphKey}'"
-  for graph in graphs do
-    for node in graph.nodes do
-      let status := graphNodeStatus node
-      match recorded.get? node.label with
-      | some (firstOwner, existingStatus) =>
-        checkStatus node.label firstOwner graph.key existingStatus status
-      | none =>
-        let captured? := TraversalIndex.Nodes.capturedData? state node.label
-        let assessment := captured?.bind (·.assessment)
-        let (owner, expectedStatus) := match assessment with
-          | some value =>
-            (s!"captured assessment for {node.label}", assessmentGraphStatus value (stageMap.get? node.label))
-          | none => (s!"graph '{graph.key}'", status)
-        checkStatus node.label owner graph.key expectedStatus status
-        recorded := recorded.insert node.label (owner, expectedStatus)
-        if assessment.isSome || status != unassessedGraphStatus then
-          let baseMeta : NodeOccurrenceMetadata :=
-            match captured? with
-            | some data =>
-              let reference := RenderingResolution.referenceOfData state data
-              { toBlockMetadata := data.toBlockMetadata
-                kind := some data.kind
-                title := reference.title
-                href := reference.href <|> node.href
-                uses := buildUsesRelations state data
-                usedBy := buildUsedByRelations state data }
-            | none =>
-              { label := node.label
-                parent := node.parent
-                authoredLabel := labelString node.label
-                kind := node.kind
-                title := node.title
-                href := node.href }
-          let (parentTitle, nextGroups, nextGroupIndexes) :=
-            match baseMeta.parent with
-            | none => (none, groups, groupIndexes)
-            | some parent =>
-              let member : RelatedEntry := {
-                label := node.label
-                title := baseMeta.title
-                href := baseMeta.href
-                previewKey := none
-              }
-              match groupIndexes.get? parent with
-              | some idx =>
-                let title := groups[idx]!.title
-                let groups := groups.modify idx fun group =>
-                  { group with entries := group.entries.push member }
-                (some title, groups, groupIndexes)
-              | none =>
-                let (title, declared) :=
-                  match Informal.TraversalIndex.Groups.data? state parent with
-                  | some groupData =>
-                    let header := groupData.header.trimAscii.toString
-                    (if header.isEmpty then labelString parent else header, true)
-                  | none =>
-                    customGroups.getD parent (labelString parent, false)
-                let idx := groups.size
-                let groups := groups.push { label := parent, title, declared, entries := #[member] }
-                let groupIndexes := groupIndexes.insert parent idx
-                (some title, groups, groupIndexes)
-          groups := nextGroups
-          groupIndexes := nextGroupIndexes
-          nodes := nodes.push {
-            label := node.label
-            assessment
-            completion := captured?.bind (·.completion)
-            realizations := (captured?.map (·.realizations)).getD {}
-            primaryKey := none
-            bodyless := some { baseMeta with parentTitle }
-          }
-  return (nodes, groups)
-
 /--
 Build the semantic Blueprint manifest and rendered-fragment cache from a
 completed Manual traversal state.
@@ -3095,9 +2988,7 @@ def buildPreviewDataFiles
     | .error err => logError s!"Blueprint manifest: malformed graph entry {err.canonicalName}: {err.message}"
     | .ok stored => graphEntries := graphEntries.push stored.data
   let graphs := graphEntries.qsort (fun a b => a.key < b.key)
-  let (nodes, groups) ← mergeCustomGraphCatalog state logError manifest.nodes manifest.groups
-    manifest.frontier.actionableStageMap graphs
-  let manifest := { manifest with nodes, groups, graphs }
+  let manifest := { manifest with graphs }
   let defaultAvailable := index.defaultMembership
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph

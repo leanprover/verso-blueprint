@@ -345,14 +345,18 @@ private def runHtmlCheck (action : EmitM (Option Informal.HtmlDocument))
       throw <| IO.userError "Resume accepted an incompatible layout/configuration"
   let checkpoint ← IO.FS.readFile path
   let .ok json := Lean.Json.parse checkpoint | throw <| IO.userError "Malformed test checkpoint"
-  unless (json.getObjValAs? Nat "version").toOption == some 3 &&
+  unless (json.getObjValAs? Nat "version").toOption == some 4 &&
       (json.getObjValAs? Nat "manifestSchemaVersion").toOption == some PreviewManifest.manifestInternalSchemaVersion &&
       (json.getObjValAs? Nat "graphSchemaVersion").toOption == some Graph.graphDataSchemaVersion do
-    throw <| IO.userError "Current checkpoint did not bind version 3 to the current data schemas"
+    throw <| IO.userError "Current checkpoint did not bind version 4 to the current data schemas"
   for (contents, diagnostic) in #[
       ("{", "Invalid Blueprint HTML checkpoint"),
       ((json.setObjVal! "version" (Lean.toJson (2 : Nat))).compress,
         "Unsupported Blueprint HTML checkpoint version 2"),
+      -- Version 3 graph blocks stored a custom `model`; reading one as a selection
+      -- would show the whole project instead.
+      ((json.setObjVal! "version" (Lean.toJson (3 : Nat))).compress,
+        "Unsupported Blueprint HTML checkpoint version 3"),
       ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (30 : Nat))).compress, "data schemas do not match"),
       ((json.setObjVal! "manifestSchemaVersion" (Lean.toJson (PreviewManifest.manifestInternalSchemaVersion - 1))).compress,
         "data schemas do not match"),

@@ -1451,12 +1451,14 @@ Prose proof: the default preview falls back to the proof facet.
 private partial def partBlocks (part : Doc.Part Genre.Manual) : Array (Doc.Block Genre.Manual) :=
   part.content ++ part.subParts.foldl (init := #[]) fun acc child => acc ++ partBlocks child
 
-private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual)) :
-    IO PreviewManifest.Files := do
+private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual))
+    (selections : Array (Array Name) := #[]) : IO PreviewManifest.Files := do
   let model : Informal.RenderModel := blueprint_render_model%
   let impls := model.withExtensions extension_impls%
   let blocks := graphs.foldl (init := partBlocks projectCatalogDoc.toPart) fun acc doc =>
     acc ++ partBlocks doc.toPart
+  let blocks := blocks ++ selections.map fun labels =>
+    .other (Informal.Commands.Block.graph { selection := some labels }) #[]
   let (_, state) ← Informal.traverseManualBlocks blocks impls (fun msg => throw <| IO.userError msg)
   PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
     (PreviewManifest.PreparedPreviewState.prepare state)
@@ -1569,5 +1571,52 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
   let failures ← failures.get
   unless failures.isEmpty do
     throw <| IO.userError (s!"{failures.size} projection divergences:\n" ++ "\n".intercalate failures.toList)
+
+/-! ## Graph selections
+
+A graph block selects project labels; it cannot add nodes or change dependencies.
+`none` shows the whole project, `some #[]` an empty graph. -/
+
+#eval show IO Unit from do
+  let label := Name.mkSimple
+  let (base, thm, ghost) := (label "widget.project.base", label "widget.project.thm", label "widget.project.ghost")
+  let plain := (← projectFiles #[]).manifest
+  let selected := (← projectFiles #[projectGraphA] #[#[base, thm], #[], #[thm, ghost]]).manifest
+  let json {α} [ToJson α] (a : α) := (toJson a).compress
+  -- The catalog and the widget's project do not depend on selections.
+  ensure (json selected.nodes == json plain.nodes && json selected.groups == json plain.groups)
+    "Graph selections changed the node or group catalog"
+  ensure (json selected.toGraphModel == json plain.toGraphModel &&
+      json (Widget.DiskGraphSnapshot.ofFile selected).model == json plain.toGraphModel)
+    "Graph selections changed the project read by the widget"
+  ensure (selected.graphs.size == 4) s!"Expected four graph occurrences, got {selected.graphs.size}"
+  let labelsOf (graph : Graph.GraphData) := graph.nodes.map (·.label)
+  let some full := selected.graphs.find? (labelsOf · |>.contains (label "widget.project.code_stmt"))
+    | throw <| IO.userError "Missing the whole-project graph"
+  let find (labels : Array Name) := selected.graphs.find? fun g =>
+    (labelsOf g).qsort (·.toString < ·.toString) == labels.qsort (·.toString < ·.toString)
+  let some subset := find #[base, thm] | throw <| IO.userError "Missing the base/thm selection"
+  let some empty := find #[] | throw <| IO.userError "Missing the explicitly empty selection"
+  let some withGhost := find #[thm, ghost] | throw <| IO.userError "Missing the thm/ghost selection"
+  -- A selection keeps project node data and induces edges and groups.
+  for graph in #[subset, withGhost] do
+    for node in graph.nodes do
+      ensure ((full.nodes.find? (·.label == node.label)).any (json · == json node))
+        s!"Selection changed node data for {node.label}"
+  ensure (subset.edges.map (fun e => (e.source, e.target)) == #[(base, thm)] &&
+      subset.groups.map (·.label) == #[label "widget.project.group"])
+    s!"Unexpected induced edges or groups: {repr subset.edges} {repr subset.groups}"
+  ensure (empty.edges.isEmpty && empty.groups.isEmpty) "An empty selection must stay empty"
+  ensure ((withGhost.nodes.find? (·.label == ghost)).any (·.warnings.unknownRef))
+    "Selecting an unknown project reference keeps its placeholder"
+  -- A label the project graph does not show is an error, not a silently smaller graph:
+  -- an unknown label, or a captured node without a rendered occurrence.
+  for missing in #[label "widget.project.nope", label "widget.project.offsite"] do
+    let failure ← try
+        discard <| projectFiles #[] #[#[thm, missing]]
+        pure none
+      catch err => pure (some err.toString)
+    ensure (failure.any fun msg => msg.contains "project graph does not show" && msg.contains missing.toString)
+      s!"Expected a selection error for {missing}, got {failure}"
 
 end Verso.VersoBlueprintTests.BlueprintWidget
