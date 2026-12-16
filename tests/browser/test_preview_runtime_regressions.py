@@ -1748,9 +1748,7 @@ class TestPreviewRuntimeRegressions:
                     groups: [],
                 };
                 const htmlCachePayload = {
-                    entries: [
-                        { key: "«E8-Lattice»--statement", html: '<span class="bp_code_only_preview"></span>' }
-                    ]
+                    entries: []
                 };
                 const preview = createBlueprintDataApi({
                     fetchJson(url) {
@@ -1761,7 +1759,7 @@ class TestPreviewRuntimeRegressions:
                 });
                 const key = "externalMarkup:semantic_only_external";
                 const resolved = await resolveBlueprintPreview(key, preview);
-                const inertCodeOnly = await resolveBlueprintPreview("«E8-Lattice»--statement", preview);
+                const emptyCodeGroup = await resolveBlueprintPreview("«E8-Lattice»--statement", preview);
                 const byAuthoredDefault = await preview.resolveLabel("E8-Lattice");
                 const byAuthoredStatement = await preview.resolveLabel("E8-Lattice", { facet: "statement" });
                 const externalStatement = await preview.resolveLabel("semantic_only_external", { facet: "statement" });
@@ -1769,8 +1767,8 @@ class TestPreviewRuntimeRegressions:
                 return {
                     resolvedOk: resolved.ok,
                     resolvedReason: resolved.reason,
-                    inertCodeOnlyOk: inertCodeOnly.ok,
-                    inertCodeOnlyReason: inertCodeOnly.reason,
+                    emptyCodeGroupOk: emptyCodeGroup.ok,
+                    emptyCodeGroupReason: emptyCodeGroup.reason,
                     byAuthoredDefaultKey: byAuthoredDefault.ok ? byAuthoredDefault.key : null,
                     byAuthoredStatementKey: byAuthoredStatement.ok ? byAuthoredStatement.key : null,
                     externalStatementKey: externalStatement.ok ? externalStatement.key : null,
@@ -1785,8 +1783,8 @@ class TestPreviewRuntimeRegressions:
 
         assert result["resolvedOk"] is False
         assert result["resolvedReason"] == "semantic-preview-body-missing"
-        assert result["inertCodeOnlyOk"] is False
-        assert result["inertCodeOnlyReason"] == "semantic-preview-body-missing"
+        assert result["emptyCodeGroupOk"] is False
+        assert result["emptyCodeGroupReason"] == "semantic-preview-body-missing"
         assert result["byAuthoredDefaultKey"] == "«E8-Lattice»--statement"
         assert result["byAuthoredStatementKey"] == "«E8-Lattice»--statement"
         assert result["externalStatementKey"] == "externalMarkup:semantic_only_external"

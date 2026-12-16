@@ -91,7 +91,8 @@ failures to the console because the event dispatcher does not await them.
 
 The browser checks the indexes needed for preview selection. Lean owns
 assessment and realization decoding. Use `lake exe vbp check` to validate a
-generated site. For a code-only body,
+generated site. A code-only group needs no parent HTML fragment. When a
+group uses the fragment renderer,
 `VersoBlueprint.Manifest.codeGroup` reads member keys in order and requires
 a canonical code entry and body before accepting an override. The result
 contains references to the original HTML strings. The group fails as a unit

@@ -117,21 +117,18 @@ private def resolveRenderedContent
     (node : BlueprintNode)
     (entry : Informal.PreviewManifest.Entry) :
     IO (Except ContentDiagnostic Informal.PreviewManifest.BlockRender.RenderedContent) := do
-  let bodyHtml ←
-    match ← ctx.bodyHtml? entry with
-    | none =>
-        ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
-        return .error {
-          title := "Blueprint HTML cache entry not found"
-          detail := entry.key
-        }
-    | some bodyHtml => pure bodyHtml
-  if Informal.PreviewResources.textIsBlank bodyHtml then
-    ctx.logError s!"Blueprint HTML cache: blank rendered body for {entry.key}"
-    return .error {
-      title := "Blueprint HTML cache entry not found"
-      detail := s!"{entry.key} (blank rendered body)"
-    }
+  let mut body := Html.empty
+  unless entry.codeOnlyPreview do
+    let some html ← ctx.bodyHtml? entry
+      | ctx.logError s!"Blueprint HTML cache: missing rendered body for {entry.key}"
+        return .error { title := "Blueprint HTML cache entry not found", detail := entry.key }
+    if Informal.PreviewResources.textIsBlank html then
+      ctx.logError s!"Blueprint HTML cache: blank rendered body for {entry.key}"
+      return .error {
+        title := "Blueprint HTML cache entry not found"
+        detail := s!"{entry.key} (blank rendered body)"
+      }
+    body := Informal.PreviewManifest.BlockRender.htmlFragment html
   let codeEntries := if node.compact then #[] else ctx.htmlCacheIndex.codeHtmlEntries entry
   if !node.compact && entry.codeOnlyPreview then
     if let some problem := ctx.codeOnlyGroupProblem? entry codeEntries then
@@ -150,7 +147,7 @@ private def resolveRenderedContent
     assessment := row.bind (·.assessment)
     completion := row.bind (·.completion)
     realizations := (row.map (·.realizations)).getD {}
-    body := Informal.PreviewManifest.BlockRender.htmlFragment bodyHtml
+    body
     codeBodies
     codeData := withFacetExternalChecks codeData entry.codeData
   }

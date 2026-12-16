@@ -218,7 +218,7 @@ test("page preview shares one private data context for custom dataBaseUrl, fetch
     seenUrls.push(String(url));
     if (String(url).endsWith("blueprint-manifest.json")) {
       return {
-        vbpInternalSchemaVersion: 38,
+        vbpInternalSchemaVersion: 40,
         nodes: [],
         previews: [],
         groups: [],

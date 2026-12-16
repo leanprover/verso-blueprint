@@ -141,7 +141,7 @@ After upgrading, `lake exe vbp query work-queue` can shrink even when the same t
 - **Blocked native nodes** whose prerequisites lack complete native contracts (for example, a prose-only prerequisite or an unfinished proof-axis dependency) are omitted from `query work-queue` when no sibling native check is ready. The blocker remains visible on the node's own status report.
 - **Missing or unusable external declarations** appear in `frontier.sourceDiagnostics` and no longer create a ready queue step. Summary group health and coverage count these unfinished checks as blocked when the node has no other ready native work.
 
-The current internal manifest schema is **38** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
+The current internal manifest schema is **40** and the finalized graph schema is **12**. Regenerate the site and deploy its HTML and generated data together. The graph, summary, and CLI derive actionability from captured frontier actions.
 Saved `--delay-html` and `--delay-html-multi` checkpoints now use version 4 and bind the manifest and graph schema versions. Regenerate older checkpoints before resuming.
 
 Status consumers should read `validation.standing` with nullable
@@ -597,3 +597,12 @@ still embeds graph schema 12, including the selected nodes and layout variants.
 Lean clients that called `Informal.PreviewManifest.collectNodeRows` should
 read `File.nodes` directly. Use `File.findPrimaryQueryableEntry?` for a label's
 metadata resource. A preview list alone cannot represent bodyless nodes.
+
+## Code-only previews and manifest schema 40
+
+Regenerate the site with `lake exe vbp build` and deploy its HTML and generated
+data together. Code-only blocks no longer emit a hidden span in the HTML cache.
+Use `PreviewArtifactIndex.resolves` to decide whether a preview can open.
+A code-only group requires its ordered Lean panels and has no body of its own.
+If a panel needs an occurrence-specific badge, source link or docstring policy,
+the parent cache record carries just `codeOverrides`. Otherwise the record is absent.

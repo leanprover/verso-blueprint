@@ -235,8 +235,6 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
           (PreviewManifest.PreparedPreviewState.prepare state) { mode }
         let some entry := files.manifest.findEntry? node.key
           | throw <| IO.userError "External witness removed the standard statement key"
-        let some _ := files.htmlCache.findHtml? node.key
-          | throw <| IO.userError "External witness removed the standard statement body"
         let alternateKey := PreviewSource.externalMarkupKey label
         unless entry.targetKind == .block && entry.defaultPreview &&
             (files.manifest.findEntry? alternateKey).isNone &&
@@ -244,7 +242,8 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
           throw <| IO.userError "A placed witness must publish only the standard statement"
         let hasWitnessBody := (ExternalMarkupRender.previewBody? { mode }
           (witness.toArray)).isSome
-        unless entry.codeOnlyPreview == !hasWitnessBody do
+        unless entry.codeOnlyPreview == !hasWitnessBody &&
+            (files.htmlCache.findHtml? node.key).isSome == hasWitnessBody do
           throw <| IO.userError "Code-only hover fallback disagrees with exported body selection"
         let cached ← Graft.renderNodeFromManifestCache {}
           (← Graft.RenderContext.ofFiles files) node
@@ -362,6 +361,8 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
   let #[codeEntry] := index.codeEntries inlineEntry
     | throw <| IO.userError "Bodyless theorem did not export exactly one included code fragment"
   unless inlineEntry.codeOnlyPreview && inlineEntry.defaultPreview &&
+      !resources.hasBody inlineKey && resources.resolves inlineKey &&
+      (files.htmlCache.index.findEntry? inlineKey).isNone &&
       inlineEntry.declPopupItems.isEmpty && codeEntry.declPopupItems.isEmpty &&
       codeEntry.targetKind == .inlineLeanCode && codeEntry.matchesCode "siteNodeInlineWitness" &&
       resources.resolves codeEntry.key do
@@ -371,6 +372,7 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     | throw <| IO.userError "Missing mixed inline and external declaration preview"
   let fragments := index.codeEntries mixed
   unless mixed.codeOnlyPreview && mixed.declPopupItems.isEmpty &&
+      !resources.hasBody mixed.key && resources.resolves mixed.key &&
       fragments.any (·.targetKind == .inlineLeanCode) &&
       fragments.any (fun e => e.targetKind == .leanDecl && e.declPopupItems.size == 1) &&
       fragments.all (fun e => resources.resolves e.key) do

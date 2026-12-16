@@ -256,7 +256,8 @@ run_cmd liftTermElabM do
     | some facet =>
       let key := PreviewCache.key `filled_facet facet
       unless countSubstr html.render s!"data-bp-preview-key=\"{key}\"" == 2 &&
-          (← previewBodyHtml? files key).isSome do
+          (PreviewManifest.PreviewArtifactIndex.ofFiles files).resolves key &&
+          (← previewBodyHtml? files key).isSome == (order != #[0]) do
         throw <| IO.userError s!"Inline references missed {key} in chapter order {order}"
     unless (← errors.get).isEmpty do
       throw <| IO.userError s!"Partial chapter rendering errors: {← errors.get}"

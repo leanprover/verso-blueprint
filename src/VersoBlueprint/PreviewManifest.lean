@@ -321,14 +321,6 @@ private def logLeanCodePreviewTimings
       s!"metadata {timing.metadataMs}ms, store {timing.storeMs}ms), " ++
       s!"{timing.kind}, {timing.key}"
 
-/--
-Non-visual cache body for a semantic block whose only visible payload is an
-associated Lean-code panel. Browser cache readers reject empty HTML strings, so
-code-only nodes use an explicit inert fragment as their block body.
--/
-private def codeOnlyBlockPreviewHtml : Output.Html :=
-  .element "span" #[("class", "bp_code_only_preview_body"), ("aria-hidden", "true")] .empty
-
 private def callbackLogger (logError : String → IO Unit) : Verso.Logger IO where
   log severity text loc := do
     let msg := Verso.LogMessage.format { severity, text, loc }
@@ -840,8 +832,7 @@ structure Entry extends Informal.BlockMetadata where
   parentTitle : Option String := none
   /-- Manifest/cache-backed preview keys for Lean code previews associated with this entry. -/
   leanCodePreviewKeys : Array String := #[]
-  /-- This facet has no prose/witness body; hover readers compose its associated
-  Lean cache fragments instead of displaying the inert block-body fragment. -/
+  /-- This facet has no body of its own. Its ordered Lean panels supply the preview. -/
   codeOnlyPreview : Bool := false
   /-- This preview body was rendered from external source markup rather than native Verso prose. -/
   sourceBackedPreview : Bool := false
@@ -1026,8 +1017,7 @@ structure Entry where
   recover labels, relationships, code metadata, or status facts. Those belong
   to the semantic manifest entry with the same key.
 
-  Prose with a typed body (`Entry.typedBody`) has no fragment: its record exists only
-  for `codeOverrides?`.
+  Typed prose and code-only groups have a cache record only for `codeOverrides?`.
   -/
   html? : Option String := none
   /-- Only panels whose presentation differs from the shared declaration.
@@ -1459,15 +1449,14 @@ private def PreviewArtifactIndex.ofKeys
         keys.insert entry.key
       else keys) {}
   let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
-  let hasPair (key : String) := manifestKeys.contains key && bodyKeys.contains key
   let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
   let mut previewKeys : Std.HashSet String := {}
   let mut defaultKeys : Lean.NameMap PreviewKey := {}
   for entry in manifest.previews do
-    unless hasPair entry.key do continue
     if entry.codeOnlyPreview then
       if entry.leanCodePreviewKeys.isEmpty ||
           !entry.leanCodePreviewKeys.all (fun k => k != entry.key && hasCodePair k) then continue
+    else unless bodyKeys.contains entry.key do continue
     previewKeys := previewKeys.insert entry.key
     if entry.defaultPreview then
       if let some key := PreviewKey.ofString? entry.key then
@@ -1621,7 +1610,7 @@ External-markup entries can be intentionally semantic-only when source-backed
 nodes are generated without cache fragments.
 -/
 def Entry.requiresRenderedBody (entry : Entry) : Bool :=
-  !entry.isExternalMarkup && entry.typedBody.isNone
+  !entry.isExternalMarkup && entry.typedBody.isNone && !entry.codeOnlyPreview
 
 /--
 Find the manifest entry that should carry metadata for a traversal preview.
@@ -2562,9 +2551,9 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
         sourceBackedPreview := witness?.isSome
         codeOnlyPreview := !hasProse && witness?.isNone }
       let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels hasProse hovers
-      let html := if typed then none else some ((prose? <|> witness?).getD codeOnlyBlockPreviewHtml)
       return (some ({ entry with declPopupItems }, some {
-        key := entry.key, html, proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
+        key := entry.key, html := prose? <|> witness?,
+        proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -2912,7 +2901,10 @@ def buildPreviewDataFiles
     match node.defaultKey? with
     | some key => keys.insert node.canonical.label key
     | none => keys
-  let index := { PreviewArtifactIndex.ofKeys manifest (htmlEntries.map (·.key)) with defaultKeys }
+  let bodyKeys := htmlEntries.filterMap fun resource => do
+    guard (resource.html.isSome || !resource.proseBlocks.isEmpty)
+    return resource.key
+  let index := { PreviewArtifactIndex.ofKeys manifest bodyKeys with defaultKeys }
   let graphKey? := fun label => index.previewKey? (index.defaultKey? label)
   let mut graphEntries := #[]
   for decoded in Informal.GraphApi.cachedEntries state (some graphKey?) do
@@ -2924,7 +2916,7 @@ def buildPreviewDataFiles
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
-  -- Typed prose keeps a cache record only for its code panel overrides.
+  -- Typed prose and code-only groups keep only their panel overrides.
   let resolvedEntries ← htmlEntries.filterMapM fun entry => do
     let serialize (key : String) (html : Output.Html) : IO String := do
       match resolve html with

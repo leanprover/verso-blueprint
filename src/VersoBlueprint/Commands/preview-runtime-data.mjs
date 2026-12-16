@@ -277,7 +277,7 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       const ready = await getBlueprintProgram();
       const entries = manifestStore.map;
       const bodies = htmlStore.map;
-      const overrides = new Map(cached.codeOverrides);
+      const overrides = new Map(cached?.codeOverrides);
       return ready.program.call(
         ready.entries.manifestCodeGroup, key, entry.leanCodePreviewKeys,
         entries.get.bind(entries), member => bodies.get(member)?.html, overrides.get.bind(overrides)

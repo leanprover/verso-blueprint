@@ -889,7 +889,7 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
                     realizations: {realizations: [], links: [], views: [], prerequisites: []}}],
                 groups: [], sourceDocuments: []};
             const cache = {entries: [
-                {key: 'parent', html: '<div></div>', codeOverrides: [['decl', '<p>override</p>']]},
+                {key: 'parent', codeOverrides: [['decl', '<p>override</p>']]},
                 {key: 'inline', html: '<p>inline</p>'}, {key: 'decl', html: '<p>canonical</p>'}
             ]};
             change(manifest, cache, group);
@@ -917,11 +917,13 @@ def test_code_group_uses_one_manifest_and_rejects_bad_members(page, vir_client_s
     assert result["good"]["ok"]
     assert result["good"]["html"] == "<p>inline</p>\n<p>override</p>"
     assert result["good"]["calls"] == 2
+    assert result["noParent"]["ok"]
+    assert result["noParent"]["html"] == "<p>inline</p>\n<p>canonical</p>"
+    assert result["noParent"]["calls"] == 2
     for case, reason, detail in [
         ("noManifest", "manifest-entry-missing", "missing from manifest"),
         ("wrongKind", "manifest-entry-missing", "not a Lean code preview entry"),
         ("noCache", "html-cache-entry-missing", "missing from HTML cache"),
-        ("noParent", "html-cache-entry-missing", "Preview entry missing"),
         ("noKeys", "semantic-preview-body-missing", "Preview body unavailable"),
         ("self", "manifest-entry-missing", "references itself"),
         ("blank", "manifest-entry-missing", "empty code preview key"),
