@@ -290,6 +290,18 @@ standings are independent. Exact ordinary keys and readiness live in
 `manifest.nodes[].realizations` and are available through `realizations <label>`
 and `why-not-complete <label>`.
 
+The registry evaluates prerequisite cycles and transitive blockers before
+assigning a requirement status. For each pending ordinary declaration check,
+`Frontier.capture` emits one `finishNative` action anchored to that realization,
+even if the declaration has no page. For example, an unfinished proof in a
+dependency cycle has a local hole but its requirement is blocked. It offers
+no native action until the cycle is resolved.
+
+Checkpoint and manifest readers check the action against its requirement,
+anchor and direct prerequisites. They trust the captured statuses for deeper
+dependencies. To refresh readiness after editing a proof or a dependency,
+rebuild the site.
+
 ```sh
 lake exe vbp query status <label>
 ```

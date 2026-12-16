@@ -517,35 +517,9 @@ This statement has a pending native proof.
       unless retained.size + 1 == actions.size do
         throw "Expected to remove exactly one saved action"
       return frontier.setObjVal! "actions" (.arr retained)
-    let twoCycle ← rewriteFrontier fun frontier => do
-      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
-      let some pi := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
-        | throw "Saved checkpoint is missing the exact action requirement"
-      let prereqs ← requirements[pi]!.getObjValAs? (Array Lean.Json) "prerequisites"
-      let some stmtKey := prereqs[0]?
-        | throw "Saved proof requirement must have a completed statement prerequisite"
-      let some si := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some stmtKey)
-        | throw "Saved checkpoint is missing the statement prerequisite row"
-      let stmtPrereqs ← requirements[si]!.getObjValAs? (Array Lean.Json) "prerequisites"
-      let requirements := requirements.modify si (·.setObjVal! "prerequisites" (.arr (stmtPrereqs.push (Lean.toJson key))))
-      return frontier.setObjVal! "requirements" (.arr requirements)
-    let stmtSelfCycle ← rewriteFrontier fun frontier => do
-      let requirements ← frontier.getObjValAs? (Array Lean.Json) "requirements"
-      let some pi := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some (Lean.toJson key))
-        | throw "Saved checkpoint is missing the exact action requirement"
-      let prereqs ← requirements[pi]!.getObjValAs? (Array Lean.Json) "prerequisites"
-      let some stmtKey := prereqs[0]?
-        | throw "Saved proof requirement must have a completed statement prerequisite"
-      let some si := requirements.findIdx? (fun req => (req.getObjVal? "key").toOption == some stmtKey)
-        | throw "Saved checkpoint is missing the statement prerequisite row"
-      let stmtPrereqs ← requirements[si]!.getObjValAs? (Array Lean.Json) "prerequisites"
-      let requirements := requirements.modify si (·.setObjVal! "prerequisites" (.arr (stmtPrereqs.push stmtKey)))
-      return frontier.setObjVal! "requirements" (.arr requirements)
     for (corrupted, diagnostic) in #[
         (completed, "requires an existing pending requirement"),
-        (missing, "missing finishNative action for pending ordinary requirement"),
-        (twoCycle, "finishNative action prerequisite cycle"),
-        (stmtSelfCycle, "finishNative action prerequisite cycle")] do
+        (missing, "missing finishNative action for pending ordinary requirement")] do
       IO.FS.writeFile path corrupted.compress
       let (result, errors) ← runHtmlCheck (HtmlDocument.load .multi cfg path) extension_impls%
       unless result.isNone && errors.any (hasSubstr · diagnostic) do

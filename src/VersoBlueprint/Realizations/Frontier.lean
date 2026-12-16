@@ -145,9 +145,9 @@ def Snapshot.actionableStageMap (snapshot : Snapshot) : NameMap String := Id.run
       stages := stages.insert realization.node stage
   return stages
 
-/-- Require exactly one native action for each pending ordinary declaration check,
-including off-site checks. Each action needs its realization anchor and an
-acyclic, completed prerequisite closure. -/
+/-- Join actions to pending ordinary declaration rows and their exact anchors,
+including off-site rows. The registry has already evaluated prerequisite closure
+when assigning each status. -/
 def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit := do
   let nativeRealization (key : RequirementKey) : Except String RealizationKey := do
     let .declaration realization _ := key.subject
@@ -160,26 +160,7 @@ def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit :=
     if requirements.contains row.key then
       throw s!"duplicate frontier requirement {(toJson row.key).compress}"
     requirements := requirements.insert row.key row
-  let rec verifyCompleteChain (fuel : Nat) (marks : Std.HashMap RequirementKey Bool)
-      (key : RequirementKey) : Except String (Std.HashMap RequirementKey Bool) := do
-    match marks[key]? with
-    | some true => return marks
-    | some false =>
-      throw s!"finishNative action prerequisite cycle through {(toJson key).compress}"
-    | none =>
-      let some req := requirements[key]?
-        | throw s!"finishNative action requires completed prerequisite {(toJson key).compress}"
-      unless req.status == .complete do
-        throw s!"finishNative action requires completed prerequisite {(toJson key).compress}"
-      match fuel with
-      | 0 => throw s!"finishNative action prerequisite cycle through {(toJson key).compress}"
-      | fuel + 1 =>
-        let mut marks := marks.insert key false
-        for prereq in req.prerequisites do
-          marks ← verifyCompleteChain fuel marks prereq
-        return marks.insert key true
   let mut seenNative : Std.HashSet RequirementKey := {}
-  let mut marks : Std.HashMap RequirementKey Bool := {}
   for row in snapshot.actions do
     let .finishNative key := row.action | continue
     if seenNative.contains key then
@@ -189,10 +170,9 @@ def Snapshot.validateNativeActions (snapshot : Snapshot) : Except String Unit :=
       throw s!"finishNative action lacks its declaration's realization anchor: {(toJson key).compress}"
     let some req := requirements[key]?.filter (fun req => req.status == .pending && req.ordinaryNative)
       | throw s!"finishNative action requires an existing pending requirement for an ordinary native declaration: {(toJson key).compress}"
-    marks := marks.insert key false
     for prereq in req.prerequisites do
-      marks ← verifyCompleteChain requirements.size marks prereq
-    marks := marks.erase key
+      unless requirements[prereq]?.any (·.status == .complete) do
+        throw s!"finishNative action requires completed prerequisite {(toJson prereq).compress}"
     seenNative := seenNative.insert key
   for row in snapshot.requirements do
     if row.ordinaryNative && row.status == .pending && !seenNative.contains row.key then

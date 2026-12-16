@@ -2913,28 +2913,12 @@ open Verso Genre Manual in
   let (out, code) ← cli VersoBlueprint.Vbp.Main.check []
   unless code == 0 do throw <| IO.userError s!"The unmodified proof fixture failed vbp check: {out}"
   let actions := frontier.actions.filter (·.action != .finishNative proof)
-  let cyclic := frontier.requirements.map fun row =>
-    if row.key == proof then { row with prerequisites := row.prerequisites.push proof } else row
-  let some stmtKey := frontier.requirements.findSome? (fun row =>
-    if row.key == proof then row.prerequisites[0]? else none)
-    | throw <| IO.userError "Proof requirement fixture must have a completed statement prerequisite"
-  let twoCycle := frontier.requirements.map fun row =>
-    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push proof } else row
-  let stmtSelfCycle := frontier.requirements.map fun row =>
-    if row.key == stmtKey then { row with prerequisites := row.prerequisites.push stmtKey } else row
-  for (invalid, selector, diagnostic) in #[
-      ({ frontier with actions }, ["work-queue"], "missing finishNative action for pending ordinary requirement"),
-      ({ frontier with requirements := cyclic }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle"),
-      ({ frontier with requirements := twoCycle }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle"),
-      ({ frontier with requirements := stmtSelfCycle }, ["frontier", "live-audit-gap"],
-        "finishNative action prerequisite cycle")] do
-    writeRawManifestOnlySite site (toJson { manifest with frontier := invalid })
-    let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
-    let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query selector
-    unless checkCode == 1 && queryCode == 1 && checkOut.contains diagnostic && queryOut.contains diagnostic do
-      throw <| IO.userError s!"CLI accepted invalid persisted proof work: {checkOut} {queryOut}"
+  writeRawManifestOnlySite site (toJson { manifest with frontier := { frontier with actions } })
+  let (checkOut, checkCode) ← cli VersoBlueprint.Vbp.Main.check []
+  let (queryOut, queryCode) ← cli VersoBlueprint.Vbp.Main.query ["work-queue"]
+  let diagnostic := "missing finishNative action for pending ordinary requirement"
+  unless checkCode == 1 && queryCode == 1 && checkOut.contains diagnostic && queryOut.contains diagnostic do
+    throw <| IO.userError s!"CLI accepted missing persisted proof work: {checkOut} {queryOut}"
 
 -- Exercise real capture and report JSON through the compact CLI, while keeping
 -- the external translation's completed verdict fixed across document formats.
