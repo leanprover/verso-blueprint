@@ -90,7 +90,6 @@ private def InlineCtx.hideMain (ctx : InlineCtx) : DomM Unit := do
   ctx.activeTriggerRef.set none
   if let some mainSurf ← ctx.mainSurfaceRef.get then
     mainSurf.hideContent
-    let _ ← mainSurf.setBehavior {}
     removeAttr mainSurf.panel "data-bp-inline-host"
 
 private def InlineCtx.cancelMainHide (ctx : InlineCtx) : DomM Unit := do
@@ -103,18 +102,15 @@ private def InlineCtx.cancelChildHide (ctx : InlineCtx) : DomM Unit := do
 
 private def InlineCtx.scheduleMainHide (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.mainHideTimerRef
-  let gen? ← ctx.stateRef.modifyGet fun s =>
-    let (next, g?) := s.scheduleMainHide
-    (g?, next)
-  match gen? with
-  | none => ctx.hideMain
-  | some gen =>
-    let tok ← Timer.setTimeout (do
-      let shouldFire ← ctx.stateRef.modifyGet fun s =>
-        let (next, ok) := s.fireMainHide gen
-        (ok, next)
-      if shouldFire then ctx.hideMain) (180 : Float)
-    ctx.mainHideTimerRef.set (some tok)
+  let gen ← ctx.stateRef.modifyGet fun s =>
+    let (next, g) := s.scheduleMainHide
+    (g, next)
+  let tok ← Timer.setTimeout (do
+    let shouldFire ← ctx.stateRef.modifyGet fun s =>
+      let (next, ok) := s.fireMainHide gen
+      (ok, next)
+    if shouldFire then ctx.hideMain) (180 : Float)
+  ctx.mainHideTimerRef.set (some tok)
 
 private def InlineCtx.scheduleChildHide (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -169,7 +165,6 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
     cancelTimerRef ctx.mainHideTimerRef
     cancelTimerRef ctx.childHideTimerRef
     ctx.childActiveTriggerRef.set (some trigger)
-    let _ ← childSurface.setBehavior {}
     childSurface.showResolved (← resolveHeading) content (some trigger)
 
 private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element) : DomM Unit := do
@@ -229,7 +224,6 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     ctx.hideChild
     ctx.stateRef.modify fun s => s.commitMainShow key
     ctx.activeTriggerRef.set (some trigger)
-    let _ ← mainSurface.setBehavior {}
     setInlinePreviewHost mainSurface.panel trigger
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     mainSurface.showResolved (if rawTitle.isEmpty then key else rawTitle) content (some trigger)
@@ -258,7 +252,6 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM U
     ctx.scheduleChildHide
   else
     let state ← ctx.stateRef.get
-    if !state.behavior.isHover then return ()
     let connected ← trigger.isConnected
     let triggerKey ← getAttrTrimmed trigger "data-bp-preview-id"
     let childContainsRel ← match related? with
@@ -274,8 +267,6 @@ private def InlineCtx.handleTriggerLeave (ctx : InlineCtx) (ev : Event) : DomM U
 private def InlineCtx.handleMainPanelLeave (ctx : InlineCtx) (ev : Event) : DomM Unit := do
   let (some mainSurface, some childSurface) := (← ctx.mainSurfaceRef.get, ← ctx.childSurfaceRef.get)
     | return ()
-  let state ← ctx.stateRef.get
-  if !state.behavior.isHover then return ()
   let related? ← eventRelatedTarget? ev
   let childContainsRel ← match related? with
     | some rel => elContains childSurface.panel rel

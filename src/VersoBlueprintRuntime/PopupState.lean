@@ -53,11 +53,11 @@ def PanelBehavior.isAnchored (b : PanelBehavior) : Bool :=
 def PanelBehavior.isDocked (b : PanelBehavior) : Bool :=
   b.placement == "docked"
 
-/-- Pure state for the page's main + child inline preview popups. -/
+/-- Pure state for the page's main + child inline preview popups. Both popups always
+open on hover and close on a short delay after the pointer leaves. -/
 structure InlinePopupState where
   mainOpen : Bool := false
   childOpen : Bool := false
-  behavior : PanelBehavior := {}
   activePreviewKey : String := ""
   hideGeneration : Nat := 0
   childHideGeneration : Nat := 0
@@ -76,23 +76,18 @@ def InlinePopupState.hideChild (s : InlinePopupState) : InlinePopupState :=
 
 /-- Closing the main popup also closes its child. -/
 def InlinePopupState.hideMain (s : InlinePopupState) : InlinePopupState :=
-  { s.cancelMainHide.hideChild with mainOpen := false, behavior := {}, activePreviewKey := "" }
+  { s.cancelMainHide.hideChild with mainOpen := false, activePreviewKey := "" }
 
 def InlinePopupState.commitMainShow (s : InlinePopupState) (previewKey : String) : InlinePopupState :=
-  { s.cancelMainHide.hideChild with mainOpen := true, activePreviewKey := previewKey, behavior := {} }
+  { s.cancelMainHide.hideChild with mainOpen := true, activePreviewKey := previewKey }
 
 def InlinePopupState.commitChildShow (s : InlinePopupState) : InlinePopupState :=
   { s.cancelMainHide.cancelChildHide with childOpen := true }
 
-/-- Schedule a delayed hide for the main popup when in hover mode; returns `some gen` to pass to the timer,
-or `none` if the popup should close immediately (non-hover mode). -/
-def InlinePopupState.scheduleMainHide (s : InlinePopupState) : InlinePopupState × Option Nat :=
-  let s := s.cancelMainHide
-  if !s.behavior.isHover then
-    (s.hideMain, none)
-  else
-    let gen := s.hideGeneration + 1
-    ({ s with hideGeneration := gen, hidePending := true }, some gen)
+/-- Schedule a delayed hide for the main popup; returns the generation to pass to the timer. -/
+def InlinePopupState.scheduleMainHide (s : InlinePopupState) : InlinePopupState × Nat :=
+  let gen := s.hideGeneration + 1
+  ({ s with hideGeneration := gen, hidePending := true }, gen)
 
 def InlinePopupState.fireMainHide (s : InlinePopupState) (gen : Nat) : InlinePopupState × Bool :=
   if s.hidePending && s.hideGeneration == gen then

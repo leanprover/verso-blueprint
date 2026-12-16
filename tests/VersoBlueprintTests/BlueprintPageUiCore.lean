@@ -266,30 +266,17 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
 #guard_msgs in
 #eval
   -- Hover hide timer generation invalidation.
-  let s0 : InlinePopupState := { mainOpen := true, behavior := PanelBehavior.make "hover" "anchored" }
-  let (s1, gen?) := s0.scheduleMainHide
-  let okCancel :=
-    match gen? with
-    | some gen =>
-      let s2 := s1.cancelMainHide
-      let (s3, firedAfterCancel) := s2.fireMainHide gen
-      let (s4, gen2?) := s3.scheduleMainHide
-      match gen2? with
-      | some gen2 =>
-        let (s5, firedValid) := s4.fireMainHide gen2
-        !firedAfterCancel && s3.mainOpen && firedValid && !s5.mainOpen
-      | none => false
-    | none => false
-  let sPin : InlinePopupState := { mainOpen := true, behavior := PanelBehavior.make "pinned" "anchored" }
-  let (sPinAfter, pinGen?) := sPin.scheduleMainHide
-  let okPinnedImmediate := pinGen?.isNone && !sPinAfter.mainOpen
-  let (parent, gen?) := s0.scheduleMainHide
+  let s0 : InlinePopupState := { mainOpen := true }
+  let (s1, gen) := s0.scheduleMainHide
+  let s2 := s1.cancelMainHide
+  let (s3, firedAfterCancel) := s2.fireMainHide gen
+  let (s4, gen2) := s3.scheduleMainHide
+  let (s5, firedValid) := s4.fireMainHide gen2
+  let okCancel := !firedAfterCancel && s3.mainOpen && firedValid && !s5.mainOpen
+  let (parent, parentGen) := s0.scheduleMainHide
   let child := parent.commitChildShow
-  let okChild :=
-    match gen? with
-    | some gen => !(child.fireMainHide gen).2 && child.mainOpen && child.childOpen
-    | none => false
-  okCancel && okPinnedImmediate && okChild
+  let okChild := !(child.fireMainHide parentGen).2 && child.mainOpen && child.childOpen
+  okCancel && okChild
 
 /-- info: true -/
 #guard_msgs in
