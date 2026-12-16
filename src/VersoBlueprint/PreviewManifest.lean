@@ -2425,7 +2425,6 @@ private structure RenderedResource where
   key : String
   /-- The rendered body. Prose with a typed body has none. -/
   html : Option Output.Html
-  hasProse : Bool := false
   /-- Prose blocks with a typed body, resolved after availability is known. -/
   proseBlocks : Array PreviewSource.ManualBlock := #[]
   codeOverrides : Array (String × Output.Html) := #[]
@@ -2455,13 +2454,13 @@ private def SiteNode.row (state : TraverseState) (node : SiteNode) : NodeRow := 
     label := data.label, assessment := data.assessment, completion := data.completion, realizations := data.realizations
     primaryKey := primary.map (·.1.key), bodyless }
 
-/-- Prefer real prose on either facet, then a code-only facet, then a witness/markup body. -/
+/-- Among available facets prefer prose, then code alone, then a source witness.
+Statement comes first on ties, independently of how the body is delivered. -/
 private def SiteNode.defaultKey? (node : SiteNode) : Option PreviewKey := do
-  let entries := node.entries
-  let selected ← entries.find? (fun (_, body) => body.any (·.hasProse)) <|>
-    entries.find? (fun (entry, body) => entry.codeOnlyPreview && body.isSome) <|>
-    entries.find? (fun (_, body) => body.isSome)
-  PreviewKey.ofString? selected.1.key
+  let available := node.entries.filterMap fun (entry, resource) => resource.map fun _ => entry
+  let selected ← available.find? (fun e => !e.codeOnlyPreview && !e.sourceBackedPreview) <|>
+    available.find? (·.codeOnlyPreview) <|> available[0]?
+  PreviewKey.ofString? selected.key
 
 private def buildGroupRelations (state : TraverseState) (nodes : Array SiteNode) : Array GroupRelation := Id.run do
   let mut groups : Array GroupRelation := #[]
@@ -2555,17 +2554,17 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
         hovers := rendered.hoverState
         unless PreviewResources.htmlIsBlank rendered.html do prose? := some rendered.html
     let hasProse := typed || prose?.isSome
-    let body? := if typed then none else prose? <|> (do
-      guard (preview.facet == .statement)
-      (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·))
-    if hasProse || body?.isSome || !code.isEmpty then
+    let witness? := do
+      guard (!hasProse && preview.facet == .statement)
+      (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·)
+    if hasProse || witness?.isSome || !code.isEmpty then
       let entry := { entry with
-        sourceBackedPreview := body?.isSome && prose?.isNone
-        codeOnlyPreview := !hasProse && body?.isNone }
+        sourceBackedPreview := witness?.isSome
+        codeOnlyPreview := !hasProse && witness?.isNone }
       let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels hasProse hovers
+      let html := if typed then none else some ((prose? <|> witness?).getD codeOnlyBlockPreviewHtml)
       return (some ({ entry with declPopupItems }, some {
-        key := entry.key, html := if typed then none else some (body?.getD codeOnlyBlockPreviewHtml),
-        hasProse, proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
+        key := entry.key, html, proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,

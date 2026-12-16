@@ -264,6 +264,8 @@ This statement is outside the selected document.
 :::
 :::::::
 
+theorem siteNodeStatement : True := by trivial
+theorem siteNodeProof : True := by trivial
 theorem siteNodeMixedExternal : True := by trivial
 
 #docs (Genre.Manual) siteNodeDoc "Per-label preview resources" :=
@@ -291,6 +293,16 @@ theorem siteNodeInlineWitness : True := by trivial
 
 ```lean "site_node_mixed"
 theorem siteNodeMixedInline : True := by trivial
+```
+
+:::theorem "site_node_code_priority" (lean := "siteNodeStatement")
+:::
+
+:::Informal.proof "site_node_code_priority" (lean := "siteNodeProof")
+:::
+
+```md "site_node_code_priority" (slot := statement)
+Statement witness with code.
 ```
 
 :::theorem "site_node_prose_priority" (parent := "site_node_group")
@@ -400,6 +412,22 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
       (index.findEntry? (PreviewCache.statementKey `site_node_bodyless)).isNone &&
       (index.findEntry? (PreviewCache.proofKey `site_node_bodyless)).isNone do
     throw <| IO.userError "An absent site facet acquired a preview"
+
+  -- The code-only proof wins the ordinary hover. An explicit statement still
+  -- has its own witness and declaration, even when both facets carry code.
+  let label := `site_node_code_priority
+  let statementKey := PreviewCache.statementKey label
+  let codeProofKey := PreviewCache.proofKey label
+  let some statement := index.findEntry? statementKey
+    | throw <| IO.userError "Missing statement with a witness and code"
+  unless resources.defaultKey? label == PreviewKey.ofString? codeProofKey &&
+      resources.facetKey? label .statement == PreviewKey.ofString? statementKey &&
+      statement.sourceBackedPreview && !statement.codeOnlyPreview &&
+      (files.htmlCache.findHtml? statementKey).any (hasSubstr · "Statement witness with code.") &&
+      (index.codeEntries statement).map (·.label) == #[``siteNodeStatement] &&
+      (index.findEntry? codeProofKey).any (fun proof =>
+        proof.codeOnlyPreview && (index.codeEntries proof).map (·.label) == #[``siteNodeProof]) do
+    throw <| IO.userError "Code-only proof displaced the statement witness or mixed their declarations"
 
   let some attached := index.findEntry? attachedKey
     | throw <| IO.userError "Attached witness lost the statement facet"
