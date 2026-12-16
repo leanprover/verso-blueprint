@@ -115,6 +115,12 @@ def AuthoredUse.reference (use : AuthoredUse) : Data.UseRef :=
 def AuthoredUse.sourceAxis (use : AuthoredUse) : Name :=
   if use.source.role == `implementation then `proof else use.source.role
 
+/-- The dependency-graph edge of a visible authored use: its source axis and the
+authored target's reference, or `none` for a self reference. Live and persisted
+graph readers filter visibility first and share this rule. -/
+def AuthoredUse.graphRef? (use : AuthoredUse) : Option (Name × Data.UseRef) :=
+  if use.target.node == use.source.node then none else some (use.sourceAxis, use.reference)
+
 /-- Formats of direct compiled docstrings, distinguished from authored prose. -/
 def isDocstringFormat (format : Name) : Bool :=
   format == `docstring || format == `versodocstring
