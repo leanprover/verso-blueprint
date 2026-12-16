@@ -331,8 +331,13 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   }
   for row in rows do
     if !row.current then
-      ctx.viewScope.on row.element "mouseenter" fun _ => ctx.activateRow view row
-      ctx.viewScope.on row.element "focusin" fun _ => ctx.activateRow view row
+      -- Fitting the first preview above its chip can move another row under a
+      -- stationary pointer and fire mouseenter. Only actual motion selects it.
+      let selectRow : DomM Unit := do
+        unless ← matchesSel row.element ".bp_relation_item_active" do
+          ctx.activateRow view row
+      ctx.viewScope.on row.element "mousemove" fun _ => selectRow
+      ctx.viewScope.on row.element "focusin" fun _ => selectRow
   ctx.viewScope.on panel "mouseenter" fun _ => ctx.cancelHide
   if ctx.configuredMode == "hover" then
     ctx.viewScope.on panel "mouseleave" ctx.scheduleHide

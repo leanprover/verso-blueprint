@@ -169,14 +169,20 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
 @pytest.mark.parametrize("kind", ["inline", "template", "relation"])
 def test_dismiss_pending_panel(page, server, kind):
     """Dismiss a panel while its first selection is loading, even if still hidden."""
-    path = "Blueprint-Summary" if kind == "template" else "Inline-Hover-Previews"
+    path = {
+        "template": "Blueprint-Summary",
+        "relation": "Preview-Relationships",
+        "inline": "Inline-Hover-Previews",
+    }[kind]
     page.goto(f"{server}/{path}/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
     if kind == "template":
         trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
         panels = page.locator(".bp_summary_preview_panel")
     elif kind == "relation":
-        trigger = page.locator('.bp_wrapper[title="nested_outer"] .bp_extra_slot_uses .bp_relation_chip').first
+        trigger = page.locator(
+            '.bp_wrapper[title="prepared_resource_multiple"] .bp_extra_slot_uses .bp_relation_chip'
+        ).first
         panels = page.locator(".bp_relation_panel")
     else:
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first
@@ -189,15 +195,18 @@ def test_dismiss_pending_panel(page, server, kind):
         page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document);"))
         if kind == "relation":
             # Row listeners live until page disposal. Late focus must not reopen a closed panel.
-            panels.locator(".bp_relation_item:not(.bp_relation_item_current)").first.dispatch_event("focusin")
+            panels.locator('[data-bp-preview-header-label="prepared_resource_blank"]').dispatch_event("focusin")
     if kind == "relation":
         expect(panels.locator(".bp_relation_preview_body")).to_be_empty()
     expect(panels.filter(visible=True)).to_have_count(0)
     # A fresh selection of the same key must still work after cancellation.
     select()
-    expect(panels.filter(visible=True).first).to_contain_text(
-        "Outer theorem refers to" if kind == "inline" else "Nested inner preview definition."
-    )
+    expected = {
+        "inline": "Outer theorem refers to",
+        "template": "Nested inner preview definition.",
+        "relation": "Available prepared resource body.",
+    }
+    expect(panels.filter(visible=True).first).to_contain_text(expected[kind])
 
 
 def test_dismissing_parent_cancels_pending_child(page, server):

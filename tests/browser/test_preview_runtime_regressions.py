@@ -1818,12 +1818,19 @@ class TestPreviewRuntimeRegressions:
         chip.evaluate("""chip => {
             chip.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
             document.querySelector('.bp_relation_panel [data-bp-relation-preview-key="used_proof--statement"]')
-                .dispatchEvent(new MouseEvent("mouseenter"));
+                .dispatchEvent(new MouseEvent("mousemove"));
         }""")
         panel = page.locator(".bp_relation_panel")
         body = panel.locator(".bp_relation_preview_body")
         expect(body).to_contain_text("Statement facet marker for preview relationships.")
         expect(panel).to_have_attribute("style", re.compile(r"(?:^|; )height: [1-9]"))
+        # When fitting the panel moves a different row under a still pointer,
+        # mouseenter alone must not replace the selection. Keyboard focus can.
+        other = panel.locator('[data-bp-relation-preview-key="used_statement--statement"]')
+        other.dispatch_event("mouseenter")
+        expect(body).to_contain_text("Statement facet marker for preview relationships.")
+        other.locator("a.bp_relation_target").focus()
+        expect(body).to_contain_text("Statement depends on")
         page.keyboard.press("Escape")
         expect(panel).to_be_hidden()
         expect(body).to_be_empty()
