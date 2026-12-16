@@ -199,23 +199,17 @@ def bindTemplatePreviewRoot
     let some kb ← KeyboardEvent.fromEvent ev | return ()
     let key ← JsValue.toString (← kb.getKey)
     if key == "Enter" || key == " " then press ev
-  let doc ← Document.current
-  scope.on doc "keydown" fun ev => do
-    let some kb ← KeyboardEvent.fromEvent ev | return ()
-    if (← JsValue.toString (← kb.getKey)) != "Escape" then return ()
-    if ← isHidden panel then return ()
-    -- Focus first: focusing the trigger shows it again, and hiding afterwards also
-    -- drops any preview that focus started loading.
-    if let some trigger ← ctx.activeTriggerRef.get then focusElement trigger
+  -- A hover panel closes as the pointer leaves; a press outside closes a pinned one.
+  -- Escape closes either, focusing the trigger first: focusing it shows the panel
+  -- again, and hiding afterwards also drops any preview that focus started loading.
+  bindPinnedDismissal scope panel (return !(← isHidden panel))
+    (keepOpen := fun target => do
+      if (← surface.behaviorRef.get).isHover then return true
+      return (← closestEl target ctx.triggerSelector).isSome)
     ctx.hidePanel
-  scope.on doc "pointerdown" (capture := true) fun ev => do
-    if (← surface.behaviorRef.get).isHover then return ()
-    if ← isHidden panel then return ()
-    let some target ← ev.targetOption | return ()
-    -- Popups opened from the panel stack on it; working in them keeps it.
-    if (← closestEl target ".bp_preview_panel").isSome then return ()
-    if (← ctx.resolveTrigger ev).isSome then return ()
-    ctx.hidePanel
+    (onEscape := some do
+      if let some trigger ← ctx.activeTriggerRef.get then focusElement trigger
+      ctx.hidePanel)
   scope.on root "mouseout" ctx.handleTriggerLeave
   scope.on root "focusout" ctx.handleTriggerLeave
   scope.on panel "mouseenter" fun _ => ctx.cancelHide

@@ -202,16 +202,7 @@ def mountRealizationPopups
     currentRef.set (some { ctx, view := v, anchor, addressed })
     setAttr anchor "aria-expanded" "true"
     setAttr anchor "aria-controls" (← getAttr v.panel "id")
-    openScope.on doc "pointerdown" (capture := true) fun ev => do
-      let some target ← ev.targetOption | return ()
-      if ← elContains v.panel target then return ()
-      if ← elContains anchor target then return ()
-      -- Hover previews shown from inside the popup stay part of it.
-      if (← closestEl target ".bp_preview_panel").isSome then return ()
-      close
-    openScope.on doc "keydown" fun ev => do
-      if let some kb ← KeyboardEvent.fromEvent ev then
-        if (← JsValue.toString (← kb.getKey)) == "Escape" then close
+    bindPinnedDismissal openScope v.panel (pure true) (elContains anchor ·) close
     if focus then
       if let some closeButton ← querySel v.panel ".bp_preview_panel_close" then
         focusElement closeButton
