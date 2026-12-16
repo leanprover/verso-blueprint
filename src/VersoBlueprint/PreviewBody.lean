@@ -175,12 +175,6 @@ private def option (read : Json → Except String α) (json : Json) : Except Str
 private def internalId (json : Json) : Except String Verso.Multi.InternalId := do
   fromJson? (Json.num (← nat (← json.getObjVal? "id")))
 
-private def mathMode (json : Json) : Except String Lean.Doc.MathMode := do
-  match ← kind json with
-  | "inline" => pure .inline
-  | "display" => pure .display
-  | other => throw s!"unknown math mode {other}"
-
 private def manualInline (json : Json) : Except String Verso.Genre.Manual.Inline := do
   return { name := ← name (← json.getObjVal? "name"), id := ← option internalId (← json.getObjVal? "id"),
            data := ← json.getObjVal? "data" }
@@ -192,7 +186,7 @@ partial def inline (json : Json) : Except String (Verso.Doc.Inline Genre.Manual)
   | "emph" => return .emph (← inlines (← value json))
   | "bold" => return .bold (← inlines (← value json))
   | "code" => return .code (← (← value json).getStr?)
-  | "math" => return .math (← mathMode (← field json "mode")) (← (← field json "string").getStr?)
+  | "math" => return .math (← fromJson? (← field json "mode")) (← (← field json "string").getStr?)
   | "linebreak" => return .linebreak (← (← value json).getStr?)
   | "link" => return .link (← inlines (← field json "content")) (← (← field json "url").getStr?)
   | "footnote" => return .footnote (← (← field json "name").getStr?) (← inlines (← field json "content"))

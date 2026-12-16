@@ -205,6 +205,18 @@ private def openingTag (attrs : Array (String × String)) : String :=
       throw <| IO.userError s!"{chunk.chunkName} changed in a decode and encode round trip"
   IO.println "ok"
 
+-- Standard Manual math uses a string for MathMode. Authored Blueprint math
+-- goes through bpMath instead, so the site fixture does not exercise this path.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let blocks : Array PreviewSource.ManualBlock := #[.para #[.math .inline "x", .math .display "y"]]
+  let encoded := PreviewBody.encodeChunk { records := #[("math", blocks)] }
+  let decoded ← IO.ofExcept (Json.parse encoded >>= PreviewBody.readChunk)
+  unless PreviewBody.encodeChunk decoded == encoded do
+    throw <| IO.userError "Manual math changed in a native body round trip"
+  IO.println "ok"
+
 -- Typed prose has one source: no HTML cache fragment, yet the artifact index still
 -- resolves it and native readers render it, math with the project's TeX prelude.
 /-- info: ok -/
