@@ -5,8 +5,8 @@ Author: Emilio J. Gallego Arias
 -/
 module
 
-/-! Typed prose bodies of site previews, shared by the native generator and the
-browser VIR runtime. `Init`-only, like the other `VersoBlueprintRuntime` types. -/
+/-! Init-only typed prose bodies shared by the native generator and the browser.
+Each consumer derives the JSON instances it needs for resolved references. -/
 
 public section
 namespace VersoBlueprint.PreviewBody

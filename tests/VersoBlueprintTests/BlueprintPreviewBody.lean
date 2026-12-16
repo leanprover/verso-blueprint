@@ -116,9 +116,9 @@ private def openingTag (attrs : Array (String × String)) : String :=
   -- Prose with another extension keeps its rendered fragment, and an empty statement
   -- stays bodyless.
   for label in ["lem:typed.block", "lem:typed.inline"] do
-    unless (files.htmlCache.findHtml? (statementKey label)).isSome do
+    unless (← previewBodyHtml? files (statementKey label)).isSome do
       throw <| IO.userError s!"{label} lost its rendered fragment"
-  if (files.htmlCache.findHtml? (statementKey "lem:typed.empty")).isSome then
+  if (← previewBodyHtml? files (statementKey "lem:typed.empty")).isSome then
     throw <| IO.userError "A bodyless entry gained a body"
   let #[chunk] := files.bodyChunks | throw <| IO.userError "Expected one body chunk"
   let json ← IO.ofExcept (Json.parse chunk.json)
@@ -134,7 +134,7 @@ private def openingTag (attrs : Array (String × String)) : String :=
     IO.ofExcept (data.getObjValAs? (Array (String × String)) "trigger")
   unless triggers.map (·.isEmpty) == #[false, false, true] do
     throw <| IO.userError "Only references with a selected preview carry a trigger"
-  let some native := files.htmlCache.findHtml? source | throw <| IO.userError "Missing native body"
+  let some native := (← previewBodyHtml? files source) | throw <| IO.userError "Missing native body"
   for trigger in triggers.filter (!·.isEmpty) do
     unless hasSubstr native (openingTag trigger) do
       throw <| IO.userError s!"Typed and native triggers differ: {openingTag trigger}"
@@ -155,7 +155,7 @@ private def openingTag (attrs : Array (String × String)) : String :=
   let records ← IO.ofExcept (chunkRecords json)
   let some (_, body) := records.find? (·.1 == key) | throw <| IO.userError "Missing section body"
   let #[url] := linkUrls body | throw <| IO.userError s!"Expected one link: {body.compress}"
-  let some native := files.htmlCache.findHtml? key | throw <| IO.userError "Missing native body"
+  let some native := (← previewBodyHtml? files key) | throw <| IO.userError "Missing native body"
   unless !url.isEmpty && hasSubstr native s!"<a href=\"{url}\">the basics</a>" do
     throw <| IO.userError s!"Typed link {url} differs from native {native}"
   if hasSubstr chunk.json "\"str\":\"ref\"" then
@@ -190,4 +190,53 @@ private def openingTag (attrs : Array (String × String)) : String :=
       | throw <| IO.userError s!"{entry.key} has no record"
     if blocks.isEmpty then
       throw <| IO.userError s!"{entry.key} has an empty body"
+  IO.println "ok"
+
+-- The native decoder reads back exactly what the generator wrote, so native readers
+-- (grafts, slides) render the same typed bodies the browser does.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles typedBodyDoc
+  for chunk in files.bodyChunks do
+    let json ← IO.ofExcept (Json.parse chunk.json)
+    let decoded ← IO.ofExcept (PreviewBody.readChunk json)
+    unless PreviewBody.encodeChunk decoded == chunk.json do
+      throw <| IO.userError s!"{chunk.chunkName} changed in a decode and encode round trip"
+  IO.println "ok"
+
+-- Standard Manual math uses a string for MathMode. Authored Blueprint math
+-- goes through bpMath instead, so the site fixture does not exercise this path.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let blocks : Array PreviewSource.ManualBlock := #[.para #[.math .inline "x", .math .display "y"]]
+  let encoded := PreviewBody.encodeChunk { records := #[("math", blocks)] }
+  let decoded ← IO.ofExcept (Json.parse encoded >>= PreviewBody.readChunk)
+  unless PreviewBody.encodeChunk decoded == encoded do
+    throw <| IO.userError "Manual math changed in a native body round trip"
+  IO.println "ok"
+
+-- Typed prose has one source: no HTML cache fragment, yet the artifact index still
+-- resolves it and native readers render it, math with the project's TeX prelude.
+/-- info: ok -/
+#guard_msgs in
+#eval show IO Unit from do
+  let files ← buildSiteFiles typedBodyDoc
+  let resources := PreviewManifest.PreviewArtifactIndex.ofFiles files
+  for entry in files.manifest.previews.filter (·.typedBody.isSome) do
+    if (files.htmlCache.findHtml? entry.key).isSome then
+      throw <| IO.userError s!"{entry.key} has both a typed body and a rendered fragment"
+    unless resources.hasBody entry.key && resources.resolves entry.key do
+      throw <| IO.userError s!"{entry.key} is typed but unresolvable"
+  let target := statementKey "lem:typed.target"
+  let some entry := files.manifest.findEntry? target | throw <| IO.userError "Missing target"
+  let context ← Graft.RenderContext.ofFiles files
+  let some plain ← context.bodyHtml? entry | throw <| IO.userError "Missing target body"
+  let some withPrelude ← { context with hasTexPrelude := true }.bodyHtml? entry
+    | throw <| IO.userError "Missing target body"
+  unless hasSubstr plain "Target prose with" && hasSubstr plain "bp_math inline" &&
+      !hasSubstr plain "data-bp-tex-prelude-id" &&
+      hasSubstr withPrelude "data-bp-tex-prelude-id=\"default\"" do
+    throw <| IO.userError s!"Native typed rendering lost its math or prelude: {plain}"
   IO.println "ok"

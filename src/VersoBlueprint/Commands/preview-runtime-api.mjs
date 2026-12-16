@@ -1,5 +1,4 @@
 import { createBlueprintDataApi } from "./preview-runtime-data.mjs";
-import { resolvePreviewHtml } from "./preview-runtime-render.mjs";
 import { hydrateRenderedPreview, registerPreviewHydrator } from "./preview-runtime-hydration.mjs";
 import {
   assertPageOwner,
@@ -21,7 +20,6 @@ export function createPagePreview(options = {}) {
   };
   const preview = Object.freeze({
     dataApi,
-    resolvePreviewHtml: key => resolvePreviewHtml(key, dataApi),
     mountPageUi: () => ensurePageUiMounted(preview),
     hydrate: onPage((root, opts) => hydrateRenderedPreview(root, { ...opts, dataApi })),
     registerPreviewHydrator: onPage(registerPreviewHydrator),

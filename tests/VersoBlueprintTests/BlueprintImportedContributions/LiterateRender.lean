@@ -196,7 +196,7 @@ theorem omittedMixedSorry : True := by sorry
           (Resolve.resolveInlineLeanDeclHref? state declaration).isNone &&
           entry.leanCodePreviewKeys.size == expectedCount - 1 do
         throw <| IO.userError "Omitted code lost semantic facts or acquired a document-local panel or preview"
-      let context := Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)
+      let context ← Graft.RenderContext.ofFiles files
       let some content ← context.renderedContent? { label := label.toString, key := entry.key } entry
         | throw <| IO.userError "Missing manifest-backed statement content"
       let panelSnapshotCount := content.codeData.literateDeclarations.declarations.size +

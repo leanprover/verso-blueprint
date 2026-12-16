@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 module
 
 public import VersoBlueprintVir.PageUi.Surface
+public import VersoBlueprintVir.PageUi.TypedPopup
 
 public section
 
@@ -24,10 +25,6 @@ open scoped Lean.Vir.Js
 open Lean.Vir.Browser
 open VersoBlueprint.Runtime.PopupPlacement
 open VersoBlueprint.Runtime.PopupState
-
-private def relationDiagnosticHtml (detail : String) : String :=
-  previewMessageHtml "error" "Preview unavailable"
-    (if detail.isEmpty then "The preview cache content could not be loaded." else detail)
 
 private def relationBadgeSpec? (code : String) : Option (String × String × String) :=
   match code with
@@ -134,7 +131,7 @@ private structure RelationView where
   headingBadges? : Option Element
 
 private structure RelationCtx where
-  bridge : HostBridge
+  typed : TypedPreviews
   tracker : PlacementTracker
   registry : DismissRegistry
   panelCounterRef : RuntimeRef Nat
@@ -163,9 +160,8 @@ private def RelationCtx.withinPopup (ctx : RelationCtx) (node? : Option Element)
   return (← closestEl node ".bp_inline_preview_panel").isSome
 
 private def RelationCtx.hidePanelDom (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
-  setHidden v.panel true
+  v.surface.hideContent
   let _ ← v.surface.setBehavior (PanelBehavior.make ctx.configuredMode "anchored")
-  if !ctx.inSlide then v.surface.position none
   setAttr ctx.chip "aria-expanded" "false"
   removeClass ctx.wrap "bp_relation_wrap_open"
   ctx.openScope.dispose
@@ -232,11 +228,20 @@ private def copyRowLinkAttrs (label link : Element) : DomM Unit := do
       if let some val := Js.Nullable.toOption (← link.getAttribute attrNameJs) then
         label.setAttribute attrNameJs val
 
-private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow)
-    (onSettled? : Option (DomM Unit) := none) : DomM Unit := do
-  if row.current then
-    if let some cb := onSettled? then cb
-    return ()
+-- Fit once per opening, on the first row that actually commits. Keyboard focus
+-- or pointer movement can supersede the initial selection before it loads.
+private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
+  if v.rows.size < 2 || !(← ctx.stateRef.get).isOpen then return ()
+  if let some htmlPanel ← HTMLElement.fromElement v.panel then
+    let style ← htmlPanel.getStyle
+    if !(← getStyleProp style "height").isEmpty then return ()
+    let rect ← readElementRect v.panel
+    setStyleProp style "height" (formatPx (rect.bottom - rect.top))
+    if !ctx.inSlide then v.surface.position (some ctx.chip)
+
+private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) :
+    DomM Unit := do
+  if row.current then return ()
   let token ← ctx.stateRef.modifyGet fun s =>
     let (next, t) := s.beginRowActivation row.index
     (t, next)
@@ -248,47 +253,20 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   }
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
-    else relationDiagnosticHtml "This block has no rendered preview."
-  v.surface.replaceBody row.title initialHtml (some row.element) (updateSource := true) (some (toAny noHydrateOpts))
+    else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
+  v.surface.replace row.title (.inr initialHtml) (some row.element) (updateSource := true)
+    (some (toAny noHydrateOpts))
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
       copyRowLinkAttrs previewLabel rowLink
   showRowMarks v row
   if row.previewKey.isEmpty then
-    if let some cb := onSettled? then cb
+    ctx.fitHeight v
     return ()
-  ctx.bridge.resolvePreviewAsync row.previewKey
-    (fun res => do
-      if !(← ctx.stateRef.get).shouldRenderRow token then
-        if let some cb := onSettled? then cb
-        return ()
-      let ok ← jsBoolField res "ok"
-      let resultTitle ← do
-        let entry ← Js.Object.get res (← js#"manifestEntry")
-        if ← jsIsPresent entry then
-          pure (Informal.BrowserString.trim (← jsStringField entry "title"))
-        else
-          pure ""
-      let heading := if resultTitle.isEmpty then row.title else resultTitle
-      if ok then
-        let html ← jsStringField res "html"
-        v.surface.replaceBody heading html none (updateSource := false) (some (toAny (← js%{})))
-      else
-        let reason ← jsStringField res "reason"
-        let diag ← jsStringField res "diagnosticHtml"
-        let html :=
-          if reason == "semantic-preview-body-missing" then
-            relationDiagnosticHtml "This block has no rendered preview."
-          else if !diag.isEmpty then diag
-          else relationDiagnosticHtml ""
-        v.surface.replaceBody heading html none (updateSource := false) (some (toAny noHydrateOpts))
-      if let some cb := onSettled? then cb)
-    (do
-      if (← ctx.stateRef.get).shouldRenderRow token then
-        v.surface.replaceBody row.title
-          (relationDiagnosticHtml "The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.")
-          none (updateSource := false) (some (toAny noHydrateOpts))
-      if let some cb := onSettled? then cb)
+  let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
+  ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
+    (onCommitted := ctx.fitHeight v)
+    fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
 
 private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationView) := do
   let rows ← readRelationEntries ctx.wrap
@@ -340,9 +318,9 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let _ ← bodyEl.appendChild preview
 
   let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
-  ctx.bridge.hydrate.callVoid panel (toAny hydrateOpts)
+  ctx.typed.bridge.hydrate.callVoid panel (toAny hydrateOpts)
 
-  let some surface ← createPreviewSurface ctx.bridge ctx.tracker ctx.registry panel
+  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry panel
       (titleSelector := ".bp_relation_preview_title")
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
@@ -380,15 +358,6 @@ private def RelationCtx.focusPopup (v : RelationView) : DomM Unit := do
 private def selectedRow (rows : Array RelationRow) : Option RelationRow :=
   (rows.find? fun r => r.initialActive && !r.current) <|> (rows.find? fun r => !r.current)
 
-private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM Unit := do
-  if !(← ctx.stateRef.get).isOpen then return ()
-  if let some htmlPanel ← HTMLElement.fromElement v.panel then
-    let style ← htmlPanel.getStyle
-    if !(← getStyleProp style "height").isEmpty then return ()
-    let rect ← readElementRect v.panel
-    setStyleProp style "height" (formatPx (rect.bottom - rect.top))
-    if !ctx.inSlide then v.surface.position (some ctx.chip)
-
 private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit := do
   ctx.cancelHide
   let v? ← match ← ctx.viewRef.get with
@@ -412,12 +381,11 @@ private def RelationCtx.openPopup (ctx : RelationCtx) (pin : Bool) : DomM Unit :
   ctx.openScope.on doc "keydown" fun ev => do
     if let some kb ← KeyboardEvent.fromEvent ev then
       if (← JsValue.toString (← kb.getKey)) == "Escape" then ctx.closePopup
-  let shouldFit := v.rows.size >= 2
-  if shouldFit then
+  if v.rows.size >= 2 then
     if let some htmlPanel ← HTMLElement.fromElement v.panel then
       removeStyleProp (← htmlPanel.getStyle) "height"
   if let some row := selectedRow v.rows then
-    ctx.activateRow v row (onSettled? := if shouldFit then some (ctx.fitHeight v) else none)
+    ctx.activateRow v row
 
 private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM Unit := do
   let cur ← ctx.stateRef.get
@@ -430,7 +398,7 @@ private def RelationCtx.handleClick (ctx : RelationCtx) (detail : Float) : DomM 
         RelationCtx.focusPopup v
 
 private def createRelationInstance
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry)
     (panelCounterRef : RuntimeRef Nat) (wrap chip : Element) : DomM RelationCtx := do
   let rawMode ← getAttr wrap "data-bp-preview-mode"
   let configuredMode := if rawMode == "hover" then "hover" else "pinned"
@@ -442,7 +410,7 @@ private def createRelationInstance
   let viewScope ← DomScope.create
   let openScope ← DomScope.create
   return {
-    bridge, tracker, registry, panelCounterRef, wrap, chip
+    typed, tracker, registry, panelCounterRef, wrap, chip
     configuredMode, inSlide, loadingHtml
     stateRef, viewRef, hideTimerRef, viewScope, openScope
   }
@@ -451,7 +419,7 @@ structure RelationPanelController where
   dispose : DomM Unit
 
 def mountRelationPanels
-    (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry) :
+    (typed : TypedPreviews) (tracker : PlacementTracker) (registry : DismissRegistry) :
     DomM RelationPanelController := do
   let doc ← Document.current
   let panelCounterRef ← RuntimeRef.new (0 : Nat)
@@ -462,7 +430,7 @@ def mountRelationPanels
       if ← Js.strictEqual inst.wrap wrap then
         return inst
     setAttr wrap "data-bp-bound" "1"
-    let inst ← createRelationInstance bridge tracker registry panelCounterRef wrap chip
+    let inst ← createRelationInstance typed tracker registry panelCounterRef wrap chip
     instancesRef.modify (·.push inst)
     return inst
 

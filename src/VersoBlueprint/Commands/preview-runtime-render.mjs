@@ -134,19 +134,3 @@ import { hydrateRenderedPreview } from "./preview-runtime-hydration.mjs";
     hydrateRenderedPreview(target, options);
     return true;
   }
-
-  export async function resolvePreviewHtml(previewKey, dataApi) {
-    try {
-      const result = await resolveBlueprintPreview(previewKey, dataApi);
-      return { reason: result.reason, html: result.ok ? result.html : result.diagnosticHtml };
-    } catch (_err) {
-      return {
-        reason: "preview-load-failed",
-        html:
-          '<div class="bp_preview_message" data-bp-preview-message="error">' +
-          '<div class="bp_preview_message_title">Preview unavailable</div>' +
-          '<div class="bp_preview_message_detail">The preview cache content could not be loaded. Refresh the page, or rebuild the site if this persists.</div>' +
-          "</div>"
-      };
-    }
-  }

@@ -41,9 +41,9 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
       throw <| IO.userError "Late metadata missing from previews"
     unless !statement.leanCodePreviewKeys.isEmpty do
       throw <| IO.userError "Late Lean association missing from statement preview"
-    let some statementHtml := files.htmlCache.findHtml? statement.key
+    let some statementHtml := (← previewBodyHtml? files statement.key)
       | throw <| IO.userError "Missing statement HTML"
-    let some proofHtml := files.htmlCache.findHtml? proof.key
+    let some proofHtml := (← previewBodyHtml? files proof.key)
       | throw <| IO.userError "Missing proof HTML"
     unless hasSubstr statementHtml "A statement declared in this module." &&
         hasSubstr proofHtml "A proof declared in a different module from its statement." do
@@ -262,7 +262,7 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
   let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
     (PreviewManifest.PreparedPreviewState.prepare originalState)
   unless (collectProseBodies chapter).any (hasSubstr · oldText) &&
-      (previews.htmlCache.findHtml? key).any (hasSubstr · oldText) do
+      (← previewBodyHtml? previews key).any (hasSubstr · oldText) do
     throw <| IO.userError "Original attribute placement did not render its docstring"
   let updatedModel := modelAfterPlacementOverride
   let (updated, freshState) ← traverseManualBlocks original (updatedModel.withExtensions manualImpls) fail
@@ -270,7 +270,7 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
   let previews ← PreviewManifest.buildPreviewDataFiles manualImpls fail
     (PreviewManifest.PreparedPreviewState.prepare freshState)
   let isCurrent (html : String) := hasSubstr html newText && !hasSubstr html oldText
-  let preview := previews.htmlCache.findHtml? key
+  let preview := (← previewBodyHtml? previews key)
   let prose := collectProseBodies chapter
   unless prose.any isCurrent && !prose.any (hasSubstr · oldText) && preview.any isCurrent do
     throw <| IO.userError "Re-traversal retained the previous model’s attribute docstring"
@@ -298,7 +298,7 @@ private def modelAfterPlacementOverride : RenderModel := blueprint_render_model%
     let html ← renderManualBlocksHtmlWithState blocks manualImpls state (logError := fail)
     let files ← PreviewManifest.buildPreviewDataFiles manualImpls fail
       (PreviewManifest.PreparedPreviewState.prepare state)
-    return (html.render, files.htmlCache.findHtml? key)
+    return (html.render, (← previewBodyHtml? files key))
   let (filled, state) ← traverseManualDocBlocksAndState manualImpls codeOnlyRetraversalDoc
     (model := modelAfterPlacementOverride)
   let (chapter, preview) ← render filled state

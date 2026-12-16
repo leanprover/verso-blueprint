@@ -122,7 +122,7 @@ private def manualImpls : ExtensionImpls := extension_impls%
   let files ← buildManualPreviewDataFiles manualImpls includedDoc
   let key := Informal.PreviewCache.statementKey (Name.mkSimple "attr.doc.source")
   let some entry := files.manifest.previews.find? (·.key == key) | return false
-  let some html := files.htmlCache.findHtml? key | return false
+  let some html := (← previewBodyHtml? files key) | return false
   pure <| entry.statementUses == #[
       { label := Name.mkSimple "attr.doc.target", intent := .technical },
       { label := Name.mkSimple "attr.doc.automatic", origin := .automatic, intent := .auxiliary }

@@ -8,6 +8,7 @@ from support import (
     assert_no_runtime_errors,
     blueprint_render_api_script,
     open_source_popup,
+    preview_body_texts,
     record_runtime_errors,
     wait_for_blueprint_render_api,
 )
@@ -20,26 +21,9 @@ def manifest_entries(server):
 
 
 def assert_rendered_previews(page, keys, expected_text):
-    rendered = page.evaluate(
-        """async (keys) => {
-          const { blueprintPageRuntime } = await import("/-verso-data/blueprint-page-runtime.mjs");
-          const { resolveBlueprintPreview, renderHtmlInto } = await import(
-            "/-verso-data/Commands/preview-runtime-render.mjs"
-          );
-          const results = [];
-          for (const key of keys) {
-            const host = document.createElement("div");
-            document.body.appendChild(host);
-            const result = await resolveBlueprintPreview(key, blueprintPageRuntime.dataApi);
-            renderHtmlInto(host, result.html, blueprintPageRuntime);
-            results.push({ ok: result.ok, text: host.textContent });
-          }
-          return results;
-        }""",
-        keys,
-    )
-    assert all(result["ok"] for result in rendered)
-    text = "\n".join(result["text"] for result in rendered)
+    texts = preview_body_texts(page, keys)
+    assert all(text.strip() for text in texts), texts
+    text = "\n".join(texts)
     assert all(expected in text for expected in expected_text)
 
 

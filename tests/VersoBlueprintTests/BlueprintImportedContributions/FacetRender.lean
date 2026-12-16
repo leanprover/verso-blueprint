@@ -97,7 +97,7 @@ run_cmd liftTermElabM do
         let key := PreviewCache.key `filled_facet facet
         let some entry := files.manifest.findEntry? key
           | throw <| IO.userError s!"Missing filled preview {key} in chapter order {order}"
-        let some html := files.htmlCache.findHtml? key
+        let some html := (← previewBodyHtml? files key)
           | throw <| IO.userError s!"Missing filled HTML {key}"
         let some selected := TraversalIndex.TraversalPreviews.entry? state key
           | throw <| IO.userError s!"Missing selected facet {key}"
@@ -256,7 +256,7 @@ run_cmd liftTermElabM do
     | some facet =>
       let key := PreviewCache.key `filled_facet facet
       unless countSubstr html.render s!"data-bp-preview-key=\"{key}\"" == 2 &&
-          (files.htmlCache.findHtml? key).isSome do
+          (← previewBodyHtml? files key).isSome do
         throw <| IO.userError s!"Inline references missed {key} in chapter order {order}"
     unless (← errors.get).isEmpty do
       throw <| IO.userError s!"Partial chapter rendering errors: {← errors.get}"

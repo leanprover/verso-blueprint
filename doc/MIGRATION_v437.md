@@ -448,8 +448,30 @@ preview trigger attributes. Citations and resolved Verso section references
 become ordinary links. Prose with any other extension, such as a project block,
 a `tech` term or a remote reference, has no typed body. Its popup uses the
 rendered fragment as before. Inline popups for an entry with a typed body read
-only that body. If it cannot load, the popup shows a diagnostic. The HTML cache
-still holds every prose body for grafts, slides and other readers.
+only that body. If it cannot load, the popup shows a diagnostic.
+
+Prose with a typed body has no rendered fragment in the HTML cache. If its
+code panels need overrides, its cache record holds only `codeOverrides`, with no
+`html` field. Relation, template and graph previews read typed bodies like inline
+popups do. Custom native readers should get a prose body from
+`Graft.RenderContext.bodyHtml?`, with a context from
+`RenderContext.ofDataDirectory` or `RenderContext.ofFiles`, rather than
+`HtmlCache.File.findHtml?`. `RenderContext.ofPreviewData?` takes the decoded
+typed bodies before `logError`; pass `logError` by name. `HtmlCache.Entry.html`
+is now `html? : Option String`. Write generated data with
+`PreviewManifest.Files.writeTo`, which also writes the chunk stores.
+`PreviewArtifactIndex.hasCacheKey` is now `hasBody`, true for typed prose too.
+`vbp check` reports `missing preview body` instead of `missing HTML cache entry`,
+and rejects a typed preview that also has a cache body.
+
+Slide decks copy `-verso-data/snippets/` and `-verso-data/bodies/` with the
+manifest and HTML cache, so their popups find typed bodies and declaration rows.
+
+Graph-style consumers of a preview surface call
+`surface.showPreview({previewKey, heading, headingHref, headingTitle, anchor, onShown})`
+instead of resolving HTML and calling `showContent`. The page preview API no
+longer has `resolvePreviewHtml`. Inline and template popups whose content cannot
+load now show a preview diagnostic instead of closing, as relation panels do.
 
 Preview hydrators registered with `registerPreviewHydrator` now also run on
 typed popups, after React commits them, with math rendering left to Cast.

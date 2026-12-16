@@ -6,6 +6,8 @@ import {
   chunkUrl,
 } from "../src/VersoBlueprint/Commands/preview-runtime-chunks.mjs";
 import { createPagePreview } from "../src/VersoBlueprint/Commands/preview-runtime-api.mjs";
+import { decodeBlueprintHtmlCache } from "../src/VersoBlueprint/Commands/preview-runtime-data.mjs";
+import { resolveBlueprintPreview } from "../src/VersoBlueprint/Commands/preview-runtime-render.mjs";
 
 test("normalizeChunkLocator rejects invalid and path-traversal locators", () => {
   assert.equal(normalizeChunkLocator(null), null);
@@ -269,11 +271,11 @@ test("an in-flight preview keeps its site's manifest and body together", async (
   };
   const page = createPagePreview(options);
   await page.dataApi.loadManifest();
-  const pending = page.resolvePreviewHtml(key);
+  const pending = resolveBlueprintPreview(key, page.dataApi);
   options.fetchJson = url => url.endsWith("manifest.json") ? second.manifest : second.cache;
   const other = createPagePreview(options);
-  const sameRequest = page.resolvePreviewHtml(key, { ...options, dataApi: other.dataApi });
-  assert.equal((await other.resolvePreviewHtml(key)).html, "<p>second</p>");
+  const sameRequest = resolveBlueprintPreview(key, page.dataApi);
+  assert.equal((await resolveBlueprintPreview(key, other.dataApi)).html, "<p>second</p>");
   finishBody(first.cache);
   assert.equal((await pending).html, "<p>first</p>");
   assert.equal((await sameRequest).html, "<p>first</p>");
@@ -293,4 +295,21 @@ test("a synchronous provider error does not poison the next manifest load", asyn
   await dataApi.loadManifest();
   assert.equal(dataApi.readManifestStatus().state, "ready");
   assert.equal(attempts, 2);
+});
+
+test("a cache record without a fragment exists only for its code overrides", () => {
+  const decode = entry => {
+    try {
+      decodeBlueprintHtmlCache({ entries: [entry] });
+      return "accepted";
+    } catch (error) {
+      return error.message;
+    }
+  };
+  // Typed prose has no fragment, but its panel overrides still live in the cache.
+  assert.equal(decode({ key: "typed", codeOverrides: [["code", "<pre>override</pre>"]] }), "accepted");
+  assert.equal(decode({ key: "typed" }),
+    "Blueprint HTML cache entry 0 (typed) has neither html nor codeOverrides");
+  assert.equal(decode({ key: "typed", html: null }),
+    "Blueprint HTML cache entry 0 (typed) has empty html");
 });

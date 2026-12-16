@@ -595,10 +595,12 @@ import { resolveLabelWithVir, resolveDeclarationWithVir } from "./manifest-resol
       duplicateMessage: "Blueprint HTML cache contains duplicate key ",
       validateEntry: function (entry, index) {
         const owner = "Blueprint HTML cache entry " + index + " (" + entry.key + ")";
-        if (typeof entry.html !== "string") {
-          throw new Error(owner + " is missing html");
-        }
-        if (!entry.html.trim()) {
+        // Prose with a typed body has no fragment; its record carries only code overrides.
+        if (entry.html === undefined) {
+          if (entry.codeOverrides === undefined) {
+            throw new Error(owner + " has neither html nor codeOverrides");
+          }
+        } else if (typeof entry.html !== "string" || !entry.html.trim()) {
           throw new Error(owner + " has empty html");
         }
         const overrides = entry.codeOverrides;

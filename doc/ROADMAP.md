@@ -151,15 +151,18 @@ Work through these changes independently, starting with keyboard access.
   render Manual blocks whose references, citations and section references the
   generator resolved with the native resolvers, with no HTML recovery path.
   Prose with other extensions keeps its rendered fragment.
-- [ ] **Retire the rendered-fragment cache.** Move graft, slide, relation and
-  template readers to typed inputs. Remove the declaration popups' HTML
-  fallback. Give remaining extensions (`tech`, remote references, project
-  blocks) typed renderers or lowerings.
+- [x] **Typed prose everywhere.** Relation, template and graph previews, grafts
+  and Slides read typed bodies, and typed prose has no rendered fragment.
+  Slide decks copy the chunk stores.
+- [ ] **Retire the rendered-fragment cache.** Remove the declaration popups'
+  HTML fallback and move code panels to typed inputs. Give remaining extensions
+  (`tech`, remote references, project blocks) typed renderers or lowerings.
 - [ ] **Measure typed popups.** Compare cold and warm hover latency and output
   size against rendered fragments on a reference site before optimizing React
   host and chunk loading.
 - [ ] **Verify chunks offline.** Have `vbp check` read written chunks and
-  confirm every locator names its own nonempty record.
+  confirm every locator names its own nonempty record. The native body reader
+  `PreviewBody.readChunk` can decode them; see `UPC-0042` for its upstream home.
 - [x] **Manifest and row resolution.** Schema 34 uses ordered
   `declPopupItems` as the sole source of display locators. Static HTML and
   the manifest share `ExternalCode.resolveDeclRow`. VIR resolves the locator

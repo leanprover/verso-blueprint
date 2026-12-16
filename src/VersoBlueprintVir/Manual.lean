@@ -21,13 +21,14 @@ namespace VersoBlueprint.Vir.Manual
 open Lean.Vir Lean.Vir.React
 open scoped Lean.Vir.Js Lean.Vir.ProofWidgets.Jsx
 
+deriving instance Lean.FromJson for VersoBlueprint.PreviewBody.ResolvedReference
+
 private def mathModeOfJson? (j : Lean.Json) : Option Lean.Doc.MathMode :=
   match j.getStr? with
   | .ok "inline" => some .inline
   | .ok "display" => some .display
   | _ => none
 
-deriving instance Lean.FromJson for VersoBlueprint.PreviewBody.ResolvedReference
 
 /-- A reference resolved by the generator, as native HTML renders it: the trigger
 attributes around a link titled with the label, or around a titled span when the

@@ -93,7 +93,7 @@ private def combine (docs : Array (Doc.VersoDoc Genre.Manual)) : Doc.VersoDoc Ge
     let some entry := files.manifest.findEntry? node.key
       | throw <| IO.userError "Missing selected facet"
     let cached ← Graft.renderNodeFromManifestCache {}
-      (Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)) node
+      (← Graft.RenderContext.ofFiles files) node
     unless entry.foldCodeBlock == defaultFold &&
         hasSubstr cached.render "open=\"open\"" == !defaultFold do
       throw <| IO.userError "Cached presentation disagrees with the selected occurrence"
@@ -130,7 +130,7 @@ Proof with its own folded presentation.
     let node := ({ label := "presentation.facets", facet := some "proof" } : Graft.BlueprintNodeConfig).toNode
     let some entry := files.manifest.findEntry? node.key | throw <| IO.userError "Missing proof cache"
     let cached ← Graft.renderNodeFromManifestCache {}
-      (Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)) node
+      (← Graft.RenderContext.ofFiles files) node
     unless entry.foldProofBlock && !hasSubstr cached.render "open=\"open\"" &&
         hasSubstr cached.render "Proof with its own folded presentation." do
       throw <| IO.userError "Exported proof lost its facet-local presentation"
@@ -247,7 +247,7 @@ private partial def proseParagraphs : Doc.Block Genre.Manual → Array (Doc.Bloc
         unless entry.codeOnlyPreview == !hasWitnessBody do
           throw <| IO.userError "Code-only hover fallback disagrees with exported body selection"
         let cached ← Graft.renderNodeFromManifestCache {}
-          (Graft.RenderContext.ofPreviewData? (some files.manifest) (some files.htmlCache)) node
+          (← Graft.RenderContext.ofFiles files) node
         unless hasSubstr cached.render "exportedUndocumentedDefinition" &&
             !entry.leanCodePreviewKeys.isEmpty &&
             !hasSubstr cached.render "Blueprint node not found" do
@@ -365,7 +365,13 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
     throw <| IO.userError "Mixed groups must preserve all HTML fragments without a partial list of rows"
 
   let parent := `site_node_group
-  let some references := files.htmlCache.findHtml? (PreviewCache.statementKey `site_node_references)
+  -- Typed prose reaches readers from the written body chunks, not the HTML cache.
+  let referencesKey := PreviewCache.statementKey `site_node_references
+  let some referencesEntry := index.findEntry? referencesKey
+    | throw <| IO.userError "Missing references preview"
+  unless referencesEntry.typedBody.isSome && (files.htmlCache.findHtml? referencesKey).isNone do
+    throw <| IO.userError "Typed prose must not also carry a rendered fragment"
+  let some references ← (← Graft.RenderContext.ofDataDirectory path).bodyHtml? referencesEntry
     | throw <| IO.userError "Missing cached references"
   let page ← IO.FS.readFile (output / "html-single" / "index.html")
   for key in #[inlineKey, PreviewCache.statementKey `site_node_witness_only] do
@@ -414,8 +420,8 @@ See {bpref "site_node_inline"}[the inline proof] and {bpref "site_node_witness_o
 #eval show IO Unit from do
   let blank := String.ofList [Char.ofNat 0x00A0, Char.ofNat 0x2003, Char.ofNat 0xFEFF]
   let cache : PreviewManifest.HtmlCache.File := { entries := #[
-    { key := "blank", html := blank },
-    { key := "visible", html := blank ++ "<code>True</code>" }] }
+    { key := "blank", html? := some blank },
+    { key := "visible", html? := some (blank ++ "<code>True</code>") }] }
   let statement : PreviewManifest.Entry := {
     label := `site_node_inline, key := PreviewCache.statementKey `site_node_inline, title := "Lean statement"
     targetKind := .block, facet := .statement, leanCodePreviewKeys := #["blank", "visible"] }

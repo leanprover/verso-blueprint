@@ -8,7 +8,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -97,6 +97,72 @@ def blueprint_render_api_script(body: str) -> str:
 
 def wait_for_blueprint_render_api(page: Page) -> None:
     page.evaluate(blueprint_render_api_script("return true;"))
+
+
+@contextmanager
+def hold_preview_response(page: Page, resource: str, trigger):
+    """Run the interaction while a real response is held at the fetch boundary."""
+    page.evaluate("""resource => {
+        const fetch = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await fetch.call(window, ...args);
+            if (!response.url.includes(resource)) return response;
+            window.fetch = fetch;
+            const body = await response.arrayBuffer();
+            await new Promise(resolve => {
+                window.resumeResponse = resolve;
+                document.body.dataset.responseHeld = "true";
+            });
+            return new Response(body, {headers: response.headers});
+        };
+    }""", resource)
+    trigger()
+    expect(page.locator("body")).to_have_attribute("data-response-held", "true", timeout=15000)
+    try:
+        yield
+    finally:
+        page.evaluate("""async () => {
+            window.resumeResponse();
+            delete window.resumeResponse;
+            delete document.body.dataset.responseHeld;
+            // Let the promise chain settle and the browser report unhandled rejections.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""")
+
+
+def preview_body_texts(page: Page, keys: list[str]) -> list[str]:
+    """The text each preview key shows in a page preview surface.
+
+    Uses the surface's own choice between a typed body and a rendered fragment, as
+    the page's graph and popups do; an unavailable preview shows no text.
+    """
+    return page.evaluate(
+        blueprint_render_api_script(
+            """
+            await api.mountPageUi();
+            const texts = [];
+            for (const key of keys) {
+                const panel = document.createElement("aside");
+                panel.innerHTML = '<div class="bp_test_title"></div><div class="bp_test_body"></div>';
+                document.body.appendChild(panel);
+                const surface = api.createPreviewSurface({
+                    panel, titleSelector: ".bp_test_title", bodySelector: ".bp_test_body"
+                });
+                surface.showPreview({ previewKey: key });
+                const body = panel.querySelector(".bp_test_body");
+                const deadline = Date.now() + 5000;
+                while (!body.textContent.trim() && Date.now() < deadline) {
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                }
+                texts.push(body.textContent);
+                surface.hide();
+                panel.remove();
+            }
+            return texts;
+            """
+        ).replace("async () =>", "async (keys) =>", 1),
+        keys,
+    )
 
 
 def open_relation_popup(page: Page, chip: Locator) -> Locator:

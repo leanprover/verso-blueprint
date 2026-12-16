@@ -317,13 +317,13 @@ run_meta do
   if hasSubstr manifestJson "hoverPayloads" || hasSubstr manifestJson "bp_external_decl_line" then
     throw <| IO.userError "Manifest retained rendered external declaration HTML outside htmlCache"
   for key in proof.leanCodePreviewKeys do
-    unless (files.htmlCache.findHtml? key).any (fun html => !html.isEmpty) do
+    unless (← previewBodyHtml? files key).any (fun html => !html.isEmpty) do
       throw <| IO.userError s!"HTML cache missing rendered external declaration preview for {key}"
   let noRefs := Name.mkSimple "proof.without.references"
   unless (files.manifest.findEntry? (PreviewCache.proofKey noRefs)).any
       (fun entry => entry.codeData.isNone && entry.leanCodePreviewKeys.isEmpty) do
     throw <| IO.userError "An unattached proof borrowed statement code"
-  let some proofBody := files.htmlCache.findHtml? (PreviewCache.proofKey label)
+  let some proofBody := (← previewBodyHtml? files (PreviewCache.proofKey label))
     | throw <| IO.userError "Missing cached proof HTML"
   let rendered := PreviewManifest.BlockRender.renderWithRenderedContent {} proof {
     body := .raw proofBody
@@ -379,7 +379,7 @@ run_meta do
   for (decl, badge) in #[( ``attachedResult, "bp_external_decl_ok bp_code_link_status_proved"),
       (``admittedAttachedResult, "bp_external_decl_sorry bp_code_link_status_warning")] do
     let key := TraversalIndex.LeanCodePreviews.lookupKey decl
-    unless (files.htmlCache.findHtml? key).any (·.contains s!"bp_external_decl_header_status {badge}") do
+    unless (← previewBodyHtml? files key).any (·.contains s!"bp_external_decl_header_status {badge}") do
       throw <| IO.userError s!"Generated Lean code preview lost the checked status of {decl}"
   let .ok (some mixedQuery) := VersoBlueprint.Vbp.parseQueryPlan ["status", mixedLabel]
     | throw <| IO.userError "Mixed proof status query failed to parse"

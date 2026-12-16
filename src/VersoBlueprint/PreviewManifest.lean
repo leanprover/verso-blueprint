@@ -1032,8 +1032,11 @@ structure Entry where
   Consumers may insert and hydrate this fragment, but should not parse it to
   recover labels, relationships, code metadata, or status facts. Those belong
   to the semantic manifest entry with the same key.
+
+  Prose with a typed body (`Entry.typedBody`) has no fragment: its record exists only
+  for `codeOverrides?`.
   -/
-  html : String
+  html? : Option String := none
   /-- Only panels whose presentation differs from the shared declaration.
   The facet owns these fragments, each paired with its canonical code key. -/
   codeOverrides? : Option (Array (String × String)) := none
@@ -1044,8 +1047,10 @@ must be an array of unique, nonblank key/HTML pairs, as in the browser. -/
 instance : FromJson Entry where
   fromJson? json := do
     let key ← json.getObjValAs? String "key"
-    let html ← json.getObjValAs? String "html"
-    let .ok raw := json.getObjVal? "codeOverrides" | return { key, html }
+    let html? ← match json.getObjVal? "html" with
+      | .ok html => some <$> fromJson? html
+      | .error _ => pure none
+    let .ok raw := json.getObjVal? "codeOverrides" | return { key, html? }
     let overrides ← (fromJson? (α := Array (String × String)) raw).mapError fun _ =>
       s!"HTML cache entry '{key}': expected codeOverrides to be an array of string pairs"
     let mut seen : Std.HashSet String := {}
@@ -1055,11 +1060,12 @@ instance : FromJson Entry where
       if seen.contains codeKey then
         throw s!"HTML cache entry '{key}': duplicate key '{codeKey}' in codeOverrides[{i}]"
       seen := seen.insert codeKey
-    return { key, html, codeOverrides? := some overrides }
+    return { key, html?, codeOverrides? := some overrides }
 
-/-- Whether the browser cache decoder accepts this body's content as nonblank. -/
+/-- Whether this record has a nonblank rendered body, as the browser decoder requires of
+every present `html`. -/
 def Entry.hasBody (entry : Entry) : Bool :=
-  !PreviewResources.textIsBlank entry.html
+  entry.html?.any (!PreviewResources.textIsBlank ·)
 
 structure File where
   /-- Opaque rendered fragments keyed by preview/cache entry key. -/
@@ -1085,7 +1091,7 @@ def Index.findEntry? (index : Index) (key : String) : Option Entry :=
   index.entriesByKey.get? key
 
 def Index.findHtml? (index : Index) (key : String) : Option String :=
-  (index.findEntry? key).map (·.html)
+  (index.findEntry? key).bind (·.html?)
 
 def File.findHtml? (file : File) (key : String) : Option String :=
   file.index.findHtml? key
@@ -1437,17 +1443,18 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   return ({ nodes := nodes ++ unknownNodes, groupMetadata } : Informal.Graph.GraphModel).canonicalize
 
 /--
-Indexes over the generated manifest/cache pair used to decide whether a
-serialized preview reference can render.
+Indexes over the generated preview data used to decide whether a serialized
+preview reference can render.
 -/
 structure PreviewArtifactIndex where
   manifestKeys : Std.HashSet String := {}
-  htmlCacheKeys : Std.HashSet String := {}
+  /-- Keys with a body: typed prose or a nonblank rendered fragment. -/
+  bodyKeys : Std.HashSet String := {}
   previewKeys : Std.HashSet String := {}
   defaultKeys : Lean.NameMap PreviewKey := {}
 
 private def PreviewArtifactIndex.ofKeys
-    (manifest : File) (htmlKeys : Array String) :
+    (manifest : File) (bodyKeys : Array String) :
     PreviewArtifactIndex := Id.run do
   let manifestKeys := manifest.previews.foldl
     (fun (keys : Std.HashSet String) entry => keys.insert entry.key) {}
@@ -1456,9 +1463,9 @@ private def PreviewArtifactIndex.ofKeys
       if entry.targetKind == .leanDecl || entry.targetKind == .inlineLeanCode then
         keys.insert entry.key
       else keys) {}
-  let htmlCacheKeys := htmlKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
-  let hasPair (key : String) := manifestKeys.contains key && htmlCacheKeys.contains key
-  let hasCodePair (key : String) := codePreviewKeys.contains key && htmlCacheKeys.contains key
+  let bodyKeys := bodyKeys.foldl (fun (keys : Std.HashSet String) key => keys.insert key) {}
+  let hasPair (key : String) := manifestKeys.contains key && bodyKeys.contains key
+  let hasCodePair (key : String) := codePreviewKeys.contains key && bodyKeys.contains key
   let mut previewKeys : Std.HashSet String := {}
   let mut defaultKeys : Lean.NameMap PreviewKey := {}
   for entry in manifest.previews do
@@ -1470,11 +1477,14 @@ private def PreviewArtifactIndex.ofKeys
     if entry.defaultPreview then
       if let some key := PreviewKey.ofString? entry.key then
         defaultKeys := defaultKeys.insert entry.label key
-  return { manifestKeys, htmlCacheKeys, previewKeys, defaultKeys }
+  return { manifestKeys, bodyKeys, previewKeys, defaultKeys }
 
+/-- A preview's body is its typed prose or its rendered fragment. -/
 private def PreviewArtifactIndex.ofArtifacts
     (manifest : File) (htmlCache : HtmlCache.File) : PreviewArtifactIndex :=
-  PreviewArtifactIndex.ofKeys manifest (htmlCache.entries.filter (·.hasBody) |>.map (·.key))
+  PreviewArtifactIndex.ofKeys manifest <|
+    (htmlCache.entries.filter (·.hasBody) |>.map (·.key)) ++
+      (manifest.previews.filter (·.typedBody.isSome) |>.map (·.key))
 
 /-- Index the retained output pair once for page-rendering consumers. -/
 def PreviewArtifactIndex.ofFiles (files : Files) : PreviewArtifactIndex :=
@@ -1487,9 +1497,9 @@ def PreviewArtifactIndex.hasManifestKey
     (index : PreviewArtifactIndex) (key : String) : Bool :=
   index.manifestKeys.contains key
 
-def PreviewArtifactIndex.hasCacheKey
+def PreviewArtifactIndex.hasBody
     (index : PreviewArtifactIndex) (key : String) : Bool :=
-  index.htmlCacheKeys.contains key
+  index.bodyKeys.contains key
 
 def PreviewArtifactIndex.resolves (index : PreviewArtifactIndex) (key : String) :
     Bool :=
@@ -1622,7 +1632,7 @@ External-markup entries can be intentionally semantic-only when source-backed
 nodes are generated without cache fragments.
 -/
 def Entry.requiresRenderedBody (entry : Entry) : Bool :=
-  !entry.isExternalMarkup
+  !entry.isExternalMarkup && entry.typedBody.isNone
 
 /--
 Find the manifest entry that should carry metadata for a traversal preview.
@@ -2481,9 +2491,10 @@ def blockEntryOfFacet (state : TraverseState) (resolved : RenderingResolution.Fa
 can be resolved. Only the final HTML cache contains opaque serialized bodies. -/
 private structure RenderedResource where
   key : String
-  html : Output.Html
+  /-- The rendered body. Prose with a typed body has none. -/
+  html : Option Output.Html
   hasProse : Bool := false
-  /-- The prose blocks behind `html`, resolved into a typed body after availability is known. -/
+  /-- Prose blocks with a typed body, resolved after availability is known. -/
   proseBlocks : Array PreviewSource.ManualBlock := #[]
   codeOverrides : Array (String × Output.Html) := #[]
 
@@ -2600,23 +2611,29 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
   }
   let mut hovers := hovers
   if kind == .block then
+    -- Prose the browser renders from a typed body is never rendered to HTML.
+    let mut typed := false
     let mut prose? := none
     if preview.hasRenderedBody then
-      let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers preview.blocks impls state
-        (logError := logError) (hoverState := hovers)
-      hovers := rendered.hoverState
-      unless PreviewResources.htmlIsBlank rendered.html do prose? := some rendered.html
-    let body? := prose? <|> (do
+      if PreviewBody.isTyped state preview.blocks then
+        typed := !PreviewBody.isBlank preview.blocks
+      else
+        let rendered ← Informal.renderManualBlocksHtmlWithStateAndHovers preview.blocks impls state
+          (logError := logError) (hoverState := hovers)
+        hovers := rendered.hoverState
+        unless PreviewResources.htmlIsBlank rendered.html do prose? := some rendered.html
+    let hasProse := typed || prose?.isSome
+    let body? := if typed then none else prose? <|> (do
       guard (preview.facet == .statement)
       (ExternalMarkupRender.previewBody? markupConfig markup).filter (!PreviewResources.htmlIsBlank ·))
-    if body?.isSome || !code.isEmpty then
+    if hasProse || body?.isSome || !code.isEmpty then
       let entry := { entry with
         sourceBackedPreview := body?.isSome && prose?.isNone
-        codeOnlyPreview := body?.isNone }
-      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels prose?.isSome hovers
+        codeOnlyPreview := !hasProse && body?.isNone }
+      let (declPopupItems, codeOverrides, next) := renderFacetCode state entry panels hasProse hovers
       return (some ({ entry with declPopupItems }, some {
-        key := entry.key, html := body?.getD codeOnlyBlockPreviewHtml, hasProse := prose?.isSome,
-        proseBlocks := if prose?.isSome then preview.blocks else #[], codeOverrides }), next)
+        key := entry.key, html := if typed then none else some (body?.getD codeOnlyBlockPreviewHtml),
+        hasProse, proseBlocks := if typed then preview.blocks else #[], codeOverrides }), next)
   if preview.facet == .proof || markup.isEmpty then return (none, hovers)
   let entry := { entry with
     key := externalMarkupEntryKey preview.label, targetKind := .externalMarkup,
@@ -2626,7 +2643,7 @@ private def renderSiteFacet (impls : ExtensionImpls) (logError : String → IO U
     let html ← renderExternalMarkupEntryHtml markupConfig entry.blockData entry.heading selected markup entry.sources
       (TraversalIndex.SourceDocuments.forRefs state entry.sources)
     guard (!PreviewResources.textIsBlank html)
-    return { key := entry.key, html := .raw html : RenderedResource }
+    return { key := entry.key, html := some (.raw html) : RenderedResource }
   return (some (entry, resource), hovers)
 
 private def buildSiteNodes (impls : ExtensionImpls) (logError : String → IO Unit)
@@ -2787,7 +2804,7 @@ private def buildLeanCodeEntries
       let metadataFinish ← if verbose then IO.monoMsNow else pure 0
       if let some manifestEntry := manifestEntry? then
         entries := entries.push manifestEntry
-        htmlEntries := htmlEntries.push { key := manifestEntry.key, html := rendered.html }
+        htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some rendered.html }
       if verbose then
         let storeFinish ← IO.monoMsNow
         timings := timings.push {
@@ -2846,7 +2863,7 @@ private def buildCitationEntries
         href := Informal.TraversalIndex.Bibliography.href? state citation.item.label
       }
       entries := entries.push manifestEntry
-      htmlEntries := htmlEntries.push { key := manifestEntry.key, html }
+      htmlEntries := htmlEntries.push { key := manifestEntry.key, html := some html }
   pure (entries, htmlEntries, hoverState)
 
 private def buildSourceDocuments
@@ -3085,20 +3102,24 @@ def buildPreviewDataFiles
   let resolveGraph := Informal.Commands.resolveDeferredGraphs state graphs
   let resolve := fun html => PreviewResources.finish (fun key => index.resolves key.value) html defaultAvailable resolveGraph
   let serializeStart ← if verbose then IO.monoMsNow else pure 0
-  let resolvedEntries ← htmlEntries.mapM fun entry => do
+  -- Typed prose keeps a cache record only for its code panel overrides.
+  let resolvedEntries ← htmlEntries.filterMapM fun entry => do
     let serialize (key : String) (html : Output.Html) : IO String := do
       match resolve html with
       | .ok html => return html.render
       | .error error => throw (IO.userError s!"Blueprint resource {key}: {error}")
-    let html ← serialize entry.key entry.html
+    if entry.html.isNone && entry.codeOverrides.isEmpty then return none
+    let html ← entry.html.mapM (serialize entry.key)
     let codeOverrides? ← if entry.codeOverrides.isEmpty then pure none else
       some <$> entry.codeOverrides.mapM fun (key, body) => do
         return (key, ← serialize s!"{entry.key}/{key}" body)
-    pure ({ key := entry.key, html, codeOverrides? } : HtmlCache.Entry)
+    pure (some ({ key := entry.key, html? := html, codeOverrides? } : HtmlCache.Entry))
   -- Typed bodies select their nested previews with the same default availability as the HTML.
-  let bodies := htmlEntries.filterMap fun entry => do
-    guard !entry.proseBlocks.isEmpty
-    return (entry.key, ← PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks)
+  let bodies ← htmlEntries.filterMapM fun entry => do
+    if entry.proseBlocks.isEmpty then return none
+    match PreviewBody.resolveBlocks state defaultAvailable entry.proseBlocks with
+    | .ok blocks => return some (entry.key, blocks)
+    | .error error => throw (IO.userError s!"Blueprint preview {entry.key}: {error}")
   let (bodyChunks, bodyLocators) := PreviewBody.pack bodies
   let manifest := { manifest with
     previews := manifest.previews.map fun (entry : Entry) => { entry with typedBody := bodyLocators[entry.key]? } }
@@ -3110,7 +3131,7 @@ def buildPreviewDataFiles
   if verbose then
     let serializeFinish ← IO.monoMsNow
     let bytes := resolvedEntries.foldl (init := 0) fun n entry =>
-      (entry.codeOverrides?.getD #[]).foldl (init := n + entry.html.utf8ByteSize) fun size (_, html) =>
+      (entry.codeOverrides?.getD #[]).foldl (init := n + (entry.html?.map (·.utf8ByteSize)).getD 0) fun size (_, html) =>
         size + html.utf8ByteSize
     let hoverBytes := hoverDocs.foldl (fun n doc => n + doc.html.utf8ByteSize) 0
     logBuildProgress true s!"Finalized and serialized {resolvedEntries.size} preview bodies and {hoverDocs.size} hover payloads in {elapsedMsText (serializeFinish - serializeStart)}; {bytes} body bytes, {hoverBytes} hover bytes"
@@ -3181,6 +3202,23 @@ private def dumpHtmlCache
   dumpPreviewDataJson (fun files => toJson files.htmlCache)
     text options extensionImpls config externalMarkupConfig
 
+/-- Write the preview data files into a site's data directory: the manifest, the HTML
+cache, and the declaration snippet and typed body chunks they refer to. -/
+def Files.writeTo (files : Files) (dataDir : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll dataDir
+  IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
+  IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
+  let snippets := files.declSnippetChunks.map fun chunk => (chunk.chunkName, chunk.json)
+  let bodies := files.bodyChunks.map fun chunk => (chunk.chunkName, chunk.json)
+  for (store, chunks) in [(VersoBlueprint.declSnippetStore, snippets),
+      (VersoBlueprint.previewBodyStore, bodies)] do
+    unless chunks.isEmpty do
+      let directory := dataDir / store.directory
+      IO.FS.createDirAll directory
+      for (name, json) in chunks do
+        IO.FS.writeFile (directory / name) json
+
+
 private def readJsonFileOrEmptyObject (path : System.FilePath) : IO Json := do
   if !(← path.pathExists) then
     pure <| Json.mkObj []
@@ -3228,20 +3266,8 @@ def emitBlueprintPreviewData : BlueprintExtraStep := fun preparedState => do
   logBuildProgress cfg.verbose s!"{modeDescription} preview data contains {countSummary}"
   let outDir := outDirForMode cfg mode
   let dataDir := outDir / "-verso-data"
-  withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint manifest/cache files" <| do
-    IO.FS.createDirAll dataDir
-    IO.FS.writeFile (dataDir / manifestFilename) (toJson files.manifest).compress
-    IO.FS.writeFile (dataDir / htmlCacheFilename) (toJson files.htmlCache).compress
-    if !files.declSnippetChunks.isEmpty then
-      let snippetDir := dataDir / VersoBlueprint.declSnippetStore.directory
-      IO.FS.createDirAll snippetDir
-      for chunk in files.declSnippetChunks do
-        IO.FS.writeFile (snippetDir / chunk.chunkName) chunk.json
-    if !files.bodyChunks.isEmpty then
-      let bodyDir := dataDir / VersoBlueprint.previewBodyStore.directory
-      IO.FS.createDirAll bodyDir
-      for chunk in files.bodyChunks do
-        IO.FS.writeFile (bodyDir / chunk.chunkName) chunk.json
+  withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint manifest/cache files" <|
+    files.writeTo dataDir
   withTimedBuildProgress cfg.verbose s!"writing {modeDescription} Blueprint runtime modules" <|
     writeBlueprintRuntimeModules dataDir
   withTimedBuildProgress cfg.verbose s!"merging {modeDescription} hover docs" <|
