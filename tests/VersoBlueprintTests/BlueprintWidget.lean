@@ -38,6 +38,22 @@ private def mkCatalogRow (label : Name) (title : String) (href? : Option String 
     label, authoredLabel := PreviewManifest.labelString label, title, href := href? }
 }
 
+/-- A persisted frontier use, optionally reported as a missing node by capture. -/
+private def mkUseEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true)
+    (missingNode : Bool := false) : Informal.Frontier.UseEdge := {
+  source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
+  authoredSelector := .bare dstNode
+  selectedTargets := #[]
+  edgePurpose := .validation
+  resolutionOutcome := {
+    diagnostic := if missingNode then some {
+      code := Informal.Realizations.DiagnosticCode.missingNode
+      subject := dstNode.toString, message := "Endpoint node does not exist" } else none }
+  origin := .manual
+  intent := .regular
+  defaultVisible
+}
+
 private def mkDiskGraph (nodes : Array Graph.NodeData)
     (groups : Array Graph.GroupMetadata := #[]) : Graph.GraphData :=
   ({ nodes, groupMetadata := groups } : Graph.GraphModel).finish "disk-graph" {}
@@ -358,16 +374,8 @@ private def collectNodeInfos (trees : Array InfoTree) : Array Data.NodeInfo :=
   let mfMissing := Name.mkSimple "manifest.missing"
   let mfGroup := Name.mkSimple "manifest.group"
   let mkFrontierEdge (srcNode srcRole dstNode : Name) (defaultVisible : Bool := true) :
-      Informal.Frontier.UseEdge := {
-    source := { node := srcNode, origin := `verso, format := `prose, role := srcRole }
-    authoredSelector := .bare dstNode
-    selectedTargets := #[]
-    edgePurpose := .validation
-    resolutionOutcome := {}
-    origin := .manual
-    intent := .regular
-    defaultVisible
-  }
+      Informal.Frontier.UseEdge := mkUseEdge srcNode srcRole dstNode defaultVisible
+        (missingNode := dstNode == mfMissing)
   let zeroGraphManifest : PreviewManifest.File := {
     nodes := #[
       {
@@ -1356,14 +1364,21 @@ private theorem projectOffsite : True := trivial
 
 private theorem projectCodeStmt : True := trivial
 
+def projectBaseVal : Nat := 1
+def projectImplVal : Nat := projectBaseVal + 1
+
 #docs (Manual) projectCatalogDoc "Project catalog" :=
 :::::::
 :::group "widget.project.group"
 Project Group
 :::
 
-:::definition "widget.project.base" (parent := "widget.project.group")
+:::definition "widget.project.base" (parent := "widget.project.group") (lean := "projectBaseVal")
 Base definition.
+:::
+
+:::definition "widget.project.impl" (lean := "projectImplVal") (autoDeps := true)
+Its Lean implementation uses the base, which is a proof-axis dependency.
 :::
 
 :::theorem "widget.project.thm" (parent := "widget.project.group") (uses := "widget.project.base, widget.project.thm, widget.project.offsite, widget.project.ghost")
@@ -1380,6 +1395,9 @@ Proof citing the code-only theorem.
 :::proof "widget.project.code_stmt"
 Prose proof: the default preview falls back to the proof facet.
 :::
+
+:::theorem "widget.project.code_only" (lean := "Nat.add_comm")
+:::
 :::::::
 
 #docs (Manual) projectGraphA "Graph A" :=
@@ -1392,19 +1410,56 @@ Prose proof: the default preview falls back to the proof facet.
 {blueprint_graph (direction := LR)}
 :::::::
 
+-- The shared edge rule used by the live graph and the manifest reader.
+#eval show IO Unit from do
+  let use (role target : Name) : Realizations.AuthoredUse :=
+    { source := ⟨`a, `verso, `prose, role⟩, target := .bare target .complete, intent := .technical }
+  let axis (u : Realizations.AuthoredUse) := u.graphRef?.map (·.1)
+  ensure (axis (use `statement `b) == some `statement && axis (use `proof `b) == some `proof &&
+      axis (use `implementation `b) == some `proof && axis (use `custom `b) == some `custom)
+    "graphRef? must use the source axis, with implementation as proof"
+  ensure ((use `statement `a).graphRef?.isNone && (use `implementation `a).graphRef?.isNone)
+    "graphRef? must drop self references"
+  ensure ((use `proof `b).graphRef?.map (·.2) == some { label := `b, intent := .technical })
+    "graphRef? must keep the authored target's reference"
+
+-- The manifest reader applies the same rule to persisted uses. Hidden uses are dropped,
+-- and only a `missing-node` target becomes a placeholder; an off-site reference is kept as is.
+#eval show IO Unit from do
+  let (thm, defn, missing, offsite, hidden) :=
+    (`edge.thm, `edge.def, `edge.missing, `edge.offsite, `edge.hidden)
+  let file : PreviewManifest.File := {
+    nodes := #[mkCatalogRow thm "Theorem", mkCatalogRow defn "Definition"]
+    frontier := { uses := #[
+      mkUseEdge thm `statement defn,
+      mkUseEdge thm `statement thm,
+      mkUseEdge thm `proof missing (missingNode := true),
+      mkUseEdge thm `proof offsite,
+      mkUseEdge defn `implementation thm,
+      mkUseEdge thm `statement hidden (defaultVisible := false) (missingNode := true)] } }
+  let model := file.toGraphModel
+  let uses (label : Name) (axis : Graph.NodeData → Array Data.UseRef) :=
+    ((model.nodes.find? (·.label == label)).map fun n => (axis n).map (·.label)).getD #[]
+  ensure (uses thm (·.statementUses) == #[defn] && uses thm (·.proofUses) == #[missing, offsite])
+    s!"Unexpected theorem uses: {repr (model.nodes.find? (·.label == thm))}"
+  ensure (uses defn (·.statementUses) == #[] && uses defn (·.proofUses) == #[thm])
+    "An implementation use must be a proof-axis use"
+  ensure (model.nodes.size == 3 && #[defn, thm, missing].all (model.nodes.map (·.label)).contains &&
+      (model.nodes.find? (·.label == missing)).any (·.warnings.unknownRef))
+    s!"Only the missing target may become a placeholder; got {model.nodes.map (·.label)}"
+
 private partial def partBlocks (part : Doc.Part Genre.Manual) : Array (Doc.Block Genre.Manual) :=
   part.content ++ part.subParts.foldl (init := #[]) fun acc child => acc ++ partBlocks child
 
-private def projectManifest (graphs : Array (Doc.VersoDoc Genre.Manual)) :
-    IO PreviewManifest.File := do
+private def projectFiles (graphs : Array (Doc.VersoDoc Genre.Manual)) :
+    IO PreviewManifest.Files := do
   let model : Informal.RenderModel := blueprint_render_model%
   let impls := model.withExtensions extension_impls%
   let blocks := graphs.foldl (init := partBlocks projectCatalogDoc.toPart) fun acc doc =>
     acc ++ partBlocks doc.toPart
   let (_, state) ← Informal.traverseManualBlocks blocks impls (fun msg => throw <| IO.userError msg)
-  let files ← PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
+  PreviewManifest.buildPreviewDataFiles impls (fun msg => throw <| IO.userError msg)
     (PreviewManifest.PreparedPreviewState.prepare state)
-  return files.manifest
 
 /-- Keys of two JSON objects whose values differ. -/
 private def differingFields (a b : Json) : Array String :=
@@ -1429,9 +1484,21 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
   let ghost := Name.mkSimple "widget.project.ghost"
   let thm := Name.mkSimple "widget.project.thm"
   let codeStmt := Name.mkSimple "widget.project.code_stmt"
+  let impl := Name.mkSimple "widget.project.impl"
+  let base := Name.mkSimple "widget.project.base"
   let tmpDir ← IO.FS.createTempDir
   try
-    let manifests ← #[#[], #[projectGraphA], #[projectGraphA, projectGraphB]].mapM projectManifest
+    let generated ← projectFiles #[]
+    let manifests := #[generated.manifest] ++
+      (← #[#[projectGraphA], #[projectGraphA, projectGraphB]].mapM projectFiles).map (·.manifest)
+    -- Generation only advertises usable defaults, including a code-only node without prose,
+    -- so the reader can trust `defaultPreview` without re-checking the cache.
+    let index := PreviewManifest.PreviewArtifactIndex.ofFiles generated
+    for entry in manifests[0]!.previews.filter (·.defaultPreview) do
+      check (index.resolves entry.key) s!"generated default preview {entry.key} does not resolve"
+    check (manifests[0]!.previews.any fun e =>
+        e.label == Name.mkSimple "widget.project.code_only" && e.codeOnlyPreview && e.defaultPreview)
+      "fixture: the code-only node must have a code-only default preview"
     let modelJson (m : Graph.GraphModel) := (toJson m).compress
     let reader0 := modelJson manifests[0]!.toGraphModel
     for h : k in [0:manifests.size] do
@@ -1482,6 +1549,13 @@ private def sortedEdges (edges : Array Graph.EdgeData) : Array (String × String
         s!"[{k} blocks] unknown label must be an unknownRef placeholder"
       check ((projected.nodes.find? (·.label == thm)).all fun n => !(n.statementUses.map (·.label)).contains thm)
         s!"[{k} blocks] self citation must not become an edge"
+      check ((projected.nodes.find? (·.label == thm)).any fun n => (n.statementUses.map (·.label)).contains offsite)
+        s!"[{k} blocks] the reference to a captured off-site node must be kept"
+      check ((projected.nodes.find? (·.label == impl)).any fun n => n.proofUses.map (·.label) == #[base])
+        s!"[{k} blocks] an implementation dependency must be a proof-axis use"
+      for graph in manifest.graphs do
+        check ((graph.nodes.find? (·.label == impl)).any fun n => n.proofUses.map (·.label) == #[base])
+          s!"[{k} blocks, {graph.key}] fixture: the producer must record the implementation dependency"
       let some codeNode := projected.nodes.find? (·.label == codeStmt)
         | check false s!"[{k} blocks] missing {codeStmt}"
       check (codeNode.previewKey == PreviewKey.ofString? (PreviewCache.proofKey codeStmt))

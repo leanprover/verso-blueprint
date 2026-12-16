@@ -92,8 +92,8 @@ def Snapshot.defaultVisibleUses (snapshot : Snapshot) (label : Name) : Array Sel
   (snapshot.usesByNode[label]?.getD #[]).filter fun use => !snapshot.hiddenUseSources.contains use.use.source
 
 def Snapshot.defaultGraphUses (snapshot : Snapshot) (label axis : Name) : Array Data.UseRef :=
-  ((snapshot.defaultVisibleUses label).filter fun use =>
-    use.axis == axis && use.use.target.node != label).map (·.reference)
+  (snapshot.defaultVisibleUses label).filterMap fun use =>
+    use.use.graphRef?.bind fun (useAxis, ref) => if useAxis == axis then some ref else none
 
 /-- Aggregate provider errors, including authored documents not used by a node.
 This is a view of the scoped errors, not a separately maintained inventory. -/

@@ -1376,7 +1376,8 @@ def File.groupForEntry? (file : File) (entry : Entry) : Option GroupRelation := 
 
 /--
 Derive the project-wide semantic `GraphModel` directly from manifest nodes,
-groups, and default-visible `frontier.uses` edges.
+groups, and default-visible `frontier.uses` edges. Edges follow the live
+`AuthoredUse.graphRef?` rule over the authored target.
 
 This projection is independent of rendered `{blueprint_graph}` blocks, so
 consumers such as the editor Infoview widget and CLI tooling can reconstruct
@@ -1394,17 +1395,19 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   for edge in file.frontier.uses do
     if !edge.defaultVisible || !index.nodesByLabel.contains edge.source.node then
       continue
-    if edge.source.role != `statement && edge.source.role != `proof then
-      continue
-    let target := edge.authoredSelector.node
-    let useRef : Informal.Data.UseRef :=
-      { label := target, origin := edge.origin, intent := edge.intent }
-    if !index.nodesByLabel.contains target && !unknownSeen.contains target then
+    let use : Realizations.AuthoredUse :=
+      { source := edge.source, target := edge.authoredSelector, origin := edge.origin, intent := edge.intent }
+    let some (axis, useRef) := use.graphRef? | continue
+    -- A target absent from the catalog is unknown only when the registry lacks it too;
+    -- a captured but unrendered node keeps its reference without a placeholder.
+    let target := useRef.label
+    if !index.nodesByLabel.contains target && !unknownSeen.contains target &&
+        edge.resolutionOutcome.diagnostic.any (·.code == Realizations.DiagnosticCode.missingNode) then
       unknownTargets := unknownTargets.push target
       unknownSeen := unknownSeen.insert target
-    if edge.source.role == `statement then
+    if axis == `statement then
       stmtUses := stmtUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
-    else
+    else if axis == `proof then
       proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
   let nodes := file.nodes.map fun row =>
     let default? := defaultEntries[row.label]?
