@@ -36,12 +36,6 @@ def SelectedUse.selected (edge : SelectedUse) : Except Diagnostic (Array Require
   | none => .ok edge.requirements
   | some issue => .error issue
 
-def SelectedUse.effectiveTargetOrigin (edge : SelectedUse) : Option Name :=
-  some (match edge.use.target with
-    | .bare .. => edge.use.source.origin
-    | .reachedBase base _ => base.origin
-    | .exact key => key.origin)
-
 def SelectedUse.bindingData (edge : SelectedUse) : Json :=
   BindingEncoding.selectedUse edge.use.source.base (some edge.use.source.role) edge.sourceContext
     edge.axis edge.use.target edge.use.origin edge.use.intent edge.selected

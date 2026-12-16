@@ -62,9 +62,6 @@ deriving Repr, Inhabited
 def codeHoverListItem (body : Output.Html) : Output.Html :=
   html%{<li>{body}</li>}
 
-def codeHoverEmptyItem (text : String) : Output.Html :=
-  html%{<li class="bp_code_hover_none">{.text text}</li>}
-
 def codeHoverSection (title : String) (items : Array Output.Html) : Output.Html :=
   html%{
     <div class="bp_code_hover_section">

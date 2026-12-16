@@ -90,10 +90,6 @@ def roleForAxis (roles : Array NativeRole) (axis : Name) : NativeRole :=
   else if axis == `proof && roles.contains .proof then .proof
   else .statement
 
-/-- The implementation owns body dependencies. Its type has a statement role. -/
-def roleOwnsAxis (ownerRole axis : Name) : Bool :=
-  axis == ownerRole || (ownerRole == `implementation && axis == `proof)
-
 def isNativeValidator (validator : Name) : Bool :=
   validator == statementValidator || validator == bodyValidator
 

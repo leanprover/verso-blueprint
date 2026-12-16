@@ -193,8 +193,6 @@ def NodeInventory.hasAssociatedCode (node : NodeInventory) : Bool :=
 def NodeInventory.hasStatementBody (node : NodeInventory) : Bool :=
   node.hasAuthoredStatementBody || node.ownDocstringStatement?.isSome || node.defaultAdoptedStatement?.isSome
 
-def NodeInventory.hasProofBody (node : NodeInventory) : Bool := (node.defaultProseView `proof).any (·.hasBody)
-
 /-- InfoTree entry corresponding to a node in the Blueprint graph. -/
 structure NodeInfo where
   label : Label

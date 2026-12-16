@@ -220,10 +220,6 @@ def UseRef.mergeSameLabel (current incoming : UseRef) : UseRef :=
   | .automatic, .manual => incoming
   | _, _ => current
 
-/-- An equal-authority disagreement about the intent of one presented edge. -/
-def UseRef.conflictsWith (left right : UseRef) : Bool :=
-  left.label == right.label && left.origin == right.origin && left.intent != right.intent
-
 private def UseRef.merge (same : UseRef → UseRef → Bool)
     (current incoming : Array UseRef) : Array UseRef :=
   incoming.foldl (fun uses ref =>

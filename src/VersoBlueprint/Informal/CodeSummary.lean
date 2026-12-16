@@ -89,9 +89,6 @@ deriving Inhabited, Repr
 private def declSummaryStatusText (item : DeclSummaryItem) : String :=
   (declarationStatusPresentation item.status item.present).summaryText
 
-private def declSummaryStatusClass (item : DeclSummaryItem) : String :=
-  (declarationStatusPresentation item.status item.present).codeDeclClass
-
 /-- One row per declaration: its status mark, name, kind, and, unless complete, its status. -/
 private def renderDeclSummaryItems (items : Array DeclSummaryItem) : Array Output.Html :=
   items.map fun item =>
