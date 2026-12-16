@@ -851,10 +851,7 @@ def test_html_surface_uses_its_site_prelude(page, vir_client_site):
         window.katex = { render(input) { calls.push(input); } };
         const panel = preview.createPreviewPanel({roleClass: "bp_probe_panel", parent: document.body});
         const surface = preview.createPreviewSurface({panel});
-        surface.showContent({
-            heading: "Example",
-            html: '<code class="bp_math inline" data-bp-tex-prelude-id="default">x</code>'
-        });
+        surface.show("Example", '<code class="bp_math inline" data-bp-tex-prelude-id="default">x</code>');
         return calls;
     }""")
     assert rendered == ["site macros\nx"]

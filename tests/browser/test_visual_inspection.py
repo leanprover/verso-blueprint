@@ -293,7 +293,7 @@ def test_closing_every_popup_cancels_hidden_pending_popups(named_site, page: Pag
         await api.mountPageUi();
         const panel = api.createPreviewPanel({ roleClass: "bp_probe_panel", parent: document.body });
         let closes = 0;
-        api.createPreviewSurface({ panel, onClose: () => { closes += 1; } });
+        api.createPreviewSurface({ panel, onHide: () => { closes += 1; } });
         panel.hidden = true;
         api.hidePreviewSurfaces(document);
         return closes;

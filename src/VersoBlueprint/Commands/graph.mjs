@@ -321,7 +321,7 @@ function attachPreviewHandlers(previewUtils, graphBlock, graphContainer, preview
     previewController.hide();
     return;
   }
-  if (!previewController.title || !previewController.body || previewKeys.size === 0) {
+  if (previewKeys.size === 0) {
     previewController.hide();
     return;
   }
@@ -718,16 +718,10 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
             .height(height)
             .renderDot(dotForVariantOptions(variant, getActiveOptions()));
         },
-        positionPanel: function (panel, anchorNode) {
-          const behavior = groupHoverController ? groupHoverController.behavior : groupHoverBehavior;
-          const anchored = behavior && behavior.isAnchored && anchorNode instanceof Element;
-          previewUtils.placeAnchoredPanel(panel, anchored ? anchorNode : null, {
-            side: "beside",
-            boundary: graphBlock,
-            margin: 10,
-            offset: 10
-          });
-        },
+        side: "beside",
+        boundary: graphBlock,
+        margin: 10,
+        offset: 10,
         onHide: function () {
           graphState.groupHoverAnchorNode = null;
           graphState.groupHoverShownKey = "";

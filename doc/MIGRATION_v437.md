@@ -473,6 +473,22 @@ instead of resolving HTML and calling `showContent`. The page preview API no
 longer has `resolvePreviewHtml`. Inline and template popups whose content cannot
 load now show a preview diagnostic instead of closing, as relation panels do.
 
+`createPreviewSurface(options)` now wraps the same Lean surface the page's own
+popups use, and keeps only what the graph needs. `options.panel` must be a
+`createPreviewPanel` shell. The remaining options are `defaults`, `side`,
+`margin`, `offset`, `boundary` (as for `placeAnchoredPanel`), `renderBody` and
+`onHide`. The remaining members are `panel`, `behavior`, `setBehavior`,
+`show(heading, content, anchor)`, `showPreview`, `hide`, `position(anchor)`,
+`bindTriggers`, `bindDismissal` and `bindRepositioner`. `show` passes `content`
+to `renderBody` when given and otherwise renders it as HTML. Removed without
+replacement: the `titleSelector`, `bodySelector`, `eyebrowSelector`,
+`statusSelector`, `headerLabelSelector`, `closeSelector`, `eyebrow` and
+`clearBody` options, `showPreview`'s `source` field, and the `title`, `body`,
+`eyebrow`, `headerLabel`, `closeButton`, `isOpen`, `setSource`, `clearChrome`,
+`hideContent`, `pointerWithin`, `shouldKeepOpen` and `*Lifecycle` members. Use
+`show` instead of `showContent` and `replaceBody`, `onHide` instead of
+`onClose`, and the placement options instead of `positionPanel`.
+
 Preview hydrators registered with `registerPreviewHydrator` now also run on
 typed popups, after React commits them, with math rendering left to Cast.
 

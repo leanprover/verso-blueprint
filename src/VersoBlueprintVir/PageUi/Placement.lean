@@ -244,6 +244,19 @@ def PlacementTracker.placeAnchoredPanel
   tracker.entriesRef.set kept
   return placed?
 
+/-- Read the placement fields a JS caller passes: `side` (`"beside"` places right or left,
+anything else below or above), `margin`, `offset` and a `boundary` element, each falling
+back to `defaults`. -/
+def readPlacementOptions (opts : Js.Any) (defaults : PlacementOptions := {}) :
+    DomM (PlacementOptions × Option Element) := do
+  if !(← jsIsPresent opts) then return (defaults, none)
+  let side ← jsStringField opts "side"
+  let options := { defaults with
+    vertical := if side.isEmpty then defaults.vertical else side != "beside"
+    margin := (← jsFloatField? opts "margin").getD defaults.margin
+    offset := (← jsFloatField? opts "offset").getD defaults.offset }
+  return (options, ← jsElementField? opts "boundary")
+
 /-- Dispose the shared `ResizeObserver` and window resize/scroll listeners. -/
 def PlacementTracker.dispose (tracker : PlacementTracker) : DomM Unit := do
   try

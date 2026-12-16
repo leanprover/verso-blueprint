@@ -172,20 +172,15 @@ def external_surface(page, server):
     page.evaluate("""async () => {
         const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
         await api.mountPageUi();
-        const panel = document.createElement('aside');
-        panel.id = 'surface-test';
-        panel.hidden = true;
-        panel.innerHTML = '<header></header><section></section>';
-        document.body.appendChild(panel);
+        const panel = api.createPreviewPanel({id: 'surface-test', parent: document.body});
         window.surface = api.createPreviewSurface({
-            panel, titleSelector: 'header', bodySelector: 'section',
-            onHide: () => panel.dataset.hiddenByUser = 'yes'
+            panel, onHide: () => panel.dataset.hiddenByUser = 'yes'
         });
     }""")
     return page.locator("#surface-test")
 
 
-@pytest.mark.parametrize("operation", ["showContent", "replaceBody", "hide", "dispose"])
+@pytest.mark.parametrize("operation", ["show", "hide", "dispose"])
 def test_surface_supersedes_pending_preview(page, external_surface, operation):
     """No stale body, diagnostic or onShown after a replacement or teardown."""
     def show():
@@ -198,13 +193,13 @@ def test_surface_supersedes_pending_preview(page, external_surface, operation):
         if operation == "dispose":
             page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
         else:
-            page.evaluate("op => surface[op]({heading: 'New', html: 'Replacement'})", operation)
+            page.evaluate("op => op === 'show' ? surface.show('New', 'Replacement') : surface.hide()", operation)
     assert external_surface.get_attribute("data-stale") is None
     assert external_surface.get_attribute("data-hidden-by-user") == ("yes" if operation == "hide" else None)
     if operation in ("hide", "dispose"):
         expect(external_surface).to_be_hidden()
     else:
-        expect(external_surface.locator("section")).to_have_text("Replacement")
+        expect(external_surface.locator(".bp_preview_panel_body")).to_have_text("Replacement")
 
 
 def test_dispose_unmounts_open_surface(page, external_surface):
@@ -212,7 +207,7 @@ def test_dispose_unmounts_open_surface(page, external_surface):
     expect(external_surface).to_contain_text("First peer in the same group.")
     page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
     expect(external_surface).to_be_hidden()
-    expect(external_surface.locator("section")).to_be_empty()
+    expect(external_surface.locator(".bp_preview_panel_body")).to_be_empty()
 
 
 def test_superseded_react_commit_skips_hydration(page, external_surface):
@@ -221,7 +216,7 @@ def test_superseded_react_commit_skips_hydration(page, external_surface):
         page.evaluate("""async () => {
             const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
             api.registerPreviewHydrator('observeCommit', root => {
-                if (surface.body.contains(root)) surface.panel.dataset.hydrated = root.textContent;
+                if (surface.panel.querySelector('.bp_preview_panel_body').contains(root)) surface.panel.dataset.hydrated = root.textContent;
             });
             surface.showPreview({
                 previewKey: 'group_peer_one--statement',

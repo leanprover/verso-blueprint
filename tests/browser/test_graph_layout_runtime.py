@@ -1101,35 +1101,31 @@ class TestGraphLayoutRuntime:
                 ) {
                     return false;
                 }
-                const panel = document.createElement("aside");
-                panel.innerHTML = [
-                    '<div class="bp_test_title"></div>',
-                    '<button class="bp_test_close" type="button">Close</button>',
-                    '<div class="bp_test_body"></div>'
-                ].join("");
-                document.body.appendChild(panel);
+                const panel = api.createPreviewPanel({ roleClass: "bp_test_panel", parent: document.body });
+                // Without the panel's own attributes the surface takes `defaults`.
+                panel.removeAttribute("data-bp-preview-mode");
+                panel.removeAttribute("data-bp-preview-placement");
                 const surface = api.createPreviewSurface({
                     panel: panel,
-                    titleSelector: ".bp_test_title",
-                    bodySelector: ".bp_test_body",
-                    closeSelector: ".bp_test_close",
                     defaults: { mode: "pinned", placement: "anchored" }
                 });
                 if (!surface) return false;
                 const defaultBehavior = surface.behavior;
                 const panelBehavior = surface.setBehavior({ mode: "hover", placement: "docked" });
                 const fallbackBehavior = surface.setBehavior({ mode: "invalid", placement: "invalid" });
-                const linkedTitleOk = surface.showContent({
+                await new Promise(resolve => surface.showPreview({
+                    previewKey: "group_peer_one--statement",
                     heading: "Linked title",
                     headingHref: "Preview-Relationships/#--informal-preview-used_target--statement",
                     headingTitle: "Definition 6.1",
-                    html: "<p>Preview body</p>",
-                    allowEmpty: true
-                }) && panel.querySelector(".bp_test_title a") &&
-                    panel.querySelector(".bp_test_title a").getAttribute("href") ===
+                    onShown: resolve
+                }));
+                const link = panel.querySelector(".bp_preview_panel_title a");
+                const linkedTitleOk = !!link &&
+                    link.getAttribute("href") ===
                         "Preview-Relationships/#--informal-preview-used_target--statement" &&
-                    panel.querySelector(".bp_test_title a").getAttribute("title") === "Definition 6.1" &&
-                    panel.querySelector(".bp_test_title a").textContent === "Linked title";
+                    link.getAttribute("title") === "Definition 6.1" &&
+                    link.textContent === "Linked title";
                 panel.remove();
                 return (
                     defaultBehavior.mode === "pinned" &&
