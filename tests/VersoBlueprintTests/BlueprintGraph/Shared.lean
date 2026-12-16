@@ -47,8 +47,8 @@ def mkState (entries : List (Name × NodeInventory)) : Environment.State :=
     acc.insert label { node with ownerModule := `BlueprintGraph.Shared }
   { inventory }
 
-def hasNodeWith {Ref : Type} (g : Graph Ref) (label : Name) (p : GraphNode Ref → Bool) : Bool :=
-  match g.find? (·.label == label) with
+def hasNodeWith (nodes : Array NodeData) (label : Name) (p : NodeData → Bool) : Bool :=
+  match nodes.find? (·.label == label) with
   | some node => p node
   | none => false
 

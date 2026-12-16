@@ -19,15 +19,15 @@ run_cmd liftTermElabM do
   let assessment (label : Lean.Name) := (model.nodes.find? (·.label == label)).bind (·.assessment)
   let some foundation := node (Lean.Name.mkSimple "def:triage.01") | throwError "Missing native foundation node"
   let some foundationAssessment := assessment (Lean.Name.mkSimple "def:triage.01") | throwError "Missing foundation assessment"
-  unless foundationAssessment.proof == some .unfinished && foundation.actionableStage? == some "proof" do
+  unless foundationAssessment.proof == some .unfinished && foundation.actionableStage == some "proof" do
     throwError "Native debt on triage.01 should be actionable after its selected prerequisites pass"
   let some main := node (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing dependent theorem node"
   let some mainAssessment := assessment (Lean.Name.mkSimple "thm:triage.main") | throwError "Missing theorem assessment"
-  unless mainAssessment.proof == some .unfinished && main.actionableStage?.isNone do
+  unless mainAssessment.proof == some .unfinished && main.actionableStage.isNone do
     throwError "Theorem proof debt should remain non-actionable while selected prerequisites are incomplete"
   let some proseOnly := node (Lean.Name.mkSimple "def:triage.02") | throwError "Missing prose-only node"
   let some proseAssessment := assessment (Lean.Name.mkSimple "def:triage.02") | throwError "Missing prose-only assessment"
-  unless !proseAssessment.hasNative && proseOnly.actionableStage?.isNone do
+  unless !proseAssessment.hasNative && proseOnly.actionableStage.isNone do
     throwError "A prose-only node should remain unassessed and non-actionable"
   let summary := model.summary
   unless summary.actionablePriorities.any (·.label == (Lean.Name.mkSimple "def:triage.01")) &&
@@ -40,21 +40,21 @@ run_cmd liftTermElabM do
     throwError "An actionable native leaf remains a quick win without downstream dependents"
   let missing := Name.mkSimple "def:blocker.missing"
   let blockers := summaryBlockersDocBlueprint.model
-  unless (blockers.graph.nodes.find? (·.label == missing)).any (·.actionableStage?.isNone) &&
+  unless (blockers.graph.nodes.find? (·.label == missing)).any (·.actionableStage.isNone) &&
       blockers.summary.missingLeanDecls.any (·.label == missing) &&
       blockers.summary.coverageSplit.readyToFormalize == 1 &&
       blockers.summary.coverageSplit.blockedOrIncomplete == 1 do
     throwError "A missing external declaration must be diagnosed and blocked in summary coverage"
-  let readyCount := model.graph.nodes.countP (·.actionableStage?.isSome)
+  let readyCount := model.graph.nodes.countP (·.actionableStage.isSome)
   unless summary.coverageSplit.readyToFormalize == readyCount do
     throwError "Summary ready count must agree with the captured graph work queue"
   let some group := summary.groupHealth.find? (fun group => some group.parent == foundation.parent)
     | throwError "Missing actionable foundation group health"
   let readyGroupCount := model.graph.nodes.countP fun node =>
-    node.parent == some group.parent && node.actionableStage?.isSome
+    node.parent == some group.parent && node.actionableStage.isSome
   unless group.readyEntries == readyGroupCount &&
       (group.nextPriority?.map (fun item => (item.label, item.stage))) ==
-        (leaf.actionableStage?.map (fun stage => (leaf.label, stage))) do
+        (leaf.actionableStage.map (fun stage => (leaf.label, stage))) do
     throwError "Grouped progress must use the same captured actions as the work queue"
 
 /-- info: #[] -/

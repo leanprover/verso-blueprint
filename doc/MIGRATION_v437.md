@@ -420,6 +420,18 @@ Use `Translations.Registry` for exact results and evidence, and
 `RealizationDisplay.Index` to build node display rows. The intermediate registry
 report has been removed.
 
+## Rendering DOT from Lean
+
+Build a `GraphModel` from `NodeData` and call `model.toDotWith` in place of
+constructing `GraphNode` values and calling `graphToDot`. Put node styling in
+`NodeData.visual`, and use `statementUses` and `proofUses` for dependencies.
+For a transparent editor graph, pass `(bgcolor := "transparent")` instead of
+a `GraphDotStyle`. The `includeLinks` and `nodeClass?` arguments still control
+navigation and CSS classes.
+
+Read `node.actionableStage` directly. For the legends of a rendered graph,
+use the `legends` field of the `GraphData` returned by `model.finish`.
+
 ## Structured declaration previews and schema 33
 
 Run `lake exe vbp build` to regenerate the site and recreate any saved traversal
