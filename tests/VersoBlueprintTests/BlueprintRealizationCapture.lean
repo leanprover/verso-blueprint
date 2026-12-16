@@ -1904,17 +1904,28 @@ run_cmd liftTermElabM do
     document := ⟨context, "foreign.v"⟩
     source := .unavailable "Synthetic fixture has no physical source"
     payload := .text "Example foreign source." }
-  let use : AuthoredUse := {
-    source := base.keyFor `implementation, target := .bare `foreignDependency .complete }
+  let existing := `foreignExisting
+  let missing := `foreignDependency
+  let selectors (node : Name) : Array AuthoredTarget :=
+    #[.bare node .complete, .reachedBase { base with node } .complete]
+  let uses := (selectors existing ++ selectors missing).map fun target =>
+    ({ source := base.keyFor `implementation, target } : AuthoredUse)
   let raw : Capture.Raw := {
-    nodes := #[(label, { sources := #[source], uses := #[use] })]
-    registered := ({} : NameSet).insert label
+    nodes := #[(label, { sources := #[source], uses }), (existing, {})]
+    registered := (({} : NameSet).insert label).insert existing
     facts := [], authored := #[], initialIssues := #[] }
   let snapshot ← obtain (Assessment.evaluate (Capture.plan raw) {})
   ensure ((snapshot.registry.realization? (base.keyFor `implementation)).any (·.context == context) &&
-    snapshot.uses.size == 1 && snapshot.uses.all (fun edge => edge.context == some context &&
-      edge.selected.isOk == false))
+    snapshot.uses.size == uses.size && snapshot.uses.all (fun edge => edge.context == some context &&
+      edge.targets.isEmpty && edge.selected.isOk == false))
     "A foreign-only realization must not synthesize a Lean dependency target"
+  let frontier := snapshot.frontier
+  for use in uses do
+    let expected := if use.target.node == missing then DiagnosticCode.missingNode
+      else DiagnosticCode.unavailableNativeContract
+    ensure (frontier.uses.any fun edge => edge.authoredSelector == use.target &&
+      edge.resolutionOutcome.diagnostic.any (·.code == expected))
+      s!"Expected {expected} for foreign selector {repr use.target}"
 
 run_cmd liftTermElabM do
   let label := `inlineRoleCheck
