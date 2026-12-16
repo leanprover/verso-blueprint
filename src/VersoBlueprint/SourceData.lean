@@ -252,12 +252,22 @@ def AutoDepSpec.allowsUse (spec : AutoDepSpec)
   let excluded := if use.sourceAxis == `proof then proofExcluded else statementExcluded
   allowsDependency spec.base excluded use.target
 
+/-- The label of a directive in its producing module. An occurrence with no
+range still participates in disambiguation. It supplies no realization. -/
+structure DirectiveSite where
+  moduleName : Name
+  role : Name
+  location : Option Data.SourceLocation
+  deriving Repr, Inhabited
+
 /-- One registration in the existing Blueprint entry/transaction. Metadata is
 language independent; sources and dependencies retain their exact destinations.
 This is raw authoring input, not a partial admitted model or validation result. -/
 structure Registration extends Data.NodeContribution where
   /-- This producer introduces the concept, even when it supplies no source body. -/
   introduces : Bool := false
+  /-- Present for every accepted statement and proof directive, even when empty. -/
+  directive? : Option DirectiveSite := none
   /-- The configured project at this producer, independent of foreign attachment origins. -/
   configuredProject : Option Name := none
   sources : Array SourceSelection := #[]

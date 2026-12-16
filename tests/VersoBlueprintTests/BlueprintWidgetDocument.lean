@@ -20,4 +20,7 @@ Adding zero on the left preserves a natural number.
 :::definition "gcd" (lean := "Nat.gcd") (leanDocstring := "Nat.gcd")
 :::
 
+:::theorem "importedPlaceholder"
+:::
+
 {include 0 VersoBlueprintTests.BlueprintImportedContributions.Statement}

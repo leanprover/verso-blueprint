@@ -304,6 +304,17 @@ def addNodeLeanDeclAttachments (index : LeanAttachmentIndex) (node : NodeInvento
     LeanAttachmentIndex :=
   node.leanAttachments.foldl (fun acc (decl, base, _) => addLeanDeclAttachment acc decl base) index
 
+/-- Look up accepted directive occurrences independently of prose selection,
+native associations and declaration attributes. Failed imports have no inventory. -/
+def State.directiveSites (state : State) (label : Label) (role : Name) :
+    Array SourceData.DirectiveSite := Id.run do
+  unless state.inventory.contains label do return #[]
+  let some pending := state.nodeRegistrations.get? label | return #[]
+  return pending.registrations.filterMap fun registration => do
+    let site ← registration.directive?
+    guard (site.role == role)
+    return site
+
 /-- Pure node assembly transition, public for admission law proofs. -/
 def assembleNode (label : Label) (pending : NodeRegistrations)
     (records : List Record) : Except (Array String) NodeInventory := do
@@ -688,6 +699,7 @@ def checkLabelAndNesting [MonadLiftT CoreM m] (label : Label) (kind : Data.InPro
     return false
 
 private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Nat) (ref : Syntax)
+    (labelLocation? : Option SourceLocation)
     (blocks : Array (Verso.Doc.Block Verso.Genre.Manual)) (sourceText : Option String) :
     CoreM SourceData.Registration := do
   let mut sources : Array SourceData.SourceSelection := #[]
@@ -715,6 +727,7 @@ private def DirectiveDraft.toRegistration (current : DirectiveDraft) (count : Na
   return {
     toNodeContribution := { current.toNodeContribution with count := if current.kind.isSome then count else 0 }
     introduces := current.kind.isSome
+    directive? := some ⟨← getMainModule, current.role, labelLocation?⟩
     sources, planning
     uses := current.uses ++ owner.toArray.flatMap (fun key => SourceData.usesFor key demand current.metadataUses)
     autoDeps := current.autoDeps }
@@ -772,7 +785,7 @@ messages are retained. Every exit restores the enclosing directive scope.
 -/
 def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     (prepare : m DirectiveDraft) (ref : Syntax)
-    (body : m (DirectiveBodyOutput α)) :
+    (body : m (DirectiveBodyOutput α)) (labelLocation? : Option SourceLocation := none) :
     m (Option (α × Nat)) := do
   reportImportedConflicts
   withRegistrationTransaction do
@@ -788,7 +801,7 @@ def withDirective [MonadExceptOf Exception m] [MonadLiftT CoreM m]
     let some current := state.activeDirective
       | logError "Internal error: Blueprint directive scope was closed during elaboration"; return none
     let contribution ← liftM <|
-      current.toRegistration state.nextCount ref output.blocks output.sourceText
+      current.toRegistration state.nextCount ref labelLocation? output.blocks output.sourceText
     let fact? ← liftM <| current.selectedFact? ref
     let some node ← commitContribution frame.label contribution fact?.toList | return none
     modify fun state => { state with activeDirective := none }

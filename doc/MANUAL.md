@@ -2498,8 +2498,15 @@ theorem evenZero : ∃ n : Nat, 0 = n + n := ⟨0, rfl⟩
 The preview uses the selected authored statement from the current file or
 its imports. A verified adopted or own docstring can supply the statement
 when no authored body takes precedence. An ambiguous choice stays unresolved.
-A proof alone never supplies a statement. If only a generated statement
-location is available, choose **Open statement** to visit it.
+A proof alone never supplies a statement. When the body is unavailable,
+**Open statement** can jump to a unique statement directive in the current
+file or its imports. An empty directive needs only the matching label. You
+do not have to repeat the declaration’s `lean :=` association there.
+
+The Infoview uses live positions in those files, so edits move the target
+and deleting a directive removes it. A generated site can point to a
+statement in another chapter outside the imports, even when the current
+file contains a placeholder. Multiple local placeholders are ambiguous.
 
 The heading shows the Blueprint label and the declarations attached to the
 statement. Select a declaration with a known location to jump to its source.
