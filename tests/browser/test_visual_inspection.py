@@ -880,6 +880,13 @@ def test_alternative_statement_leaves_the_block_its_prose(named_site, page: Page
     expect(sides).to_have_count(2)
     expect(sides.nth(0)).not_to_contain_text("in the block's own words")
     expect(sides.nth(1)).to_contain_text("in the block's own words")
+    # The alternative shows its own text, not a placeholder.
+    expect(sides.nth(0)).to_contain_text("An alternative statement.")
+    expect(sides.nth(0)).not_to_contain_text("not captured")
+    # Both ends are prose statements, so each also names its origin.
+    names = sides.locator(".bp_comparison_side_name")
+    expect(names).to_have_text(["Prose statement (alternative)", re.compile(r"^Prose statement \(.+\)$")])
+    assert names.nth(0).inner_text() != names.nth(1).inner_text()
     assert_no_runtime_errors(errors)
 
 

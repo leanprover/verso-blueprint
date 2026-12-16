@@ -475,14 +475,17 @@ private def documentName (path : String) : String :=
   let file := (path.splitOn "#").headD path
   (file.splitOn "/").getLastD file
 
-/-- Content Blueprint renders itself, so its text is not copied: Lean code and Verso
-prose. -/
-private def rendersOwnContent (system format : Option Name) : Bool :=
-  system == some `lean || format == some `verso
+/-- Content Blueprint renders itself, so its text is not copied: Lean code, and the
+Verso prose of the node's own block, which is the captured realization its own project
+produced (`ownBlock`). An alternative from another origin has no block, so its text is
+copied. -/
+private def rendersOwnContent (system format : Option Name) (ownBlock : Bool) : Bool :=
+  system == some `lean || (ownBlock && format == some `verso)
 
-private def Index.document (index : Index) (key : Realizations.DocumentKey) : Document :=
+private def Index.document (index : Index) (ownBlock : Bool) (key : Realizations.DocumentKey) :
+    Document :=
   let document? := index.registry.document? key
-  let text := if rendersOwnContent key.context.system (document?.map (·.format)) then "" else
+  let text := if rendersOwnContent key.context.system (document?.map (·.format)) ownBlock then "" else
     (document?.map (·.text)).getD ""
   { name := documentName key.path, format := (document?.map (·.format)).getD .anonymous, text }
 
@@ -609,7 +612,8 @@ private def Index.realization (index : Index) (value : Realizations.Realization)
     project := value.context.project.toString (escape := false)
     role := value.key.role.toString (escape := false)
     declarations := value.declarations.map (·.object.native)
-    documents := value.documents.map index.document
+    documents := value.documents.map <| index.document <|
+      index.generated.contains value.key && value.key.origin == value.context.project
     standing
     requirements := value.requirements.map index.requirement
     reasons := index.subjectReasons (index.registry.resultFor subject) value.requirements

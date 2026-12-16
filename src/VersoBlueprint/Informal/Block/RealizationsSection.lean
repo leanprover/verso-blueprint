@@ -185,8 +185,19 @@ private def endpointName (owner : String) (node : Node) (address : Address) : St
   | some realization => realizationName realization.language realization.role
   | none => s!"{address.slug} of {address.node}"
 
+/-- The name of one end of `link`. Ends that would read alike, such as two prose
+statements, also name their origin, so readers and screen readers can tell them apart. -/
+private def linkEndName (owner : String) (node : Node) (link : Link) (address : Address) : String :=
+  let name := endpointName owner node address
+  let alike := (link.source ++ link.target).filter fun other =>
+    other != address && endpointName owner node other == name
+  match endpoint? owner node address with
+  | some realization =>
+    if alike.isEmpty then name else s!"{name} ({realization.key.origin.toString (escape := false)})"
+  | none => name
+
 private def linkEnds (owner : String) (node : Node) (link : Link) : String :=
-  let names (addresses : Array Address) := ", ".intercalate (addresses.map (endpointName owner node)).toList
+  let names (addresses : Array Address) := ", ".intercalate (addresses.map (linkEndName owner node link)).toList
   let relation := if link.kind == "proves" then "proves" else "→"
   s!"{names link.source} {relation} {names link.target}"
 
@@ -458,7 +469,7 @@ private def comparisonSides (previews : Previews) (owner : String) (node : Node)
     {{
       <section class="bp_comparison_side">
         <div class="bp_comparison_side_header">
-          <span class="bp_comparison_side_name">{{.text (" and ".intercalate (addresses.map (endpointName owner node)).toList)}}</span>
+          <span class="bp_comparison_side_name">{{.text (" and ".intercalate (addresses.map (linkEndName owner node link)).toList)}}</span>
           {{(status.map statusBadge).getD .empty}}
         </div>
         <div class="bp_comparison_side_body">{{body}}</div>
