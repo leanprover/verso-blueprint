@@ -222,13 +222,7 @@ def DiskGraphSnapshot.ofFile (file : PreviewManifest.File) : DiskGraphSnapshot :
     match (index.primaryEntry? row).bind (·.sourceLocation.location) with
     | some loc => acc.insert row.label loc
     | none => acc
-  let model :=
-    match file.graphs with
-    | #[single] =>
-      let m := single.toModel
-      if m.nodes.isEmpty then file.toGraphModel else m
-    | _ => file.toGraphModel
-  { model, locationsByKey, locationsByLabel }
+  { model := file.toGraphModel, locationsByKey, locationsByLabel }
 
 /-- Fallback source location from the projected disk manifest snapshot. -/
 def diskSourceLocation? (disk : DiskGraphSnapshot)
@@ -347,7 +341,7 @@ def readDiskGraphCached (path : System.FilePath) :
         if cached.path == path && cached.stamp == stamp then
           return (some stamp, .ok cached.snapshot)
     try
-      let file ← PreviewManifest.readFile path
+      let file ← PreviewManifest.readFileWithoutGraphs path
       let snapshot := DiskGraphSnapshot.ofFile file
       if let some stamp := stamp? then
         manifestCacheRef.set (some { path, stamp, snapshot })

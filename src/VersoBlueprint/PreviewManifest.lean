@@ -1385,6 +1385,8 @@ the full project graph even when a Blueprint has zero or multiple graph blocks.
 def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
   let index := file.index
   let stageMap := file.frontier.actionableStageMap
+  let defaultEntries : Std.HashMap Name Entry := file.previews.foldl (init := {}) fun acc entry =>
+    if entry.defaultPreview && !acc.contains entry.label then acc.insert entry.label entry else acc
   let mut stmtUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
   let mut proofUses : Std.HashMap Name (List Informal.Data.UseRef) := {}
   let mut unknownTargets : Array Name := #[]
@@ -1405,18 +1407,16 @@ def File.toGraphModel (file : File) : Informal.Graph.GraphModel := Id.run do
     else
       proofUses := proofUses.alter edge.source.node (fun uses => some (useRef :: uses.getD []))
   let nodes := file.nodes.map fun row =>
-    let entry? := index.primaryEntry? row
+    let default? := defaultEntries[row.label]?
     let nodeMeta? := index.nodeMetadata? row
     let rawTitle := ((nodeMeta?.map (·.title)).getD "").trimAscii.toString
     let title := if rawTitle.isEmpty then labelString row.label else rawTitle
-    let rawDisplay := ((entry?.bind (·.displayLabel)).getD title).trimAscii.toString
-    let displayLabel := if rawDisplay.isEmpty then title else rawDisplay
     Informal.Graph.NodeData.ofMetadata row.label title
-      (displayLabel := displayLabel)
+      (displayLabel := labelString row.label)
       (kind := nodeMeta?.bind (·.kind))
       (parent := nodeMeta?.bind (·.parent))
-      (href := nodeMeta?.bind (·.href))
-      (previewKey := row.primaryKey.bind Informal.PreviewKey.ofString?)
+      (href := (default?.bind (·.href)) <|> nodeMeta?.bind (·.href))
+      (previewKey := default?.bind (PreviewKey.ofString? ·.key))
       (statementUses := (stmtUses[row.label]?.getD []).reverse.toArray)
       (proofUses := (proofUses[row.label]?.getD []).reverse.toArray)
       (assessment := row.assessment)
