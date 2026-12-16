@@ -10,6 +10,13 @@ namespace VersoBlueprint.Vbp.Internal
 
 open Lean Informal.Frontier Informal.Realizations Informal.Validation
 open Informal.RealizationDisplay (Link)
+
+/-- A policy citation check, kept with the authored source that carries it. -/
+private structure TargetCheck where
+  source : RealizationKey
+  visible : Bool
+  check : CitationCheck
+
 private structure FrontierIndex where
   keys : Std.HashMap Name (Array RealizationKey)
   known : Std.HashSet RealizationKey
@@ -22,6 +29,9 @@ private structure FrontierIndex where
   topology : Std.HashMap TranslationKey RelationIncidence
   incidences : Std.HashMap RealizationKey (Array TranslationKey)
   policySources : Std.HashMap RealizationKey (Array TranslationKey)
+  /-- Citation checks by the exact policy target whose creation they gate. -/
+  checksByTarget : Std.HashMap RealizationKey (Array TargetCheck)
+  /-- Actions by anchor and, for creation, also by exact target. -/
   actionsByAnchor : Std.HashMap RealizationKey (Array Action)
   actions : Std.HashSet Action
   nodesWithDiagnostics : NameSet
@@ -59,8 +69,11 @@ private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.
       if row.kind == .formalization || row.kind == .informalization then
         row.source.map (·, row.key)
       else #[])).map fun _ => canonical
+    checksByTarget := groupBy (data.uses.flatMap fun edge => edge.citationChecks.map fun check =>
+      (check.target, { source := edge.source, visible := edge.defaultVisible, check }))
     actionsByAnchor := groupBy (data.actions.flatMap fun row => match row.action with
       | .finishNative _ => #[]
+      | .createTarget target => (canonical (row.anchors.push target)).map (·, row.action)
       | _ => row.anchors.map (·, row.action))
     actions := data.actions.foldl (fun out row => out.insert row.action) {}
     nodesWithDiagnostics := data.sourceDiagnostics.foldl (init := {}) fun out entry =>
@@ -109,6 +122,51 @@ private def FrontierIndex.neighbors (index : FrontierIndex) (vertex : Vertex) : 
     let prerequisites := (index.requirements[key]?.map (·.prerequisites)).getD #[]
     prerequisites.map (Vertex.requirement ·, `validation)
 
+/-- Blocking successors of a policy target: the exact destination roles its
+pending citation checks wait on. Requirements block only through their own
+prerequisites, so citation and requirement cycles never mix. -/
+private def FrontierIndex.citationBlockers (index : FrontierIndex) (target : RealizationKey) :
+    Array RealizationKey :=
+  canonical ((index.checksByTarget[target]?.getD #[]).flatMap fun row =>
+    if row.check.status == .pending then row.check.outstanding else #[])
+
+/-- Targets reachable from `seeds` through `citationBlockers`, seeds included. -/
+private def FrontierIndex.citationClosure (index : FrontierIndex) (seeds : Array RealizationKey) :
+    Array RealizationKey × Std.HashSet RealizationKey := Id.run do
+  let mut vertices := #[]
+  let mut seen : Std.HashSet RealizationKey := {}
+  for seed in seeds do
+    unless seen.contains seed do
+      seen := seen.insert seed
+      vertices := vertices.push seed
+  let mut head := 0
+  while h : head < vertices.size do
+    let current := vertices[head]
+    head := head + 1
+    for next in index.citationBlockers current do
+      unless seen.contains next do
+        seen := seen.insert next
+        vertices := vertices.push next
+  return (vertices, seen)
+
+/-- Citation deadlocks among the targets reachable from `seeds`, as sorted members. -/
+private def FrontierIndex.citationCycles (index : FrontierIndex) (seeds : Array RealizationKey) :
+    Array (Array RealizationKey) := Id.run do
+  let (vertices, seen) := index.citationClosure seeds
+  let successors (key : RealizationKey) := (index.citationBlockers key).toList.filter seen.contains
+  let mut cycles := #[]
+  for component in Lean.SCC.scc vertices.toList successors do
+    match component with
+    | [] => pure ()
+    | key :: rest =>
+      unless rest.isEmpty && !(successors key).contains key do
+        cycles := cycles.push (canonical component.toArray)
+  return cycles
+
+private def cycleIndex (cycles : Array (Array RealizationKey)) : Std.HashMap RealizationKey Nat :=
+  cycles.size.fold (init := {}) fun i _ out =>
+    cycles[i]!.foldl (fun out key => out.insert key i) out
+
 private structure Visit where
   distance : Nat := 0
   predecessor : Option (Vertex × Name) := none
@@ -129,6 +187,16 @@ private def FrontierIndex.walk (index : FrontierIndex) (roots : Array Realizatio
     head := head + 1
     let mut neighbors := index.neighbors current
     if let some key := current.realization? then
+      -- The authored citation owns the path when its source is already in
+      -- the same or an earlier BFS layer. Otherwise follow only the checks
+      -- belonging to this exact destination, without activating sibling policies.
+      let depth := (visits[current]?.map (·.distance)).getD 0
+      let gated := (index.checksByTarget[key]?.getD #[]).flatMap fun row =>
+        if !row.visible || row.check.status != .pending ||
+            (visits[Vertex.realization row.source]?).any (·.distance ≤ depth) then #[]
+        else row.check.outstanding
+      for target in canonical gated do
+        if index.known.contains target then neighbors := neighbors.push (.realization target, `policy)
       for relation in index.incidences[key]?.getD #[] do
         if traversedRelationRequirements.contains relation then continue
         traversedRelationRequirements := traversedRelationRequirements.insert relation
@@ -145,6 +213,19 @@ private def FrontierIndex.walk (index : FrontierIndex) (roots : Array Realizatio
         visits := visits.insert next { distance, predecessor := some (current, purpose) }
         vertices := vertices.push next
   return { vertices, visits }
+
+/-- A reached target can depend on a citation whose prose source is outside the
+walk. Expose that citation as evidence without expanding unrelated policies
+owned by the same prose source. Use the closest relevant target as witness. -/
+private def Walk.policyCitation? (walk : Walk) (edge : UseEdge) : Option (UseEdge × RealizationKey) := do
+  guard (edge.defaultVisible && edge.edgePurpose == .citation)
+  let checks := edge.citationChecks.filter fun check => walk.visits.contains (.realization check.target)
+  let pending := checks.filter (·.status != .complete)
+  let first ← pending[0]?
+  let distance (check : CitationCheck) :=
+    (walk.visits[Vertex.realization check.target]?.map (·.distance)).getD walk.vertices.size
+  let closest := pending.foldl (fun best c => if distance c < distance best then c else best) first
+  return ({ edge with citationChecks := checks }, closest.target)
 
 private def Walk.path (walk : Walk) (vertex : Vertex) : Array PathStep := Id.run do
   let mut cursor := vertex
@@ -245,16 +326,25 @@ private def selectorOrigin? : AuthoredTarget → Option Name
   | .reachedBase base _ => some base.origin
   | .bare .. => none
 
+/-- `cycles` maps citation-cycle members to a cycle id. `blocksRoot?` is set
+only for citations with open checks, whose gated targets the snapshot records. -/
 private def useJson (index : FrontierIndex) (edge : UseEdge)
-    (path : Array PathStep := #[]) (full : Bool := false) : Json :=
+    (path : Array PathStep := #[]) (full : Bool := false)
+    (cycles : Std.HashMap RealizationKey Nat := {}) (blocksRoot? : Option Bool := none) : Json :=
+  let deadlocked (check : CitationCheck) := check.status == .pending &&
+    (cycles[check.target]?).any fun id => check.outstanding.any (cycles[·]? == some id)
   let reason :=
     if edge.resolutionOutcome.diagnostic.isSome then useReason index edge
+    else if edge.citationChecks.any deadlocked then "policy-citation-cycle"
     else if edge.citationChecks.any (·.status == .unassessed) then "policy-citation-unassessed"
     else if edge.citationChecks.any (·.status == .pending) then "policy-citation-pending"
     else useReason index edge
+  let blockingFields := match blocksRoot? with
+    | some blocks => [("blocksRoot", Json.bool blocks)]
+    | none => []
   if full then
-    Json.mkObj [("label", nameJson edge.authoredSelector.node), ("referringLabel", nameJson edge.source.node),
-      ("selection", toJson edge), ("reason", toJson reason), ("path", toJson path)]
+    Json.mkObj ([("label", nameJson edge.authoredSelector.node), ("referringLabel", nameJson edge.source.node),
+      ("selection", toJson edge), ("reason", toJson reason)] ++ blockingFields ++ [("path", toJson path)])
   else
     let outstanding := canonical (edge.citationChecks.flatMap (·.outstanding))
     let targetOriginFields := match selectorOrigin? edge.authoredSelector with
@@ -272,7 +362,7 @@ private def useJson (index : FrontierIndex) (edge : UseEdge)
       ("sourceOrigin", toJson edge.source.origin),
       ("sourceFormat", toJson edge.source.format),
       ("reason", toJson reason)
-    ] ++ targetOriginFields ++ diagFields ++ outstandingFields)
+    ] ++ blockingFields ++ targetOriginFields ++ diagFields ++ outstandingFields)
 
 private def offSiteRelationJson (topo : RelationIncidence) (full : Bool) : Json :=
   if full then
@@ -355,14 +445,14 @@ def outstandingPage (manifest : ManifestFile) (node? : Option Name) (offset limi
 
 private structure FormalizationWork where
   targets : Std.HashMap Name (Array RealizationKey)
-  citations : Std.HashMap RealizationKey (Array CitationCheck)
   ready : Std.HashSet RealizationKey
 
 private def FormalizationWork.readyNodeCount (work : FormalizationWork) : Nat :=
   work.targets.fold (init := 0) fun n _ targets =>
     if targets.any work.ready.contains then n + 1 else n
 
-private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) : FormalizationWork :=
+private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) (index : FrontierIndex) :
+    FormalizationWork :=
   let data := manifest.frontier
   -- Both explicit goals and policy deliveries can request Lean targets.
   let included (target : RealizationKey) :=
@@ -371,9 +461,6 @@ private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) :
     let .createTarget target := row.action | none
     guard (included target)
     return target
-  let citations := groupBy (data.uses.flatMap fun edge =>
-    edge.citationChecks.filterMap fun check =>
-      if included check.target then some (check.target, check) else none)
   -- An unwitnessed goal is still a candidate when its policy gates
   -- creation before citation checks run. Only an action grants readiness.
   let goals := manifest.nodes.flatMap fun row =>
@@ -381,13 +468,14 @@ private def formalizationWork (manifest : ManifestFile) (site : ManifestIndex) :
       let .realization key := goal.ref.key.subject | none
       guard (included key)
       return key
-  let targets := canonical (readyTargets ++ citations.toArray.map Prod.fst ++ goals)
-  { targets := groupBy (targets.map fun target => (target.node, target)), citations
-    ready := .ofArray readyTargets }
+  let cited := index.checksByTarget.toArray.filterMap fun (target, _) =>
+    if included target then some target else none
+  let targets := canonical (readyTargets ++ cited ++ goals)
+  { targets := groupBy (targets.map fun target => (target.node, target)), ready := .ofArray readyTargets }
 
 def siteCensus (manifest : ManifestFile) (index : ManifestIndex := manifest.index) : SiteCensus := Id.run do
   let frontier := FrontierIndex.build manifest
-  let work := formalizationWork manifest index
+  let work := formalizationWork manifest index frontier
   let stageMap := manifest.frontier.actionableStageMap
   let mut byCompletionState := {}
   let mut byNativeState := {}
@@ -429,8 +517,10 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
   let site := manifest.index
   let index := FrontierIndex.build manifest
   let capturedCount := (manifest.nodes.filter (·.assessment.isSome)).size
-  let work := formalizationWork manifest site
+  let work := formalizationWork manifest site index
+  let cycles := cycleIndex (index.citationCycles (index.checksByTarget.toArray.map Prod.fst))
   let mut totalCount : Nat := 0
+  let mut cyclicCount : Nat := 0
   let mut entries := #[]
   for row in manifest.nodes do
     let targets := work.targets[row.label]?.getD #[]
@@ -438,12 +528,15 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
     let some node := site.nodeMetadata? row | continue
     totalCount := totalCount + 1
     let isReady := targets.any work.ready.contains
+    let inCycle := targets.any cycles.contains
+    if inCycle then cyclicCount := cyclicCount + 1
     if opts.readyOnly && !isReady then continue
     let candidates := targets.map fun target =>
-      let checks := canonical (work.citations[target]?.getD #[])
+      let checks := canonical ((index.checksByTarget[target]?.getD #[]).map (·.check))
       let ready := ("readyToCreate", toJson (work.ready.contains target))
+      let cycleField := if cycles.contains target then [("inCycle", Json.bool true)] else []
       if opts.full then
-        Json.mkObj [("target", toJson target), ready, ("citations", toJson checks)]
+        Json.mkObj ([("target", toJson target), ready, ("citations", toJson checks)] ++ cycleField)
       else
         let pendingCount := checks.countP (·.status == .pending)
         let unassessedCount := checks.countP (·.status == .unassessed)
@@ -452,22 +545,22 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
           ("target", compactRealizationRef target), ready,
           ("pendingCount", Json.num pendingCount),
           ("unassessedCount", Json.num unassessedCount)
-        ] ++ if outstanding.isEmpty then [] else
+        ] ++ cycleField ++ if outstanding.isEmpty then [] else
           [("outstanding", Json.arr (outstanding.map compactRealizationRef))])
     let summaryFields :=
       if opts.full then
         nodeSummaryFields node (site.primaryEntry? row)
       else
         compactNodeSummaryFields node (site.primaryEntry? row)
-    entries := entries.push <| Json.mkObj (summaryFields ++
-      [("readyForFormalization", toJson isReady), ("targetCandidates", toJson candidates)])
+    entries := entries.push <| Json.mkObj (summaryFields ++ [("readyForFormalization", toJson isReady)] ++
+      (if inCycle then [("inCycle", Json.bool true)] else []) ++ [("targetCandidates", toJson candidates)])
   let mut unresolvedReferenceCount : Nat := 0
   let mut references : Array Json := #[]
   for edge in manifest.frontier.uses do
     if edge.defaultVisible && site.nodesByLabel.contains edge.source.node && unresolved index site edge then
       unresolvedReferenceCount := unresolvedReferenceCount + 1
       unless opts.readyOnly do
-        references := references.push (useJson index edge (full := opts.full))
+        references := references.push (useJson index edge (full := opts.full) (cycles := cycles))
   return responseJson [
     ("asOf", Json.str (if manifest.completion.isSome then "captured-build" else "uncaptured")),
     ("capturedNodeCount", toJson capturedCount),
@@ -475,6 +568,7 @@ def proseBacklogJson (manifest : ManifestFile) (opts : ProseBacklogOptions := {}
     ("readyOnly", Json.bool opts.readyOnly),
     ("totalCount", toJson totalCount),
     ("readyCount", toJson work.readyNodeCount),
+    ("cyclicCount", toJson cyclicCount),
     ("unresolvedReferenceCount", toJson unresolvedReferenceCount),
     ("entries", Json.arr entries), ("unresolvedReferences", Json.arr references)]
 
@@ -510,7 +604,17 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
     (rootNode : NodeOccurrenceMetadata) (rootEntry : Option Entry) (full : Bool := false) : Json := Id.run do
   let site := manifest.index
   let index := FrontierIndex.build manifest
-  let walk := index.walk (index.keys[rootRow.label]?.getD #[])
+  let rootKeys := index.keys[rootRow.label]?.getD #[]
+  let walk := index.walk rootKeys
+  -- Navigation reaches authored routes; only targets in this closure gate the root's own targets.
+  let (_, blocking) := index.citationClosure rootKeys
+  let blocksRoot? (edge : UseEdge) : Option Bool :=
+    let openChecks := edge.citationChecks.filter (·.status != .complete)
+    if openChecks.isEmpty then none else some (openChecks.any (blocking.contains ·.target))
+  let citationCycles := index.citationCycles (walk.vertices.filterMap fun
+    | .realization key => some key
+    | .requirement _ => none)
+  let citationCycleIndex := cycleIndex citationCycles
   let reachableRequirements := walk.vertices.filterMap fun vertex => match vertex with
     | .requirement key => some key
     | _ => none
@@ -536,6 +640,9 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         let entry := rest.foldl (fun best next =>
           if (compare (distance next) (distance best)).then (compare next best) == .lt then next else best) key
         rawCycles := rawCycles.push (canonical component.toArray, entry)
+  for members in citationCycles do
+    for key in members do
+      openModels := openModels.insert key
   let mut seenModels : Std.HashSet RealizationKey := {}
   let mut seenRelations : Std.HashSet TranslationKey := {}
   let mut seenActions : Std.HashSet Action := {}
@@ -605,7 +712,8 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       candidateDeps := candidateDeps.push (key, vertex)
     for edge in index.uses[key]?.getD #[] do
       if unresolved index site edge || edge.citationChecks.any (·.status != .complete) then
-        unresolvedUses := unresolvedUses.push (useJson index edge (if full then walk.path vertex else #[]) (full := full))
+        unresolvedUses := unresolvedUses.push (useJson index edge (if full then walk.path vertex else #[])
+          (full := full) (cycles := citationCycleIndex) (blocksRoot? := blocksRoot? edge))
         openModels := openModels.insert edge.source
         for check in edge.citationChecks do
           for outKey in check.outstanding do
@@ -632,6 +740,19 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
           if let some topo := index.topology[tr]? then
             for ep in topo.source ++ topo.target do
               openModels := openModels.insert ep
+  for edge in manifest.frontier.uses do
+    if seenModels.contains edge.source then continue
+    let some (edge, target) := walk.policyCitation? edge | continue
+    let path := if full then
+        (walk.path (.realization target)).push {
+          source := .realization target, target := .realization edge.source, edgePurpose := `policy }
+      else #[]
+    unresolvedUses := unresolvedUses.push (useJson index edge path (full := full)
+      (cycles := citationCycleIndex) (blocksRoot? := blocksRoot? edge))
+    openModels := openModels.insert target
+    for check in edge.citationChecks do
+      for key in check.outstanding do
+        openModels := openModels.insert key
   let isSettledVertex : Vertex → Bool
     | .realization r =>
       r.node != rootRow.label && !openModels.contains r && isSettledAncestor index site r
@@ -640,9 +761,15 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         match req.subject.realization? with
         | some r => r.node != rootRow.label && !openModels.contains r && isSettledAncestor index site r
         | none => true
-  let cycles := rawCycles.map fun (reqs, entry) =>
+  let distance (vertex : Vertex) := (walk.visits[vertex]?.map (·.distance)).getD walk.vertices.size
+  let cycles := rawCycles.map (fun (reqs, entry) =>
     Json.mkObj [("requirements", toJson reqs),
-      ("path", pathJson (walk.path (.requirement entry)) full isSettledVertex)]
+      ("path", pathJson (walk.path (.requirement entry)) full isSettledVertex)]) ++
+    citationCycles.map fun members =>
+      let entry := members.foldl (init := members[0]!) fun best key =>
+        if distance (.realization key) < distance (.realization best) then key else best
+      Json.mkObj [("requirements", Json.arr #[]), ("realizations", toJson members),
+        ("path", pathJson (walk.path (.realization entry)) full isSettledVertex)]
   let nextActions := rawActions.map fun (action, vertex, owner?) =>
     actionJson action (walk.path vertex) owner? (full := full) (isSettled := isSettledVertex)
   let mut dependencies := #[]
