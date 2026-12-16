@@ -180,14 +180,16 @@ private def unavailablePreviewHtml (lookupKey : String) : String :=
   previewMessageHtml "error" "Preview unavailable"
     s!"The preview of {lookupKey} could not be loaded. Refresh the page, or rebuild the site if this persists."
 
-/-- What every preview surface needs to render typed previews: the host bridge and the
-page's one Cast render state. -/
+/-- Share the page bridge and cache Cast renderers for one fixed portal target.
+Surfaces without a portal share the page's default renderers. -/
 structure TypedPreviews where
   bridge : HostBridge
   castStateRef : RuntimeRef (Option CastRenderState)
+  portalTarget? : Option Element
 
-def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews :=
-  return { bridge, castStateRef := ← RuntimeRef.new none }
+def TypedPreviews.create (bridge : HostBridge) (portalTarget? : Option Element := none) :
+    DomM TypedPreviews :=
+  return { bridge, castStateRef := ← RuntimeRef.new none, portalTarget? }
 
 /-- Show the preview of a manifest key through `display`, which receives the content and the
 entry's title (empty when unknown). Every preview surface uses this one choice:
@@ -206,7 +208,7 @@ def TypedPreviews.resolve
     (panelKey : String := "main")
     (showBodyless : Bool := true)
     (onCommitted : DomM Unit := pure ()) : DomM Unit := do
-  let { bridge, castStateRef } := previews
+  let { bridge, castStateRef, portalTarget? } := previews
   let showHtml (html title : String) : DomM Unit := do
     if ← isCurrent then
       display (.inr (if html.isEmpty then unavailablePreviewHtml lookupKey else html)) title
@@ -231,25 +233,26 @@ def TypedPreviews.resolve
         if !(← jsIsPresent entry) then
           return ← fallback
         let title := Informal.BrowserString.trim (← jsStringField entry "title")
-        let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
-          if ← isCurrent then
-            display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
+        let render (view : CastRenderState → Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
+          if !(← isCurrent) then return ()
+          let mathFn ← resolveMathComponent bridge
+          let node := do
+            let cast ← CastRenderState.getOrCreate castStateRef mathFn portalTarget?
+            view cast
+          display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
         match ← decodeDeclPopupItems? entry with
         | .error () => return ← showHtml "" title
         | .ok (some items) =>
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadDeclRows loadChunk isCurrent items fun
-              | some rows => do render (renderDeclList castStateRef rows (← resolveMathComponent bridge) panelKey)
+              | some rows => render fun cast => renderDeclList cast rows panelKey
               | none => showHtml "" title
         | .ok none => pure ()
         if let some loc ← decodeTypedBody? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadBody loadChunk isCurrent loc fun
-              | some blocks => do
-                let mathFn ← resolveMathComponent bridge
-                render do
-                  let cast ← CastRenderState.getOrCreate castStateRef mathFn
-                  VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
+              | some blocks => render fun cast =>
+                VersoCast.Renderer.renderBlocks cast.styles blocks { chrome := .bare } cast.renderers
               | none => showHtml "" title
         fallback)
       (onRejected := fun _ => do

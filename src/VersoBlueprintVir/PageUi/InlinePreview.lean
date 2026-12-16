@@ -42,6 +42,16 @@ private def getOrCreateInlinePanel (id roleClass : String) : DomM Element := do
   | none =>
     createPreviewPanel id roleClass "" "Close inline preview" "hover" "anchored" none true
 
+/-- A stable sibling of the scrolling body, reused when the page UI remounts. -/
+private def inlinePreviews (bridge : HostBridge) (panel : Element) : DomM TypedPreviews := do
+  let layer ← match ← querySel panel ":scope > .bp_preview_panel_portal" with
+    | some existing => pure existing
+    | none =>
+      let layer ← createEl (← Document.current) "div" "bp_preview_panel_portal"
+      let _ ← panel.appendChild layer
+      pure layer
+  TypedPreviews.create bridge (some layer)
+
 private def setInlinePreviewHost (panel trigger : @& Element) : DomM Unit := do
   for (selector, kind) in hostPolicies do
     if (← closestEl trigger selector).isSome then
@@ -66,7 +76,6 @@ private def isPanelHoverOrFocus (panel : @& Element) : DomM Bool := do
   matchesSel panel ":focus-within"
 
 private structure InlineCtx where
-  bridge : HostBridge
   stateRef : RuntimeRef InlinePopupState
   activeTriggerRef : RuntimeRef (Option Element)
   childActiveTriggerRef : RuntimeRef (Option Element)
@@ -74,7 +83,8 @@ private structure InlineCtx where
   childHideTimerRef : RuntimeRef (Option Timeout)
   mainSurfaceRef : RuntimeRef (Option PreviewSurface)
   childSurfaceRef : RuntimeRef (Option PreviewSurface)
-  typed : TypedPreviews
+  main : TypedPreviews
+  child : TypedPreviews
 
 private def InlineCtx.hideChild (ctx : InlineCtx) : DomM Unit := do
   cancelTimerRef ctx.childHideTimerRef
@@ -143,7 +153,21 @@ private def applyBindingHighlight (panel : @& Element) (binding : String) (activ
       else
         cl.remove (← jsStr "binding-hl")
 
+private def isHiddenDismissalTransfer (previous : @& Element) : DomM Bool := do
+  if !(← previous.isConnected) then return true
+  return (← closestEl previous ".bp_inline_preview_panel[hidden]").isSome
+
 private def bindPanelTokenHover (scope : DomScope) (panel : Element) : DomM Unit := do
+  -- Hiding an overlapping child panel under a stationary pointer can fire a
+  -- synthetic mouseover on an uncovered Cast token (detached relatedTarget in
+  -- Chromium, hidden panel ancestor in Firefox). Filter only that transfer so
+  -- real pointer re-entry still opens the tooltip.
+  scope.on panel "mouseover" (capture := true) fun ev => do
+    if let some target ← ev.targetOption then
+      if (← closestEl target "[data-verso-token-index]").isSome then
+        if let some previous ← eventRelatedTarget? ev then
+          if ← isHiddenDismissalTransfer previous then
+            ev.stopPropagation
   scope.on panel "mouseover" fun ev => do
     if let some target ← ev.targetOption then
       if let some tok ← closestEl target ".hl.lean .token[data-binding]" then
@@ -160,7 +184,7 @@ private def InlineCtx.showChildForKey (ctx : InlineCtx) (childSurface : PreviewS
     if !titleOverride.isEmpty then return titleOverride
     let rawTitle ← getAttrTrimmed trigger "data-bp-preview-title"
     return if rawTitle.isEmpty then key else rawTitle
-  ctx.typed.resolve lookupKey isCurrent (panelKey := "child") fun content _ => do
+  ctx.child.resolve lookupKey isCurrent (panelKey := "child") fun content _ => do
     ctx.stateRef.modify InlinePopupState.commitChildShow
     cancelTimerRef ctx.mainHideTimerRef
     cancelTimerRef ctx.childHideTimerRef
@@ -184,7 +208,7 @@ private def InlineCtx.showChildFromTrigger (ctx : InlineCtx) (trigger : Element)
   if label.isEmpty then
     ctx.hideChild
     return ()
-  match ctx.bridge.resolveLabel? with
+  match ctx.child.bridge.resolveLabel? with
   | none => ctx.hideChild
   | some resolveLabel =>
     let prom ← resolveLabel.call (← jsStr label) (toAny (← js%{}))
@@ -219,7 +243,7 @@ private def InlineCtx.showMainFromTrigger (ctx : InlineCtx) (trigger : Element) 
     return ()
   ctx.cancelMainHide
   let isCurrent ← mainSurface.beginRequest
-  ctx.typed.resolve lookupKey isCurrent (panelKey := "main") fun content _ => do
+  ctx.main.resolve lookupKey isCurrent (panelKey := "main") fun content _ => do
     cancelTimerRef ctx.mainHideTimerRef
     ctx.hideChild
     ctx.stateRef.modify fun s => s.commitMainShow key
@@ -233,8 +257,7 @@ private def InlineCtx.handleTriggerEnter (ctx : InlineCtx) (ev : Event) : DomM U
   -- Hiding a panel under a stationary pointer can fire mouseover on the
   -- trigger underneath it. A real re-entry comes from a visible element.
   if let some previous ← eventRelatedTarget? ev then
-    if (← MouseEvent.fromEvent ev).isSome &&
-        (← closestEl previous ".bp_inline_preview_panel[hidden]").isSome then return ()
+    if (← MouseEvent.fromEvent ev).isSome && (← isHiddenDismissalTransfer previous) then return ()
   if ← ctx.triggerInsidePanels trigger then
     ctx.cancelChildHide
     ctx.showChildFromTrigger trigger
@@ -297,8 +320,12 @@ def mountInlinePreview
   setAttr body "data-bp-inline-preview-bound" "1"
   let bridge := typed.bridge
 
+  let mainPanelEl ← getOrCreateInlinePanel "bp-inline-preview-panel" "bp_inline_preview_panel"
+  let childPanelEl ← getOrCreateInlinePanel
+    "bp-inline-preview-child-panel"
+    "bp_inline_preview_panel bp_inline_preview_panel_child"
+
   let ctx : InlineCtx := {
-    bridge
     stateRef := ← RuntimeRef.new ({} : InlinePopupState)
     activeTriggerRef := ← RuntimeRef.new none
     childActiveTriggerRef := ← RuntimeRef.new none
@@ -306,13 +333,9 @@ def mountInlinePreview
     childHideTimerRef := ← RuntimeRef.new none
     mainSurfaceRef := ← RuntimeRef.new none
     childSurfaceRef := ← RuntimeRef.new none
-    typed
+    main := ← inlinePreviews bridge mainPanelEl
+    child := ← inlinePreviews bridge childPanelEl
   }
-
-  let mainPanelEl ← getOrCreateInlinePanel "bp-inline-preview-panel" "bp_inline_preview_panel"
-  let childPanelEl ← getOrCreateInlinePanel
-    "bp-inline-preview-child-panel"
-    "bp_inline_preview_panel bp_inline_preview_panel_child"
 
   let scope ← DomScope.create
   let some mainSurface ← createPreviewSurface bridge tracker registry scope mainPanelEl
@@ -340,7 +363,7 @@ def mountInlinePreview
       -- Cast's document listener runs after ours. Leave it the first Escape
       -- while either inline panel owns a tooltip, including pointer hovers.
       for surface in [childSurface, mainSurface] do
-        if (← querySel surface.panel "[data-verso-hover-popover]").isSome then return ()
+        if (← querySel surface.panel "[data-verso-hover-popover], [data-verso-hover-anchor]").isSome then return ()
       if ← childSurface.isOpen then ctx.hideChild else ctx.hideMain
 
   scope.on mainSurface.panel "mouseenter" fun _ => ctx.cancelMainHide
@@ -362,6 +385,8 @@ def mountInlinePreview
     try
       ctx.hideMain
     finally
+      ctx.main.castStateRef.set none
+      ctx.child.castStateRef.set none
       scope.dispose
 
   return some { dispose }

@@ -255,11 +255,9 @@ def findRecord? (chunk : ManualDeclChunk) (recordKey : String) : Option ManualDe
 into a `<ul class="bp_code_hover_list bp_external_decl_list">` React tree with one hoisted
 VersoCast stylesheet and zero HTML string splicing. -/
 def renderDeclList
-    (castStateRef : RuntimeRef (Option CastRenderState))
+    (cast : CastRenderState)
     (rows : Array LoadedDeclRow)
-    (mathFn : @& Js.Any)
     (panelKey : String := "main") : ReactM Node := do
-  let cast ← CastRenderState.getOrCreate castStateRef mathFn
   let mut items : Array Node := #[]
   for h : idx in [:rows.size] do
     let key := s!"row:{idx}"
