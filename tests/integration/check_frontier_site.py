@@ -47,16 +47,15 @@ def vertex_realization(vertex: dict) -> dict:
     return vertex["requirement"]["key"]["subject"]["realization"]["key"]
 
 
-def check_action_endpoints(cli, output: Path) -> None:
-    """A path ends where the action was found: one of its recorded anchors or, for
-    creation, its exact target. An empty path means the root itself holds the action."""
+def check_creation_endpoints(cli, output: Path) -> None:
+    """This fixture only requests creation. A path reaches an anchor or the exact
+    target, possibly through a requirement on it. An empty path starts there."""
     manifest = json.loads((output / "html-multi" / "-verso-data" / "blueprint-manifest.json").read_text())
     places = {}
     for row in manifest["frontier"]["actions"]:
-        keys = list(row["anchors"])
-        if "createTarget" in row["action"]:
-            keys.append(row["action"]["createTarget"]["target"])
-        places[json.dumps(row["action"], sort_keys=True)] = keys
+        keys = places.setdefault(json.dumps(row["action"], sort_keys=True), [])
+        keys.extend(row["anchors"])
+        keys.append(row["action"]["createTarget"]["target"])
     for label in [row["label"] for row in cli("query", "labels")["labels"]]:
         for item in cli("query", "frontier", label, "--full")["nextActions"]:
             keys = places[json.dumps(item["action"], sort_keys=True)]
@@ -89,7 +88,7 @@ def check_policies_on(output: Path) -> None:
         (target("requested", "proof"), True, False), (target("requested", "statement"), True, False)]
     # The policy owns the requested proof of `checked`, so its statement's citation holds it.
     assert ready["checked"] == [(target("checked", "proof"), False, False)]
-    check_action_endpoints(cli, output)
+    check_creation_endpoints(cli, output)
 
     # `anchor` cites the formalized statement of `checked`. The pending citation to `open`
     # gates only the proof of `checked`: it stays on the authored route but does not block `anchor`.
@@ -149,7 +148,7 @@ def check_policies_off(output: Path) -> None:
         "requested": [(target("requested", "proof"), True, False)],
         "checked": [(target("checked", "proof"), True, False)],
     }, backlog
-    check_action_endpoints(cli, output)
+    check_creation_endpoints(cli, output)
 
 
 def generate(output: Path, *args: str) -> None:

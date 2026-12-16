@@ -6,8 +6,53 @@ Author: Emilio J. Gallego Arias
 
 import VersoBlueprint.Vbp.Status
 
+namespace VersoBlueprint.Vbp.Navigation
+
+open Lean Informal.Frontier Informal.Realizations Informal.Validation
+
+inductive Vertex where
+  | realization (key : RealizationKey)
+  | requirement (key : RequirementKey)
+  deriving Inhabited, BEq, Hashable, ToJson
+
+private def Vertex.realization? : Vertex → Option RealizationKey
+  | .realization key => some key
+  | .requirement key => key.subject.realization?
+
+/-- A walk includes policy and relation steps in addition to authored use edges. -/
+inductive Purpose where
+  | citation
+  | validation
+  | policy
+  | relation
+  deriving Inhabited, BEq, ToJson
+
+structure PathStep where
+  source : Vertex
+  target : Vertex
+  edgePurpose : Purpose
+  deriving Inhabited, ToJson
+
+/-- A captured action and one shortest navigation path to it. An empty path
+means the action is anchored at the selected realization itself. -/
+structure ActionPath where
+  action : Action
+  path : Array PathStep
+
+/-- The semantic endpoint through which this path reached a review. A
+prerequisite may reach the check directly, without visiting either endpoint.
+An anchor explains navigation and does not assign the review to a node. -/
+def ActionPath.reviewAnchor? (route : ActionPath) : Option RealizationKey := do
+  let .reviewCorrespondence .. := route.action | none
+  let step ← route.path.back?
+  guard (step.edgePurpose == .relation)
+  step.source.realization?
+
+end VersoBlueprint.Vbp.Navigation
+
 namespace VersoBlueprint.Vbp.Internal
 
+open Navigation
 open Lean Informal.Frontier Informal.Realizations Informal.Validation
 open Informal.RealizationDisplay (Link)
 
@@ -31,9 +76,9 @@ private structure FrontierIndex where
   policySources : Std.HashMap RealizationKey (Array TranslationKey)
   /-- Citation checks by the exact policy target whose creation they gate. -/
   checksByTarget : Std.HashMap RealizationKey (Array TargetCheck)
-  /-- Actions by anchor and, for creation, also by exact target. -/
-  actionsByAnchor : Std.HashMap RealizationKey (Array Action)
-  actions : Std.HashSet Action
+  /-- Creation is indexed by its anchors and target. Native work and reviews
+  are indexed by their exact requirement. -/
+  actionsAt : Std.HashMap Vertex (Array Action)
   nodesWithDiagnostics : NameSet
 
 private def groupBy {κ α : Type} [BEq κ] [Hashable κ] (rows : Array (κ × α)) :
@@ -71,32 +116,18 @@ private def FrontierIndex.build (manifest : ManifestFile) : FrontierIndex := Id.
       else #[])).map fun _ => canonical
     checksByTarget := groupBy (data.uses.flatMap fun edge => edge.citationChecks.map fun check =>
       (check.target, { source := edge.source, visible := edge.defaultVisible, check }))
-    actionsByAnchor := groupBy (data.actions.flatMap fun row => match row.action with
-      | .finishNative _ => #[]
-      | .createTarget target => (canonical (row.anchors.push target)).map (·, row.action)
-      | _ => row.anchors.map (·, row.action))
-    actions := data.actions.foldl (fun out row => out.insert row.action) {}
+    actionsAt := groupBy (data.actions.flatMap fun row => match row.action with
+      | .createTarget target =>
+        (canonical (row.anchors.push target)).map fun key => (Vertex.realization key, row.action)
+      | .finishNative req | .reviewCorrespondence _ req => #[(Vertex.requirement req, row.action)])
     nodesWithDiagnostics := data.sourceDiagnostics.foldl (init := {}) fun out entry =>
       if entry.node.isAnonymous then out else out.insert entry.node }
 
-private inductive Vertex where
-  | realization (key : RealizationKey)
-  | requirement (key : RequirementKey)
-  deriving Inhabited, BEq, Hashable, ToJson
-
-private def Vertex.realization? : Vertex → Option RealizationKey
-  | .realization key => some key
-  | .requirement key => key.subject.realization?
-
-private structure PathStep where
-  source : Vertex
-  target : Vertex
-  edgePurpose : Name
-  deriving Inhabited, ToJson
-
-private def useNeighbors (edge : UseEdge) : Array (Vertex × Name) :=
+private def useNeighbors (edge : UseEdge) : Array (Vertex × Purpose) :=
   let targets := edge.resolutionOutcome.requirements
-  let purpose := if edge.edgePurpose == .citation then `citation else `validation
+  let purpose : Purpose := match edge.edgePurpose with
+    | .citation => .citation
+    | .validation => .validation
   let realizations (keys : Array RealizationKey) := keys.map (Vertex.realization ·, purpose)
   if edge.edgePurpose == .validation && !targets.isEmpty then
     let covered := targets.foldl (init := ({} : Std.HashSet RealizationKey)) fun out key =>
@@ -105,7 +136,7 @@ private def useNeighbors (edge : UseEdge) : Array (Vertex × Name) :=
   else
     realizations edge.selectedTargets
 
-private def FrontierIndex.neighbors (index : FrontierIndex) (vertex : Vertex) : Array (Vertex × Name) :=
+private def FrontierIndex.neighbors (index : FrontierIndex) (vertex : Vertex) : Array (Vertex × Purpose) :=
   match vertex with
   | .realization key =>
     let edges := index.uses[key]?.getD #[]
@@ -113,14 +144,14 @@ private def FrontierIndex.neighbors (index : FrontierIndex) (vertex : Vertex) : 
     let outstanding := edges.flatMap fun edge =>
       if edge.edgePurpose == .citation then
         (canonical (edge.citationChecks.flatMap (·.outstanding))).filterMap fun target =>
-          if index.known.contains target then some (Vertex.realization target, `policy) else none
+          if index.known.contains target then some (Vertex.realization target, Purpose.policy) else none
       else #[]
-    let validations := (index.requirementKeys[key]?.getD #[]).map (Vertex.requirement ·, `validation)
+    let validations := (index.requirementKeys[key]?.getD #[]).map (Vertex.requirement ·, Purpose.validation)
     -- Visit the authored destinations first so a directly selected role keeps its citation step.
     uses ++ outstanding ++ validations
   | .requirement key =>
     let prerequisites := (index.requirements[key]?.map (·.prerequisites)).getD #[]
-    prerequisites.map (Vertex.requirement ·, `validation)
+    prerequisites.map (Vertex.requirement ·, Purpose.validation)
 
 /-- Blocking successors of a policy target: the exact destination roles its
 pending citation checks wait on. Requirements block only through their own
@@ -169,7 +200,7 @@ private def cycleIndex (cycles : Array (Array RealizationKey)) : Std.HashMap Rea
 
 private structure Visit where
   distance : Nat := 0
-  predecessor : Option (Vertex × Name) := none
+  predecessor : Option (Vertex × Purpose) := none
 
 private structure Walk where
   vertices : Array Vertex
@@ -196,17 +227,17 @@ private def FrontierIndex.walk (index : FrontierIndex) (roots : Array Realizatio
             (visits[Vertex.realization row.source]?).any (·.distance ≤ depth) then #[]
         else row.check.outstanding
       for target in canonical gated do
-        if index.known.contains target then neighbors := neighbors.push (.realization target, `policy)
+        if index.known.contains target then neighbors := neighbors.push (.realization target, Purpose.policy)
       for relation in index.incidences[key]?.getD #[] do
         if traversedRelationRequirements.contains relation then continue
         traversedRelationRequirements := traversedRelationRequirements.insert relation
         neighbors := neighbors ++ (index.relationRequirements[relation]?.getD #[]).map
-          (Vertex.requirement ·, `relation)
+          (Vertex.requirement ·, Purpose.relation)
       for relation in index.policySources[key]?.getD #[] do
         if traversedPolicies.contains relation then continue
         traversedPolicies := traversedPolicies.insert relation
         let some row := index.topology[relation]? | continue
-        neighbors := neighbors ++ row.target.map (Vertex.realization ·, `policy)
+        neighbors := neighbors ++ row.target.map (Vertex.realization ·, Purpose.policy)
     let distance := (visits[current]?.map (·.distance)).getD 0 + 1
     for (next, purpose) in neighbors do
       unless visits.contains next do
@@ -235,6 +266,29 @@ private def Walk.path (walk : Walk) (vertex : Vertex) : Array PathStep := Id.run
     steps := steps.push { source := previous, target := cursor, edgePurpose }
     cursor := previous
   return steps.reverse
+
+/-- A prerequisite can name a requested proof before the proof exists.
+Include creation anchored at its subject without traversing unrelated uses or
+other checks on that subject. -/
+private def FrontierIndex.actionsFor (index : FrontierIndex) (vertex : Vertex) : Array Action := Id.run do
+  let direct := index.actionsAt[vertex]?.getD #[]
+  let .requirement req := vertex | return direct
+  let some key := req.subject.realization? | return direct
+  let some creation := index.actionsAt[Vertex.realization key]? | return direct
+  return direct ++ creation
+
+/-- Use the same witnesses for Lean callers and the CLI. Creation may be
+reachable from multiple anchors. A review is reached through the relation or
+as a prerequisite, never by stopping early at one of its endpoints. -/
+private def Walk.actionPaths (walk : Walk) (index : FrontierIndex) : Array ActionPath := Id.run do
+  let mut seen : Std.HashSet Action := {}
+  let mut found := #[]
+  for vertex in walk.vertices do
+    for action in index.actionsFor vertex do
+      unless seen.contains action do
+        seen := seen.insert action
+        found := found.push { action, path := walk.path vertex }
+  return found
 
 private def compactRoleRef (key : RealizationKey) : Json :=
   Json.arr #[toJson key.origin, toJson key.format, toJson key.role]
@@ -296,13 +350,14 @@ private def pathJson (steps : Array PathStep) (full : Bool)
     (isSettled : Vertex → Bool := fun _ => false) : Json :=
   if full then toJson steps else compactPathJson steps isSettled
 
-private def actionJson (action : Action) (path : Array PathStep)
-    (owner : Option Name := none) (full : Bool := false)
+private def actionJson (route : ActionPath) (full : Bool := false)
     (isSettled : Vertex → Bool := fun _ => false) : Json :=
+  let { action, path } := route
   let (kind, label) := match action with
     | .createTarget target => ("create-target", some target.node)
     | .finishNative req => ("finish-native", req.subject.realization?.map RealizationKey.node)
-    | .reviewCorrespondence .. => ("review-correspondence", owner)
+    | .reviewCorrespondence .. =>
+      ("review-correspondence", route.reviewAnchor?.map RealizationKey.node)
   Json.mkObj [("kind", toJson kind), ("label", label.map nameJson |>.getD .null),
     ("action", toJson action), ("path", pathJson path full isSettled)]
 
@@ -645,8 +700,16 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       openModels := openModels.insert key
   let mut seenModels : Std.HashSet RealizationKey := {}
   let mut seenRelations : Std.HashSet TranslationKey := {}
-  let mut seenActions : Std.HashSet Action := {}
-  let mut rawActions : Array (Action × Vertex × Option Name) := #[]
+  let routes := walk.actionPaths index
+  for route in routes do
+    match route.action with
+    | .createTarget target => openModels := openModels.insert target
+    | .finishNative req =>
+      if let some r := req.subject.realization? then openModels := openModels.insert r
+    | .reviewCorrespondence tr _ =>
+      if let some topo := index.topology[tr]? then
+        for ep in topo.source ++ topo.target do
+          openModels := openModels.insert ep
   let mut relations : Array Json := #[]
   let mut omittedCompletedRelations : Nat := 0
   let mut unresolvedUses := #[]
@@ -685,26 +748,9 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
             (seenRelations, relations.push (offSiteRelationJson topo false), omittedCompletedRelations, openModels)
   for vertex in walk.vertices do
     if let .requirement req := vertex then
-      let action := Action.finishNative req
-      if index.actions.contains action && !seenActions.contains action then
-        seenActions := seenActions.insert action
-        rawActions := rawActions.push (action, vertex, none)
-        if let some r := req.subject.realization? then
-          openModels := openModels.insert r
       if let some tr := req.subject.translation? then
-        let (sr, rels, om, omModels) := recordRelation tr seenRelations relations omittedCompletedRelations openModels
-        seenRelations := sr
-        relations := rels
-        omittedCompletedRelations := om
-        openModels := omModels
-        let reviewAction := Action.reviewCorrespondence tr req
-        if index.actions.contains reviewAction && !seenActions.contains reviewAction then
-          seenActions := seenActions.insert reviewAction
-          let owner? := (index.topology[tr]?).bind (·.source[0]?.map (·.node))
-          rawActions := rawActions.push (reviewAction, vertex, owner?)
-          if let some topo := index.topology[tr]? then
-            for ep in topo.source ++ topo.target do
-              openModels := openModels.insert ep
+        (seenRelations, relations, omittedCompletedRelations, openModels) :=
+          recordRelation tr seenRelations relations omittedCompletedRelations openModels
     let some key := vertex.realization? | continue
     if seenModels.contains key then continue
     seenModels := seenModels.insert key
@@ -724,28 +770,13 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       relations := rels
       omittedCompletedRelations := om
       openModels := omModels
-    for action in index.actionsByAnchor[key]?.getD #[] do
-      openModels := openModels.insert key
-      unless seenActions.contains action do
-        seenActions := seenActions.insert action
-        rawActions := rawActions.push (action, vertex, some key.node)
-        match action with
-        | .createTarget target => openModels := openModels.insert target
-        | .finishNative req =>
-          if let some r := req.subject.realization? then
-            openModels := openModels.insert r
-        | .reviewCorrespondence tr req =>
-          if let some r := req.subject.realization? then
-            openModels := openModels.insert r
-          if let some topo := index.topology[tr]? then
-            for ep in topo.source ++ topo.target do
-              openModels := openModels.insert ep
+    if index.actionsAt.contains (.realization key) then openModels := openModels.insert key
   for edge in manifest.frontier.uses do
     if seenModels.contains edge.source then continue
     let some (edge, target) := walk.policyCitation? edge | continue
     let path := if full then
         (walk.path (.realization target)).push {
-          source := .realization target, target := .realization edge.source, edgePurpose := `policy }
+          source := .realization target, target := .realization edge.source, edgePurpose := .policy }
       else #[]
     unresolvedUses := unresolvedUses.push (useJson index edge path (full := full)
       (cycles := citationCycleIndex) (blocksRoot? := blocksRoot? edge))
@@ -770,8 +801,7 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
         if distance (.realization key) < distance (.realization best) then key else best
       Json.mkObj [("requirements", Json.arr #[]), ("realizations", toJson members),
         ("path", pathJson (walk.path (.realization entry)) full isSettledVertex)]
-  let nextActions := rawActions.map fun (action, vertex, owner?) =>
-    actionJson action (walk.path vertex) owner? (full := full) (isSettled := isSettledVertex)
+  let nextActions := routes.map (actionJson · (full := full) (isSettled := isSettledVertex))
   let mut dependencies := #[]
   let mut omittedCompletedAncestors : Nat := 0
   for (key, vertex) in candidateDeps do
@@ -821,3 +851,30 @@ def frontierJson (manifest : ManifestFile) (rootRow : NodeRow)
       ("nextActions", toJson nextActions.size)])]
 
 end VersoBlueprint.Vbp.Internal
+
+namespace VersoBlueprint.Vbp.Navigation
+
+open Internal Informal.Frontier Informal.Realizations
+
+/-- A read-only query over one site. Reuse it for multiple goals. -/
+structure Query where
+  private mk ::
+  private index : FrontierIndex
+
+def prepare (manifest : ManifestFile) : Query := ⟨FrontierIndex.build manifest⟩
+
+/-- Direct default-visible uses of this exact key, including unresolved ones.
+Retains the authored selector, selected targets, diagnostics and citation checks.
+An absent key is distinct from a known key without uses. -/
+def Query.directUses? (query : Query) (root : RealizationKey) : Option (Array UseEdge) := do
+  guard (query.index.known.contains root)
+  return query.index.uses[root]?.getD #[]
+
+/-- One path per action reachable from this exact key, or none for an absent
+key. A known key with no actions may still have failed checks. Paths can include
+citations and do not imply that work is required or approved for dispatch. -/
+def Query.reachableActions? (query : Query) (root : RealizationKey) : Option (Array ActionPath) := do
+  guard (query.index.known.contains root)
+  return (query.index.walk #[root]).actionPaths query.index
+
+end VersoBlueprint.Vbp.Navigation
