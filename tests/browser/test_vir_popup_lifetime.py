@@ -273,6 +273,23 @@ def test_dispose_unmounts_open_surface(page, external_surface):
     expect(external_surface.locator(".bp_preview_panel_body")).to_be_empty()
 
 
+def test_remounted_panel_closes_only_its_current_surface(page, external_surface):
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+        const {panel} = surface;
+        surface.setBehavior({mode: 'pinned'});
+        disposePageUi();
+        await api.mountPageUi();
+        const next = api.createPreviewSurface({panel, onHide: () => panel.dataset.closed = 'yes'});
+        next.show('Current', 'Second owner');
+    }""")
+    external_surface.locator(".bp_preview_panel_close").click()
+    expect(external_surface).to_be_hidden()
+    assert external_surface.get_attribute("data-closed") == "yes"
+    assert external_surface.get_attribute("data-hidden-by-user") is None
+
+
 def test_superseded_react_commit_skips_hydration(page, external_surface):
     """Select another key after root.render but before React runs its ref."""
     def show():

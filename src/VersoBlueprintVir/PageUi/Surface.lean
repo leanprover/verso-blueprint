@@ -174,8 +174,7 @@ def setPreviewHeaderLink (label? : Option Element)
     removeAttr label "href"
     setHidden label true
 
-def configureCloseButton (closeBtn? : Option Element)
-    (onClose : DomM Unit) (behavior : PanelBehavior) : DomM Unit := do
+private def configureCloseButton (closeBtn? : Option Element) (behavior : PanelBehavior) : DomM Unit := do
   let some btn := closeBtn? | return ()
   let pinned := behavior.isPinned
   setHidden btn (!pinned)
@@ -185,14 +184,6 @@ def configureCloseButton (closeBtn? : Option Element)
     else setStyleProp style "display" "none"
     htmlBtn.setTabIndex (if pinned then (0 : Float) else (-1 : Float))
   setAttr btn "aria-hidden" (if pinned then "false" else "true")
-  if !pinned then return ()
-  if (← getAttr btn "data-bp-bound") == "1" then return ()
-  setAttr btn "data-bp-bound" "1"
-  let listener ← EventListener.ofLean fun ev => do
-    ev.preventDefault
-    ev.stopPropagation
-    onClose
-  EventTarget.addEventListener btn (← js#"click") listener
 
 /-- Registry of surface dismiss callbacks so `hidePreviewSurfaces` cancels even hidden pending popups. -/
 abbrev DismissRegistry := RuntimeRef (Array (Element × DomM Unit))
@@ -302,7 +293,7 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
   s.behaviorRef.set normalized
   setAttr s.panel "data-bp-preview-mode" normalized.mode
   setAttr s.panel "data-bp-preview-placement" normalized.placement
-  configureCloseButton s.closeButton? s.onClose normalized
+  configureCloseButton s.closeButton? normalized
   return normalized
 
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
@@ -413,7 +404,7 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
 hides it and then runs `onHide`; `hidePreviewSurfaces` closes it the same way. -/
 def createPreviewSurface
     (bridge : HostBridge) (tracker : PlacementTracker) (registry : DismissRegistry)
-    (panel : Element)
+    (scope : DomScope) (panel : Element)
     (titleSelector : String := ".bp_preview_panel_title")
     (headerLabelSelector : String := "")
     (bodySelector : String := ".bp_preview_panel_body")
@@ -456,6 +447,13 @@ def createPreviewSurface
   }
   surfaceRef.set (some surf)
   let _ ← surf.setBehavior initialBehavior
+  -- A shell may outlive its controller. Release its close handler with the owner.
+  if let some btn := closeButton? then
+    scope.on btn "click" fun ev => do
+      unless (← behaviorRef.get).isPinned do return ()
+      ev.preventDefault
+      ev.stopPropagation
+      dismissAction
   registerSurfaceDismisser registry panel dismissAction
   return some surf
 
@@ -488,7 +486,7 @@ def createExternalSurface
   let renderBody? : Option (Js.Function3 Element Js.Any Js.Any Unit) ← jsFnField? opts "renderBody"
   let onHide? : Option (Js.Function1 Js.Any Unit) ← jsFnField? opts "onHide"
   let jsSurf ← Js.Object.empty
-  let some s ← createPreviewSurface bridge tracker registry panel
+  let some s ← createPreviewSurface bridge tracker registry scope panel
       (defaultBehavior := defaultBehavior) (placementOpts := placementOpts) (boundary? := boundary?)
       (onHide := if let some fn := onHide? then fn.callVoid (toAny jsSurf) else pure ())
     | return ← jsNull

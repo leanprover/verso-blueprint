@@ -163,7 +163,7 @@ def bindTemplatePreviewRoot
     surfaceRef := ← RuntimeRef.new none
   }
 
-  let some surface ← createPreviewSurface bridge tracker registry panel
+  let some surface ← createPreviewSurface bridge tracker registry scope panel
       (defaultBehavior := defaultBehavior)
       (onClose? := some ctx.hidePanel)
     | return false

@@ -323,18 +323,18 @@ def mountInlinePreview
     "bp-inline-preview-child-panel"
     "bp_inline_preview_panel bp_inline_preview_panel_child"
 
-  let some mainSurface ← createPreviewSurface bridge tracker registry mainPanelEl
+  let scope ← DomScope.create
+  let some mainSurface ← createPreviewSurface bridge tracker registry scope mainPanelEl
       (defaultBehavior := {})
       (onClose? := some ctx.hideMain)
     | return none
-  let some childSurface ← createPreviewSurface bridge tracker registry childPanelEl
+  let some childSurface ← createPreviewSurface bridge tracker registry scope childPanelEl
       (defaultBehavior := {})
       (onClose? := some ctx.hideChild)
     | return none
   ctx.mainSurfaceRef.set (some mainSurface)
   ctx.childSurfaceRef.set (some childSurface)
 
-  let scope ← DomScope.create
   scope.on doc "mouseover" ctx.handleTriggerEnter
   scope.on doc "focusin" ctx.handleTriggerEnter
   scope.on doc "mouseout" ctx.handleTriggerLeave

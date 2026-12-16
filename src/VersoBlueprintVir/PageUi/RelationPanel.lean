@@ -317,7 +317,7 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
   ctx.typed.bridge.hydrate.callVoid panel (toAny hydrateOpts)
 
-  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry panel
+  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry ctx.viewScope panel
       (titleSelector := ".bp_relation_preview_title")
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
