@@ -52,8 +52,13 @@ the [Rust/Rocq analysis fixture](../../tests/RosettaDocsMain.lean), the
 ## Contract and use cases
 
 `lspCode` and Blueprint foreign code blocks (`rust`, `rocq`, `c`, `isabelle`,
-`foreign`) analyze authored snippets. `lspRef` queries a written symbol in that
-context's composed scope using a profile-supplied language wrapper.
+`foreign`) analyze authored snippets; when `rosetta.live` and `Elab.inServer`
+are enabled with a registered live profile, both also project live diagnostics,
+hovers, and semantic tokens onto the editor buffer (Blueprint foreign blocks
+validate their declared language against `profile.languageId` via `checkProfile?`
+before client startup, cache lookup, or prefix recording). `lspRef` queries a
+written symbol in that context's composed scope using a profile-supplied
+language wrapper.
 `Block.lspSource` (`VersoRosetta.pendingSourceExcerpt` / `Rosetta.SourceTarget`)
 captures existing-workspace or external-library declaration excerpts
 (`SourceSnapshot`) into `Bundle.excerpts` and replays them with sanitized
@@ -100,10 +105,12 @@ avoids inherited workspace-relative lockfile paths when VBP is itself a path
 dependency. Update both packages together and regenerate saved analysis after a
 schema or request-identity change.
 
-Core `VersoBlueprint` imports `Rosetta.Document` and `VersoRosetta` (pure data
-and rendering), never `Rosetta.Client`, `RosettaProverProfiles`, or `Lake`.
-Live analysis lives in the optional `VersoBlueprintRosettaAnalysis` library
-(`VersoBlueprint.Rosetta.Analysis`).
+Core `VersoBlueprint` imports `Rosetta.Document` and `VersoRosetta` (offline
+replay, rendering, and opt-in editor live projection through `VersoRosetta.Live`
+when a caller registers a live profile under `Elab.inServer = true` and
+`rosetta.live = true`), never `Rosetta.Client`, `RosettaProverProfiles`, or
+`Lake`. Out-of-band batch bundle analysis lives in the optional
+`VersoBlueprintRosettaAnalysis` library (`VersoBlueprint.Rosetta.Analysis`).
 
 For API signatures and migration details, use the standalone
 [API guide](https://github.com/ejgallego/rosetta/blob/main/doc/API.md),
