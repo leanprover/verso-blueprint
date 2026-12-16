@@ -1,4 +1,4 @@
-import { loadGraphs } from "../../src/VersoBlueprint/blueprint-graph-core.mjs";
+import { getGraphData } from "../../src/VersoBlueprint/blueprint-graph-core.mjs";
 import type {
   BlueprintGraphNodeVisual,
   BlueprintManifestFile,
@@ -175,7 +175,8 @@ if (frontierAction && "createTarget" in frontierAction) {
   const invalidDestinationRole = frontierAction.createTarget.policyDestination.role;
   void [frontierRelStanding, role, invalidDestinationRole];
 }
-for (const graph of await loadGraphs()) {
+const graph = getGraphData(document);
+if (graph) {
   const schemaVersion: 12 = graph.schemaVersion;
   const legends: ("full" | "group")[] = graph.legends.map((legend) => legend.kind);
   const tooltip: string | null | undefined = graph.nodes[0]?.visual.tooltip;

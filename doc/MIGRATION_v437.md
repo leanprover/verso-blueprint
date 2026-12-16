@@ -205,6 +205,13 @@ Projects with custom styles or popup scripts should also check these changes.
   `.bp_code_status_symbol`, with a `bp_code_link_status_*` class and its
   meaning as the tooltip, instead of a word such as `contains sorry`.
 
+### Graph data for custom clients
+
+For the project graph, use Lean's `Informal.PreviewManifest.File.toGraphModel`.
+The bundled browser runtime reads each rendered graph from its own block.
+The private helpers `loadGraphs`, `loadManifestGraphs` and `graphsFromManifest`
+have been removed. Rebuild and deploy the page and its runtime together.
+
 ## Realization binding v4
 
 The v4 realization model changes every review binding from

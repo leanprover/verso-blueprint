@@ -1,24 +1,6 @@
 /** Internal checks for generated data used by the browser runtime. */
 
 /**
- * JSON loader for graph data.
- *
- * @callback BlueprintFetchJson
- * @param {string} url URL to load.
- * @param {Record<string, unknown>} [options] The resolved load options.
- * @returns {unknown | Promise<unknown>} Parsed JSON data or a promise for it.
- */
-
-/**
- * Common options accepted by the generated-data loaders.
- *
- * @typedef {Object} BlueprintDataApiOptions
- * @property {string} [dataBaseUrl] Base URL used to resolve files under `-verso-data/`.
- * @property {BlueprintFetchJson} [fetchJson] Per-API JSON loader override.
- * @property {RequestInit} [fetchOptions] Options forwarded to `fetch` when no custom loader is supplied.
- */
-
-/**
  * Source file/range for a Blueprint manifest entry.
  *
  * Lines and characters use LSP zero-based UTF-16 coordinates.
