@@ -1,7 +1,7 @@
 name: Backport Discipline
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
@@ -19,11 +19,12 @@ jobs:
     name: Paired Backport
     runs-on: ubuntu-latest
     steps:
+      # Evaluate the PR metadata with the base branch's checker and policy.
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
       - name: Enforce paired backport policy
         env:
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 ./scripts/check_backport_pr.py
