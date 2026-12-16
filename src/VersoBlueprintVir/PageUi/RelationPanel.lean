@@ -241,10 +241,8 @@ private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM 
 
 private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) :
     DomM Unit := do
-  if row.current then return ()
-  let token ← ctx.stateRef.modifyGet fun s =>
-    let (next, t) := s.beginRowActivation row.index
-    (t, next)
+  if row.current || !(← ctx.stateRef.get).isOpen then return ()
+  let isCurrent ← v.surface.beginRequest
   for other in v.rows do
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
   let noHydrateOpts ← js%{
@@ -254,7 +252,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
-  v.surface.replace row.title (.inr initialHtml) (some row.element) (updateSource := true)
+  v.surface.replace row.title (.inr initialHtml) (some row.element)
     (some (toAny noHydrateOpts))
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
@@ -263,7 +261,6 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   if row.previewKey.isEmpty then
     ctx.fitHeight v
     return ()
-  let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
   ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
     (onCommitted := ctx.fitHeight v)
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content

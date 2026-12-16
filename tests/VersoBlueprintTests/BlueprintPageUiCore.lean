@@ -254,23 +254,18 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
 /-- info: true -/
 #guard_msgs in
 #eval
-  -- Inline popup async cancellation & hideMain cancelling both main and child pending loads.
-  let s0 : InlinePopupState := {}
-  let (s1, tok1) := s0.beginMainShow
-  let (s2, tok2) := s1.beginMainShow
-  let (s3, okStale) := s2.commitMainShow tok1 "old" "" {} false
-  let (s4, okFresh) := s3.commitMainShow tok2 "fresh" "relation" (PanelBehavior.make "hover" "anchored") false
-  let (s5, childTok) := s4.beginChildShow
-  let s6 := s5.hideMain
-  let (_, okChildAfterHide) := s6.commitChildShow childTok
-  let (_, okMainAfterHide) := s6.commitMainShow tok2 "fresh" "" {} false
-  !okStale && okFresh && s4.mainOpen && s4.activePreviewKey == "fresh" &&
-  !s6.mainOpen && !s6.childOpen && !okChildAfterHide && !okMainAfterHide
+  -- A new main preview or closing its parent dismisses the child.
+  let s := ({} : InlinePopupState).commitMainShow "first" |>.commitChildShow
+  let next := s.commitMainShow "second"
+  let closed := s.hideMain
+  s.mainOpen && s.childOpen && next.mainOpen && !next.childOpen &&
+    next.activePreviewKey == "second" && !closed.mainOpen && !closed.childOpen &&
+    closed.activePreviewKey.isEmpty
 
 /-- info: true -/
 #guard_msgs in
 #eval
-  -- Hover hide timer generation invalidation and ignoreNextPanelExit one-shot consumption.
+  -- Hover hide timer generation invalidation.
   let s0 : InlinePopupState := { mainOpen := true, behavior := PanelBehavior.make "hover" "anchored" }
   let (s1, gen?) := s0.scheduleMainHide
   let okCancel :=
@@ -288,32 +283,25 @@ private def hasToken (cls : Option String) (tok : String) : Bool :=
   let sPin : InlinePopupState := { mainOpen := true, behavior := PanelBehavior.make "pinned" "anchored" }
   let (sPinAfter, pinGen?) := sPin.scheduleMainHide
   let okPinnedImmediate := pinGen?.isNone && !sPinAfter.mainOpen
-  let sUpd : InlinePopupState := { mainOpen := true, updatingPanel := true, ignoreNextPanelExit := true }
-  let (_, ig1) := sUpd.handleMainPanelLeave false false false
-  let (sDoneUpd, ig2) := sUpd.finishPanelUpdate.handleMainPanelLeave false false false
-  let (_, ig3) := sDoneUpd.handleMainPanelLeave false false false
-  okCancel && okPinnedImmediate && ig1 && ig2 && !ig3
+  let (parent, gen?) := s0.scheduleMainHide
+  let child := parent.commitChildShow
+  let okChild :=
+    match gen? with
+    | some gen => !(child.fireMainHide gen).2 && child.mainOpen && child.childOpen
+    | none => false
+  okCancel && okPinnedImmediate && okChild
 
 /-- info: true -/
 #guard_msgs in
 #eval
-  -- Relation popup: hover open -> click pins without closing -> second click closes;
-  -- closing even while already hidden cancels pending async row fetches.
+  -- Pinning a hovered relation popup cancels a scheduled hide. A second click closes it.
   let r0 : RelationPopupState := { configuredMode := "hover" }
-  let (r1, opened1) := r0.openPopup false
-  let (r2, rowTok1) := r1.beginRowActivation 0
-  let (r3, isOpenAfterClick1, newlyOpened1) := r2.handleChipClick
-  let (r4, isOpenAfterClick2, _) := r3.handleChipClick
-  let okClickFlow :=
-    opened1 && r1.effectiveMode == "hover" &&
-    r2.shouldRenderRow rowTok1 &&
-    isOpenAfterClick1 && !newlyOpened1 && r3.pinned && r3.effectiveMode == "pinned" &&
-    !isOpenAfterClick2 && !r4.isOpen && !r4.shouldRenderRow rowTok1
-  -- Hidden popup with pending row activation still cancels on closePopup.
-  let (rHiddenPending, pendingTok) := r0.beginRowActivation 2
-  let (rAfterClose, wasOpen) := rHiddenPending.closePopup
-  let okHiddenCancel :=
-    !wasOpen && rAfterClose.requestToken > pendingTok && !rAfterClose.shouldRenderRow pendingTok
-  okClickFlow && okHiddenCancel
+  let (r1, opened) := r0.openPopup false
+  let (r2, gen?) := r1.scheduleHide false
+  let (r3, pinned, newlyOpened) := r2.handleChipClick
+  let (r4, stillOpen, _) := r3.handleChipClick
+  opened && r1.effectiveMode == "hover" && pinned && !newlyOpened &&
+    r3.effectiveMode == "pinned" && !stillOpen && !r4.isOpen &&
+    (gen?.any fun gen => !(r3.fireHide gen).2)
 
 end Verso.VersoBlueprintTests.BlueprintPageUiCore

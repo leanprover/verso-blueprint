@@ -13,9 +13,8 @@ public section
 /-!
 Pure state machines for Blueprint's inline preview popups and relation popups.
 
-Every async-load cancellation token, hover hide-timer generation, pin/hover mode
-transition, and child-popup lifecycle rule lives here with zero DOM or VIR
-dependencies so all races are natively unit-tested in `lake test`.
+Hover timers, pinning and nested popup transitions are independent of the DOM.
+Each browser surface owns the lifetime of its content requests.
 -/
 
 namespace VersoBlueprint.Runtime.PopupState
@@ -59,16 +58,11 @@ structure InlinePopupState where
   mainOpen : Bool := false
   childOpen : Bool := false
   behavior : PanelBehavior := {}
-  hostKind : String := ""
   activePreviewKey : String := ""
-  showRequestToken : Nat := 0
-  childShowRequestToken : Nat := 0
   hideGeneration : Nat := 0
   childHideGeneration : Nat := 0
   hidePending : Bool := false
   childHidePending : Bool := false
-  updatingPanel : Bool := false
-  ignoreNextPanelExit : Bool := false
 deriving Repr, BEq, Inhabited
 
 def InlinePopupState.cancelMainHide (s : InlinePopupState) : InlinePopupState :=
@@ -78,67 +72,17 @@ def InlinePopupState.cancelChildHide (s : InlinePopupState) : InlinePopupState :
   { s with childHideGeneration := s.childHideGeneration + 1, childHidePending := false }
 
 def InlinePopupState.hideChild (s : InlinePopupState) : InlinePopupState :=
-  let s := s.cancelChildHide
-  { s with
-    childOpen := false
-    childShowRequestToken := s.childShowRequestToken + 1 }
+  { s.cancelChildHide with childOpen := false }
 
-/-- Hide the main inline popup and unconditionally cancel both main and child pending async loads. -/
+/-- Closing the main popup also closes its child. -/
 def InlinePopupState.hideMain (s : InlinePopupState) : InlinePopupState :=
-  let s := s.cancelMainHide.hideChild
-  { s with
-    mainOpen := false
-    showRequestToken := s.showRequestToken + 1
-    behavior := {}
-    hostKind := ""
-    activePreviewKey := ""
-    updatingPanel := false
-    ignoreNextPanelExit := false }
+  { s.cancelMainHide.hideChild with mainOpen := false, behavior := {}, activePreviewKey := "" }
 
-/-- Begin an async preview load for the main inline popup. Returns `(nextState, requestToken)`. -/
-def InlinePopupState.beginMainShow (s : InlinePopupState) : InlinePopupState × Nat :=
-  let token := s.showRequestToken + 1
-  ({ s with showRequestToken := token }, token)
+def InlinePopupState.commitMainShow (s : InlinePopupState) (previewKey : String) : InlinePopupState :=
+  { s.cancelMainHide.hideChild with mainOpen := true, activePreviewKey := previewKey, behavior := {} }
 
-def InlinePopupState.isMainRequestCurrent (s : InlinePopupState) (token : Nat) : Bool :=
-  s.showRequestToken == token
-
-/-- Commit a resolved main-popup load if its token is still current. -/
-def InlinePopupState.commitMainShow (s : InlinePopupState) (token : Nat)
-    (previewKey hostKind : String) (behavior : PanelBehavior) (inPanel : Bool) :
-    InlinePopupState × Bool :=
-  if s.showRequestToken != token then
-    (s, false)
-  else
-    let s := s.cancelMainHide
-    let s := if inPanel then s else s.hideChild
-    let s := { s with
-      mainOpen := true
-      activePreviewKey := previewKey
-      hostKind
-      behavior
-      updatingPanel := inPanel
-      ignoreNextPanelExit := if inPanel then true else s.ignoreNextPanelExit }
-    (s, true)
-
-def InlinePopupState.finishPanelUpdate (s : InlinePopupState) : InlinePopupState :=
-  { s with updatingPanel := false }
-
-/-- Begin an async preview load for the child inline popup. Returns `(nextState, requestToken)`. -/
-def InlinePopupState.beginChildShow (s : InlinePopupState) : InlinePopupState × Nat :=
-  let token := s.childShowRequestToken + 1
-  ({ s with childShowRequestToken := token }, token)
-
-def InlinePopupState.isChildRequestCurrent (s : InlinePopupState) (token : Nat) : Bool :=
-  s.childShowRequestToken == token
-
-def InlinePopupState.commitChildShow (s : InlinePopupState) (token : Nat) :
-    InlinePopupState × Bool :=
-  if s.childShowRequestToken != token then
-    (s, false)
-  else
-    let s := s.cancelMainHide.cancelChildHide
-    ({ s with childOpen := true }, true)
+def InlinePopupState.commitChildShow (s : InlinePopupState) : InlinePopupState :=
+  { s.cancelMainHide.cancelChildHide with childOpen := true }
 
 /-- Schedule a delayed hide for the main popup when in hover mode; returns `some gen` to pass to the timer,
 or `none` if the popup should close immediately (non-hover mode). -/
@@ -174,27 +118,13 @@ def InlinePopupState.shouldIgnoreMainTriggerLeave (s : InlinePopupState)
   childHoveredOrFocused ||
   panelHoveredOrFocused
 
-/-- Check whether a main-panel leave event should be ignored, consuming `ignoreNextPanelExit` if set. -/
-def InlinePopupState.handleMainPanelLeave (s : InlinePopupState)
-    (childHoveredOrFocused pointerWithin panelHoveredOrFocused : Bool) : InlinePopupState × Bool :=
-  if s.updatingPanel then
-    (s, true)
-  else if s.ignoreNextPanelExit then
-    ({ s with ignoreNextPanelExit := false }, true)
-  else if childHoveredOrFocused || pointerWithin || panelHoveredOrFocused then
-    (s, true)
-  else
-    (s, false)
-
 /-- Pure state for a single relation popup (`uses`, `used by`, or `group`). -/
 structure RelationPopupState where
   configuredMode : String := "pinned"
   isOpen : Bool := false
   pinned : Bool := false
-  requestToken : Nat := 0
   hideGeneration : Nat := 0
   hidePending : Bool := false
-  activeRowIndex : Option Nat := none
 deriving Repr, BEq, Inhabited
 
 def RelationPopupState.effectiveMode (s : RelationPopupState) : String :=
@@ -213,15 +143,9 @@ def RelationPopupState.openPopup (s : RelationPopupState) (pin : Bool) :
   else
     ({ s with isOpen := true }, true)
 
-/-- Close a relation popup. Always bumps `requestToken` (even if already hidden) so any in-flight
-preview fetch for this popup is cancelled. Returns `(nextState, wasOpen)`. -/
+/-- Close a relation popup. Returns `(nextState, wasOpen)`. -/
 def RelationPopupState.closePopup (s : RelationPopupState) : RelationPopupState × Bool :=
-  let wasOpen := s.isOpen
-  let s := s.cancelHide
-  ({ s with
-    isOpen := false
-    pinned := false
-    requestToken := s.requestToken + 1 }, wasOpen)
+  ({ s.cancelHide with isOpen := false, pinned := false }, s.isOpen)
 
 /-- Handle a click on the relation chip: toggles closed when already open and pinned, otherwise opens pinned. -/
 def RelationPopupState.handleChipClick (s : RelationPopupState) :
@@ -232,15 +156,6 @@ def RelationPopupState.handleChipClick (s : RelationPopupState) :
   else
     let (s, newlyOpened) := s.openPopup true
     (s, true, newlyOpened)
-
-/-- Begin an async preview fetch for a row. Returns `(nextState, token)`. -/
-def RelationPopupState.beginRowActivation (s : RelationPopupState) (rowIndex : Nat) :
-    RelationPopupState × Nat :=
-  let token := s.requestToken + 1
-  ({ s with requestToken := token, activeRowIndex := some rowIndex }, token)
-
-def RelationPopupState.shouldRenderRow (s : RelationPopupState) (token : Nat) : Bool :=
-  s.isOpen && s.requestToken == token
 
 /-- Schedule a delayed hide if unpinned and pointer left the popup. Returns `some gen` when a timer should be armed. -/
 def RelationPopupState.scheduleHide (s : RelationPopupState) (withinPopup : Bool) :

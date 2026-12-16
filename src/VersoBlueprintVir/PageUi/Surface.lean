@@ -308,8 +308,9 @@ def PreviewSurface.setBehavior (s : PreviewSurface) (next : PanelBehavior) : Dom
 private def PreviewSurface.supersede (s : PreviewSurface) : DomM Nat :=
   s.requestRef.modifyGet fun n => (n + 1, n + 1)
 
-/-- Start a request for this panel's content. The returned check stays true until the
-content is next replaced or dismissed. -/
+/-- Start a selection before its first lookup. Keep the same check through any
+loading message, resolution, and React commit. Only a newer selection, a synchronous
+show, or dismissal invalidates it. -/
 def PreviewSurface.beginRequest (s : PreviewSurface) : DomM (DomM Bool) := do
   let token ← s.supersede
   return (do return (← s.requestRef.get) == token)
@@ -346,11 +347,8 @@ def PreviewSurface.hideContent (s : PreviewSurface) : DomM Unit := do
   s.setSource none
   s.tracker.untrack s.panel
 
-def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element)
-    (behavior? : Option PanelBehavior := none) : DomM Unit := do
-  let behavior ← match behavior? with
-    | some b => pure b
-    | none => s.behaviorRef.get
+def PreviewSurface.position (s : PreviewSurface) (anchor? : Option Element) : DomM Unit := do
+  let behavior ← s.behaviorRef.get
   match anchor? with
   | some anchor =>
     if behavior.isAnchored then
@@ -366,39 +364,33 @@ private def PreviewSurface.renderContent (s : PreviewSurface) (content : Preview
 
 /-- Fill the panel with `fill` under `heading`, then open it at `anchor?`. -/
 private def PreviewSurface.present (s : PreviewSurface)
-    (heading headingHref headingTitle : String) (source? anchor? : Option Element)
-    (behavior? : Option PanelBehavior) (fill : DomM Unit) : DomM Unit := do
-  let behavior ← match behavior? with
-    | some b => s.setBehavior b
-    | none => s.behaviorRef.get
+    (heading headingHref headingTitle : String) (anchor? : Option Element)
+    (fill : DomM Unit) : DomM Unit := do
   s.setHeading heading headingHref headingTitle
-  s.setSource (source? <|> anchor?)
+  s.setSource anchor?
   fill
   setHidden s.panel false
-  s.position anchor? (some behavior)
+  s.position anchor?
 
-/-- Open the panel on `content` under `heading`, positioned at `anchor?`. -/
-def PreviewSurface.show (s : PreviewSurface)
-    (heading : String)
-    (content : PreviewContent)
-    (anchor? : Option Element)
-    (source? : Option Element := none)
-    (behavior? : Option PanelBehavior := none)
-    (renderOpts? : Option Js.Any := none) : DomM Unit := do
-  let _ ← s.supersede
-  s.present heading "" "" source? anchor? behavior? (s.renderContent content renderOpts?)
+/-- Present the result of the current request without invalidating its React commit. -/
+def PreviewSurface.showResolved (s : PreviewSurface) (heading : String)
+    (content : PreviewContent) (anchor? : Option Element)
+    (headingHref headingTitle : String := "") : DomM Unit :=
+  s.present heading headingHref headingTitle anchor? (s.renderContent content none)
 
-/-- Replace the open panel's heading and content in place. -/
-def PreviewSurface.replace (s : PreviewSurface)
-    (heading : String)
-    (content : PreviewContent)
-    (source? : Option Element := none)
-    (updateSource : Bool := false)
-    (renderOpts? : Option Js.Any := none) : DomM Unit := do
+/-- Show a synchronous fragment in place of any pending preview. -/
+def PreviewSurface.showHtml (s : PreviewSurface) (heading html : String)
+    (anchor? : Option Element) : DomM Unit := do
   let _ ← s.supersede
+  s.showResolved heading (.inr html) anchor?
+
+/-- Update the current request in place. A relation row supplies its source when
+selected, then retains that chrome when the loading message gives way to content. -/
+def PreviewSurface.replace (s : PreviewSurface) (heading : String) (content : PreviewContent)
+    (source? : Option Element := none) (renderOpts? : Option Js.Any := none) : DomM Unit := do
   s.setHeading heading
-  if updateSource then
-    s.setSource source?
+  if let some source := source? then
+    s.setSource (some source)
   s.renderContent content renderOpts?
   setHidden s.panel false
 
@@ -414,7 +406,7 @@ def PreviewSurface.showPreview (s : PreviewSurface) (resolve : PreviewResolver) 
     (headingHref headingTitle : String := "") (onShown : DomM Unit := pure ()) : DomM Unit := do
   let isCurrent ← s.beginRequest
   resolve key isCurrent fun content _ => do
-    s.present heading headingHref headingTitle none anchor? none (s.renderContent content none)
+    s.showResolved heading content anchor? headingHref headingTitle
     onShown
 
 /-- Wrap the `.bp_preview_panel` shell `panel` in a surface. Closing it runs `onClose?`, or
@@ -523,14 +515,14 @@ def createExternalSurface
     match renderBody? with
     | some render =>
       let _ ← s.supersede
-      s.present heading "" "" none anchor? none do
+      s.present heading "" "" anchor? do
         unmountReactRoot s.reactRootRef
         render.callVoid s.body content (toAny jsSurf)
     | none =>
       let html ← match ← Js.cast? (target := Js.String) content with
         | some h => JsValue.toString h
         | none => pure ""
-      s.show heading (.inr html) anchor?
+      s.showHtml heading html anchor?
 
   let showPreview (content : Js.Any) : DomM Unit := do
     let key ← jsStringField content "previewKey"

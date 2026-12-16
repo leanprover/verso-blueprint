@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import serve_site
-from support import hold_preview_response
+from support import blueprint_render_api_script, hold_preview_response
 from test_vir_client import external_markup_manifest
 
 
@@ -164,6 +164,60 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         page.mouse.move(1, 1)
         declaration_trigger.hover()
         expect(main).to_be_visible()
+
+
+@pytest.mark.parametrize("kind", ["inline", "template", "relation"])
+def test_dismiss_pending_panel(page, server, kind):
+    """Dismiss a panel while its first selection is loading, even if still hidden."""
+    path = "Blueprint-Summary" if kind == "template" else "Inline-Hover-Previews"
+    page.goto(f"{server}/{path}/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    if kind == "template":
+        trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
+        panels = page.locator(".bp_summary_preview_panel")
+    elif kind == "relation":
+        trigger = page.locator('.bp_wrapper[title="nested_outer"] .bp_extra_slot_uses .bp_relation_chip').first
+        panels = page.locator(".bp_relation_panel")
+    else:
+        trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first
+        panels = page.locator("#bp-inline-preview-panel")
+
+    def select():
+        trigger.dispatch_event("click" if kind == "relation" else "mouseover")
+
+    with hold_preview_response(page, "/bodies/", select):
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document);"))
+        if kind == "relation":
+            # Row listeners live until page disposal. Late focus must not reopen a closed panel.
+            panels.locator(".bp_relation_item:not(.bp_relation_item_current)").first.dispatch_event("focusin")
+    if kind == "relation":
+        expect(panels.locator(".bp_relation_preview_body")).to_be_empty()
+    expect(panels.filter(visible=True)).to_have_count(0)
+    # A fresh selection of the same key must still work after cancellation.
+    select()
+    expect(panels.filter(visible=True).first).to_contain_text(
+        "Outer theorem refers to" if kind == "inline" else "Nested inner preview definition."
+    )
+
+
+def test_dismissing_parent_cancels_pending_child(page, server):
+    page.goto(f"{server}/Inline-Hover-Previews/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.dispatch_event("mouseover")
+    main = page.locator("#bp-inline-preview-panel")
+    nested = main.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"]').first
+    # Request a fragment so the child waits on a different resource than its parent.
+    def select_child():
+        nested.evaluate("""el => {
+            el.dataset.bpPreviewKey = 'typed_native_only--statement';
+            el.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        }""")
+
+    with hold_preview_response(page, "/blueprint-html-cache.json", select_child):
+        expect(main).to_contain_text("Outer theorem refers to")
+        page.keyboard.press("Escape")
+    expect(main).to_be_hidden()
+    expect(page.locator("#bp-inline-preview-child-panel")).to_be_hidden()
 
 
 @pytest.fixture
