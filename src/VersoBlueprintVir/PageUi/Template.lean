@@ -52,7 +52,6 @@ private structure TemplateCtx where
   allowHtmlCache : Bool
   templates : Array (String × String)
   activeTriggerRef : RuntimeRef (Option Element)
-  reqTokenRef : RuntimeRef Nat
   hideTimerRef : RuntimeRef (Option Timeout)
   hideGenRef : RuntimeRef Nat
   surfaceRef : RuntimeRef (Option PreviewSurface)
@@ -65,7 +64,6 @@ private def TemplateCtx.cancelHide (ctx : TemplateCtx) : DomM Unit := do
 
 private def TemplateCtx.hidePanel (ctx : TemplateCtx) : DomM Unit := do
   ctx.cancelHide
-  ctx.reqTokenRef.modify (· + 1)
   ctx.activeTriggerRef.set none
   if let some surf ← ctx.surfaceRef.get then
     surf.hideContent
@@ -94,20 +92,19 @@ private def TemplateCtx.showTrigger (ctx : TemplateCtx) (trigger : Element) : Do
   let fallbackTitle ←
     if !hasTitleAttr then pure key
     else getAttrTrimmed trigger ctx.titleAttr
-  let token ← ctx.reqTokenRef.modifyGet fun t => (t + 1, t + 1)
   if !ctx.allowHtmlCache then
     match lookupTemplate ctx.templates key with
     | some html =>
       if html.isEmpty then return ← ctx.hidePanel
       ctx.activeTriggerRef.set (some trigger)
-      surface.show fallbackTitle (.inr html) (some trigger) (some trigger)
+      surface.showHtml fallbackTitle html (some trigger)
     | none => ctx.hidePanel
     return ()
   let lookupKey ← getAttrTrimmed trigger "data-bp-preview-key"
-  let isCurrent : DomM Bool := return (← ctx.reqTokenRef.get) == token
+  let isCurrent ← surface.beginRequest
   ctx.typed.resolve lookupKey isCurrent (panelKey := "template") fun content title => do
     ctx.activeTriggerRef.set (some trigger)
-    surface.show (if title.isEmpty then fallbackTitle else title) content (some trigger) (some trigger)
+    surface.showResolved (if title.isEmpty then fallbackTitle else title) content (some trigger)
 
 private def TemplateCtx.resolveTrigger (ctx : TemplateCtx) (ev : @& Event) :
     DomM (Option Element) := do
@@ -161,13 +158,12 @@ def bindTemplatePreviewRoot
   let ctx : TemplateCtx := {
     typed, panel, triggerSelector, keyAttr, titleAttr, allowHtmlCache, templates
     activeTriggerRef := ← RuntimeRef.new none
-    reqTokenRef := ← RuntimeRef.new 0
     hideTimerRef := ← RuntimeRef.new none
     hideGenRef := ← RuntimeRef.new 0
     surfaceRef := ← RuntimeRef.new none
   }
 
-  let some surface ← createPreviewSurface bridge tracker registry panel
+  let some surface ← createPreviewSurface bridge tracker registry scope panel
       (defaultBehavior := defaultBehavior)
       (onClose? := some ctx.hidePanel)
     | return false
@@ -185,7 +181,14 @@ def bindTemplatePreviewRoot
   scope.on panel "focusin" fun _ => ctx.cancelHide
   scope.on panel "mouseleave" ctx.handlePanelLeave
   scope.on panel "focusout" ctx.handlePanelLeave
-  scope.addDisposer ctx.hidePanel
+  -- The descriptor survives a page remount, but this controller owns its panel.
+  scope.addDisposer do
+    try
+      ctx.hidePanel
+    finally
+      panel.remove
+      removeAttr root "data-bp-template-preview-vir-bound"
+      removeAttr root "data-bp-template-preview-bound"
 
   setAttr root "data-bp-template-preview-vir-bound" "1"
   setAttr root "data-bp-template-preview-bound" "1"

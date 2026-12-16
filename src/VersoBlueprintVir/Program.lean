@@ -194,16 +194,8 @@ public def VersoBlueprint.PageUi.mountPage
   let placeFn ← VersoBlueprint.Vir.PageUi.domFn3 fun panelVal anchorVal optsVal => do
     let some panel ← Lean.Vir.Browser.Element.fromAny panelVal
       | return ← VersoBlueprint.Vir.PageUi.jsNull
-    let (vertical, margin, offset, boundary?) ←
-      if ← VersoBlueprint.Vir.PageUi.jsIsPresent optsVal then
-        let sideStr ← VersoBlueprint.Vir.PageUi.jsStringField optsVal "side"
-        let margin := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "margin").getD (12 : Float)
-        let offset := (← VersoBlueprint.Vir.PageUi.jsFloatField? optsVal "offset").getD (8 : Float)
-        let boundary? ← VersoBlueprint.Vir.PageUi.jsElementField? optsVal "boundary"
-        pure (sideStr != "beside", margin, offset, boundary?)
-      else
-        pure (true, (12 : Float), (8 : Float), none)
-    match ← ctrl.tracker.placeAnchoredPanel panel anchorVal { vertical, margin, offset } boundary? with
+    let (opts, boundary?) ← VersoBlueprint.Vir.PageUi.readPlacementOptions optsVal
+    match ← ctrl.tracker.placeAnchoredPanel panel anchorVal opts boundary? with
     | none => return ← VersoBlueprint.Vir.PageUi.jsNull
     | some placed =>
       let resObj ← js%{

@@ -110,8 +110,8 @@ private def readRelationEntries (wrap : @& Element) :
     DomM (Array RelationRow) := do
   let some script ← querySel wrap ":scope > script.bp-relation-entries"
     | return #[]
+  -- The descriptor outlives the panel and supplies its rows again on remount.
   let raw ← getTextTrimmed script
-  script.remove
   if raw.isEmpty then return #[]
   let parsed ← try Js.JSON.parse (← jsStr raw) catch _ => return #[]
   let some arr ← jsAsArray? parsed | return #[]
@@ -241,10 +241,8 @@ private def RelationCtx.fitHeight (ctx : RelationCtx) (v : RelationView) : DomM 
 
 private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row : RelationRow) :
     DomM Unit := do
-  if row.current then return ()
-  let token ← ctx.stateRef.modifyGet fun s =>
-    let (next, t) := s.beginRowActivation row.index
-    (t, next)
+  if row.current || !(← ctx.stateRef.get).isOpen then return ()
+  let isCurrent ← v.surface.beginRequest
   for other in v.rows do
     toggleClass other.element "bp_relation_item_active" (other.index == row.index)
   let noHydrateOpts ← js%{
@@ -254,7 +252,7 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   let initialHtml :=
     if !row.previewKey.isEmpty then ctx.loadingHtml
     else previewMessageHtml "error" "Preview unavailable" "This block has no rendered preview."
-  v.surface.replace row.title (.inr initialHtml) (some row.element) (updateSource := true)
+  v.surface.replace row.title (.inr initialHtml) (some row.element)
     (some (toAny noHydrateOpts))
   if let some previewLabel ← querySel v.panel ".bp_relation_preview_label" then
     if let some rowLink ← querySel row.element ":scope > a.bp_relation_target" then
@@ -263,7 +261,6 @@ private def RelationCtx.activateRow (ctx : RelationCtx) (v : RelationView) (row 
   if row.previewKey.isEmpty then
     ctx.fitHeight v
     return ()
-  let isCurrent : DomM Bool := return (← ctx.stateRef.get).shouldRenderRow token
   ctx.typed.resolve row.previewKey isCurrent (panelKey := "relation")
     (onCommitted := ctx.fitHeight v)
     fun content title => v.surface.replace (if title.isEmpty then row.title else title) content
@@ -320,7 +317,7 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   let hydrateOpts ← js%{ "renderMath" := ← JsValue.ofBool false }
   ctx.typed.bridge.hydrate.callVoid panel (toAny hydrateOpts)
 
-  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry panel
+  let some surface ← createPreviewSurface ctx.typed.bridge ctx.tracker ctx.registry ctx.viewScope panel
       (titleSelector := ".bp_relation_preview_title")
       (headerLabelSelector := ".bp_relation_preview_label")
       (bodySelector := ".bp_relation_preview_body")
@@ -334,8 +331,13 @@ private def RelationCtx.buildView (ctx : RelationCtx) : DomM (Option RelationVie
   }
   for row in rows do
     if !row.current then
-      ctx.viewScope.on row.element "mouseenter" fun _ => ctx.activateRow view row
-      ctx.viewScope.on row.element "focusin" fun _ => ctx.activateRow view row
+      -- Fitting the first preview above its chip can move another row under a
+      -- stationary pointer and fire mouseenter. Only actual motion selects it.
+      let selectRow : DomM Unit := do
+        unless ← matchesSel row.element ".bp_relation_item_active" do
+          ctx.activateRow view row
+      ctx.viewScope.on row.element "mousemove" fun _ => selectRow
+      ctx.viewScope.on row.element "focusin" fun _ => selectRow
   ctx.viewScope.on panel "mouseenter" fun _ => ctx.cancelHide
   if ctx.configuredMode == "hover" then
     ctx.viewScope.on panel "mouseleave" ctx.scheduleHide

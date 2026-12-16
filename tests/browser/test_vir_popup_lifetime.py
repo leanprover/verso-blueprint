@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from conftest import serve_site
-from support import hold_preview_response
+from support import blueprint_render_api_script, hold_preview_response
 from test_vir_client import external_markup_manifest
 
 
@@ -166,26 +166,100 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         expect(main).to_be_visible()
 
 
+def preview_panel(page, server, kind):
+    path = {
+        "template": "Blueprint-Summary",
+        "relation": "Preview-Relationships",
+        "inline": "Inline-Hover-Previews",
+    }[kind]
+    page.goto(f"{server}/{path}/")
+    if kind == "template":
+        trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
+        panels = page.locator(".bp_summary_preview_panel")
+        expected = "Nested inner preview definition."
+    elif kind == "relation":
+        trigger = page.locator(
+            '.bp_wrapper[title="prepared_resource_multiple"] .bp_extra_slot_uses .bp_relation_chip'
+        ).first
+        panels = page.locator(".bp_relation_panel")
+        expected = "Available prepared resource body."
+    else:
+        trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first
+        panels = page.locator("#bp-inline-preview-panel")
+        expected = "Outer theorem refers to"
+
+    def select():
+        trigger.dispatch_event("click" if kind == "relation" else "mouseover")
+
+    return panels, select, expected
+
+
+@pytest.mark.parametrize("kind", ["inline", "template", "relation"])
+def test_dismiss_pending_panel(page, server, kind):
+    """Dismiss a panel while its first selection is loading, even if still hidden."""
+    panels, select, expected = preview_panel(page, server, kind)
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    with hold_preview_response(page, "/bodies/", select):
+        page.evaluate(blueprint_render_api_script("api.hidePreviewSurfaces(document);"))
+        if kind == "relation":
+            # Row listeners live until page disposal. Late focus must not reopen a closed panel.
+            panels.locator('[data-bp-preview-header-label="prepared_resource_blank"]').dispatch_event("focusin")
+    if kind == "relation":
+        expect(panels.locator(".bp_relation_preview_body")).to_be_empty()
+    expect(panels.filter(visible=True)).to_have_count(0)
+    # A fresh selection of the same key must still work after cancellation.
+    select()
+    expect(panels.filter(visible=True).first).to_contain_text(expected)
+
+
+@pytest.mark.parametrize("kind", ["template", "relation"])
+def test_preview_rebinds_after_page_disposal(page, server, kind):
+    panels, select, expected = preview_panel(page, server, kind)
+    for _ in range(2):
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+        select()
+        if kind == "relation":
+            expect(panels.locator(".bp_relation_item")).to_have_count(2)
+        expect(panels.filter(visible=True)).to_contain_text(expected)
+        page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
+        expect(panels).to_have_count(0)
+
+
+def test_dismissing_parent_cancels_pending_child(page, server):
+    page.goto(f"{server}/Inline-Hover-Previews/")
+    page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+    page.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_outer--statement"]').first.dispatch_event("mouseover")
+    main = page.locator("#bp-inline-preview-panel")
+    nested = main.locator('.bp_inline_preview_ref[data-bp-preview-key="nested_inner--statement"]').first
+    # Request a fragment so the child waits on a different resource than its parent.
+    def select_child():
+        nested.evaluate("""el => {
+            el.dataset.bpPreviewKey = 'typed_native_only--statement';
+            el.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+        }""")
+
+    with hold_preview_response(page, "/blueprint-html-cache.json", select_child):
+        expect(main).to_contain_text("Outer theorem refers to")
+        page.keyboard.press("Escape")
+    expect(main).to_be_hidden()
+    expect(page.locator("#bp-inline-preview-child-panel")).to_be_hidden()
+
+
 @pytest.fixture
 def external_surface(page, server):
     page.goto(server)
     page.evaluate("""async () => {
         const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
         await api.mountPageUi();
-        const panel = document.createElement('aside');
-        panel.id = 'surface-test';
-        panel.hidden = true;
-        panel.innerHTML = '<header></header><section></section>';
-        document.body.appendChild(panel);
+        const panel = api.createPreviewPanel({id: 'surface-test', parent: document.body});
         window.surface = api.createPreviewSurface({
-            panel, titleSelector: 'header', bodySelector: 'section',
-            onHide: () => panel.dataset.hiddenByUser = 'yes'
+            panel, onHide: () => panel.dataset.hiddenByUser = 'yes'
         });
     }""")
     return page.locator("#surface-test")
 
 
-@pytest.mark.parametrize("operation", ["showContent", "replaceBody", "hide", "dispose"])
+@pytest.mark.parametrize("operation", ["show", "hide", "dispose"])
 def test_surface_supersedes_pending_preview(page, external_surface, operation):
     """No stale body, diagnostic or onShown after a replacement or teardown."""
     def show():
@@ -198,13 +272,13 @@ def test_surface_supersedes_pending_preview(page, external_surface, operation):
         if operation == "dispose":
             page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
         else:
-            page.evaluate("op => surface[op]({heading: 'New', html: 'Replacement'})", operation)
+            page.evaluate("op => op === 'show' ? surface.show('New', 'Replacement') : surface.hide()", operation)
     assert external_surface.get_attribute("data-stale") is None
     assert external_surface.get_attribute("data-hidden-by-user") == ("yes" if operation == "hide" else None)
     if operation in ("hide", "dispose"):
         expect(external_surface).to_be_hidden()
     else:
-        expect(external_surface.locator("section")).to_have_text("Replacement")
+        expect(external_surface.locator(".bp_preview_panel_body")).to_have_text("Replacement")
 
 
 def test_dispose_unmounts_open_surface(page, external_surface):
@@ -212,7 +286,38 @@ def test_dispose_unmounts_open_surface(page, external_surface):
     expect(external_surface).to_contain_text("First peer in the same group.")
     page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
     expect(external_surface).to_be_hidden()
-    expect(external_surface.locator("section")).to_be_empty()
+    expect(external_surface.locator(".bp_preview_panel_body")).to_be_empty()
+
+
+def test_remounted_panel_closes_only_its_current_surface(page, external_surface):
+    page.evaluate("""async () => {
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+        const {panel} = surface;
+        surface.setBehavior({mode: 'pinned'});
+        disposePageUi();
+        await api.mountPageUi();
+        const next = api.createPreviewSurface({panel, onHide: () => panel.dataset.closed = 'yes'});
+        next.show('Current', 'Second owner');
+    }""")
+    external_surface.locator(".bp_preview_panel_close").click()
+    expect(external_surface).to_be_hidden()
+    assert external_surface.get_attribute("data-closed") == "yes"
+    assert external_surface.get_attribute("data-hidden-by-user") is None
+
+
+def test_pinned_close_runs_only_the_surface_owner(page, external_surface):
+    """A dismissal binding on the panel names its own close button; it does not take the surface's."""
+    page.evaluate("""() => {
+        const {panel} = surface;
+        surface.setBehavior({mode: 'pinned'});
+        surface.bindDismissal({owner: panel, close: () => panel.dataset.dismissalClosed = 'yes'});
+        surface.show('Pinned', 'Body');
+    }""")
+    external_surface.locator(".bp_preview_panel_close").click()
+    expect(external_surface).to_be_hidden()
+    assert external_surface.get_attribute("data-hidden-by-user") == "yes"
+    assert external_surface.get_attribute("data-dismissal-closed") is None
 
 
 def test_superseded_react_commit_skips_hydration(page, external_surface):
@@ -221,7 +326,7 @@ def test_superseded_react_commit_skips_hydration(page, external_surface):
         page.evaluate("""async () => {
             const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
             api.registerPreviewHydrator('observeCommit', root => {
-                if (surface.body.contains(root)) surface.panel.dataset.hydrated = root.textContent;
+                if (surface.panel.querySelector('.bp_preview_panel_body').contains(root)) surface.panel.dataset.hydrated = root.textContent;
             });
             surface.showPreview({
                 previewKey: 'group_peer_one--statement',

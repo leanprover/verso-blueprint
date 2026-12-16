@@ -244,6 +244,19 @@ def PlacementTracker.placeAnchoredPanel
   tracker.entriesRef.set kept
   return placed?
 
+/-- Read the placement fields a JS caller passes: `side` (`"beside"` places right or left,
+anything else below or above), `margin`, `offset` and a `boundary` element, each falling
+back to `defaults`. -/
+def readPlacementOptions (opts : Js.Any) (defaults : PlacementOptions := {}) :
+    DomM (PlacementOptions × Option Element) := do
+  if !(← jsIsPresent opts) then return (defaults, none)
+  let side ← jsStringField opts "side"
+  let options := { defaults with
+    vertical := if side.isEmpty then defaults.vertical else side != "beside"
+    margin := (← jsFloatField? opts "margin").getD defaults.margin
+    offset := (← jsFloatField? opts "offset").getD defaults.offset }
+  return (options, ← jsElementField? opts "boundary")
+
 /-- Dispose the shared `ResizeObserver` and window resize/scroll listeners. -/
 def PlacementTracker.dispose (tracker : PlacementTracker) : DomM Unit := do
   try
@@ -275,19 +288,11 @@ def shouldKeepOpen (nextTarget? : Option Element)
 
 /-- Bind trigger/close/outside/Escape dismissal handlers in `DomScope` (used by graph panels and popovers). -/
 def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
-    (defaultPanel? : Option Element := none)
-    (defaultCloseButton? : Option Element := none) : DomM Js.Object := do
+    (defaultPanel? : Option Element := none) : DomM Js.Object := do
   let root? ← jsElementField? opts "root"
   let trigger? ← jsElementField? opts "trigger"
   let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
-  let hasExplicitClose ←
-    if ← jsIsPresent opts then
-      pure (!(← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs (← Js.Object.get opts (← js#"closeButton")))))
-    else
-      pure false
-  let closeButton? ←
-    if hasExplicitClose then jsElementField? opts "closeButton"
-    else pure defaultCloseButton?
+  let closeButton? ← jsElementField? opts "closeButton"
   let owner? := (← jsElementField? opts "owner") <|> trigger? <|> root?
   let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-dismiss-bound"
   let outsideEvent ← jsStringFieldD opts "outsideEvent" "click"

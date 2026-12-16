@@ -142,14 +142,10 @@ def preview_body_texts(page: Page, keys: list[str]) -> list[str]:
             await api.mountPageUi();
             const texts = [];
             for (const key of keys) {
-                const panel = document.createElement("aside");
-                panel.innerHTML = '<div class="bp_test_title"></div><div class="bp_test_body"></div>';
-                document.body.appendChild(panel);
-                const surface = api.createPreviewSurface({
-                    panel, titleSelector: ".bp_test_title", bodySelector: ".bp_test_body"
-                });
+                const panel = api.createPreviewPanel({ roleClass: "bp_test_panel", parent: document.body });
+                const surface = api.createPreviewSurface({ panel });
                 surface.showPreview({ previewKey: key });
-                const body = panel.querySelector(".bp_test_body");
+                const body = panel.querySelector(".bp_preview_panel_body");
                 const deadline = Date.now() + 5000;
                 while (!body.textContent.trim() && Date.now() < deadline) {
                     await new Promise(resolve => setTimeout(resolve, 25));

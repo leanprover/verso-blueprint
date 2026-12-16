@@ -73,10 +73,6 @@ def jsNullStr (s : String) : RuntimeM (Js.Nullable Js.String) := do
     DomM (Js.Function1 α Unit) :=
   Js.Function.ofLeanVoid fun a => (f a).toRuntime
 
-@[inline] def domFn2 {α β γ : Type} [JsHandleView α] [JsHandleView β] [JsHandleView γ]
-    (f : α → β → DomM γ) : DomM (Js.Function2 α β γ) :=
-  Js.Function.ofLean2 fun a b => (f a b).toRuntime
-
 @[inline] def domFn2Void {α β : Type} [JsHandleView α] [JsHandleView β]
     (f : α → β → DomM Unit) : DomM (Js.Function2 α β Unit) :=
   Js.Function.ofLean2Void fun a b => (f a b).toRuntime
@@ -183,11 +179,6 @@ def jsTruthy (v : Js.Any) : RuntimeM Bool := do
 
 def jsSet {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val : α) : RuntimeM Unit := do
   Js.Object.set obj (← jsStr name) (toAny val)
-
-def jsSetOpt {α : Type} [JsHandleView α] (obj : @& Js.Object) (name : String) (val? : Option α) : RuntimeM Unit := do
-  match val? with
-  | some v => jsSet obj name v
-  | none => Js.Object.set obj (← jsStr name) (toAny (← Js.Nullable.null (α := Js.Any)))
 
 def parseHostBridge (obj : @& Js.Object) : DomM HostBridge := do
   let getFn {α : Type} [JsHandleView α] (name : String) : DomM α := do
