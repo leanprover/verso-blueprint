@@ -181,7 +181,14 @@ def bindTemplatePreviewRoot
   scope.on panel "focusin" fun _ => ctx.cancelHide
   scope.on panel "mouseleave" ctx.handlePanelLeave
   scope.on panel "focusout" ctx.handlePanelLeave
-  scope.addDisposer ctx.hidePanel
+  -- The descriptor survives a page remount, but this controller owns its panel.
+  scope.addDisposer do
+    try
+      ctx.hidePanel
+    finally
+      panel.remove
+      removeAttr root "data-bp-template-preview-vir-bound"
+      removeAttr root "data-bp-template-preview-bound"
 
   setAttr root "data-bp-template-preview-vir-bound" "1"
   setAttr root "data-bp-template-preview-bound" "1"

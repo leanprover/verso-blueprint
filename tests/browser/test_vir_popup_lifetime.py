@@ -209,6 +209,18 @@ def test_dismiss_pending_panel(page, server, kind):
     expect(panels.filter(visible=True).first).to_contain_text(expected[kind])
 
 
+def test_template_preview_rebinds_after_page_disposal(page, server):
+    page.goto(f"{server}/Blueprint-Summary/")
+    trigger = page.locator('.bp_summary_preview_wrap_active[data-bp-preview-key="nested_inner--statement"]').first
+    panels = page.locator(".bp_summary_preview_panel")
+    for _ in range(2):
+        page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
+        trigger.dispatch_event("mouseover")
+        expect(panels.filter(visible=True)).to_contain_text("Nested inner preview definition.")
+        page.evaluate("async () => (await import('/-verso-data/Commands/page-ui-vir.mjs')).disposePageUi()")
+        expect(panels).to_have_count(0)
+
+
 def test_dismissing_parent_cancels_pending_child(page, server):
     page.goto(f"{server}/Inline-Hover-Previews/")
     page.evaluate(blueprint_render_api_script("await api.mountPageUi();"))
