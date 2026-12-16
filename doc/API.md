@@ -639,10 +639,15 @@ methods on `Informal.PreviewManifest.File` rather than reimplementing filters:
 `entriesWithSource`, `entriesForSourceDocument`, `ownerValues`, and `tagValues`.
 The manifest stores one `nodes` row per included Blueprint label. Its `assessment`
 carries native validation. The separate `completion` field counts
-[requested work](#completion-in-generated-sites). When the label has a display resource,
-`primaryKey` identifies it. For a bodyless occurrence, `primaryKey` is null
-and `bodyless` supplies the occurrence metadata and canonical link. The node
-still participates in status, counts and the work queue.
+[requested work](#completion-in-generated-sites). The generator sets
+`primaryKey` to the statement resource when available, otherwise to the proof.
+This key selects metadata. A code-only statement can supply the title and
+source location while the proof supplies the default hover preview.
+Readers follow the stored key and check that the resource belongs to the label.
+When neither facet has a resource, `primaryKey` is null and `bodyless` supplies
+the occurrence metadata and canonical link. The node still participates in
+status, counts and the work queue.
+
 The internal manifest schema is version 38. Lean/VBP manifest readers check the
 `vbpInternalSchemaVersion` marker. Rebuild generated sites with
 `lake exe vbp build` when migrating across versions.

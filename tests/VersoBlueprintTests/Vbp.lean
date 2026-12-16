@@ -46,9 +46,17 @@ private def relatedWithoutPreview (value title : String) : RelatedEntry :=
   }
 
 
+-- Fixtures list the intended metadata resource first for each label.
 private def withNodeRows (file : ManifestFile)
-    (assessmentFor : Name → Option Informal.Validation.NodeAssessment := fun _ => none) : ManifestFile :=
-  { file with nodes := Informal.PreviewManifest.collectNodeRows file.previews assessmentFor }
+    (assessmentFor : Name → Option Informal.Validation.NodeAssessment := fun _ => none) : ManifestFile := Id.run do
+  let mut seen : NameSet := {}
+  let mut nodes : Array Informal.PreviewManifest.NodeRow := #[]
+  for entry in file.previews do
+    unless entry.isBlueprintNodeTarget && !seen.contains entry.label do continue
+    seen := seen.insert entry.label
+    nodes := nodes.push {
+      label := entry.label, primaryKey := some entry.key, assessment := assessmentFor entry.label }
+  return { file with nodes }
 
 private def metadataAssessment (name : Name) : Option Informal.Validation.NodeAssessment :=
   if name == label "zeta_statement" then some { statement := some .unfinished }

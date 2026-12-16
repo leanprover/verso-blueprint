@@ -589,3 +589,9 @@ still embeds graph schema 12, including the selected nodes and layout variants.
   rendered. Use the embedded block data for that purpose.
 - CLI integrations calling `Vbp.readManifestForQuery` should use
   `Vbp.readManifestForSite`. The two paths now share the same reader.
+
+## Node metadata lookup
+
+Lean clients that called `Informal.PreviewManifest.collectNodeRows` should
+read `File.nodes` directly. Use `File.findPrimaryQueryableEntry?` for a label's
+metadata resource. A preview list alone cannot represent bodyless nodes.
