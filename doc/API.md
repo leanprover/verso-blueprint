@@ -182,12 +182,20 @@ Synthetic renderers explicitly construct a model with a `nodes` array, using
 `RenderNode.ofBlockData` when convenient; an empty model no longer means “trust metadata embedded in the
 chapter.” Every fixture in the repository catalog passes its selected model.
 
-`GraphBlockData.graphModel := none` selects the captured project graph;
-`some graph` selects a custom graph, including an explicitly empty one.
-`SummaryBlockData` similarly selects a project or supplied summary while keeping
+Every graph block shows the one captured project graph. `GraphBlockData.selection`
+chooses which project nodes an occurrence shows: `none` shows the whole project,
+`some labels` shows the subgraph induced on `labels` (`GraphModel.induce`), and
+`some #[]` shows an empty graph. A block chooses nodes and rendering options;
+it cannot introduce nodes, change dependencies or contribute assessments. Every
+selected label must be a node that the whole-project graph shows; an unknown
+label, or a captured node without a rendered occurrence, link or preview, is an
+error rather than a smaller graph. Selections do not change the manifest node and group catalogs or
+the project read by the editor widget.
+`SummaryBlockData` selects a project or supplied summary while keeping
 `showDebugDiagnostics` local to the summary occurrence.
 Both overview resolvers return `Except String`: a missing or malformed captured
-model is an error. An explicitly supplied empty model remains valid.
+model is an error, including for an empty graph selection. An explicitly
+supplied empty summary remains valid.
 
 Rebuild downstream Lean modules and generated output when adopting this API.
 
@@ -913,11 +921,10 @@ def allRenderedGraphEntries
   Informal.GraphApi.cachedEntries state
 ```
 
-Graph traversal caches store model selection and `GraphOptions`.
-`CachedGraphData.model := none` selects the shared captured project graph;
-`some model` supplies canonical topology for a custom graph. Project graph
-occurrences do not copy topology. No occurrence caches derived edges, group
-children, or render variants.
+Graph traversal caches store the label selection and `GraphOptions`.
+`CachedGraphData.selection` is resolved against the shared captured project
+graph by `GraphApi.resolveModel`. No occurrence copies topology or caches derived
+edges, group children, or render variants.
 `cachedEntries` preserves malformed traversal-cache records as `DecodeError`
 values and successful records as canonical-name/data pairs, so callers can
 report corruption instead of silently omitting graphs. The generated-manifest
@@ -943,8 +950,9 @@ locally unfinished standing for their role. Displayed requirement references
 carry an exact `ref.key`, which explanations use to follow prerequisites across
 projects and off-site nodes. The manifest validates graph statuses against the
 assessment and actionability against frontier actions. An uncaptured row with a primary
-resource requires unassessed graph statuses and no stage. A custom graph node with finalized statuses and no capture gets a
-bodyless catalog row with a null assessment. Captured use rows, requirements,
+resource requires unassessed graph statuses and no stage. The node catalog comes from the site's
+rendered occurrences alone; a rendered node without a preview body, such as a
+blank body, gets a bodyless row. Graph blocks add no catalog rows. Captured use rows, requirements,
 actions, and source diagnostics live in `manifest.frontier`. Rebuild generated
 Blueprint sites when adopting this revision.
 

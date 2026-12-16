@@ -79,8 +79,8 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
   let graph : Doc.Block Manual := .other (Commands.Block.graph {}) #[]
   let (_, state) ← traverseManualBlocks (blocks ++ #[graph, graph]) (model.withExtensions extension_impls%)
   let cached := TraversalIndex.Graphs.entries state
-  unless cached.size == 2 && cached.all (fun entry => entry.toOption.any (·.data.model.isNone)) do
-    throw <| IO.userError "Project graph occurrences copied the captured topology"
+  unless cached.size == 2 && cached.all (fun entry => entry.toOption.any (·.data.selection.isNone)) do
+    throw <| IO.userError "Whole-project graph occurrences stored a selection"
   for result in GraphApi.cachedEntries state do
     let .ok entry := result | throw <| IO.userError "Could not finish a captured graph"
     unless entry.data.nodes.size == 1 && entry.data.nodes.all (fun node =>
@@ -88,7 +88,7 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
           node.title == "Theorem 1") do
       throw <| IO.userError "An unrendered node leaked into the graph or its title"
 
--- Missing contexts are diagnosed; explicitly supplied empty overviews remain valid.
+-- Missing contexts are diagnosed; an explicitly supplied empty summary remains valid.
 #eval show IO Unit from do
   let blocks : Array (Doc.Block Manual) := #[
     .other (Commands.Block.graph {}) #[],
@@ -101,11 +101,12 @@ def isolatedBlueprint : BlueprintDocument := .capture isolatedDocument.toPart
   unless (← errors.get).any (·.contains "Missing captured Blueprint graph") &&
       (← errors.get).any (·.contains "Missing captured Blueprint summary") do
     throw <| IO.userError "Missing project overviews silently became empty data"
-  let customGraph : Commands.GraphBlockData := { graphModel := some {} }
+  -- A graph only selects project nodes, so even an empty selection needs the project.
+  let emptySelection : Commands.GraphBlockData := { selection := some #[] }
   let customSummary : Commands.SummaryBlockData := { summary := some {} }
-  unless (customGraph.resolveModel state).toOption.any (·.nodes.isEmpty) &&
+  unless (emptySelection.resolveModel state) matches .error _ &&
       (customSummary.resolve state).toOption.any (·.totalEntries == 0) do
-    throw <| IO.userError "Explicitly empty overview data required a project context"
+    throw <| IO.userError "A graph selection resolved without a project, or a supplied summary required one"
   let malformed := TraversalIndex.RenderOverviews.saveData state `graph (Json.str "invalid")
     |> fun state => TraversalIndex.RenderOverviews.saveData state `summary (Json.str "invalid")
   for result in #[

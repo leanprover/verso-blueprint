@@ -483,3 +483,30 @@ manifest and browser modules together. Custom grafts that rewrote badge
 markup should use `HtmlCache.File.codeHtmlBodies` with the selected facet.
 The bundled preview runtime resolves code-only groups in display order.
 See the [cache lookup rules](API.md#lean-graft-and-render-apis).
+
+## Graph selections replace custom graph models
+
+A graph block now selects nodes from the one captured project graph instead
+of supplying its own topology. In Lean code that builds graph blocks directly,
+replace `GraphBlockData.graphModel` with `GraphBlockData.selection`:
+
+```lean
+-- before: a custom topology
+Informal.Commands.Block.graph { graphModel := some model }
+-- after: project labels to show; omit `selection` for the whole project
+Informal.Commands.Block.graph { selection := some #[`«thm:main», `«lem:helper»] }
+```
+
+`selection := some #[]` shows an empty graph. A label that the whole-project
+graph does not show, including a captured node without a rendered occurrence,
+is now an error. Nodes, dependencies and statuses always come from the
+project, so a block can no longer add nodes, rename them or override their
+statuses. `GraphApi.saveData` and `GraphApi.resolveModel` take the selection,
+and `CachedGraphData.model` is now `selection`. `{blueprint_graph}` is
+unchanged and still shows the whole project. Saved `--delay-html` checkpoints move to
+version 4, because a version 3 checkpoint stores custom graph models; regenerate
+them before resuming.
+
+Graph-only catalog rows are gone: the manifest node catalog lists the site's
+rendered occurrences, whatever graph blocks the site has. Regenerate sites
+with `lake exe vbp build`.

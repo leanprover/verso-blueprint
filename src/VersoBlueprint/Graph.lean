@@ -405,8 +405,8 @@ deriving Repr, ToJson
 
 /-- Graph occurrence selection and options; project topology is stored once in RenderOverviews. -/
 structure CachedGraphData where
-  /-- `none` selects the captured project graph; `some` supplies a custom graph. -/
-  model : Option GraphModel := none
+  /-- Selected project labels: `none` selects the whole project, `some #[]` an empty graph. -/
+  selection : Option (Array Name) := none
   options : GraphOptions
 deriving Inhabited, Repr, ToJson, FromJson, Quote
 

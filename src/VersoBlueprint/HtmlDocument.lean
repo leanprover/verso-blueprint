@@ -118,7 +118,9 @@ def traverse (mode : Mode) (config : RenderConfig) (text : Part Manual) :
       pure (text, state)
   check mode config text state
 
-private def checkpointVersion : Nat := 3
+/-- Version 4: graph blocks store a project-label `selection` instead of a custom
+`model`. A version 3 checkpoint would decode a custom graph as the whole project. -/
+private def checkpointVersion : Nat := 4
 
 private structure Checkpoint where
   version : Nat

@@ -57,13 +57,6 @@ private def enrichGroup (state : TraverseState) (group : Informal.Graph.GroupMet
 private def hasTraversalNode (state : TraverseState) (label : Name) : Bool :=
   Informal.TraversalIndex.Nodes.hasRenderedOccurrence state label
 
-/-- Resolve a graph selection, diagnosing an uninitialized or malformed project model. -/
-def resolveModel (state : TraverseState) (model : Option Informal.Graph.GraphModel) :
-    Except String Informal.Graph.GraphModel :=
-  match model with
-  | some model => .ok model
-  | none => Informal.TraversalIndex.RenderOverviews.required state `graph
-
 private def hasPreviewCandidate (node : Informal.Graph.NodeData) : Bool :=
   node.previewKey.isSome
 
@@ -80,6 +73,21 @@ private def finalModel
     nodes := model.nodes.map (enrichNode state) |>.filter (keepFinalNode state)
     groupMetadata := model.groupMetadata.map (enrichGroup state)
   }
+
+/-- Resolve a graph selection against the captured project model, diagnosing an
+uninitialized or malformed project model. `none` selects the whole project;
+`some labels` induces the subgraph on `labels`, each of which must be a node the
+whole-project graph shows. A captured node without a rendered occurrence, link or
+preview is not shown, so selecting it is an error rather than a smaller graph. -/
+def resolveModel (state : TraverseState) (selection : Option (Array Name)) :
+    Except String Informal.Graph.GraphModel := do
+  let project : Informal.Graph.GraphModel ← Informal.TraversalIndex.RenderOverviews.required state `graph
+  let some labels := selection | return project
+  let shown : NameSet := (finalModel state project.canonicalize).nodes.foldl (·.insert ·.label) {}
+  let unknown := labels.filter (!shown.contains ·)
+  unless unknown.isEmpty do
+    throw s!"graph selection names labels that the project graph does not show: {unknown.toList}"
+  return project.induce (labels.foldl (·.insert ·) {})
 
 /--
 Finish one graph after traversal.
@@ -119,17 +127,17 @@ def finishDataForBlock
 /--
 Store graph block data during traversal.
 
-The traversal entry stores model selection and render options under the stable
-block key. Only custom graphs carry topology; project graphs resolve the shared
-model when `cachedEntries` finalizes them after traversal.
+The traversal entry stores the label selection and render options under the
+stable block key. No occurrence carries topology; `cachedEntries` resolves the
+selection against the shared project model after traversal.
 -/
 def saveData
     (state : TraverseState)
     (id : Verso.Multi.InternalId)
-    (model : Option Informal.Graph.GraphModel)
+    (selection : Option (Array Name))
     (options : Informal.Graph.GraphOptions) : TraverseState :=
   let key := cacheKey id
-  let cached : Informal.Graph.CachedGraphData := { model := model.map (·.canonicalize), options }
+  let cached : Informal.Graph.CachedGraphData := { selection, options }
   state
     |> (fun state => Informal.TraversalIndex.Graphs.saveId state key id)
     |> (fun state => Informal.TraversalIndex.Graphs.saveData state key cached)
@@ -148,7 +156,7 @@ def cachedEntries (state : TraverseState) (previewFor? : Option (Name → Option
   Informal.TraversalIndex.Graphs.entries state |>.map fun
     | .error err => .error err
     | .ok stored =>
-        match resolveModel state stored.data.model with
+        match resolveModel state stored.data.selection with
         | .error message => .error { canonicalName := stored.canonicalName, message }
         | .ok model =>
             match finishData state stored.canonicalName model stored.data.options previewFor? with

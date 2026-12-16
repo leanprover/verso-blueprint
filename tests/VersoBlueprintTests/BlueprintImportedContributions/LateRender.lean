@@ -79,7 +79,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
     .other (Informal.Block.informal occurrence) #[.para #[.text "Nested proof"]]
   ]
   let custom : Doc.Block Genre.Manual :=
-    .other (Informal.Commands.Block.graph { graphModel := some {} }) #[]
+    .other (Informal.Commands.Block.graph { selection := some #[] }) #[]
   let (traversed, state) ← Informal.traverseManualBlocks #[nested, custom]
     (model.withExtensions extension_impls%)
   let .blockquote #[.other container #[.para #[.text "Nested proof"]]] := traversed[0]!
@@ -95,7 +95,7 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
   for entry in Informal.GraphApi.cachedEntries state do
     let .ok entry := entry | throw <| IO.userError "Invalid cached graph"
     unless entry.data.nodes.isEmpty do
-      throw <| IO.userError "The project model replaced an explicitly supplied empty graph"
+      throw <| IO.userError "The project model replaced an explicitly empty selection"
 
   -- Saved traversal data is sufficient for rendering; no recapture or AST repair is needed.
   let .ok restored := fromJson? (α := Verso.Genre.Manual.TraverseState) (toJson state)
