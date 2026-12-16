@@ -27,7 +27,7 @@ def declaration_trigger(page, external_markup_manifest):
 @pytest.mark.parametrize("failure", [
     "missing-host", "missing-chunk", "invalid-chunk", "invalid-row", "invalid-option", "missing-record",
 ])
-def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, failure):
+def test_declaration_popup_load_failure_shows_diagnostic_without_cache(page, declaration_trigger, failure):
     def invalid_row(route):
         manifest = route.fetch().json()
         entry = next(row for row in manifest["previews"] if row["key"] == key)
@@ -40,6 +40,9 @@ def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, 
         route.fulfill(json=manifest)
 
     key = declaration_trigger.get_attribute("data-bp-preview-key")
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.route("**/blueprint-html-cache.json", lambda route: route.abort())
     if failure in ("invalid-row", "invalid-option", "missing-record"):
         page.route("**/blueprint-manifest.json", invalid_row)
     elif failure == "invalid-chunk":
@@ -48,13 +51,16 @@ def test_declaration_popup_falls_back_to_cached_html(page, declaration_trigger, 
         path = "**/blueprint-react-host.mjs" if failure == "missing-host" else "**/snippets/*.json"
         page.route(path, lambda route: route.fulfill(status=404, body="missing"))
 
-    with page.expect_request("**/blueprint-html-cache.json", timeout=15000):
-        declaration_trigger.hover()
+    declaration_trigger.hover()
     panel = page.locator("#bp-inline-preview-panel")
-    declaration = panel.locator('[data-decl="PreviewRuntimeShowcase.CodePanelDecls.previewExternalTheorem"]')
-    expect(declaration).to_be_visible()
-    expect(declaration).to_contain_text("previewExternalTheorem")
-    expect(declaration.locator("[data-verso-token]")).to_have_count(0)
+    expect(panel).to_be_visible(timeout=15000)
+    message = panel.locator('.bp_preview_message[data-bp-preview-message="error"]')
+    expect(message).to_be_visible(timeout=15000)
+    expect(message).to_contain_text("Preview unavailable")
+    expect(message).to_contain_text(key)
+    expect(panel.locator("li.bp_external_decl_item")).to_have_count(0)
+    expect(panel.locator("[data-decl]")).to_have_count(0)
+    assert not any("blueprint-html-cache.json" in url for url in requests), requests
 
 
 @pytest.mark.parametrize("with_snippet", [False, True])

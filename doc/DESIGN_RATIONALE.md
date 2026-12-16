@@ -733,8 +733,10 @@ references resolved by the generator. Browser surfaces render them with Cast;
 grafts and Slides decode the same chunks and render them natively. Prose with a
 typed body has no rendered fragment, so each body has one source. Prose that the
 browser cannot render faithfully keeps its rendered fragment until its
-extensions have typed renderers. Remove the declaration popups' HTML fallback
-and move code panels to typed inputs before retiring the rendered-fragment file.
+extensions have typed renderers. Declaration popups and typed prose bodies
+never fall back to the HTML cache; move remaining code panels (inline code,
+mixed groups, and native graft/Slides readers) to typed inputs before retiring
+the rendered-fragment file.
 Compare generation time, output size and interaction latency on a reference
 site.
 There is no planned persistent HTML cache in the target design.
