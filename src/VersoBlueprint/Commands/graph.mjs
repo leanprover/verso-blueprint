@@ -760,7 +760,6 @@ export function initGraphBlock(previewUtils, graphBlock, options) {
         lifecycleSurface.bindDismissal({
           owner: graphBlock,
           boundAttr: "data-bp-graph-panel-dismiss-bound",
-          closeButton: null,
           bindTrigger: false,
           bindOutside: false,
           bindEscape: true,

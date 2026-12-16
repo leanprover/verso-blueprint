@@ -302,6 +302,20 @@ def test_remounted_panel_closes_only_its_current_surface(page, external_surface)
     assert external_surface.get_attribute("data-hidden-by-user") is None
 
 
+def test_pinned_close_runs_only_the_surface_owner(page, external_surface):
+    """A dismissal binding on the panel names its own close button; it does not take the surface's."""
+    page.evaluate("""() => {
+        const {panel} = surface;
+        surface.setBehavior({mode: 'pinned'});
+        surface.bindDismissal({owner: panel, close: () => panel.dataset.dismissalClosed = 'yes'});
+        surface.show('Pinned', 'Body');
+    }""")
+    external_surface.locator(".bp_preview_panel_close").click()
+    expect(external_surface).to_be_hidden()
+    assert external_surface.get_attribute("data-hidden-by-user") == "yes"
+    assert external_surface.get_attribute("data-dismissal-closed") is None
+
+
 def test_superseded_react_commit_skips_hydration(page, external_surface):
     """Select another key after root.render but before React runs its ref."""
     def show():

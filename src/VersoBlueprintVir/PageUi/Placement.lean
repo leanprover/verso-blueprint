@@ -288,19 +288,11 @@ def shouldKeepOpen (nextTarget? : Option Element)
 
 /-- Bind trigger/close/outside/Escape dismissal handlers in `DomScope` (used by graph panels and popovers). -/
 def bindDismissHandlers (scope : DomScope) (opts : Js.Any)
-    (defaultPanel? : Option Element := none)
-    (defaultCloseButton? : Option Element := none) : DomM Js.Object := do
+    (defaultPanel? : Option Element := none) : DomM Js.Object := do
   let root? ← jsElementField? opts "root"
   let trigger? ← jsElementField? opts "trigger"
   let panel? := (← jsElementField? opts "panel") <|> defaultPanel?
-  let hasExplicitClose ←
-    if ← jsIsPresent opts then
-      pure (!(← Js.UndefinedOr.isUndefined (Js.UndefinedOr.ofJs (← Js.Object.get opts (← js#"closeButton")))))
-    else
-      pure false
-  let closeButton? ←
-    if hasExplicitClose then jsElementField? opts "closeButton"
-    else pure defaultCloseButton?
+  let closeButton? ← jsElementField? opts "closeButton"
   let owner? := (← jsElementField? opts "owner") <|> trigger? <|> root?
   let boundAttr ← jsStringFieldD opts "boundAttr" "data-bp-dismiss-bound"
   let outsideEvent ← jsStringFieldD opts "outsideEvent" "click"
