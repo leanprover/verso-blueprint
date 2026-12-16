@@ -450,8 +450,8 @@ The same flow can be read as four contracts:
    HTML pages get the visible document, graph, summary, bibliography, inline
    preview triggers, and feature-specific assets. The Blueprint preview-data
    extra step emits two structured files under `-verso-data/`:
-   `blueprint-manifest.json`, which contains semantic preview entries, public
-   graph data, and metadata, and `blueprint-html-cache.json`, which contains
+   `blueprint-manifest.json`, which contains semantic preview entries, the
+   node catalog, frontier and metadata, and `blueprint-html-cache.json`, which contains
    opaque rendered fragments plus the hover side data needed to hydrate those
    fragments inside generated pages.
 
@@ -521,15 +521,14 @@ The `GraphData` constructor is private, so its public edges, children, and
 variants form one immutable materialized snapshot rather than another graph
 model. JSON decoding validates the same invariant before constructing it.
 
-Preview-reference resolution is deliberately downstream of topology
-finalization because the manifest/cache artifact index does not exist earlier.
-`GraphData.filterPreviewReferences` removes unavailable node preview keys and
-variant lookup entries together, without changing dependency fields, parents,
-edges, group children, or DOT. It accepts only a retention predicate, so this
-post-pass cannot rewrite preview identities. Thus topology still crosses one
-finalization boundary even though manifest emission later prunes preview
-candidates that did not produce both a manifest entry and a rendered cache
-body. Resource construction runs the pure `File.finalizePreviewReferences`
+Site generation waits for the preview artifact index before finishing graph
+blocks. Each label gets a default key only if the preview exists in both the
+manifest and the rendered cache. Nodes and variant lookup entries therefore
+share the same key by construction. The standalone
+`GraphData.filterPreviewReferences` operation can also prune keys on an
+already finished graph without changing topology or DOT.
+
+Resource construction runs the pure `File.finalizePreviewReferences`
 projection and returns `PreviewManifest.Files`, whose private constructor makes
 the phase transition concrete. It also resolves retained HTML choices before
 serialization. There is no second admission path accepting arbitrary serialized
@@ -537,23 +536,17 @@ bodies; imported artifacts stay `PersistedFiles` and are audited as such.
 A key whose cache body is blank under the browser's whitespace rules does not
 count as available. The audit diagnoses blank bodies, including unreferenced ones.
 
-For `m` manifest preview/group records, `c` rendered-cache entries, `r`
-non-graph preview references, `n` graph nodes, and `v` graph-variant
-records/mappings, reference indexing and filtering take expected
-`O(m + c + r + n + v)` time under hash-set operations, plus the inspected body
-text when indexing serialized artifacts. Auxiliary indexes retain `O(m + c)`
-keys, and finalized arrays are linear in candidate output size. Graph topology
-and DOT are not rebuilt.
+Reference indexing visits the manifest entries and rendered cache once,
+including the body text needed to determine which previews are available.
+Graph preparation looks up each selected node's default preview and checks
+its availability before constructing variants. It needs no separate pass
+over the variant mappings.
 
-Generated-data readers preserve the same boundary without charging every
-semantic query for projections it cannot consume. The general manifest reader
-strictly reconstructs graph topology and DOT variants from semantic nodes and
-rejects mismatches during `vbp check`. Semantic queries, including the work queue, read the captured node catalog and remove the top-level graph array before
-decoding because they do not consume graph projections. They still validate the
-manifest schema and decode all queryable semantic data, while avoiding graph and
-DOT rematerialization on graph-free planning-data paths. Query arguments are
-validated before artifact I/O into a `QueryPlan`; each selector declaration owns
-its argument shape, graph-read requirement, help line, and execution function.
+The CLI and widget share the typed manifest reader. The catalog and frontier
+supply project facts even on pages with no graph blocks. A block selection and
+its DOT variants belong to the page that renders them. During generation,
+`PreviewManifest.Files.graphs` supplies both deferred blocks and page rendering.
+Queries and `vbp check` have no reason to reconstruct layout variants.
 The manifest/cache pair read by `vbp check` is represented as
 `PreviewManifest.PersistedFiles`, because successful local decoding does not
 imply that cross-file references agree.
@@ -1206,13 +1199,10 @@ tools such as `VersoBlueprint.Vbp` operate after that boundary, so they validate
 manifest/cache consistency instead of reconstructing traversal-only audits;
 neither layer should own a parallel selector model.
 
-The semantic environment remains the build-time source of truth for authored
-nodes, dependencies, and Lean status. Once generation finishes, finalized graph
-data is the public planning projection of that state. Work-queue consumers read
-those graph statuses directly and must not reinterpret tags such as
-`formalized` or infer readiness from the presence of owner, priority, or effort
-metadata. If a generated manifest contains no matching graph node, the node has
-no generated planning status and is omitted from the work queue.
+The work queue joins frontier actions with the captured node catalog and
+assessment. A graph block can select a subset of nodes without changing the
+queue. Tags such as `formalized` and planning metadata such as effort or
+priority do not establish readiness.
 
 ### Traversal Storage Roles
 

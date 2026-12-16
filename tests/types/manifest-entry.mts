@@ -139,8 +139,8 @@ if (realizedLink) {
   void [invalidRole, invalidStanding];
 }
 const manifestFile: BlueprintManifestFile = {
-  vbpInternalSchemaVersion: 36, completion: null,
-  nodes: [row], previews: [], groups: [], graphs: [], sourceDocuments: [], texPrelude: "",
+  vbpInternalSchemaVersion: 38, completion: null,
+  nodes: [row], previews: [], groups: [], sourceDocuments: [], texPrelude: "",
   frontier: {
     uses: [{
       source: proseKey, authoredSelector: { bare: { label: leanKey.node, demand: "complete" } },

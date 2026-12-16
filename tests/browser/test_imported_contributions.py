@@ -27,23 +27,27 @@ def assert_rendered_previews(page, keys, expected_text):
     assert all(expected in text for expected in expected_text)
 
 
+def rendered_graph_node(page: Page, server: str, label: str):
+    page.goto(f"{server}/Dependency-Graph/")
+    graph = json.loads(page.locator("script.bp-graph-data").first.text_content())
+    return next(node for node in graph["nodes"] if node["label"] == label)
+
+
 def test_late_attachments_reach_generated_previews(named_site, page: Page):
     server = named_site("imported-late-attachments")
     errors = record_runtime_errors(page)
     manifest, entries = manifest_entries(server)
     label = "key_theorem"
     statement = entries[f"{label}--statement"]
-    page.goto(f"{server}/")
     proof = entries["key_theorem--proof"]
     assert [ref["label"] for ref in proof["proofUses"]] == ["proof_dep", "statement_dep"]
     assert proof["proofUses"] == statement["proofUses"]
     assert "late" in statement["tags"]
     assert proof["effort"] == "small"
-    graph_node = next(
-        node for graph in manifest["graphs"] for node in graph["nodes"]
-        if node["label"] == "key_theorem"
-    )
+    assert "graphs" not in manifest
+    graph_node = rendered_graph_node(page, server, label)
     assert graph_node["proofUses"] == proof["proofUses"]
+    page.goto(f"{server}/")
     keys = [statement["key"], proof["key"]]
     expected_text = ["A statement declared in this module", "A proof declared in a different module"]
     assert_rendered_previews(page, keys, expected_text)
@@ -116,10 +120,8 @@ def test_filled_facets_reach_generated_previews(named_site, page: Page):
             "title", f"Source document {source_document}"
         )
         expect(source_preview).to_contain_text(f"page {source_page}")
-    graph_node = next(
-        node for graph in manifest["graphs"] for node in graph["nodes"]
-        if node["label"] == label
-    )
+    assert "graphs" not in manifest
+    graph_node = rendered_graph_node(page, server, label)
     assert graph_node["href"] == statement["href"]
     page.goto(urljoin(f"{server}/", statement["href"]))
     expect(page.locator(":target")).to_contain_text(expected_text[0])

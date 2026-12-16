@@ -49,13 +49,13 @@ def lateBlueprint : Informal.BlueprintDocument := .capture graphDoc.toPart
         hasSubstr proofHtml "A proof declared in a different module from its statement." do
       throw <| IO.userError "Refreshing semantics replaced a chapter's body"
     if withGraph then
-      let some node := files.manifest.graphs.findSome? fun graph =>
+      let some node := files.graphs.findSome? fun graph =>
           graph.nodes.find? (·.label == `key_theorem)
         | throw <| IO.userError "Missing graph node"
       unless node.proofUses == proof.proofUses do
         throw <| IO.userError "Graph and preview dependencies disagree"
     else
-      unless files.manifest.graphs.isEmpty do
+      unless files.graphs.isEmpty do
         throw <| IO.userError "A graph-free document acquired a graph"
 
 #eval show CoreM Unit from do

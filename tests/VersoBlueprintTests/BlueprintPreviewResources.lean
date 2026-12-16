@@ -367,10 +367,9 @@ private def readFiles (root : System.FilePath) : IO PreviewManifest.PersistedFil
     let site := siteDirectory cfg.toConfig mode
     let files ← readFiles site
     let html ← readGraphHtml site mode
-    let some graph := files.manifest.graphs[0]?
-      | throw <| IO.userError "Missing graph"
-    unless hasSubstr html (toJson graph).compress do
-      throw <| IO.userError "Embedded graph differs from the finalized manifest graph"
+    let some afterTag := (html.splitOn "class=\"bp-graph-data\">")[1]?
+      | throw <| IO.userError "Missing embedded graph"
+    let graph : Informal.Graph.GraphData ← IO.ofExcept (Json.parse (afterTag.splitOn "</script>").head! >>= fromJson?)
     let some markup := graph.nodes.find? (·.label == `resource_markup)
       | throw <| IO.userError "Finalization removed a semantic-only graph node"
     let some statement := graph.nodes.find? (·.label == `resource_statement)
@@ -506,7 +505,7 @@ and {bpref "blank_statement_with_code"}[Available Lean preview]
         entry.codeOnlyPreview && !entry.leanCodePreviewKeys.isEmpty &&
           entry.leanCodePreviewKeys.all index.resolves) do
       throw <| IO.userError s!"Missing same-facet Lean fallback for {key}"
-  let some graph := files.manifest.graphs[0]? | throw <| IO.userError "Missing fallback graph"
+  let some graph := files.graphs[0]? | throw <| IO.userError "Missing fallback graph"
   unless (graph.nodes.find? (·.label == label)).any (fun node =>
       node.previewKey == PreviewKey.ofString? proofKey) &&
       graph.variants.any (·.previewKeyByNodeId.contains (Graph.graphNodeSvgId label, proofKey)) do

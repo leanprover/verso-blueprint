@@ -890,7 +890,6 @@ class TestPreviewRuntimeRegressions:
                                 ],
                                 nodes: [],
                                 groups: [],
-                                graphs: []
                             });
                         }
                         throw new Error("Unexpected custom loader URL: " + url);
@@ -980,7 +979,7 @@ class TestPreviewRuntimeRegressions:
                                 realizations: { realizations: [], links: [], views: [], proofTargets: [], prerequisites: [] },
                                 assessment: null
                             }));
-                    return { nodes: resolvedNodes, previews, groups, graphs: [] };
+                    return { nodes: resolvedNodes, previews, groups };
                 }
                 const bodylessNodeRow = {
                     label: "group_member",
@@ -1005,7 +1004,7 @@ class TestPreviewRuntimeRegressions:
                     entries: [member]
                 };
                 const payloads = {
-                    missing: { previews: [], graphs: [] },
+                    missing: { previews: [] },
                     valid,
                     validExternal: manifest([
                         {
@@ -1021,9 +1020,9 @@ class TestPreviewRuntimeRegressions:
                     bodylessMember: manifest([], [group], [bodylessNodeRow]),
                     unbackedBodylessMember: manifest([], [group], []),
                     missingNodeRow: manifest([entry], [group], []),
-                    omittedNodes: { previews: [entry], groups: [group], graphs: [] },
-                    nullNodes: { nodes: null, previews: [entry], groups: [group], graphs: [] },
-                    objectNodes: { nodes: {}, previews: [entry], groups: [group], graphs: [] },
+                    omittedNodes: { previews: [entry], groups: [group] },
+                    nullNodes: { nodes: null, previews: [entry], groups: [group] },
+                    objectNodes: { nodes: {}, previews: [entry], groups: [group] },
                     mismatchedBodylessTitle: manifest([], [group], [{
                         ...bodylessNodeRow,
                         bodyless: { ...bodylessNodeRow.bodyless, parentTitle: "Stale group title" }
@@ -1254,7 +1253,6 @@ class TestPreviewRuntimeRegressions:
                     ],
                     nodes: [],
                     groups: [],
-                    graphs: []
                 };
                 const data = createBlueprintDataApi({
                     fetchJson(url) {
@@ -1453,7 +1451,6 @@ class TestPreviewRuntimeRegressions:
                     ],
                     nodes: [],
                     groups: [],
-                    graphs: []
                 };
                 const preview = createBlueprintDataApi({
                     fetchJson(url) {
@@ -1749,7 +1746,6 @@ class TestPreviewRuntimeRegressions:
                     ],
                     nodes: [],
                     groups: [],
-                    graphs: []
                 };
                 const htmlCachePayload = {
                     entries: [

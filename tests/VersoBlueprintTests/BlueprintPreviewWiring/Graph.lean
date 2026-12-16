@@ -180,7 +180,7 @@ Base statement for graph preview mode option coverage.
       (Informal.PreviewManifest.PreparedPreviewState.prepare state)
     let errors ← errors.get
     pure <|
-      !files.manifest.graphs.isEmpty &&
+      !files.graphs.isEmpty &&
         errors.any fun msg =>
           hasSubstr msg "Blueprint manifest: malformed graph entry graph:malformed:"
 

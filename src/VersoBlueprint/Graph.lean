@@ -180,7 +180,7 @@ structure GroupData where
 deriving Inhabited, Repr, DecidableEq, ToJson, FromJson
 
 /--
-Public per-node graph data for Lean, manifest, and browser consumers.
+Public per-node graph data for Lean and browser consumers.
 
 Use `statementStatus`, `proofStatus`, and `warnings` for semantics. `visual`
 is provided only for renderers that want to reuse Blueprint's current graph
@@ -282,7 +282,7 @@ structure Legend where
 deriving Repr, DecidableEq, ToJson, FromJson
 
 /--
-Finished graph data shared by Lean, generated manifests, and browser clients.
+Finished graph data shared by Lean and browser clients.
 
 The private constructor makes this a materialized final value rather than a
 second mutable graph model. `edges`, group `children`, and topology-dependent
@@ -308,7 +308,7 @@ structure GraphData where
   /--
   Precomputed DOT render variants for the bundled browser graph renderer.
 
-  Manifest clients should use these variants instead of re-deriving DOT from
+  Browser clients should use these variants instead of re-deriving DOT from
   graph topology in JavaScript. The semantic fields above are the current data
   interface for dashboards and audits. The private `GraphData` constructor ties
   these variants to the same finalized topology. The first variant is `full`;
