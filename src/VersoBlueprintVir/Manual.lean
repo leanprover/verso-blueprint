@@ -100,7 +100,7 @@ def optionalMathComponent (mathFn : @& Js.Any) : RuntimeM (Option (FunctionCompo
     return none
   return some (JsHandleView.unsafeCast mathFn)
 
-/-- Cached page-level `VersoCast` rendering context so `Styles`, `Highlighter`,
+/-- Cached `VersoCast` rendering context so `Styles`, `Highlighter`,
 and `Manual` renderers keep one stable React component identity across popup updates.
 Declaration popups and typed prose bodies share it. -/
 structure CastRenderState where
@@ -118,15 +118,15 @@ def CastRenderState.stylesheet (cast : CastRenderState) : ReactM Node := do
   Node.createElement (← ElementType.tag styles.strings.values.styleTag) props
     (← Js.Array.ofArray #[← Node.text styles.sheet])
 
-/-- Reuse the page's render state unless the math component changed. -/
+/-- Each cache belongs to one fixed portal target. Rebuild only when the math component changes. -/
 def CastRenderState.getOrCreate
     (stateRef : RuntimeRef (Option CastRenderState))
-    (mathFn : @& Js.Any) : ReactM CastRenderState := do
+    (mathFn : @& Js.Any) (portalTarget? : Option Lean.Vir.Browser.Element) : ReactM CastRenderState := do
   if let some existing ← stateRef.get then
     if ← Js.strictEqual existing.mathFn mathFn then
       return existing
   let styles ← VersoCast.Renderer.Styles.create
-  let highlighter ← VersoCast.Highlighting.Highlighter.create {}
+  let highlighter ← VersoCast.Highlighting.Highlighter.create {} (portalTarget? := portalTarget?)
   let mathComponent? ← optionalMathComponent mathFn
   let renderers ← createBlueprintManualRenderers styles highlighter mathComponent?
   let state : CastRenderState := { styles, highlighter, renderers, mathFn }

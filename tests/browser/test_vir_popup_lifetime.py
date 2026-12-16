@@ -128,16 +128,31 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         panel = page.locator("#bp-inline-preview-child-panel")
     token = panel.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]").first
     expect(token).to_be_visible()
+    code_el = panel.locator("code.hl.lean[data-verso-hovers]").first
+    source_before = code_el.text_content()
     if interaction != "pointer":
         expect(token).to_have_attribute("tabindex", "0")
         token.focus()
         page.keyboard.press("Enter")
     else:
         token.hover()
-    tooltip = panel.locator("[data-verso-hover-popover]")
+    portal_layer = panel.locator(".bp_preview_panel_portal")
+    tooltip = portal_layer.locator("[data-verso-hover-popover]")
     expect(tooltip).to_be_visible()
+    expected_mode = "pointer" if interaction == "pointer" else "keyboard"
+    expect(tooltip).to_have_attribute("data-verso-hover-portal", expected_mode)
+    expect(token).to_have_attribute("data-verso-hover-anchor", "true")
+    expect(panel.locator(".bp_preview_panel_body [data-verso-hover-popover]")).to_have_count(0)
+    assert code_el.text_content() == source_before
+    if interaction != "pointer":
+        tooltip_id = tooltip.get_attribute("id")
+        assert tooltip_id
+        expect(token).to_have_attribute("aria-describedby", tooltip_id)
     page.keyboard.press("Escape")
     expect(tooltip).to_have_count(0)
+    expect(panel.locator("[data-verso-hover-anchor]")).to_have_count(0)
+    if interaction != "pointer":
+        assert token.evaluate("el => document.activeElement === el")
     expect(panel).to_be_visible()
     expect(main).to_be_visible()
 
@@ -170,6 +185,134 @@ def test_escape_dismisses_cast_before_inline_preview(page, declaration_trigger, 
         page.mouse.move(1, 1)
         declaration_trigger.hover()
         expect(main).to_be_visible()
+
+
+def test_portal_travel_and_remount(page, declaration_trigger):
+    """The hover is reachable, does not enter a code selection, and dies with the panel."""
+    declaration_trigger.hover()
+    main = page.locator("#bp-inline-preview-panel")
+    layer = main.locator(":scope > .bp_preview_panel_portal")
+    code = main.locator("code.hl.lean[data-verso-hovers]").first
+    token = code.locator("[data-verso-token-index]").first
+    expect(token).to_be_visible(timeout=15000)
+    source = code.text_content()
+    token.hover()
+    tooltip = layer.get_by_role("tooltip")
+    expect(tooltip).to_be_visible()
+    tooltip.hover()
+    expect(tooltip).to_be_visible()
+    assert code.evaluate("""el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.toString();
+    }""") == source
+    page.evaluate("""async () => {
+        const {disposePageUi} = await import('/-verso-data/Commands/page-ui-vir.mjs');
+        const {blueprintPageRuntime: api} = await import('/-verso-data/blueprint-page-runtime.mjs');
+        disposePageUi();
+        await api.mountPageUi();
+    }""")
+    expect(layer).to_have_count(1)
+    expect(tooltip).to_have_count(0)
+    expect(main).to_be_hidden()
+    page.mouse.move(1, 1)
+    declaration_trigger.hover()
+    token.hover()
+    expect(tooltip).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+    expect(main).to_be_visible()
+
+
+def test_portal_tooltip_escapes_body_scroller_and_ignores_stationary_child_dismissal(
+    page, declaration_trigger
+):
+    """Portal tooltips render unclipped outside `.bp_preview_panel_body`, and dismissing an
+    overlapping child panel under a stationary pointer must not spuriously open a token hover."""
+    declaration_trigger.hover()
+    main = page.locator("#bp-inline-preview-panel")
+    expect(main.locator("[data-verso-token]").first).to_be_visible(timeout=15000)
+
+    # Constrain the scrolling body so a tooltip inside it would be clipped, then verify
+    # the portal tooltip sits outside `.bp_preview_panel_body` with valid viewport geometry.
+    body = main.locator(".bp_preview_panel_body")
+    body.evaluate("el => { el.style.maxHeight = '44px'; el.style.overflow = 'auto'; }")
+    token = main.locator("code.hl.lean[data-verso-hovers] [data-verso-token-index]").first
+    token.scroll_into_view_if_needed()
+    token.hover()
+    portal_tooltip = main.locator(".bp_preview_panel_portal [data-verso-hover-popover]")
+    expect(portal_tooltip).to_be_visible(timeout=5000)
+    geom = page.evaluate("""() => {
+        const bodyRect = document.querySelector('#bp-inline-preview-panel .bp_preview_panel_body').getBoundingClientRect();
+        const tip = document.querySelector('#bp-inline-preview-panel .bp_preview_panel_portal [data-verso-hover-popover]');
+        const tipRect = tip.getBoundingClientRect();
+        const style = getComputedStyle(tip);
+        return {
+            position: style.position,
+            tipWidth: tipRect.width,
+            tipHeight: tipRect.height,
+            tipTop: tipRect.top,
+            tipBottom: tipRect.bottom,
+            tipLeft: tipRect.left,
+            tipRight: tipRect.right,
+            bodyBottom: bodyRect.bottom,
+            bodyTop: bodyRect.top,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            insideBody: document.querySelector('#bp-inline-preview-panel .bp_preview_panel_body').contains(tip),
+        };
+    }""")
+    assert geom["position"] == "fixed", geom
+    assert not geom["insideBody"], geom
+    assert geom["tipWidth"] > 0 and geom["tipHeight"] > 0, geom
+    assert geom["tipLeft"] >= 0 and geom["tipRight"] <= geom["viewportWidth"] + 1, geom
+    assert geom["tipTop"] >= 0 and geom["tipBottom"] <= geom["viewportHeight"] + 1, geom
+    # Tooltip extends beyond the 44px scrolling body instead of being clipped inside it.
+    assert geom["tipBottom"] > geom["bodyBottom"] or geom["tipTop"] < geom["bodyTop"], geom
+
+    # Dismiss the tooltip and restore normal body height, then test stationary pointer
+    # under an overlapping child panel dismissed by Escape.
+    page.keyboard.press("Escape")
+    expect(portal_tooltip).to_have_count(0)
+    body.evaluate("el => { el.style.maxHeight = ''; el.style.overflow = ''; }")
+
+    # Open a child panel and position it directly over the main panel's Cast token.
+    declaration_trigger.evaluate("""trigger => {
+        const nested = trigger.cloneNode(true);
+        document.querySelector('#bp-inline-preview-panel .bp_preview_panel_title').append(nested);
+        nested.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
+    }""")
+    child = page.locator("#bp-inline-preview-child-panel")
+    expect(child.locator("[data-verso-token]").first).to_be_visible(timeout=15000)
+    token_box = token.bounding_box()
+    assert token_box is not None
+    tx = token_box["x"] + token_box["width"] / 2
+    ty = token_box["y"] + token_box["height"] / 2
+    child.evaluate(
+        """(el, pos) => {
+            el.style.left = `${Math.max(4, pos.x - 40)}px`;
+            el.style.top = `${Math.max(4, pos.y - 20)}px`;
+        }""",
+        {"x": tx, "y": ty},
+    )
+    # Move pointer onto the child panel directly above the main token, wait for child panel
+    # hover to settle, then dismiss child with Escape while pointer stays stationary.
+    page.mouse.move(tx, ty)
+    page.keyboard.press("Escape")
+    # If a child token tooltip opened under the cursor, a second Escape closes the child panel.
+    if child.is_visible():
+        page.keyboard.press("Escape")
+    expect(child).to_be_hidden()
+    expect(main).to_be_visible()
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    expect(portal_tooltip).to_have_count(0)
+
+    # Genuine pointer re-entry onto the token MUST still open the portal tooltip.
+    page.mouse.move(1, 1)
+    token.hover()
+    expect(portal_tooltip).to_be_visible(timeout=5000)
+    page.keyboard.press("Escape")
+    expect(portal_tooltip).to_have_count(0)
 
 
 def preview_panel(page, server, kind):

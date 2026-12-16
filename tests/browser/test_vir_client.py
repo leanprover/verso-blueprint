@@ -526,8 +526,8 @@ def test_production_vir_program_excludes_lean_json_and_stays_compact(page, vir_c
     ]
     assert not forbidden, f"Production VIR program pulled forbidden JSON parser/Parsec modules: {forbidden}"
     # Format v13 interning/varints + single-file .virres delivery covering
-    # VIR-1 + VIR-2a/2b PageUi + VersoCast DeclSnippet React renderer + keyboard/dismissal hooks,
-    # and typed prose popups with their reference decoder, diagnostics and hydration.
+    # PageUi, Cast declarations and typed prose, including floating token hovers,
+    # keyboard dismissal, reference decoding, diagnostics and hydration.
     assert info["memberCount"] <= 85, info
     assert info["totalIrBytes"] <= 1_460_000, info
     assert info["totalGzipBytes"] <= 555_000, info
@@ -584,23 +584,35 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         binding_tok.dispatch_event("mouseout")
         assert decl_root.locator(".hl.lean .token.binding-hl").count() == 0
 
-        # Verify live VersoCast token hover popovers (`Highlighter.codeExport`) inside the React popup.
-        hoverable_tok = decl_root.locator('code.hl.lean[data-verso-hovers="true"] .token[data-verso-token-index]').first
+        # Verify live VersoCast portal token hover popovers (`Highlighter.codeExport`) inside the React popup.
+        code_el = decl_root.locator('code.hl.lean[data-verso-hovers="true"]').first
+        source_text_before = code_el.text_content()
+        assert source_text_before and "previewExternalTheorem" in source_text_before
+        portal_layer = panel.locator(".bp_preview_panel_portal")
+        expect(portal_layer).to_have_count(1)
+        portal_handle = portal_layer.element_handle()
+        hoverable_tok = code_el.locator(".token[data-verso-token-index]").first
         expect(hoverable_tok).to_be_visible()
         hoverable_tok.hover()
-        token_popover = decl_root.locator('[data-verso-hover-popover="true"]').first
+        token_popover = portal_layer.locator('[data-verso-hover-popover="true"]').first
         expect(token_popover).to_be_visible(timeout=5000)
+        expect(token_popover).to_have_attribute("data-verso-hover-portal", "pointer")
+        expect(hoverable_tok).to_have_attribute("data-verso-hover-anchor", "true")
+        # Portal keeps code.hl.lean textContent clean for source copy (no inline tooltip or style text).
+        expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0)
+        assert code_el.text_content() == source_text_before
         assert (token_popover.text_content() or "").strip() != ""
-        # Layered Escape: 1st Escape dismisses the VersoCast token hover while keeping the Blueprint popup open.
+        # Layered Escape: 1st Escape dismisses the VersoCast portal hover while keeping the Blueprint popup open.
         page.keyboard.press("Escape")
-        expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
+        expect(portal_layer.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
+        expect(panel.locator('[data-verso-hover-anchor="true"]')).to_have_count(0)
         expect(panel).to_be_visible()
         # Re-open hover and confirm moving out of the code element also closes the VersoCast token hover cleanly.
         panel.locator(".bp_preview_panel_title").hover()
         hoverable_tok.hover()
         expect(token_popover).to_be_visible(timeout=5000)
         panel.locator(".bp_preview_panel_title").hover()
-        expect(decl_root.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
+        expect(portal_layer.locator('[data-verso-hover-popover="true"]')).to_have_count(0, timeout=5000)
 
         # Light-mode host stays light under OS dark emulation (Cast never forces color-scheme).
         page.emulate_media(color_scheme="dark")
@@ -624,13 +636,17 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
         expect(stage_root.locator(".bp_external_decl_section[role='group'][aria-labelledby]").first).to_be_visible()
         expect(stage_root.locator(".constructor").first).to_be_visible()
         expect(stage_root.locator(".docs .vir-verso-bare").first).to_be_visible()
+        # Reusing the panel keeps the same portal layer DOM node and leaves no stale tooltips.
+        assert portal_handle.evaluate("node => node === document.querySelector('#bp-inline-preview-panel .bp_preview_panel_portal')")
+        expect(portal_layer.locator('[data-verso-hover-popover="true"]')).to_have_count(0)
         snippet_requests_after_second = [u for u in requests if "/snippets/" in u]
         assert len(snippet_requests_after_second) == 1, snippet_requests_after_second
         html_cache_requests_after_second = [u for u in requests if "blueprint-html-cache.json" in u]
         assert html_cache_requests_after_second == [], html_cache_requests_after_second
 
-        # Clean teardown on pagehide with zero runtime errors.
+        # Clean teardown on pagehide with zero runtime errors and empty portal layer.
         page.evaluate("() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))")
+        expect(portal_layer.locator('[data-verso-hover-popover="true"]')).to_have_count(0)
         assert not page_errors, page_errors
 
 
