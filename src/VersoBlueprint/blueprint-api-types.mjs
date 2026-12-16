@@ -213,8 +213,8 @@
  *
  * @typedef {Object} BlueprintManifestEntry
  * @property {BlueprintCodeData|null} codeData Declaration status facts for this facet as of generation.
- * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. Other previews, including mixed inline and external groups, have no rows.
- * @property {BlueprintChunkLocator | null} typedBody Typed prose body in the `bodies` store, or null. It is present when the entry's prose renders faithfully in the browser, and inline popups then render only this body. Without it, popups use the entry's rendered fragment.
+ * @property {BlueprintDeclPopupItem[]} declPopupItems Ordered external declaration rows. When non-empty, popups render only these rows and never fall back to the HTML cache. Other previews, including mixed inline and external groups, have no rows.
+ * @property {BlueprintChunkLocator | null} typedBody Typed prose body in the `bodies` store, or null. It is present when the entry's prose renders faithfully in the browser, and popups then render only this body. Without it, popups use the entry's rendered fragment.
  * @property {string} key Canonical manifest key.
  * @property {"block" | "leanDecl" | "inlineLeanCode" | "citation" | "externalMarkup"} targetKind Target family for interpreting `key` and `label`.
  * @property {string} [label] Canonical Blueprint node label when available.

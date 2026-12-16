@@ -19,9 +19,9 @@ by Cast from chunks decoded with VIR `json-safe-v1`.
 Declaration rows arrive pre-resolved from `PreviewManifest` (status badges,
 provenance origins and render errors are never recomputed here) and their
 chunks load concurrently via `Js.Promise.all`. A prose body is one chunk record
-whose references and citations the generator already resolved; it has no HTML
-fallback. Any other entry takes its rendered fragment. Loading failures show one
-diagnostic, whichever path failed.
+whose references and citations the generator already resolved. Neither typed
+path falls back to the HTML cache. Any other entry takes its rendered fragment.
+Loading failures show one diagnostic, whichever path failed.
 
 Every preview surface makes this one choice: inline popups, relation panels,
 template previews and the graph's node panel.
@@ -50,11 +50,16 @@ run_elab do
   Vir.Interface.JsonSafeDecoder.generateInstance
     `VersoBlueprint.Vir.PageUi.decodeChunkLocator (Lean.mkConst ``ChunkLocator)
 
-private def decodeDeclPopupItems? (manifestEntry : Js.Any) : DomM (Option (Array DeclPopupItem)) := do
-  let some raw ← jsFieldOpt manifestEntry "declPopupItems" | return none
+/-- Decode `declPopupItems` when present on `manifestEntry`:
+- `.ok none`: absent or empty (`[]`), so the entry uses `typedBody` or its rendered fragment;
+- `.ok (some items)`: non-empty declaration rows rendered exclusively via Cast;
+- `.error ()`: malformed rows, reported as unavailable without touching the HTML cache. -/
+private def decodeDeclPopupItems? (manifestEntry : Js.Any) :
+    DomM (Except Unit (Option (Array DeclPopupItem))) := do
+  let some raw ← jsFieldOpt manifestEntry "declPopupItems" | return .ok none
   match ← decodePopupRows raw with
-  | .ok items => return if items.isEmpty then none else some items
-  | .error _ => return none
+  | .ok items => return .ok (if items.isEmpty then none else some items)
+  | .error _ => return .error ()
 
 private def decodeTypedBody? (manifestEntry : Js.Any) : DomM (Option ChunkLocator) := do
   let some raw ← jsFieldOpt manifestEntry "typedBody" | return none
@@ -92,8 +97,8 @@ private def resolveMathComponent (bridge : HostBridge) : DomM Js.Any := do
   | none => jsNull
 
 /-- Promise.all preserves request order. Only snippet rows consume a result.
-Fail the whole preview on a failed or mismatched load so the HTML fallback
-can show the complete list. -/
+Fail the whole preview on a failed or mismatched load so the popup never renders
+a partial list. -/
 private def loadedRows? (items : Array DeclPopupItem) (results : Array Js.Any) :
     DomM (Option (Array LoadedDeclRow)) := do
   let mut rows : Array LoadedDeclRow := Array.mkEmpty items.size
@@ -186,7 +191,7 @@ def TypedPreviews.create (bridge : HostBridge) : DomM TypedPreviews :=
 
 /-- Show the preview of a manifest key through `display`, which receives the content and the
 entry's title (empty when unknown). Every preview surface uses this one choice:
-- an entry with declaration rows shows them in `VersoCast`, else its rendered fragment;
+- an entry with declaration rows shows only those rows in `VersoCast`, or a diagnostic if they cannot load;
 - an entry with a typed body shows only that body, or a diagnostic if it cannot load;
 - any other entry shows its rendered fragment, or the host's diagnostic for it. With
   `showBodyless := false`, an entry without a preview body shows nothing.
@@ -229,11 +234,14 @@ def TypedPreviews.resolve
         let render (node : Lean.Vir.React.ReactM Lean.Vir.React.Node) : DomM Unit := do
           if ← isCurrent then
             display (.inl (← Lean.Vir.React.ReactM.run (← withPreviewHydrators bridge isCurrent node onCommitted))) title
-        if let some items ← decodeDeclPopupItems? entry then
-          return ← whenReactHostReady ensureHost isCurrent (onFail := fallback) do
+        match ← decodeDeclPopupItems? entry with
+        | .error () => return ← showHtml "" title
+        | .ok (some items) =>
+          return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadDeclRows loadChunk isCurrent items fun
               | some rows => do render (renderDeclList castStateRef rows (← resolveMathComponent bridge) panelKey)
-              | none => fallback
+              | none => showHtml "" title
+        | .ok none => pure ()
         if let some loc ← decodeTypedBody? entry then
           return ← whenReactHostReady ensureHost isCurrent (onFail := showHtml "" title) do
             loadBody loadChunk isCurrent loc fun

@@ -684,7 +684,7 @@ chooses once: declaration rows, then the typed body, then the rendered fragment.
 These are inline main and child popups, relation and template previews, and
 surfaces shown with `surface.showPreview({previewKey, ...})`, such as the graph
 panel. Content that cannot load shows the same preview diagnostic on every
-surface; a typed body never falls back to the HTML cache. The graph opens nothing
+surface; declaration rows and typed bodies never fall back to the HTML cache. The graph opens nothing
 for a node without a preview body. Native readers (grafts and Slides) render typed bodies with
 `Graft.RenderContext.bodyHtml?`, from the context of `ofDataDirectory` for a
 written site or `ofFiles` for data generated in the same process. Generated data

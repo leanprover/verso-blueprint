@@ -491,6 +491,8 @@ Graph-style consumers of a preview surface call
 instead of resolving HTML and calling `showContent`. The page preview API no
 longer has `resolvePreviewHtml`. Inline and template popups whose content cannot
 load now show a preview diagnostic instead of closing, as relation panels do.
+Declaration popups (`entry.declPopupItems`) also show that diagnostic on host,
+chunk, record, or row-decode failure and never fall back to the HTML cache.
 
 `createPreviewSurface(options)` now wraps the same Lean surface the page's own
 popups use, and keeps only what the graph needs. `options.panel` must be a

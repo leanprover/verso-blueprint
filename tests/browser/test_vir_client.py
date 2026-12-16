@@ -542,6 +542,7 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
     page.on("request", lambda request: requests.append(request.url))
     page.on("pageerror", lambda err: page_errors.append(str(err)))
     with serve_site(site_root) as base_url:
+        page.route("**/blueprint-html-cache.json", lambda route: route.abort())
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         # Static-page budget: 0 VIR, 0 React host, 0 snippet chunk requests on initial read.
         assert not [u for u in requests if "/vir/" in u], requests
@@ -637,7 +638,8 @@ def test_decl_snippet_popup_renders_via_verso_cast_react_and_caches_chunks(page,
 def test_code_only_preview_popup_keeps_the_whole_group(
     page, external_markup_manifest, missing_second_record
 ):
-    """A missing record after a valid one must switch the entire group to cached HTML."""
+    """A code-only group with declaration rows renders from chunks without fetching the HTML cache;
+    a missing record after a valid one fails the whole group cleanly with a diagnostic."""
     site_root = external_markup_manifest.parent.parent
     page_errors: list[str] = []
     requests: list[str] = []
@@ -651,6 +653,7 @@ def test_code_only_preview_popup_keeps_the_whole_group(
         # Static page read: 0 VIR, 0 snippet, 0 HTML-cache requests.
         assert not any("/vir/" in u or "/snippets/" in u or "blueprint-html-cache.json" in u for u in requests), requests
 
+        page.route("**/blueprint-html-cache.json", lambda route: route.abort())
         if missing_second_record:
             def break_second_record(route):
                 manifest = route.fetch().json()
@@ -658,17 +661,7 @@ def test_code_only_preview_popup_keeps_the_whole_group(
                 group["declPopupItems"][1]["fields"]["locator"]["recordKey"] = "MissingRecord"
                 route.fulfill(json=manifest)
 
-            def mark_occurrence(route):
-                cache = route.fetch().json()
-                entries = {entry["key"]: entry for entry in cache["entries"]}
-                key = "Informal.LeanCodePreview.PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
-                entries["panel_docstring_target--statement"]["codeOverrides"] = [
-                    [key, f'<div data-test-facet="second">{entries[key]["html"]}</div>']
-                ]
-                route.fulfill(json=cache)
-
             page.route("**/blueprint-manifest.json", break_second_record)
-            page.route("**/blueprint-html-cache.json", mark_occurrence)
 
         trigger = page.locator('.bp_inline_preview_ref[data-bp-preview-key="panel_docstring_target--statement"]').first
         trigger.scroll_into_view_if_needed()
@@ -676,32 +669,32 @@ def test_code_only_preview_popup_keeps_the_whole_group(
 
         panel = page.locator("#bp-inline-preview-panel")
         expect(panel).to_be_visible(timeout=15000)
-        expect(panel.locator("ul.bp_external_decl_list > li.bp_external_decl_item")).to_have_count(2, timeout=15000)
-        declarations = panel.locator("li.bp_external_decl_item [data-decl]")
-        for index, name in enumerate(["docstringReferenceTarget", "additionalCodeOnlyWitness"]):
-            expect(declarations.nth(index)).to_have_attribute(
-                "data-decl", f"PreviewRuntimeShowcase.CodePanelDecls.{name}"
-            )
-            expect(declarations.nth(index)).to_be_visible()
-        expect(panel.locator(".bp_external_decl_header_status")).to_have_count(2)
-        tokens = panel.locator('code.hl.lean .token[data-verso-token="true"]')
         if missing_second_record:
-            expect(tokens).to_have_count(0)
-            expect(panel.locator('[data-test-facet="second"] [data-decl]')).to_have_attribute(
-                "data-decl", "PreviewRuntimeShowcase.CodePanelDecls.additionalCodeOnlyWitness"
-            )
+            message = panel.locator('.bp_preview_message[data-bp-preview-message="error"]')
+            expect(message).to_be_visible(timeout=15000)
+            expect(message).to_contain_text("Preview unavailable")
+            expect(message).to_contain_text("panel_docstring_target--statement")
+            expect(panel.locator("li.bp_external_decl_item")).to_have_count(0)
         else:
-            expect(tokens.first).to_be_visible()
+            expect(panel.locator("ul.bp_external_decl_list > li.bp_external_decl_item")).to_have_count(2, timeout=15000)
+            declarations = panel.locator("li.bp_external_decl_item [data-decl]")
+            for index, name in enumerate(["docstringReferenceTarget", "additionalCodeOnlyWitness"]):
+                expect(declarations.nth(index)).to_have_attribute(
+                    "data-decl", f"PreviewRuntimeShowcase.CodePanelDecls.{name}"
+                )
+                expect(declarations.nth(index)).to_be_visible()
+            expect(panel.locator(".bp_external_decl_header_status")).to_have_count(2)
+            expect(panel.locator('code.hl.lean .token[data-verso-token="true"]').first).to_be_visible()
         assert any("/snippets/" in u for u in requests), requests
-        assert any("blueprint-html-cache.json" in u for u in requests) == missing_second_record, requests
+        assert not any("blueprint-html-cache.json" in u for u in requests), requests
         assert not page_errors, page_errors
 
 
 def test_code_only_preview_missing_member_shows_specific_diagnostic(
     page, external_markup_manifest
 ):
-    """A missing member in a code-only group must fail cleanly without a partial popup
-    and name both the parent preview key and the affected member key."""
+    """An HTML-backed code-only group with a missing member must fail cleanly without a partial
+    popup and name both the parent preview key and the affected member key."""
     site_root = external_markup_manifest.parent.parent
     page_errors: list[str] = []
     requests: list[str] = []
@@ -717,6 +710,12 @@ def test_code_only_preview_missing_member_shows_specific_diagnostic(
         page.goto(f"{base_url}/Code-Panels/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
 
+        def clear_decl_rows(route):
+            manifest = route.fetch().json()
+            group = next(e for e in manifest["previews"] if e["key"] == parent_key)
+            group["declPopupItems"] = []
+            route.fulfill(json=manifest)
+
         def drop_second_member(route):
             cache = route.fetch().json()
             cache["entries"] = [
@@ -724,7 +723,7 @@ def test_code_only_preview_missing_member_shows_specific_diagnostic(
             ]
             route.fulfill(json=cache)
 
-        page.route("**/snippets/*.json", lambda route: route.fulfill(status=404, body="missing"))
+        page.route("**/blueprint-manifest.json", clear_decl_rows)
         page.route("**/blueprint-html-cache.json", drop_second_member)
 
         trigger = page.locator(f'.bp_inline_preview_ref[data-bp-preview-key="{parent_key}"]').first
@@ -741,7 +740,7 @@ def test_code_only_preview_missing_member_shows_specific_diagnostic(
         expect(notice).to_contain_text(missing_member_key)
         expect(notice).to_contain_text("missing from HTML cache")
         expect(notice).not_to_contain_text("Preview entry missing from HTML cache")
-        assert any("/snippets/" in u for u in requests), requests
+        assert not any("/snippets/" in u for u in requests), requests
         assert any("blueprint-html-cache.json" in u for u in requests), requests
         assert not page_errors, page_errors
 
@@ -780,6 +779,7 @@ def test_docstring_ref_inside_decl_popup_resolves_canonically_into_child_panel(
     page.on("pageerror", lambda err: page_errors.append(str(err)))
 
     with serve_site(site_root) as base_url:
+        page.route("**/blueprint-html-cache.json", lambda route: route.abort())
         page.goto(f"{base_url}/Blueprint-Summary/index.html", wait_until="networkidle")
         page.wait_for_selector("body[data-bp-inline-preview-bound='1']", timeout=10000)
         page.evaluate("() => document.querySelectorAll('details').forEach(d => { d.open = true; })")
